@@ -942,6 +942,11 @@ pub struct ProgramSegmenter {
     /// [`SampleCursorItem::TracksChanged`]. Never read from the trunk, which
     /// may already be ahead of the cursor.
     pub published_tracks: Arc<[TrackSpec]>,
+    /// The source said that its timeline breaks: the next sample of the leading
+    /// track opens the new one, whatever its time.
+    reported_break: bool,
+    /// The segments that breaks opened, each until its first part is queued.
+    opened_by_break: BTreeSet<u32>,
     /// Set when an fMP4 rebuild re-armed [`Self::start_gate_open`] mid-stream:
     /// the gate then holds back only video, so audio that is not part of the
     /// change keeps flowing.
@@ -1554,6 +1559,8 @@ impl ProgramSegmenter {
             next_timeline_ns: 0,
             track_generation,
             published_tracks,
+            reported_break: false,
+            opened_by_break: BTreeSet::new(),
             gate_video_only: false,
             pending: VecDeque::new(),
             now,
@@ -1748,6 +1755,8 @@ impl ProgramSegmenter {
                         "segmenter timeline",
                     )));
                 }
+            } else if matches!(item, SampleCursorItem::Discontinuity) {
+                self.reported_break = true;
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
                     program = program.get(),
@@ -1839,9 +1848,11 @@ impl ProgramSegmenter {
     /// also after its own track lost media ([`track_gaps`]).
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let jumps = self.anchor.is_some()
-            && self
-                .timeline
-                .is_jump(track_id, &sample, None, self.ingest_us());
+            && self.leads(track_id)
+            && (self.reported_break
+                || self
+                    .timeline
+                    .is_jump(track_id, &sample, None, self.ingest_us()));
         let steps = self.gaps.place(track_id, sample, jumps);
         self.follow_steps(steps);
     }
@@ -1910,10 +1921,14 @@ impl ProgramSegmenter {
             && timescale.get() > 0
         {
             let now_us = self.ingest_us();
+            let leads = self.leads(track_id);
+            let reported = leads && std::mem::take(&mut self.reported_break);
             let re_anchor = match self.anchor {
                 None => true,
                 Some(_) => {
-                    !self.after_own_gap && self.timeline.is_jump(track_id, &sample, None, now_us)
+                    !self.after_own_gap
+                        && leads
+                        && (reported || self.timeline.is_jump(track_id, &sample, None, now_us))
                 }
             };
             self.timeline.record(track_id, &sample, None, now_us);
@@ -1931,13 +1946,8 @@ impl ProgramSegmenter {
                     // filled right now must keep the OLD anchor (its
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
-                    // (item 5). Every track sees its own first
-                    // post-break sample, so only the first one marks
-                    // the break: `pending_anchor` stays set until the
-                    // next segment publishes.
-                    if self.pending_anchor.is_none() {
-                        self.record_break();
-                    }
+                    // (item 5).
+                    self.record_break();
                     self.pending_anchor = Some(fresh);
                 }
             }
@@ -1954,6 +1964,16 @@ impl ProgramSegmenter {
         }
     }
 
+    /// Whether `track_id` decides for the programme that the timeline jumps:
+    /// the first of the watched tracks, so that two video tracks which jump
+    /// together are one jump.
+    fn leads(&self, track_id: TrackId) -> bool {
+        self.published_tracks
+            .iter()
+            .find(|t| self.timeline.watches(t.track_id))
+            .is_some_and(|t| t.track_id == track_id)
+    }
+
     /// Record a source-clock break: close the open segment and mark the next
     /// one, so the served manifests state the discontinuity the player needs
     /// (RFC 8216 §4.3.2.3 for HLS, a new `Period` for DASH). Both segmenters
@@ -1962,6 +1982,11 @@ impl ProgramSegmenter {
     fn record_break(&mut self) {
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
+        }
+        if let AnySegmenter::Fmp4(seg) = &self.seg {
+            let (_, opened) = seg.next_sequence_numbers();
+            self.opened_by_break.insert(opened);
+            self.mark_renditions(opened);
         }
         // The manifest discontinuity the players see is the same event in the
         // segmenter's own vocabulary; `pump` turns this into the report a host
@@ -2368,6 +2393,15 @@ impl ProgramSegmenter {
         }
     }
 
+    fn mark_renditions(&mut self, seq: u32) {
+        for follower in &mut self.followers {
+            follower.mark_discontinuous(seq);
+        }
+        for follower in &mut self.subtitle_followers {
+            follower.mark_discontinuous(seq);
+        }
+    }
+
     fn remember_leader_duration(&mut self, seq: u32, duration: Duration) {
         self.leader_durations.insert(seq, duration);
         while self.leader_durations.len() > self.config.limits.leader_duration_history {
@@ -2412,7 +2446,11 @@ impl ProgramSegmenter {
 
     /// Queue one part, converting it to the `Trunk`'s [`PartEntry`] shape.
     fn queue_part(&mut self, part: PartInfo) {
-        self.publish_without_blocking(PendingPublish::Part(part_entry(part)), self.now);
+        let discontinuous = self.opened_by_break.remove(&part.segment_seq);
+        self.publish_without_blocking(
+            PendingPublish::Part(part_entry(part).with_discontinuous(discontinuous)),
+            self.now,
+        );
     }
 
     /// Queue one closed segment, converting it to the `Trunk`'s
@@ -2450,7 +2488,7 @@ impl ProgramSegmenter {
             .next_timeline_ns
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         let discontinuous =
-            segment.discontinuous || std::mem::take(&mut self.mark_next_discontinuous);
+            segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
         self.publish_without_blocking(
             PendingPublish::Segment(SegmentEntry::new(
                 segment.bytes,

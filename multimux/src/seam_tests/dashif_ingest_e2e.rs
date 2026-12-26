@@ -688,7 +688,7 @@ async fn gzip_bomb_rejected() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status().as_u16(), 413);
+    assert_eq!(r.status().as_u16(), 400);
 }
 
 #[tokio::test]
@@ -709,7 +709,7 @@ async fn max_object_bytes_limit() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status().as_u16(), 413);
+    assert_eq!(r.status().as_u16(), 400);
     // route not poisoned
     let r = rig
         .client

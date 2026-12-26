@@ -16,7 +16,7 @@
 //! matters inside a `seq` container, and is then reported as
 //! [`FindingKind::NestedDivOrder`]).
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use alloc::{boxed::Box, format};
@@ -293,36 +293,66 @@ pub struct Flattened {
     pub findings: Vec<Finding>,
 }
 
-#[derive(Clone, Default)]
-struct Style {
+/// Everything borrowed: a style is copied into every element that inherits it.
+#[derive(Clone, Copy, Default)]
+struct Style<'a> {
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
     text_align: Option<TextAlign>,
-    origin: Option<String>,
-    extent: Option<String>,
+    origin: Option<&'a str>,
+    extent: Option<&'a str>,
     hidden: Option<bool>,
-    ruby: Option<String>,
-    not_carried: BTreeSet<&'static str>,
+    ruby: Option<&'a str>,
+    not_carried: NotCarried,
 }
 
-const NOT_CARRIED: &[(&str, &str)] = &[
-    ("color", "tts:color"),
-    ("backgroundColor", "tts:backgroundColor"),
-    ("fontFamily", "tts:fontFamily"),
-    ("fontSize", "tts:fontSize"),
-    ("lineHeight", "tts:lineHeight"),
-    ("textOutline", "tts:textOutline"),
-    ("textShadow", "tts:textShadow"),
-    ("writingMode", "tts:writingMode"),
-    ("displayAlign", "tts:displayAlign"),
-    ("opacity", "tts:opacity"),
-    ("textEmphasis", "tts:textEmphasis"),
-    ("wrapOption", "tts:wrapOption"),
+const TEXT_DECORATION: &str = "tts:textDecoration";
+
+/// The properties reported as [`FindingKind::StyleNotCarried`], in report order.
+const NOT_CARRIED: [&str; 13] = [
+    "tts:backgroundColor",
+    "tts:color",
+    "tts:displayAlign",
+    "tts:fontFamily",
+    "tts:fontSize",
+    "tts:lineHeight",
+    "tts:opacity",
+    TEXT_DECORATION,
+    "tts:textEmphasis",
+    "tts:textOutline",
+    "tts:textShadow",
+    "tts:wrapOption",
+    "tts:writingMode",
 ];
 
-impl Style {
-    fn set(&mut self, local: &str, value: &str) {
+/// Which of [`NOT_CARRIED`] a style states.
+#[derive(Clone, Copy, Default)]
+struct NotCarried([bool; NOT_CARRIED.len()]);
+
+impl NotCarried {
+    fn insert(&mut self, name: &str) {
+        if let Some(at) = NOT_CARRIED.iter().position(|n| *n == name) {
+            self.0[at] = true;
+        }
+    }
+
+    fn extend(&mut self, other: NotCarried) {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine |= theirs;
+        }
+    }
+
+    fn iter(self) -> impl Iterator<Item = &'static str> {
+        NOT_CARRIED
+            .into_iter()
+            .zip(self.0)
+            .filter_map(|(name, stated)| stated.then_some(name))
+    }
+}
+
+impl<'a> Style<'a> {
+    fn set(&mut self, local: &str, value: &'a str) {
         let value = value.trim();
         match local {
             "fontWeight" => self.bold = Some(value == "bold"),
@@ -334,7 +364,7 @@ impl Style {
                         "underline" => underline = Some(true),
                         "noUnderline" | "none" => underline = Some(false),
                         "lineThrough" | "overline" | "blink" => {
-                            self.not_carried.insert("tts:textDecoration");
+                            self.not_carried.insert(TEXT_DECORATION);
                         }
                         _ => {}
                     }
@@ -344,22 +374,25 @@ impl Style {
                 }
             }
             "textAlign" => self.text_align = TextAlign::parse(value),
-            "origin" => self.origin = Some(value.to_string()),
-            "extent" => self.extent = Some(value.to_string()),
+            "origin" => self.origin = Some(value),
+            "extent" => self.extent = Some(value),
             "display" if value == "none" => self.hidden = Some(true),
             "display" => self.hidden = Some(false),
             "visibility" if value == "hidden" => self.hidden = Some(true),
             "visibility" => self.hidden = Some(false),
-            "ruby" => self.ruby = Some(value.to_string()),
+            "ruby" => self.ruby = Some(value),
             other => {
-                if let Some((_, name)) = NOT_CARRIED.iter().find(|(l, _)| *l == other) {
+                if let Some(name) = NOT_CARRIED
+                    .iter()
+                    .find(|name| name.strip_prefix("tts:") == Some(other))
+                {
                     self.not_carried.insert(name);
                 }
             }
         }
     }
 
-    fn set_attributes(&mut self, a: &StyleAttributes) {
+    fn set_attributes(&mut self, a: &'a StyleAttributes) {
         let pairs = [
             ("fontWeight", &a.tts_font_weight),
             ("fontStyle", &a.tts_font_style),
@@ -392,7 +425,7 @@ impl Style {
         }
     }
 
-    fn set_unknown(&mut self, el: &UnknownElement) {
+    fn set_unknown(&mut self, el: &'a UnknownElement) {
         for a in &el.attributes {
             if a.namespace.as_deref() == Some(NS_TTS) {
                 self.set(&a.local_name, &a.value);
@@ -400,14 +433,14 @@ impl Style {
         }
     }
 
-    fn overlay(&mut self, over: &Style) {
+    fn overlay(&mut self, over: &Style<'a>) {
         macro_rules! take {
-            ($($f:ident),*) => { $( if over.$f.is_some() { self.$f = over.$f.clone(); } )* };
+            ($($f:ident),*) => { $( if over.$f.is_some() { self.$f = over.$f; } )* };
         }
         take!(
             bold, italic, underline, text_align, origin, extent, hidden, ruby
         );
-        self.not_carried.extend(over.not_carried.iter().copied());
+        self.not_carried.extend(over.not_carried);
     }
 }
 
@@ -417,20 +450,20 @@ struct Timing<'a> {
     end: Option<&'a str>,
 }
 
-enum Inl {
-    Text(String),
+enum Inl<'a> {
+    Text(&'a str),
     Br,
-    Span(Box<SpanInfo>),
+    Span(Box<SpanInfo<'a>>),
     Other,
 }
 
-struct SpanInfo {
-    id: Option<String>,
-    refs: String,
-    style: Style,
+struct SpanInfo<'a> {
+    id: Option<&'a str>,
+    refs: &'a str,
+    style: Style<'a>,
     timed: bool,
     preserve: Option<bool>,
-    children: Vec<Inl>,
+    children: Vec<Inl<'a>>,
 }
 
 fn space_preserve(s: Option<XmlSpace>) -> Option<bool> {
@@ -453,22 +486,22 @@ fn unknown_space(el: &UnknownElement) -> Option<bool> {
         .map(|a| a.value == "preserve")
 }
 
-fn unknown_id(el: &UnknownElement) -> Option<String> {
+fn unknown_id(el: &UnknownElement) -> Option<&str> {
     el.attributes
         .iter()
         .find(|a| a.local_name == "id" && a.namespace.as_deref() == Some(crate::document::NS_XML))
-        .map(|a| a.value.clone())
+        .map(|a| a.value.as_str())
 }
 
 fn is_tt(el: &UnknownElement, local: &str) -> bool {
     el.namespace.as_deref() == Some(NS_TT) && el.local_name == local
 }
 
-fn inline_typed(content: &[InlineContent]) -> Vec<Inl> {
+fn inline_typed(content: &[InlineContent]) -> Vec<Inl<'_>> {
     content
         .iter()
         .map(|c| match c {
-            InlineContent::Text(t) => Inl::Text(t.clone()),
+            InlineContent::Text(t) => Inl::Text(t),
             InlineContent::Br(_) => Inl::Br,
             InlineContent::Span(s) => Inl::Span(Box::new(span_typed(s))),
             _ => Inl::Other,
@@ -476,12 +509,12 @@ fn inline_typed(content: &[InlineContent]) -> Vec<Inl> {
         .collect()
 }
 
-fn span_typed(s: &SpanElement) -> SpanInfo {
+fn span_typed(s: &SpanElement) -> SpanInfo<'_> {
     let mut style = Style::default();
     style.set_attributes(&s.style_attributes);
     SpanInfo {
-        id: s.xml_id.clone(),
-        refs: s.style.clone().unwrap_or_default(),
+        id: s.xml_id.as_deref(),
+        refs: s.style.as_deref().unwrap_or_default(),
         style,
         timed: s.begin.is_some() || s.end.is_some() || s.dur.is_some(),
         preserve: space_preserve(s.xml_space),
@@ -489,27 +522,25 @@ fn span_typed(s: &SpanElement) -> SpanInfo {
     }
 }
 
-fn inline_unknown(nodes: &[UnknownNode]) -> Vec<Inl> {
+fn inline_unknown(nodes: &[UnknownNode]) -> Vec<Inl<'_>> {
     nodes
         .iter()
         .map(|n| match n {
-            UnknownNode::Text(t) => Inl::Text(t.clone()),
+            UnknownNode::Text(t) => Inl::Text(t),
             UnknownNode::Element(e) if is_tt(e, "br") => Inl::Br,
             UnknownNode::Element(e) if is_tt(e, "span") => Inl::Span(Box::new(span_unknown(e))),
-            UnknownNode::Element(e) if is_tt(e, "metadata") || is_tt(e, "set") => {
-                Inl::Text(String::new())
-            }
+            UnknownNode::Element(e) if is_tt(e, "metadata") || is_tt(e, "set") => Inl::Text(""),
             UnknownNode::Element(_) => Inl::Other,
         })
         .collect()
 }
 
-fn span_unknown(e: &UnknownElement) -> SpanInfo {
+fn span_unknown(e: &UnknownElement) -> SpanInfo<'_> {
     let mut style = Style::default();
     style.set_unknown(e);
     SpanInfo {
         id: unknown_id(e),
-        refs: unknown_attr(e, "style").unwrap_or_default().to_string(),
+        refs: unknown_attr(e, "style").unwrap_or_default(),
         style,
         timed: ["begin", "end", "dur"]
             .iter()
@@ -522,28 +553,55 @@ fn span_unknown(e: &UnknownElement) -> SpanInfo {
 struct PArgs<'a> {
     id: Option<&'a str>,
     timing: Timing<'a>,
-    own: Style,
+    own: Style<'a>,
     style_refs: &'a str,
     region_ref: Option<&'a str>,
     preserve: Option<bool>,
-    content: Vec<Inl>,
+    content: Vec<Inl<'a>>,
 }
 
-struct Frame {
+#[derive(Clone, Copy)]
+struct Frame<'a> {
     begin: u128,
     clip_end: Option<u128>,
-    style: Style,
-    region: Option<String>,
+    style: Style<'a>,
+    region: Option<RegionRef>,
     preserve: bool,
     parent_seq: bool,
+}
+
+/// What a `region` attribute names: an index into [`Walk::regions`], or
+/// nothing the document defines.
+#[derive(Clone, Copy)]
+enum RegionRef {
+    Defined(usize),
+    Dangling,
+}
+
+struct Region<'a> {
+    element: &'a RegionElement,
+    resolved: Option<ResolvedRegion<'a>>,
+}
+
+/// A region's style and geometry, worked out at its first use.
+#[derive(Clone, Copy)]
+struct ResolvedRegion<'a> {
+    style: Style<'a>,
+    origin: Option<(Percent, Percent)>,
+    extent: Option<(Percent, Percent)>,
+    /// References in the region's own `style` that name nothing.
+    dangling: usize,
+    /// Lengths not in percentages.
+    lengths: usize,
 }
 
 struct Walk<'a> {
     max_style_depth: usize,
     ctx: TimeContext,
     style_index: BTreeMap<&'a str, &'a StyleElement>,
-    resolved: BTreeMap<String, Style>,
-    regions: Vec<&'a RegionElement>,
+    resolved: BTreeMap<&'a str, Style<'a>>,
+    region_index: BTreeMap<&'a str, usize>,
+    regions: Vec<Region<'a>>,
     out: Flattened,
 }
 
@@ -554,18 +612,25 @@ struct Interval {
 
 impl<'a> Walk<'a> {
     fn report(&mut self, kind: FindingKind, element: Option<&str>) {
+        self.report_times(kind, 1, element);
+    }
+
+    fn report_times(&mut self, kind: FindingKind, occurrences: usize, element: Option<&str>) {
+        if occurrences == 0 {
+            return;
+        }
         if let Some(f) = self.out.findings.iter_mut().find(|f| f.kind == kind) {
-            f.occurrences += 1;
+            f.occurrences += occurrences;
             return;
         }
         self.out.findings.push(Finding {
             kind,
-            occurrences: 1,
+            occurrences,
             first_element: element.map(str::to_string),
         });
     }
 
-    fn resolve_refs(&mut self, refs: &str, element: Option<&str>, depth: usize) -> Style {
+    fn resolve_refs(&mut self, refs: &'a str, element: Option<&str>, depth: usize) -> Style<'a> {
         let mut acc = Style::default();
         let mut visiting = Vec::new();
         for id in refs.split_whitespace() {
@@ -577,19 +642,19 @@ impl<'a> Walk<'a> {
 
     fn resolve_style(
         &mut self,
-        id: &str,
+        id: &'a str,
         element: Option<&str>,
         depth: usize,
-        visiting: &mut Vec<String>,
-    ) -> Style {
+        visiting: &mut Vec<&'a str>,
+    ) -> Style<'a> {
         if let Some(done) = self.resolved.get(id) {
-            return done.clone();
+            return *done;
         }
         let Some(style) = self.style_index.get(id).copied() else {
             self.report(FindingKind::DanglingReference, element);
             return Style::default();
         };
-        if visiting.iter().any(|v| v == id) {
+        if visiting.contains(&id) {
             self.report(FindingKind::StyleCycle, element);
             return Style::default();
         }
@@ -597,7 +662,7 @@ impl<'a> Walk<'a> {
             self.report(FindingKind::StyleChainTooDeep, element);
             return Style::default();
         }
-        visiting.push(id.to_string());
+        visiting.push(id);
         let mut acc = Style::default();
         if let Some(chain) = &style.style {
             for next in chain.split_whitespace() {
@@ -609,7 +674,7 @@ impl<'a> Walk<'a> {
         let mut own = Style::default();
         own.set_attributes(&style.style_attributes);
         acc.overlay(&own);
-        self.resolved.insert(id.to_string(), acc.clone());
+        self.resolved.insert(id, acc);
         acc
     }
 
@@ -629,7 +694,7 @@ impl<'a> Walk<'a> {
         &mut self,
         t: &Timing<'_>,
         base: u128,
-        frame: &Frame,
+        frame: &Frame<'_>,
         leaf: bool,
         element: Option<&str>,
     ) -> Option<Interval> {
@@ -668,45 +733,60 @@ impl<'a> Walk<'a> {
         Some(Interval { begin, end })
     }
 
-    fn region_geometry(
+    fn region_ref(&self, id: &str) -> RegionRef {
+        self.region_index
+            .get(id)
+            .map_or(RegionRef::Dangling, |at| RegionRef::Defined(*at))
+    }
+
+    fn resolve_region(
         &mut self,
-        id: &str,
+        region: RegionRef,
         element: Option<&str>,
-    ) -> Option<(RegionGeometry, Style)> {
-        let region = self
-            .regions
-            .iter()
-            .copied()
-            .find(|r| r.xml_id.as_deref() == Some(id));
-        let Some(region) = region else {
+    ) -> Option<(&'a RegionElement, ResolvedRegion<'a>)> {
+        let RegionRef::Defined(at) = region else {
             self.report(FindingKind::DanglingReference, element);
             return None;
         };
-        let mut style = self.resolve_refs(region.style.as_deref().unwrap_or(""), element, 0);
+        let region = self.regions[at].element;
+        if let Some(done) = self.regions[at].resolved {
+            self.report_times(FindingKind::DanglingReference, done.dangling, element);
+            self.report_times(FindingKind::RegionLengthUnit, done.lengths, element);
+            return Some((region, done));
+        }
+        let refs = region.style.as_deref().unwrap_or("");
+        let mut style = self.resolve_refs(refs, element, 0);
         let mut own = Style::default();
         own.set_attributes(&region.style_attributes);
         style.overlay(&own);
-        let pair = |this: &mut Self, v: &Option<String>| -> Option<(Percent, Percent)> {
-            let v = v.as_deref()?;
-            let mut it = v.split_whitespace();
+        let mut lengths = 0;
+        let mut pair = |v: Option<&str>| -> Option<(Percent, Percent)> {
+            let mut it = v?.split_whitespace();
             let (a, b) = (it.next()?, it.next()?);
             match (Percent::parse(a), Percent::parse(b), it.next()) {
                 (Some(x), Some(y), None) => Some((x, y)),
                 _ => {
-                    this.report(FindingKind::RegionLengthUnit, element);
+                    lengths += 1;
                     None
                 }
             }
         };
-        let geometry = RegionGeometry {
-            id: Some(id.to_string()),
-            origin: pair(self, &style.origin),
-            extent: pair(self, &style.extent),
+        let done = ResolvedRegion {
+            style,
+            origin: pair(style.origin),
+            extent: pair(style.extent),
+            dangling: refs
+                .split_whitespace()
+                .filter(|id| !self.style_index.contains_key(id))
+                .count(),
+            lengths,
         };
-        Some((geometry, style))
+        self.report_times(FindingKind::RegionLengthUnit, lengths, element);
+        self.regions[at].resolved = Some(done);
+        Some((region, done))
     }
 
-    fn walk_body(&mut self, body: &BodyElement) {
+    fn walk_body(&mut self, body: &'a BodyElement) {
         let seq = body.time_container.as_deref() == Some("seq");
         let t = Timing {
             begin: body.begin.as_deref(),
@@ -733,7 +813,7 @@ impl<'a> Walk<'a> {
             begin: iv.begin,
             clip_end: iv.end,
             style,
-            region: body.region.clone(),
+            region: body.region.as_deref().map(|r| self.region_ref(r)),
             preserve: body.xml_space == Some(XmlSpace::Preserve),
             parent_seq: false,
         };
@@ -752,14 +832,14 @@ impl<'a> Walk<'a> {
     fn div_frame(
         &mut self,
         iv: &Interval,
-        parent: &Frame,
-        style_refs: &str,
-        own: &Style,
+        parent: &Frame<'a>,
+        style_refs: &'a str,
+        own: &Style<'a>,
         region: Option<&str>,
         preserve: Option<bool>,
         id: Option<&str>,
-    ) -> Frame {
-        let mut style = parent.style.clone();
+    ) -> Frame<'a> {
+        let mut style = parent.style;
         let refs = self.resolve_refs(style_refs, id, 0);
         style.overlay(&refs);
         style.overlay(own);
@@ -767,7 +847,7 @@ impl<'a> Walk<'a> {
             begin: iv.begin,
             clip_end: iv.end.or(parent.clip_end),
             style,
-            region: region.map(str::to_string).or_else(|| parent.region.clone()),
+            region: region.map(|r| self.region_ref(r)).or(parent.region),
             preserve: preserve.unwrap_or(parent.preserve),
             parent_seq: false,
         }
@@ -775,8 +855,8 @@ impl<'a> Walk<'a> {
 
     fn walk_div(
         &mut self,
-        div: &DivElement,
-        parent: &Frame,
+        div: &'a DivElement,
+        parent: &Frame<'a>,
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
@@ -789,7 +869,7 @@ impl<'a> Walk<'a> {
         };
         let pf = Frame {
             parent_seq,
-            ..clone_frame(parent)
+            ..*parent
         };
         let iv = self.interval(&t, base, &pf, false, id)?;
         let mut own = Style::default();
@@ -798,7 +878,7 @@ impl<'a> Walk<'a> {
             self.report(FindingKind::Hidden, id);
             return iv.end;
         }
-        for name in own.not_carried.clone() {
+        for name in own.not_carried.iter() {
             self.report(FindingKind::StyleNotCarried(name), id);
         }
         let frame = self.div_frame(
@@ -823,7 +903,7 @@ impl<'a> Walk<'a> {
                 _ => None,
             };
         };
-        let nested: Vec<&UnknownElement> = div
+        let nested: Vec<&'a UnknownElement> = div
             .unknown_children
             .iter()
             .filter(|e| is_tt(e, "div"))
@@ -843,7 +923,7 @@ impl<'a> Walk<'a> {
         for n in nested {
             let b = if seq { cursor } else { Some(frame.begin) };
             let Some(b) = b else {
-                self.report(FindingKind::NeverActive, unknown_id(n).as_deref());
+                self.report(FindingKind::NeverActive, unknown_id(n));
                 continue;
             };
             let e = self.walk_div_unknown(n, &frame, b, seq);
@@ -860,14 +940,13 @@ impl<'a> Walk<'a> {
 
     fn walk_div_unknown(
         &mut self,
-        div: &UnknownElement,
-        parent: &Frame,
+        div: &'a UnknownElement,
+        parent: &Frame<'a>,
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
         let seq = unknown_attr(div, "timeContainer") == Some("seq");
-        let id_owned = unknown_id(div);
-        let id = id_owned.as_deref();
+        let id = unknown_id(div);
         let t = Timing {
             begin: unknown_attr(div, "begin"),
             dur: unknown_attr(div, "dur"),
@@ -875,7 +954,7 @@ impl<'a> Walk<'a> {
         };
         let pf = Frame {
             parent_seq,
-            ..clone_frame(parent)
+            ..*parent
         };
         let iv = self.interval(&t, base, &pf, false, id)?;
         let mut own = Style::default();
@@ -884,7 +963,7 @@ impl<'a> Walk<'a> {
             self.report(FindingKind::Hidden, id);
             return iv.end;
         }
-        for name in own.not_carried.clone() {
+        for name in own.not_carried.iter() {
             self.report(FindingKind::StyleNotCarried(name), id);
         }
         let frame = self.div_frame(
@@ -905,7 +984,7 @@ impl<'a> Walk<'a> {
             };
             let b = if seq { cursor } else { Some(frame.begin) };
             let Some(b) = b else {
-                self.report(FindingKind::NeverActive, unknown_id(c).as_deref());
+                self.report(FindingKind::NeverActive, unknown_id(c));
                 continue;
             };
             let e = if is_tt(c, "p") {
@@ -935,8 +1014,8 @@ impl<'a> Walk<'a> {
 
     fn walk_p_typed(
         &mut self,
-        p: &PElement,
-        parent: &Frame,
+        p: &'a PElement,
+        parent: &Frame<'a>,
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
@@ -961,8 +1040,8 @@ impl<'a> Walk<'a> {
 
     fn walk_p_unknown(
         &mut self,
-        p: &UnknownElement,
-        parent: &Frame,
+        p: &'a UnknownElement,
+        parent: &Frame<'a>,
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
@@ -975,7 +1054,7 @@ impl<'a> Walk<'a> {
         };
         let id = unknown_id(p);
         let arg = PArgs {
-            id: id.as_deref(),
+            id,
             timing: t,
             own,
             style_refs: unknown_attr(p, "style").unwrap_or(""),
@@ -988,8 +1067,8 @@ impl<'a> Walk<'a> {
 
     fn emit_p(
         &mut self,
-        arg: PArgs<'_>,
-        parent: &Frame,
+        arg: PArgs<'a>,
+        parent: &Frame<'a>,
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
@@ -1005,21 +1084,15 @@ impl<'a> Walk<'a> {
         let t = &t;
         let pf = Frame {
             parent_seq,
-            ..clone_frame(parent)
+            ..*parent
         };
         let iv = self.interval(t, base, &pf, true, id)?;
         let refs = self.resolve_refs(style_refs, id, 0);
-        let region_id = region_ref
-            .map(str::to_string)
-            .or_else(|| parent.region.clone());
-        let mut style = Style::default();
-        let mut geometry = None;
-        if let Some(rid) = &region_id
-            && let Some((g, rstyle)) = self.region_geometry(rid, id)
-        {
-            style.overlay(&rstyle);
-            geometry = Some(g);
-        }
+        let region = region_ref
+            .map(|r| self.region_ref(r))
+            .or(parent.region)
+            .and_then(|r| self.resolve_region(r, id));
+        let mut style = region.map(|(_, r)| r.style).unwrap_or_default();
         style.overlay(&parent.style);
         style.overlay(&refs);
         style.overlay(&own);
@@ -1039,7 +1112,7 @@ impl<'a> Walk<'a> {
         let mut flow = Flow::default();
         self.flow(&content, &style, preserve, false, id, &mut flow);
         let lines = flow.finish(preserve);
-        for name in style.not_carried.clone() {
+        for name in style.not_carried.iter() {
             self.report(FindingKind::StyleNotCarried(name), id);
         }
         if style.text_align == Some(TextAlign::Justify) {
@@ -1050,7 +1123,11 @@ impl<'a> Walk<'a> {
                 xml_id: id.map(str::to_string),
                 begin_ns: iv.begin,
                 end_ns: end,
-                region: geometry,
+                region: region.map(|(element, resolved)| RegionGeometry {
+                    id: element.xml_id.clone(),
+                    origin: resolved.origin,
+                    extent: resolved.extent,
+                }),
                 text_align: style.text_align,
                 lines,
             });
@@ -1060,8 +1137,8 @@ impl<'a> Walk<'a> {
 
     fn flow(
         &mut self,
-        content: &[Inl],
-        style: &Style,
+        content: &[Inl<'a>],
+        style: &Style<'a>,
         preserve: bool,
         drop_text: bool,
         id: Option<&str>,
@@ -1074,29 +1151,26 @@ impl<'a> Walk<'a> {
                 Inl::Br => flow.line_break(),
                 Inl::Other => self.report(FindingKind::ContentNotCarried, id),
                 Inl::Span(span) => {
-                    let mut s = style.clone();
-                    let refs = self.resolve_refs(&span.refs, span.id.as_deref().or(id), 0);
+                    let mut s = *style;
+                    let refs = self.resolve_refs(span.refs, span.id.or(id), 0);
                     s.overlay(&refs);
                     s.overlay(&span.style);
                     if span.timed {
-                        self.report(FindingKind::SpanTiming, span.id.as_deref().or(id));
+                        self.report(FindingKind::SpanTiming, span.id.or(id));
                     }
                     if s.hidden == Some(true) {
-                        self.report(FindingKind::Hidden, span.id.as_deref().or(id));
+                        self.report(FindingKind::Hidden, span.id.or(id));
                         continue;
                     }
                     let annotation = matches!(
-                        span.style.ruby.as_deref(),
+                        span.style.ruby,
                         Some("text" | "textContainer" | "delimiter")
                     );
                     if annotation {
-                        self.report(FindingKind::Ruby, span.id.as_deref().or(id));
+                        self.report(FindingKind::Ruby, span.id.or(id));
                     }
                     for name in span.style.not_carried.iter().chain(refs.not_carried.iter()) {
-                        self.report(
-                            FindingKind::StyleNotCarried(name),
-                            span.id.as_deref().or(id),
-                        );
+                        self.report(FindingKind::StyleNotCarried(name), span.id.or(id));
                     }
                     s.ruby = None;
                     let keep = span.preserve.unwrap_or(preserve);
@@ -1104,17 +1178,6 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-    }
-}
-
-fn clone_frame(f: &Frame) -> Frame {
-    Frame {
-        begin: f.begin,
-        clip_end: f.clip_end,
-        style: f.style.clone(),
-        region: f.region.clone(),
-        preserve: f.preserve,
-        parent_seq: f.parent_seq,
     }
 }
 
@@ -1137,7 +1200,7 @@ impl Flow {
         self.lines.push(Vec::new());
     }
 
-    fn text(&mut self, text: &str, style: &Style, preserve: bool) {
+    fn text(&mut self, text: &str, style: &Style<'_>, preserve: bool) {
         let (bold, italic, underline) = (
             style.bold.unwrap_or(false),
             style.italic.unwrap_or(false),
@@ -1283,7 +1346,9 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
         }
         _ => {}
     }
-    let (mut style_index, mut regions) = (BTreeMap::new(), Vec::new());
+    let mut style_index = BTreeMap::new();
+    let mut region_index = BTreeMap::new();
+    let mut regions = Vec::new();
     if let Some(head) = &tt.head {
         if let Some(styling) = &head.styling {
             for style in &styling.styles {
@@ -1293,7 +1358,15 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
             }
         }
         if let Some(layout) = &head.layout {
-            regions.extend(layout.regions.iter());
+            for element in &layout.regions {
+                if let Some(id) = element.xml_id.as_deref() {
+                    region_index.entry(id).or_insert(regions.len());
+                }
+                regions.push(Region {
+                    element,
+                    resolved: None,
+                });
+            }
         }
     }
     let mut walk = Walk {
@@ -1301,6 +1374,7 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
         ctx,
         style_index,
         resolved: BTreeMap::new(),
+        region_index,
         regions,
         out,
     };

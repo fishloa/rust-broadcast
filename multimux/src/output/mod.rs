@@ -126,7 +126,9 @@ pub enum OutputKind {
         /// Reconnect timing for a dropped RTMP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
-    /// Push to a remote RTSP server (ANNOUNCE/RECORD). Issue #744.
+    /// Push to a remote RTSP server (ANNOUNCE/RECORD): `rtsp://`, or `rtsps://`
+    /// for RTSP over TLS with the server's certificate verified (feature `tls`).
+    /// Issue #744.
     #[serde(rename = "rtsp_push")]
     RtspPush {
         /// Destination URL of the RTSP server that receives this output.

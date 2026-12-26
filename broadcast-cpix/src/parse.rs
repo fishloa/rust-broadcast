@@ -51,6 +51,26 @@ impl Namespace for Ns {
             _ => Self::Other,
         }
     }
+
+    fn keeps_uri(self) -> bool {
+        self == Self::Other
+    }
+}
+
+impl Ns {
+    fn uri(self) -> Option<&'static str> {
+        match self {
+            Self::None | Self::Other => None,
+            Self::Cpix => Some(NS_CPIX),
+            Self::Pskc => Some(NS_PSKC),
+            Self::Xenc => Some(NS_XENC),
+            Self::Ds => Some(NS_DS),
+        }
+    }
+
+    fn uri_or(self, kept: Option<&String>) -> Option<String> {
+        self.uri().map(str::to_owned).or_else(|| kept.cloned())
+    }
 }
 
 /// Length of a `±HH:MM` timezone suffix.
@@ -640,10 +660,10 @@ fn parse_rule(e: &Elem<Ns>, count: &mut Counter, limits: &Limits) -> Result<Usag
 
 /// §5.2.13.1: an unrecognised filter is kept whole, whatever its namespace.
 fn unknown_filter(e: &Elem<Ns>) -> UnknownFilter {
-    let mut filter = UnknownFilter::new(e.ns_uri.clone(), e.name.clone());
+    let mut filter = UnknownFilter::new(e.ns.uri_or(e.ns_uri.as_ref()), e.name.clone());
     for a in &e.attrs {
         filter.push_attribute(UnknownFilterAttr::new(
-            a.ns_uri.clone(),
+            a.ns.uri_or(a.ns_uri.as_ref()),
             a.name.clone(),
             a.value.clone(),
         ));

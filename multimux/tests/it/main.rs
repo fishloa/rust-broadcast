@@ -4,6 +4,7 @@ mod client_host_concurrent;
 mod closed_captions;
 mod dash_sliding_window;
 mod dashif_ingest_bounds;
+mod dashif_ingest_quiet;
 mod dovi_route;
 mod emsg_mp4box;
 #[cfg(all(feature = "whip", feature = "whep", test))]

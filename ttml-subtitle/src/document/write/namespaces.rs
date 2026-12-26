@@ -1,48 +1,38 @@
 use super::super::*;
-use super::elements::*;
+use super::elements::serialize_opt_attr;
 use super::helpers::*;
 
+use alloc::borrow::Cow;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::ToString;
 use broadcast_common::xml_chars::WriteOutcome;
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::name::QName;
 
 // ─── XML Serialization Functions ──────────────────────────────────
 
-/// A document-wide `xmlns:` prefix map, built once by
-/// [`Document::to_xml`] before serialization so every namespace the
-/// document carried is declared exactly once on `<tt>` and each preserved
-/// prefix keeps its original binding where possible (#1110/TT-W1).
+/// The document's `xmlns:` declarations, all written on `<tt>`: one prefix,
+/// one URI, for the whole document, and a prefix for every URI a prefixed name
+/// needs. Names are then written by URI, so none can move to another
+/// namespace, whatever its original scope was (#1110/TT-W1, #5233).
 ///
 /// The five core bindings (`xmlns=`, `xmlns:tt`, `xmlns:ttp`, `xmlns:tts`,
-/// `xmlns:ttm`) are always emitted first — matching the pre-#1110 output
-/// byte-for-byte. Well-known extension namespaces (tts: audio, IMSC,
-/// EBU-TT, SMPTE-TT, XLink) are appended on demand whenever the document
-/// uses them; preserved foreign namespaces are appended in document order
-/// with their original prefixes. A foreign URI whose original prefix is
-/// already taken by a different URI gets a generated `ttmfallbackN`
-/// prefix: the URI round-trips unchanged, only the prefix spelling
-/// differs (XML forbids one prefix bound to two URIs at the same time).
-pub(crate) struct NamespaceMap {
-    /// `(prefix, uri)` pairs in declaration order (core bindings first).
-    pub(crate) bindings: Vec<(String, String)>,
+/// `xmlns:ttm`) come first and belong to the crate, as does the conventional
+/// prefix of an extension namespace a modeled name uses (tts: audio, IMSC,
+/// EBU-TT, SMPTE-TT, XLink). A prefix the document bound to several URIs goes
+/// to the one it was rebound to last; the others are written under a generated
+/// `ttmfallbackN` prefix.
+pub(crate) struct NamespaceMap<'a> {
+    /// The declarations after the five core ones, in the order they are written.
+    extra: Vec<(Cow<'a, str>, &'a str)>,
+    uri_of: BTreeMap<Cow<'a, str>, &'a str>,
+    prefix_of: BTreeMap<&'a str, Cow<'a, str>>,
     /// The default namespace currently in scope during serialization (`""` =
     /// none): the TT namespace from `<tt>`, temporarily replaced while writing
     /// an unprefixed unmodeled element that carries its own `xmlns`.
     pub(crate) default_ns: String,
-    /// `xmlns:` declarations that were scoped below `<tt>` (foreign
-    /// attributes or unknown elements carrying their own declarations).
-    /// Re-emitted on `<tt>` so the document stays namespace-equivalent
-    /// even though the original scope was narrower (TTML2 §7.2, #1110).
-    pub(crate) scoped: Vec<(String, String)>,
-    /// Scope-narrowing `xmlns:` overrides recorded in document order. XML
-    /// NS 1.0 resolves a prefix on an element to the *last* matching
-    /// declaration in document order, so when one prefix was overridden at
-    /// several scopes the final URI per prefix is re-emitted last on `<tt>`,
-    /// which makes every foreign attribute, element and text node re-parse
-    /// with exactly the namespace it had originally (#1110/TT-W1).
-    pub(crate) last_wins: Vec<(String, String)>,
 }
 
 /// The five core bindings always declared on `<tt>` (TTML2 §5.3).
@@ -68,176 +58,240 @@ pub(crate) const KNOWN_FOREIGN_NAMESPACES: &[(&str, &str)] = &[
     ("xlink", NS_XLINK),
 ];
 
-impl NamespaceMap {
-    /// The map with only the five core bindings; extension bindings are
-    /// added on demand during the collection pass or on first use.
-    pub(crate) fn new() -> Self {
-        NamespaceMap {
-            bindings: KEY_BINDINGS
-                .iter()
-                .map(|(p, u)| (String::from(*p), String::from(*u)))
-                .collect(),
-            default_ns: String::from(NS_TT),
-            scoped: Vec::new(),
-            last_wins: Vec::new(),
+fn conventional_prefix(uri: &str) -> Option<&'static str> {
+    KNOWN_FOREIGN_NAMESPACES
+        .iter()
+        .find(|(_, known)| *known == uri)
+        .map(|(prefix, _)| *prefix)
+}
+
+/// Whether `name` can stand in a tag as one half of a qualified name: the
+/// reader would end it, or the tag, at any of the excluded characters.
+fn is_name_part(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['!', '?'])
+        && !name.contains(|c: char| {
+            c.is_ascii_whitespace() || matches!(c, ':' | '/' | '<' | '>' | '=' | '"' | '\'')
+        })
+}
+
+/// What the document asks of its declarations, gathered by
+/// [`collect_namespaces`].
+pub(super) struct NamespacePlan<'a> {
+    bindings: Vec<(Cow<'a, str>, &'a str)>,
+    index: BTreeMap<Cow<'a, str>, usize>,
+    /// Prefixes rebound to a URI other than their first, with the last such
+    /// URI and when it was seen.
+    rebound: BTreeMap<&'a str, (&'a str, usize)>,
+    rebindings: usize,
+    /// Extension namespaces whose names are written with their conventional
+    /// prefix.
+    modeled: BTreeSet<&'static str>,
+    /// URIs a prefixed name is in, in document order.
+    used: Vec<&'a str>,
+    seen: BTreeSet<&'a str>,
+    /// How many prefixes a URI has.
+    prefixes: BTreeMap<&'a str, usize>,
+    fallbacks: usize,
+}
+
+impl<'a> NamespacePlan<'a> {
+    fn new() -> Self {
+        let mut plan = NamespacePlan {
+            bindings: Vec::new(),
+            index: BTreeMap::new(),
+            rebound: BTreeMap::new(),
+            rebindings: 0,
+            modeled: BTreeSet::new(),
+            used: Vec::new(),
+            seen: BTreeSet::new(),
+            prefixes: BTreeMap::new(),
+            fallbacks: 0,
+        };
+        for (prefix, uri) in KEY_BINDINGS {
+            plan.bind(Cow::Borrowed(prefix), uri);
+        }
+        plan
+    }
+
+    fn bind(&mut self, prefix: Cow<'a, str>, uri: &'a str) {
+        self.index.insert(prefix.clone(), self.bindings.len());
+        self.bindings.push((prefix, uri));
+        *self.prefixes.entry(uri).or_default() += 1;
+    }
+
+    /// The document binds `prefix` to `uri` somewhere. A `declared` binding may
+    /// take the prefix from an earlier one.
+    fn claim(&mut self, prefix: &'a str, uri: &'a str, declared: bool) {
+        if !is_name_part(prefix)
+            || matches!(prefix, "xml" | "xmlns")
+            || matches!(uri, "" | NS_XML | NS_XMLNS)
+        {
+            return;
+        }
+        let Some(&at) = self.index.get(prefix) else {
+            self.bind(Cow::Borrowed(prefix), uri);
+            return;
+        };
+        if declared
+            && self.bindings[at].1 != uri
+            && self
+                .rebound
+                .get(prefix)
+                .is_none_or(|(last, _)| *last != uri)
+        {
+            self.rebindings += 1;
+            self.rebound.insert(prefix, (uri, self.rebindings));
         }
     }
 
+    /// A modeled name in the extension namespace `uri` is written.
+    pub(super) fn model(&mut self, uri: &'static str) {
+        if let Some(prefix) = conventional_prefix(uri) {
+            self.modeled.insert(prefix);
+            self.claim(prefix, uri, false);
+        }
+    }
+
+    /// A preserved name in `uri` is written with a prefix, `prefix` if it can be.
+    pub(super) fn name(&mut self, prefix: Option<&'a str>, uri: Option<&'a str>) {
+        let Some(uri) = uri.filter(|uri| !matches!(*uri, "" | NS_XML | NS_XMLNS)) else {
+            return;
+        };
+        if self.seen.insert(uri) {
+            self.used.push(uri);
+        }
+        if let Some(prefix) = prefix {
+            self.claim(prefix, uri, false);
+        }
+    }
+
+    /// `declarations` are in scope on some element.
+    pub(super) fn scope(&mut self, declarations: &'a [(String, String)]) {
+        for (prefix, uri) in declarations {
+            self.claim(prefix, uri, true);
+        }
+    }
+
+    /// Declare `uri` under its conventional prefix if that is free, else under
+    /// a generated one, unless it has a prefix already.
+    fn cover(&mut self, uri: &'a str) {
+        if self.prefixes.get(uri).is_some_and(|n| *n > 0) {
+            return;
+        }
+        if let Some(prefix) = conventional_prefix(uri)
+            && !self.index.contains_key(prefix)
+        {
+            self.bind(Cow::Borrowed(prefix), uri);
+            return;
+        }
+        loop {
+            let prefix = format!("{FALLBACK_PREFIX}{}", self.fallbacks);
+            self.fallbacks += 1;
+            if !self.index.contains_key(prefix.as_str()) {
+                self.bind(Cow::Owned(prefix), uri);
+                return;
+            }
+        }
+    }
+
+    /// Give `prefix` to `uri`; the URI that had it keeps a prefix.
+    fn take_over(&mut self, prefix: &str, uri: &'a str) {
+        let Some(&at) = self.index.get(prefix) else {
+            return;
+        };
+        let previous = core::mem::replace(&mut self.bindings[at].1, uri);
+        *self.prefixes.entry(uri).or_default() += 1;
+        if let Some(count) = self.prefixes.get_mut(previous) {
+            *count -= 1;
+        }
+        self.cover(previous);
+    }
+
+    fn finish(mut self) -> NamespaceMap<'a> {
+        let mut rebound: Vec<_> = core::mem::take(&mut self.rebound).into_iter().collect();
+        rebound.sort_by_key(|(_, (_, at))| *at);
+        for (prefix, (uri, _)) in rebound {
+            let reserved = KEY_BINDINGS.iter().any(|(core, _)| *core == prefix)
+                || self.modeled.contains(prefix);
+            if reserved {
+                self.cover(uri);
+            } else {
+                self.take_over(prefix, uri);
+            }
+        }
+        for (prefix, uri) in KNOWN_FOREIGN_NAMESPACES {
+            if self.modeled.contains(prefix) {
+                self.take_over(prefix, uri);
+            }
+        }
+        for uri in core::mem::take(&mut self.used) {
+            self.cover(uri);
+        }
+        let mut prefix_of = BTreeMap::new();
+        for (prefix, uri) in &self.bindings {
+            if !prefix.is_empty() {
+                prefix_of.entry(*uri).or_insert_with(|| prefix.clone());
+            }
+        }
+        NamespaceMap {
+            uri_of: self.bindings.iter().cloned().collect(),
+            prefix_of,
+            extra: self.bindings.split_off(KEY_BINDINGS.len()),
+            default_ns: String::from(NS_TT),
+        }
+    }
+}
+
+impl NamespaceMap<'_> {
     /// The declarations to write after the five fixed core bindings.
     pub(crate) fn extra_bindings(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.bindings[KEY_BINDINGS.len()..]
-            .iter()
-            .map(|(p, u)| (p.as_str(), u.as_str()))
+        self.extra.iter().map(|(p, u)| (p.as_ref(), *u))
     }
 
-    /// Declare a crate-modeled extension namespace under its conventional
-    /// prefix (no-op if already declared or the URI is core/unknown).
-    pub(crate) fn add_well_known(&mut self, uri: &str) {
-        if self.prefix_for(uri).is_some() {
-            return;
-        }
-        if let Some((prefix, _)) = KNOWN_FOREIGN_NAMESPACES.iter().find(|(_, u)| *u == uri) {
-            self.add_binding(prefix, uri);
-        }
-    }
-
-    /// Record a preserved original binding. Core bindings may never be
-    /// clobbered; a well-known or already-used prefix claiming a different
-    /// URI falls through to [`NamespaceMap::add_fallback`].
-    pub(crate) fn add_binding(&mut self, prefix: &str, uri: &str) {
-        if prefix.is_empty() || KEY_BINDINGS.iter().any(|(p, _)| *p == prefix) {
-            return;
-        }
-        if let Some((_, bound)) = self.bindings.iter().find(|(p, _)| p == prefix) {
-            if bound != uri {
-                if self.scoped.iter().any(|(p, u)| p == prefix && u == bound) {
-                    // `uri` is the prefix's original binding and `bound` is
-                    // an inner-scope override recorded in `scoped`: register
-                    // the original under a fallback so the override can take
-                    // the prefix verbatim on `<tt>` (#1110/TT-W1).
-                    self.add_fallback(uri);
-                }
-                return;
-            }
-            return;
-        }
-        self.bindings
-            .push((String::from(prefix), String::from(uri)));
-    }
-
-    /// Bind `uri` under its conventional prefix if free, else under a
-    /// generated `ttmfallbackN` (never overwrites an existing binding).
-    pub(crate) fn add_fallback(&mut self, uri: &str) {
-        self.add_fallback_excluding(uri, None)
-    }
-
-    /// [`NamespaceMap::add_fallback`], ignoring a binding that is about to be
-    /// taken over by another URI (the self-heal pass in
-    /// [`collect_namespaces`] replaces a prefix's URI, so the previous owner
-    /// must still get a declaration of its own even though it currently owns
-    /// `exclude_prefix`).
-    pub(crate) fn add_fallback_excluding(&mut self, uri: &str, exclude_prefix: Option<&str>) {
-        let covered = self
-            .bindings
-            .iter()
-            .any(|(p, u)| u == uri && exclude_prefix.is_none_or(|excluded| p != excluded));
-        if covered {
-            return;
-        }
-        if let Some((prefix, _)) = KNOWN_FOREIGN_NAMESPACES.iter().find(|(_, u)| *u == uri)
-            && !self.bindings.iter().any(|(p, _)| p == prefix)
-        {
-            self.bindings
-                .push((String::from(*prefix), String::from(uri)));
-            return;
-        }
-        for n in 0u32.. {
-            let prefix = format!("{FALLBACK_PREFIX}{n}");
-            if !self.bindings.iter().any(|(p, _)| p == &prefix) {
-                self.bindings.push((prefix, String::from(uri)));
-                return;
-            }
-        }
-    }
-
-    /// Record an `xmlns:` declaration that scoped below `<tt>`. A
-    /// declaration equal to an existing binding is a no-op; a *new* URI for
-    /// an already-owned prefix is an inner-scope override, recorded in
-    /// `scoped` (re-emitted on `<tt>`, which only widens the scope) and in
-    /// document order in `last_wins` for the self-heal pass in
-    /// [`collect_namespaces`] (#1110/TT-W1).
-    pub(crate) fn add_scoped(&mut self, prefix: &str, uri: &str) {
-        if prefix == "xml" || prefix == "xmlns" || uri == NS_XML || uri == NS_XMLNS {
-            return;
-        }
-        // Already a `<tt>` declaration of this exact pair (core binding,
-        // collected foreign binding, or earlier capture): nothing to record.
-        if self.bindings.iter().any(|(p, u)| p == prefix && u == uri) {
-            return;
-        }
-        if self.scoped.iter().any(|(p, u)| p == prefix && u == uri) {
-            return;
-        }
-        // An earlier recorded override of this prefix was an outer-scope
-        // binding superseded by this one in document order; drop it (the
-        // surviving record is the last one, see `last_wins`).
-        if let Some(prev) = self.scoped.iter().position(|(p, _)| p == prefix) {
-            self.scoped.remove(prev);
-        }
-        if self.bindings.iter().any(|(p, _)| p == prefix) {
-            self.scoped.push((String::from(prefix), String::from(uri)));
+    /// The qualified name of `local` in the namespace `uri`: under `prefix`
+    /// when that is bound to `uri`, else under the prefix that is.
+    pub(crate) fn qualified(
+        &self,
+        prefix: Option<&str>,
+        uri: &str,
+        local: &str,
+    ) -> core::result::Result<String, WriteRefusal> {
+        let bound = if uri == NS_XML {
+            Some("xml")
         } else {
-            self.bindings
-                .push((String::from(prefix), String::from(uri)));
-        }
-        if let Some(prev) = self.last_wins.iter().position(|(p, _)| p == prefix) {
-            self.last_wins.remove(prev);
-        }
-        self.last_wins
-            .push((String::from(prefix), String::from(uri)));
-    }
-
-    /// The prefix currently bound to `uri`, if any.
-    pub(crate) fn prefix_for(&self, uri: &str) -> Option<&str> {
-        self.bindings
-            .iter()
-            .find(|(_, u)| u == uri)
-            .map(|(p, _)| p.as_str())
-    }
-
-    /// The prefix to write for a preserved attribute or element: the
-    /// recorded original binding when it matches, else the first binding
-    /// for the URI, else a fallback bound on the spot (self-healing for
-    /// struct-built trees; `to_xml`'s collection pass declares everything
-    /// up front, so normally the first two arms always hit).
-    pub(crate) fn prefix_for_attr(&mut self, attr: &ForeignAttribute) -> String {
-        let uri = match attr.namespace.as_deref() {
-            Some(uri) => uri,
-            None => return String::new(),
+            prefix
+                .filter(|p| !p.is_empty() && self.uri_of.get(*p) == Some(&uri))
+                .or_else(|| self.prefix_of.get(uri).map(Cow::as_ref))
         };
-        // The `xml` prefix is bound to the XML namespace by definition and no
-        // other prefix may be (Namespaces in XML 1.0 §3): never declare one.
-        if uri == NS_XML {
-            return String::from("xml");
+        match bound {
+            Some(bound) if !local.is_empty() => checked(format!("{bound}:{local}"), local),
+            _ => Err(unwritable(local)),
         }
-        // A scoped override of this prefix (recorded by `add_scoped`) wins
-        // for the prefix spelling the attribute originally used, so an
-        // inner-scope `xmlns:v` re-binding is reproduced verbatim.
-        if let Some(prefix) = attr.prefix.as_deref()
-            && self.scoped.iter().any(|(p, u)| p == prefix && u == uri)
-        {
-            return String::from(prefix);
+    }
+
+    /// The namespace `name`, an attribute name as written, is in.
+    fn namespace_of<'n>(&'n self, name: &'n str) -> (&'n str, &'n str) {
+        match name.split_once(':') {
+            Some(("xml", local)) => (NS_XML, local),
+            Some(("xmlns", local)) => (NS_XMLNS, local),
+            Some((prefix, local)) => (self.uri_of.get(prefix).copied().unwrap_or(""), local),
+            None => ("", name),
         }
-        if let Some(prefix) = attr.prefix.as_deref()
-            && self.bindings.iter().any(|(p, u)| p == prefix && u == uri)
-        {
-            return String::from(prefix);
-        }
-        if let Some(prefix) = self.prefix_for(uri) {
-            return String::from(prefix);
-        }
-        self.add_fallback(uri);
-        String::from(self.prefix_for(uri).unwrap_or(FALLBACK_PREFIX))
+    }
+}
+
+pub(crate) fn unwritable(name: &str) -> WriteRefusal {
+    WriteRefusal::Write(format!("{name:?} cannot be written as an XML name"))
+}
+
+/// `name`, if a reader takes it whole and finds `local` in it.
+pub(crate) fn checked(name: String, local: &str) -> core::result::Result<String, WriteRefusal> {
+    let read = QName(&name);
+    if read.local_name().into_inner() == local && local.split(':').all(is_name_part) {
+        Ok(name)
+    } else {
+        Err(unwritable(local))
     }
 }
 
@@ -348,26 +402,43 @@ pub(crate) fn push_attr(t: &mut BytesStart<'_>, name: &str, value: &str) {
 }
 
 /// Write preserved foreign attributes at the end of an element's opening
-/// tag (TTML2 §7.2, #1110/TT-W1). Never skips one: an attribute whose
-/// namespace is undeclared (only possible for trees built through the
-/// struct API without going through `to_xml`'s collection pass) still
-/// gets written under a fallback prefix.
+/// tag (TTML2 §7.2, #1110/TT-W1). One that names an attribute the tag already
+/// has, or that has no XML name, is refused: no reader would take the element.
 pub(crate) fn serialize_ns_attrs(
     t: &mut BytesStart<'_>,
     attrs: &[ForeignAttribute],
-    ns: &mut NamespaceMap,
+    ns: &NamespaceMap<'_>,
 ) -> WriteOutcome {
+    if attrs.is_empty() {
+        return Ok(());
+    }
+    let written: Vec<String> = t
+        .attributes()
+        .flatten()
+        .map(|a| String::from(a.key.into_inner()))
+        .collect();
+    let mut taken: BTreeSet<(&str, &str)> =
+        written.iter().map(|name| ns.namespace_of(name)).collect();
     for attr in attrs {
-        match attr.namespace.as_deref() {
-            // Unprefixed attribute in no namespace (struct-built trees only;
-            // a parsed document's unprefixed attributes are in the element's
-            // default namespace and are modeled fields, never foreign).
-            None => push_attr(t, &attr.local_name, &attr.value),
-            Some(_uri) => {
-                let prefix = ns.prefix_for_attr(attr);
-                push_attr(t, &format!("{prefix}:{}", attr.local_name), &attr.value);
-            }
+        let uri = attr.namespace.as_deref().unwrap_or("");
+        let local = attr.local_name.as_str();
+        let name = if uri.is_empty() {
+            checked(String::from(local), local).and_then(|name| {
+                if name == "xmlns" {
+                    Err(unwritable(local))
+                } else {
+                    Ok(name)
+                }
+            })?
+        } else {
+            ns.qualified(attr.prefix.as_deref(), uri, local)?
+        };
+        if !taken.insert((uri, local)) {
+            return Err(WriteRefusal::Write(format!(
+                "an element has two attributes {name:?}"
+            )));
         }
+        push_attr(t, &name, &attr.value);
     }
     Ok(())
 }
@@ -390,35 +461,29 @@ pub(crate) fn serialize_xml_base(t: &mut BytesStart<'_>, base: &Option<String>) 
     serialize_opt_attr(t, "xml:base", base)
 }
 
-/// Walk the whole document once in document order and build the namespace
-/// map: every preserved original prefix binding is recorded (preserving the
-/// spelling used in the source), and every namespace the document merely
-/// *uses* (a modeled extension attribute, an IMSC/EBU/SMPTE/XLink value) is
-/// declared under its conventional prefix. A preserved prefix that collides
-/// with a different URI gets a `ttmfallbackN` binding so nothing is lost.
+/// Walk the whole document once and plan its declarations: every binding the
+/// document carried, every namespace a preserved name is in, and every
+/// extension namespace a modeled name uses.
 /// Iterative: span/metadata chains built via the struct API are unbounded.
-pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
-    let mut ns = NamespaceMap::new();
+pub(crate) fn collect_namespaces(tt: &TtElement) -> NamespaceMap<'_> {
+    let mut ns = NamespacePlan::new();
 
-    // Element-level extension attributes modeled by the crate.
-    for attrs in [
+    if [
         &tt.ittp_active_area,
         &tt.ittp_aspect_ratio,
         &tt.ittp_progressively_decodable,
-    ] {
-        if attrs.is_some() {
-            ns.add_well_known(NS_ITTP);
-        }
-    }
-    if tt.tts_extent.is_some() {
-        ns.add_well_known(NS_TTS);
+    ]
+    .iter()
+    .any(|value| value.is_some())
+    {
+        ns.model(NS_ITTP);
     }
 
     let mut stack: Vec<WalkNode> = alloc::vec![WalkNode::Tt(tt)];
     while let Some(node) = stack.pop() {
         match node {
             WalkNode::Tt(tt) => {
-                register_scoped(&mut ns, tt.scoped_namespaces.as_deref().unwrap_or_default());
+                ns.scope(tt.scoped_namespaces.as_deref().unwrap_or_default());
                 push_attrs(&mut ns, &tt.foreign_attributes);
                 for u in &tt.unknown_children {
                     stack.push(WalkNode::Unknown(u));
@@ -469,7 +534,7 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 push_attrs(&mut ns, &div.foreign_attributes);
                 style_attrs_namespaces(&div.style_attributes, &mut ns);
                 if div.smpte_background_image.is_some() {
-                    ns.add_well_known(NS_SMPTE);
+                    ns.model(NS_SMPTE);
                 }
                 for u in &div.unknown_children {
                     stack.push(WalkNode::Unknown(u));
@@ -524,16 +589,13 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
             WalkNode::Image(img) => {
                 push_attrs(&mut ns, &img.foreign_attributes);
                 style_attrs_namespaces(&img.style_attributes, &mut ns);
-                if img.tts_extent.is_some() {
-                    ns.add_well_known(NS_TTS);
-                }
                 if img.xlink_href.is_some()
                     || img.xlink_role.is_some()
                     || img.xlink_arcrole.is_some()
                     || img.xlink_title.is_some()
                     || img.xlink_show.is_some()
                 {
-                    ns.add_well_known(NS_XLINK);
+                    ns.model(NS_XLINK);
                 }
                 for u in &img.unknown_children {
                     stack.push(WalkNode::Unknown(u));
@@ -569,7 +631,7 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
             WalkNode::Meta(meta) => match meta {
                 MetadataChild::Metadata(m) => {
                     push_attrs(&mut ns, &m.foreign_attributes);
-                    register_scoped(&mut ns, m.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.scope(m.scoped_namespaces.as_deref().unwrap_or_default());
                     for c in &m.children {
                         stack.push(WalkNode::Meta(c));
                     }
@@ -581,14 +643,14 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 | MetadataChild::TtmDesc(t)
                 | MetadataChild::TtmCopyright(t) => {
                     push_attrs(&mut ns, &t.foreign_attributes);
-                    register_scoped(&mut ns, t.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.scope(t.scoped_namespaces.as_deref().unwrap_or_default());
                     for u in &t.unknown_children {
                         stack.push(WalkNode::Unknown(u));
                     }
                 }
                 MetadataChild::TtmAgent(a) => {
                     push_attrs(&mut ns, &a.foreign_attributes);
-                    register_scoped(&mut ns, a.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.scope(a.scoped_namespaces.as_deref().unwrap_or_default());
                     for n in &a.names {
                         stack.push(WalkNode::Name(n));
                     }
@@ -601,10 +663,7 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 }
                 MetadataChild::TtmItem(item) => {
                     push_attrs(&mut ns, &item.foreign_attributes);
-                    register_scoped(
-                        &mut ns,
-                        item.scoped_namespaces.as_deref().unwrap_or_default(),
-                    );
+                    ns.scope(item.scoped_namespaces.as_deref().unwrap_or_default());
                     for i in &item.items {
                         stack.push(WalkNode::Item(i));
                     }
@@ -614,8 +673,8 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 }
                 MetadataChild::EbuttmDocumentMetadata(eb) => {
                     push_attrs(&mut ns, &eb.foreign_attributes);
-                    register_scoped(&mut ns, eb.scoped_namespaces.as_deref().unwrap_or_default());
-                    ns.add_well_known(NS_EBUTTM);
+                    ns.scope(eb.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.model(NS_EBUTTM);
                     for c in &eb.children {
                         stack.push(WalkNode::Meta(c));
                     }
@@ -625,16 +684,13 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 }
                 MetadataChild::EbuttmConformsToStandard(cs) => {
                     push_attrs(&mut ns, &cs.foreign_attributes);
-                    register_scoped(&mut ns, cs.scoped_namespaces.as_deref().unwrap_or_default());
-                    ns.add_well_known(NS_EBUTTM);
+                    ns.scope(cs.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.model(NS_EBUTTM);
                 }
                 MetadataChild::IttmAltText(alt) => {
                     push_attrs(&mut ns, &alt.foreign_attributes);
-                    register_scoped(
-                        &mut ns,
-                        alt.scoped_namespaces.as_deref().unwrap_or_default(),
-                    );
-                    ns.add_well_known(NS_ITTM);
+                    ns.scope(alt.scoped_namespaces.as_deref().unwrap_or_default());
+                    ns.model(NS_ITTM);
                     for u in &alt.unknown_children {
                         stack.push(WalkNode::Unknown(u));
                     }
@@ -645,17 +701,14 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
             },
             WalkNode::Name(n) => {
                 push_attrs(&mut ns, &n.foreign_attributes);
-                register_scoped(&mut ns, n.scoped_namespaces.as_deref().unwrap_or_default());
+                ns.scope(n.scoped_namespaces.as_deref().unwrap_or_default());
                 for u in &n.unknown_children {
                     stack.push(WalkNode::Unknown(u));
                 }
             }
             WalkNode::Item(item) => {
                 push_attrs(&mut ns, &item.foreign_attributes);
-                register_scoped(
-                    &mut ns,
-                    item.scoped_namespaces.as_deref().unwrap_or_default(),
-                );
+                ns.scope(item.scoped_namespaces.as_deref().unwrap_or_default());
                 for i in &item.items {
                     stack.push(WalkNode::Item(i));
                 }
@@ -758,6 +811,10 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
             }
             WalkNode::Font(font) => {
                 push_attrs(&mut ns, &font.foreign_attributes);
+                for a in &font.animations {
+                    let AnimationChild::Set(set) = a;
+                    stack.push(WalkNode::Set(set));
+                }
                 for s in &font.sources {
                     stack.push(WalkNode::Source(s));
                 }
@@ -784,9 +841,9 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
                 // The subtree's own scope declarations first: the local
                 // scope must win over bindings inherited from ancestors
                 // (#1110/TT-W1).
-                register_scoped(&mut ns, u.scoped_namespaces.as_deref().unwrap_or_default());
-                if let (Some(prefix), Some(uri)) = (u.prefix.as_deref(), u.namespace.as_deref()) {
-                    ns.add_binding(prefix, uri);
+                ns.scope(u.scoped_namespaces.as_deref().unwrap_or_default());
+                if let Some(prefix) = u.prefix.as_deref().filter(|p| !p.is_empty()) {
+                    ns.name(Some(prefix), u.namespace.as_deref());
                 }
                 push_attrs(&mut ns, &u.attributes);
                 for c in &u.children {
@@ -798,51 +855,5 @@ pub(crate) fn collect_namespaces(tt: &mut TtElement) -> NamespaceMap {
         }
     }
 
-    // Final self-heal pass (XML NS 1.0 "last one wins"): for each prefix an
-    // element re-declared mid-document, the *document-order-last* override
-    // wins for every foreign node after it, including nodes whose captured
-    // prefix was computed under an outer binding. Re-associate such nodes
-    // (attributes, unknown elements and their subtrees) with the winning URI
-    // and make sure that URI owns the prefix on `<tt>` — moving the previous
-    // owner to a `ttmfallbackN` binding — so the whole document re-parses
-    // with exactly the namespaces it resolved to originally (#1110/TT-W1).
-    let overrides: Vec<(String, String)> = core::mem::take(&mut ns.last_wins);
-    for (prefix, uri) in &overrides {
-        if KEY_BINDINGS.iter().any(|(p, _)| p == prefix) {
-            // The five core bindings are written unconditionally by the
-            // serializer, so a foreign URI may never take one over: give it a
-            // fallback binding and keep every core declaration intact.
-            ns.add_fallback(uri);
-            ns.scoped.retain(|(p, _)| p != prefix);
-            continue;
-        }
-        let owner_index = ns.bindings.iter().position(|(p, _)| p == prefix);
-        let wins_uri = match owner_index {
-            Some(index) => {
-                let previous = ns.bindings[index].1.clone();
-                if previous == *uri {
-                    uri.clone()
-                } else {
-                    // The override wins the prefix on `<tt>`. Hand whatever
-                    // URI previously owned it here to a `ttmfallbackN`
-                    // binding (outer-scope content still needs a binding for
-                    // it), unless it already has a non-colliding one.
-                    // `previous` still owns `prefix` at this point, so ask
-                    // whether any *other* binding already covers it before
-                    // handing it a fresh one.
-                    ns.add_fallback_excluding(&previous, Some(prefix));
-                    ns.bindings[index].1 = uri.clone();
-                    uri.clone()
-                }
-            }
-            None => continue,
-        };
-        // Drop any `scoped` re-emission for this prefix: the winning URI now
-        // owns the single `<tt>` declaration (double declarations of one
-        // prefix are not well-formed XML).
-        ns.scoped.retain(|(p, _)| p != prefix);
-        heal_last_wins(tt, prefix, &wins_uri);
-    }
-
-    ns
+    ns.finish()
 }

@@ -1,4 +1,4 @@
-//! Pull parsing over [`quick_xml::NsReader`] events.
+//! Pull parsing over [`ScopedReader`] events.
 //!
 //! The TTML parsers in [`crate::document`] consume this event stream directly
 //! into their typed structs in one pass: [`Pull::next`] hands a parser the next
@@ -10,7 +10,7 @@
 //!
 //! The lexing, entity and character reference resolution, attribute-value
 //! normalization, end-tag matching and namespace resolution are all quick-xml's
-//! (`NsReader::read_resolved_event`, `resolve_attribute`, `bindings_of`); the
+//! (through [`ScopedReader`], which resolves each declaration once); the
 //! only work done here is to hand the parsers each event in a convenient shape.
 //!
 //! Strictness matches the `roxmltree` parser this replaced: a `<!DOCTYPE>`
@@ -18,30 +18,43 @@
 //! unbound namespace prefix, a second root element or content outside the root
 //! is an error, never silently accepted.
 
+use alloc::rc::Rc;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
 
-use broadcast_common::xml_chars::{TagAttribute, XmlBudget, XmlCharError, XmlLimits};
-use quick_xml::NsReader;
+use broadcast_common::xml_chars::{XmlBudget, XmlLimits};
+use broadcast_common::xml_reader::{PrefixBinding, ScopedAttribute, ScopedReader};
+use broadcast_core::error::LimitExceeded;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::PrefixDeclaration;
 
 use crate::document::XmlDeclaration;
 use crate::error::{Error, Result};
 
+/// The document's tally, shared with every start tag so a parser that copies
+/// namespace text into the model counts it. A refusal is raised by the next
+/// event read, and every parse reads one more event ([`Pull::finish`]).
+#[derive(Debug)]
+struct Tally {
+    budget: RefCell<XmlBudget>,
+    refused: Cell<Option<LimitExceeded>>,
+}
+
 /// The start tag of the element currently being parsed.
 #[derive(Debug)]
 pub(crate) struct StartTag {
-    namespace: Option<String>,
+    namespace: Option<Arc<str>>,
     /// The element name's own prefix as written (`None` for an unprefixed
     /// name, i.e. one in the default namespace).
     prefix: Option<String>,
     local: String,
-    attributes: Vec<TagAttribute>,
+    attributes: Vec<ScopedAttribute>,
     /// Named (non-default) namespace bindings in scope on this element,
     /// innermost first: the element's own declarations in document order, then
     /// each ancestor's that are not shadowed.
-    scope: Vec<(String, String)>,
+    scope: Arc<[PrefixBinding]>,
+    tally: Rc<Tally>,
     /// Self-closing (`<x/>`): no content and no end tag follows.
     empty: bool,
     /// Per-attribute "a parser read this" flags (parallel to `attributes`),
@@ -49,7 +62,7 @@ pub(crate) struct StartTag {
     /// element's own fields are filled is an attribute the crate does not
     /// model on that element and must be preserved as foreign (TTML2 §7.2,
     /// #1110/TT-W1).
-    consumed: core::cell::RefCell<Vec<bool>>,
+    consumed: RefCell<Vec<bool>>,
 }
 
 impl StartTag {
@@ -61,6 +74,23 @@ impl StartTag {
     /// The resolved namespace URI, if any.
     pub(crate) fn namespace(&self) -> Option<&str> {
         self.namespace.as_deref()
+    }
+
+    /// The resolved namespace URI as the reader shares it.
+    pub(crate) fn shared_namespace(&self) -> Option<&Arc<str>> {
+        self.namespace.as_ref()
+    }
+
+    /// Count `bytes` of namespace text about to be copied into the model;
+    /// `false` means the copy must not be made.
+    pub(crate) fn admit_namespace(&self, bytes: usize) -> bool {
+        match self.tally.budget.borrow_mut().admit_namespace(bytes) {
+            Ok(()) => true,
+            Err(e) => {
+                self.tally.refused.set(Some(e));
+                false
+            }
+        }
     }
 
     /// The prefix the element name was written with (`None` if unprefixed).
@@ -92,12 +122,12 @@ impl StartTag {
     }
 
     /// All attributes, in document order.
-    pub(crate) fn attributes(&self) -> &[TagAttribute] {
+    pub(crate) fn attributes(&self) -> &[ScopedAttribute] {
         &self.attributes
     }
 
     /// The named namespace bindings in scope, innermost first.
-    pub(crate) fn scope(&self) -> &[(String, String)] {
+    pub(crate) fn scope(&self) -> &[PrefixBinding] {
         &self.scope
     }
 }
@@ -116,117 +146,95 @@ pub(crate) enum Item {
     End,
 }
 
-/// The pull parser: a [`quick_xml::NsReader`] over the input.
+/// The pull parser: a [`ScopedReader`] over the input.
 pub(crate) struct Pull<'a> {
-    reader: NsReader<&'a [u8]>,
+    reader: ScopedReader<'a>,
     /// An item already read (and its namespaces resolved) while a text run was
     /// being gathered; returned by the next [`Pull::next`].
     pending: Option<Item>,
     /// The XML declaration, if the prolog carried one (set by [`Pull::root`]).
     declaration: Option<XmlDeclaration>,
-    budget: XmlBudget,
+    tally: Rc<Tally>,
 }
 
-fn exceeded(e: broadcast_core::error::LimitExceeded) -> Error {
+fn exceeded(e: LimitExceeded) -> Error {
     Error::TooLarge(e)
 }
 
 impl<'a> Pull<'a> {
     pub(crate) fn new(xml: &'a str, limits: XmlLimits) -> Result<Self> {
-        let budget = XmlBudget::new(limits);
-        budget.check_input(xml.len()).map_err(exceeded)?;
+        let budget = XmlBudget::for_document(limits, xml.len()).map_err(exceeded)?;
         Ok(Self {
-            reader: NsReader::from_str(xml),
+            reader: ScopedReader::new(xml),
             pending: None,
             declaration: None,
-            budget,
+            tally: Rc::new(Tally {
+                budget: RefCell::new(budget),
+                refused: Cell::new(None),
+            }),
         })
     }
 
     fn account(&mut self, event: &Event<'_>) -> Result<()> {
+        if let Some(refused) = self.tally.refused.get() {
+            return Err(exceeded(refused));
+        }
+        let mut budget = self.tally.budget.borrow_mut();
         match event {
-            Event::Start(_) => self.budget.open_element().map_err(exceeded),
+            Event::Start(_) => budget.open_element().map_err(exceeded),
             Event::Empty(_) => {
-                self.budget.open_element().map_err(exceeded)?;
-                self.budget.close_element();
+                budget.open_element().map_err(exceeded)?;
+                budget.close_element();
                 Ok(())
             }
             Event::End(_) => {
-                self.budget.close_element();
+                budget.close_element();
                 Ok(())
             }
             _ => Ok(()),
         }
     }
 
-    fn raw(&mut self) -> Result<Event<'a>> {
-        let event = match self.reader.read_event() {
-            Ok(event) => event,
-            Err(e) => return Err(self.fail(&e.to_string())),
-        };
+    fn read(&mut self) -> Result<Event<'a>> {
+        let event = self
+            .reader
+            .read_event()
+            .map_err(|e| self.fail(&e.to_string()))?;
         self.account(&event)?;
         Ok(event)
     }
 
     fn fail(&self, message: &str) -> Error {
-        Error::XmlParse(broadcast_common::xml_chars::message_at(
-            &self.reader,
-            message,
-        ))
+        Error::XmlParse(self.reader.message_at(message))
     }
 
-    /// The next event with its (owned) element-namespace resolution.
-    fn read(
-        &mut self,
-    ) -> Result<(
-        core::result::Result<Option<String>, XmlCharError>,
-        Event<'a>,
-    )> {
-        let (ns, event) = broadcast_common::xml_chars::read_event(&mut self.reader)
+    /// Build the [`StartTag`] for a start/empty event, resolving the element
+    /// and attribute namespaces.
+    fn start_tag(&mut self, e: &BytesStart<'_>, empty: bool) -> Result<StartTag> {
+        let namespace = self
+            .reader
+            .element_namespace(e)
             .map_err(|e| self.fail(&e.to_string()))?;
-        self.account(&event)?;
-        Ok((ns, event))
-    }
-
-    /// The named namespace bindings in scope right now, innermost first.
-    fn scope(&self) -> Vec<(String, String)> {
-        let resolver = self.reader.resolver();
-        let mut out: Vec<(String, String)> = Vec::new();
-        for level in (1..=resolver.level()).rev() {
-            for (decl, ns) in resolver.bindings_of(level) {
-                if let PrefixDeclaration::Named(prefix) = decl
-                    && !out.iter().any(|(p, _)| p == prefix)
-                {
-                    out.push((prefix.to_string(), ns.into_inner().to_string()));
-                }
-            }
-        }
-        out
-    }
-
-    /// Build the [`StartTag`] for a start/empty event, resolving attribute
-    /// namespaces with the reader's resolver.
-    fn start_tag(
-        &self,
-        ns: core::result::Result<Option<String>, XmlCharError>,
-        e: &BytesStart<'_>,
-        empty: bool,
-    ) -> Result<StartTag> {
-        let namespace = ns.map_err(|e| self.fail(&e.to_string()))?;
-        let attributes = broadcast_common::xml_chars::read_attributes_checked(
-            &self.reader,
+        let attributes = self.reader.attributes(
             e,
             |m| self.fail(m),
-            |count, value| self.budget.admit_attribute(count, value).map_err(exceeded),
+            |count, value| {
+                self.tally
+                    .budget
+                    .borrow()
+                    .admit_attribute(count, value)
+                    .map_err(exceeded)
+            },
         )?;
-        let consumed = core::cell::RefCell::new(alloc::vec![false; attributes.len()]);
+        let consumed = RefCell::new(alloc::vec![false; attributes.len()]);
         let prefix = e.name().prefix().map(|p| String::from(p.into_inner()));
         Ok(StartTag {
             namespace,
             prefix,
             local: e.local_name().into_inner().to_string(),
             attributes,
-            scope: self.scope(),
+            scope: self.reader.scope(),
+            tally: self.tally.clone(),
             empty,
             consumed,
         })
@@ -246,13 +254,13 @@ impl<'a> Pull<'a> {
     pub(crate) fn root(&mut self) -> Result<StartTag> {
         let mut at_start = true;
         loop {
-            let (ns, event) = self.read()?;
+            let event = self.read()?;
             // XML 1.0 §2.8: the XMLDecl may only be the very first thing in
             // the document (no comment, whitespace or PI before it).
             let is_first = core::mem::replace(&mut at_start, false);
             match event {
-                Event::Start(e) => return self.start_tag(ns, &e, false),
-                Event::Empty(e) => return self.start_tag(ns, &e, true),
+                Event::Start(e) => return self.start_tag(&e, false),
+                Event::Empty(e) => return self.start_tag(&e, true),
                 Event::Text(t) if !t.trim_ascii().is_empty() => {
                     return Err(self.fail("character data outside the root element"));
                 }
@@ -321,7 +329,7 @@ impl<'a> Pull<'a> {
     /// and whitespace may follow.
     pub(crate) fn finish(&mut self) -> Result<()> {
         loop {
-            let event = self.raw()?;
+            let event = self.read()?;
             match event {
                 Event::Eof => return Ok(()),
                 Event::Text(t) if t.trim_ascii().is_empty() => {}
@@ -339,7 +347,7 @@ impl<'a> Pull<'a> {
     /// semantic one (as it did when the whole document was read first).
     pub(crate) fn drain(&mut self) -> Result<()> {
         loop {
-            let event = self.raw()?;
+            let event = self.read()?;
             match event {
                 Event::Eof => return Ok(()),
                 Event::DocType(_) => {
@@ -361,14 +369,14 @@ impl<'a> Pull<'a> {
         }
         let mut run = String::new();
         loop {
-            let (ns, event) = self.read()?;
+            let event = self.read()?;
             if let Some(piece) = self.char_data(&event)? {
                 run.push_str(&piece);
                 continue;
             }
             let item = match event {
-                Event::Start(e) => Item::Start(self.start_tag(ns, &e, false)?),
-                Event::Empty(e) => Item::Start(self.start_tag(ns, &e, true)?),
+                Event::Start(e) => Item::Start(self.start_tag(&e, false)?),
+                Event::Empty(e) => Item::Start(self.start_tag(&e, true)?),
                 Event::End(_) => Item::End,
                 Event::Comment(_) | Event::PI(_) => Item::Other,
                 Event::Decl(_) => continue,
@@ -394,7 +402,7 @@ impl<'a> Pull<'a> {
         }
         let mut depth: usize = 1;
         while depth > 0 {
-            let event = self.raw()?;
+            let event = self.read()?;
             if self.char_data(&event)?.is_some() {
                 continue;
             }

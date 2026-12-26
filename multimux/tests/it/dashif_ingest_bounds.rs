@@ -363,47 +363,54 @@ async fn the_segment_body_cap_is_exact_and_cumulative() {
         );
     }
 
-    let half = limit / 2;
-    let first = vec![0u8; half];
-    let second = vec![0u8; limit - half];
-    let exact = status(
-        rig.addr,
-        chunked_request("PUT", "/live/chunk-stream1-2.m4s", &[&first, &second]),
-    )
-    .await;
-    assert_ne!(exact, 413, "exactly the cap is not too large");
+    // A `free` box pads a real segment to the wanted size.
+    let padded = |size: usize| {
+        let segment = &feed.reps[0].segment;
+        let padding = size - segment.len();
+        let mut body = u32::try_from(padding).unwrap().to_be_bytes().to_vec();
+        body.extend_from_slice(b"free");
+        body.resize(padding, 0);
+        body.extend_from_slice(segment);
+        body
+    };
+    for (number, size, expected) in [(2, limit, 200), (3, limit + 1, 400)] {
+        let body = padded(size);
+        let path = format!("/live/chunk-stream1-{number}.m4s");
+        let (first, second) = body.split_at(limit / 2);
+        let answer = status(rig.addr, chunked_request("PUT", &path, &[first, second])).await;
+        assert_eq!(
+            answer, expected,
+            "{size} bytes in two frames, {limit} taken"
+        );
+    }
 
-    let over_first = vec![0u8; half + 1];
-    let over_second = vec![0u8; half + 1];
-    let over = status(
-        rig.addr,
-        chunked_request(
-            "PUT",
-            "/live/chunk-stream1-3.m4s",
-            &[&over_first, &over_second],
-        ),
-    )
-    .await;
-    assert_eq!(over, 413, "the cap is cumulative across frames");
+    let mut mpd = feed.mpd.clone().into_bytes();
+    for (size, expected) in [(limit, 200), (limit + 1, 400)] {
+        mpd.resize(size, b' ');
+        assert_eq!(
+            post(&rig, "/live/manifest.mpd", &mpd).await,
+            expected,
+            "{size} bytes declared, {limit} taken"
+        );
+        let framed = chunked_request("POST", "/live/manifest.mpd", &[&mpd]);
+        assert_eq!(
+            status(rig.addr, framed).await,
+            expected,
+            "{size} bytes undeclared, {limit} taken"
+        );
+    }
 
-    let declared_at = status(
-        rig.addr,
-        declared_request("POST", "/live/manifest.mpd", limit),
+    let mut socket = TcpStream::connect(rig.addr).await.expect("connect");
+    let head = declared_request("POST", "/live/manifest.mpd", limit + 1);
+    socket.write_all(&head).await.expect("write");
+    let mut response = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        read_response(&mut socket, &mut response),
     )
-    .await;
-    assert_ne!(
-        declared_at, 413,
-        "a declared length exactly at the cap is not too large"
-    );
-    let declared_over = status(
-        rig.addr,
-        declared_request("POST", "/live/manifest.mpd", limit + 1),
-    )
-    .await;
-    assert_eq!(
-        declared_over, 413,
-        "a declared length over the cap is refused before the body"
-    );
+    .await
+    .expect("a declared length over the cap is refused without its body");
+    assert_eq!(status_of(&response), Some(400));
     rig.task.abort();
 }
 

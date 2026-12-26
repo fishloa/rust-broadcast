@@ -293,6 +293,10 @@ impl Namespace for Ns {
     fn classify(_uri: &str) -> Self {
         Ns::Foreign
     }
+
+    fn keeps_uri(self) -> bool {
+        false
+    }
 }
 
 impl From<broadcast_common::xml_chars::XmlCharError> for SmoothParseError {

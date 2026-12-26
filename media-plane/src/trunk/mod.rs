@@ -1063,16 +1063,20 @@ impl Trunk {
             // Not the first take: a previous `TrunkWriter` was dropped and
             // this is its replacement. Record where in each ring the
             // hand-off happened so existing cursors can report it.
-            let mut state = self.lock_state();
-            let handover = WriterHandover {
-                timed_at: state.timed.published,
-                sparse_at: state.sparse.published,
-            };
-            state.handovers.push(handover);
+            self.note_break();
         }
         Some(TrunkWriter {
             trunk: Arc::clone(self),
         })
+    }
+
+    fn note_break(&self) {
+        let mut state = self.lock_state();
+        let handover = WriterHandover {
+            timed_at: state.timed.published,
+            sparse_at: state.sparse.published,
+        };
+        state.handovers.push(handover);
     }
 
     /// Take the one [`SegmentWriter`] for this `Trunk` — the write handle for
@@ -1871,6 +1875,15 @@ impl TrunkWriter {
         }
     }
 
+    /// State that the source's timeline breaks here: what is published next
+    /// does not go on from what was published last. Every cursor reports it as
+    /// [`SampleCursorItem::Discontinuity`] between the two samples, exactly as
+    /// it reports a writer hand-off; two breaks with nothing published between
+    /// them are one.
+    pub fn mark_discontinuity(&self) {
+        self.trunk.note_break();
+    }
+
     /// Publish one event. Never blocks and never rejects — a full event log
     /// evicts its oldest entry exactly like the sample/segment logs.
     /// `anchor` is resolved immediately against whatever segment starts /
@@ -2398,9 +2411,10 @@ pub enum SampleCursorItem {
         skipped: u64,
     },
     /// A [`TrunkWriter`] was dropped and a replacement issued (a source
-    /// reconnect) — see [`Trunk::writer`]. Reported exactly once, positioned
-    /// between the last sample the old writer published and the first the
-    /// new one does: a consumer should treat whatever continuity it was
+    /// reconnect) — see [`Trunk::writer`] — or the writer said that the
+    /// source's timeline breaks ([`TrunkWriter::mark_discontinuity`]).
+    /// Reported exactly once, positioned between the last sample published
+    /// before it and the first published after: a consumer should treat whatever continuity it was
     /// deriving across this point (timestamp cadence, expected sequencing)
     /// as reset, the same "resynchronise before trusting derived state"
     /// contract [`SampleCursorItem::Degraded`] documents, but without any

@@ -245,7 +245,7 @@ fn cmaf_track(spec: &TrackSpec, target: Duration) -> Option<CmafTrack> {
 }
 
 /// `ticks` of `timescale` as a duration.
-fn ticks_to_duration(ticks: u64, timescale: u32) -> Duration {
+pub(super) fn ticks_to_duration(ticks: u64, timescale: u32) -> Duration {
     let nanos =
         u128::from(ticks) * Duration::from_secs(1).as_nanos() / u128::from(timescale.max(1));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))

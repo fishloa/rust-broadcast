@@ -1,4 +1,6 @@
 use super::*;
+use alloc::sync::Arc;
+use broadcast_common::xml_reader::{PrefixBinding, ScopedAttribute};
 
 // ─── XML Parsing Helpers ───────────────────────────────────────────
 
@@ -43,7 +45,6 @@ fn foreign_attributes(node: &StartTag) -> Vec<ForeignAttribute> {
     // written on the element itself) is otherwise unrecoverable, so the
     // serializer needs them to reproduce the namespace each attribute resolved
     // to (#1110/TT-W1).
-    let scoped = capture_scoped_namespaces(node);
     node.attributes()
         .iter()
         .enumerate()
@@ -61,16 +62,26 @@ fn foreign_attributes(node: &StartTag) -> Vec<ForeignAttribute> {
                 || !node.is_consumed(*idx)
         })
         .map(|(_, attr)| {
-            let mut foreign = ForeignAttribute::new(
-                prefix_for_uri(node, attr.namespace.as_deref()),
-                attr.namespace.as_deref(),
-                &attr.name,
-                &attr.value,
-            );
-            foreign.scoped_namespaces = scoped.clone().unwrap_or_default();
+            let mut foreign = foreign_attribute(node, attr);
+            foreign.scoped_namespaces = capture_scoped_namespaces(node).unwrap_or_default();
             foreign
         })
         .collect()
+}
+
+/// `attr` of `node` with the prefix that was in scope for it.
+fn foreign_attribute(node: &StartTag, attr: &ScopedAttribute) -> ForeignAttribute {
+    let prefix = attr
+        .namespace
+        .as_ref()
+        .and_then(|uri| prefix_for_uri(node, uri));
+    let copied = prefix.map_or(0, str::len) + attr.namespace.as_ref().map_or(0, |uri| uri.len());
+    let (prefix, namespace) = if node.admit_namespace(copied) {
+        (prefix, attr.namespace.as_deref())
+    } else {
+        (None, None)
+    };
+    ForeignAttribute::new(prefix, namespace, &attr.name, &attr.value)
 }
 
 /// Whether `node` carries an attribute in a namespace the crate does not model.
@@ -94,30 +105,39 @@ fn has_foreign_namespace_attributes(node: &StartTag) -> bool {
 /// mirrored to `<tt>` on output: namespace-equivalent, since widening a
 /// scope changes no resolved name.
 fn capture_scoped_namespaces(node: &StartTag) -> Option<Vec<(String, String)>> {
-    let decls: Vec<(String, String)> = node
+    let decls: Vec<&PrefixBinding> = node
         .scope()
         .iter()
-        .filter(|(p, u)| {
-            !p.is_empty()
-                && p != "xml"
+        .filter(|b| {
+            let (p, u) = (&*b.prefix, &*b.uri);
+            p != "xml"
                 && p != "xmlns"
-                && !KEY_BINDINGS.iter().any(|(_, ku)| ku == u)
-                && !KNOWN_FOREIGN_NAMESPACES.iter().any(|(_, ku)| ku == u)
+                && !KEY_BINDINGS.iter().any(|(_, ku)| *ku == u)
+                && !KNOWN_FOREIGN_NAMESPACES.iter().any(|(_, ku)| *ku == u)
         })
-        .cloned()
         .collect();
-    if decls.is_empty() { None } else { Some(decls) }
+    let copied = decls
+        .iter()
+        .map(|b| size_of::<(String, String)>() + b.prefix.len() + b.uri.len())
+        .sum();
+    if decls.is_empty() || !node.admit_namespace(copied) {
+        return None;
+    }
+    Some(
+        decls
+            .into_iter()
+            .map(|b| (b.prefix.to_string(), b.uri.to_string()))
+            .collect(),
+    )
 }
 
-/// Find the `xmlns:` prefix bound to `uri` in scope of `node` (`None` for
-/// no namespace or the default-namespace binding, which never carries an
-/// attribute). the XML reader lists the default namespace first in
-/// `namespaces()`; the first non-default prefix matching the URI wins.
-fn prefix_for_uri<'a>(node: &'a StartTag, uri: Option<&str>) -> Option<&'a str> {
-    let uri = uri?;
+/// The innermost prefix bound to `uri` in scope of `node`. Equal URIs of one
+/// reader share one allocation, so the text is not compared.
+fn prefix_for_uri<'a>(node: &'a StartTag, uri: &Arc<str>) -> Option<&'a str> {
     node.scope()
         .iter()
-        .find_map(|(prefix, bound)| (bound == uri && !prefix.is_empty()).then_some(prefix.as_str()))
+        .find(|b| Arc::ptr_eq(&b.uri, uri))
+        .map(|b| &*b.prefix)
 }
 
 /// Capture an unmodeled element as a lossless [`UnknownElement`] subtree:
@@ -212,14 +232,7 @@ fn unknown_from(node: &StartTag, children: Vec<UnknownNode>) -> UnknownElement {
     let attributes: Vec<ForeignAttribute> = node
         .attributes()
         .iter()
-        .map(|attr| {
-            ForeignAttribute::new(
-                prefix_for_uri(node, attr.namespace.as_deref()),
-                attr.namespace.as_deref(),
-                &attr.name,
-                &attr.value,
-            )
-        })
+        .map(|attr| foreign_attribute(node, attr))
         .collect();
     // The reader resolves element names to (uri, local); recover the first
     // non-default prefix bound to the element's namespace in scope,
@@ -233,7 +246,10 @@ fn unknown_from(node: &StartTag, children: Vec<UnknownNode>) -> UnknownElement {
     let prefix = node.prefix().map(String::from);
     UnknownElement {
         prefix,
-        namespace: node.namespace().map(String::from),
+        namespace: node
+            .shared_namespace()
+            .filter(|uri| node.admit_namespace(uri.len()))
+            .map(|uri| uri.to_string()),
         local_name: String::from(node.local()),
         attributes,
         children,

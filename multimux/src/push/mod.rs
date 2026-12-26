@@ -49,9 +49,11 @@ pub(crate) mod rtcp;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
+pub(crate) mod status;
 pub mod udp;
 
 pub use pacer::{PacerSpec, pacer_defaults};
+pub use status::PushOutputReport;
 pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
 
 /// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
@@ -808,7 +810,8 @@ pub(crate) async fn finish_and_close<T: PushTransport>(
         .close_gracefully_within(remaining)
         .await
     {
-        let error = crate::redact::scrub_destination_secrets(&error.to_string(), url);
+        let error =
+            crate::redact::scrub_destination_secrets(&crate::error::with_causes(&error), url);
         tracing::warn!(error, "push close failed");
     }
 }
@@ -818,8 +821,8 @@ async fn write_held_tail<T: PushTransport>(
     deadline: tokio::time::Instant,
     url: &str,
 ) {
-    let scrub = |error: &dyn std::fmt::Display| {
-        crate::redact::scrub_destination_secrets(&error.to_string(), url)
+    let scrub = |error: &dyn std::error::Error| {
+        crate::redact::scrub_destination_secrets(&crate::error::with_causes(error), url)
     };
     match egress.finish() {
         Ok(()) => match tokio::time::timeout_at(deadline, egress.flush_transmit()).await {
@@ -867,11 +870,77 @@ fn flush_result(outcome: &FlushOutcome) -> FlushResult {
     }
 }
 
+/// What one push run has told its [`status::PushOutputStatus`] so far.
+struct Reporting {
+    status: Option<Arc<status::PushOutputStatus>>,
+    seen: Seen,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    sent: u64,
+    dropped: u64,
+    bytes: u64,
+    reconnects: u64,
+}
+
+impl Reporting {
+    fn new(status: Option<Arc<status::PushOutputStatus>>) -> Self {
+        Self {
+            status,
+            seen: Seen::default(),
+        }
+    }
+
+    fn state(&self, state: status::PushState) {
+        if let Some(status) = &self.status {
+            status.set_state(state);
+        }
+    }
+
+    fn failed(&self, state: status::PushState, error: &str) {
+        if let Some(status) = &self.status {
+            status.set_error(error.to_owned());
+            status.set_state(state);
+        }
+    }
+
+    fn observe<T: PushTransport>(
+        &mut self,
+        session: &mut PushSession<PushTransportEgress<T>>,
+        written: u64,
+    ) {
+        let Some(status) = &self.status else {
+            return;
+        };
+        let counters = session.counters();
+        let connected = session.egress_mut().map_or(0, |egress| egress.bytes_sent());
+        let now = Seen {
+            sent: counters.samples_sent,
+            dropped: counters.samples_dropped,
+            bytes: written.saturating_add(connected),
+            reconnects: u64::from(counters.connects.saturating_sub(1)),
+        };
+        status.add_units_sent(now.sent.saturating_sub(self.seen.sent));
+        status.add_units_dropped(now.dropped.saturating_sub(self.seen.dropped));
+        status.add_bytes_sent(now.bytes.saturating_sub(self.seen.bytes));
+        status.add_reconnects(now.reconnects.saturating_sub(self.seen.reconnects));
+        self.seen = Seen {
+            sent: self.seen.sent.max(now.sent),
+            dropped: self.seen.dropped.max(now.dropped),
+            bytes: self.seen.bytes.max(now.bytes),
+            reconnects: self.seen.reconnects.max(now.reconnects),
+        };
+    }
+}
+
 fn publish_metrics<T: PushTransport>(
     metrics: PushMetrics,
     session: &mut PushSession<PushTransportEgress<T>>,
     written: u64,
+    reporting: &mut Reporting,
 ) -> PushMetrics {
+    reporting.observe(session, written);
     let counters = session.counters();
     metrics
         .samples_sent
@@ -912,7 +981,20 @@ pub async fn drive_push<T: PushTransport>(
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
 ) -> PushMetrics {
-    drive_push_counted::<T>(trunk, url, config, _format, reconnect, cancel, None).await
+    let _ = _format;
+    drive_push_counted::<T>(trunk, url, config, reconnect, cancel, None, None).await
+}
+
+/// [`drive_push`] that also keeps `status` up to date while it runs.
+pub(crate) async fn drive_push_reporting<T: PushTransport>(
+    trunk: Arc<Trunk>,
+    url: String,
+    config: T::Config,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
+    cancel: CancellationToken,
+    status: Arc<status::PushOutputStatus>,
+) -> PushMetrics {
+    drive_push_counted::<T>(trunk, url, config, reconnect, cancel, None, Some(status)).await
 }
 
 /// A push driver's loop-iteration counter. Production passes `None`; the
@@ -924,10 +1006,10 @@ async fn drive_push_counted<T: PushTransport>(
     trunk: Arc<Trunk>,
     url: String,
     config: T::Config,
-    _format: PushFormat,
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
     turns: TurnCounter,
+    status: Option<Arc<status::PushOutputStatus>>,
 ) -> PushMetrics {
     // The destination as it may appear in a log line: a push URL carries
     // credentials in its userinfo and a stream key in its path/query, none of
@@ -935,10 +1017,11 @@ async fn drive_push_counted<T: PushTransport>(
     let log_url = crate::redact::redact_destination(&url);
     // Transport errors may echo what they were asked to dial; scrub every
     // secret derived from the URL out of their text before logging.
-    let scrub = |err: &dyn std::fmt::Display| {
-        crate::redact::scrub_destination_secrets(&err.to_string(), &url)
+    let scrub = |err: &dyn std::error::Error| {
+        crate::redact::scrub_destination_secrets(&crate::error::with_causes(err), &url)
     };
     let metrics = PushMetrics::default();
+    let mut reporting = Reporting::new(status);
     let mut session: PushSession<PushTransportEgress<T>> = PushSession::new();
     let mut engine = ReconnectEngine::new(reconnect);
     let mut cursor = trunk.subscribe();
@@ -946,12 +1029,7 @@ async fn drive_push_counted<T: PushTransport>(
     // closed; the connected egress's own count is added on top.
     let mut written_bytes = 0u64;
     // `Trunk` samples are already `transmux::Sample`s; the track set we mux
-    // against comes straight from the trunk. `_format` is unused here — it
-    // only ever selects TS (the only implemented `PushFormat`); `Mp4`/`Mkv`
-    // are rejected at config-validate time (`crate::config::Route::
-    // validate_standalone`), so by the time a push task runs, `_format` is
-    // guaranteed to be `Ts`.
-    let _ = _format;
+    // against comes straight from the trunk.
 
     loop {
         if let Some(turns) = &turns {
@@ -959,7 +1037,7 @@ async fn drive_push_counted<T: PushTransport>(
         }
         if cancel.is_cancelled() {
             close_connected(&mut session, &url).await;
-            return publish_metrics(metrics, &mut session, written_bytes);
+            return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
         }
 
         // Wait for samples, or a bounded wake-up, before draining — the
@@ -971,7 +1049,7 @@ async fn drive_push_counted<T: PushTransport>(
         tokio::select! {
             () = cancel.cancelled() => {
                 close_connected(&mut session, &url).await;
-                return publish_metrics(metrics, &mut session, written_bytes);
+                return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
             }
             error = async {
                 match session.egress_mut() {
@@ -1024,11 +1102,13 @@ async fn drive_push_counted<T: PushTransport>(
                     match &cause {
                         ReconnectCause::Send(err) => {
                             tracing::warn!(url = %log_url, error = %scrub(err), "push send failed; reconnecting");
+                            reporting.failed(status::PushState::BackingOff, &scrub(err));
                         }
                         ReconnectCause::Renegotiate(err) => {
                             tracing::warn!(url = %log_url, error = %scrub(err), "push renegotiate failed; closing");
+                            reporting.failed(status::PushState::Refused, &scrub(err));
                         }
-                        _ => {}
+                        _ => reporting.state(status::PushState::BackingOff),
                     }
                     retire_egress(egress, &mut written_bytes, None).await;
                     engine.on_disconnect();
@@ -1039,12 +1119,13 @@ async fn drive_push_counted<T: PushTransport>(
 
         if engine.is_failed() {
             // Drained the cursor above; give up permanently.
+            reporting.state(status::PushState::GivenUp);
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
                 retire_egress(egress, &mut written_bytes, None).await;
             }
-            return publish_metrics(metrics, &mut session, written_bytes);
+            return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
         }
 
         // Connect / reconnect when due and not already connected.
@@ -1057,7 +1138,7 @@ async fn drive_push_counted<T: PushTransport>(
                     // Cancelled mid-connect (defect 5): do not wait out a
                     // transport connect that may block for its own timeout.
                     close_connected(&mut session, &url).await;
-                    return publish_metrics(metrics, &mut session, written_bytes);
+                    return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
                 }
                 result = T::connect(&url, &config) => result,
             };
@@ -1083,11 +1164,13 @@ async fn drive_push_counted<T: PushTransport>(
                                         session.on_setup(true)
                                     {
                                         log_partial_selection(&log_url, carried, proposed);
+                                        reporting.state(status::PushState::Live);
                                         engine.on_connect();
                                     }
                                 }
                                 Some(Err(err)) => {
                                     tracing::warn!(url = %log_url, error = %scrub(&err), "push setup failed; closing");
+                                    reporting.failed(status::PushState::Refused, &scrub(&err));
                                     if let PushDecision::Reconnect { egress, .. } =
                                         session.on_setup(false)
                                     {
@@ -1099,8 +1182,10 @@ async fn drive_push_counted<T: PushTransport>(
                             }
                         }
                         PushDecision::Backoff { egress, cause } => {
+                            reporting.state(status::PushState::Refused);
                             if let Some(err) = cause {
                                 tracing::warn!(url = %log_url, error = %scrub(&err), "push negotiate failed; backing off");
+                                reporting.failed(status::PushState::Refused, &scrub(&err));
                             }
                             retire_egress(egress, &mut written_bytes, None).await;
                             engine.on_disconnect();
@@ -1113,10 +1198,13 @@ async fn drive_push_counted<T: PushTransport>(
                 }
                 Err(e) => {
                     tracing::warn!(url = %log_url, error = %scrub(&e), "push connect failed; backing off");
+                    reporting.failed(status::PushState::BackingOff, &scrub(&e));
                     engine.on_disconnect();
                 }
             }
         }
+
+        reporting.observe(&mut session, written_bytes);
 
         // Flush whatever `send` queued this iteration (the async half —
         // see `PushTransportEgress::flush_transmit`'s own doc); otherwise
@@ -1144,6 +1232,18 @@ async fn drive_push_counted<T: PushTransport>(
                 }
                 _ => {}
             }
+            match &outcome {
+                FlushOutcome::Failed(err) => {
+                    reporting.failed(status::PushState::BackingOff, &scrub(err));
+                }
+                FlushOutcome::TimedOut => {
+                    reporting.failed(status::PushState::BackingOff, "push send stalled");
+                }
+                FlushOutcome::MuxFailed(err) => {
+                    reporting.failed(status::PushState::BackingOff, &scrub(err));
+                }
+                _ => {}
+            }
             match session.on_flush(flush_result(&outcome)) {
                 PushDecision::Reconnect { egress, .. } => {
                     retire_egress(egress, &mut written_bytes, None).await;
@@ -1153,10 +1253,11 @@ async fn drive_push_counted<T: PushTransport>(
                     if let Some(egress) = egress {
                         retire_egress(egress, &mut written_bytes, Some(&url)).await;
                     }
-                    return publish_metrics(metrics, &mut session, written_bytes);
+                    return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
                 }
                 _ => {}
             }
+            reporting.observe(&mut session, written_bytes);
         } else {
             let wait = engine.time_until_retry();
             if !wait.is_zero() {
@@ -1165,7 +1266,7 @@ async fn drive_push_counted<T: PushTransport>(
                 tokio::select! {
                     () = cancel.cancelled() => {
                         close_connected(&mut session, &url).await;
-                        return publish_metrics(metrics, &mut session, written_bytes);
+                        return publish_metrics(metrics, &mut session, written_bytes, &mut reporting);
                     }
                     () = sleep(wait) => {}
                 }
@@ -1190,6 +1291,9 @@ mod initial_seq_tests {
 
 #[cfg(test)]
 mod ts_push_tests;
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod status_tests;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
@@ -1591,10 +1695,10 @@ mod tests {
             Arc::clone(&trunk),
             "srt://127.0.0.1:1/live".to_string(),
             Arc::clone(&turns),
-            PushFormat::Ts,
             reconnect,
             cancel.clone(),
             Some(Arc::clone(&turns)),
+            None,
         ));
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

@@ -15,8 +15,8 @@ One request = one object (§6.2.3/§5.2.18). Four kinds, told apart by URL path 
 | Object | Detected by | Handling |
 |---|---|---|
 | Empty probe | zero-length body (§6.2.1) | `200`/`204` if the publishing point is valid + auth ok, else the §5.3 error; no state change |
-| Manifest | extension `.mpd` / `.m3u8` (§6.2.2, 16, 17) | parsed with the existing MPD parser (`transmux::dash`/`multimux::source::dash_pull`); only its `SegmentTemplate@media/@initialization` patterns and AdaptationSet/Representation grouping are used (switching sets, §6.4); a re-sent manifest MAY be ignored (§6.2.16g, 17e) — we ignore it after the first |
-| CMAF header | path matches the `SegmentTemplate@initialization` pattern (or, with no MPD, the path's final segment-name pattern); body `ftyp`+`moov` | register/replace the track; identical re-POST after an `lmsg` restarts the track (§6.2.19); a header differing beyond `elng` mid-session is a new generation |
+| Manifest | extension `.mpd` / `.m3u8` (§6.2.2, 16, 17) | parsed with the existing MPD parser (`transmux::dash`/`multimux::source::dash_pull`); only its `SegmentTemplate@media/@initialization` patterns and AdaptationSet/Representation grouping are used (switching sets, §6.4); a re-sent manifest MAY be ignored (§6.2.16g, 17e) — we ignore one that names the same tracks and templates; another one may start a new session (§4.1) |
+| CMAF header | path matches the `SegmentTemplate@initialization` pattern (or, with no MPD, the path's final segment-name pattern); body `ftyp`+`moov` | register/replace the track; identical re-POST after an `lmsg` restarts the track (§6.2.19); a changed header may start a new session (§4.1) |
 | CMAF segment / chunk | path matches `SegmentTemplate@media` with `$Number$` or `$Time$`; body `[styp][emsg*][prft][moof][mdat]` | demux against the track's header, push samples |
 
 Path → track: `$RepresentationID$` in the template. With no MPD (grouping trivial, §6.2.2) the track id is taken from the path via the deprecated `Streams(name)` convention or the single path component preceding the file name — chosen once at route config (`path_style`), documented, never inferred per request.
@@ -50,6 +50,36 @@ TCP accept (hyper http1)  ->  auth (broadcast-auth Verifier, Basic/Digest/Bearer
 | anything else malformed | `400` (§5.3.5e) |
 
 After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.3.3); the receiver must therefore accept a header and a repeated/overlapping segment idempotently (dedupe by `mfhd` sequence + `tfdt`; §6.2.10/6.2.11 say both SHOULD increase — a regression opens a discontinuity, it is not an error).
+
+### 4.1 A source that starts again with other settings (#5224)
+
+`dash-runtime::ingest::takeover::Takeover` decides, `multimux`'s pump swaps the session (a new `IngestDriver` and Trunk, the RTMP reconnect path). The specification has no end-of-session signal: §6.2 item 19 and §6.8 ask a restarted track for the same header, item 16g lets a receiver ignore an updated MPD, `lmsg` is only a SHOULD, and §6.9 has redundant sources post the same objects. A changed header or MPD alone therefore proves nothing. The running source comes first; where a quick restart and a stalled source look alike, the stalled source wins and the restart waits.
+
+A new presentation is taken when the running source is **gone** and played when the new one **sends**:
+
+- **Gone** is silence of every track for three of its segments (§5.3 item 2), at least `min_silence` (10 s) and at most `max_silence` (30 s), with no upload open. The cadence is an upload's media duration less the time it took, at least its longest fragment, the longest of the track's last three uploads. The floor is there because a low latency source has a cadence of one frame.
+- A track is **the new source's**, and need not be silent, when its unchanged header was posted again and its media then did not go on where the old media ended (`Timeline`: `tfdt` within one sample of it, or one of the track's last two segments again; the `mfhd` sequence number is not used, as a source may share one counter among its tracks or restart it in every segment). That is how the audio of the new encoder may send while its changed video header waits.
+- **Sends** is the first segment of a track whose header was posted for the new presentation. A segment that continues the old timeline is the old source back after a stall: what was posted meanwhile is dropped. So does its old header or MPD, a segment of another of its tracks, and 30 s without a segment.
+
+| Sender | What ends the old session, and when |
+|---|---|
+| one request per segment | three segments of silence, 10 to 30 s after its last media |
+| one open chunked `POST` per track | the connection closes, then the same silence |
+| audio `POST` open before the video header goes up | the same: the new audio is told from the old by its timeline |
+| half-open connection of the dead source | 30 s without a byte; the upload is dropped when the new session starts, not before, as a quiet `POST` may go on |
+| redundant senders of the old session | all of them silent |
+| a sender that does not wait for its header's answer | after a quick restart its header is refused with `400` at its first segment, as a looping source beside a second one looks the same; after the silence above it plays |
+
+A header is compared by the tracks it describes, so a time stamp in it is no change. An MPD whose URLs are other objects of the running session is ignored, and the running session's names are matched first. Two sources that take turns replace each other once in 10 s at most.
+
+Known limits:
+
+- A track set changed without a new MPD is not seen.
+- After an outage as long as the silence above, a source that comes back at the live edge (its timeline jumps), does not post its header again (§6.2 items 5 and 6 ask for it) and has a rival with another header is taken for the rival.
+- A source whose timeline breaks right after it posts its header again looks like a restart; a rival MPD that adds a track, with that track's header, is then taken.
+- A restarted encoder that goes on exactly where the old one stopped is taken for the old one, whatever its sequence numbers.
+- A rival that sends segments too, under its own header, takes over after the silence above: it cannot be told from a restarted encoder.
+- Without a changed header or MPD a dead connection still holds its track at `409` until `body_timeout_secs`: a quiet upload cannot be told from it.
 
 ## 5. Increments (each: transcription check → brief → Beam → audit → PR)
 

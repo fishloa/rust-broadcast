@@ -609,11 +609,7 @@ impl Feeder {
     }
 
     fn forget_join_without_video(&mut self) {
-        if !self
-            .rendered
-            .iter()
-            .any(|t| self.live_joins.contains_key(t))
-        {
+        if !self.renders_video() {
             self.video_join_pts_27 = None;
         }
     }
@@ -682,16 +678,18 @@ impl Feeder {
         self.pending_ends.insert(t, self.conv(end, timescale));
     }
 
+    fn renders_video(&self) -> bool {
+        self.rendered
+            .iter()
+            .any(|t| self.live_joins.contains_key(t))
+    }
+
     fn queue_audio_end(&mut self, t: TrackId) {
         let (Some(&end), Some(timescale)) = (self.audio_max_end.get(&t), self.timescale_of(t))
         else {
             return;
         };
-        let has_rendered_video = self
-            .rendered
-            .iter()
-            .any(|v| self.live_joins.contains_key(v));
-        let join_pts = match (has_rendered_video, self.video_join_pts_27) {
+        let join_pts = match (self.renders_video(), self.video_join_pts_27) {
             (false, _) => None,
             (true, None) => return,
             (true, Some(j)) => Some(j),
@@ -722,6 +720,7 @@ impl Feeder {
         };
         let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         let rendered = self.rendered.contains(&track);
+        let first = !self.first_seen.contains_key(&track);
         self.first_seen.entry(track).or_insert(pts);
 
         if self.live_joins.contains_key(&track) {
@@ -773,6 +772,10 @@ impl Feeder {
             .or_insert_with(|| AudioEnd::new(end))
             .push(end, jump);
         self.audio_max_end.insert(track, max_end);
+        if rendered && first && !self.renders_video() {
+            self.arm_origin(pts, timescale);
+            self.pending_zero.insert(track, (pts, timescale));
+        }
         if rendered {
             self.queue_audio_end(track);
         }
@@ -869,7 +872,9 @@ impl Feeder {
         }
     }
 
-    pub(crate) fn on_chunk(&mut self, now_us: u64, bytes: usize, pcr: Option<u64>) {
+    /// One read arrived with these PCRs. The controller gets each of them: it takes two that are
+    /// far apart in media and not in time for a jump.
+    pub(crate) fn on_chunk(&mut self, now_us: u64, bytes: usize, pcrs: &[u64]) {
         if self.finite {
             self.pending_ends.clear();
             self.pending_zero.clear();
@@ -879,24 +884,26 @@ impl Feeder {
         self.ensure_controller();
         self.last_chunk_us = Some(now_us);
         self.sync_pending(now_us);
+        let (last, earlier) = match pcrs.split_last() {
+            Some((last, earlier)) => (Some(*last), earlier),
+            None => (None, pcrs),
+        };
+        for pcr in earlier {
+            self.report_chunk(now_us, 0, Some(*pcr));
+        }
+        self.report_chunk(now_us, bytes, last);
+        self.flush_pending(now_us);
+    }
+
+    fn report_chunk(&mut self, now_us: u64, bytes: usize, pcr: Option<u64>) {
         let Some(c) = &mut self.controller else {
             return;
         };
-        let len = u32::try_from(bytes).unwrap_or(u32::MAX);
-        c.on_chunk(
-            broadcast_core::stage::Instant::from_micros(now_us),
-            len,
-            pcr.map(clock27),
-        );
-        rec!(
-            self,
-            Input::Chunk {
-                now: broadcast_core::stage::Instant::from_micros(now_us),
-                bytes: len,
-                pcr: pcr.map(clock27)
-            }
-        );
-        self.flush_pending(now_us);
+        let now = Instant::from_micros(now_us);
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        let pcr = pcr.map(clock27);
+        c.on_chunk(now, bytes, pcr);
+        rec!(self, Input::Chunk { now, bytes, pcr });
     }
 
     pub(crate) fn on_demux_discontinuity(&mut self, now_us: u64) {
@@ -1160,14 +1167,14 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, None);
+        f.on_chunk(0, CHUNK, &[]);
         f.started = true;
         f.set_finite();
         f.new_connection();
         f.set_expecting(LATER_US, true, false);
         f.on_track_added(LATER_US, &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, None);
+        f.on_chunk(LATER_US, CHUNK, &[]);
         assert_eq!(
             f.stall_memory().peak,
             micros_as_duration(PEAK_US),
@@ -1199,14 +1206,14 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, None);
+        f.on_chunk(0, CHUNK, &[]);
         assert_eq!(f.replay_seed(), Some(first));
         f.set_finite();
         f.new_connection();
         f.set_expecting(LATER_US, true, false);
         f.on_track_added(LATER_US, &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, None);
+        f.on_chunk(LATER_US, CHUNK, &[]);
         assert_ne!(
             f.replay_seed(),
             Some(first),
@@ -1451,7 +1458,7 @@ mod tests {
                 };
                 self.f.on_sample(track, &s, join);
             }
-            self.f.on_chunk(self.now, SLICE_CHUNK_BYTES, None);
+            self.f.on_chunk(self.now, SLICE_CHUNK_BYTES, &[]);
             self.collect();
         }
 
@@ -1681,7 +1688,7 @@ mod tests {
         assert!(f.finite);
         f.new_connection();
         assert!(!f.finite);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         assert!(f.controller.is_some());
     }
 
@@ -1848,7 +1855,7 @@ mod tests {
         let st = streams();
         let mut f = feeder();
         f.on_track_added(0, &st.audio.0);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         assert!(f.controller.is_some());
         let aid = st.audio.0.track_id;
         f.pending_ends.insert(aid, 1_000);
@@ -1877,9 +1884,9 @@ mod tests {
         let mut second = first.clone();
         set_timing(&mut second, one_second, one_second, dur);
         f.on_sample(aid, &first, None);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         f.on_sample(aid, &second, None);
-        f.on_chunk(1_000, 1316, None);
+        f.on_chunk(1_000, 1316, &[]);
         f.on_playback_position(2_000, Some(0));
         assert!(
             f.drain()

@@ -8,6 +8,10 @@ All notable changes to dvb-mabr will be documented in this file.
 
 - `to_xml` refuses a character outside the XML 1.0 `Char` production in an attribute value or text node with `Error::XmlWrite(WriteRefusal::InvalidChar)`, instead of returning a document its own parser rejects (#5216).
 
+### Security
+
+- Reading a configuration no longer costs the length of a namespace URI times the number of elements: 1 MB with one 512 KB `xmlns:x` value took 62 s of CPU, now 8 ms (#5214).
+
 ## [0.9.0] - 2026-12-08
 
 ### Changed

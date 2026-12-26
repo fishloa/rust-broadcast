@@ -218,7 +218,7 @@ socket2          = { workspace = true, features = ["all"] }
 [features]
 # Typed MISB ST 0601 reads on every KLV sample transmux carries.
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
-# `tls` is default-on: `rtsps://` sources should work out of the box. It pulls
+# `tls` is default-on: `rtsps://` sources and push targets should work out of the box. It pulls
 # rtsp-runtime's `tls` feature (its own `tls::TlsClientConfig` over rustls).
 default     = ["tls"]
 tls         = ["rtsp-runtime/tls"]

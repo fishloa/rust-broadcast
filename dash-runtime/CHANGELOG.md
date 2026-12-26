@@ -5,11 +5,20 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ### Fixed
 
+- A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
+- Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).
+- A packager that comes back with another `@timescale`, or with another media time origin and `@presentationTimeOffset`, in the same Period no longer stops the presentation, and a `Period@start` that moves together with its times no longer stalls it (#5252).
+- A `SegmentTimeline` that states a segment's time a little differently in a later MPD (a tick of rounding, or up to half a segment) no longer has the segment requested again (#5252).
+- A Representation switch at the live edge of a `SegmentTimeline`, or to a coarser timescale, no longer requests the segment before the switch again (#5252).
+- A segment requested again after a refresh is named as the new MPD names it; with `$Number$` and no `@startNumber` the old URL can mean another segment by then (#5252). When the segment has left the MPD and its URL names another one, `DashClient::retry` reports it as `Output::SegmentLost` and returns `false`.
+- After a refresh the CMCD next-object URL (`nor`) of a request sent again, and the test for a missing last segment, no longer use a position in the previous MPD; a gap reported once is not reported again because the window moved (#5252).
+- Interface 1 session: a repeated CMAF header that describes the same tracks is taken as the repeat it is (§6.2 item 19) whatever time stamps it carries; it was refused as `HeaderChanged` (#5224).
 - An initialization segment the Interface-2 sender gave up (a 4xx other than 401 and 403) is sent again with the next segment; it was never offered again, so every later segment went up without a header (#5223).
 - `selection::select` no longer copies what Representations inherit (the `SegmentTimeline`, the `SegmentURL` list, the template strings) once for each Representation, scans a shared template once and reads a Variant's attributes without cloning the rest of the common attributes: a hostile MPD with 90 000 `S` and 1000 Representations cost 0.92 s per call, 50 AdaptationSets sharing one 45 000-`S` timeline cost 25.7 s, 90 000 `SegmentURL` 3.2 s, an 8 MiB `media` attribute 1.4 s (#5179).
 - Representation switches issued with no poll in between no longer keep every drained Representation behind the one still holding an unfetched shared initialization (about 6.9 KB each); `StateSize::rep_states` counts them (#5179).

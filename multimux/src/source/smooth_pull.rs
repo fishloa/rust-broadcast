@@ -892,4 +892,28 @@ mod tests {
             "a refused Smooth manifest request must surface from drive"
         );
     }
+
+    /// A Smooth server that answers in `gzip` is named in one warning, retried, and the pull plays
+    /// once it stops (#5228).
+    #[tokio::test]
+    async fn a_smooth_server_that_compresses_is_named_retried_and_then_played() {
+        let (url, origin, _media) = start_fixture_server(None).await;
+        let (through, compressed, proxy) = crate::testutil::gzip_proxy(&url, "", 2).await;
+        let (log, _guard) = crate::testutil::LogCapture::install();
+        let route = SmoothPullRoute::new("smooth-cam", through);
+        let (result, specs, per_track) = pull_to_end(&route).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(compressed.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(specs.len(), 2, "{specs:?}");
+        assert_eq!(per_track.len(), 2, "{per_track:?}");
+        let text = log.text();
+        assert_eq!(
+            text.matches("cause=\"content_encoding\"").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("encoding=\"gzip\""), "{text}");
+        proxy.abort();
+        origin.abort();
+    }
 }

@@ -664,3 +664,51 @@ fn client_debug_never_prints_key_octets() {
     assert!(!shown.contains("222, 173, 190, 239"), "{shown}");
     assert!(!shown.contains("DEAD"), "{shown}");
 }
+
+#[test]
+fn a_segment_behind_one_that_fails_to_decrypt_is_played_after_it() {
+    let iv = iv_seq(0x50);
+    let entries = vec![
+        (key_tag("key.bin", Some(&iv)), "index0.ts"),
+        (String::new(), "index1.ts"),
+    ];
+    let files = enc_files(&KEY_A, &iv, &KEY_A, &iv);
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
+    drain(&mut client);
+    client
+        .on_playlist(playlist(0, "", &entries).as_bytes())
+        .unwrap();
+    let key_id = drain(&mut client)
+        .iter()
+        .find_map(|a| match a {
+            Action::FetchKey { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("a key fetch");
+    let [first, second] = [0, 1].map(|n| ResourceId::Segment {
+        msn: broadcast_hls::MediaSequence::new(n),
+    });
+    let damaged = aes128_encrypt_segment(&KEY_WRONG, &iv, seg0());
+    client.on_resource(first, &damaged).unwrap();
+    client.on_resource(second, &files["index1.ts"]).unwrap();
+    let error = client.on_key(key_id, &KEY_A).unwrap_err();
+    assert!(
+        matches!(error, Error::DecryptFailed { id, .. } if id == first),
+        "{error:?}"
+    );
+    assert!(client.retry_resource(first));
+    client.on_resource(first, &files["index0.ts"]).unwrap();
+    assert_eq!(
+        dbg_outputs(&drain_outputs(&mut client)),
+        plaintext_baseline(0)
+    );
+}

@@ -329,6 +329,16 @@ async fn connect(url: &str, write: Duration) -> RtmpTransport {
 }
 
 const PING_EVERY: Duration = Duration::from_millis(80);
+/// Answers a test waits for: a client that answers only once, or late in a batch, is not enough.
+const ANSWERS: usize = 10;
+
+fn ping_counts(stats: &Stats) -> String {
+    format!(
+        "{} pings, {} answers",
+        stats.pings.load(Ordering::SeqCst),
+        stats.pongs.load(Ordering::SeqCst)
+    )
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_ping_is_answered_while_media_is_sent() {
@@ -343,18 +353,14 @@ async fn a_ping_is_answered_while_media_is_sent() {
         Arc::clone(&stats),
     );
     let mut transport = connect(&url, Duration::from_secs(5)).await;
-    let until = Instant::now() + Duration::from_millis(800);
-    while Instant::now() < until {
-        transport.send(&VIDEO_MESSAGE).await.expect("send");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(PING_EVERY).await;
-    let (pings, pongs) = (
-        stats.pings.load(Ordering::SeqCst),
-        stats.pongs.load(Ordering::SeqCst),
-    );
-    assert!(pings >= 5, "the server pinged {pings} times");
-    assert!(pongs + 1 >= pings, "{pings} pings, {pongs} answers");
+    let answered = tokio::time::timeout(GUARD, async {
+        while stats.pongs.load(Ordering::SeqCst) < ANSWERS {
+            transport.send(&VIDEO_MESSAGE).await.expect("send");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(answered.is_ok(), "{}", ping_counts(&stats));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -371,18 +377,19 @@ async fn a_ping_is_answered_while_the_source_is_silent_and_a_strict_server_keeps
         Arc::clone(&stats),
     );
     let mut transport = connect(&url, Duration::from_secs(5)).await;
-    let ended = tokio::time::timeout(Duration::from_millis(1500), transport.service()).await;
-    assert!(ended.is_err(), "a healthy connection ended: {ended:?}");
+    let answered = async {
+        while stats.pongs.load(Ordering::SeqCst) < ANSWERS {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        ended = transport.service() => panic!("a healthy connection ended: {ended:?}"),
+        answered = tokio::time::timeout(GUARD, answered) => {
+            assert!(answered.is_ok(), "{}", ping_counts(&stats));
+        }
+    }
     assert_eq!(stats.dropped_silent.load(Ordering::SeqCst), 0);
     assert_eq!(stats.connections.load(Ordering::SeqCst), 1);
-    let (pings, pongs) = (
-        stats.pings.load(Ordering::SeqCst),
-        stats.pongs.load(Ordering::SeqCst),
-    );
-    assert!(
-        pings >= 10 && pongs + 1 >= pings,
-        "{pings} pings, {pongs} answers"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

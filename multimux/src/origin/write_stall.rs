@@ -34,9 +34,10 @@ use super::limit::{ConnectionShutdown, StreamGuard};
 /// The slowest client the origin keeps writing to, in bytes a second averaged
 /// over one `idle_write_timeout` (30 KiB in the default 30 s). It bounds a
 /// client that reads a byte at a time, which makes progress for ever. Far below
-/// any link that can play media. The kernel reports progress in steps of tens to
-/// hundreds of kilobytes, so with the default timeout a reader of a long body
-/// under about 10 kB/s can be cut although it is above this rate.
+/// any link that can play media. A client whose receive buffer is full reports
+/// progress in steps of up to about 400 kB and nothing in between, so with the
+/// default timeout a reader of a long body under about 15 kB/s can be cut
+/// although it is above this rate.
 pub const MIN_WRITE_BYTES_PER_SEC: u32 = 1024;
 
 /// How much of an HTTP/2 body is handed over at a time: the HTTP/2 default

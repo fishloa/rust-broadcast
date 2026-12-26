@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
+
 ### Added
 
 - `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later (#5260).
+- `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
 - The `transmux` binary reads a file input through `isobmff::driver::WindowReader` (256 KiB), a seek and a read per sample no longer being a system call each: a 32 MB fMP4 to CMAF run takes 0.32 s to 0.14 s (#5219).
 - The CLI's discovery pass over an MP4 or Matroska file ends once every declared track has been announced and has given its first decode time; TS, PS and FLV, whose tracks can change mid-stream, are still read to the end (#5219).
@@ -26,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StreamingTsHlsSegmenter`: under `SegmentCutPolicy::AnyRap`, `MuxInput::Discontinuity` closes the open segment at the next random-access point, however short it is, and marks the segment that opens there (#5239). The mark was on the segment that held the media from before the break. A track added to the open segment just before the break is no second mark, under either policy.
 - `RtpStreamDepacketiser`: the in-progress access unit of an H.264 or H.265 track counts `rtp_packet::payload::NAL_UNIT_OVERHEAD` (56 bytes) for each NAL unit its packets hold against `RtpStreamLimits::max_au_bytes`, besides their wire size (#5206). A stream of 2-byte units in STAP-A or aggregation packets took 13 times the limit in memory (13.97 MB peak for a 1 MiB limit) and takes 0.85 times it. A real access unit has 4 NAL units at most in the fixtures, so no real stream comes near the changed limit; one that held more than the limit now ends in `Error::BufferCapExceeded` where it was reassembled before.
 - `RtpStreamDepacketiser`: the access units held by the start-of-run decode-time probe (8 to 16) and by the decode-step duration pass count against `RtpStreamLimits::max_au_bytes`, as the other held units do (#5208). Past it the oldest are released early with the depth or step measured so far, where they were held whatever their size.
 - `RtpStreamDepacketiser` no longer holds AAC access units of one RTP timestamp without a limit (#5182). A group is held up to `max_reorder_window` units and `max_au_bytes` bytes; past either, the units are emitted spaced by the known unit duration and the group goes on from there, so a sender whose timestamp stands still plays. With no duration known, each is a `RtpLossEvent::DroppedAccessUnit`. 1220 MiB of units under one timestamp held 1240 MiB and now hold at most 2 MiB. A group whose timestamps give it no usable duration, which used to vanish, is reported the same way.
@@ -48,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
 - An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
 
+### Security
+
+- A long namespace URI in a CPIX `ContentProtectionData` fragment is no longer copied for every element and prefixed attribute below it (#5214).
 
 ## [0.35.4] - 2026-12-22
 ### Added

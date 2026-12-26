@@ -9,18 +9,19 @@
 //! foreign-namespace extensions are both readable through [`Elem::attr_in`].
 //! Each element and attribute also keeps the namespace URI it resolved to
 //! ([`Elem::ns_uri`], [`Attr::ns_uri`]), so an owner can re-emit an element
-//! of a namespace it does not classify. Attribute values and character data
+//! of a namespace it does not classify; [`Namespace::keeps_uri`] lets it
+//! decline the copies it does not read, and [`XmlLimits::max_namespace_ratio`]
+//! bounds the rest against the document's length. Attribute values and character data
 //! are stored unescaped, with entity and character references resolved.
 
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use quick_xml::NsReader;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::ResolveResult;
 
 use crate::xml_chars::{XmlBudget, XmlLimits};
+use crate::xml_reader::ScopedReader;
 use broadcast_core::error::LimitExceeded;
 
 /// One way an element or attribute name resolves: the caller's target
@@ -35,8 +36,17 @@ pub trait Namespace: Copy + Eq {
     const NONE: Self;
 
     /// Classify a resolved namespace URI (an unprefixed attribute resolves to
-    /// no namespace and is never classified).
+    /// no namespace and is never classified). Called for every element and
+    /// every prefixed attribute, so it should compare the URI, not transform it.
     fn classify(uri: &str) -> Self;
+
+    /// Whether a name of this namespace keeps its URI in [`Elem::ns_uri`] or
+    /// [`Attr::ns_uri`]. Each one kept is a copy, counted against
+    /// [`XmlLimits::max_namespace_ratio`]; an owner that never reads the URI of
+    /// a namespace it recognises returns `false` for it.
+    fn keeps_uri(self) -> bool {
+        true
+    }
 }
 
 /// One attribute of a start tag, namespace declarations excluded.
@@ -46,8 +56,8 @@ pub struct Attr<N> {
     /// The attribute's own namespace (`N::NONE` for an unprefixed attribute).
     pub ns: N,
     /// The namespace URI the attribute's prefix resolved to (`None` for an
-    /// unprefixed attribute), kept so a foreign attribute can be written back
-    /// in its own namespace.
+    /// unprefixed attribute, or when [`Namespace::keeps_uri`] declines it), kept
+    /// so a foreign attribute can be written back in its own namespace.
     pub ns_uri: Option<String>,
     /// Its local name.
     pub name: String,
@@ -62,8 +72,8 @@ pub struct Attr<N> {
 pub struct Elem<N> {
     /// The element's namespace.
     pub ns: N,
-    /// The namespace URI the element resolved to (`None` for no namespace),
-    /// kept so a foreign element can be written back in its own namespace.
+    /// The namespace URI the element resolved to (`None` for no namespace, or
+    /// when [`Namespace::keeps_uri`] declines it), kept so a foreign element can be written back in its own namespace.
     pub ns_uri: Option<String>,
     /// Its local name.
     pub name: String,
@@ -175,35 +185,44 @@ impl Namespace for () {
 const BOM: char = '\u{FEFF}';
 
 struct Reader<'a, N> {
-    inner: NsReader<&'a [u8]>,
+    inner: ScopedReader<'a>,
     budget: XmlBudget,
     marker: core::marker::PhantomData<N>,
 }
 
-fn ns_of<N: Namespace>(
-    result: ResolveResult<'_>,
-) -> Result<(N, Option<String>), crate::xml_chars::XmlCharError> {
-    crate::xml_chars::namespace_of(result)
-        .map(|uri| (uri.as_deref().map_or(N::NONE, N::classify), uri))
-}
-
 impl<N: Namespace> Reader<'_, N> {
-    fn attrs(&self, e: &BytesStart<'_>) -> Result<Vec<Attr<N>>, XmlError> {
-        let attributes = crate::xml_chars::read_attributes_checked(
-            &self.inner,
+    fn name_space(&mut self, uri: Option<&str>) -> Result<(N, Option<String>), XmlError> {
+        let Some(uri) = uri else {
+            return Ok((N::NONE, None));
+        };
+        let ns = N::classify(uri);
+        if !ns.keeps_uri() {
+            return Ok((ns, None));
+        }
+        self.budget
+            .admit_namespace(uri.len())
+            .map_err(XmlError::Limit)?;
+        Ok((ns, Some(uri.to_owned())))
+    }
+
+    fn attrs(&mut self, e: &BytesStart<'_>) -> Result<Vec<Attr<N>>, XmlError> {
+        let attributes = self.inner.attributes(
             e,
             |m| self.fail(m),
             |count, value| self.admit_attribute(count, value),
         )?;
-        Ok(attributes
+        attributes
             .into_iter()
-            .map(|a| Attr {
-                ns: a.namespace.as_deref().map_or(N::NONE, N::classify),
-                ns_uri: a.namespace,
-                name: a.name,
-                value: a.value,
+            .map(|a| {
+                let (ns, ns_uri) = self.name_space(a.namespace.as_deref())?;
+                Ok(Attr {
+                    ns,
+                    ns_uri,
+                    name: a.name,
+                    value: a.value,
+                })
             })
-            .collect())
+            .collect()
     }
 
     fn admit_attribute(&self, count: usize, value: &str) -> Result<(), XmlError> {
@@ -218,7 +237,7 @@ impl<N: Namespace> Reader<'_, N> {
 
     fn fail(&self, message: impl Into<String>) -> XmlError {
         XmlError::NotWellFormed {
-            position: usize::try_from(self.inner.buffer_position()).unwrap_or(usize::MAX),
+            position: usize::try_from(self.inner.position()).unwrap_or(usize::MAX),
             message: message.into(),
         }
     }
@@ -235,8 +254,8 @@ enum Frame<N> {
 ///
 /// The root must be `root` in `N::TARGET` (else [`XmlError::WrongRoot`]); it
 /// and every element below it are kept with their resolved namespace recorded.
-/// `limits` bounds the document size, depth, element count and attribute
-/// size/count.
+/// `limits` bounds the document size, depth, element count, attribute
+/// size/count and the namespace URIs kept.
 ///
 /// # Errors
 /// [`XmlError`] for invalid UTF-8, a malformed or refused document, a root
@@ -246,14 +265,13 @@ pub fn read_tree<N: Namespace>(
     root: &str,
     limits: &XmlLimits,
 ) -> Result<Elem<N>, XmlError> {
-    let budget = XmlBudget::new(*limits);
-    budget.check_input(xml.len()).map_err(XmlError::Limit)?;
+    let budget = XmlBudget::for_document(*limits, xml.len()).map_err(XmlError::Limit)?;
     let text = core::str::from_utf8(xml).map_err(|e| XmlError::InvalidUtf8 {
         valid_up_to: e.valid_up_to(),
     })?;
     let text = text.strip_prefix(BOM).unwrap_or(text);
     let mut reader = Reader::<N> {
-        inner: quick_xml::NsReader::from_str(text),
+        inner: ScopedReader::new(text),
         budget,
         marker: core::marker::PhantomData,
     };
@@ -262,8 +280,8 @@ pub fn read_tree<N: Namespace>(
     let mut doc_root: Option<Elem<N>> = None;
 
     loop {
-        let (ns_of_event, event) = match reader.inner.read_resolved_event() {
-            Ok((ns, event)) => (ns_of::<N>(ns), event),
+        let event = match reader.inner.read_event() {
+            Ok(event) => event,
             Err(e) => return Err(reader.fail(e.to_string())),
         };
         if let Some(piece) = reader.char_data(&event)? {
@@ -296,8 +314,11 @@ pub fn read_tree<N: Namespace>(
                     reader.budget.close_element();
                 }
                 let local = e.local_name().into_inner();
-                let (resolved, resolved_uri) =
-                    ns_of_event.map_err(|m| reader.fail(m.to_string()))?;
+                let uri = reader
+                    .inner
+                    .element_namespace(e)
+                    .map_err(|m| reader.fail(m.to_string()))?;
+                let (resolved, resolved_uri) = reader.name_space(uri.as_deref())?;
                 if stack.is_empty() && (resolved != N::TARGET || local != root) {
                     return Err(XmlError::WrongRoot {
                         found: local.to_owned(),
@@ -390,6 +411,8 @@ mod tests {
             max_elements: 100_000,
             max_attribute_bytes: 8 * 1024,
             max_attributes: 256,
+            max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         }
     }
 
@@ -476,6 +499,8 @@ mod xml_ws_tests {
             max_elements: 100_000,
             max_attribute_bytes: 8 * 1024,
             max_attributes: 256,
+            max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         }
     }
 

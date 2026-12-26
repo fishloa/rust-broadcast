@@ -58,6 +58,10 @@ impl Namespace for Ns {
             Self::Other
         }
     }
+
+    fn keeps_uri(self) -> bool {
+        false
+    }
 }
 
 /// Media-kind and codec facts a CPIX usage rule matches against.

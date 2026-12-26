@@ -2665,3 +2665,44 @@ mod audio_rendition_validation_tests {
         );
     }
 }
+
+/// The parts of a segment that opens a new timeline are listed behind its
+/// `EXT-X-DISCONTINUITY` before the segment closes, and it stays one tag after.
+#[test]
+fn the_open_segment_carries_its_discontinuity() {
+    let (_trunk, origin, writer) = make_origin();
+    seg(&writer, 1, Duration::from_secs(2), false);
+    writer.publish_part(
+        PartEntry::new(
+            vec![0u8; 8],
+            SegmentSeq::new(2),
+            PartIndex::new(0),
+            Duration::from_millis(500),
+            true,
+        )
+        .with_discontinuous(true),
+    );
+    let tags = |body: &str| body.matches("#EXT-X-DISCONTINUITY\n").count();
+    let media_body = |origin: &HlsOrigin| {
+        let request = HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        };
+        match resolve_now(origin, request) {
+            EgressResponse::Ready {
+                body: HlsBody::Playlist(m),
+                ..
+            } => m,
+            other => panic!("expected Ready(Playlist), got {other:?}"),
+        }
+    };
+    let open = media_body(&origin);
+    assert_eq!(tags(&open), 1, "{open}");
+    assert!(
+        open.find("#EXT-X-DISCONTINUITY\n") < open.find("#EXT-X-PART:"),
+        "{open}"
+    );
+    seg(&writer, 2, Duration::from_secs(2), true);
+    let closed = media_body(&origin);
+    assert_eq!(tags(&closed), 1, "{closed}");
+}

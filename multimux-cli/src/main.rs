@@ -100,7 +100,7 @@ struct Cli {
     #[arg(long, value_name = "URL")]
     rtmp_push: Vec<String>,
 
-    /// Push to a remote RTSP server (ANNOUNCE/RECORD). Repeatable.
+    /// Push to a remote RTSP server (ANNOUNCE/RECORD), over TLS for `rtsps://`. Repeatable.
     #[arg(long, value_name = "URL")]
     rtsp_push: Vec<String>,
 

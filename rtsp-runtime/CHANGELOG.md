@@ -33,6 +33,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A request of `AsyncRtspClient` waits at most `Timeouts::read_idle` for its response, whatever the server sends meanwhile (#5227). A server that kept sending interleaved frames held the call for ever: one frame a second, still waiting after 40 s with a limit of 3 s. Each authentication retry has a limit of its own, and the retries stay bounded by `RtspLimits::max_auth_retries`. The limit runs from the request, so one sent after a silence longer than `read_idle` no longer times out at once.
 - `v2::Server`: the linger of a connection without a session (`Rtsp2ServerTimings::linger`) runs from the accept or from the last request that was let in, not from the last byte, so a byte or a refused request every few seconds no longer holds a slot for ever (#5183). A half-received message is timed by `message_timeout` between its pieces and, on a connection without a session, by the new `Rtsp2ServerTimings::message_limit` (`with_message_limit`, 300 s in `rfc7826()`: 256 KiB at 1 KiB/s) from its first byte to its last, so a byte every few seconds of a valid request no longer holds a slot for days.
 - `v2::Client` answers a Digest challenge that offers only `qop=auth-int` with the body of the request in the digest (RFC 7616 §3.4.3); before, it took every body for empty.
 - `v2::RedirectAnswer` puts a `Location` with a comma or a semicolon in quotes (RFC 7826 §18).

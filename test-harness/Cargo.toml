@@ -41,6 +41,10 @@ mpeg-pes = { path = "../mpeg-pes", version = "0.11.1", default-features = false 
 
 [dev-dependencies]
 test-alloc = { path = "../test-alloc" }
+# The XML readers `tests/xml_namespaces.rs` holds to the length of their input.
+broadcast-cpix = { path = "../broadcast-cpix" }
+dvb-mabr = { path = "../dvb-mabr" }
+ttml-subtitle = { path = "../ttml-subtitle" }
 # `Pcr`/`Pid` for the collector equality test's PCR field.
 mpeg-ts = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
 

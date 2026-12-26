@@ -189,6 +189,51 @@ async fn the_receiver_route_answers_with_the_engines_statuses_and_serves_what_it
 }
 
 #[tokio::test]
+async fn a_body_over_the_limit_is_400_whether_it_is_compressed_or_streamed() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+    let rig = start(None, |_| Vec::new());
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&vec![0u8; 4 << 20]).unwrap();
+    let bomb = encoder.finish().unwrap();
+    assert!(bomb.len() < 1 << 20, "the bomb itself is under the limit");
+    let compressed = rig
+        .client
+        .put(format!("{}/live/bomb.m4s", rig.base))
+        .header("content-encoding", "gzip")
+        .body(bomb)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(compressed.status(), StatusCode::BAD_REQUEST);
+    let chunks = (0..5).map(|_| Ok::<_, std::io::Error>(vec![0u8; 1 << 19]));
+    let streamed = rig
+        .client
+        .put(format!("{}/live/stream.m4s", rig.base))
+        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+            chunks,
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamed.status(), StatusCode::BAD_REQUEST);
+    let torn = rig
+        .client
+        .put(format!("{}/live/torn.m4s", rig.base))
+        .header("content-encoding", "gzip")
+        .body(b"not gzip at all".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(torn.status(), StatusCode::BAD_REQUEST);
+    let ok = rig
+        .send(reqwest::Method::PUT, "/live/fine.m4s", b"seg")
+        .await;
+    assert_eq!(ok.status(), StatusCode::OK, "the route is not poisoned");
+}
+
+#[tokio::test]
 async fn auth_guards_the_writes_and_leaves_reads_open() {
     let spec = OutputAuthSpec::Basic {
         username: "u".into(),
@@ -777,6 +822,7 @@ async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
                 crate::push::dashif::DamageLogging {
                     route: "push",
                     interval: Duration::from_secs(10),
+                    status: None,
                 },
             )
             .await;
@@ -1093,6 +1139,7 @@ async fn lost_segments_are_logged_once_and_then_summarised() {
                 crate::push::dashif::DamageLogging {
                     route: "push",
                     interval: Duration::from_secs(3600),
+                    status: None,
                 },
             )
             .await;

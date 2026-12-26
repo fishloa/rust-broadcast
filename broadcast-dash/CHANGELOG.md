@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `resolve_segment_info` is built on that resolver and clones each inherited timeline, list or string once, at the end; the per-level inheritance pass and the intermediate copies of a URL list are gone. Its result is unchanged (#5179).
 
+### Security
+
+- A long namespace URI in a manifest is no longer copied for every element and prefixed attribute below it, so memory and work follow the length of the manifest (#5214).
+
 ## [0.5.1] - 2026-12-17
 ### Added
 

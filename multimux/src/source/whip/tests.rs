@@ -978,6 +978,52 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
+    /// The cap is on the bytes that arrive: a body streamed without a length, or one that says it
+    /// is `gzip`, is `413` over the cap (nothing is decompressed, so a small compressed body cannot
+    /// grow past it).
+    #[tokio::test]
+    async fn the_body_cap_holds_for_a_streamed_and_a_labelled_body() {
+        use tower::ServiceExt as _;
+
+        const CAP: usize = 8;
+        let (tx, _rx) = mpsc::channel::<AdmittedWhip>(1);
+        let state = Arc::new(WhipServeState {
+            tx,
+            active_sessions: Arc::new(AtomicUsize::new(0)),
+            max_sessions: 1,
+            admit_notify: Arc::new(Notify::new()),
+            resources: ResourceTable::new(),
+            signalling: SignallingLimits {
+                max_body_bytes: CAP,
+                ..SignallingLimits::for_profile(broadcast_core::Profile::Server)
+            },
+        });
+        let chunks = (0..4).map(|_| Ok::<_, std::io::Error>(vec![b'v'; CAP]));
+        let streamed = axum::http::Request::post("/whip")
+            .header("content-type", "application/sdp")
+            .body(axum::body::Body::from_stream(futures_util::stream::iter(
+                chunks,
+            )))
+            .unwrap();
+        assert_eq!(
+            whip_router(state.clone())
+                .oneshot(streamed)
+                .await
+                .unwrap()
+                .status(),
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let labelled = axum::http::Request::post("/whip")
+            .header("content-type", "application/sdp")
+            .header("content-encoding", "gzip")
+            .body(axum::body::Body::from(vec![0u8; CAP + 1]))
+            .unwrap();
+        assert_eq!(
+            whip_router(state).oneshot(labelled).await.unwrap().status(),
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
     /// Byte-for-byte golden of the WHIP signalling RESPONSE HEADERS (W2a
     /// Task 1 Step 1): the `201 Created` (POST offer), the `204 No Content`
     /// (OPTIONS preflight) and the `413 Payload Too Large` (oversized body).

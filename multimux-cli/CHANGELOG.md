@@ -7,6 +7,10 @@ All notable changes to `multimux-cli` will be documented in this file.
 
 - Builds against `multimux` 0.25 (`broadcast-client` 0.11).
 
+### Fixed
+
+- `--rtsp-push rtsps://...` runs over TLS with the server's certificate verified; it went out over plain TCP (#5227, in `multimux`).
+
 ## [0.22.0] - 2026-12-19
 ### Changed
 

@@ -36,7 +36,7 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 - The per-client request share is opt-in: `max_concurrent_requests_per_ip` (IPv6 peers keyed by their /64) is absent by default so existing configurations start unchanged. Set it when viewers reach the origin directly, or one address can hold the whole `max_concurrent_requests` pool; leave it unset behind a CDN or proxy, where every viewer shares the proxy's address.
 - One peer holds at most 64 connections of the 1024 the listener accepts, where an IPv6 peer is its /64 and an IPv4 client of a dual-stack (`[::]`) listener is its IPv4 address.
 - A client that stops taking its response loses its connection after `idle_write_timeout_secs` (30 s), which frees the connection slot and every request permit on it. The rule counts bytes at the socket while the origin has bytes to write, up to the last byte of the last response, on HTTP/1.1 and HTTP/2.
-  - A steady reader gets the whole of any segment, however long that takes. The bound on one that reads a byte at a time is a minimum rate: `MIN_WRITE_BYTES_PER_SEC` (1 KiB/s) averaged over each timeout, 30 KiB in 30 s. The kernel reports progress in larger steps: with the default timeout a reader of a long segment at 10 kB/s (Linux) or 20 kB/s (macOS) was measured to keep going, and one at 5 kB/s can be cut. Raise the timeout for slower links.
+  - A steady reader gets the whole of any segment, however long that takes. The bound on one that reads a byte at a time is a minimum rate: `MIN_WRITE_BYTES_PER_SEC` (1 KiB/s) averaged over each timeout, 30 KiB in 30 s. A client whose receive buffer is full reports progress in larger steps, on Linux up to about 400 kB with nothing in between, during which it looks like one that reads nothing. With the default timeout a reader of a long segment at 20 kB/s was measured to keep going on Linux and macOS (longest silence 20 s), and one at 10 kB/s can be cut on Linux (up to 39 s). Raise the timeout for slower links.
   - On HTTP/2 each stream must also take 16 KiB in each timeout, so a stream whose flow-control window stays shut ends its connection while other streams are served.
   - The rule does not run while there is nothing to write. An idle HTTP/1.1 connection, and one whose whole response fits the kernel's buffer, ends at the 10 s request-header deadline; an idle HTTP/2 connection ends `h2_idle_timeout_secs` (60 s) after its last stream, or one write-stall deadline later if the client does not answer the shutdown; a blocking reload and a segment in progress are bounded by `blocking_wait_timeout_secs`.
 
@@ -50,7 +50,7 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 | IETF RFC 8216 HLS | RFC 8216 (vendored) | Classic TS-segment HLS output (`ts_hls`), catch-up playlists | Full for the served shape | |
 | ISO/IEC 23009-1 MPEG-DASH, ETSI TS 103 285 | ISO/IEC 23009-1:2026 not vendored (edition unverified); TS 103 285 v1.4.1 vendored | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`), DASH pull incl. `SegmentTimeline` | Partial | Chunked-transfer LL-DASH |
 | Microsoft MS-SSTR Smooth Streaming | Vendored | Smooth output and pull | Partial | H.264 and AAC only |
-| IETF RFC 2326 RTSP 1.0 | RFC 2326 (vendored) | RTSP pull (`rtsp`, `rtsps://`) and RTSP push (ANNOUNCE/RECORD) | Partial | Via `rtsp-runtime` |
+| IETF RFC 2326 RTSP 1.0 | RFC 2326 (vendored) | RTSP pull (`rtsp`, `rtsps://`) and RTSP push (ANNOUNCE/RECORD; `rtsp`, `rtsps://`) | Partial | Via `rtsp-runtime` |
 | Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
 | SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | No payload encryption in the adapter |
 | IETF RFC 9725 WHIP, `draft-ietf-wish-whep` | RFC 9725; WHEP draft -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart | Partial | RFC 8445/5764/3711 via `webrtc-runtime` |
@@ -110,7 +110,7 @@ Ready-made configs are under `examples/` on GitHub: a 40-camera fleet, a reverse
 
 | Feature | Default | Description |
 |---|---|---|
-| `tls` | yes | `rtsps://` sources (rustls through `rtsp-runtime`). |
+| `tls` | yes | `rtsps://` sources and push targets (rustls through `rtsp-runtime`). |
 | `whip` | no | WHIP ingest over HTTP plus ICE and DTLS-SRTP through `webrtc-runtime`'s `media` feature (pulls the ICE/DTLS dependency tree). |
 | `whep` | no | WHEP viewer egress (implies `webrtc-runtime/media`, `rtp-packet`). Independent of `whip`. |
 
@@ -174,6 +174,32 @@ pull ends as a last line; nothing is logged for an interval without reports. A r
 report means: the default counts it and keeps ingesting, and `{"degraded":
 "fail"}` ends that input's run, which the supervisor restarts like any other
 input failure — the origin and its other routes carry on. The policy acts on the `hls_pull` and `smooth_pull` inputs; every other input (`whip` among them) counts and logs its reports, and a strict policy never ends one of them. WHIP packet loss is a degraded `media_unit_dropped` report like an RTSP one. A `dashif_push` output logs the segments it lost before upload the same way (first one at once, then a summary).
+
+## Push output status
+
+Every push output (`srt_push`, `rtmp_push`, `rtsp_push`, `udp_push`,
+`dashif_cmaf_push`, `dashif_push`) shows while it runs, not when it ends. The
+series are labelled `route`, `kind` (the output type) and `output` (the
+output's position in the route's `outputs`, from 0), so their number is set by
+the configuration and no label holds a URL, host, path or key.
+
+| Metric | Type | Extra label | Meaning |
+|---|---|---|---|
+| `multimux_push_output_state` | gauge | `state` | `1` for the state the output is in, `0` for the other four: `connecting` (not connected yet), `live`, `backing_off` (the target could not be reached or was lost; the next attempt waits or is in flight), `refused` (the target answered and refused: credentials, tracks, setup), `given_up` (the reconnect policy's attempts are used up) |
+| `multimux_push_output_units_sent_total` | counter | | samples delivered (for the DASH-IF pushes, the media objects uploaded: segments, and a CMAF track's header) |
+| `multimux_push_output_units_dropped_total` | counter | | samples dropped while disconnected, or segments given up or lost before upload |
+| `multimux_push_output_bytes_sent_total` | counter | | payload bytes delivered (for the DASH-IF pushes, the bodies of accepted requests) |
+| `multimux_push_output_reconnects_total` | counter | | connections made again after the first (for the DASH-IF pushes, recoveries after a failure or refusal) |
+
+A removed or replaced output leaves its series at `0` in every `state`, as every
+other multimux gauge does (the metrics facade cannot remove a series); a
+replacement output of the same position takes the series over.
+
+`GET /admin/routes` and `GET /admin/routes/{name}` carry the same per output as
+`push_outputs`: `output`, `kind`, `state`, `units_sent`, `units_dropped`,
+`bytes_sent`, `reconnects` and `last_error`, the last error's text with the
+destination's secrets removed. `/readyz` stays about live serving: a push
+output that is down does not make a route not ready.
 
 ## Reference
 
@@ -249,7 +275,7 @@ unaffected):
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
 | `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; not encrypted: a `passphrase`, as a key or in the URL, is refused | `url` required |
 | `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
-| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; PCR-paced (`pacer` keys optional) | `url` required |
+| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
 
@@ -322,12 +348,18 @@ What an ingest source sends, and what it gets back (DASH-IF 1.3 §5.3):
 | Object | Recognised by | Answer |
 |---|---|---|
 | probe | empty body (§6.2.1) | `200` |
-| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
-| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` |
+| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD with the same tracks is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
+| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` while the source runs, see **Restart** |
 | segment / chunk | the MPD's `SegmentTemplate@media` (`$Number$` or `$Time$`) | `200`; `412` without a header yet; a re-POST of the same number is accepted and publishes nothing twice |
 
 - **Order**: the MPD first, then a header for **every** track (§6.2.2), then segments. The program is announced once all headers are in; segments that arrive earlier are held (bounded, then `500`).
-- **Low latency**: send a segment with `Transfer-Encoding: chunked` and every complete CMAF chunk (`moof`+`mdat`) is published — and served as an LL-HLS part — *while the request is still open*. A second concurrent segment for the same track is `409`; a stalled body is `408`, an oversized one `413` (chunks already published stay published).
+- **Restart** (#5224): an encoder that starts again with other settings replaces the old session with its first segment: a discontinuity, a new init segment and the new track set in the master playlist and MPD, while old segments stay served and catch-up recording goes on. The specification has no signal for this and redundant sources use the same URLs, so the running source comes first:
+  - The old source must have been silent for three of its segments, at least 10 s and at most 30 s, with no upload open. An encoder that starts again sooner has the answer to its changed header, or to a header its new MPD adds, held until then; tracks whose header did not change play meanwhile.
+  - Post every track's header again (§6.2 item 19) and wait for the answers: after a quick restart a segment sent before them gets the header refused. A header offered while the running source sends is `400`, as before; try it again.
+  - A source that stalls and then goes on where it stopped keeps its stream, whatever another one posted meanwhile. A second sender, a repeated MPD, a header with only another time stamp and an MPD whose URLs clash with the running ones change nothing.
+  - An open upload on which nothing arrives for 30 s no longer speaks for the old source. It is dropped when a new session starts and is left alone otherwise.
+  - Not detected: a track set that changes without a new MPD. A redundant pair must stop together to change its settings.
+- **Low latency**: send a segment with `Transfer-Encoding: chunked` and every complete CMAF chunk (`moof`+`mdat`) is published — and served as an LL-HLS part — *while the request is still open*. A second concurrent segment for the same track is `409`; a stalled body is `408`, an oversized one `400`, with a log line that says so (chunks already published stay published).
 - **Auth** (`auth`): Basic, Digest, Bearer or any `OutputAuthSpec`; every request is authenticated before it is read. A challenge is `401` + `WWW-Authenticate` (RFC 9110), not the `403` §5.3.4 names. A non-loopback listener with no `auth` is refused unless `allow_open_ingest` is set.
 - **gzip**: request bodies with `Content-Encoding: gzip` are decompressed; the size cap applies to the decompressed bytes.
 - One bad request never affects the route: each error is answered to its own sender only.

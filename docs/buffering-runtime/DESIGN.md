@@ -14,7 +14,7 @@ Review by the downstream consumer (zenith-tv) and the implementation produced th
 
 | call | meaning |
 |---|---|
-| `on_chunk(arrival_us, bytes, pcr_27mhz: Option<u64>)` | a chunk arrived; its last PCR if any. Feeds the jitter estimator only. |
+| `on_chunk(arrival_us, bytes, pcr_27mhz: Option<u64>)` | a chunk arrived; its PCR if any, one call for each if it has several (0.10). Feeds the jitter estimator only. |
 | `on_media(now_us, media_end_27mhz)` | end of the last demuxed sample, PTS x 300 (`pts90k_to_27mhz`). Call after `on_chunk` for the same chunk. The first value after (re)start is the oldest buffered position (report the first sample's start as a zero-length first report). |
 | `on_track_media(now_us, track: u32, media_end_27mhz)` | per-track form of `on_media` (see **0.1b**). |
 | `register_track(track: u32)` | announce a rendered track before its first delivery. |
@@ -79,6 +79,10 @@ There is no separate "Starved" event: a starvation is a `Pause` with reason NoDa
 Known limits, as before the change: a first end less than 30 s from the PCR is the origin whatever it is; a run of stale PES that starts with the first report and outlasts the start fill starts playout on the old timeline; a track whose ends jump for good while the PCR does not, stays behind. Tests: `buffering-runtime/tests/it/stale_end.rs`, `broadcast-client/tests/it/stale_clock.rs`.
 
 *Through `broadcast-client`* (a 40 s capture through a real session, before the change): a restart with a straggler and a corrupt first PTS cost about 1.9 s and 1.2 s, never an unbounded pause, with the timeline-jump detector on or off, because the demuxer reports the jump and the client withholds ends until a join point; 40 audio PIDs in 40 s played through, because the client unregisters; the target stayed at 2.94 s after the PCRs stopped, which is fixed; 20 corrupt PCRs caused 15 pauses, and still do.
+
+**0.10 Bursts and sparse clocks (2026-12-26, #5245).** A clock step ahead of `jitter.discontinuity` with no time elapsed is a jump, so a burst must show the clock advancing in small steps. (a) The caller feeds *every* PCR of a chunk, one `on_chunk` each at the same arrival, and then the media ends, so the chunk stays one delivery for the granularity floor of 0.7. With only the last PCR a read that holds more than 1 s of media (32 KB below about 260 kbit/s) was a discontinuity in every segment, and playout never started. (b) PCRs more than 1 s apart are outside H.222.0 but exist. A step of at most twice the *smaller* of the last two steps is the spacing of the clock. One jump does not raise the smaller of two, so a second jump right after it is still seen, and at spacings up to 500 ms nothing changes.
+
+Known limits: with PCRs 2 s apart, a jump or a loss of less than one spacing is played through and not skipped. Without PCRs, a jump of the timeline while a registered track is still pending is not seen (the estimator is fed only once there is an effective end); feeding it earlier changes the track it follows and made other streams worse. `broadcast-client` finds such a jump itself. Tests: `buffering-runtime/tests/it/pcr_spacing.rs`, `broadcast-client/tests/it/read_size.rs`.
 
 ## 0.8 Input log format
 
