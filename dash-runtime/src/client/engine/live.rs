@@ -1839,17 +1839,22 @@ impl DashClient {
             if run.finished {
                 continue;
             }
+            let start_of = |i: usize| timings.get(i).and_then(|t| t.start).map(duration_micros);
             let found = mpd
                 .periods
                 .iter()
                 .enumerate()
-                .position(|(i, p)| match (&run.id, &p.id) {
+                .filter(|(i, p)| match (&run.id, &p.id) {
                     (Some(a), Some(b)) => a == b,
-                    (None, None) => {
-                        timings.get(i).and_then(|t| t.start).map(duration_micros)
-                            == Some(run.start_us)
-                    }
+                    (None, None) => start_of(*i) == Some(run.start_us),
                     _ => false,
+                })
+                .map(|(i, _)| i)
+                .rev()
+                .min_by_key(|i| {
+                    start_of(*i).map_or(i128::MAX, |start| {
+                        start.saturating_sub(run.start_us).saturating_abs()
+                    })
                 });
             match found {
                 Some(ni) => moves.push((pi, ni)),

@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `check_dash_mpd`: `dash-period-id-duplicate` (Error), two Periods with the same `@id`. It was a `dash-parse-error`, and the rest of the MPD was not checked (#5258).
+
 ### Changed
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.

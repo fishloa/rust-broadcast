@@ -41,16 +41,21 @@ pub(super) type PeriodKey = String;
 const KEY_ID: &str = "id:";
 const KEY_START: &str = "start:";
 
-/// `Period@id`, else its PeriodStart in microseconds.
+/// `Period@id`, else its PeriodStart in microseconds; also the latter for a
+/// Period with the `@id` of one before it.
 pub(super) fn period_key(mpd: &Mpd, index: usize) -> Option<PeriodKey> {
-    let period = mpd.periods.get(index)?;
-    match &period.id {
+    let id = mpd.periods.get(index)?.id.as_ref();
+    match id.filter(|_| mpd.periods[..index].iter().all(|p| p.id.as_ref() != id)) {
         Some(id) => Some(format!("{KEY_ID}{id}")),
-        None => period_timings(mpd)
-            .get(index)?
-            .start
-            .map(|s| format!("{KEY_START}{}", duration_micros(s))),
+        None => start_key(mpd, index),
     }
+}
+
+fn start_key(mpd: &Mpd, index: usize) -> Option<PeriodKey> {
+    period_timings(mpd)
+        .get(index)?
+        .start
+        .map(|s| format!("{KEY_START}{}", duration_micros(s)))
 }
 
 fn period_index(mpd: &Mpd, key: &str) -> Option<usize> {
@@ -151,6 +156,32 @@ impl DashClient {
             .values()
             .map(AltScheduler::table_len)
             .sum()
+    }
+
+    /// Give the state of a Period known by its start the key it has now that
+    /// the Period of the same `@id` before it has left the MPD.
+    pub(super) fn rename_alt_periods(&mut self) {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return;
+        };
+        for index in 0..mpd.periods.len() {
+            let (Some(old), Some(new)) = (start_key(mpd, index), period_key(mpd, index)) else {
+                continue;
+            };
+            let Some(sched) = self.alt.schedulers.remove(&old) else {
+                continue;
+            };
+            self.alt.schedulers.insert(new.clone(), sched);
+            self.alt.fetching.retain(|_, (key, _)| *key != new);
+            for (key, _) in self.alt.fetching.values_mut() {
+                if *key == old {
+                    *key = new.clone();
+                }
+            }
+            if let Some(p) = self.alt.playing.as_mut().filter(|p| p.key == old) {
+                p.key = new;
+            }
+        }
     }
 
     /// Drop the state of Periods and events the new MPD no longer names. An
@@ -724,5 +755,56 @@ impl DashClient {
             run.entry_us.unwrap_or(0)
         };
         Some((run.index, duration_of(at)))
+    }
+}
+
+#[cfg(test)]
+mod period_key_tests {
+    use super::super::*;
+    use super::*;
+    use broadcast_core::ParseWith;
+
+    fn mpd(starts: &[u64]) -> Mpd {
+        let periods: String = starts
+            .iter()
+            .map(|s| format!("<Period id=\"p\" start=\"PT{s}S\"/>"))
+            .collect();
+        let text = format!(
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"2026-01-01T00:00:00Z\">{periods}</MPD>"
+        );
+        Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash()).expect("MPD")
+    }
+
+    #[test]
+    fn periods_of_one_id_keep_their_own_state_when_the_first_leaves() {
+        let mut client = DashClient::new(DashClientConfig::new(
+            Url::parse("http://dash.test/live.mpd").unwrap(),
+            crate::client::test_support::dash_config(),
+            crate::client::test_support::pull_limits(),
+        ));
+        let both = mpd(&[0, 60]);
+        let keys: Vec<_> = (0..2).filter_map(|i| period_key(&both, i)).collect();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(keys[0], keys[1]);
+        let url = |name: &str| Url::parse(&format!("http://dash.test/{name}.mpd")).unwrap();
+        client
+            .alt
+            .fetching
+            .insert(1, (keys[0].clone(), url("first")));
+        client
+            .alt
+            .fetching
+            .insert(2, (keys[1].clone(), url("second")));
+        client
+            .alt
+            .schedulers
+            .insert(keys[1].clone(), Default::default());
+        client.mpd = Some(mpd(&[60]));
+        client.rename_alt_periods();
+        let left = period_key(client.mpd.as_ref().unwrap(), 0).unwrap();
+        assert_eq!(client.alt.fetching[&2].0, left);
+        assert!(client.alt.schedulers.contains_key(&left));
+        assert_eq!(client.alt.schedulers.len(), 1);
+        assert_eq!(client.alt.fetching.len(), 1, "the first Period has left");
     }
 }

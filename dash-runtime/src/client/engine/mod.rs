@@ -734,6 +734,7 @@ impl DashClient {
         for n in scan.notices {
             self.notice_once(n);
         }
+        self.rename_alt_periods();
         self.prune_alt_events(&scan.alt_periods, &scan.alt_events);
         for (period, event, status) in scan.received {
             self.receive_alt_event(period, event, status);
@@ -3698,9 +3699,8 @@ fn scan_mpd_events(
         ..MpdScan::default()
     };
     for (index, period) in mpd.periods.iter().enumerate() {
-        if let Some(key) = alt::period_key(mpd, index) {
-            scan.alt_periods.insert(key);
-        }
+        let period_key = alt::period_key(mpd, index);
+        scan.alt_periods.extend(period_key.clone());
         let length = timings
             .get(index)
             .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
@@ -3710,6 +3710,7 @@ fn scan_mpd_events(
                 known |= scan_event(
                     index,
                     period,
+                    period_key.as_ref(),
                     stream,
                     event,
                     length,
@@ -3721,7 +3722,7 @@ fn scan_mpd_events(
         }
         for pre in &period.preselections {
             if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
-                let key = (period.id.clone(), pre.id.clone());
+                let key = (period_key.clone(), pre.id.clone());
                 scan.preselection_keys.insert(key.clone());
                 if supplementary_seen.insert(key) {
                     scan.out.push(Output::SupplementaryVideo {
@@ -3740,6 +3741,7 @@ fn scan_mpd_events(
 fn scan_event(
     index: usize,
     period: &broadcast_dash::Period,
+    period_key: Option<&alt::PeriodKey>,
     stream: &broadcast_dash::EventStream,
     event: &broadcast_dash::StreamEvent,
     length: Option<core::time::Duration>,
@@ -3764,7 +3766,7 @@ fn scan_event(
     };
     match sel {
         Ok(sel) => {
-            let key = (period.id.clone(), sel.id, sel.start);
+            let key = (period_key.cloned(), sel.id, sel.start);
             scan.selection_keys.insert(key.clone());
             if selections_seen.insert(key) {
                 scan.out.push(Output::NonLinearSelection {

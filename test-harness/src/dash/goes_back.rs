@@ -23,6 +23,8 @@ pub enum Change {
     },
     /// The old Period is replaced by a new one of the same `@id`.
     SamePeriodId,
+    /// The same, with the old Period still listed until its segments leave the window.
+    TwoPeriodsOfOneId,
 }
 
 /// The segments answered, in order: `(audio, segment)`.
@@ -44,6 +46,8 @@ pub struct GoesBack {
     pub frozen_from: i64,
     /// Whether a copy states its own `@publishTime`, not that of the MPD it copies.
     pub stamped: bool,
+    /// Whether every MPD lists its last Period twice.
+    pub period_twice: bool,
     pub served: Served,
     pool: Pool,
     mpds: usize,
@@ -61,6 +65,7 @@ impl GoesBack {
             only_copies_from: i64::MAX,
             frozen_from: i64::MAX,
             stamped: false,
+            period_twice: false,
             served: Served::default(),
             pool: Pool::load(),
             mpds: 0,
@@ -73,7 +78,9 @@ impl GoesBack {
             Change::Back { segments, .. } if (self.at..self.returns_at).contains(&segment) => {
                 segment - segments
             }
-            Change::SamePeriodId if segment >= self.at => segment - self.at,
+            Change::SamePeriodId | Change::TwoPeriodsOfOneId if segment >= self.at => {
+                segment - self.at
+            }
             _ => segment,
         }
     }
@@ -90,11 +97,32 @@ impl GoesBack {
     }
 
     fn mpd(&self, complete: i64, published: i64) -> String {
-        let listed = self.listed(complete);
-        let period_start = match self.change {
-            Change::SamePeriodId if complete > self.at => self.at * SEGMENT_US / MICROS,
-            _ => 0,
+        let new_period = matches!(
+            self.change,
+            Change::SamePeriodId | Change::TwoPeriodsOfOneId
+        ) && complete > self.at;
+        let start = if new_period {
+            self.at * SEGMENT_US / MICROS
+        } else {
+            0
         };
+        let mut periods = String::new();
+        let first = (complete - self.window).max(0);
+        if new_period && self.change == Change::TwoPeriodsOfOneId && first < self.at {
+            periods += &self.period(first..self.at, 0, &format!(r#" duration="PT{start}S""#));
+        }
+        for _ in 0..1 + usize::from(self.period_twice) {
+            periods += &self.period(self.listed(complete), start, "");
+        }
+        format!(
+            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}" publishTime="{}" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S">{periods}<UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
+            xs_datetime_ms(self.ast_us),
+            xs_datetime_ms(self.ast_us + published),
+            self.window * SEGMENT_US / MICROS,
+        )
+    }
+
+    fn period(&self, listed: core::ops::Range<i64>, start: i64, duration: &str) -> String {
         let set = |kind: &str, codecs: &str, timescale: i64| {
             let d = SEGMENT_US / MICROS * timescale;
             let entries: String = listed
@@ -106,10 +134,7 @@ impl GoesBack {
             )
         };
         format!(
-            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}" publishTime="{}" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S"><Period id="P0" start="PT{period_start}S">{}{}</Period><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
-            xs_datetime_ms(self.ast_us),
-            xs_datetime_ms(self.ast_us + published),
-            self.window * SEGMENT_US / MICROS,
+            r#"<Period id="P0" start="PT{start}S"{duration}>{}{}</Period>"#,
             set("video", "avc1.4d400d", 90_000),
             set("audio", "mp4a.40.2", 48_000),
         )

@@ -148,14 +148,18 @@ fn a_timeline_that_returns_to_the_old_time_is_followed_too() {
 
 #[test]
 fn a_period_id_used_again_plays_on() {
-    for window in WINDOWS {
-        let label = format!("window {window}");
-        let (mut sim, served) = join(origin(window, Change::SamePeriodId), JOINED);
-        let stall = longest_stall(&mut sim, &served, 300);
-        assert!(stall <= 10, "{label}: {stall} s");
-        assert_eq!(discontinuities(&sim), 1, "{label}");
-        assert_played_once_in_order(&served, &label);
-        assert_at_the_edge(&sim, &served, &label);
+    for change in [Change::SamePeriodId, Change::TwoPeriodsOfOneId] {
+        for window in WINDOWS {
+            let label = format!("{change:?}, window {window}");
+            let (mut sim, served) = join(origin(window, change), JOINED);
+            let stall = longest_stall(&mut sim, &served, 300);
+            println!("{label}: {stall} s without a segment");
+            assert!(stall <= 10, "{label}: {stall} s");
+            assert!(sim.errors.is_empty(), "{label}: {:?}", sim.errors);
+            assert_eq!(discontinuities(&sim), 1, "{label}");
+            assert_played_once_in_order(&served, &label);
+            assert_at_the_edge(&sim, &served, &label);
+        }
     }
 }
 
@@ -234,4 +238,17 @@ fn a_restart_behind_edges_that_lag_is_followed_once() {
             }
         }
     }
+}
+
+/// A Period listed twice: the first of the two has no length.
+#[test]
+fn a_period_listed_twice_is_entered_once() {
+    let mut packager = origin(30, Change::None);
+    packager.period_twice = true;
+    let (mut sim, served) = join(packager, JOINED);
+    sim.run_for(120 * MICROS as u64);
+    assert!(sim.errors.is_empty(), "{:?}", sim.errors);
+    assert_eq!(discontinuities(&sim), 0);
+    assert_played_once_in_order(&served, "twice");
+    assert_at_the_edge(&sim, &served, "twice");
 }
