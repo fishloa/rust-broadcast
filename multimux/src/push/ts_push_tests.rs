@@ -1343,27 +1343,29 @@ async fn a_udp_push_reports_its_counts_to_its_status() {
     writer.set_tracks(vec![video.clone(), audio.clone()]);
     let status = crate::push::status::PushOutputStatus::new("pushmet-udp", "udp_push", 3);
     let cancel = CancellationToken::new();
-    let push = tokio::spawn(drive_push_reporting::<UdpTransport>(
+    let push = drive_push_reporting::<UdpTransport>(
         Arc::clone(&trunk),
         format!("udp://{addr}"),
         UdpTransportConfig::default(),
         crate::config::default_push_reconnect(),
         cancel.clone(),
         Arc::clone(&status),
-    ));
-    tokio::time::sleep(SETTLE).await;
-    for frame in 0..HELD_FRAMES {
-        let ticks = frame * FRAME_MS * i64::from(video.timescale.get()) / 1_000;
-        writer.publish(
-            video.track_id,
-            media_plane::trunk::RetentionClass::Timed,
-            video_frame(ticks),
-        );
-    }
-    tokio::time::sleep(SETTLE).await;
-    assert_eq!(status.state(), crate::push::status::PushState::Live);
-    cancel.cancel();
-    let metrics = push.await.expect("the push does not panic");
+    );
+    let publish = async {
+        tokio::time::sleep(SETTLE).await;
+        for frame in 0..HELD_FRAMES {
+            let ticks = frame * FRAME_MS * i64::from(video.timescale.get()) / 1_000;
+            writer.publish(
+                video.track_id,
+                media_plane::trunk::RetentionClass::Timed,
+                video_frame(ticks),
+            );
+        }
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(status.state(), crate::push::status::PushState::Live);
+        cancel.cancel();
+    };
+    let (metrics, ()) = tokio::join!(push, publish);
     let report = status.report();
     assert_eq!(report.units_sent, metrics.samples_sent());
     assert_eq!(report.bytes_sent, metrics.bytes_sent());
@@ -1386,57 +1388,60 @@ async fn a_push_to_a_dead_tcp_port_shows_as_backing_off() {
     let rtmp_url = format!("rtmp://admin:hunter2@{closed}/live/STREAMKEY123?token=abc");
     let rtmp_target =
         rtmp_runtime::target::RtmpTarget::parse_or_default(&rtmp_url, "live", "").expect("target");
-    let mut runs = Vec::new();
-    for (route, kind) in [
-        ("pushmet-rtsp-dead", "rtsp_push"),
-        ("pushmet-rtmp-dead", "rtmp_push"),
-    ] {
-        let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
-        trunk
-            .writer()
-            .expect("writer")
-            .set_tracks(vec![video.clone()]);
-        let status = crate::push::status::PushOutputStatus::new(route, kind, 0);
-        let cancel = CancellationToken::new();
-        let task = if kind == "rtsp_push" {
-            tokio::spawn(drive_push_reporting::<RtspTransport>(
-                trunk,
-                rtsp_url.clone(),
-                RtspTransportConfig::default(),
-                crate::config::default_push_reconnect(),
-                cancel.clone(),
-                Arc::clone(&status),
-            ))
-        } else {
-            tokio::spawn(drive_push_reporting::<RtmpTransport>(
-                trunk,
-                rtmp_url.clone(),
-                RtmpTransportConfig::new(rtmp_target.clone(), crate::source::default_timeouts()),
-                crate::config::default_push_reconnect(),
-                cancel.clone(),
-                Arc::clone(&status),
-            ))
-        };
-        runs.push((route, status, cancel, task));
-    }
-    for (route, status, cancel, task) in runs {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while status.state() != crate::push::status::PushState::BackingOff {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "{route}: no backing off"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    let rtsp_trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    rtsp_trunk
+        .writer()
+        .expect("writer")
+        .set_tracks(vec![video.clone()]);
+    let rtmp_trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    rtmp_trunk
+        .writer()
+        .expect("writer")
+        .set_tracks(vec![video.clone()]);
+    let rtsp_status =
+        crate::push::status::PushOutputStatus::new("pushmet-rtsp-dead", "rtsp_push", 0);
+    let rtmp_status =
+        crate::push::status::PushOutputStatus::new("pushmet-rtmp-dead", "rtmp_push", 0);
+    let cancel = CancellationToken::new();
+    let rtsp = drive_push_reporting::<RtspTransport>(
+        rtsp_trunk,
+        rtsp_url,
+        RtspTransportConfig::default(),
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+        Arc::clone(&rtsp_status),
+    );
+    let rtmp = drive_push_reporting::<RtmpTransport>(
+        rtmp_trunk,
+        rtmp_url,
+        RtmpTransportConfig::new(rtmp_target, crate::source::default_timeouts()),
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+        Arc::clone(&rtmp_status),
+    );
+    let watch = async {
+        for (route, status) in [
+            ("pushmet-rtsp-dead", &rtsp_status),
+            ("pushmet-rtmp-dead", &rtmp_status),
+        ] {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while status.state() != crate::push::status::PushState::BackingOff {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{route}: no backing off"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let report = status.report();
+            assert!(report.last_error.is_some(), "{route}: {report:?}");
+            let render = crate::prometheus::install().render();
+            let ours: String = render.lines().filter(|l| l.contains(route)).collect();
+            crate::testutil::assert_no_push_secret(&ours);
+            crate::testutil::assert_no_push_secret(&serde_json::to_string(&report).expect("json"));
         }
-        let report = status.report();
-        assert!(report.last_error.is_some(), "{route}: {report:?}");
-        let render = crate::prometheus::install().render();
-        let ours: String = render.lines().filter(|l| l.contains(route)).collect();
-        crate::testutil::assert_no_push_secret(&ours);
-        crate::testutil::assert_no_push_secret(&serde_json::to_string(&report).expect("json"));
         cancel.cancel();
-        let _ = tokio::time::timeout(Duration::from_secs(10), task).await;
-    }
+    };
+    let (_, _, ()) = tokio::join!(rtsp, rtmp, watch);
 }
 
 /// What a [`SenderReportStall`] sender saw.

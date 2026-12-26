@@ -144,42 +144,38 @@ fn fast() -> broadcast_net::backoff::ReconnectPolicy {
     )
 }
 
-struct Run {
+#[derive(Clone)]
+struct Ctx {
     status: Arc<PushOutputStatus>,
     script: Arc<Script>,
     trunk: Arc<Trunk>,
-    cancel: CancellationToken,
-    task: tokio::task::JoinHandle<PushMetrics>,
 }
 
-fn start(route: &str, script: Script) -> Run {
+async fn run_with<F, Fut>(route: &str, script: Script, body: F)
+where
+    F: FnOnce(Ctx) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     crate::prometheus::install();
-    let status = PushOutputStatus::new(route, "srt_push", 2);
-    let script = Arc::new(script);
-    let trunk = trunk();
+    let ctx = Ctx {
+        status: PushOutputStatus::new(route, "srt_push", 2),
+        script: Arc::new(script),
+        trunk: trunk(),
+    };
     let cancel = CancellationToken::new();
-    let task = tokio::spawn(drive_push_reporting::<ScriptTransport>(
-        Arc::clone(&trunk),
+    let push = drive_push_reporting::<ScriptTransport>(
+        Arc::clone(&ctx.trunk),
         SECRET_URL.to_owned(),
-        ScriptConfig(Arc::clone(&script)),
+        ScriptConfig(Arc::clone(&ctx.script)),
         fast(),
         cancel.clone(),
-        Arc::clone(&status),
-    ));
-    Run {
-        status,
-        script,
-        trunk,
-        cancel,
-        task,
-    }
-}
-
-impl Run {
-    async fn stop(self) {
-        self.cancel.cancel();
-        let _ = tokio::time::timeout(WAIT, self.task).await;
-    }
+        Arc::clone(&ctx.status),
+    );
+    let body = async {
+        body(ctx).await;
+        cancel.cancel();
+    };
+    let (_, ()) = tokio::join!(push, body);
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -210,40 +206,41 @@ fn assert_no_secret(route: &str, status: &PushOutputStatus) {
 #[tokio::test]
 async fn a_live_push_shows_its_state_and_counts_while_it_runs() {
     let route = "pushmet-live";
-    let run = start(route, Script::default());
-    until("connected", || run.status.state() == PushState::Live).await;
-    publish(&run.trunk, 5);
-    until("five samples sent", || run.status.report().units_sent >= 5).await;
-    let report = run.status.report();
-    assert_eq!(report.state, "live");
-    assert_eq!(report.kind, "srt_push");
-    assert_eq!(report.output, 2);
-    assert!(report.bytes_sent >= 5 * MESSAGE_LEN as u64, "{report:?}");
-    assert_eq!(report.reconnects, 0);
-    assert_eq!(
-        series("multimux_push_output_state", route, "state=\"live\""),
-        Some(1.0)
-    );
-    assert_eq!(
-        series("multimux_push_output_state", route, "state=\"backing_off\""),
-        Some(0.0)
-    );
-    assert!(
-        series(
-            "multimux_push_output_units_sent_total",
-            route,
-            "output=\"2\""
-        ) >= Some(5.0)
-    );
-    assert!(
-        series(
-            "multimux_push_output_bytes_sent_total",
-            route,
-            "kind=\"srt_push\""
-        ) > Some(0.0)
-    );
-    assert_no_secret(route, &run.status);
-    run.stop().await;
+    run_with(route, Script::default(), |run| async move {
+        until("connected", || run.status.state() == PushState::Live).await;
+        publish(&run.trunk, 5);
+        until("five samples sent", || run.status.report().units_sent >= 5).await;
+        let report = run.status.report();
+        assert_eq!(report.state, "live");
+        assert_eq!(report.kind, "srt_push");
+        assert_eq!(report.output, 2);
+        assert!(report.bytes_sent >= 5 * MESSAGE_LEN as u64, "{report:?}");
+        assert_eq!(report.reconnects, 0);
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"live\""),
+            Some(1.0)
+        );
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"backing_off\""),
+            Some(0.0)
+        );
+        assert!(
+            series(
+                "multimux_push_output_units_sent_total",
+                route,
+                "output=\"2\""
+            ) >= Some(5.0)
+        );
+        assert!(
+            series(
+                "multimux_push_output_bytes_sent_total",
+                route,
+                "kind=\"srt_push\""
+            ) > Some(0.0)
+        );
+        assert_no_secret(route, &run.status);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -251,22 +248,23 @@ async fn a_dead_target_shows_as_backing_off_with_a_scrubbed_error() {
     let route = "pushmet-dead";
     let script = Script::default();
     script.connect_fails.store(true, Ordering::Relaxed);
-    let run = start(route, script);
-    until("backing off", || {
-        run.status.state() == PushState::BackingOff
+    run_with(route, script, |run| async move {
+        until("backing off", || {
+            run.status.state() == PushState::BackingOff
+        })
+        .await;
+        let report = run.status.report();
+        assert!(report.last_error.is_some(), "{report:?}");
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"backing_off\""),
+            Some(1.0)
+        );
+        assert_no_secret(route, &run.status);
+        run.script.connect_fails.store(false, Ordering::Relaxed);
+        publish(&run.trunk, 1);
+        until("live again", || run.status.state() == PushState::Live).await;
     })
     .await;
-    let report = run.status.report();
-    assert!(report.last_error.is_some(), "{report:?}");
-    assert_eq!(
-        series("multimux_push_output_state", route, "state=\"backing_off\""),
-        Some(1.0)
-    );
-    assert_no_secret(route, &run.status);
-    run.script.connect_fails.store(false, Ordering::Relaxed);
-    publish(&run.trunk, 1);
-    until("live again", || run.status.state() == PushState::Live).await;
-    run.stop().await;
 }
 
 #[tokio::test]
@@ -274,20 +272,21 @@ async fn a_target_that_refuses_the_stream_shows_as_refused() {
     let route = "pushmet-refused";
     let script = Script::default();
     script.setup_fails.store(true, Ordering::Relaxed);
-    let run = start(route, script);
-    until("refused", || run.status.state() == PushState::Refused).await;
-    assert_eq!(
-        series("multimux_push_output_state", route, "state=\"refused\""),
-        Some(1.0)
-    );
-    assert!(
-        run.status
-            .report()
-            .last_error
-            .is_some_and(|e| e.contains("refused the stream"))
-    );
-    assert_no_secret(route, &run.status);
-    run.stop().await;
+    run_with(route, script, |run| async move {
+        until("refused", || run.status.state() == PushState::Refused).await;
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"refused\""),
+            Some(1.0)
+        );
+        assert!(
+            run.status
+                .report()
+                .last_error
+                .is_some_and(|e| e.contains("refused the stream"))
+        );
+        assert_no_secret(route, &run.status);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -295,20 +294,21 @@ async fn a_lost_connection_counts_a_reconnect() {
     let route = "pushmet-reconnect";
     let script = Script::default();
     script.write_fails.store(1, Ordering::Relaxed);
-    let run = start(route, script);
-    until("connected", || run.status.state() == PushState::Live).await;
-    publish(&run.trunk, 3);
-    until("a reconnect", || run.status.report().reconnects >= 1).await;
-    publish(&run.trunk, 3);
-    until("live again", || run.status.state() == PushState::Live).await;
-    assert!(
-        series(
-            "multimux_push_output_reconnects_total",
-            route,
-            "output=\"2\""
-        ) >= Some(1.0)
-    );
-    run.stop().await;
+    run_with(route, script, |run| async move {
+        until("connected", || run.status.state() == PushState::Live).await;
+        publish(&run.trunk, 3);
+        until("a reconnect", || run.status.report().reconnects >= 1).await;
+        publish(&run.trunk, 3);
+        until("live again", || run.status.state() == PushState::Live).await;
+        assert!(
+            series(
+                "multimux_push_output_reconnects_total",
+                route,
+                "output=\"2\""
+            ) >= Some(1.0)
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
