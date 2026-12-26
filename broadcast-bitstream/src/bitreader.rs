@@ -53,6 +53,9 @@ pub fn read_bits_checked(
     )))
 }
 
+/// Longest run of leading zeros of a `ue(v)` (H.264 §9.1, H.265 §9.2.2).
+const MAX_LEADING_ZERO_BITS: usize = u32::BITS as usize;
+
 /// Bytes of an unescaped NAL prefix that fit inline. Every id/slice-type
 /// peek reads fewer bits than this.
 pub(crate) const PREFIX_INLINE_BYTES: usize = 64;
@@ -246,7 +249,6 @@ impl BitReader {
     /// zeros, only when a complete valid `ue(v)` is present; every other case
     /// is left to the bit-exact error path of [`Self::read_ue`].
     fn scan_ue_prefix(&self) -> Option<(usize, usize)> {
-        const MAX_LEADING_ZERO_BITS: usize = u32::BITS as usize;
         let data = self.data.as_slice();
         let total = data.len() * u8::BITS as usize;
         let mut pos = self.bit_pos;
@@ -632,9 +634,9 @@ mod tests {
         for _ in 0..400 {
             let len = (rng.next() % 24) as usize + 1;
             let mut data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
-            if rng.next() % 2 == 0 {
+            if rng.next().is_multiple_of(2) {
                 for byte in &mut data {
-                    if rng.next() % 3 != 0 {
+                    if !rng.next().is_multiple_of(3) {
                         *byte = 0;
                     }
                 }
