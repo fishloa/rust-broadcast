@@ -259,8 +259,9 @@ impl SmoothClient {
         let now = micros_now(now);
         if !self.fatal && !self.ended {
             if !self.output_backlogged() {
+                self.ask_before_retry(now);
                 self.fire_timers(now);
-                self.schedule();
+                self.schedule(now);
             }
             self.advance(now);
         }
@@ -320,6 +321,7 @@ impl SmoothClient {
         }
         self.streams[si].failures.reset();
         self.streams[si].stalled = false;
+        self.streams[si].missing = false;
         self.streams[si].cursor = Cursor::Idle;
         let quality = self.streams[si].fetched.clone();
         if self.announced {
@@ -360,7 +362,7 @@ impl SmoothClient {
                 if let Cursor::RetryWait { chunk } = waiting.cursor
                     && waiting.failures.count() == attempt
                 {
-                    if waiting.lists(chunk) {
+                    if waiting.lists(chunk) && !waiting.may_be_outdated() {
                         self.issue_fragment(si, chunk);
                     } else {
                         waiting.put_back(chunk);
@@ -416,6 +418,20 @@ impl SmoothClient {
             })
     }
 
+    /// Once the whole list may have left the server, a chunk it answered not to have is looked up
+    /// in a newer one before it is asked for again.
+    fn ask_before_retry(&mut self, now: u64) {
+        if self.is_live && matches!(self.manifest, ManifestCursor::Idle) && self.any_outdated(now) {
+            self.manifest_at = Some(now);
+            self.early = true;
+        }
+    }
+
+    fn any_outdated(&self, now: u64) -> bool {
+        let mut playing = self.streams.iter().filter(|s| !s.abandoned);
+        playing.any(|s| s.is_outdated(now))
+    }
+
     fn fire_timers(&mut self, now: u64) {
         if self.manifest_at.is_some_and(|t| t <= now)
             && matches!(self.manifest, ManifestCursor::Idle)
@@ -434,10 +450,11 @@ impl SmoothClient {
         }
     }
 
-    fn schedule(&mut self) {
+    fn schedule(&mut self, now: u64) {
         if !self.started {
             return;
         }
+        let asking = matches!(self.manifest, ManifestCursor::InFlight(_)) && self.any_outdated(now);
         let busy = self
             .streams
             .iter()
@@ -453,6 +470,7 @@ impl SmoothClient {
             .iter()
             .enumerate()
             .filter(|(_, s)| !s.abandoned && matches!(s.cursor, Cursor::Idle))
+            .filter(|(_, s)| !(asking && s.may_be_outdated()))
             .filter_map(|(si, s)| {
                 let (start, _) = s.fetchable()?;
                 let position = position_of(start, s.timescale);
@@ -523,7 +541,9 @@ impl SmoothClient {
         status: Option<http::StatusCode>,
     ) {
         self.streams[si].stalled = true;
+        let missing = FetchFailure { status }.is_not_found();
         let attempt = self.streams[si].failures.bump();
+        self.streams[si].missing = missing;
         if verdict(attempt, self.config.max_fragment_failures) == Verdict::GiveUp {
             if !self.joined_live {
                 return self.fail(SmoothError::Fragment { status });
@@ -539,7 +559,6 @@ impl SmoothClient {
             self.discontinuity(&[si]);
             return;
         }
-        let missing = FetchFailure { status }.is_not_found();
         if self.is_live && missing && matches!(self.manifest, ManifestCursor::Idle) {
             self.manifest_at = Some(now);
         }
@@ -768,6 +787,7 @@ impl SmoothClient {
             if self.streams[si].abandoned {
                 continue;
             }
+            self.streams[si].outdated_at = None;
             let found = manifest
                 .streams
                 .iter()
@@ -792,6 +812,7 @@ impl SmoothClient {
                             let max_len = self.config.max_plan_len.min(self.room_for(si));
                             let stream = &mut self.streams[si];
                             stream.observe(&chunks, patience);
+                            stream.expect_turnover(&chunks, now);
                             stream.record(&chunks, lag, self.config.max_plan_len);
                             let chunks = if stream.known_end == 0 && manifest.is_live {
                                 live_join(chunks, manifest, self.config.live_join_fragments)
