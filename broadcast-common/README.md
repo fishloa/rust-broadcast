@@ -47,7 +47,7 @@ The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `con
 | `std` | yes | Links `std`, forwarding to `jiff/std`, `serde?/std` and `erased-serde?/std` when those are on. Off gives `#![no_std]` + `alloc`; the error types implement `core::error::Error`. |
 | `jiff` | no | `jiff::Timestamp` conversions in `time` (`decode_mjd_bcd_utc`/`encode_mjd_bcd_utc`, `decode_seconds_since_2000_utc`/`encode_seconds_since_2000_utc`); no_std compatible. Without it the plain `MjdBcdDateTime`, MJD and duration helpers stay available. |
 | `serde` | no | `serde::Serialize` on the shared types that carry one (`clock33` values, `klv` items), with `broadcast-core/serde`. |
-| `xml` | no | `xml` (the bounded quick-xml tree reader: depth, attribute, size limits; DOCTYPE refused) and `xml_chars` (XML 1.0 character data with the typed `XmlCharError`, `XmlLimits`/`XmlBudget`, `XmlWriter`, whose write helpers refuse a character outside the `Char` production with `WriteRefusal::InvalidChar`). Implies `std`. |
+| `xml` | no | `xml` (the bounded quick-xml tree reader: depth, attribute, size, namespace limits; DOCTYPE refused), `xml_reader` (`ScopedReader`, the pull reader that resolves each namespace declaration once) and `xml_chars` (XML 1.0 character data with the typed `XmlCharError`, `XmlLimits`/`XmlBudget`, `XmlWriter`, whose write helpers refuse a character outside the `Char` production with `WriteRefusal::InvalidChar`). Implies `std`. |
 | `lang` | no | `lang`: ISO 639 -> BCP 47 canonicalisation (`bcp47_language`, also at the crate root) and `language_matches`. Implies `std`. |
 | `base64` | no | `base64`: `base64_encode`, `base64_decode_strict`, `base64_decode_lenient` (RFC 4648), `base64_url_encode_nopad`/`base64_url_decode_nopad` (URL-safe alphabet, no padding), `Base64DecodeError`. `no_std` + `alloc`. |
 
@@ -126,7 +126,7 @@ Runnable examples: `crc_and_bcd`, `timestamps`, `dvb_time` and `klv_items` (`car
 | `klv` | `KlvItem` (`parse_prefix`), `walk_klv_items`, `collect_klv_items`, `UniversalLabel`, `BerLength`, `KlvError` (SMPTE ST 336 triplets) |
 | `wire_enum!` | A `#[repr]` spec enum with a checked `TryFrom`, a total `From` and `name()`/`Display` from one declaration. |
 | `erased` | `declare_object_trait!` support: the type-erased value face behind the `dvb-si`/`dvb-t2mi` runtime registries |
-| `base64`, `lang`, `xml`, `xml_chars` | Feature-gated; see the feature table above |
+| `base64`, `lang`, `xml`, `xml_chars`, `xml_reader` | Feature-gated; see the feature table above |
 
 ## Design notes
 

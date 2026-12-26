@@ -19,6 +19,9 @@ fn tests_bounds() -> ClientBounds {
         max_reported_diagnostics: 4096,
         max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
         max_copy_lag: Duration::from_secs(120),
+        max_remembered_segments: 256,
+        max_older_list_targets: 2,
+        max_delta_refusals: 2,
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
         max_outstanding_resource_fetches: NonZeroUsize::MAX,
@@ -2370,4 +2373,115 @@ fn map_content_key_separates_ambiguous_components() {
         )],
     };
     assert_ne!(map_content_key(&split), map_content_key(&embedded));
+}
+
+// Issue #5222: what is remembered of a live window is bounded in entries and in media, however
+// long the names and however often the list jumps, and a restart far below is remembered again.
+#[test]
+fn the_history_of_a_live_window_stays_within_its_bounds() {
+    const MAX: usize = 16;
+    let lag = Duration::from_secs(20);
+    let limits = test_harness::limits::hls();
+    let list = |first: u64, count: u64, secs: &str| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+        );
+        for n in first..first + count {
+            text.push_str(&format!("#EXTINF:{secs},\n{}{n}.ts\n", "x".repeat(500)));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let mut history = History::default();
+    let mut held = list(1_000, 6, "2.0");
+    for step in 0..2_000u64 {
+        let next = match step % 4 {
+            0 => list(1_000 + step, 6, "2.0"),
+            1 => list(step, 100, "0.0"),
+            2 => list(5_000 - step, 3, "0.1"),
+            _ => list(900 + step, 40, "2.0"),
+        };
+        history.depart(&held, Some(&next), lag, MAX);
+        assert!(history.len() <= MAX, "{}", history.len());
+        held = next;
+    }
+    for first in 0..100 {
+        let next = list(first, 6, "2.0");
+        history.depart(&held, Some(&next), lag, MAX);
+        held = next;
+    }
+    assert_eq!(history.len(), 11, "20 s of 2 s segments");
+    let lag = Duration::from_secs(120);
+    assert!(history.lists(&list(90, 6, "2.0"), &held, lag));
+    assert!(!history.lists(&list(90, 6, "2.0"), &held, Duration::from_secs(1)));
+    assert!(!history.lists(&list(90, 6, "2.1"), &held, lag));
+    assert!(!history.lists(&list(80, 6, "2.0"), &held, lag));
+    assert!(
+        !history.lists(&list(90, 2, "2.0"), &held, lag),
+        "a short list"
+    );
+
+    let mut far = History::default();
+    let low = list(90, 8, "2.0");
+    far.depart(&low, None, lag, MAX);
+    assert!(!far.lists(&list(91, 6, "2.0"), &list(50_000, 6, "2.0"), lag));
+
+    let mut nothing = History::default();
+    nothing.depart(&held, None, lag, 0);
+    assert_eq!(nothing.len(), 0);
+}
+
+#[test]
+fn a_window_longer_than_the_history_is_remembered_as_it_slides() {
+    let limits = test_harness::limits::hls();
+    let list = |first: u64| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+        );
+        for n in first..first + 40 {
+            text.push_str(&format!("#EXTINF:2.0,\ns{n}.ts\n"));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let mut history = History::default();
+    for first in 0..20 {
+        history.depart(
+            &list(first),
+            Some(&list(first + 1)),
+            Duration::from_secs(120),
+            16,
+        );
+    }
+    assert_eq!(history.len(), 16);
+}
+
+#[test]
+fn the_history_tells_byte_ranges_apart_and_leaves_dates_alone() {
+    let limits = test_harness::limits::hls();
+    let list = |first: u64, size: u64, date: &str| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n{date}"
+        );
+        for n in first..first + 6 {
+            let at = n * size;
+            text.push_str(&format!(
+                "#EXT-X-BYTERANGE:{size}@{at}\n#EXTINF:2.0,\nall.ts\n"
+            ));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let lag = Duration::from_secs(120);
+    let mut history = History::default();
+    for first in 10..30 {
+        history.depart(
+            &list(first, 1_000, ""),
+            Some(&list(first + 1, 1_000, "")),
+            lag,
+            64,
+        );
+    }
+    let held = list(30, 1_000, "");
+    assert!(history.lists(&list(20, 1_000, ""), &held, lag));
+    assert!(!history.lists(&list(20, 1_001, ""), &held, lag));
+    let date = "#EXT-X-PROGRAM-DATE-TIME:2026-10-02T10:00:00Z\n";
+    assert!(!history.lists(&list(20, 1_000, date), &held, lag));
 }

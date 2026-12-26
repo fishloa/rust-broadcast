@@ -114,7 +114,8 @@
 //! Bounded input: [`bounded`] (size-limited whole-document reads, `std`),
 //! [`xml`] (the bounded namespace-aware XML tree reader, feature `xml`),
 //! [`xml_chars`] (XML 1.0 character-data checks, limits and the writer,
-//! feature `xml`).
+//! feature `xml`), [`xml_reader`] (the namespace-resolving pull reader under
+//! both, feature `xml`).
 //!
 //! Registry support: [`erased`] (the type-erased value face behind the
 //! `dvb-si` and `dvb-t2mi` runtime registries, with
@@ -127,7 +128,7 @@
 //! - `jiff`: `jiff::Timestamp` faces of the [`time`] codecs.
 //! - `serde`: `serde::Serialize` on the shared types that carry one, and the
 //!   serde half of [`declare_object_trait!`].
-//! - `xml`: [`xml`] and [`xml_chars`] (implies `std`).
+//! - `xml`: [`xml`], [`xml_chars`] and [`xml_reader`] (implies `std`).
 //! - `lang`: [`lang`] and the root [`bcp47_language`] (implies `std`).
 //! - `base64`: [`base64`](mod@base64).
 //!
@@ -211,6 +212,8 @@ mod wire_enum;
 pub mod xml;
 #[cfg(feature = "xml")]
 pub mod xml_chars;
+#[cfg(feature = "xml")]
+pub mod xml_reader;
 
 #[cfg(feature = "lang")]
 pub use lang::bcp47_language;
