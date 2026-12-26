@@ -410,6 +410,16 @@ pub trait PushTransport: Send + 'static {
         }
     }
 
+    /// Serve the connection while nothing is being written: answer what the
+    /// peer sends that needs an answer, and notice a failure the peer reports
+    /// or a close. Resolves only with the error that ended the connection;
+    /// never resolves while it is healthy. Cancel-safe: the driver drops it at
+    /// every wake-up. Default: a transport that never reads has nothing to
+    /// serve and never resolves.
+    async fn service(&mut self) -> Self::Error {
+        std::future::pending().await
+    }
+
     /// Whether a message write cut off part-way (its future dropped by a
     /// cancel or a timeout) can be resumed: the next write of the same message
     /// continues from its first unsent wire write, so the peer never sees a
@@ -957,10 +967,20 @@ async fn drive_push_counted<T: PushTransport>(
         // arms are real `.await`s so this never parks the runtime worker, and
         // the whole wait is raced against `cancel` so a shutdown returns
         // promptly rather than after the next tick (defect 5).
+        let mut serviced: Option<FlushOutcome> = None;
         tokio::select! {
             () = cancel.cancelled() => {
                 close_connected(&mut session, &url).await;
                 return publish_metrics(metrics, &mut session, written_bytes);
+            }
+            error = async {
+                match session.egress_mut() {
+                    Some(egress) => egress.transport_mut().service().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tracing::warn!(url = %log_url, error = %scrub(&error), "push connection ended by the server; reconnecting");
+                serviced = Some(FlushOutcome::Failed(MuxError::Transport(Box::new(error))));
             }
             () = async {
                 match trunk.listen() {
@@ -1102,10 +1122,17 @@ async fn drive_push_counted<T: PushTransport>(
         // see `PushTransportEgress::flush_transmit`'s own doc); otherwise
         // sleep out the backoff (cancellation-aware).
         if let Some(egress) = session.egress_mut() {
-            let outcome = egress
-                .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
-                .await;
+            let ended = serviced.is_some();
+            let outcome = match serviced.take() {
+                Some(outcome) => outcome,
+                None => {
+                    egress
+                        .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
+                        .await
+                }
+            };
             match &outcome {
+                FlushOutcome::Failed(_) if ended => {}
                 FlushOutcome::Failed(err) => {
                     tracing::warn!(url = %log_url, error = %scrub(err), "push send failed while flushing; reconnecting");
                 }
