@@ -543,6 +543,16 @@ pub enum SessionEvent {
         /// for why this is a full snapshot rather than a delta.
         tracks: Vec<TrackSpec>,
     },
+    /// `program`'s timeline breaks here: its next [`SessionEvent::Sample`] does
+    /// not go on from the last one. For a source that knows (it was told, or
+    /// it moved its own position); a jump nobody reports is still found from
+    /// the sample times. Not for a reconnect that goes on where it stopped,
+    /// nor for lost media. Stated on the program's [`Trunk`] with
+    /// [`crate::TrunkWriter::mark_discontinuity`].
+    Discontinuity {
+        /// Which program's timeline breaks.
+        program: ProgramId,
+    },
     /// Content the session's reader skipped, altered or repaired — the one
     /// [`broadcast_core::damage::Damage`] report every reader publishes.
     ///
@@ -1399,6 +1409,11 @@ impl<S: IngestSession> IngestDriver<S> {
                             None,
                             "ingest track change (program not admitted)",
                         );
+                    }
+                }
+                SessionEvent::Discontinuity { program } => {
+                    if let Some(writer) = self.writers.get(&program) {
+                        writer.mark_discontinuity();
                     }
                 }
                 SessionEvent::Damage { .. } => {

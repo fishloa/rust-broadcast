@@ -52,7 +52,7 @@ impl crate::source::pull_target::PullDrive for SmoothPullKind {
     }
 }
 
-fn session_config(route: &SmoothPullRoute) -> Config {
+pub(crate) fn session_config(route: &SmoothPullRoute) -> Config {
     let mut config = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
         broadcast_client::SourceKind::Auto,

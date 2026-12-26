@@ -4,6 +4,7 @@
 
 mod alt;
 mod live;
+mod place;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use jiff::{SignedDuration, Timestamp as WallTimestamp};
 use transmux::TrackSpec;
 use url::Url;
 
+use self::place::Place;
 use super::action::{Action, RepId, ResourceId};
 use super::config::{DashConfig, PullLimits};
 use super::demux::{self, SegmentStage, Staged};
@@ -92,9 +94,8 @@ struct ReqInfo {
     kind: ReqKind,
     avail_from: Option<WallTimestamp>,
     avail_until: Option<WallTimestamp>,
-    /// A Media Segment's position in its plan and its duration (CMCD `d`
-    /// and `nor`).
-    segment: Option<(u64, core::time::Duration)>,
+    /// A Media Segment's place and its duration (CMCD `d` and `nor`).
+    segment: Option<(Place, core::time::Duration)>,
     /// End of a Media Segment, presentation time in microseconds.
     end_us: Option<i128>,
 }
@@ -125,7 +126,10 @@ struct RepState {
     released: bool,
     /// Whether a seek target has been applied to `next_issue`.
     positioned: bool,
-    last_time: Option<u64>,
+    /// The segment before `next_issue`; a new MPD's plan is entered after it.
+    last: Option<Place>,
+    /// [`ResourceId::Segment`]'s number of the last segment requested.
+    last_number: Option<u64>,
     demux: Option<SegmentStage>,
 }
 
@@ -140,7 +144,6 @@ enum SlotState {
 struct Slot {
     id: Option<ResourceId>,
     rep: usize,
-    plan_index: u64,
     state: SlotState,
 }
 
@@ -544,16 +547,17 @@ impl DashClientConfig {
     }
 }
 
-/// One reported `SegmentTimeline` gap: (period, set, representation, index, ticks).
+/// One reported `SegmentTimeline` gap: (period, set, representation, media
+/// time it ends at, ticks).
 type BoundaryKey = (usize, usize, usize, u64, u64);
 
-fn boundary_key(at: RepRef, index: u64, ticks: u64) -> BoundaryKey {
-    (at.period, at.set, at.rep, index, ticks)
+fn boundary_key(at: RepRef, ends_at: u64, ticks: u64) -> BoundaryKey {
+    (at.period, at.set, at.rep, ends_at, ticks)
 }
 
 /// Forget the reported gaps of `at` that its plan no longer carries: a live
-/// window slides past them, and their index shifts, so keeping them would grow
-/// the set by one key per refresh for as long as a gap stands.
+/// window slides past them, so keeping them would grow the set by one key per
+/// gap.
 fn retain_current_boundaries(
     reported: &mut std::collections::BTreeSet<BoundaryKey>,
     at: RepRef,
@@ -889,20 +893,21 @@ impl DashClient {
     /// representation and gap: media DASH declares but no segment addresses,
     /// which nothing can fetch, so the plan carries on at the next run.)
     fn report_timeline_boundaries(&mut self, at: RepRef, plan: &SegmentPlan) {
-        let current: std::collections::BTreeSet<BoundaryKey> = plan
+        let gaps: Vec<_> = plan
             .timeline_boundaries()
+            .into_iter()
+            .filter_map(|gap| Some((gap, plan.get(gap.index).ok().flatten()?)))
+            .collect();
+        let current: std::collections::BTreeSet<BoundaryKey> = gaps
             .iter()
-            .map(|boundary| boundary_key(at, boundary.index, boundary.ticks))
+            .map(|(gap, segment)| boundary_key(at, segment.time_ticks, gap.ticks))
             .collect();
         retain_current_boundaries(&mut self.reported_boundaries, at, &current);
-        for boundary in plan.timeline_boundaries() {
-            let key = boundary_key(at, boundary.index, boundary.ticks);
+        for (boundary, segment) in gaps {
+            let key = boundary_key(at, segment.time_ticks, boundary.ticks);
             if !self.reported_boundaries.insert(key) {
                 continue;
             }
-            let Ok(Some(segment)) = plan.get(boundary.index) else {
-                continue;
-            };
             let start = i64::try_from(segment.time_ticks).unwrap_or(i64::MAX);
             let span = i64::try_from(boundary.ticks).unwrap_or(i64::MAX);
             let damage = broadcast_core::damage::Damage::new(
@@ -1420,10 +1425,10 @@ impl DashClient {
             Some(end) => index_after(plan, end),
             None => index_holding(plan, seek),
         };
-        rep.last_time = index
+        rep.last = index
             .checked_sub(1)
             .and_then(|i| plan.get(i).ok().flatten())
-            .map(|s| s.time_ticks);
+            .map(|s| Place::of(&s));
         rep.next_issue = index;
         rep.joined = true;
         rep.positioned = true;
@@ -1688,13 +1693,17 @@ impl DashClient {
                 return false;
             }
         };
+        let number = rep.last_number.map_or(seg.partial_number, |last| {
+            seg.partial_number.max(last.saturating_add(1))
+        });
         let id = ResourceId::Segment {
             rep: rep.id,
-            number: seg.partial_number,
+            number,
         };
-        let plan_index = rep.next_issue;
+        let place = Place::of(&seg);
         rep.next_issue += 1;
-        rep.last_time = Some(seg.time_ticks);
+        rep.last = Some(place);
+        rep.last_number = Some(number);
         *issued_us = (*issued_us).max(period_start_us + seg.start.as_micros());
         let end_us = period_start_us + seg.start.as_micros() + duration_micros(seg.duration);
         self.issued_end_us = self.issued_end_us.max(end_us);
@@ -1703,7 +1712,6 @@ impl DashClient {
         lane.queue.push_back(Slot {
             id: Some(id),
             rep: ri,
-            plan_index,
             state: SlotState::Issued,
         });
         self.outstanding += 1;
@@ -1716,7 +1724,7 @@ impl DashClient {
                 kind: ReqKind::Segment,
                 avail_from: seg.available_from,
                 avail_until: seg.available_until,
-                segment: Some((plan_index, seg.duration)),
+                segment: Some((place, seg.duration)),
                 end_us: Some(end_us),
             },
         );
@@ -2064,8 +2072,10 @@ impl DashClient {
             headers = params.headers();
         }
         let segment = self.reqs.get(&id).and_then(|r| r.segment);
-        let next = segment.and_then(|(index, _)| {
-            let next = rep.plan.as_ref()?.get(index + 1).ok()??;
+        let signalled = matches!(self.cmcd_signalled(), super::cmcd::Signalled::Plan(..));
+        let next = segment.filter(|_| signalled).and_then(|(place, _)| {
+            let plan = rep.plan.as_ref()?;
+            let next = plan.get(place.next_in(plan)).ok()??;
             self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
                 .ok()
         });
@@ -2321,7 +2331,8 @@ impl DashClient {
             joined: mpd.kind != PresentationType::Dynamic,
             released: false,
             positioned: false,
-            last_time: None,
+            last: None,
+            last_number: None,
             demux: None,
         };
         if let Some(ix) = &state.index {
@@ -2792,17 +2803,19 @@ impl DashClient {
         let Some(plan) = r.plan.as_ref() else {
             return false;
         };
-        let last = plan.len().and_then(|n| n.checked_sub(1));
-        last == Some(slot.plan_index)
-            && plan.len().is_some_and(|n| n > 1)
-            && plan
-                .get(slot.plan_index)
-                .is_ok_and(|s| s.is_some_and(|s| s.duration < self.dash.missing_tail_max))
+        let Some((place, duration)) = self.reqs.get(&id).and_then(|r| r.segment) else {
+            return false;
+        };
+        plan.len()
+            .is_some_and(|n| n > 1 && place.next_in(plan) >= n)
+            && duration < self.dash.missing_tail_max
     }
 
     /// Request again a resource that [`DashClient::on_failure`] or a
     /// rejection classified [`FailureClass::Retry`], after the caller's
-    /// backoff. `false` when `id` is not waiting for a retry.
+    /// backoff. `false` when `id` is not waiting for a retry, or when its
+    /// segment has left the live MPD, which names another one by its URL now:
+    /// that one is lost ([`Output::SegmentLost`]).
     pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
         if let Some(child) = self.alt_child(id.rep().get()) {
             return child.retry(id, _now);
@@ -2810,7 +2823,40 @@ impl DashClient {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
+        if !self.address_again(id) {
+            self.give_up_live_segment(id, None);
+            return false;
+        }
         self.queue.push_front(id);
+        true
+    }
+
+    /// Name a segment to request again as the MPD held now does: without
+    /// `@startNumber` its old `$Number$` may name another one by now. `false`
+    /// when the MPD no longer lists the segment and gives its URL to another.
+    pub(super) fn address_again(&mut self, id: ResourceId) -> bool {
+        let Some((place, _)) = self.reqs.get(&id).and_then(|r| r.segment) else {
+            return true;
+        };
+        let Some(plan) = self.rep(id.rep()).and_then(|r| r.plan.as_ref()) else {
+            return true;
+        };
+        let at = |index| plan.get(index).ok().flatten();
+        let listed = place.same_in(plan).and_then(at);
+        let successor = at(place.same_number_in(plan));
+        let Some(request) = self.reqs.get_mut(&id) else {
+            return true;
+        };
+        let Some(segment) = listed else {
+            return successor.is_none_or(|s| {
+                s.reference != request.reference || range_pair(s.byte_range) != Ok(request.range)
+            });
+        };
+        if let Ok(range) = range_pair(segment.byte_range) {
+            request.reference = segment.reference.clone();
+            request.range = range;
+            request.segment = Some((Place::of(&segment), segment.duration));
+        }
         true
     }
 
@@ -3417,8 +3463,8 @@ impl DashClient {
             (cur.at, cur.dead, plan.get(cur.next_issue), end)
         };
         let (current_at, was_dead, current, end) = read;
-        let switch_us = match current {
-            Ok(Some(seg)) => seg.start,
+        let switch = match current {
+            Ok(Some(seg)) => Place::of(&seg),
             found => {
                 let end = end.map_err(|_| Error::NotSwitchable)?;
                 let end = end.ok_or(Error::NotSwitchable)?;
@@ -3426,9 +3472,7 @@ impl DashClient {
                     self.rep_segment_error(pi, li, address_name(&e));
                     return Err(Error::NotSwitchable);
                 }
-                end.start.saturating_add(
-                    SignedDuration::try_from(end.duration).unwrap_or(SignedDuration::MAX),
-                )
+                Place::end_of(&end)
             }
         };
         if current_at == at && !was_dead {
@@ -3453,25 +3497,21 @@ impl DashClient {
         };
         match rep.plan.as_ref() {
             Some(plan) => {
-                rep.next_issue = match plan.index_at_or_before(switch_us) {
-                    Ok(Some(i)) => i,
-                    _ => 0,
-                };
+                rep.next_issue = switch.index_in(plan);
                 rep.joined = true;
                 let last = rep
                     .next_issue
                     .checked_sub(1)
                     .map_or(Ok(None), |i| plan.get(i))
                     .map_err(|_| Error::NotSwitchable)?;
-                rep.last_time = last.map(|s| s.time_ticks);
+                rep.last = last.map(|s| Place::of(&s));
             }
-            None => rep.start_time = Some(switch_us),
+            None => rep.start_time = Some(switch.start()),
         }
         if !aligned {
             self.periods[pi].lanes[li].queue.push_back(Slot {
                 id: None,
                 rep: 0,
-                plan_index: 0,
                 state: SlotState::Marker,
             });
         }
