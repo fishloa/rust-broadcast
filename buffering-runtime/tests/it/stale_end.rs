@@ -300,14 +300,15 @@ fn whole_segments_in_one_report_are_not_a_jump() {
 #[test]
 fn a_track_that_has_not_followed_a_jump_is_waited_for() {
     const LAG: u64 = 1_000;
+    const LAST_OLD: u64 = 10_080;
     let mut p = Player::new();
     for t in steps(0, 30_000) {
         let old = BASE + t as i64;
         let new = t as i64;
         p.chunk(t, Some(if t < 10_000 { old } else { new }));
-        p.media(t, VIDEO, if t <= 10_000 { old } else { new } + AHEAD);
-        if t <= 10_000 || t >= 10_000 + LAG {
-            p.media(t, AUDIO, if t <= 10_000 { old } else { new } + AHEAD);
+        p.media(t, VIDEO, if t <= LAST_OLD { old } else { new } + AHEAD);
+        if t <= LAST_OLD || t >= 10_000 + LAG {
+            p.media(t, AUDIO, if t <= LAST_OLD { old } else { new } + AHEAD);
         }
         p.tick(t);
     }
