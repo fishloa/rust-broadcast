@@ -139,7 +139,7 @@ read under the parse bounds the caller passes.
 | `check_mp4_file` | the same ISOBMFF checks, streamed from an open file through `Mp4Demux` in bounded memory |
 | `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), the `hls-media-*` alternate-rendition rules (§4.4.6.1, §4.4.6.1.1, §4.4.6.2 and Apple authoring items 4.4–4.7, 5.11, 8.10), `hls-parse-error` (§4) |
 | `HlsReloadState::observe` | Cross-reload Media Playlist rules (see the HLS cross-reload table below), including EXT-X-SKIP delta updates and caller-supplied tracking/finding/interval bounds. `watch --hls-reload <FILE> [--hls-reload-interval-ms N]` re-reads on the watch clock, including when no datagrams arrive (§6.2.1, §6.2.2) |
-| `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 10), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error`; on a DVB-DASH MPD also the `dvb-dash-*` rules of ETSI TS 103 285 clause 4 (`DvbDashRule`: a "shall" is an error; a "should", an exclusion or a construct a player may ignore is a warning) |
+| `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 10), `dash-period-id-duplicate` (§5.3.2 Table 4), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error`; on a DVB-DASH MPD also the `dvb-dash-*` rules of ETSI TS 103 285 clause 4 (`DvbDashRule`: a "shall" is an error; a "should", an exclusion or a construct a player may ignore is a warning) |
 
 
 ### HLS validator rules
@@ -285,6 +285,8 @@ Findings: 1 error(s), 0 warning(s), 0 info(s)
 $ media-doctor check-dash --input fixtures/dash/manifest.mpd
 No issues found.
 ```
+
+`check`, `check-hls` and `check-dash` exit 1 when the report holds an error (`--json` included; the report is printed first) and 0 otherwise; `--warnings-as-errors` makes a warning fail the run as well. An unreadable input is also exit 1, with an `error:` line on stderr.
 
 ### `watch`: live compliance probe (issue #665)
 

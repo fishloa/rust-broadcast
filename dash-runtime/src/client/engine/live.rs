@@ -29,6 +29,8 @@ use crate::timing::period::duration_micros;
 use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
+use crate::address::plan::SegmentRef;
+use crate::address::timeline::Restart;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
 use broadcast_net::url_ref;
@@ -82,6 +84,44 @@ pub(super) struct Reach {
     finishing_since: Option<Instant>,
 }
 
+/// A `SegmentTimeline` that lists nothing the lanes can go on with.
+#[derive(Clone, Copy)]
+pub(super) struct Astray {
+    since: Instant,
+    /// Availability start of the last segment in the latest such list,
+    /// microseconds.
+    listed: i128,
+}
+
+/// When the last segment of a timeline is available by the availability start
+/// in force, microseconds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Listed {
+    from: i128,
+    until: Option<i128>,
+}
+
+type LaneRestarts = Vec<(SetClass, Option<u64>, Restart)>;
+
+/// A step back in the list of a lane, not followed yet.
+struct StepBack {
+    kind: SetClass,
+    set_id: Option<u64>,
+    at: Restart,
+    /// Media time of the last segment listed when it was first seen.
+    tail: u64,
+    /// Whether a later MPD had the same step and listed more after it.
+    proven: bool,
+}
+
+/// How far a timeline runs behind the clock that `@availabilityStartTime`
+/// puts it on.
+#[derive(Clone, Copy)]
+struct Lag {
+    stated: jiff::Timestamp,
+    by_us: i128,
+}
+
 pub(super) struct Live {
     pub(super) ready: bool,
     sampler: Option<UtcSampler>,
@@ -95,6 +135,25 @@ pub(super) struct Live {
     mpd_exchange: Exchange,
     fetch_utc_us: Option<i128>,
     pub(super) reach: Reach,
+    pub(super) astray: Option<Astray>,
+    /// Where the timeline of each lane went back, already followed.
+    restarts: LaneRestarts,
+    steps: Vec<StepBack>,
+    lag: Option<Lag>,
+}
+
+impl StepBack {
+    fn is_of(&self, lane: &Lane) -> bool {
+        self.kind == lane.kind && self.set_id == lane.set_id
+    }
+}
+
+impl Lag {
+    fn start(self) -> Option<jiff::Timestamp> {
+        timestamp_from_micros_i128(
+            i128_from_i64(self.stated.as_microsecond()).saturating_add(self.by_us),
+        )
+    }
 }
 
 impl Live {
@@ -116,6 +175,10 @@ impl Live {
             mpd_exchange: Exchange::new(now, now),
             fetch_utc_us: None,
             reach: Reach::default(),
+            astray: None,
+            restarts: LaneRestarts::new(),
+            steps: Vec::new(),
+            lag: None,
         }
     }
 }
@@ -1042,9 +1105,15 @@ impl DashClient {
         let latest = edge.saturating_add(duration_micros(bound));
         ends.retain(|(_, _, end)| *end > join && *end <= latest);
         let at = ends.iter().map(|(_, _, end)| *end).min().unwrap_or(join);
-        let Some(index) = self.period_holding(at) else {
-            return;
-        };
+        if let Some(index) = self.period_holding(at) {
+            self.start_again(index, &ends);
+        }
+    }
+
+    /// Drop every request and start Period `index` again with the
+    /// Representations playing, each lane after its counterpart in `ends`,
+    /// else at the live edge.
+    fn start_again(&mut self, index: usize, ends: &[(SetClass, Option<u64>, i128)]) {
         let kept = self.periods.get(self.issue).map(|run| Kept {
             index: run.index,
             video: run
@@ -1059,10 +1128,143 @@ impl DashClient {
         if let Some(run) = self.periods.last_mut() {
             let start_us = run.start_us;
             for lane in &mut run.lanes {
-                lane.resume_us = counterpart_end(&ends, lane.kind, lane.set_id)
+                lane.resume_us = counterpart_end(ends, lane.kind, lane.set_id)
                     .map(|end| end.saturating_sub(start_us).max(0));
             }
         }
+    }
+
+    /// Start again on a `SegmentTimeline` that went back: one whose segments
+    /// all lie before the last one requested, or have left the time-shift
+    /// buffer by the clock.
+    ///
+    /// A list that itself goes back, with the media before and after, proves
+    /// it ([`Self::admits`]) and is followed at once. Any other may be an older copy of the MPD,
+    /// which comes to the next segment by itself: it is followed only after
+    /// [`DashConfig::max_doubt`]. An MPD that goes on with the segments requested,
+    /// or ends with them, ends the wait, and a list that did not grow is not
+    /// followed.
+    fn follow_timeline(&mut self, now: Instant, doubted_since: Instant) {
+        let pi = self.issue;
+        if self.alt.playing.is_some() || pi >= self.periods.len() || !self.period_open(pi, now) {
+            return;
+        }
+        let Some(utc) = self.utc_now(now) else {
+            return;
+        };
+        let latest = utc.saturating_add(span_micros(self.longest_wait()));
+        let Some(live) = self.live.as_mut().filter(|l| l.ready) else {
+            return;
+        };
+        let lanes = &self.periods[pi].lanes;
+        let restarts = restarts_in(lanes, &live.restarts);
+        let mut listed: Option<Listed> = None;
+        let mut proven = false;
+        let mut at_the_end = false;
+        for lane in lanes {
+            let Some((rep, plan)) = lane.current().and_then(|r| Some((r, r.plan.as_ref()?))) else {
+                continue;
+            };
+            let at = |index| plan.get(index).ok().flatten();
+            let Some(tail) = plan.len().and_then(|n| at(n.checked_sub(1)?)) else {
+                continue;
+            };
+            let until = tail
+                .available_until
+                .map(|u| i128_from_i64(u.as_microsecond()));
+            let gone = until.is_some_and(|u| u < utc);
+            if rep
+                .last
+                .is_some_and(|last| last.same_in(plan) == Some(tail.index))
+            {
+                at_the_end |= !gone;
+                continue;
+            }
+            let Some(from) = available_from(&tail) else {
+                continue;
+            };
+            let next = at(rep.last.map_or(0, |last| last.next_in(plan)));
+            if let Some(next) = next.as_ref().filter(|_| !gone) {
+                if available_from(next).is_none_or(|f| f <= latest) {
+                    live.astray = None;
+                    live.restarts = restarts;
+                    let passed = std::mem::take(&mut live.steps);
+                    let (passed, seen) = passed.into_iter().partition(|s| s.proven);
+                    live.steps = seen;
+                    self.mark_steps(pi, &passed);
+                    return;
+                }
+                if live.lag.is_none() {
+                    continue;
+                }
+            }
+            proven |= live.steps.iter().any(|s| s.proven && s.is_of(lane));
+            listed = listed.max(Some(Listed { from, until }));
+        }
+        let Some(listed) = listed else {
+            if at_the_end {
+                live.astray = None;
+            }
+            return;
+        };
+        let astray = live.astray.get_or_insert(Astray {
+            since: doubted_since,
+            listed: listed.from,
+        });
+        let grew = listed.from > std::mem::replace(&mut astray.listed, listed.from);
+        let waited = astray
+            .since
+            .checked_add(self.dash.max_doubt)
+            .is_some_and(|due| now >= due);
+        if proven || (waited && grew) {
+            if let Some(live) = self.live.as_mut() {
+                live.restarts = restarts;
+                for s in std::mem::take(&mut live.steps) {
+                    live.restarts
+                        .retain(|(kind, id, _)| (*kind, *id) != (s.kind, s.set_id));
+                    live.restarts.push((s.kind, s.set_id, s.at));
+                }
+            }
+            self.start_on_timeline(utc, listed);
+        }
+    }
+
+    /// The lanes that go on past a step back without starting again have a
+    /// break in their media there.
+    fn mark_steps(&mut self, pi: usize, passed: &[StepBack]) {
+        for lane in &mut self.periods[pi].lanes {
+            if passed.iter().any(|s| s.is_of(lane)) {
+                push_marker(lane);
+            }
+        }
+    }
+
+    /// Start the Period again on its timeline. When the last segment listed is
+    /// out of the time-shift buffer by the availability start stated, the timeline is
+    /// taken to have reached the present with that segment.
+    fn start_on_timeline(&mut self, utc: i128, listed: Listed) {
+        let held = self.live.as_ref().and_then(|l| l.lag);
+        let Some(start) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
+            return;
+        };
+        let stated = held.map_or(start, |l| l.stated);
+        let held_us = held.map_or(0, |l| l.by_us);
+        let from = listed.from.saturating_sub(held_us);
+        let kept = listed
+            .until
+            .is_none_or(|u| u.saturating_sub(held_us) >= utc);
+        let lag = (!kept).then(|| Lag {
+            stated,
+            by_us: utc.saturating_sub(from),
+        });
+        if let Some(live) = self.live.as_mut() {
+            live.lag = lag;
+        }
+        if let Some(mpd) = self.mpd.as_mut() {
+            mpd.availability_start_time = lag.map_or(Some(stated), Lag::start);
+        }
+        let index = self.periods[self.issue].index;
+        self.start_again(index, &[]);
     }
 
     fn choose_join_period(&self, utc: i128) -> Option<usize> {
@@ -1602,12 +1804,14 @@ impl DashClient {
         if same {
             return;
         }
+        let mut doubted_since = now;
         if let Some(l) = self.live.as_mut() {
             l.refresh.body = bytes.to_vec();
-            l.refresh.stale_since = None;
+            doubted_since = l.refresh.stale_since.take().unwrap_or(now);
             l.refresh.publish_time = new.publish_time.or(l.refresh.publish_time);
         }
         self.apply_mpd(now, new);
+        self.follow_timeline(now, doubted_since);
         self.refresh_schedule_after_apply(now);
     }
 
@@ -1615,13 +1819,21 @@ impl DashClient {
         self.schedule_refresh(now);
     }
 
-    fn apply_mpd(&mut self, now: Instant, new: Mpd) {
+    fn apply_mpd(&mut self, now: Instant, mut new: Mpd) {
         if new.periods.is_empty() {
             return;
         }
         let dynamic = new.kind == PresentationType::Dynamic;
         if dynamic && new.availability_start_time.is_none() {
             return;
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.lag = live
+                .lag
+                .filter(|l| new.availability_start_time == Some(l.stated));
+            if let Some(lag) = live.lag {
+                new.availability_start_time = lag.start();
+            }
         }
         let patch_location = new.has_patch_location();
         let event_streams = new.has_event_streams();
@@ -1664,17 +1876,22 @@ impl DashClient {
             if run.finished {
                 continue;
             }
+            let start_of = |i: usize| timings.get(i).and_then(|t| t.start).map(duration_micros);
             let found = mpd
                 .periods
                 .iter()
                 .enumerate()
-                .position(|(i, p)| match (&run.id, &p.id) {
+                .filter(|(i, p)| match (&run.id, &p.id) {
                     (Some(a), Some(b)) => a == b,
-                    (None, None) => {
-                        timings.get(i).and_then(|t| t.start).map(duration_micros)
-                            == Some(run.start_us)
-                    }
+                    (None, None) => start_of(*i) == Some(run.start_us),
                     _ => false,
+                })
+                .map(|(i, _)| i)
+                .rev()
+                .min_by_key(|i| {
+                    start_of(*i).map_or(i128::MAX, |start| {
+                        start.saturating_sub(run.start_us).saturating_abs()
+                    })
                 });
             match found {
                 Some(ni) => moves.push((pi, ni)),
@@ -1870,6 +2087,79 @@ impl DashClient {
         }
     }
 
+    /// Whether the client may go on with `plan`. One that is what follows a
+    /// step back in the list ([`SegmentPlan::restart`]) may come of a
+    /// malformed MPD, and is taken only once a second MPD has the same step
+    /// and lists more after it. A step followed already is known, unless the
+    /// lane has come to the end of the media before it again, not listed after
+    /// it (a source that loops).
+    fn admits(&mut self, pi: usize, li: usize, plan: &SegmentPlan) -> bool {
+        let Some(at) = plan.restart() else {
+            return true;
+        };
+        let lane = &self.periods[pi].lanes[li];
+        let Some(live) = self.live.as_mut() else {
+            return false;
+        };
+        let last = lane.current().and_then(|r| r.last);
+        let again = last.is_some_and(|last| {
+            last.ends_at(at.end, plan.timescale()) && last.same_in(plan).is_none()
+        });
+        if !again && live.restarts.contains(&(lane.kind, lane.set_id, at)) {
+            return true;
+        }
+        let tail = plan.len().and_then(|n| plan.get(n.checked_sub(1)?).ok()?);
+        let Some(tail) = tail.map(|s| s.time_ticks) else {
+            return false;
+        };
+        match live.steps.iter_mut().find(|s| s.is_of(lane)) {
+            Some(step) if step.at == at => {
+                step.proven |= tail > step.tail;
+                step.proven
+            }
+            held => {
+                let step = StepBack {
+                    kind: lane.kind,
+                    set_id: lane.set_id,
+                    at,
+                    tail,
+                    proven: false,
+                };
+                match held {
+                    Some(held) => *held = step,
+                    None => live.steps.push(step),
+                }
+                false
+            }
+        }
+    }
+
+    /// Whether a Representation may start on a list that steps back at
+    /// `restart`: one followed already, or the list a client joins with.
+    pub(super) fn may_start_after(&self, restart: Option<Restart>) -> bool {
+        restart.is_none_or(|at| {
+            self.is_live_mpd()
+                && (!self.any_started
+                    || self
+                        .live
+                        .as_ref()
+                        .is_some_and(|l| l.restarts.iter().any(|(_, _, r)| *r == at)))
+        })
+    }
+
+    /// Whether `plan` lies ahead of the timeline followed since the media time
+    /// went back: an MPD from before that, out of an edge that lags.
+    fn lists_an_old_timeline(&self, plan: &SegmentPlan) -> bool {
+        let latest = self
+            .utc_now(self.last_now)
+            .map(|utc| utc.saturating_add(span_micros(self.longest_wait())));
+        let first = plan.get(0).ok().flatten().and_then(|s| available_from(&s));
+        self.live.as_ref().is_some_and(|l| l.lag.is_some())
+            && first
+                .zip(latest)
+                .is_some_and(|(first, latest)| first > latest)
+    }
+
     fn replan_rep(&mut self, pi: usize, li: usize, ri: usize) {
         let (at, has_index) = {
             let rep = &self.periods[pi].lanes[li].reps[ri];
@@ -1887,14 +2177,17 @@ impl DashClient {
             if !listed && ri + 1 != lane.reps.len() {
                 return;
             }
-            plan_representation(mpd, at, &self.plan_options())
+            plan_representation(mpd, at, &self.plan_options().after_restart())
         };
-        if let Ok(p) = planned {
+        if let Ok(p) = planned
+            && self.admits(pi, li, &p.plan)
+        {
             let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
             if !current {
                 self.periods[pi].lanes[li].reps[ri].plan = Some(p.plan);
                 return;
             }
+            let unreached = self.lists_an_old_timeline(&p.plan);
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined {
@@ -1902,7 +2195,7 @@ impl DashClient {
                 }
                 let empty = p.plan.is_empty();
                 rep.plan = Some(p.plan);
-                rep.joined && !empty && rep.next_issue == 0 && rep.last.is_some()
+                rep.joined && !empty && !unreached && rep.next_issue == 0 && rep.last.is_some()
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);
@@ -1914,6 +2207,32 @@ impl DashClient {
         self.clear_requests();
         self.on_clock_ready(now);
     }
+}
+
+/// Where the list of each lane goes back now, else where it did in `known`.
+fn restarts_in(lanes: &[Lane], known: &LaneRestarts) -> LaneRestarts {
+    lanes
+        .iter()
+        .filter_map(|lane| {
+            let listed = lane
+                .current()
+                .and_then(|r| r.plan.as_ref()?.restart())
+                .map(|r| (lane.kind, lane.set_id, r));
+            let held = || {
+                known
+                    .iter()
+                    .find(|(kind, id, _)| *kind == lane.kind && *id == lane.set_id)
+                    .copied()
+            };
+            listed.or_else(held)
+        })
+        .collect()
+}
+
+fn available_from(segment: &SegmentRef) -> Option<i128> {
+    segment
+        .available_from
+        .map(|t| i128_from_i64(t.as_microsecond()))
 }
 
 fn push_marker(lane: &mut Lane) {

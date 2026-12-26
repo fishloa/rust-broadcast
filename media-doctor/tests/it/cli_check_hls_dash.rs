@@ -41,20 +41,20 @@ fn json_rule_ids(text: &str) -> Vec<String> {
 }
 
 /// `bad-extinf.m3u8` (EXTINF 15.0 against TARGETDURATION 10) must be reported
-/// in the text rendering and in `--json`, at exit 0.
+/// in the text rendering and in `--json`, with exit 1.
 #[test]
 fn check_hls_reports_a_bad_extinf_in_text_and_json() {
     let path = test_fixtures::path("hls/bad-extinf.m3u8");
     let input = path.display().to_string();
 
     let out = run(&["check-hls", "--input", &input]);
-    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
     let text = stdout(&out);
     assert!(text.contains("Findings: 1 error(s)"), "{text}");
     assert!(text.contains("hls-extinf-exceeds-target"), "{text}");
 
     let out = run(&["check-hls", "--input", &input, "--json"]);
-    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
     assert_eq!(
         json_rule_ids(&stdout(&out)),
         ["hls-extinf-exceeds-target"],
@@ -79,7 +79,7 @@ fn check_dash_reports_a_duplicate_representation_id_in_text_and_json() {
     let input = path.display().to_string();
 
     let out = run(&["check-dash", "--input", &input]);
-    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
     assert!(
         stdout(&out).contains("dash-representation-id-duplicate"),
         "{}",
@@ -87,7 +87,7 @@ fn check_dash_reports_a_duplicate_representation_id_in_text_and_json() {
     );
 
     let out = run(&["check-dash", "--input", &input, "--json"]);
-    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
     assert_eq!(
         json_rule_ids(&stdout(&out)),
         ["dash-representation-id-duplicate"],
@@ -107,4 +107,68 @@ fn a_missing_input_file_is_an_error_for_both_subcommands() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+const CLEAN_PLAYLIST: &str = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n\
+    #EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+
+fn findings_json(out: &Output) -> Vec<String> {
+    let report: serde_json::Value = serde_json::from_str(&stdout(out)).expect("stdout is JSON");
+    report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter_map(|finding| finding["severity"].as_str().map(str::to_ascii_lowercase))
+        .collect()
+}
+
+/// A playlist with no finding exits 0, with or without `--warnings-as-errors`.
+#[test]
+fn a_clean_playlist_exits_zero() {
+    let path = scratch("clean.m3u8", CLEAN_PLAYLIST.as_bytes());
+    let input = path.display().to_string();
+    for extra in [&[][..], &["--warnings-as-errors"][..]] {
+        let mut args = vec!["check-hls", "--input", input.as_str(), "--json"];
+        args.extend_from_slice(extra);
+        let out = run(&args);
+        assert!(findings_json(&out).is_empty(), "{:?}", stdout(&out));
+        assert_eq!(out.status.code(), Some(0), "{extra:?}: {:?}", out);
+    }
+}
+
+/// A warning alone exits 0 until `--warnings-as-errors` is given; the JSON on
+/// stdout stays one valid document either way.
+#[test]
+fn a_warning_fails_only_under_warnings_as_errors() {
+    let text = CLEAN_PLAYLIST.replace("#EXTINF", "#EXT-X-PROGRAM-DATE-TIME:not-a-date\n#EXTINF");
+    let path = scratch("warning-only.m3u8", text.as_bytes());
+    let input = path.display().to_string();
+    let plain = run(&["check-hls", "--input", &input, "--json"]);
+    assert_eq!(findings_json(&plain), ["warning"], "{}", stdout(&plain));
+    assert_eq!(plain.status.code(), Some(0));
+    let strict = run(&[
+        "check-hls",
+        "--input",
+        &input,
+        "--json",
+        "--warnings-as-errors",
+    ]);
+    assert_eq!(findings_json(&strict), ["warning"]);
+    assert_eq!(strict.status.code(), Some(1));
+}
+
+/// The report of `check` goes to a reader that closes the pipe: the run ends
+/// quietly instead of panicking in `println!`.
+#[test]
+fn a_closed_output_pipe_ends_quietly() {
+    let path = test_fixtures::path("hls/bad-extinf.m3u8");
+    let out = test_fixtures::process::output_with_closed_stdout(
+        Command::new(env!("CARGO_BIN_EXE_media-doctor"))
+            .args(["check-hls", "--input"])
+            .arg(&path),
+    )
+    .expect("media-doctor binary must run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 }

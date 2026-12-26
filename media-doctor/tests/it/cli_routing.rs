@@ -136,12 +136,15 @@ fn run_check(input: &Path) -> String {
         .args(["check", "--input", &input.display().to_string()])
         .output()
         .expect("media-doctor binary must run");
-    assert!(
-        out.status.success(),
-        "check must exit 0 (it reports by findings, not by status): {:?}",
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    let expected = i32::from(report.contains("[error]"));
+    assert_eq!(
+        out.status.code(),
+        Some(expected),
+        "check exits 1 exactly when the report holds an error: {:?}",
         String::from_utf8_lossy(&out.stderr),
     );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    report
 }
 
 /// Assert a re-framed variant is diagnosed **identically** to the aligned

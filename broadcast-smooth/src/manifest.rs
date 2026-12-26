@@ -57,7 +57,7 @@ use core::str::FromStr;
 use broadcast_common::xml::{Elem, Namespace, XmlError, read_tree};
 use broadcast_common::xml_chars::{
     NO_ATTRS, WriteRefusal, XmlLimits, XmlWriter, close_element as close, empty_element as empty,
-    finish_document, new_writer, open_element as open, text_element, write_declaration,
+    finish_document, new_writer, open_element as open, write_declaration, write_text,
 };
 use broadcast_core::timescale::Timescale;
 
@@ -467,6 +467,55 @@ const ATTR_AUDIO_TAG: &str = "AudioTag";
 const ATTR_T: &str = "t";
 const ATTR_D: &str = "d";
 const ATTR_R: &str = "r";
+const ATTR_LOOKAHEAD_COUNT: &str = "LookaheadCount";
+const ATTR_SYSTEM_ID: &str = "SystemID";
+const ATTR_DISPLAY_WIDTH: &str = "DisplayWidth";
+const ATTR_DISPLAY_HEIGHT: &str = "DisplayHeight";
+const ATTR_PARENT_STREAM_INDEX: &str = "ParentStreamIndex";
+const ATTR_MANIFEST_OUTPUT: &str = "ManifestOutput";
+const ATTR_NAL_UNIT_LENGTH_FIELD: &str = "NALUnitLengthField";
+const BOOL_TRUE: &str = "TRUE";
+const BOOL_FALSE: &str = "FALSE";
+
+const ROOT_ATTRIBUTES: &[&str] = &[
+    ATTR_MAJOR_VERSION,
+    ATTR_MINOR_VERSION,
+    ATTR_DURATION,
+    ATTR_TIMESCALE,
+    ATTR_IS_LIVE,
+    ATTR_LOOK_AHEAD_FRAGMENT_COUNT,
+    ATTR_LOOKAHEAD_COUNT,
+    ATTR_DVR_WINDOW_LENGTH,
+];
+const STREAM_ATTRIBUTES: &[&str] = &[
+    ATTR_TYPE,
+    ATTR_NAME,
+    ATTR_SUBTYPE,
+    ATTR_CHUNKS,
+    ATTR_QUALITY_LEVELS,
+    ATTR_TIMESCALE,
+    ATTR_URL,
+    ATTR_MAX_WIDTH,
+    ATTR_MAX_HEIGHT,
+    ATTR_DISPLAY_WIDTH,
+    ATTR_DISPLAY_HEIGHT,
+    ATTR_PARENT_STREAM_INDEX,
+    ATTR_MANIFEST_OUTPUT,
+];
+const QUALITY_ATTRIBUTES: &[&str] = &[
+    ATTR_INDEX,
+    ATTR_BITRATE,
+    ATTR_FOURCC,
+    ATTR_CODEC_PRIVATE_DATA,
+    ATTR_MAX_WIDTH,
+    ATTR_MAX_HEIGHT,
+    ATTR_SAMPLING_RATE,
+    ATTR_CHANNELS,
+    ATTR_BITS_PER_SAMPLE,
+    ATTR_PACKET_SIZE,
+    ATTR_AUDIO_TAG,
+    ATTR_NAL_UNIT_LENGTH_FIELD,
+];
 
 /// The `IsLive` attribute's true token (§2.2.2.1).
 const IS_LIVE_TRUE: &str = "TRUE";
@@ -526,6 +575,9 @@ pub struct SmoothManifest {
     /// `SmoothStreamingMedia@DVRWindowLength`, in `timescale` ticks (live
     /// only; absent/0 means an unbounded DVR window).
     pub dvr_window_length: Option<u64>,
+    /// The unprefixed attributes of `SmoothStreamingMedia` this model has no
+    /// field for (§2.2.2.1 `VendorExtensionAttribute`), in document order.
+    pub extra_attributes: Vec<ExtraAttribute>,
     /// `SmoothStreamingMedia@Protection` (§2.2.2.2) — a `ProtectionHeader`
     /// element whose text is the PlayReady (`MMP`/`WRMHEADER`) header, when
     /// the presentation is protected. `None` when the manifest declares none.
@@ -538,9 +590,59 @@ pub struct SmoothManifest {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Protection {
-    /// The `ProtectionHeader` element's text (the opaque
+    /// The first `ProtectionHeader` element's text (the opaque
     /// `WRMHEADER`/PlayReady header), as the document carried it.
     pub header: Option<String>,
+    /// `SystemID` of the first `ProtectionHeader` (§2.2.2.2), as written
+    /// (`{9A04F079-9840-4286-AB92-E65BE0885F95}`).
+    pub system_id: Option<String>,
+    /// The `ProtectionHeader` elements after the first, one per further
+    /// content protection system (§2.2.2.2 allows one or more).
+    pub further_headers: Vec<ProtectionHeader>,
+}
+
+/// A `ProtectionHeader` element after the first (§2.2.2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProtectionHeader {
+    /// `ProtectionHeader@SystemID`.
+    pub system_id: Option<String>,
+    /// The element's text, the opaque header of that system.
+    pub content: String,
+}
+
+impl ProtectionHeader {
+    /// A header `content` of the content protection system `system_id`.
+    #[must_use]
+    pub fn new(system_id: Option<String>, content: impl Into<String>) -> Self {
+        Self {
+            system_id,
+            content: content.into(),
+        }
+    }
+}
+
+/// An attribute of `SmoothStreamingMedia`, `StreamIndex` or `QualityLevel`
+/// that the specification does not define (§2.2.2 `VendorExtensionAttribute`),
+/// kept so a writer gives it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExtraAttribute {
+    /// The attribute's name.
+    pub name: String,
+    /// The attribute's value.
+    pub value: String,
+}
+
+impl ExtraAttribute {
+    /// An attribute `name` = `value`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
 }
 
 /// A `StreamIndex` element (§2.2.2.3).
@@ -560,6 +662,23 @@ pub struct StreamIndex {
     pub timescale: Option<Timescale>,
     /// `StreamIndex@QualityLevels` — the advertised quality-level count.
     pub quality_levels: Option<u32>,
+    /// `StreamIndex@MaxWidth`, the largest video sample width in pixels.
+    pub width: Option<u32>,
+    /// `StreamIndex@MaxHeight`, the largest video sample height in pixels.
+    pub height: Option<u32>,
+    /// `StreamIndex@DisplayWidth`, the suggested display width in pixels.
+    pub display_width: Option<u32>,
+    /// `StreamIndex@DisplayHeight`, the suggested display height in pixels.
+    pub display_height: Option<u32>,
+    /// `StreamIndex@ParentStreamIndex`: the non-sparse stream that carries the
+    /// timing of this sparse stream.
+    pub parent_stream: Option<String>,
+    /// `StreamIndex@ManifestOutput`: whether the samples of this stream are
+    /// in the manifest itself.
+    pub manifest_output: Option<bool>,
+    /// The unprefixed attributes this model has no field for, in document
+    /// order.
+    pub extra_attributes: Vec<ExtraAttribute>,
     /// `StreamIndex@Url` — the fragment-URL template (e.g.
     /// `QualityLevels({bitrate})/Fragments(video={start time})`), resolved
     /// per-fragment via [`StreamIndex::resolve_fragment_url`].
@@ -598,6 +717,12 @@ pub struct QualityLevel {
     pub packet_size: Option<u32>,
     /// `QualityLevel@AudioTag`, audio only (255 = raw AAC).
     pub audio_tag: Option<u32>,
+    /// `QualityLevel@NALUnitLengthField`: the byte count of a NAL unit length
+    /// (§2.2.2.5; 4 when omitted), `H264` only.
+    pub nal_unit_length_field: Option<u32>,
+    /// The unprefixed attributes this model has no field for, in document
+    /// order.
+    pub extra_attributes: Vec<ExtraAttribute>,
     /// The `CustomAttributes` children (§2.2.2.5.1), in document order: the
     /// key/value pairs that tell this level from another of the stream's.
     pub custom_attributes: Vec<CustomAttribute>,
@@ -642,6 +767,8 @@ impl QualityLevel {
             bits_per_sample: None,
             packet_size: None,
             audio_tag: None,
+            nal_unit_length_field: None,
+            extra_attributes: Vec::new(),
             custom_attributes: Vec::new(),
         }
     }
@@ -800,13 +927,13 @@ impl SmoothManifest {
     /// `ProtectionHeader` text.
     ///
     /// The text is opaque: the parsed model keeps the `WRMHEADER` a manifest
-    /// carried, so a round trip of a document that also carried a
-    /// `SystemID` (which the parser does not retain) differs only by that
-    /// attribute.
+    /// carried. Set [`Protection::system_id`] on the result's `protection`
+    /// to name the content protection system.
     #[must_use]
     pub fn with_protection(mut self, header: impl Into<String>) -> Self {
         self.protection = Some(Protection {
             header: Some(header.into()),
+            ..Protection::default()
         });
         self
     }
@@ -822,6 +949,7 @@ impl Default for SmoothManifest {
             is_live: false,
             look_ahead_fragment_count: None,
             dvr_window_length: None,
+            extra_attributes: Vec::new(),
             protection: None,
             streams: Vec::new(),
         }
@@ -845,6 +973,13 @@ impl StreamIndex {
             chunks: None,
             quality_levels: None,
             timescale: None,
+            width: None,
+            height: None,
+            display_width: None,
+            display_height: None,
+            parent_stream: None,
+            manifest_output: None,
+            extra_attributes: Vec::new(),
             url: url.into(),
             qualities,
             chunks_list: Vec::new(),
@@ -1029,7 +1164,10 @@ impl SmoothManifest {
             .attr(ATTR_IS_LIVE)
             .is_some_and(|v| v.eq_ignore_ascii_case(IS_LIVE_TRUE));
         let look_ahead_fragment_count: Option<u32> =
-            parse_attr(&root, "LookAheadFragmentCount", EL)?;
+            match parse_attr(&root, ATTR_LOOK_AHEAD_FRAGMENT_COUNT, EL)? {
+                Some(count) => Some(count),
+                None => parse_attr(&root, ATTR_LOOKAHEAD_COUNT, EL)?,
+            };
         let dvr_window_length: Option<u64> = parse_attr(&root, "DVRWindowLength", EL)?;
 
         let mut protection: Option<Protection> = None;
@@ -1050,6 +1188,7 @@ impl SmoothManifest {
             is_live,
             look_ahead_fragment_count,
             dvr_window_length,
+            extra_attributes: extra_attributes(&root, ROOT_ATTRIBUTES),
             protection,
             streams,
         })
@@ -1129,17 +1268,47 @@ fn required_attr_parse<T: FromStr>(
         })
 }
 
+fn extra_attributes(element: &Elem<Ns>, known: &[&str]) -> Vec<ExtraAttribute> {
+    element
+        .attrs
+        .iter()
+        .filter(|a| a.ns == Ns::Smooth && !known.contains(&a.name.as_str()))
+        .map(|a| ExtraAttribute::new(a.name.clone(), a.value.clone()))
+        .collect()
+}
+
+fn parse_bool(element: &Elem<Ns>, key: &'static str, name: &'static str) -> Result<Option<bool>> {
+    match attr(element, key) {
+        None => Ok(None),
+        Some(v) if v.trim().eq_ignore_ascii_case(BOOL_TRUE) => Ok(Some(true)),
+        Some(v) if v.trim().eq_ignore_ascii_case(BOOL_FALSE) => Ok(Some(false)),
+        Some(v) => Err(SmoothParseError::InvalidAttributeValue {
+            element: name,
+            attr: key,
+            value: v.to_string(),
+        }),
+    }
+}
+
 fn parse_protection(element: &Elem<Ns>) -> Result<Protection> {
     let mut protection = Protection::default();
     for child in element.children.iter().filter(|c| c.ns == Ns::Smooth) {
-        if child.name == ELEMENT_PROTECTION_HEADER && protection.header.is_none() {
+        if child.name == ELEMENT_PROTECTION_HEADER {
             if !child.children.is_empty() {
                 return Err(SmoothParseError::Xml {
                     pos: 0,
                     message: String::from("child element inside a text-only element"),
                 });
             }
-            protection.header = Some(child.text().to_string());
+            let system_id = attr(child, ATTR_SYSTEM_ID).map(String::from);
+            if protection.header.is_none() {
+                protection.header = Some(child.text().to_string());
+                protection.system_id = system_id;
+            } else {
+                protection
+                    .further_headers
+                    .push(ProtectionHeader::new(system_id, child.text()));
+            }
         }
     }
     Ok(protection)
@@ -1166,6 +1335,12 @@ fn parse_stream_index(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Strea
     let quality_levels: Option<u32> = parse_attr(element, "QualityLevels", EL)?;
     let timescale = parse_timescale(element, EL)?;
     let url = required_attr_owned(element, "Url", EL)?;
+    let max_width: Option<u32> = parse_attr(element, ATTR_MAX_WIDTH, EL)?;
+    let max_height: Option<u32> = parse_attr(element, ATTR_MAX_HEIGHT, EL)?;
+    let display_width: Option<u32> = parse_attr(element, ATTR_DISPLAY_WIDTH, EL)?;
+    let display_height: Option<u32> = parse_attr(element, ATTR_DISPLAY_HEIGHT, EL)?;
+    let parent_stream = attr(element, ATTR_PARENT_STREAM_INDEX).map(String::from);
+    let manifest_output = parse_bool(element, ATTR_MANIFEST_OUTPUT, EL)?;
 
     let mut qualities = Vec::new();
     let mut chunks_list = Vec::new();
@@ -1188,6 +1363,13 @@ fn parse_stream_index(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Strea
         chunks,
         quality_levels,
         timescale,
+        width: max_width,
+        height: max_height,
+        display_width,
+        display_height,
+        parent_stream,
+        manifest_output,
+        extra_attributes: extra_attributes(element, STREAM_ATTRIBUTES),
         url,
         qualities,
         chunks_list,
@@ -1210,6 +1392,7 @@ fn parse_quality_level(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Qual
     let bits_per_sample: Option<u16> = parse_attr(element, "BitsPerSample", EL)?;
     let packet_size: Option<u32> = parse_attr(element, "PacketSize", EL)?;
     let audio_tag: Option<u32> = parse_attr(element, "AudioTag", EL)?;
+    let nal_unit_length_field: Option<u32> = parse_attr(element, ATTR_NAL_UNIT_LENGTH_FIELD, EL)?;
     let custom_attributes = parse_custom_attributes(element)?;
 
     Ok(QualityLevel {
@@ -1224,6 +1407,8 @@ fn parse_quality_level(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Qual
         bits_per_sample,
         packet_size,
         audio_tag,
+        nal_unit_length_field,
+        extra_attributes: extra_attributes(element, QUALITY_ATTRIBUTES),
         custom_attributes,
     })
 }
@@ -1267,8 +1452,10 @@ impl SmoothManifest {
     /// The rendered document re-parses to an equal model, except where the
     /// parser normalises rather than stores: a `c` carrying both `t` and `r`
     /// (the `t` resumes the timeline and the run is shortened to the same
-    /// fragments), a duplicate attribute, an attribute or child element the
-    /// model has no field for (dropped), foreign-namespace content (dropped),
+    /// fragments), a duplicate attribute, a child element the model has no
+    /// field for (dropped; an unprefixed attribute of `SmoothStreamingMedia`,
+    /// `StreamIndex` or `QualityLevel` is kept in `extra_attributes`),
+    /// foreign-namespace content (dropped),
     /// and `IsLive` spelled other than `"TRUE"`/`"FALSE"` (re-read `false`).
     ///
     /// # Errors
@@ -1307,6 +1494,7 @@ impl SmoothManifest {
         if let Some(window) = self.dvr_window_length {
             attrs.push((ATTR_DVR_WINDOW_LENGTH, window.to_string()));
         }
+        push_extras(&mut attrs, &self.extra_attributes);
         attrs
     }
 }
@@ -1329,6 +1517,26 @@ impl StreamIndex {
         if let Some(timescale) = self.timescale {
             attrs.push((ATTR_TIMESCALE, timescale.get().to_string()));
         }
+        if let Some(width) = self.width {
+            attrs.push((ATTR_MAX_WIDTH, width.to_string()));
+        }
+        if let Some(height) = self.height {
+            attrs.push((ATTR_MAX_HEIGHT, height.to_string()));
+        }
+        if let Some(width) = self.display_width {
+            attrs.push((ATTR_DISPLAY_WIDTH, width.to_string()));
+        }
+        if let Some(height) = self.display_height {
+            attrs.push((ATTR_DISPLAY_HEIGHT, height.to_string()));
+        }
+        if let Some(parent) = &self.parent_stream {
+            attrs.push((ATTR_PARENT_STREAM_INDEX, parent.clone()));
+        }
+        if let Some(output) = self.manifest_output {
+            let value = if output { BOOL_TRUE } else { BOOL_FALSE };
+            attrs.push((ATTR_MANIFEST_OUTPUT, value.to_string()));
+        }
+        push_extras(&mut attrs, &self.extra_attributes);
         attrs.push((ATTR_URL, self.url.clone()));
         attrs
     }
@@ -1368,7 +1576,17 @@ impl QualityLevel {
                 broadcast_common::hex::hex_encode(&self.codec_private_data).to_uppercase(),
             ));
         }
+        if let Some(length) = self.nal_unit_length_field {
+            attrs.push((ATTR_NAL_UNIT_LENGTH_FIELD, length.to_string()));
+        }
+        push_extras(&mut attrs, &self.extra_attributes);
         attrs
+    }
+}
+
+fn push_extras<'a>(attrs: &mut Vec<Attribute<'a>>, extras: &'a [ExtraAttribute]) {
+    for extra in extras {
+        attrs.push((extra.name.as_str(), extra.value.clone()));
     }
 }
 
@@ -1398,11 +1616,28 @@ fn write_protection(
     match &protection.header {
         Some(header) => {
             open(w, ELEMENT_PROTECTION, NO_ATTRS)?;
-            text_element(w, ELEMENT_PROTECTION_HEADER, header)?;
+            write_protection_header(w, protection.system_id.as_deref(), header)?;
+            for further in &protection.further_headers {
+                write_protection_header(w, further.system_id.as_deref(), &further.content)?;
+            }
             close(w, ELEMENT_PROTECTION)
         }
         None => empty(w, ELEMENT_PROTECTION, NO_ATTRS),
     }
+}
+
+fn write_protection_header(
+    w: &mut XmlWriter,
+    system_id: Option<&str>,
+    content: &str,
+) -> core::result::Result<(), ManifestWriteError> {
+    let attrs: Vec<Attribute<'_>> = system_id
+        .map(|id| (ATTR_SYSTEM_ID, id.to_string()))
+        .into_iter()
+        .collect();
+    open(w, ELEMENT_PROTECTION_HEADER, &attrs)?;
+    write_text(w, content)?;
+    close(w, ELEMENT_PROTECTION_HEADER)
 }
 
 fn write_stream_index(
@@ -1569,14 +1804,6 @@ mod tests {
     #[test]
     fn enumerate_chunks_accumulates_and_expands_r() {
         let si = StreamIndex {
-            stream_type: StreamType::Video,
-            name: None,
-            subtype: None,
-            chunks: None,
-            quality_levels: None,
-            timescale: None,
-            url: String::new(),
-            qualities: Vec::new(),
             chunks_list: alloc::vec![
                 C {
                     n: None,
@@ -1591,6 +1818,7 @@ mod tests {
                     r: None,
                 },
             ],
+            ..StreamIndex::new(StreamType::Video, "", Vec::new())
         };
         let chunks = si.enumerate_chunks(TEST_MAX_CHUNK_RUN).expect("enumerate");
         assert_eq!(chunks, alloc::vec![(0, 1000), (1000, 1000), (2000, 500)]);

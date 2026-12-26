@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed output pipe (`ts-fix ... | head`) ends the tool quietly with success instead of panicking in `println!`, through `broadcast_common::cli_pipe::quiet_on_closed_pipe` (#5277).
+
 ## [0.13.2] - 2026-12-19
 ### Added
 

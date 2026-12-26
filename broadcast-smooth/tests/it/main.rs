@@ -5,6 +5,7 @@ mod protection_and_errors;
 mod round_trip_real;
 mod same_stream;
 mod serialize_exact;
+mod spec_attributes;
 mod xml_namespaces;
 
 pub const TEST_MAX_CHUNK_RUN: usize = 100_000;

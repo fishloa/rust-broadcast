@@ -24,6 +24,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Client: a segment under `EXT-X-GAP` is not requested (RFC 8216bis §6.3.3) and playback goes on with the next one; it was asked for, so a gap an origin announces cost failed requests and an error. A discontinuity it carries comes before the next segment (#5286).
 - Client: a playlist that hints the next part and its map gets both asked for ahead; only the last of the two was (#5286).
 - Origin: `RECENTLY-REMOVED-DATERANGES` of an `_HLS_skip=v2` answer lists the date ranges that left the playlist within `CAN-SKIP-UNTIL` seconds (RFC 8216bis §6.2.5.1). It listed the ones the update leaves out, which are still in the playlist, so a client that skips date ranges dropped ad markers that were still valid. The attribute is there, empty, when none left (#5286).
+- `VIDEO-RANGE` follows the alternative transfer characteristics SEI message (H.265 D.3.38, H.264 D.2.32): a stream whose VUI names BT.2020 (14) and whose SEI prefers 18 is announced `HLG`; it was announced without a range (#5283).
 - A playlist whose first request comes after the first segments have left the origin's ring begins without `EXT-X-DISCONTINUITY` (#5254): nothing precedes its first segment, and its Discontinuity Sequence Numbers now match those of a rendition that was asked for from the start (RFC 8216 §6.2.4). An origin that continues another's numbering still marks it, and so does one that has shown segments before the loss.
 - An older copy of a live playlist without dates is left alone while newer media comes (#5222). Requests that alternated between two edges 7, 12 or 30 segments apart repeated 410, 405 and 387 segments in 240 s; now 3, 18 and 63. An encoder that pauses for 60 s or 200 s behind such edges repeats at most one window (was 135 and 450). A list is an old copy when every segment of it is remembered by number, URI without its query, duration and byte range, it does not start where the memory starts, it is as long as the list held, and it is at most `max_copy_lag` behind. Once no new media came for `max_older_list_targets`, an older list that moves on is played, so an origin that restarted, a failover or an edge that stays behind is joined at most one Target Duration later than before.
 - A Low-Latency playlist that is not further than the last one is followed by a wait, also when older and newer lists alternate (#5222). Two edges of different age that answered blocking reloads at once were asked in a loop, up to 200 times a second.
@@ -877,7 +878,7 @@ Security fix. Upgrade if you use `client::tokio_client::TokioClient` with
 
 - **`server` — the sans-IO LL-HLS origin engine** (Stage 2 of the
   ll-hls-runtime unification, issue #663/#717 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
   — client + server in one crate"), moved out of `multimux` behind the new
   `std` feature (needs `std::sync::Mutex`, unlike the no_std-capable
   `client`):

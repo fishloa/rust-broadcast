@@ -284,9 +284,7 @@
 //! evicts under it — and rejected for *this* step: it doubles the API
 //! surface and the bookkeeping (two offsets per pin instead of one) for a
 //! distinction (poll's delivery vs. a durable write landing) this step has
-//! no test that needs, since nothing downstream is implemented yet
-//! (`docs/superpowers/plans/2026-07-26-media-plane-implementation.md` step
-//! 3d's `SegmentEgress`/DVR writer is what would consume it). If that step
+//! no test that needs. If a `SegmentEgress` or DVR writer
 //! needs the finer-grained split, it is additive — a second, later
 //! acknowledgement point on the same pin — not a breaking change to this
 //! one.
@@ -613,9 +611,9 @@ use transmux::{Sample, TrackSpec};
 /// Which retention discipline a published entry follows once inside the
 /// [`Trunk`]'s sample ring.
 ///
-/// Named `RetentionClass`, not `Retention` — plan step 3e's tiered hot/cold
-/// archive policy (`docs/superpowers/plans/2026-07-26-media-plane-implementation.md`)
-/// owns the name `Retention` for an unrelated, later concept. This is the
+/// Named `RetentionClass`, not `Retention` — the tiered hot/cold archive
+/// policy, [`crate::retention::Retention`], owns that name for an unrelated
+/// concept. This is the
 /// orthogonal, in-ring question of "how eagerly can this entry be evicted",
 /// decided per [`TrunkWriter::publish`] call by whoever is feeding the
 /// writer — it reflects a *track's* nature (video/audio vs. an SCTE-35

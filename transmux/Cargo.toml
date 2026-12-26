@@ -68,6 +68,8 @@ cbc        = { version = "0.2", default-features = false, optional = true }
 zeroize    = { version = "1", default-features = false, features = ["alloc"], optional = true }
 subtle     = { version = "2", default-features = false, optional = true }
 clap       = { workspace = true, optional = true, features = ["derive"] }
+# `--encrypt` draws its IV from the operating system.
+getrandom  = { version = "0.4", default-features = false, optional = true }
 # RTMP wire layer (`rtmp.rs` is only the FLV-carrying container spoke): the
 # handshake, chunk stream, protocol control messages and AMF0 commands live in
 # rtmp-runtime, whose core is no_std + alloc. rtmp-runtime does not depend on
@@ -150,7 +152,7 @@ scan-counters = ["isobmff/scan-counters"]
 # `cli` builds the `transmux` command-line packager (std + clap). The library
 # itself stays `no_std`; only this feature/binary pulls `clap` and `std`. It
 # also turns on every container spoke the binary can read or write.
-cli    = ["dep:clap", "dep:container-probe", "std", "flv", "rtp", "ps", "matroska", "hls"]
+cli    = ["dep:clap", "dep:getrandom", "dep:container-probe", "std", "flv", "rtp", "ps", "matroska", "hls"]
 # `codec` adds the `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder`
 # seam, and the two `CodecParameters` <-> `TrackSpec` conversions. Off by
 # default and implied by nothing: it pulls in the seam crate, not a codec. A

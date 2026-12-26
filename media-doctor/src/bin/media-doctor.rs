@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use clap::Parser;
-use media_doctor::cli::{CheckArgs, CheckDashArgs, CheckHlsArgs, Cli, WatchArgs};
+use media_doctor::cli::{CheckArgs, CheckDashArgs, CheckHlsArgs, FailArgs, WatchArgs};
 use media_doctor::metrics_server::{self, MetricsPublisher, MetricsServerConfig};
 use media_doctor::{
     CcAnomalyCheck, CodecSignallingCheck, Diagnostic, DiagnosticRunner, FpsCadenceCheck,
@@ -88,42 +88,72 @@ const DASH_PARSE_LIMITS: broadcast_dash::limits::Limits =
         .with_max_base_urls(MPD_BYTES as usize)
         .with_max_segment_urls(MPD_BYTES as usize);
 
+/// The `Cli` of the library with the exit-status flag beside each check.
+#[derive(clap::Parser)]
+#[command(
+    name = "media-doctor",
+    version,
+    about = "DVB/MPEG-TS diagnostics harness"
+)]
+enum Command {
+    /// Run diagnostic checks against a Transport Stream.
+    Check {
+        #[command(flatten)]
+        args: CheckArgs,
+        #[command(flatten)]
+        fail: FailArgs,
+    },
+    /// Validate an HLS playlist (.m3u8).
+    CheckHls {
+        #[command(flatten)]
+        args: CheckHlsArgs,
+        #[command(flatten)]
+        fail: FailArgs,
+    },
+    /// Validate a DASH MPD (.mpd).
+    CheckDash {
+        #[command(flatten)]
+        args: CheckDashArgs,
+        #[command(flatten)]
+        fail: FailArgs,
+    },
+    /// Continuously ingest a live UDP MPEG-TS feed, serving Prometheus metrics.
+    Watch(WatchArgs),
+}
+
 fn main() {
-    let cli = Cli::parse();
-    match cli {
-        Cli::Check(args) => {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
+    match Command::parse() {
+        Command::Check { args, fail } => {
             let registry = match media_doctor::payload::registry(&args.plugin) {
                 Ok(registry) => registry,
                 Err(message) => {
                     clap::Error::raw(clap::error::ErrorKind::InvalidValue, message).exit()
                 }
             };
-            if let Err(e) = run_check(&args, &registry) {
-                eprintln!("error: {e}");
-                process::exit(1);
-            }
+            finish(run_check(&args, &registry, fail));
         }
-        Cli::CheckHls(args) => {
-            if let Err(e) = run_check_hls(&args) {
-                eprintln!("error: {e}");
-                process::exit(1);
-            }
-        }
-        Cli::CheckDash(args) => {
-            if let Err(e) = run_check_dash(&args) {
-                eprintln!("error: {e}");
-                process::exit(1);
-            }
-        }
-        Cli::Watch(args) => {
+        Command::CheckHls { args, fail } => finish(run_check_hls(&args, fail)),
+        Command::CheckDash { args, fail } => finish(run_check_dash(&args, fail)),
+        Command::Watch(args) => {
             if let Err(e) = run_watch(&args) {
                 eprintln!("error: {e}");
                 process::exit(1);
             }
         }
-        // `Cli` is `#[non_exhaustive]`, but this binary is the only caller
-        // of `Cli::parse()` and clap can only ever produce `Check`/`Watch`.
-        _ => unreachable!("clap only ever produces a known Cli subcommand"),
+    }
+}
+
+/// Exit status of a `check` run: 1 when it failed or its report holds an
+/// error (a warning too under `--warnings-as-errors`).
+fn finish(outcome: Result<bool, Box<dyn std::error::Error>>) {
+    match outcome {
+        Ok(false) => {}
+        Ok(true) => process::exit(1),
+        Err(e) => {
+            eprintln!("error: {e}");
+            process::exit(1);
+        }
     }
 }
 
@@ -324,7 +354,8 @@ fn run_container_input(
 fn run_check(
     args: &CheckArgs,
     registry: &transmux::payload::PayloadRegistry,
-) -> Result<(), Box<dyn std::error::Error>> {
+    fail: FailArgs,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let mut file = File::open(&args.input)?;
     let len = file.metadata()?.len();
     let routed = match probe_file(&mut file, len)? {
@@ -367,7 +398,8 @@ fn run_check(
         }
     }
 
-    emit_check_report(&report, args.json)
+    emit_check_report(&report, args.json)?;
+    Ok(report.fails(fail.warnings_as_errors))
 }
 
 /// Print one decoded data-track sample: the header line, then its values.
@@ -505,18 +537,23 @@ fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-fn run_check_hls(args: &CheckHlsArgs) -> Result<(), Box<dyn std::error::Error>> {
+fn run_check_hls(args: &CheckHlsArgs, fail: FailArgs) -> Result<bool, Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), PLAYLIST_LIMIT)?;
     let mut report = Report::with_cap(args.max_findings);
     check_hls_playlist(&text, &mut report, &HLS_PARSE_LIMITS);
-    emit_report(&report, args.json)
+    emit_report(&report, args.json)?;
+    Ok(report.fails(fail.warnings_as_errors))
 }
 
-fn run_check_dash(args: &CheckDashArgs) -> Result<(), Box<dyn std::error::Error>> {
+fn run_check_dash(
+    args: &CheckDashArgs,
+    fail: FailArgs,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), MPD_LIMIT)?;
     let mut report = Report::with_cap(args.max_findings);
     check_dash_mpd(&text, &mut report, &DASH_PARSE_LIMITS);
-    emit_report(&report, args.json)
+    emit_report(&report, args.json)?;
+    Ok(report.fails(fail.warnings_as_errors))
 }
 
 fn emit_report(report: &Report, json: bool) -> Result<(), Box<dyn std::error::Error>> {

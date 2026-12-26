@@ -189,8 +189,9 @@ pub struct Args {
     #[arg(long = "decrypt")]
     pub decrypt: bool,
 
-    /// A CENC content key as `<16-byte-KID-hex>:<16-byte-key-hex>` (repeatable).
-    /// Only meaningful with `--decrypt`.
+    /// A content key as `<16-byte-KID-hex>:<16-byte-key-hex>` (repeatable), for
+    /// `--decrypt` or `--encrypt`. An argument is visible to other users of the
+    /// machine; prefer `--key-file` or `--key-env`.
     #[cfg(feature = "cenc")]
     #[arg(long = "key", value_name = "KID:KEY")]
     pub keys: Vec<String>,
@@ -254,6 +255,44 @@ pub(crate) fn redact_key_spec(spec: &str) -> String {
     } else {
         format!("<{}-byte argument>", spec.len())
     }
+}
+
+/// The encryption and key-source flags of the `transmux` command, flattened
+/// beside [`Args`] by the binary and taken by [`run_with`]; [`run`] decrypts
+/// and packages exactly as before.
+#[cfg(feature = "cenc")]
+#[derive(Debug, Clone, Default, clap::Args)]
+#[non_exhaustive]
+pub struct EncryptArgs {
+    /// Encrypt the output with this scheme (`cenc` or `cbcs`), using the one
+    /// content key given by `--key`, `--key-file` or `--key-env`. The output
+    /// must be CMAF, HLS, LL-HLS or DASH; a container with no carriage for
+    /// common encryption is refused.
+    #[arg(long = "encrypt", value_name = "SCHEME", conflicts_with = "decrypt")]
+    pub encrypt: Option<EncryptSchemeArg>,
+
+    /// A file of content keys, one `<KID-hex>:<key-hex>` per line (blank lines
+    /// and lines starting with `#` are skipped); repeatable. For `--decrypt` or
+    /// `--encrypt`.
+    #[arg(long = "key-file", value_name = "PATH")]
+    pub key_files: Vec<PathBuf>,
+
+    /// The name of an environment variable holding content keys as
+    /// `<KID-hex>:<key-hex>`, several separated by commas; repeatable. For
+    /// `--decrypt` or `--encrypt`.
+    #[arg(long = "key-env", value_name = "VAR")]
+    pub key_envs: Vec<String>,
+}
+
+/// The protection schemes `--encrypt` offers.
+#[cfg(feature = "cenc")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[non_exhaustive]
+pub enum EncryptSchemeArg {
+    /// AES-CTR full-sample/subsample (`cenc`).
+    Cenc,
+    /// AES-CBC pattern (`cbcs`).
+    Cbcs,
 }
 
 /// clap `ValueEnum` mirror of [`OutputFormat`] (kebab-case flag values).

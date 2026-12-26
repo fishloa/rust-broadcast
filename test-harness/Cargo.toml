@@ -47,6 +47,12 @@ dvb-mabr = { path = "../dvb-mabr" }
 ttml-subtitle = { path = "../ttml-subtitle" }
 # `Pcr`/`Pid` for the collector equality test's PCR field.
 mpeg-ts = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
+# The programs in docs/guides/ (documentation tests of `src/lib.rs`).
+dvb-si = { path = "../dvb-si", features = ["jiff"] }
+dvb-stream = { path = "../dvb-stream" }
+futures-util = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["blocking"] }
+tokio = { version = "1", default-features = false, features = ["fs", "macros", "rt", "time"] }
 
 [lints]
 workspace = true
