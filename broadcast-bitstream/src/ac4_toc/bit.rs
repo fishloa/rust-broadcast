@@ -8,10 +8,11 @@ use crate::error::{Error, Result};
 use broadcast_core::bits::BitReader;
 use broadcast_core::error::{FieldOverflow, InvalidValue};
 
-/// Depth cap on one `variable_bits(n)` value. Each group consumes `n + 1`
-/// bits (3..=4), so a real field is a few groups; a forged stream of all
-/// continuation bits would otherwise shift without bound and overflow.
-const VARIABLE_BITS_MAX_GROUPS: u32 = 24;
+/// Largest `variable_bits(n)` value accepted. The fields it extends are counts,
+/// indices and sizes of at most 16 bits or so; the bound keeps every sum and
+/// shift a caller makes with the value inside its integer type, and ends a
+/// forged run of continuation bits, since each one makes the value larger.
+const VARIABLE_BITS_MAX_VALUE: u64 = (1 << 31) - 1;
 
 /// A cursor over `ac4_toc()` bits (big-endian, MSB-first).
 #[derive(Debug, Clone)]
@@ -67,25 +68,20 @@ impl<'a> Cursor<'a> {
     /// ```
     pub(super) fn variable_bits(&mut self, n_bits: u32, what: &'static str) -> Result<u64> {
         let mut value: u64 = 0;
-        for _ in 0..VARIABLE_BITS_MAX_GROUPS {
-            let chunk = self.bits(n_bits, what)?;
-            let headroom = value
-                .checked_add(chunk)
-                .ok_or_else(|| overflow(what, value))?;
-            if !self.flag(what)? {
-                return Ok(headroom);
+        loop {
+            value += self.bits(n_bits, what)?;
+            if value > VARIABLE_BITS_MAX_VALUE {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    value,
+                    "variable_bits value exceeds 31 bits",
+                )));
             }
-            let shifted = headroom
-                .checked_shl(n_bits)
-                .and_then(|v| v.checked_add(1u64 << n_bits))
-                .ok_or_else(|| overflow(what, value))?;
-            value = shifted;
+            if !self.flag(what)? {
+                return Ok(value);
+            }
+            value = (value << n_bits) + (1 << n_bits);
         }
-        Err(Error::InvalidValue(InvalidValue::new(
-            what,
-            u64::from(VARIABLE_BITS_MAX_GROUPS),
-            "variable_bits continuation exceeds the depth bound",
-        )))
     }
 
     /// Skip `n` bits (`reserved` fields and skipped byte runs).
@@ -127,15 +123,59 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn overflow(what: &'static str, value: u64) -> Error {
-    Error::InvalidValue(InvalidValue::new(
-        what,
-        value,
-        "variable_bits value exceeds 64 bits",
-    ))
-}
-
 /// The shared error kinds `BitReader` reports, as this crate's error.
 fn bit_error(e: broadcast_core::bits::BitError) -> Error {
     e.into_error::<Error>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_core::bits::BitBuf;
+
+    const WIDTHS: [u32; 2] = [2, 3];
+
+    fn encode(value: u64, n_bits: u32) -> alloc::vec::Vec<u8> {
+        let mut groups = alloc::vec::Vec::new();
+        let mut rest = value;
+        loop {
+            groups.push(rest & ((1 << n_bits) - 1));
+            rest >>= n_bits;
+            if rest == 0 {
+                break;
+            }
+            rest -= 1;
+        }
+        let mut out = BitBuf::new();
+        for (i, group) in groups.iter().enumerate().rev() {
+            out.write_bits(*group, n_bits, "group").expect("group");
+            out.write_bool(i != 0, "more").expect("more");
+        }
+        out.into_vec()
+    }
+
+    #[test]
+    fn variable_bits_reads_every_value_up_to_its_bound_and_no_further() {
+        for n_bits in WIDTHS {
+            for value in (0..1000).chain([1 << 16, 1 << 30, VARIABLE_BITS_MAX_VALUE]) {
+                let bytes = encode(value, n_bits);
+                let read = Cursor::new(&bytes).variable_bits(n_bits, "v");
+                assert_eq!(read.expect("within the bound"), value, "width {n_bits}");
+            }
+            for value in [VARIABLE_BITS_MAX_VALUE + 1, u64::from(u32::MAX), 1 << 40] {
+                let bytes = encode(value, n_bits);
+                assert!(
+                    Cursor::new(&bytes).variable_bits(n_bits, "v").is_err(),
+                    "{value} in groups of {n_bits}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_of_continuation_bits_ends_in_an_error() {
+        for n_bits in WIDTHS {
+            assert!(Cursor::new(&[0xFF; 64]).variable_bits(n_bits, "v").is_err());
+        }
+    }
 }
