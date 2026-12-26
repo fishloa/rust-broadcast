@@ -28,6 +28,7 @@ const ICE_PWD: &str = "ice-pwd";
 const SETUP: &str = "setup";
 const RTPMAP: &str = "rtpmap";
 const CANDIDATE: &str = "candidate";
+const SSRC: &str = "ssrc";
 const VIDEO: &str = "video";
 const H264_ENCODING_NAME: &str = "H264";
 
@@ -178,6 +179,18 @@ impl ParsedOffer {
                 .map(|(position, other)| declined_media(position, other))
                 .collect(),
         })
+    }
+
+    /// The SSRCs the video section says its sender uses (`a=ssrc`, RFC 5576
+    /// §4.1), in its order, each as often as a line names it: what
+    /// [`MediaTransport::announce_ssrcs`](crate::media::MediaTransport::announce_ssrcs)
+    /// keeps a place for.
+    pub fn announced_ssrcs(&self) -> impl Iterator<Item = u32> + '_ {
+        self.media
+            .attributes
+            .iter()
+            .filter(|a| a.name == SSRC)
+            .filter_map(|a| a.value.as_deref()?.split_whitespace().next()?.parse().ok())
     }
 }
 

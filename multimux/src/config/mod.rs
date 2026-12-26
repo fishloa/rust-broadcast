@@ -1630,22 +1630,37 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
     Ok(())
 }
 
-/// `path` canonicalised, or — for a path that does not exist yet, such as a
-/// DVR archive root — its nearest existing parent canonicalised with the
-/// final component appended, so a not-yet-created directory cannot escape a
-/// root through `..` or a symlinked parent.
+/// How many links to a missing target one path may lead through.
+const MAX_MISSING_LINKS: usize = 40;
+
+/// `path` canonicalised, or — for a path that does not exist yet or cannot
+/// be reached, such as a DVR archive root or a file on a disk that is not
+/// mounted — its nearest existing parent canonicalised with the missing
+/// components appended, so it cannot escape a root through `..`, a symlinked
+/// parent or a link to a missing target.
 fn resolve_for_confinement(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    if let Ok(resolved) = path.canonicalize() {
-        return Some(resolved);
-    }
-    let absolute = if path.is_absolute() {
+    let mut absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir().ok()?.join(path)
     };
-    let parent = absolute.parent()?;
-    let name = absolute.file_name()?;
-    Some(parent.canonicalize().ok()?.join(name))
+    for _ in 0..=MAX_MISSING_LINKS {
+        let mut missing = Vec::new();
+        let mut existing = absolute.as_path();
+        while existing.symlink_metadata().is_err() {
+            missing.push(existing.file_name()?);
+            existing = existing.parent()?;
+        }
+        let missing = missing.into_iter().rev();
+        if let Ok(mut resolved) = existing.canonicalize() {
+            resolved.extend(missing);
+            return Some(resolved);
+        }
+        let mut target = existing.parent()?.join(existing.read_link().ok()?);
+        target.extend(missing);
+        absolute = target;
+    }
+    None
 }
 
 /// Manual `Debug` (rather than `#[derive(Debug)]`): [`InputSpec::Rtsp`]'s

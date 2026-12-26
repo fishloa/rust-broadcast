@@ -3776,6 +3776,40 @@ mod config_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// What is missing inside a root (a disk that is not mounted) is the
+    /// route's own trouble; only a path that leads outside is a mistake
+    /// (#5225).
+    #[cfg(unix)]
+    #[test]
+    fn admin_allowed_roots_accept_a_missing_directory_and_follow_dead_links() {
+        let root = allowed_roots_dir("missing");
+        let outside = test_fixtures::process::scratch_dir("multimux-missing-outside");
+        let link = |name: &str, target: std::path::PathBuf| {
+            std::os::unix::fs::symlink(target, root.join(name)).expect("link");
+        };
+        link("in", root.join("disk/media"));
+        link("out", outside.join("disk/media"));
+        link("loop", root.join("loop"));
+        std::fs::write(root.join("file"), b"x").expect("file");
+        for (path, accepted) in [
+            ("disk/media/clip.ts", true),
+            ("in/clip.ts", true),
+            ("in", true),
+            ("file/clip.ts", true),
+            ("out/clip.ts", false),
+            ("out", false),
+            ("loop/clip.ts", false),
+            ("disk/../../clip.ts", false),
+        ] {
+            let input = format!(
+                r#"{{ "type": "file", "path": "{}" }}"#,
+                root.join(path).display()
+            );
+            let checked = confined_config(&root, &input).validate();
+            assert_eq!(checked.is_ok(), accepted, "{path}: {checked:?}");
+        }
+    }
+
     /// A configured `allowed_roots` entry that does not exist is a config
     /// error rather than a silently useless constraint.
     #[test]
