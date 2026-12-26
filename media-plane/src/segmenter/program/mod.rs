@@ -1027,7 +1027,8 @@ pub struct ProgramSegmenter {
     timeline_reanchor_pending: bool,
     /// How much earlier than its video a rebuilt fMP4 segmenter's first segment
     /// starts, with the number of that segment, which is stated to last that
-    /// much longer than its video.
+    /// much longer than its video. An audio rendition starts with the video, and
+    /// the playlists go on together, so beside one the video's length is stated.
     led_by: Option<(SegmentSeq, Duration)>,
     /// How long the start gate has dropped IDR-less video while an `idr_only`
     /// classic-TS route waits for its first IDR.
@@ -1970,7 +1971,9 @@ impl ProgramSegmenter {
         let first = SegmentSeq::new(seg.next_sequence_numbers().1);
         if self.leads(track_id) {
             let from = Duration::from_nanos(self.next_timeline_ns);
-            self.led_by = Some((first, start.saturating_sub(from)));
+            if self.followers.is_empty() {
+                self.led_by = Some((first, start.saturating_sub(from)));
+            }
             self.start_renditions(start);
         }
     }

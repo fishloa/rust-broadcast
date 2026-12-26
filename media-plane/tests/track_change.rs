@@ -552,6 +552,10 @@ fn an_audio_rendition_starts_with_the_video_beside_other_audio() {
         let (a, v) = (audio.behind(false), video.behind(true));
         let (a, v) = (a.expect("audio"), v.expect("video"));
         assert!(is_in_step(a, v), "{a} {v}");
+        assert!(
+            is_in_step(audio.lasts_ms, video.lasts_ms),
+            "the playlists go on together"
+        );
     }
 }
 
