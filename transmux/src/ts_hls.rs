@@ -1346,7 +1346,9 @@ impl Stage for StreamingTsHlsSegmenter {
                 let follows_anchor = track.is_some_and(|t| t != anchor.spec.track_id);
                 if self.cut_policy == SegmentCutPolicy::IdrOnly || anchor.pending.is_empty() {
                     self.mark_discontinuity();
-                } else if !(follows_anchor && self.pending_discontinuity) {
+                } else if !(follows_anchor
+                    && (self.pending_discontinuity || self.deferred_cut.is_some_and(|c| c.breaks)))
+                {
                     self.break_at_rap = true;
                 }
                 Ok(())
@@ -1492,6 +1494,7 @@ mod tests {
                 feed_break(&mut seg, Some(track));
                 feed_seconds(&mut seg, track, &[0, 1, 2]);
             }
+            feed_seconds(&mut seg, 1, &[3, 4]);
             let cuts = finish_cuts(seg);
             assert_eq!(cuts.iter().filter(|c| c.1).count(), 1, "{told:?}: {cuts:?}");
         }
@@ -1528,21 +1531,25 @@ mod tests {
     /// mark for both; without a break the track keeps its own.
     #[test]
     fn a_new_track_at_a_break_is_one_mark() {
-        for (breaks, expect) in [
-            (false, vec![(3, false), (3, true)]),
-            (true, vec![(3, false), (2, false), (1, true)]),
+        for (track_first, breaks, expect) in [
+            (true, false, vec![(3, false), (3, true)]),
+            (true, true, vec![(3, false), (2, false), (1, true)]),
+            (false, true, vec![(3, false), (2, false), (1, true)]),
         ] {
             let mut seg = break_segmenter(1, SegmentCutPolicy::AnyRap);
             feed_seconds(&mut seg, 1, &[50, -51, -52]);
             Stage::feed(&mut seg, MuxInput::Flush, Instant::ZERO).expect("flush");
             feed_seconds(&mut seg, 1, &[53, -54]);
+            if breaks && !track_first {
+                feed_break(&mut seg, None);
+            }
             seg.add_track(aac_track(TrackId::new(9), BREAK_SCALE))
                 .expect("a new track");
-            if breaks {
+            if breaks && track_first {
                 feed_break(&mut seg, None);
             }
             feed_seconds(&mut seg, 1, &[if breaks { 0 } else { -55 }]);
-            assert_eq!(finish_cuts(seg), expect, "breaks: {breaks}");
+            assert_eq!(finish_cuts(seg), expect, "{track_first} {breaks}");
         }
     }
 

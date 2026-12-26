@@ -1254,6 +1254,7 @@ mod tests {
             .into_iter()
             .collect();
         let none = LeaderDurations::new();
+        follower.mark_discontinuous(2);
         follower.on_part_cuts(&[part(MediaSequence::new(1), 0, CUT_START)], &none);
         follower.on_part_cuts(
             &[part(MediaSequence::new(2), 0, CUT_START + SEG_TICKS)],
@@ -1287,6 +1288,7 @@ mod tests {
         assert!(first.contains("Un train met dix secondes"), "{first}");
         assert_eq!(entries[0].timeline_position.as_nanos(), 2_000_000_000);
         assert!(entries[0].discontinuous);
+        assert!(entries[1].discontinuous, "the leader's mark on segment 2");
         assert_eq!(
             entries[1].timeline_position.as_nanos(),
             4_000_000_000,

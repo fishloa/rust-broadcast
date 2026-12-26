@@ -1661,6 +1661,117 @@ pub(crate) mod segmenter_tests {
         }
     }
 
+    /// Audio published between the report and the picture that opens the new
+    /// timeline does not use the report up; a report whose marker was evicted
+    /// counts as well.
+    #[test]
+    fn a_report_waits_for_the_leading_track_and_survives_a_full_log() {
+        for breaks in [1, 40] {
+            let trunk = Trunk::new(TrunkConfig::for_test().with_segment_capacity(nz(16)));
+            let writer = trunk.writer().expect("writer");
+            writer.set_tracks(vec![
+                track_spec(TrackId::new(1)),
+                aac_track_spec(TrackId::new(2)),
+            ]);
+            let mut segmenter = segmenter_for(&trunk, fmp4_config());
+            let mut cursor = trunk.subscribe_segments();
+            let mut pump = |now| {
+                let mut events = Vec::new();
+                segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS, now);
+            };
+            for frame in 0..GOP {
+                writer.publish(
+                    TrackId::new(1),
+                    RetentionClass::Timed,
+                    sample_at(frame, frame == 0),
+                );
+            }
+            pump(stage::Instant::ZERO);
+            for audio in 0..breaks {
+                writer.mark_discontinuity();
+                writer.publish(TrackId::new(2), RetentionClass::Timed, audio_sample(audio));
+            }
+            let mut opens = sample_at(0, true);
+            let far = 9 * i64::from(GOP) * i64::from(FRAME_DUR);
+            opens.timing.as_mut().expect("timed").shift(far);
+            writer.publish(TrackId::new(1), RetentionClass::Timed, opens);
+            pump(stage::Instant::from_millis(20_000));
+            segmenter.flush(stage::Instant::from_millis(20_000));
+            let marks: Vec<bool> = std::iter::from_fn(|| cursor.poll())
+                .filter_map(|item| match item {
+                    crate::trunk::SegmentCursorItem::Segment(entry) => Some(entry.discontinuous),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(marks, [false, true], "{breaks} reports");
+        }
+    }
+
+    /// The break is on the first part of the new segment and on no other, and
+    /// on the segment with the same number, in the audio and the subtitle
+    /// rendition as in the programme's own playlist.
+    #[test]
+    fn every_rendition_carries_the_break_on_its_part_and_its_segment() {
+        let (trunk, writer) = counted_trunk();
+        let (audio_trunk, _audio_writer) = counted_trunk();
+        let (subtitle_trunk, _subtitle_writer) = counted_trunk();
+        writer.set_tracks(vec![
+            track_spec(TrackId::new(1)),
+            aac_track_spec(TrackId::new(2)),
+            teletext_data_track(TrackId::new(3)),
+        ]);
+        let siblings = TestSiblings {
+            audio: Some(audio_trunk.clone()),
+            subtitle: Some(subtitle_trunk.clone()),
+        };
+        let config = fmp4_config().with_audio_rendition_sources(vec![
+            transmux::audio_profile::AudioTrackSelector::Index(0),
+        ]);
+        let (segmenter, _events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            stage::Instant::ZERO,
+        );
+        let mut segmenter = segmenter.expect("segmenter");
+        let audio_scale = i64::from(trunk.tracks()[1].timescale.get());
+        for start_s in [0, 100] {
+            for frame in 0..2 * GOP {
+                let mut video = sample_at(frame, frame % GOP == 0);
+                let by = start_s * i64::from(transmux::VIDEO_CLOCK_RATE);
+                video.timing.as_mut().expect("timed").shift(by);
+                writer.publish(TrackId::new(1), RetentionClass::Timed, video);
+            }
+            for frame in 0..100u32 {
+                let mut audio = audio_sample(frame);
+                let by = start_s * audio_scale;
+                audio.timing.as_mut().expect("timed").shift(by);
+                writer.publish(TrackId::new(2), RetentionClass::Timed, audio);
+            }
+        }
+        segmenter.pump(
+            ProgramId::new(0),
+            &trunk,
+            &mut Vec::new(),
+            &siblings,
+            stage::Instant::ZERO,
+        );
+        segmenter.flush(stage::Instant::ZERO);
+        for (name, trunk) in [
+            ("video", &trunk),
+            ("audio", &audio_trunk),
+            ("subtitles", &subtitle_trunk),
+        ] {
+            let last = trunk.last_closed_segment().expect("segments").value();
+            let marked_parts: Vec<(u32, u32)> = (1..=last)
+                .flat_map(|seq| trunk.parts_in_segment(SegmentSeq::new(seq)))
+                .filter(|part| part.discontinuous)
+                .map(|part| (part.segment_number.value(), part.part_index.value()))
+                .collect();
+            assert_eq!(marked_parts, [(3, 0)], "{name}");
+        }
+    }
+
     #[test]
     fn two_breaks_read_together_are_two_marks() {
         let far = 1_000 * i64::from(GOP);
@@ -3602,6 +3713,21 @@ pub(crate) mod segmenter_tests {
             }
         }
         assert_eq!(marks, vec![(1, true), (2, false), (3, true)]);
+
+        segmenter.mark_next_discontinuous = true;
+        segmenter.queue_segment(ready(4, true));
+        segmenter.queue_segment(ready(5, false));
+        let marks: Vec<bool> = std::iter::from_fn(|| cursor.poll())
+            .filter_map(|item| match item {
+                crate::trunk::SegmentCursorItem::Segment(entry) => Some(entry.discontinuous),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            marks,
+            [true, false],
+            "two reasons for one segment are one mark"
+        );
     }
 
     #[test]

@@ -1701,6 +1701,37 @@ mod tests {
         }
     }
 
+    /// Two video tracks of one programme jump together: the first one's jump is the programme's.
+    #[test]
+    fn the_first_video_track_reports_for_its_programme() {
+        let mut ingest = EventIngest::new();
+        let mut feed = |event| ingest.feed(event, stage::Instant::ZERO).expect("feed");
+        feed(Event::Tracks(vec![spec(1, false), spec(2, false)]));
+        let sample = |track: u32, seconds: i64| {
+            let at = Some(seconds * 90_000);
+            Event::Sample {
+                track: TrackId::new(track),
+                sample: transmux::Sample::new(vec![0], at, at, Some(90_000), true).expect("timing"),
+                join: None,
+            }
+        };
+        feed(sample(1, 10));
+        feed(sample(2, 10));
+        feed(Event::Discontinuity);
+        for (track, seconds) in [(2, 90), (1, 90), (2, 91)] {
+            feed(sample(track, seconds));
+        }
+        let order: Vec<Option<u32>> = events(&mut ingest)
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Discontinuity { .. } => Some(None),
+                SessionEvent::Sample { track_id, .. } => Some(Some(track_id.value())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, [Some(1), Some(2), Some(2), None, Some(1), Some(2)]);
+    }
+
     #[test]
     fn a_report_without_a_jump_is_no_discontinuity() {
         let mut ingest = EventIngest::new();
