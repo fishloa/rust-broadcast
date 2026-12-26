@@ -1,149 +1,100 @@
 # broadcast-bitstream
 
-Codec bitstream parsers and stream-format conversion for `rust-broadcast`.
+[![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream)
+[![docs.rs](https://img.shields.io/docsrs/broadcast-bitstream)](https://docs.rs/broadcast-bitstream)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
+[![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](#msrv)
 
-**This crate reads codec facts. It never decodes or encodes media.** It is the
-layer below the container and muxing crates: a project that only wants to split
-an Annex B stream, classify NAL units, read an exp-Golomb field, or decode an
-AAC, AC-3/E-AC-3, AC-4, DTS, MHAS, MPEG-2 video or MPEG audio header can depend on
-this crate alone instead of taking the whole muxing hub.
+Reads the facts a muxer or analyser needs from coded video and audio (NAL units, parameter sets, frame headers) and converts Annex B to length-prefixed streams, without decoding any media.
 
-What it holds today:
+```toml
+[dependencies]
+broadcast-bitstream = "0.2"
+```
 
-- **AV1** ([`av1`], `av1`) — `leb128()` and OBU headers with byte-exact
-  serializers, bounded low-overhead and Annex B OBU walkers, sequence-header
-  colour/bit-depth/operating-point facts, the whole uncompressed frame header
-  read with caller-threaded reference state (an unknown reference slot gives
-  `None`, never a guess), tile-group byte layouts for `OBU_FRAME` and
-  `OBU_TILE_GROUP`, metadata classification and §7.5 random-access
-  classification. The walkers report malformed OBUs as `ParseFinding`s.
+## Quick start
 
-- **VP9** ([`vp9`], `vp9`) — de facto (VP9 spec v0.6, pinned by libvpx test
-  vectors) `uncompressed_header()` facts with a required caller-held stream
-  state that is updated through `refresh_frame_flags` (an inter frame with an
-  unknown reference is an error), and an Annex B superframe index with a
-  byte-exact serializer.
+Split an Annex B access unit, read its sequence parameter set, and repack
+it as the 4-byte length-prefixed form an MP4 sample uses (the SPS and PPS
+are the first two NAL units of `fixtures/candidates/h264.annexb`):
 
-- **The bit reader** ([`bitreader`]) — the owning RBSP reader with `ue(v)` and
-  `se(v)` Exp-Golomb decoding, on top of `broadcast_core::bits`.
-- **RBSP handling** ([`rbsp`]) — emulation-prevention byte removal and
-  insertion (ITU-T H.264 §7.4.1 / H.265 §7.4.2).
-- **NAL units** ([`nal`]) — `NalCodec`, the H.264/H.265 NAL unit-type enums, key
-  frame and random-access classification, the SEI message walk, and the ATSC
-  A/53 caption extractor.
-- **Stream formats** ([`annexb`]) — Annex B start-code scanning and the conversion
-  to and from the fixed 4-byte length-prefixed form.
-- **Access units** ([`au`]) — the incremental Annex B access-unit splitter.
-- **Sequence parameter sets** ([`sps`]) — the H.264, H.265 and H.266 SPS
-  decoders: profile/tier/level, coded dimensions, chroma and bit depth, VUI
-  timing (H.265 also from the VPS) and the display facts a player needs.
-- **Coded picture facts** ([`facts`]) — the sample aspect ratio tables, the
-  cropping rectangle, the colour description and video signal type, and the
-  active-format / bar-data codes as the specifications state them.
-- **H.264 slice headers** ([`slice_header`], `h264`) — the slice-header prefix,
-  the PPS fields it needs, the field/frame classification of one access unit
-  that a demuxer pairs coded fields with, and the length of a whole slice header
-  (through the start of `slice_data()`); the length functions take a caller-owned
-  `scratch: &mut Vec<u8>` for the unescaped bytes.
-- **H.265 slice segment headers** ([`hevc_slice_header`], `hevc`) — the PPS
-  fields the header reads and the length of a slice segment header (through
-  `byte_alignment()`), one layer without screen-content coding; verified against
-  the clear runs Bento4 and GPAC write under `cbcs` and MPEG's conformance
-  files.
-- **Interlace facts** ([`interlace`]) — the scan mode an SPS declares, the
-  `pic_struct`/`source_scan_type` timing facts, and the frame/field structure of
-  one access unit.
-- **HDR metadata** — the HDR10+ ST 2094-40 model with its parser and serializer
-  ([`hdr10plus`], `hevc`), and the HDR10 static metadata with its SEI codec
-  ([`hdr`], `hevc` + `isobmff`).
-- **RFC 6381 codec strings** ([`rfc6381`]) — `avc1.PPCCLL`, `hvc1.…`, `vvc1.…`
-  and `mp4a.40.<AOT>` built from the fields the caller already decoded.
-- **ISOBMFF codec configuration** ([`nalu_ext`], [`codec_config_ext`],
-  `isobmff`) — decode a parameter set or a configuration record from its box
-  newtype, format its RFC 6381 string, and build an `avcC` from SPS/PPS,
-  `hvcC` from VPS/SPS/PPS or `vvcC` from in-band parameter sets.
-- **Frame sync** ([`frame`]) — `FrameSync`, including `Ac4Sync` for AC-4 frames.
-  The NAL layer also exposes `is_vcl_nal`, `parameter_set_is_valid`,
-  `MAX_PARAMETER_SET_LEN` and the random-access-point classification.
+```rust
+use broadcast_bitstream::rfc6381::rfc6381_avc1;
+use broadcast_bitstream::{
+    AvcNalUnitType, NalCodec, access_unit_is_keyframe, annexb_to_length_prefixed,
+    decode_avc_sps, iter_annexb_nals, length_prefixed_to_annexb, nal_unit_type,
+};
 
-- **AAC** ([`aac_asc`], `aac`) — the `AudioSpecificConfig` decoder-config record
-  with its `Parse`/`Serialize` round trip, the HE-AAC SBR/PS signalling, and the
-  ADTS header with its parser, builder and header-length helper.
-- **AC-3 / E-AC-3** ([`ac3_syncframe`], `ac3`) — the syncframe BSI of both
-  framings, the frame and access-unit splitters, the `crc2` check, and the
-  `dac3`/`dec3` builders behind `isobmff`.
-- **AC-4** ([`ac4_syncframe`], `ac4`) — the TS 103 190-1 Annex G sync frame
-  header, frame splitter and builder, the CRC check and `Ac4FrameTiming::from_dsi`.
-- **DTS core** ([`dts_core`], `dts`) — the core frame header, the frame
-  splitter, and the `ddts` builder behind `isobmff`.
-- **MPEG-H Audio Stream framing** ([`mhas`], `mpegh`) — the MHAS packet walk
-  that locates the `mpegh3daConfig()` blob.
-- **MPEG-2 video** ([`mpeg2`], [`h262`], `mpeg2`) — the `sequence_header()`
-  picture geometry, the sequence and sequence-display extensions (coded size,
-  aspect ratio, frame rate, colour description, intended display rectangle), and
-  the `extension_and_user_data(2)` walk that separates picture-level user data
-  from the sequence's.
-- **MPEG-1/2/2.5 audio** ([`mpeg_audio`], `mpeg-audio`) — the MP3/MP2/MP1 frame
-  header: version, layer, bitrate, sample rate, channels, frame length and
-  samples per frame.
-- **AFD and bar data** ([`user_data`], no feature) — the T.35 and GA94
-  identifiers and the one AFD / bar-data decoder each, shared by the MPEG-2
-  picture user data, AVC SEI and HEVC prefix SEI paths.
+let annexb = [
+    0x00, 0x00, 0x00, 0x01, 0x67, 0x4D, 0x40, 0x0D, 0xEC, 0xA0, 0xA0, 0xFD, 0x80, 0x88,
+    0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03, 0x01, 0x90, 0x78, 0xA1, 0x4C, 0xB0,
+    0x00, 0x00, 0x00, 0x01, 0x68, 0xEB, 0xE3, 0xCB, 0x20,
+    0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00,
+];
 
-## The recorded exception
+let kinds: Vec<AvcNalUnitType> = iter_annexb_nals(&annexb)
+    .filter_map(|nal| nal_unit_type(NalCodec::Avc, nal))
+    .map(AvcNalUnitType::from_u8)
+    .collect();
+assert_eq!(
+    kinds,
+    [AvcNalUnitType::Sps, AvcNalUnitType::Pps, AvcNalUnitType::CodedSliceIdr]
+);
+assert!(access_unit_is_keyframe(NalCodec::Avc, &annexb, false));
 
-This crate is **facts-only in this version**. `docs/CRATE-ACCEPTANCE.md` requires
-a symmetric serializer and a byte-exact round trip for every parser; here that is
-waived for the types that do not already carry one, in writing, in
-`CRATE-ACCEPTANCE.md`. Real-fixture parse tests, fuzz targets and the spec-drift
-tests are **not** waived.
+let sps = iter_annexb_nals(&annexb).next().expect("an SPS");
+let info = decode_avc_sps(sps)?;
+println!("{}x{}", info.width(), info.height());
+let codecs = rfc6381_avc1(info.profile_idc(), info.constraint_flags(), info.level_idc());
+assert_eq!(codecs, "avc1.4D400D");
 
-The roadmap removes the exception type by type: lossless parse plus a writer for
-H.264 SPS/PPS, HEVC VPS/SPS/PPS, AC-3/E-AC-3, DTS core, AV1 sequence headers and
-MPEG-2 sequence headers, each landing as an additive release.
+let sample = annexb_to_length_prefixed(&annexb);
+assert_eq!(&sample[..4], &[0, 0, 0, 24]);
+let back = length_prefixed_to_annexb(&sample)?;
+assert_eq!(iter_annexb_nals(&back).count(), 3);
+# Ok::<(), broadcast_bitstream::Error>(())
+```
 
-## Features
+## What it does
 
-- `std` (default) — forwards `std` to the dependencies. The crate is `#![no_std]`
-  plus `alloc` either way.
-- `h264`, `hevc`, `vvc` (all default) — the per-codec NAL unit-type enums and
-  sequence parameter set decoders.
-- `aac`, `ac3`, `ac4`, `dts`, `mpegh`, `mpeg-audio` (all default) — the audio
-  parsers. Each builds without `isobmff`; only the box builders need it.
-- `mpeg2` (default) — the MPEG-2 video sequence header and display extensions.
-- `serde` — `Serialize` derives on the spec/field types.
-- `isobmff` — the codec-configuration glue over `isobmff`'s box newtypes
-  (parameter-set decoding, RFC 6381 strings, `avcC` construction) and the HDR10
-  static metadata type, whose fields carry box types.
+- Video: H.264, H.265 and H.266 NAL units, sequence parameter sets, H.264 and H.265 slice headers, interlace and HDR facts; AV1 OBUs and headers; VP9 frame headers and superframes; MPEG-2 video sequence headers.
+- Audio: AAC (`AudioSpecificConfig`, ADTS), AC-3/E-AC-3, AC-4, DTS core, MPEG-H MHAS, MPEG-1/2/2.5 audio frame headers.
+- Stream formats: Annex B scanning and conversion, an incremental access-unit splitter, RFC 6381 codec strings, ATSC A/53 captions, AFD and bar data.
+- With feature `isobmff`: `avcC`, `hvcC`, `vvcC` and audio configuration boxes built from parameter sets.
+- Damaged input does not stop a splitter: it carries on and records what it skipped as a `ParseFinding`.
 
-It depends on `broadcast-core`, `thiserror` and `memchr`, plus optional `serde`
-and `isobmff` behind their features. (`mpeg-ts` and `mpeg-pes` are
-dev-dependencies, used by one example and one test to reach a real capture's
-elementary stream.)
+The module-by-module list is in [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md). Runnable examples: [docs/EXAMPLES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md).
 
-## Runnable examples
+## What it does not do
 
-Run with `cargo run -p broadcast-bitstream --example <name>`:
+- It never decodes or encodes samples.
+- Most parsers have no serializer. This version is facts-only for those, a recorded exception to the workspace round-trip rule (see [docs/FACTS-ONLY.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md)). `AudioSpecificConfig`, `Hdr10PlusMetadata`, AV1 OBU headers and the VP9 superframe index have byte-exact serializers.
+- It does not read containers. Box syntax is `isobmff`; transport streams are `mpeg-ts`.
 
-- `split_annexb` and `annexb_to_avcc` take a real Annex B elementary stream,
-  e.g. `fixtures/candidates/h264.annexb`.
-- `decode_capture_sps` takes a transport-stream capture,
-  e.g. `fixtures/ts/h264-aac.ts`, and prints the resolution, profile, level and
-  RFC 6381 codec string of the SPS in force at its first IDR access unit.
-- `print_capture_slices` takes the same capture and prints each coded picture's
-  slice type and whether it is a frame or a field.
-- `print_adts_headers` takes an ADTS elementary stream,
-  e.g. `fixtures/audio/aac.adts`, and prints each frame's profile, sample rate,
-  channel configuration and length, then the frame count.
-- `print_mpeg_audio_headers` takes an MP3 or MPEG-audio elementary stream,
-  e.g. `fixtures/audio/audio.mp3` (a leading ID3v2 tag is skipped), and prints
-  each frame's version, layer, bitrate, sample rate and frame length, then the
-  frame count.
-- `split_audio_frames` splits an ADTS or AC-3 elementary stream into frames with
-  the shared `FrameSync` walker.
-- `decode_hevc_sps` takes a transport-stream capture carrying HEVC,
-  e.g. `fixtures/ts/hevc/main10.ts`, and prints the first SPS's resolution,
-  profile, tier, level, bit depth and RFC 6381 `hvc1` string.
-- `aac_config` takes no input: it parses two `AudioSpecificConfig`s (AAC-LC and
-  explicitly signalled HE-AAC), round-trips them, and prints their codec
-  strings and the ADTS header each implies.
+## Standards
+
+Cited in the module documentation of each parser: ITU-T H.264, H.265, H.266 and H.262; ISO/IEC 14496-3 (AAC), 11172-3 and 13818-3 (MPEG audio), 23008-3 (MHAS); ETSI TS 102 366 (AC-3, E-AC-3), TS 103 190-1 and -2 (AC-4), TS 102 114 (DTS); AOMedia AV1 1.0.0 with Errata 1; VP9 bitstream specification v0.6 (de facto); SMPTE ST 2094-40 (HDR10+); RFC 6381. Editions and clauses per module: [docs/STANDARDS.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md).
+
+## Feature flags
+
+| Feature | Default | Enables |
+|---|---|---|
+| `std` | yes | Forwards `std` to dependencies; the crate is `no_std` + `alloc` either way |
+| `av1`, `vp9` | yes | AV1 and VP9 header facts |
+| `h264`, `hevc`, `vvc` | yes | NAL types, SPS decoders, slice headers |
+| `aac`, `ac3`, `ac4`, `dts`, `mpegh`, `mpeg-audio` | yes | The audio parsers, one flag each |
+| `mpeg2` | yes | MPEG-2 video sequence header and extensions |
+| `serde` | no | `Serialize` on spec and field types |
+| `isobmff` | no | Codec configuration boxes over `isobmff` (implies `h264`) |
+
+## Related crates
+
+Depends on `broadcast-core`, `thiserror` and `memchr`; optional `serde` and `isobmff`. Used by `transmux` and `container-probe`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+
+## MSRV
+
+Rust 1.95.0. `#![no_std]` + `alloc`; the crate is not in the CI bare-metal build list.
+
+## Licence
+
+MIT OR Apache-2.0, at your option.
