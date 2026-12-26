@@ -41,6 +41,8 @@ struct Track {
     leads: bool,
     /// Where the last sample ends on the source's timeline; `None` before the first.
     end: Option<i64>,
+    /// Where the media on the timeline that the track is on starts.
+    since: i64,
     /// Whether the last sample states a duration.
     measured: bool,
     /// How far the track is served behind (below zero: ahead of) the source's timeline.
@@ -115,6 +117,7 @@ impl TrackGaps {
                     timescale: spec.timescale,
                     leads,
                     end: None,
+                    since: 0,
                     measured: false,
                     level: 0,
                     home: 0,
@@ -298,9 +301,10 @@ impl TrackGaps {
             return 0;
         };
         let home = beside.us(beside.home);
-        let apart = at_us - beside.us(end);
-        if self.slack_us.is_some_and(|slack| apart.abs() > slack) {
-            home - apart
+        let slack = self.slack_us.unwrap_or(i128::MAX);
+        let (since, end) = (beside.us(beside.since), beside.us(end));
+        if at_us > end.saturating_add(slack) || at_us < since.saturating_sub(slack) {
+            home - (at_us - end)
         } else {
             home
         }
@@ -326,6 +330,7 @@ impl TrackGaps {
         let measured = duration > 0;
         let mut home = track.home;
         let mut level = track.level;
+        let mut since = track.since;
         let mut resumed = track.resumed;
         let mut alone = false;
         let mut taken = None;
@@ -333,6 +338,7 @@ impl TrackGaps {
         if track.end.is_none() {
             level = track.ticks(self.joins_at_us(track.us(at)));
             home = level;
+            since = at;
         }
         if let Some(end) = track.end {
             let raw = level.saturating_sub(at.saturating_sub(end));
@@ -395,6 +401,13 @@ impl TrackGaps {
         }
         if let Some(track) = self.tracks.get_mut(&id) {
             track.owes = 0;
+            if self
+                .slack_us
+                .is_some_and(|slack| (track.us(home) - track.us(track.home)).abs() > slack)
+            {
+                since = at;
+            }
+            track.since = since;
             track.level = level;
             track.home = home;
             track.resumed = resumed;
@@ -687,6 +700,19 @@ mod tests {
         for at in [0, 1, 4, 40] {
             assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
         }
+    }
+
+    /// A source gives the first seconds of one track before it starts the other.
+    #[test]
+    fn a_track_that_comes_after_many_seconds_of_the_other_is_beside_it() {
+        let mut gaps = gaps();
+        for at in 0..9 {
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
+        }
+        for at in 0..9 {
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
+        }
+        assert_eq!(second(&mut gaps, AUDIO, 11.0, false), "2.00 S");
     }
 
     /// The video comes back under another id on the timeline it jumped to.
