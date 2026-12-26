@@ -54,6 +54,12 @@ struct Track {
     ahead_us: i128,
     /// Whether the last step is still to be judged.
     unsure: bool,
+    /// What the steps still to be judged come to: no more than that is left out,
+    /// whatever else is between the tracks.
+    lost: i64,
+    /// Whether the track has come ahead of the other one by its last step, which
+    /// is a wrong time then.
+    wrong: bool,
     /// Ticks to leave out before the next sample that can follow a gap.
     owes: i64,
 }
@@ -71,6 +77,8 @@ impl Track {
             off_us: 0,
             ahead_us: i128::MIN,
             unsure: false,
+            lost: 0,
+            wrong: false,
             owes: 0,
         }
     }
@@ -161,6 +169,9 @@ impl TrackGaps {
                 if track.us(step).abs() > STEP_US {
                     track.unsure = true;
                     track.since = at;
+                    let before = if track.wrong { 0 } else { track.lost };
+                    track.lost = before.saturating_add(step).max(0);
+                    track.wrong = false;
                     if step < 0 {
                         track.owes = 0;
                     }
@@ -217,17 +228,22 @@ impl TrackGaps {
             let apart_us = over.level_us() - track.level_us();
             let ahead_us = track.end_us() - over.end_us();
             let further_us = ahead_us.saturating_sub(track.ahead_us);
-            if further_us > apart_us.saturating_sub(further_us) {
+            let wrong = further_us > apart_us.saturating_sub(further_us);
+            let owes_us = apart_us.min(track.us(track.lost));
+            let now_us = apart_us + over.off_us - track.off_us;
+            let better = (now_us - owes_us).abs() < now_us.abs();
+            let Some(track) = self.tracks.get_mut(&id) else {
+                continue;
+            };
+            track.wrong = wrong;
+            if wrong {
                 continue;
             }
-            let owes = track.ticks(apart_us);
-            let now_us = apart_us + over.off_us - track.off_us;
-            let better = (now_us - apart_us).abs() < now_us.abs();
-            if let Some(track) = self.tracks.get_mut(&id) {
-                track.unsure = false;
-                if apart_us > APART_US && better {
-                    track.owes = track.owes.saturating_add(owes);
-                }
+            track.unsure = false;
+            track.lost = track.ticks(owes_us).max(0);
+            if owes_us > APART_US && better {
+                track.owes = track.owes.saturating_add(track.lost);
+                track.lost = 0;
             }
         }
     }
@@ -393,6 +409,39 @@ mod tests {
                 let stamp = f64::from(at) + if at >= 150 { by } else { 0.0 };
                 assert_eq!(rig.at(AUDIO, stamp, true), 0, "{by} at {at}");
             }
+        }
+    }
+
+    /// The audio's times are 3 s ahead from one sample on, and later it loses 5 s: what is between
+    /// the tracks is 8 s then, but only 5 s of it are lost.
+    #[test]
+    fn a_wrong_time_is_not_left_out_with_a_later_gap() {
+        for gone_on in [10, 150] {
+            let mut rig = Rig::playing();
+            let mut left = 0;
+            for at in 100..600 {
+                assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+                let away = 150 + gone_on;
+                if at < 150 {
+                    left += rig.at(AUDIO, f64::from(at), true);
+                } else if !(away..away + 50).contains(&at) {
+                    left += rig.at(AUDIO, f64::from(at + 30), true);
+                }
+            }
+            assert!(left <= 5_000, "{gone_on}: {left}");
+            assert!(gone_on == 10 || left == 5_000, "{gone_on}: {left}");
+        }
+    }
+
+    /// A gap is paid once: the video steps back and forth by itself afterwards.
+    #[test]
+    fn what_was_left_out_is_not_left_out_again() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..260);
+        assert_eq!(rig.one(VIDEO, 200..260), [(220, 10_000)]);
+        for at in 260..500 {
+            assert_eq!(rig.at(AUDIO, f64::from(at - 80), true), 0);
+            assert_eq!(rig.at(VIDEO, f64::from(at) + 1.5, true), 0, "{at}");
         }
     }
 
