@@ -551,9 +551,9 @@ mod tests {
             aac_track_spec(TrackId::new(AUDIO)),
             aac_track_spec(TrackId::new(SECOND)),
         ]);
-        rig.one(VIDEO, 0..100);
-        rig.one(AUDIO, 0..50);
+        rig.both(0..50);
         rig.one(SECOND, 0..300);
+        rig.one(VIDEO, 50..100);
         assert_eq!(rig.one(VIDEO, 200..300), [(220, 10_000)]);
     }
 
