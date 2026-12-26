@@ -8,7 +8,7 @@ use broadcast_bitstream::h262::{
     find_group_of_pictures_header, find_picture_start, find_sequence_header,
     parse_group_of_pictures_at, parse_picture_at, parse_sequence_at,
 };
-use broadcast_bitstream::sps::decode_vvc_sps;
+use broadcast_bitstream::sps::{decode_avc_display_facts, decode_hevc_display_facts, decode_vvc_sps};
 use broadcast_bitstream::timecode::{TimeCodeSei, time_codes_from_hevc_sei_nal};
 use libfuzzer_sys::fuzz_target;
 
@@ -28,6 +28,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = avc.to_hevc_declarative_sei_nal();
     let _ = Ac3SyncframeInfo::parse_at(data, 0).map(|i| (i.dialnorm_db(), i.downmix().mode()));
     let _ = Ec3SyncframeInfo::parse_at(data, 0).map(|i| (i.dialnorm_db(), i.downmix().mode()));
+    let _ = decode_avc_display_facts(data).map(|f| f.hrd().map(|h| h.nal().map(<[_]>::len)));
+    let _ = decode_hevc_display_facts(data).map(|f| f.hrd().map(|h| h.vcl().map(<[_]>::len)));
     let _ = TimeCodeSei::parse(data);
     let _ = time_codes_from_hevc_sei_nal(data, &mut findings);
     let _ = decode_vvc_sps(data).map(|sps| (sps.timing(), sps.vui_aspect_ratio()));

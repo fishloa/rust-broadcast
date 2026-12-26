@@ -636,6 +636,7 @@ pub(super) fn decode_avc_sps_inner(
         aspect_ratio: vui.aspect_ratio,
         overscan_appropriate: vui.overscan_appropriate,
         video_signal: vui.video_signal,
+        hrd: vui.hrd,
     };
 
     Ok((
@@ -696,6 +697,7 @@ pub(super) struct AvcVuiFacts {
     fixed_frame_rate: bool,
     pic_timing: Option<AvcPicTimingLayout>,
     restriction: Option<(u32, u32)>,
+    hrd: Option<crate::hrd::HrdParameters>,
 }
 
 /// Walk the H.264 VUI syntax (ITU-T H.264 §E.1.1) in order through
@@ -720,9 +722,9 @@ pub(super) fn parse_avc_vui(r: &mut BitReader) -> AvcVuiFacts {
 pub(super) const HRD_LENGTH_FIELD_BITS: usize = 5;
 
 /// Walk one H.264 `hrd_parameters()` (§E.1.2); returns
-/// `(cpb_removal_delay_length, dpb_output_delay_length)` in bits.
+/// `(cpb_removal_delay_length, dpb_output_delay_length)` in bits and the CPBs.
 #[cfg(feature = "h264")]
-pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<(u8, u8)> {
+pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<((u8, u8), Vec<CpbSpec>)> {
     let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
     if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
         return Err(Error::InvalidValue(InvalidValue::new(
@@ -731,12 +733,20 @@ pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<(u8, u8)> {
             "out of range 0..=31 (H.264 §E.2.2)",
         )));
     }
-    let _ = r.read_bits(U4_BITS, "bit_rate_scale")?;
-    let _ = r.read_bits(U4_BITS, "cpb_size_scale")?;
+    let bit_rate_scale = r.read_bits(U4_BITS, "bit_rate_scale")?;
+    let cpb_size_scale = r.read_bits(U4_BITS, "cpb_size_scale")?;
+    let mut cpbs = Vec::new();
     for _ in 0..=cpb_cnt_minus1 {
-        let _ = r.read_ue("bit_rate_value_minus1")?;
-        let _ = r.read_ue("cpb_size_value_minus1")?;
-        let _ = r.read_flag("cbr_flag")?;
+        let bit_rate_value_minus1 = r.read_ue("bit_rate_value_minus1")?;
+        let cpb_size_value_minus1 = r.read_ue("cpb_size_value_minus1")?;
+        let cbr = r.read_flag("cbr_flag")?;
+        cpbs.extend(CpbSpec::from_syntax(
+            bit_rate_value_minus1,
+            bit_rate_scale,
+            cpb_size_value_minus1,
+            cpb_size_scale,
+            cbr,
+        ));
     }
     let _ = r.read_bits(
         HRD_LENGTH_FIELD_BITS,
@@ -745,7 +755,7 @@ pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<(u8, u8)> {
     let cpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "cpb_removal_delay_length_minus1")? as u8 + 1;
     let dpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "dpb_output_delay_length_minus1")? as u8 + 1;
     let _ = r.read_bits(HRD_LENGTH_FIELD_BITS, "time_offset_length")?;
-    Ok((cpb, dpb))
+    Ok(((cpb, dpb), cpbs))
 }
 
 #[cfg(feature = "h264")]
@@ -779,16 +789,24 @@ pub(super) fn parse_avc_vui_inner(r: &mut BitReader, facts: &mut AvcVuiFacts) ->
     }
 
     // nal_hrd_parameters_present_flag / vcl_hrd_parameters_present_flag
-    let nal_hrd = if r.read_flag("nal_hrd_parameters_present_flag")? {
+    let nal_full = if r.read_flag("nal_hrd_parameters_present_flag")? {
         Some(parse_avc_hrd(r)?)
     } else {
         None
     };
-    let vcl_hrd = if r.read_flag("vcl_hrd_parameters_present_flag")? {
+    let vcl_full = if r.read_flag("vcl_hrd_parameters_present_flag")? {
         Some(parse_avc_hrd(r)?)
     } else {
         None
     };
+    let nal_hrd = nal_full.as_ref().map(|(delays, _)| *delays);
+    let vcl_hrd = vcl_full.as_ref().map(|(delays, _)| *delays);
+    if nal_full.is_some() || vcl_full.is_some() {
+        facts.hrd = Some(crate::hrd::HrdParameters {
+            nal: nal_full.map(|(_, cpbs)| cpbs),
+            vcl: vcl_full.map(|(_, cpbs)| cpbs),
+        });
+    }
     if nal_hrd.is_some() || vcl_hrd.is_some() {
         let _ = r.read_flag("low_delay_hrd_flag")?;
     }

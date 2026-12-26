@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `hrd`: the CPB bit rate and size of a VUI `hrd_parameters()`, `SpsDisplayFacts::hrd` for H.264 and H.265 SPS (`HrdParameters::{nal, vcl}` of `CpbSpec { bit_rate, cpb_size, cbr }`; H.264 equations E-81/E-82, H.265 E-87/E-88; the highest sub-layer for H.265). A CPB whose scaled value does not fit 64 bits is left out; the VUI walk is unchanged (#5283).
+
 - AC-3 and E-AC-3 level and downmix fields (`ac3_levels`, ETSI TS 102 366 §4.4.2.4 to §4.4.2.10, Tables 4.4 to 4.6, Annex D.1.3 and Tables D.1.1 to D.1.5): `Ac3SyncframeInfo::{dialnorm, dialnorm_db, compr, centre_mix_level, surround_mix_level, dolby_surround_mode, downmix}` (the Annex D `xbsi1e` levels when `bsid` is 6) and `Ec3SyncframeInfo::{dialnorm, dialnorm_db, compr, downmix, dolby_surround_mode}` (the `mixmdate` levels and the `infomdate` `dsurmod`); a frame that ends inside them keeps the fields before the end (#5283).
 
 - `timecode`: the H.265 time code SEI message (payloadType 136, §D.2.27/§D.3.27): `TimeCodeSei::parse` and `time_codes_from_hevc_sei_nal` return each stated `ClockTimestamp` (frame count, seconds/minutes/hours when present, `CountingType` of Table D.11, discontinuity and dropped-count flags, signed time offset); a damaged message is a finding and costs only itself (#5283).
