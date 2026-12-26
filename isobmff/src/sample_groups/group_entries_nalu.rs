@@ -16,12 +16,12 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::bits::{BitError, BitReader};
+use broadcast_core::bits::{BitError, BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
-use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, parse_box};
+use crate::box_types::{BOX_TYPE_SIZE, parse_box};
 use crate::error::{Error, Result};
 use crate::nalu_scalable::{narrow8, read_fields, write_fields};
 
@@ -58,18 +58,12 @@ const LBLI_NAL_TYPE_BITS: u32 = 6;
 const NALM_HEAD_LEN: usize = U8_LEN;
 const NALM_RESERVED_BITS: u32 = 6;
 
-const LINF_HEAD_LEN: usize = U8_LEN;
-const LINF_LAYER_LEN: usize = U16_LEN + U8_LEN;
-const LINF_COUNT_BITS: u32 = 6;
-const LINF_COUNT_RESERVED_BITS: u32 = 2;
-const LINF_HEAD_RESERVED_BITS: u32 = 2;
-const LINF_LAYER_HIGH_BITS: u32 = 4;
-const LINF_LAYER_LOW_BITS: u32 = 2;
-const LINF_LAYER_LOW_MAX: u8 = (1 << LINF_LAYER_LOW_BITS) - 1;
-const LINF_LAYER_SPLIT: u8 = 1 << LINF_LAYER_LOW_BITS;
+const LINF_LAYER_RESERVED_BITS: u32 = 4;
+const LINF_LAYER_ID_BITS: u32 = 6;
 const LINF_TEMPORAL_ID_BITS: u32 = 3;
-const LINF_TAIL_RESERVED_BITS: u32 = 1;
 const LINF_FLAGS_BITS: u32 = 7;
+const LINF_HEAD_RESERVED_BITS: u32 = 2;
+const LINF_COUNT_BITS: u32 = 6;
 
 fn bits_err(what: &'static str) -> impl Fn(BitError) -> Error {
     move |_| Error::InvalidInput(what)
@@ -705,9 +699,7 @@ pub struct NaluMapEntry {
     pub large_size: bool,
     /// `rle`: run-length encoding in use.
     pub rle: bool,
-    /// `entry_count` as carried (8 or 16 bits by `large_size`).
-    pub entry_count: u32,
-    /// The entries; their `nalu_start_number` is `Some` only with `rle`.
+    /// The entries; `nalu_start_number` is `Some` only with `rle`.
     pub entries: Vec<NaluMapRun>,
 }
 
@@ -719,9 +711,14 @@ impl NaluMapEntry {
             reserved: 0,
             large_size,
             rle,
-            entry_count: u32::try_from(entries.len()).unwrap_or(u32::MAX),
             entries,
         }
+    }
+
+    /// `entry_count`: the number of entries.
+    #[must_use]
+    pub fn entry_count(&self) -> u32 {
+        u32::try_from(self.entries.len()).map_or(u32::MAX, |n| n)
     }
 
     /// The entry body length.
@@ -782,7 +779,6 @@ impl NaluMapEntry {
             reserved,
             large_size,
             rle,
-            entry_count,
             entries,
         })
     }
@@ -791,11 +787,7 @@ impl NaluMapEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "NaluMapEntry")?;
-        if usize::try_from(self.entry_count).ok() != Some(self.entries.len()) {
-            return Err(Error::InvalidInput(
-                "nalm entry_count differs from the entries",
-            ));
-        }
+        let entry_count = self.entry_count();
         let mut w = Writer::new(buf);
         let mut flags = [0u8; U8_LEN];
         write_fields(
@@ -810,12 +802,12 @@ impl NaluMapEntry {
         w.u8(flags[0], "nalm flags")?;
         if self.large_size {
             w.u16(
-                u16::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
+                u16::try_from(entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
                 "nalm entry_count",
             )?;
         } else {
             w.u8(
-                u8::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
+                u8::try_from(entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
                 "nalm entry_count",
             )?;
         }
@@ -845,7 +837,14 @@ impl NaluMapEntry {
     }
 }
 
-/// One layer line of a `linf` entry (3 bytes).
+/// One layer record of a `linf` entry (9.6.3.2), three bytes:
+/// `bit(4) reserved`, `layer_id(6)`, `min_TemporalId(3)`, `max_TemporalId(3)`,
+/// `bit(1) reserved`, `sub_layer_presence_flags(7)`.
+///
+/// The MPEG FileFormatConformance 2022 syntax writes the same bits and
+/// order but names two of the four reserved bits before `layer_id`:
+/// `irap_gdr_pics_in_layer_only_flag` and `completeness_flag`. The bits have
+/// no such names in the 2017 clause; `reserved` carries all four as read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -858,14 +857,14 @@ pub struct LayerInfoLayer {
     pub max_temporal_id: u8,
     /// `sub_layer_presence_flags` (7 bits).
     pub sub_layer_presence_flags: u8,
-    /// `irap_gdr_pics_in_layer_only_flag` (the conformance layout only).
-    pub irap_gdr_pics_in_layer_only_flag: bool,
-    /// `completeness_flag` (the conformance layout only).
-    pub completeness_flag: bool,
+    /// The four reserved bits before `layer_id`, as read.
+    pub reserved: u8,
+    /// The reserved bit before `sub_layer_presence_flags`, as read.
+    pub reserved_flag: bool,
 }
 
 impl LayerInfoLayer {
-    /// A layer line with the fields as given.
+    /// A layer record with the fields as given and no reserved bits.
     #[must_use]
     pub const fn new(
         layer_id: u8,
@@ -878,39 +877,46 @@ impl LayerInfoLayer {
             min_temporal_id,
             max_temporal_id,
             sub_layer_presence_flags,
-            irap_gdr_pics_in_layer_only_flag: false,
-            completeness_flag: false,
+            reserved: 0,
+            reserved_flag: false,
         }
     }
 }
 
 /// `linf`: LayerInfoGroupEntry (9.6.3.2).
+///
+/// `bit(2) reserved`, `num_layers_in_track(6)`, then `num_layers_in_track`
+/// three-byte [`LayerInfoLayer`] records; `num_layers_in_track` is the number
+/// of records.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct LayerInfoGroupEntry {
-    /// `num_layers_in_track` (6 bits).
-    pub num_layers_in_track: u8,
-    /// `layer_id`, `min_TemporalId`, `max_TemporalId`,
-    /// `sub_layer_presence_flags` per layer.
+    /// The two reserved bits before `num_layers_in_track`, as read.
+    pub reserved: u8,
+    /// The layer records.
     pub layers: Vec<LayerInfoLayer>,
-    /// The reserved bits of each layer's record, in order, as read.
-    pub reserved: Vec<u8>,
-    /// The two reserved bits of each layer's third byte (bits 6..5), as read.
-    pub reserved_tail: Vec<u8>,
 }
 
+const LINF_HEAD_LEN: usize = 1;
+const LINF_LAYER_LEN: usize = 3;
+
 impl LayerInfoGroupEntry {
-    /// An entry with the layers as given and no reserved bits set.
+    /// An entry with the layers as given.
     #[must_use]
     pub fn new(layers: Vec<LayerInfoLayer>) -> Option<Self> {
-        let n = u8::try_from(layers.len()).ok()?;
+        u8::try_from(layers.len()).ok()?;
         Some(Self {
-            num_layers_in_track: n,
-            reserved: alloc::vec![0; layers.len()],
-            reserved_tail: alloc::vec![0; layers.len()],
+            reserved: 0,
             layers,
         })
+    }
+
+    /// `num_layers_in_track`: the number of layer records, when it fits
+    /// the six bits.
+    #[must_use]
+    pub fn num_layers_in_track(&self) -> Option<u8> {
+        u8::try_from(self.layers.len()).ok()
     }
 
     /// The entry body length.
@@ -920,26 +926,17 @@ impl LayerInfoGroupEntry {
     }
 
     /// Parse a `linf` entry body (9.6.3.2).
-    ///
-    /// `num_layers_in_track(6)` then three bytes per layer as the MPEG
-    /// FileFormatConformance 2022 syntax writes them
-    /// (`third_party/mpeg-ff-conformance/data/standard_features/14496-15/sample_groups.json`):
-    /// `bit(2) reserved`, `irap_gdr_pics_in_layer_only_flag`,
-    /// `completeness_flag`, `layer_id(6)`, `min_TemporalId(3)`,
-    /// `max_TemporalId(3)`, `bit(1) reserved`, `sub_layer_presence_flags(7)`.
-    /// The 2017 clause 9.6.3.2 (transcribed in
-    /// `iso-iec-14496-15-2017-sample-groups.md`) has four reserved bits
-    /// before `layer_id` and no reserved bit before the flags instead. Real
-    /// conformance files (`published/nalu/hevc/hevc_hev1_hev2_extractors.mp4`)
-    /// follow the conformance syntax, whose layout is read here.
     pub fn parse(body: &[u8]) -> Result<Self> {
         need_in(body, LINF_HEAD_LEN, "linf")?;
-        let [head_reserved, num_layers] = read_fields(
-            body,
-            [LINF_COUNT_RESERVED_BITS, LINF_COUNT_BITS],
-            "linf head",
+        let mut bits = BitReader::new(body);
+        let reserved = narrow8(
+            bits.read_bits(LINF_HEAD_RESERVED_BITS, "linf head reserved")
+                .map_err(bits_err("linf head reserved"))?,
         )?;
-        let num_layers_in_track = narrow8(num_layers)?;
+        let num_layers_in_track = narrow8(
+            bits.read_bits(LINF_COUNT_BITS, "linf num_layers_in_track")
+                .map_err(bits_err("linf num_layers_in_track"))?,
+        )?;
         let count = usize::from(num_layers_in_track);
         if body.len() != LINF_HEAD_LEN + count * LINF_LAYER_LEN {
             return Err(Error::InvalidInput(
@@ -947,108 +944,98 @@ impl LayerInfoGroupEntry {
             ));
         }
         let mut layers = Vec::with_capacity(count);
-        let mut reserved = Vec::new();
-        let mut reserved_tail = Vec::new();
-        for chunk in body[LINF_HEAD_LEN..].chunks_exact(LINF_LAYER_LEN) {
-            let [
-                high_res,
-                irap,
-                complete,
-                layer_hi,
-                layer_lo,
-                min_t,
-                max_t,
-                low_res,
-                flags,
-            ] = read_fields(
-                chunk,
-                [
-                    LINF_HEAD_RESERVED_BITS,
-                    FLAG_BITS,
-                    FLAG_BITS,
-                    LINF_LAYER_HIGH_BITS,
-                    LINF_LAYER_LOW_BITS,
-                    LINF_TEMPORAL_ID_BITS,
-                    LINF_TEMPORAL_ID_BITS,
-                    FLAG_BITS,
-                    LINF_FLAGS_BITS,
-                ],
-                "linf layer",
+        for _ in 0..count {
+            let reserved = narrow8(
+                bits.read_bits(LINF_LAYER_RESERVED_BITS, "linf reserved")
+                    .map_err(bits_err("linf reserved"))?,
             )?;
-            reserved.push(narrow8(high_res)?);
-            reserved_tail.push(narrow8(low_res)?);
+            let layer_id = narrow8(
+                bits.read_bits(LINF_LAYER_ID_BITS, "linf layer_id")
+                    .map_err(bits_err("linf layer_id"))?,
+            )?;
+            let min_temporal_id = narrow8(
+                bits.read_bits(LINF_TEMPORAL_ID_BITS, "linf min_TemporalId")
+                    .map_err(bits_err("linf min_TemporalId"))?,
+            )?;
+            let max_temporal_id = narrow8(
+                bits.read_bits(LINF_TEMPORAL_ID_BITS, "linf max_TemporalId")
+                    .map_err(bits_err("linf max_TemporalId"))?,
+            )?;
+            let reserved_flag = bits
+                .read_bool("linf layer reserved bit")
+                .map_err(bits_err("linf layer reserved bit"))?;
+            let sub_layer_presence_flags = narrow8(
+                bits.read_bits(LINF_FLAGS_BITS, "linf sub_layer_presence_flags")
+                    .map_err(bits_err("linf sub_layer_presence_flags"))?,
+            )?;
             layers.push(LayerInfoLayer {
-                layer_id: narrow8(layer_hi * u64::from(LINF_LAYER_SPLIT) + layer_lo)?,
-                min_temporal_id: narrow8(min_t)?,
-                max_temporal_id: narrow8(max_t)?,
-                sub_layer_presence_flags: narrow8(flags)?,
-                irap_gdr_pics_in_layer_only_flag: irap != 0,
-                completeness_flag: complete != 0,
+                layer_id,
+                min_temporal_id,
+                max_temporal_id,
+                sub_layer_presence_flags,
+                reserved,
+                reserved_flag,
             });
         }
-        let _ = head_reserved;
-        Ok(Self {
-            num_layers_in_track,
-            layers,
-            reserved,
-            reserved_tail,
-        })
+        if bits.bits_remaining() != 0 {
+            return Err(Error::InvalidInput("linf trailing bytes"));
+        }
+        Ok(Self { reserved, layers })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "LayerInfoGroupEntry")?;
-        if usize::from(self.num_layers_in_track) != self.layers.len() {
-            return Err(Error::InvalidInput(
-                "linf num_layers_in_track differs from the list",
-            ));
-        }
-        if self.reserved.len() != self.layers.len() || self.reserved_tail.len() != self.layers.len()
-        {
-            return Err(Error::InvalidInput(
-                "linf reserved bits differ from the layers",
-            ));
-        }
-        write_fields(
-            buf,
-            &[
-                (0, LINF_COUNT_RESERVED_BITS),
-                (u64::from(self.num_layers_in_track), LINF_COUNT_BITS),
-            ],
-            "linf head",
-        )?;
-        for (i, l) in self.layers.iter().enumerate() {
-            write_fields(
-                &mut buf
-                    [LINF_HEAD_LEN + i * LINF_LAYER_LEN..LINF_HEAD_LEN + (i + 1) * LINF_LAYER_LEN],
-                &[
-                    (u64::from(self.reserved[i]), LINF_HEAD_RESERVED_BITS),
-                    (u64::from(l.irap_gdr_pics_in_layer_only_flag), FLAG_BITS),
-                    (u64::from(l.completeness_flag), FLAG_BITS),
-                    (
-                        u64::from(l.layer_id / LINF_LAYER_SPLIT),
-                        LINF_LAYER_HIGH_BITS,
-                    ),
-                    (
-                        u64::from(broadcast_core::len::fit_mask(
-                            l.layer_id % LINF_LAYER_SPLIT,
-                            LINF_LAYER_LOW_MAX,
-                            "linf layer_id",
-                        )?),
-                        LINF_LAYER_LOW_BITS,
-                    ),
-                    (u64::from(l.min_temporal_id), LINF_TEMPORAL_ID_BITS),
-                    (u64::from(l.max_temporal_id), LINF_TEMPORAL_ID_BITS),
-                    (u64::from(self.reserved_tail[i]), LINF_TAIL_RESERVED_BITS),
-                    (u64::from(l.sub_layer_presence_flags), LINF_FLAGS_BITS),
-                ],
-                "linf layer",
-            )?;
+        let num_layers_in_track = u8::try_from(self.layers.len())
+            .map_err(|_| Error::InvalidInput("linf more layers than num_layers_in_track holds"))?;
+        let mut bits = BitWriter::new(buf);
+        bits.write_bits(
+            u64::from(self.reserved),
+            LINF_HEAD_RESERVED_BITS,
+            "linf head reserved",
+        )
+        .map_err(bits_err("linf head reserved"))?;
+        bits.write_bits(
+            u64::from(num_layers_in_track),
+            LINF_COUNT_BITS,
+            "linf num_layers_in_track",
+        )
+        .map_err(bits_err("linf num_layers_in_track"))?;
+        for l in &self.layers {
+            bits.write_bits(
+                u64::from(l.reserved),
+                LINF_LAYER_RESERVED_BITS,
+                "linf reserved",
+            )
+            .map_err(bits_err("linf reserved"))?;
+            bits.write_bits(u64::from(l.layer_id), LINF_LAYER_ID_BITS, "linf layer_id")
+                .map_err(bits_err("linf layer_id"))?;
+            bits.write_bits(
+                u64::from(l.min_temporal_id),
+                LINF_TEMPORAL_ID_BITS,
+                "linf min_TemporalId",
+            )
+            .map_err(bits_err("linf min_TemporalId"))?;
+            bits.write_bits(
+                u64::from(l.max_temporal_id),
+                LINF_TEMPORAL_ID_BITS,
+                "linf max_TemporalId",
+            )
+            .map_err(bits_err("linf max_TemporalId"))?;
+            bits.write_bool(l.reserved_flag, "linf layer reserved bit")
+                .map_err(bits_err("linf layer reserved bit"))?;
+            bits.write_bits(
+                u64::from(l.sub_layer_presence_flags),
+                LINF_FLAGS_BITS,
+                "linf sub_layer_presence_flags",
+            )
+            .map_err(bits_err("linf sub_layer_presence_flags"))?;
         }
         Ok(need)
     }
 }
+
 /// `scnm`: ScalableNALUMapEntry (B.3.2).
 ///
 /// Its `group_id` values name entries of the `scif` or `mvif` sample group
@@ -1060,9 +1047,7 @@ impl LayerInfoGroupEntry {
 pub struct ScalableNaluMapEntry {
     /// The 8 reserved bits, as read.
     pub reserved: u8,
-    /// `NALU_count`.
-    pub nalu_count: u8,
-    /// `groupID[]`.
+    /// `groupID[]`; `NALU_count` is their number.
     pub group_ids: Vec<u8>,
 }
 
@@ -1070,12 +1055,17 @@ impl ScalableNaluMapEntry {
     /// An entry with the group ids as given and no reserved bits set.
     #[must_use]
     pub fn new(group_ids: Vec<u8>) -> Option<Self> {
-        let n = u8::try_from(group_ids.len()).ok()?;
+        u8::try_from(group_ids.len()).ok()?;
         Some(Self {
             reserved: 0,
-            nalu_count: n,
             group_ids,
         })
+    }
+
+    /// `NALU_count`: the number of group ids, when it fits the byte.
+    #[must_use]
+    pub fn nalu_count(&self) -> Option<u8> {
+        u8::try_from(self.group_ids.len()).ok()
     }
 
     /// The entry body length.
@@ -1097,7 +1087,6 @@ impl ScalableNaluMapEntry {
         }
         Ok(Self {
             reserved,
-            nalu_count,
             group_ids: body[U8_LEN + U8_LEN..].to_vec(),
         })
     }
@@ -1106,11 +1095,10 @@ impl ScalableNaluMapEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "ScalableNaluMapEntry")?;
-        if usize::from(self.nalu_count) != self.group_ids.len() {
-            return Err(Error::InvalidInput("scnm NALU_count differs from the list"));
-        }
+        let nalu_count = u8::try_from(self.group_ids.len())
+            .map_err(|_| Error::InvalidInput("scnm more group ids than NALU_count holds"))?;
         buf[0] = self.reserved;
-        buf[1] = self.nalu_count;
+        buf[1] = nalu_count;
         let header_len = U8_LEN + U8_LEN;
         buf[header_len..need].copy_from_slice(&self.group_ids);
         Ok(need)
@@ -1135,9 +1123,8 @@ const DTRT_TIER_LEN: usize = U16_LEN + U16_LEN;
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct DecodeRetimingEntry {
-    /// `tierCount`.
-    pub tier_count: u8,
-    /// The tiers, ordered by increasing `tier_id` as the clause requires.
+    /// The tiers, ordered by increasing `tier_id` as the clause requires;
+    /// `tierCount` is their number.
     pub tiers: Vec<DecodeRetimingTier>,
 }
 
@@ -1145,11 +1132,14 @@ impl DecodeRetimingEntry {
     /// An entry with the tiers as given.
     #[must_use]
     pub fn new(tiers: Vec<DecodeRetimingTier>) -> Option<Self> {
-        let n = u8::try_from(tiers.len()).ok()?;
-        Some(Self {
-            tier_count: n,
-            tiers,
-        })
+        u8::try_from(tiers.len()).ok()?;
+        Some(Self { tiers })
+    }
+
+    /// `tierCount`: the number of tiers, when it fits the byte.
+    #[must_use]
+    pub fn tier_count(&self) -> Option<u8> {
+        u8::try_from(self.tiers.len()).ok()
     }
 
     /// The entry body length.
@@ -1176,17 +1166,16 @@ impl DecodeRetimingEntry {
                 delta: rd.i16("dtrt delta")?,
             });
         }
-        Ok(Self { tier_count, tiers })
+        Ok(Self { tiers })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "DecodeRetimingEntry")?;
-        if usize::from(self.tier_count) != self.tiers.len() {
-            return Err(Error::InvalidInput("dtrt tierCount differs from the list"));
-        }
-        buf[0] = self.tier_count;
+        let tier_count = u8::try_from(self.tiers.len())
+            .map_err(|_| Error::InvalidInput("dtrt more tiers than tierCount holds"))?;
+        buf[0] = tier_count;
         let mut w = Writer::at(buf, U8_LEN);
         for t in &self.tiers {
             w.u16(t.tier_id, "dtrt tierID")?;
@@ -1196,60 +1185,51 @@ impl DecodeRetimingEntry {
     }
 }
 
-/// `vipr`: ViewPriorityEntry (B.5.2): the payload of a `vipr` box, the
-/// same structure as [`crate::nalu_scalable::ViewPriorityBox`] without its
-/// box header. The body is a whole number of 6-byte triplets: `reserved(6)`,
-/// `view_id(10)`, `content_priority_id(32)`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// `vipr`: ViewPriorityEntry (B.5.2): a whole `ViewPriorityBox`
+/// ([`crate::nalu_scalable::ViewPriorityBox`]), box header and content, as
+/// the syntax has `ViewPriorityBox()` inside the entry just as
+/// `ScalableGroupEntry` has `TierInfoBox()` (B.2.11.2). A body that is not a
+/// complete `vipr` box stays `SgpdEntry::Unknown`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ViewPriorityEntry {
-    /// The views, as the box's list.
-    views: Vec<crate::nalu_scalable::ViewPriority>,
+    box_: crate::nalu_scalable::ViewPriorityBox,
 }
 
 impl ViewPriorityEntry {
-    /// An entry with the views as given.
+    /// An entry holding the box.
     #[must_use]
-    pub fn new(views: Vec<crate::nalu_scalable::ViewPriority>) -> Self {
-        Self { views }
+    pub fn new(box_: crate::nalu_scalable::ViewPriorityBox) -> Self {
+        Self { box_ }
     }
 
-    /// The view priorities.
+    /// The `vipr` box.
     #[must_use]
-    pub fn views(&self) -> &[crate::nalu_scalable::ViewPriority] {
-        &self.views
+    pub fn box_(&self) -> &crate::nalu_scalable::ViewPriorityBox {
+        &self.box_
     }
 
     /// The entry body length.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        let single = core::mem::size_of::<u16>() + U32_LEN;
-        self.views.len() * single
+        self.box_.serialized_len()
     }
 
-    /// Parse a `vipr` entry body (B.5.2). A body that is not a whole number
-    /// of triplets is refused.
+    /// Parse a `vipr` entry body (B.5.2): one complete `vipr` box.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        let boxed = crate::nalu_scalable::ViewPriorityBox::parse_body(body)?;
-        if !boxed.trailing().is_empty() {
-            return Err(Error::InvalidInput("vipr body is not whole triplets"));
+        let box_ = crate::nalu_scalable::ViewPriorityBox::parse(body)?;
+        if box_.serialized_len() != body.len() {
+            return Err(Error::InvalidInput("vipr entry is not one whole box"));
         }
-        Ok(Self {
-            views: boxed.views().to_vec(),
-        })
+        Ok(Self { box_ })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "ViewPriorityEntry")?;
-        let boxed = crate::nalu_scalable::ViewPriorityBox::new(self.views.clone());
-        let mut whole = alloc::vec![0u8; boxed.serialized_len()];
-        boxed.serialize_into(&mut whole)?;
-        let body = &whole[BOX_HEADER_MIN_SIZE..];
-        buf[..body.len()].copy_from_slice(body);
-        Ok(need)
+        self.box_.serialize_into(&mut buf[..need])
     }
 }
 

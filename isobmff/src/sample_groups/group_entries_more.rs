@@ -401,18 +401,15 @@ impl PixelAspectRatioEntry {
 #[non_exhaustive]
 pub struct SampleToMetadataItemEntry {
     meta_box_handler_type: u32,
-    num_items: u32,
     item_ids: Vec<u32>,
 }
 
 impl SampleToMetadataItemEntry {
     /// An entry listing these item ids; `num_items` is their count.
     pub fn new(meta_box_handler_type: u32, item_ids: Vec<u32>) -> Result<Self> {
-        let num_items =
-            u32::try_from(item_ids.len()).map_err(|_| Error::InvalidInput("stmi num_items"))?;
+        u32::try_from(item_ids.len()).map_err(|_| Error::InvalidInput("stmi num_items"))?;
         Ok(Self {
             meta_box_handler_type,
-            num_items,
             item_ids,
         })
     }
@@ -423,10 +420,10 @@ impl SampleToMetadataItemEntry {
         self.meta_box_handler_type
     }
 
-    /// `num_items`.
+    /// `num_items`: the number of item ids.
     #[must_use]
-    pub const fn num_items(&self) -> u32 {
-        self.num_items
+    pub fn num_items(&self) -> u32 {
+        u32::try_from(self.item_ids.len()).map_or(u32::MAX, |n| n)
     }
 
     /// `item_id[]`.
@@ -464,7 +461,6 @@ impl SampleToMetadataItemEntry {
         }
         Ok(Self {
             meta_box_handler_type,
-            num_items,
             item_ids,
         })
     }
@@ -473,14 +469,11 @@ impl SampleToMetadataItemEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "SampleToMetadataItemEntry")?;
-        if usize::try_from(self.num_items).ok() != Some(self.item_ids.len()) {
-            return Err(Error::InvalidInput(
-                "stmi num_items differs from the item list",
-            ));
-        }
+        let num_items = u32::try_from(self.item_ids.len())
+            .map_err(|_| Error::InvalidInput("stmi more item ids than num_items holds"))?;
         let mut writer = Writer::new(buf);
         writer.u32(self.meta_box_handler_type, "stmi meta_box_handler_type")?;
-        writer.u32(self.num_items, "stmi num_items")?;
+        writer.u32(num_items, "stmi num_items")?;
         for id in &self.item_ids {
             writer.u32(*id, "stmi item_id")?;
         }
@@ -681,9 +674,7 @@ pub struct AnnexGBufferPoint {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct PssAnnexGSampleGroupEntry {
-    /// `operation_point_count`, nonzero.
-    pub operation_point_count: u16,
-    /// The operation points.
+    /// The operation points; `operation_point_count` is their number.
     pub points: Vec<AnnexGBufferPoint>,
 }
 
@@ -691,10 +682,13 @@ impl PssAnnexGSampleGroupEntry {
     /// An entry with the points as given.
     #[must_use]
     pub fn new(points: Vec<AnnexGBufferPoint>) -> Self {
-        Self {
-            operation_point_count: u16::try_from(points.len()).unwrap_or(u16::MAX),
-            points,
-        }
+        Self { points }
+    }
+
+    /// `operation_point_count`: the number of operation points.
+    #[must_use]
+    pub fn operation_point_count(&self) -> u16 {
+        u16::try_from(self.points.len()).map_or(u16::MAX, |n| n)
     }
 
     /// The entry body length.
@@ -731,23 +725,21 @@ impl PssAnnexGSampleGroupEntry {
         if rd.remaining() != 0 {
             return Err(Error::InvalidInput("3gag trailing bytes"));
         }
-        Ok(Self {
-            operation_point_count,
-            points,
-        })
+        Ok(Self { points })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "PssAnnexGSampleGroupEntry")?;
-        if usize::from(self.operation_point_count) != self.points.len() {
-            return Err(Error::InvalidInput(
-                "3gag operation_point_count differs from the points",
-            ));
+        let count = u16::try_from(self.points.len()).map_err(|_| {
+            Error::InvalidInput("3gag more points than operation_point_count holds")
+        })?;
+        if count == 0 {
+            return Err(Error::InvalidInput("3gag operation_point_count is zero"));
         }
         let mut w = Writer::new(buf);
-        w.u16(self.operation_point_count, "3gag operation_point_count")?;
+        w.u16(count, "3gag operation_point_count")?;
         for p in &self.points {
             w.u32(p.tx_byte_rate, "3gag tx_byte_rate")?;
             w.u32(p.dec_byte_rate, "3gag dec_byte_rate")?;
@@ -783,9 +775,7 @@ pub struct VideoHrdPoint {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct VideoHrdSampleGroupEntry {
-    /// `operation_point_count`, nonzero.
-    pub operation_point_count: u16,
-    /// The operation points.
+    /// The operation points; `operation_point_count` is their number.
     pub points: Vec<VideoHrdPoint>,
 }
 
@@ -793,10 +783,13 @@ impl VideoHrdSampleGroupEntry {
     /// An entry with the points as given.
     #[must_use]
     pub fn new(points: Vec<VideoHrdPoint>) -> Self {
-        Self {
-            operation_point_count: u16::try_from(points.len()).unwrap_or(u16::MAX),
-            points,
-        }
+        Self { points }
+    }
+
+    /// `operation_point_count`: the number of operation points.
+    #[must_use]
+    pub fn operation_point_count(&self) -> u16 {
+        u16::try_from(self.points.len()).map_or(u16::MAX, |n| n)
     }
 
     /// The entry body length.
@@ -828,23 +821,21 @@ impl VideoHrdSampleGroupEntry {
         if rd.remaining() != 0 {
             return Err(Error::InvalidInput("avcb trailing bytes"));
         }
-        Ok(Self {
-            operation_point_count,
-            points,
-        })
+        Ok(Self { points })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "VideoHrdSampleGroupEntry")?;
-        if usize::from(self.operation_point_count) != self.points.len() {
-            return Err(Error::InvalidInput(
-                "avcb operation_point_count differs from the points",
-            ));
+        let count = u16::try_from(self.points.len()).map_err(|_| {
+            Error::InvalidInput("avcb more points than operation_point_count holds")
+        })?;
+        if count == 0 {
+            return Err(Error::InvalidInput("avcb operation_point_count is zero"));
         }
         let mut w = Writer::new(buf);
-        w.u16(self.operation_point_count, "avcb operation_point_count")?;
+        w.u16(count, "avcb operation_point_count")?;
         for p in &self.points {
             w.u32(p.tx_byte_rate, "avcb tx_byte_rate")?;
             w.u32(p.pre_dec_buf_size, "avcb pre_dec_buf_size")?;

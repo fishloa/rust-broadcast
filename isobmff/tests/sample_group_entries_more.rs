@@ -271,7 +271,7 @@ fn tscl_and_nalm_hand_vectors() {
     // entries (groupID 1), (groupID 0x0A0B).
     let map = NaluMapEntry::parse(&[0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B]).expect("nalm");
     assert!(!map.large_size && !map.rle);
-    assert_eq!(map.entry_count, 2);
+    assert_eq!(map.entry_count(), 2);
     assert_eq!(map.entries.len(), 2);
     assert_eq!(map.entries[0].group_id, 1);
     assert_eq!(map.entries[0].nalu_start_number, None);
@@ -306,30 +306,32 @@ fn tscl_and_nalm_hand_vectors() {
 
 #[test]
 fn linf_scnm_dtrt_vipr_hand_vectors() {
-    // 9.6.3.2 as the conformance layout, 2 layers: header 0x02, then
-    // 00 52 7f = reserved 0, irap 0, complete 0, layer_id 1 (b0 low 4 = 0,
-    // b1 top 2 = 01), min_TemporalId 2, max_TemporalId 2, reserved 0,
-    // flags 0x7f; and 01 00 00 = layer_id 4 (hi 1, lo 0), min 0, max 0,
-    // flags 0.
+    // 9.6.3.2: header 0x02 (2 reserved 0, count 2), then two 24-bit records.
+    // 00 52 7f = 0000 0000 0101 0010 0111 1111: reserved 0, layer_id 1
+    // (000001), min_TemporalId 2 (010), max_TemporalId 2 (010), reserved 0,
+    // flags 0x7f. 01 00 00 = 0000 0001 0000 0000 0000 0000: reserved 0,
+    // layer_id 4, min 0, max 0, reserved 0, flags 0.
     let linf =
         LayerInfoGroupEntry::parse(&[0x02, 0x00, 0x52, 0x7F, 0x01, 0x00, 0x00]).expect("linf");
-    assert_eq!(linf.num_layers_in_track, 2);
+    assert_eq!(linf.num_layers_in_track(), Some(2));
     assert_eq!(linf.layers.len(), 2);
+    assert_eq!(linf.layers[0].reserved, 0);
     assert_eq!(linf.layers[0].layer_id, 1);
     assert_eq!(linf.layers[0].min_temporal_id, 2);
     assert_eq!(linf.layers[0].max_temporal_id, 2);
+    assert!(!linf.layers[0].reserved_flag);
     assert_eq!(linf.layers[0].sub_layer_presence_flags, 0x7F);
     assert_eq!(linf.layers[1].layer_id, 4);
     assert_eq!(bytes_of(&linf), [0x02, 0x00, 0x52, 0x7F, 0x01, 0x00, 0x00]);
     //  B.3.2: scnm reserved(8), NALU_count(8), groupID[].
     let scnm = ScalableNaluMapEntry::parse(&[0x00, 0x02, 0x03, 0x04]).expect("scnm");
-    assert_eq!(scnm.nalu_count, 2);
+    assert_eq!(scnm.nalu_count(), Some(2));
     assert_eq!(scnm.group_ids, &[3, 4]);
     assert_eq!(bytes_of(&scnm), [0x00, 0x02, 0x03, 0x04]);
     // B.4.2: dtrt tierCount(8), then (tierID(16), delta(16)) each.
     let dtrt = DecodeRetimingEntry::parse(&[0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0xFF, 0xFB])
         .expect("dtrt");
-    assert_eq!(dtrt.tier_count, 2);
+    assert_eq!(dtrt.tier_count(), Some(2));
     assert_eq!(dtrt.tiers[0].tier_id, 1);
     assert_eq!(dtrt.tiers[0].delta, 5);
     assert_eq!(dtrt.tiers[1].tier_id, 2);
@@ -338,25 +340,37 @@ fn linf_scnm_dtrt_vipr_hand_vectors() {
         bytes_of(&dtrt),
         [0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0xFF, 0xFB]
     );
-    // B.5.2: vipr triplets: view_id(10) content_priority_id(32), 6 bytes
-    // each. View 1 with priority 3 and view 2 with priority 7.
-    let vipr = ViewPriorityEntry::parse(&[
-        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
-    ])
-    .expect("vipr");
-    assert_eq!(vipr.views().len(), 2);
-    assert_eq!(vipr.views()[0].view_id, 1);
-    assert_eq!(vipr.views()[0].content_priority_id, 3);
-    assert_eq!(vipr.views()[1].view_id, 2);
-    assert_eq!(vipr.views()[1].content_priority_id, 7);
-    assert_eq!(bytes_of(&vipr).len(), 12);
-    // A partial triplet is refused and stays Unknown.
+    // B.5.2: the entry is a whole ViewPriorityBox (size 0x14, 'vipr', two
+    // triplets: view 1 priority 3, view 2 priority 7).
+    let vipr_bytes = [
+        0x00, 0x00, 0x00, 0x14, b'v', b'i', b'p', b'r', 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00,
+        0x02, 0x00, 0x00, 0x00, 0x07,
+    ];
+    let vipr = ViewPriorityEntry::parse(&vipr_bytes).expect("vipr");
+    assert_eq!(vipr.box_().views().len(), 2);
+    assert_eq!(vipr.box_().views()[0].view_id, 1);
+    assert_eq!(vipr.box_().views()[0].content_priority_id, 3);
+    assert_eq!(vipr.box_().views()[1].view_id, 2);
+    assert_eq!(vipr.box_().views()[1].content_priority_id, 7);
+    assert_eq!(bytes_of(&vipr), vipr_bytes);
+    // A body without the box header (the triplets alone) is refused and stays
+    // Unknown.
     let sgpd = parse_sgpd(
         *b"vipr",
-        &[&[0x00, 0x01, 0x00, 0x00, 0x00, 0x03], &[0x00, 0x01]],
+        &[
+            &vipr_bytes,
+            &[
+                0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
+            ],
+            &[0x00, 0x01],
+        ],
     );
     assert!(matches!(sgpd.entries[0], SgpdEntry::Vipr(_)));
-    assert_eq!(sgpd.entries[1], SgpdEntry::Unknown(vec![0x00, 0x01]));
+    assert_eq!(
+        sgpd.entries[1],
+        SgpdEntry::Unknown(vec![0, 1, 0, 0, 0, 3, 0, 2, 0, 0, 0, 7])
+    );
+    assert_eq!(sgpd.entries[2], SgpdEntry::Unknown(vec![0x00, 0x01]));
 }
 
 #[test]
@@ -396,7 +410,7 @@ fn gpp_entries_hand_vectors() {
         body.extend_from_slice(&v.to_be_bytes());
     }
     let gag = PssAnnexGSampleGroupEntry::parse(&body).expect("3gag");
-    assert_eq!(gag.operation_point_count, 1);
+    assert_eq!(gag.operation_point_count(), 1);
     assert_eq!(gag.points[0].tx_byte_rate, 100);
     assert_eq!(gag.points[0].dec_byte_rate, 200);
     assert_eq!(gag.points[0].pre_dec_buf_size, 3000);
@@ -421,7 +435,7 @@ fn gpp_entries_hand_vectors() {
         avcb.extend_from_slice(&v.to_be_bytes());
     }
     let hrd = VideoHrdSampleGroupEntry::parse(&avcb).expect("avcb");
-    assert_eq!(hrd.operation_point_count, 1);
+    assert_eq!(hrd.operation_point_count(), 1);
     assert_eq!(hrd.points[0].tx_byte_rate, 11);
     assert_eq!(hrd.points[0].post_dec_buf_size, 33);
     assert_eq!(hrd.points[0].init_post_dec_buf_period, 55);
@@ -717,9 +731,11 @@ fn sgpd_holding_two_variable_length_entries_per_type() {
     assert!(
         matches!(s.entries[0], SgpdEntry::Dtrt(_)) && matches!(s.entries[1], SgpdEntry::Dtrt(_))
     );
-    let vipr_a = [0x00, 0x01, 0x00, 0x00, 0x00, 0x03];
+    let vipr_a = [
+        0x00, 0x00, 0x00, 0x0E, b'v', b'i', b'p', b'r', 0, 1, 0, 0, 0, 3,
+    ];
     let vipr_b = [
-        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
+        0x00, 0x00, 0x00, 0x14, b'v', b'i', b'p', b'r', 0, 1, 0, 0, 0, 3, 0, 2, 0, 0, 0, 7,
     ];
     let s = parse_sgpd(*b"vipr", &[&vipr_a, &vipr_b]);
     assert!(

@@ -1,6 +1,6 @@
 use super::*;
-use crate::sample_groups::gs_nalu::*;
-use crate::sample_groups::gs_rest::*;
+use crate::sample_groups::group_entries_more::*;
+use crate::sample_groups::group_entries_nalu::*;
 use broadcast_core::wire::Writer;
 
 // SampleGroupDescriptionBox — sgpd (ISO/IEC 14496-12:2026 §8.9.3)

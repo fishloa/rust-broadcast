@@ -227,8 +227,8 @@ const SECOND_U16_OFFSET: usize = core::mem::size_of::<u16>();
 // ---------------------------------------------------------------------------
 
 mod group_entries;
-mod gs_nalu;
-mod gs_rest;
+mod group_entries_more;
+mod group_entries_nalu;
 mod mapping;
 mod prft;
 mod sbgp;
@@ -236,8 +236,8 @@ mod sgpd;
 mod subs;
 mod subs_v2;
 pub use group_entries::*;
-pub use gs_nalu::*;
-pub use gs_rest::*;
+pub use group_entries_more::*;
+pub use group_entries_nalu::*;
 pub use mapping::*;
 pub use prft::*;
 pub use sbgp::*;
