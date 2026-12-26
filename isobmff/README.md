@@ -36,6 +36,29 @@ for item in BoxIter::new(&bytes) {
 # Ok::<(), Error>(())
 ```
 
+## What is typed
+
+<!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
+**700** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **399** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
+
+| Area | Codes | Fields, types, standards |
+|---|---|---|
+| Movie, tracks and media information | 70 | [boxes/movie-and-tracks.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/movie-and-tracks.md) |
+| Sample tables and sample groups | 26 | [boxes/sample-tables.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-tables.md) |
+| Movie fragments and event messages | 8 | [boxes/fragments.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/fragments.md) |
+| Protection and encryption | 33 | [boxes/encryption.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/encryption.md) |
+| Metadata and user data | 32 | [boxes/metadata.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/metadata.md) |
+| Metadata tracks and timed events | 13 | [boxes/metadata-tracks.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/metadata-tracks.md) |
+| Still images and items | 172 | [boxes/still-images.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/still-images.md) |
+| QuickTime | 13 | [boxes/quicktime.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/quicktime.md) |
+| Hint tracks, file delivery and streaming formats | 49 | [boxes/hint-and-delivery.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/hint-and-delivery.md) |
+| Other boxes | 38 | [boxes/other-boxes.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/other-boxes.md) |
+| Sample entries | 189 | [boxes/sample-entries.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-entries.md) |
+| Codec configuration records and sample-entry children | 83 | [boxes/codec-config.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/codec-config.md) |
+| Sample groups | 60 | [boxes/sample-groups.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-groups.md) |
+| Identifiers typed as enums | 313 | [boxes/identifiers.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/identifiers.md) |
+<!-- END GENERATED: mp4-boxes-readme -->
+
 ## What it does
 
 - Box syntax: headers (64-bit sizes, `uuid` types), the sample-table and timing boxes, movie fragments, codec configuration records (`avcC`, `hvcC`, `vvcC`, `av1C`, `esds`, `dac3`, `dec3`, `dac4`, `dOps` and others), every visual, audio and subtitle sample entry, CENC box syntax, DASH `emsg`, typed `udta` and `meta`, and QuickTime atoms.
