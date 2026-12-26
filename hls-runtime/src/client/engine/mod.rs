@@ -1362,6 +1362,10 @@ pub struct HlsClient {
     withdrawn: BTreeMap<ResourceId, Asked>,
     /// When a restart last asked for a number by another URI.
     renamed_at: Option<Instant>,
+    /// What was asked for again because the last restart withdrew it.
+    asked_again: BTreeSet<ResourceId>,
+    /// The longest time between two renames in which media asked for again did not come.
+    outpaced: Option<Duration>,
 }
 
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
@@ -1562,6 +1566,8 @@ impl HlsClient {
             restarted: false,
             withdrawn: BTreeMap::new(),
             renamed_at: None,
+            asked_again: BTreeSet::new(),
+            outpaced: None,
         }
     }
 
@@ -1592,8 +1598,8 @@ impl HlsClient {
     /// Whether the answer to the fetch handed out for the Part or Segment `id` is still wanted.
     /// An origin that restarts withdraws the fetches of the old timeline, also when the new one
     /// asks for the same number by another URI or key: after each playlist a host drops those
-    /// it still has queued or in flight. Only when the URIs change with every playlist does the
-    /// answer of an earlier one stay good.
+    /// it still has queued or in flight. Only when the URIs change with every playlist, or sooner
+    /// than media arrives, does the answer of an earlier one stay good.
     #[must_use]
     pub fn awaits(&self, id: ResourceId) -> bool {
         self.requested.contains(&id)
@@ -1614,19 +1620,32 @@ impl HlsClient {
 
     /// Keep in [`Self::withdrawn`] only the fetches whose number the new timeline asks for by
     /// another name, and none when names changed lately too: they change with every playlist.
+    /// Names that change again before what was withdrawn for the last change came would keep
+    /// all media out: from then on an answer by an older name is good, unless its key changed.
     fn settle_withdrawn(&mut self, target_duration: u32, now: Option<Instant>) {
         let mut withdrawn = core::mem::take(&mut self.withdrawn);
+        let late = withdrawn.keys().any(|id| self.asked_again.contains(id));
         withdrawn.retain(|id, was| self.asked(*id).is_some_and(|asked| asked != *was));
         if withdrawn.is_empty() {
             return;
         }
         let last = core::mem::replace(&mut self.renamed_at, now);
-        let lately = last.zip(now).is_some_and(|(last, now)| {
-            now.saturating_duration_since(last) < self.patience(target_duration)
-        });
-        if !lately {
-            self.withdrawn = withdrawn;
+        let elapsed = last
+            .zip(now)
+            .map(|(last, now)| now.saturating_duration_since(last));
+        if elapsed.is_some_and(|elapsed| elapsed < self.patience(target_duration)) {
+            return;
         }
+        let mut outpaced = elapsed.is_some() && elapsed <= self.outpaced;
+        if late {
+            self.outpaced = self.outpaced.max(elapsed);
+            outpaced = true;
+        }
+        if outpaced {
+            withdrawn.retain(|id, was| self.asked(*id).is_some_and(|asked| asked.key != was.key));
+        }
+        self.asked_again = withdrawn.keys().copied().collect();
+        self.withdrawn = withdrawn;
     }
 
     /// `EXT-X-TARGETDURATION` in seconds of the last full media playlist, `None` before one
@@ -1656,6 +1675,8 @@ impl HlsClient {
         self.history = History::default();
         self.restarted = false;
         self.withdrawn.clear();
+        self.asked_again.clear();
+        self.outpaced = None;
         self.front = None;
         self.older_end = None;
         self.delta_refusals = 0;

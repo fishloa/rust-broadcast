@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HLS: playback no longer starves when an origin renames its segments faster than they arrive (#5254, in `hls-runtime`).
 - TS: one audio timestamp that is off by 1 s or more no longer pauses playback (#5254, in `transmux`); it cost a rejoin of about 1.4 s. Playback after a real jump resumes when it did.
 - HLS: an LL-HLS delta that cannot be applied, as after an outage, is followed by the full playlist at once (#5222). It counted as a failed fetch, so the full playlist waited for one more backoff. A second one in a row is a failure as before, so an origin that sends nothing else is not asked in a loop and is given up on at `max_playlist_failures`.
 - HLS: requests that alternate between edges without dates no longer play segments again (#5222, in `hls-runtime`).
