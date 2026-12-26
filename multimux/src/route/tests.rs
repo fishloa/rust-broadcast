@@ -1914,13 +1914,11 @@ mod program_registry_tests {
             }
             route.drain_dvr().await;
         }
-        let floors = crate::dvr::archive_seq_floors(
-            &dvr_config(&tmp, Some(SERVICE_B)),
-            "pl",
-            Container::Fmp4,
-        )
-        .await
-        .expect("floors");
+        let floors =
+            crate::dvr::read_archives(&dvr_config(&tmp, Some(SERVICE_B)), "pl", Container::Fmp4)
+                .await
+                .expect("floors")
+                .floors;
         let second_run = [SERVICE_A, SERVICE_B, SERVICE_C];
         let route = mpts_route(&tmp, "pl", Some(SERVICE_B)).with_archive_floors(floors);
         publish_services(&route, &second_run);
@@ -1946,10 +1944,10 @@ mod program_registry_tests {
     async fn an_spts_without_a_service_id_stays_in_the_default_archive() {
         let tmp = dvr_test_dir("spts-stays");
         for run in 0..2u32 {
-            let floors =
-                crate::dvr::archive_seq_floors(&dvr_config(&tmp, None), "rs", Container::Fmp4)
-                    .await
-                    .expect("floors");
+            let floors = crate::dvr::read_archives(&dvr_config(&tmp, None), "rs", Container::Fmp4)
+                .await
+                .expect("floors")
+                .floors;
             let route = mpts_route(&tmp, "rs", None).with_archive_floors(floors);
             publish_services(&route, &[SERVICE_A]);
             add_service_segment(&route, &[SERVICE_A], SERVICE_A, 1);

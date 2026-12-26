@@ -1488,7 +1488,7 @@ async fn healthz() -> StatusCode {
 /// routing/alerting decisions on a *specific* stream is exposed separately
 /// via the [`crate::prometheus::ROUTE_UP`] gauge, not this endpoint. An
 /// origin configured with zero routes is never ready. A route that is served
-/// and not recorded ([`RouteHandle::recording_error`]) counts like any other;
+/// and not fully recorded ([`RouteHandle::recording_error`]) counts like any other;
 /// the body says how many there are.
 async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     let any_live = state
@@ -1509,7 +1509,7 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
         return status.into_response();
     }
     let note = format!(
-        "{unrecorded} of {} routes not recorded: DVR archive unreadable\n",
+        "{unrecorded} of {} routes not fully recorded: DVR archive unreadable\n",
         state.streams.len()
     );
     (status, note).into_response()

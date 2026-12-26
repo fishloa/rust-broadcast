@@ -178,7 +178,8 @@ duplicate name), `DELETE /admin/routes/{name}`, `POST /admin/reload` (only
 works when the origin knows its config file path). Each route's status is a
 `RouteStatus` (`multimux/src/origin/admin.rs`): `name`, `input_kind`,
 `outputs`, `health`, `output_error`, `ts_hls_idr`, `created_at_unix_nanos`,
-plus `recording_error` (why a DVR route is served and not recorded).
+plus `recording_error` (why a DVR route, or a programme of it, is served and not
+recorded; it names each archive).
 
 ```bash
 curl -u admin:hunter2 http://127.0.0.1:9090/admin/routes

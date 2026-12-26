@@ -66,16 +66,20 @@
 //! A route numbers its segments above everything its archives hold, so it
 //! reads them when it starts. When one cannot be read (a disk fault, wrong
 //! permissions, a damaged newest playlist whose last number cannot be
-//! rebuilt, a newer format) the route is served live and **not recorded**, and
-//! no other route is affected. The archive is left as it is: not pruned, not
+//! rebuilt, a newer format) the program it belongs to is served live and
+//! **not recorded**; the route's other programs are recorded, and no other
+//! route is affected. When the archive root cannot be listed, no program of
+//! the route is recorded. The archive is left as it is: not pruned, not
 //! restarted from zero. The state is logged as an error, and shown by
 //! `multimux_dvr_archive_unreadable{route}`, by `recording_error` in the admin
-//! API's route status and by the body of `/readyz` (whose status follows live
-//! serving alone). The archives are read again between `lock_retry_first_ms`
-//! and `lock_retry_max_ms` apart; once they can be, the source is opened again
-//! (viewers see one discontinuity) and the recording starts above them.
-//! Meanwhile catch-up serves what can be read of the default archive, without
-//! the live tail.
+//! API's route status (which names each archive, `<route>@<program_number>`)
+//! and by the body of `/readyz` (whose status follows live serving alone). An
+//! archive of a program the input no longer carries is reported too. The
+//! archives are read again between `lock_retry_first_ms` and
+//! `lock_retry_max_ms` apart; once one that a program waits for can be, the
+//! source is opened again (viewers of the whole route see one discontinuity)
+//! and the recording starts above it. Meanwhile catch-up serves what can be
+//! read of the archive, without the live tail.
 //!
 //! # `ArchiveOverrun` in operator terms
 //!
@@ -678,102 +682,150 @@ fn config_error(error: ConfigError) -> MultimuxError {
     }
 }
 
-/// The highest sequence number each program archive of `route_name` holds
-/// (the default program's always present, `0` for an empty or missing
-/// archive), so a restarted route numbers each program's segments above
+/// What a route finds of its archives: the highest sequence number of each,
+/// or why it cannot be told.
+///
+/// A program is recorded only into an archive whose last number is known: a
+/// recording from a guess could reuse numbers the archive holds. The others
+/// are served and not recorded, each by itself: the directory name says which
+/// program an archive belongs to, whatever state its contents are in.
+#[derive(Debug, Default)]
+pub(crate) struct ArchiveStart {
+    /// The highest sequence number of each archive that could be read (`0`
+    /// for an empty or missing one).
+    pub(crate) floors: ArchiveFloors,
+    /// Why the archives could not be listed: no program is recorded.
+    pub(crate) root_fault: Option<MultimuxError>,
+    /// Why these archives could not be read.
+    pub(crate) faults: BTreeMap<ProgramArchive, MultimuxError>,
+}
+
+/// Read every archive of route `route_name` (the default program's always
+/// among them), so a restarted route numbers each program's segments above
 /// everything already in that program's archive and [`FsArchive::scan`] never
 /// sees two periods claim one sequence number. Each archive is opened under
-/// the route's own spelling of its name. Scanned on the blocking pool. Once
-/// every archive was read, those no recorder holds are brought within the
-/// route's retention limits ([`prune_family`]); a damaged family is left as it
-/// is.
+/// the route's own spelling of its name. Scanned on the blocking pool. The
+/// archives that could be read and no recorder holds are then brought within
+/// the route's retention limits ([`prune_family`]).
+///
+/// [`FsArchive::scan`]: dvr_runtime::fs::FsArchive::scan
 ///
 /// # Errors
 ///
-/// [`MultimuxError::ConfigInvalid`] for an unsafe route name,
-/// [`MultimuxError::ArchiveList`] when the archive root exists but cannot be
-/// listed, [`MultimuxError::ArchiveRead`] when a program archive or one of
-/// its period playlists exists but cannot be read, and
-/// [`MultimuxError::ArchiveScan`] when the blocking scan did not
-/// run to completion: the caller must not record the route, numbered from
-/// `0`, over an archive that may hold higher sequences ([`ArchiveStart`]).
-pub(crate) async fn archive_seq_floors(
+/// [`MultimuxError::ConfigInvalid`] for an unsafe route name. A fault of the
+/// archives on the disk is part of the answer.
+pub(crate) async fn read_archives(
     config: &DvrConfig,
     route_name: &str,
     container: Container,
-) -> Result<ArchiveFloors, MultimuxError> {
-    archive_name(route_name)?;
-    let root = std::path::PathBuf::from(&config.archive_root);
-    let route_name = route_name.to_owned();
+) -> Result<ArchiveStart, MultimuxError> {
+    let default = archive_name(route_name)?;
+    let route = route_name.to_owned();
     let config = config.clone();
-    floor_from_scan(move || -> Result<ArchiveFloors, MultimuxError> {
-        let floors = dvr_runtime::fs::family_seq_floors(
-            &root,
-            &route_name,
+    let scanned = floor_from_scan(move || {
+        let members = match dvr_runtime::fs::family(config.archive_root.as_ref(), &route) {
+            Ok(members) => members,
+            Err(error) => {
+                return Ok(ArchiveStart {
+                    root_fault: Some(family_error(error)),
+                    ..ArchiveStart::default()
+                });
+            }
+        };
+        let start = read_members(
+            &config,
+            &route,
+            container,
+            std::iter::once(ProgramArchive::Default).chain(members),
+        )?;
+        prune_family(&config, &route, container, &|archive| {
+            start.faults.contains_key(&archive)
+        });
+        Ok(start)
+    })
+    .await;
+    scanned.unwrap_or_else(|fault| {
+        tracing::error!(archive = %default, error = %fault, "DVR archive scan did not finish");
+        Ok(ArchiveStart {
+            root_fault: Some(fault),
+            ..ArchiveStart::default()
+        })
+    })
+}
+
+/// Read the archives `members` of route `route_name` again, on the blocking
+/// pool.
+///
+/// # Errors
+///
+/// As [`read_archives`], and [`MultimuxError::ArchiveScan`] when the scan did
+/// not run to completion.
+pub(crate) async fn read_archives_again(
+    config: &DvrConfig,
+    route_name: &str,
+    container: Container,
+    members: std::collections::BTreeSet<ProgramArchive>,
+) -> Result<ArchiveStart, MultimuxError> {
+    let route = route_name.to_owned();
+    let config = config.clone();
+    floor_from_scan(move || read_members(&config, &route, container, members)).await?
+}
+
+fn read_members(
+    config: &DvrConfig,
+    route_name: &str,
+    container: Container,
+    members: impl IntoIterator<Item = ProgramArchive>,
+) -> Result<ArchiveStart, MultimuxError> {
+    let mut start = ArchiveStart::default();
+    for archive in members {
+        let name = program_archive_name(route_name, archive)?;
+        let floor = dvr_runtime::fs::FsArchive::open(
+            config.archive_root.as_ref(),
+            &name,
             archive_container(container),
             config.cache_limits(),
         )
-        .map_err(family_error)?;
-        let mut numbers = ArchiveFloors::new();
-        for (archive, floor) in floors {
-            if let Some(repair) = floor.repair {
-                let archive_name = program_archive_name(&route_name, archive)?;
-                crate::route::log_lifecycle_event(
-                    &route_name,
-                    &dvr_runtime::lifecycle::LifecycleEvent::FloorRepaired {
-                        archive: archive_name,
-                        repair,
+        .seq_floor();
+        match floor {
+            Ok(floor) => {
+                if let Some(repair) = floor.repair {
+                    crate::route::log_lifecycle_event(
+                        route_name,
+                        &dvr_runtime::lifecycle::LifecycleEvent::FloorRepaired {
+                            archive: name,
+                            repair,
+                        },
+                    );
+                }
+                let floor = floor.floor.map_or(0, |seq| seq.value());
+                start.floors.insert(archive, floor);
+            }
+            Err(source) => {
+                start.faults.insert(
+                    archive,
+                    MultimuxError::ArchiveRead {
+                        archive: name.as_str().to_owned(),
+                        source,
                     },
                 );
             }
-            numbers.insert(archive, floor.floor.map_or(0, |seq| seq.value()));
-        }
-        prune_family(&config, &route_name, container);
-        Ok(numbers)
-    })
-    .await?
-}
-
-/// What a route finds of its archives when it starts.
-#[derive(Debug, Default)]
-pub(crate) struct ArchiveStart {
-    /// See [`archive_seq_floors`].
-    pub(crate) floors: ArchiveFloors,
-    /// Why the archives could not be read: the route is served and not
-    /// recorded, as after a recorder that cannot be created.
-    pub(crate) fault: Option<MultimuxError>,
-}
-
-impl ArchiveStart {
-    /// A fault of the archive on the disk is the route's own state; anything
-    /// else is a mistake in the configuration.
-    pub(crate) fn from_floors(
-        floors: Result<ArchiveFloors, MultimuxError>,
-    ) -> Result<Self, MultimuxError> {
-        match floors {
-            Ok(floors) => Ok(Self {
-                floors,
-                fault: None,
-            }),
-            Err(
-                fault @ (MultimuxError::ArchiveList { .. }
-                | MultimuxError::ArchiveRead { .. }
-                | MultimuxError::ArchiveScan { .. }),
-            ) => Ok(Self {
-                floors: ArchiveFloors::new(),
-                fault: Some(fault),
-            }),
-            Err(error) => Err(error),
         }
     }
+    Ok(start)
 }
 
-/// Bring every archive of route `route_name` that no recorder holds within
-/// the route's retention limits: an archive a removed program, a removed
+/// Bring every archive of route `route_name` that no recorder holds, except
+/// those `left_alone`, within the route's retention limits: an archive a removed program, a removed
 /// route or an MPTS move left behind is never written again, so its own
 /// writer never prunes it. An archive a recorder holds is skipped (its
 /// recorder prunes it). Blocking; failures are logged, never fatal.
-pub(crate) fn prune_family(config: &DvrConfig, route_name: &str, container: Container) {
+pub(crate) fn prune_family(
+    config: &DvrConfig,
+    route_name: &str,
+    container: Container,
+    left_alone: &dyn Fn(ProgramArchive) -> bool,
+) {
     let root = std::path::Path::new(&config.archive_root);
     let members = match dvr_runtime::fs::family(root, route_name) {
         Ok(members) => members,
@@ -782,7 +834,10 @@ pub(crate) fn prune_family(config: &DvrConfig, route_name: &str, container: Cont
             return;
         }
     };
-    for archive in std::iter::once(ProgramArchive::Default).chain(members) {
+    for archive in std::iter::once(ProgramArchive::Default)
+        .chain(members)
+        .filter(|archive| !left_alone(*archive))
+    {
         let described = program_archive_name(route_name, archive).and_then(|name| {
             Ok((
                 name,
@@ -835,9 +890,6 @@ fn family_error(error: FamilyError) -> MultimuxError {
             root: root.to_string_lossy().into_owned(),
             source,
         },
-        FamilyError::Read {
-            archive, source, ..
-        } => MultimuxError::ArchiveRead { archive, source },
         _ => crate::config::invalid(ConfigField::Dvr, error.to_string()),
     }
 }
@@ -1191,11 +1243,14 @@ mod tests {
         let root = scratch.join("archive-root");
         std::fs::write(&root, b"not a directory").expect("file");
         let config = enabled().with_archive_root(root.to_string_lossy().into_owned());
-        let result = archive_seq_floors(&config, "cam", Container::Fmp4).await;
+        let start = read_archives(&config, "cam", Container::Fmp4)
+            .await
+            .expect("a fault of the disk is part of the answer");
         assert!(
-            matches!(result, Err(MultimuxError::ArchiveList { .. })),
-            "{result:?}"
+            matches!(start.root_fault, Some(MultimuxError::ArchiveList { .. })),
+            "{start:?}"
         );
+        assert!(start.floors.is_empty(), "{start:?}");
         let _ = std::fs::remove_file(&root);
     }
 
@@ -1206,11 +1261,22 @@ mod tests {
         let root = test_fixtures::process::scratch_dir("multimux-dvr-unreadable-archive");
         std::fs::write(root.join("cam"), b"not a directory").expect("file");
         let config = enabled().with_archive_root(root.to_string_lossy().into_owned());
-        let result = archive_seq_floors(&config, "cam", Container::Fmp4).await;
+        std::fs::create_dir(root.join("cam@2")).expect("empty archive");
+        let start = read_archives(&config, "cam", Container::Fmp4)
+            .await
+            .expect("a fault of the disk is part of the answer");
         assert!(
-            matches!(result, Err(MultimuxError::ArchiveRead { ref archive, .. }) if archive == "cam"),
-            "{result:?}"
+            matches!(
+                start.faults.get(&ProgramArchive::Default),
+                Some(MultimuxError::ArchiveRead { archive, .. }) if archive == "cam"
+            ),
+            "{start:?}"
         );
+        assert_eq!(
+            start.floors,
+            ArchiveFloors::from([(ProgramArchive::Program(2), 0)])
+        );
+        assert!(start.root_fault.is_none(), "{start:?}");
     }
 
     #[test]

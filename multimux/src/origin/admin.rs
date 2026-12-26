@@ -1133,8 +1133,8 @@ impl RouteStatus {
 struct RouteReport {
     #[serde(flatten)]
     status: RouteStatus,
-    /// [`RouteHandle::recording_error`]; `null` for a route that records or
-    /// has no DVR.
+    /// [`RouteHandle::recording_error`]; `null` for a route that records
+    /// every program or has no DVR.
     recording_error: Option<String>,
 }
 
@@ -1637,29 +1637,19 @@ pub(crate) async fn serve_with_admin(
     Ok(())
 }
 
-/// What `route` finds of its DVR archives as it starts. An archive that
-/// cannot be read is not an error of the origin, nor of the other routes: the
-/// route is served and not recorded until it can be
-/// ([`RouteHandle::recording_error`]).
+/// What `route` finds of its DVR archives as it starts: nothing when DVR is
+/// off. An archive that cannot be read is not an error of the origin, nor of
+/// the other routes: the program it belongs to is served and not recorded
+/// until it can be ([`RouteHandle::recording_error`]).
 ///
 /// # Errors
-/// As [`archive_floor_of`], for a mistake in the configuration only.
-pub(super) async fn archives_of(route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
-    crate::dvr::ArchiveStart::from_floors(archive_floor_of(route).await)
-}
-
-/// The highest sequence number each of `route`'s DVR program archives already
-/// holds, or none when DVR is off (see `crate::dvr::archive_seq_floors`).
-///
-/// # Errors
-/// [`crate::MultimuxError::ArchiveScan`] when the archive scan could not run,
 /// [`crate::MultimuxError::ConfigInvalid`] for a route name that cannot name
 /// an archive.
-pub(super) async fn archive_floor_of(route: &Route) -> crate::Result<crate::dvr::ArchiveFloors> {
+pub(super) async fn archives_of(route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
     if route.dvr.enabled {
-        crate::dvr::archive_seq_floors(&route.dvr, &route.name, super::route_container(route)).await
+        crate::dvr::read_archives(&route.dvr, &route.name, super::route_container(route)).await
     } else {
-        Ok(crate::dvr::ArchiveFloors::new())
+        Ok(crate::dvr::ArchiveStart::default())
     }
 }
 
@@ -1864,12 +1854,15 @@ mod tests {
         let mut route = rtsp_route("cam", "rtsp://host/cam");
         route.dvr = dvr;
         assert_eq!(
-            archive_floor_of(&route).await.expect("floor"),
+            archives_of(&route).await.expect("floor").floors,
             floors(&[(0, 3)])
         );
 
         let plain = rtsp_route("cam", "rtsp://host/cam");
-        assert_eq!(archive_floor_of(&plain).await.expect("floor"), floors(&[]));
+        assert_eq!(
+            archives_of(&plain).await.expect("floor").floors,
+            floors(&[])
+        );
     }
 
     fn dvr_route(root: &std::path::Path, name: &str) -> Route {
@@ -1995,7 +1988,7 @@ mod tests {
         }
         crate::testutil::record_archive_run(&root, "moved@1538", container, 0, &[(1, 9)]);
         let route = dvr_route(&root, "moved");
-        archive_floor_of(&route).await.expect("floors");
+        archives_of(&route).await.expect("floors").floors;
         assert_eq!(archived(&root, "moved"), [3, 4], "two periods kept");
         assert_eq!(archived(&root, "moved@1538"), [1]);
     }
@@ -2025,7 +2018,7 @@ mod tests {
             .with_enabled(true)
             .with_archive_root(root.to_string_lossy().to_string())
             .with_retention_periods(10);
-        let floors_read = archive_floor_of(&route).await.expect("floors");
+        let floors_read = archives_of(&route).await.expect("floors").floors;
         assert_eq!(floors_read, floors(&[(0, 2), (1538, 5)]));
 
         let store = RouteHandle::new(RouteConfig::default())
@@ -2074,7 +2067,7 @@ mod tests {
             .with_archive_root(root.to_string_lossy().to_string())
             .with_retention_periods(10);
         assert_eq!(
-            archive_floor_of(&route).await.expect("floors"),
+            archives_of(&route).await.expect("floors").floors,
             floors(&[(0, 0), (1538, 3)])
         );
     }
@@ -2094,7 +2087,7 @@ mod tests {
         let container = transmux::Container::Fmp4;
         crate::testutil::record_archive_run(&root, "cam", container, 0, &[(1, 1), (2, 2)]);
         let floor =
-            archive_floor_of(&route).await.expect("floor")[&crate::dvr::ProgramArchive::Default];
+            archives_of(&route).await.expect("floor").floors[&crate::dvr::ProgramArchive::Default];
         assert_eq!(floor, 2);
         crate::testutil::record_archive_run(
             &root,
@@ -2109,7 +2102,7 @@ mod tests {
         let seqs: Vec<u32> = scan.segments.iter().map(|s| s.seq.value()).collect();
         assert_eq!(seqs, [1, 2, 3, 4]);
         assert_eq!(
-            archive_floor_of(&route).await.expect("floor"),
+            archives_of(&route).await.expect("floor").floors,
             floors(&[(0, 4)])
         );
 

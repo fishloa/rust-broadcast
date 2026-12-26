@@ -729,6 +729,11 @@ archive's recorder passes to the program of the same service, and a service
 missing from the successor's announcement is archived to its last segment
 and released.
 
+An archive that cannot be read when the route starts keeps only its own
+program from being recorded, until it can be read: `recording_error` in the
+admin route status, `multimux_dvr_archive_unreadable{route}` and the body of
+`/readyz` say so.
+
 The archive format is owned by the [`dvr-runtime`](../dvr-runtime) crate;
 multimux records through its `FsRecorder` and serves catch-up through its
 `FsArchive`. For **fMP4**, each period holds exactly one init, written at the
