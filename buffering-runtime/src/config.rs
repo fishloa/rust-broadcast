@@ -68,7 +68,8 @@ pub struct JitterConfig {
     pub decay: Duration,
     /// Hard cap of the sliding-minimum deque (4096).
     pub max_samples: u16,
-    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more.
+    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more. A step
+    /// ahead of at most twice the smaller of the last two is the spacing of a sparse clock.
     pub discontinuity: Duration,
 }
 
@@ -198,7 +199,8 @@ pub struct ControllerConfig {
     /// cannot starve between bursts. See `DESIGN.md` section 0.7.
     #[cfg_attr(feature = "serde", serde(default = "default_track_granularity"))]
     pub track_granularity: bool,
-    /// How long a track's largest delivery step is held before it decays (30 s).
+    /// How long a track's largest delivery step is held before it decays (30 s). A first media
+    /// end further than this from the PCR is not the origin of a fill (`DESIGN.md` section 0.9).
     #[cfg_attr(feature = "serde", serde(default = "default_granularity_hold"))]
     pub granularity_hold: Duration,
     /// Linear decay of a held delivery step to zero after the hold (30 s).
@@ -207,7 +209,8 @@ pub struct ControllerConfig {
     /// Events held for the caller before the oldest non-critical one is dropped. The caller's
     /// number: required, never defaulted.
     pub event_queue_cap: usize,
-    /// Distinct tracks tracked at once; a track beyond it is ignored. The caller's number:
+    /// Distinct tracks tracked at once. A track beyond it takes the slot of an unregistered
+    /// track that has ended (`DESIGN.md` section 0.9), else it is ignored. The caller's number:
     /// required, never defaulted.
     pub max_tracks: usize,
 }

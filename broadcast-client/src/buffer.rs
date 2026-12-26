@@ -77,6 +77,40 @@ impl ReorderEnd {
     }
 }
 
+/// The end of an audio track: the highest reported, but a rise over a hole is taken back when
+/// the samples go on from before it (one PES with a corrupt PTS).
+struct AudioEnd {
+    end: i64,
+    /// The end before the latest rise over a hole, and the end it rose to.
+    rose: Option<(i64, i64)>,
+}
+
+impl AudioEnd {
+    fn new(end: i64) -> Self {
+        Self { end, rose: None }
+    }
+
+    fn push(&mut self, end: i64, jump: i64) -> i64 {
+        if let Some((before, _)) = self
+            .rose
+            .filter(|(before, _)| end > *before && end <= before.saturating_add(jump))
+        {
+            self.end = before;
+            self.rose = None;
+        }
+        if end > self.end.saturating_add(jump) {
+            self.rose = Some((self.end, end));
+        } else if self
+            .rose
+            .is_some_and(|(_, to)| end > to.saturating_add(jump))
+        {
+            self.rose = None;
+        }
+        self.end = self.end.max(end);
+        self.end
+    }
+}
+
 pub(crate) struct InputLog {
     enabled: bool,
     cap: usize,
@@ -223,6 +257,7 @@ pub(crate) struct Feeder {
     video_join_at: BTreeMap<TrackId, (i64, Timescale)>,
     video_reorder: BTreeMap<TrackId, ReorderEnd>,
     video_end: BTreeMap<TrackId, i64>,
+    audio_end: BTreeMap<TrackId, AudioEnd>,
     audio_max_end: BTreeMap<TrackId, i64>,
     first_seen: BTreeMap<TrackId, i64>,
     video_join_pts_27: Option<u64>,
@@ -270,6 +305,7 @@ impl Feeder {
             video_join_at: BTreeMap::new(),
             video_reorder: BTreeMap::new(),
             video_end: BTreeMap::new(),
+            audio_end: BTreeMap::new(),
             audio_max_end: BTreeMap::new(),
             first_seen: BTreeMap::new(),
             video_join_pts_27: None,
@@ -476,6 +512,7 @@ impl Feeder {
         self.video_join_at.remove(&t);
         self.video_reorder.remove(&t);
         self.video_end.remove(&t);
+        self.audio_end.remove(&t);
         self.audio_max_end.remove(&t);
         self.first_seen.remove(&t);
     }
@@ -572,11 +609,7 @@ impl Feeder {
     }
 
     fn forget_join_without_video(&mut self) {
-        if !self
-            .rendered
-            .iter()
-            .any(|t| self.live_joins.contains_key(t))
-        {
+        if !self.renders_video() {
             self.video_join_pts_27 = None;
         }
     }
@@ -645,16 +678,18 @@ impl Feeder {
         self.pending_ends.insert(t, self.conv(end, timescale));
     }
 
+    fn renders_video(&self) -> bool {
+        self.rendered
+            .iter()
+            .any(|t| self.live_joins.contains_key(t))
+    }
+
     fn queue_audio_end(&mut self, t: TrackId) {
         let (Some(&end), Some(timescale)) = (self.audio_max_end.get(&t), self.timescale_of(t))
         else {
             return;
         };
-        let has_rendered_video = self
-            .rendered
-            .iter()
-            .any(|v| self.live_joins.contains_key(v));
-        let join_pts = match (has_rendered_video, self.video_join_pts_27) {
+        let join_pts = match (self.renders_video(), self.video_join_pts_27) {
             (false, _) => None,
             (true, None) => return,
             (true, Some(j)) => Some(j),
@@ -685,6 +720,7 @@ impl Feeder {
         };
         let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         let rendered = self.rendered.contains(&track);
+        let first = !self.first_seen.contains_key(&track);
         self.first_seen.entry(track).or_insert(pts);
 
         if self.live_joins.contains_key(&track) {
@@ -723,12 +759,23 @@ impl Feeder {
         }
 
         let end = pts.saturating_add(dur);
+        let jump = rescale(
+            i128::from(instant_micros(self.config.jitter.discontinuity)),
+            Timescale::MICROS,
+            timescale,
+            Rounding::TowardZero,
+        );
+        let jump = i64::try_from(jump).unwrap_or(i64::MAX);
         let max_end = self
-            .audio_max_end
-            .get(&track)
-            .copied()
-            .map_or(end, |m| m.max(end));
+            .audio_end
+            .entry(track)
+            .or_insert_with(|| AudioEnd::new(end))
+            .push(end, jump);
         self.audio_max_end.insert(track, max_end);
+        if rendered && first && !self.renders_video() {
+            self.arm_origin(pts, timescale);
+            self.pending_zero.insert(track, (pts, timescale));
+        }
         if rendered {
             self.queue_audio_end(track);
         }
@@ -741,6 +788,7 @@ impl Feeder {
         self.video_join_at.clear();
         self.video_reorder.clear();
         self.video_end.clear();
+        self.audio_end.clear();
         self.audio_max_end.clear();
         self.first_seen.clear();
         self.video_join_pts_27 = None;
@@ -824,7 +872,9 @@ impl Feeder {
         }
     }
 
-    pub(crate) fn on_chunk(&mut self, now_us: u64, bytes: usize, pcr: Option<u64>) {
+    /// One read arrived with these PCRs. The controller gets each of them: it takes two that are
+    /// far apart in media and not in time for a jump.
+    pub(crate) fn on_chunk(&mut self, now_us: u64, bytes: usize, pcrs: &[u64]) {
         if self.finite {
             self.pending_ends.clear();
             self.pending_zero.clear();
@@ -834,24 +884,26 @@ impl Feeder {
         self.ensure_controller();
         self.last_chunk_us = Some(now_us);
         self.sync_pending(now_us);
+        let (last, earlier) = match pcrs.split_last() {
+            Some((last, earlier)) => (Some(*last), earlier),
+            None => (None, pcrs),
+        };
+        for pcr in earlier {
+            self.report_chunk(now_us, 0, Some(*pcr));
+        }
+        self.report_chunk(now_us, bytes, last);
+        self.flush_pending(now_us);
+    }
+
+    fn report_chunk(&mut self, now_us: u64, bytes: usize, pcr: Option<u64>) {
         let Some(c) = &mut self.controller else {
             return;
         };
-        let len = u32::try_from(bytes).unwrap_or(u32::MAX);
-        c.on_chunk(
-            broadcast_core::stage::Instant::from_micros(now_us),
-            len,
-            pcr.map(clock27),
-        );
-        rec!(
-            self,
-            Input::Chunk {
-                now: broadcast_core::stage::Instant::from_micros(now_us),
-                bytes: len,
-                pcr: pcr.map(clock27)
-            }
-        );
-        self.flush_pending(now_us);
+        let now = Instant::from_micros(now_us);
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        let pcr = pcr.map(clock27);
+        c.on_chunk(now, bytes, pcr);
+        rec!(self, Input::Chunk { now, bytes, pcr });
     }
 
     pub(crate) fn on_demux_discontinuity(&mut self, now_us: u64) {
@@ -1115,14 +1167,14 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, None);
+        f.on_chunk(0, CHUNK, &[]);
         f.started = true;
         f.set_finite();
         f.new_connection();
         f.set_expecting(LATER_US, true, false);
         f.on_track_added(LATER_US, &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, None);
+        f.on_chunk(LATER_US, CHUNK, &[]);
         assert_eq!(
             f.stall_memory().peak,
             micros_as_duration(PEAK_US),
@@ -1154,14 +1206,14 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, None);
+        f.on_chunk(0, CHUNK, &[]);
         assert_eq!(f.replay_seed(), Some(first));
         f.set_finite();
         f.new_connection();
         f.set_expecting(LATER_US, true, false);
         f.on_track_added(LATER_US, &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, None);
+        f.on_chunk(LATER_US, CHUNK, &[]);
         assert_ne!(
             f.replay_seed(),
             Some(first),
@@ -1278,6 +1330,7 @@ mod tests {
         key: Sample,
         plain: Sample,
         audio: Sample,
+        stray_audio: Option<(core::ops::Range<i64>, i64)>,
         specs: BTreeMap<u32, TrackSpec>,
         emitting: Vec<u32>,
         now: u64,
@@ -1316,6 +1369,7 @@ mod tests {
                 key: key.unwrap(),
                 plain: plain.unwrap(),
                 audio: st.audio.1[0].clone(),
+                stray_audio: None,
                 specs,
                 emitting: Vec::new(),
                 now: 0,
@@ -1371,7 +1425,11 @@ mod tests {
                 let ts = i64::from(spec.timescale.get());
                 let slice = u32::try_from(ts / SLICES_PER_SEC).unwrap();
                 let dur = std::num::NonZeroU32::new(slice).expect("a non-zero slice span");
-                let pts = ts + k * i64::from(slice);
+                let stray = match &self.stray_audio {
+                    Some((at, secs)) if at.contains(&k) && id != VIDEO_ID => secs * ts,
+                    _ => 0,
+                };
+                let pts = 100 * ts + k * i64::from(slice) + stray;
                 let track = TrackId::new(id);
                 let mut s = if id == VIDEO_ID {
                     if k == 0 {
@@ -1400,7 +1458,7 @@ mod tests {
                 };
                 self.f.on_sample(track, &s, join);
             }
-            self.f.on_chunk(self.now, SLICE_CHUNK_BYTES, None);
+            self.f.on_chunk(self.now, SLICE_CHUNK_BYTES, &[]);
             self.collect();
         }
 
@@ -1430,7 +1488,7 @@ mod tests {
         }
 
         fn emitted_end_27mhz(&self) -> u64 {
-            let secs = 1 + self.next_slice / SLICES_PER_SEC;
+            let secs = 100 + self.next_slice / SLICES_PER_SEC;
             u64::try_from(secs).unwrap() * PCR_HZ
         }
 
@@ -1469,6 +1527,66 @@ mod tests {
             *hold_at_27mhz + STARVE_MARGIN_27MHZ >= emitted_end,
             "{hold_at_27mhz} {emitted_end}"
         );
+    }
+
+    /// Playing for 4 s with `count` audio samples `stray_secs` off, then no more audio.
+    fn audio_stops_after_stray_ends(stray_secs: i64, count: i64) -> Vec<(u64, BufferEvent)> {
+        const BEFORE_STRAY: i64 = 20;
+        let mut r = Rig::new();
+        r.announce(&[VIDEO_ID, AUDIO_A_ID]);
+        r.prefill();
+        let from = r.next_slice + BEFORE_STRAY;
+        r.stray_audio = Some((from..from + count, stray_secs));
+        r.run_for(4_000_000);
+        r.emitting = vec![VIDEO_ID];
+        r.run_for(8_000_000);
+        r.events
+    }
+
+    #[test]
+    fn stray_audio_ends_do_not_hide_a_later_audio_starvation() {
+        const AUDIO_STOPS_US: u64 = 5_000_000;
+        for stray in [0, 4, 20, 100, 3_600] {
+            for count in [1, 3, 7] {
+                let events = audio_stops_after_stray_ends(stray, count);
+                let starved = events.iter().any(|(at, e)| {
+                    *at >= AUDIO_STOPS_US
+                        && matches!(
+                            e,
+                            BufferEvent::Pause {
+                                starving_track: Some(AUDIO_A_ID),
+                                ..
+                            }
+                        )
+                });
+                assert!(starved, "{count} samples {stray} s ahead: {events:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stale_audio_samples_never_lower_the_end() {
+        let clean = audio_stops_after_stray_ends(0, 0);
+        for stray in [-2, -3, -4, -20, -50] {
+            for count in [1, 2, 3, 10] {
+                let got = audio_stops_after_stray_ends(stray, count);
+                assert_eq!(got, clean, "{count} samples {stray} s behind");
+            }
+        }
+    }
+
+    #[test]
+    fn an_audio_end_keeps_a_lasting_rise() {
+        let mut e = AudioEnd::new(100);
+        assert_eq!(e.push(500, 10), 500);
+        assert_eq!(e.push(505, 10), 505);
+        assert_eq!(e.push(511, 10), 511);
+        assert_eq!(e.push(105, 10), 511, "the rise lasted");
+        let mut e = AudioEnd::new(100);
+        assert_eq!(e.push(500, 10), 500);
+        assert_eq!(e.push(100, 10), 500, "a repeat does not go on from it");
+        assert_eq!(e.push(110, 10), 110);
+        assert_eq!(e.push(50, 10), 110);
     }
 
     #[test]
@@ -1570,7 +1688,7 @@ mod tests {
         assert!(f.finite);
         f.new_connection();
         assert!(!f.finite);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         assert!(f.controller.is_some());
     }
 
@@ -1737,7 +1855,7 @@ mod tests {
         let st = streams();
         let mut f = feeder();
         f.on_track_added(0, &st.audio.0);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         assert!(f.controller.is_some());
         let aid = st.audio.0.track_id;
         f.pending_ends.insert(aid, 1_000);
@@ -1766,9 +1884,9 @@ mod tests {
         let mut second = first.clone();
         set_timing(&mut second, one_second, one_second, dur);
         f.on_sample(aid, &first, None);
-        f.on_chunk(0, 1316, None);
+        f.on_chunk(0, 1316, &[]);
         f.on_sample(aid, &second, None);
-        f.on_chunk(1_000, 1316, None);
+        f.on_chunk(1_000, 1316, &[]);
         f.on_playback_position(2_000, Some(0));
         assert!(
             f.drain()

@@ -222,6 +222,13 @@ where
     /// [`Timeouts::read_idle`]), so cancel-and-retry callers that wake for an
     /// unrelated timer do not extend it.
     async fn next_event(&mut self) -> Result<Option<ClientEvent>> {
+        self.next_event_by(self.idle_deadline).await
+    }
+
+    async fn next_event_by(
+        &mut self,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Option<ClientEvent>> {
         // Inbound events (media, responses) deliberately do NOT count as keepalive
         // activity: the server's session timeout is refreshed by RTSP *requests*
         // (RFC 2326 §12.37), so a busy interleaved stream must not postpone the
@@ -229,7 +236,7 @@ where
         if let Some(e) = self.deferred_error.take() {
             return Err(e);
         }
-        let read = match self.idle_deadline {
+        let read = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, self.framed.next()).await,
             None => Ok(self.framed.next().await),
         };
@@ -646,7 +653,11 @@ where
     ///
     /// Every awaited IO is bounded by [`Timeouts`]: a write that the peer
     /// does not accept is [`Error::Timeout`] `{ what: "write" }`, a response that
-    /// does not complete in `read_idle` is `{ what: "read" }`. Bytes already read
+    /// does not complete in `read_idle` from its request is `{ what: "read" }`,
+    /// whatever else the peer sends meanwhile. A retried request has a
+    /// `read_idle` of its own, and
+    /// [`RtspLimits::max_auth_retries`](crate::RtspLimits::max_auth_retries)
+    /// bounds the retries. Bytes already read
     /// stay in the framed buffer if this future is dropped, but a caller relying
     /// on getting *this* response back should not drop and retry: build a fresh
     /// request instead.
@@ -660,8 +671,9 @@ where
         // switch to waiting for ITS CSeq instead.
         let mut cseq = cseq;
         self.write(request).await?;
+        let mut deadline = self.response_deadline();
         loop {
-            let Some(event) = self.next_event().await? else {
+            let Some(event) = self.next_event_by(deadline).await? else {
                 return Err(io_err(
                     IoContext::Read,
                     std::io::Error::new(
@@ -688,6 +700,7 @@ where
                     let retry = request.clone().into_bytes();
                     self.write(retry).await?;
                     cseq = retry_cseq;
+                    deadline = self.response_deadline();
                 }
                 // A damage report is media-class content: it is queued with
                 // the frames so the player sees it in wire order.
@@ -698,7 +711,14 @@ where
                     self.pending_media.push_back(event);
                 }
             }
+            if deadline.is_some_and(|due| tokio::time::Instant::now() >= due) {
+                return Err(Error::Timeout { what: "read" });
+            }
         }
+    }
+
+    fn response_deadline(&self) -> Option<tokio::time::Instant> {
+        tokio::time::Instant::now().checked_add(self.timeouts.read_idle)
     }
 
     /// Receives the next interleaved media frame ([`ClientEvent::MediaData`])

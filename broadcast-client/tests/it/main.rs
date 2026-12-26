@@ -44,6 +44,7 @@ mod extra_headers;
 mod g6_restart_clears_seg_failures;
 mod hevc_rtsp;
 mod hls;
+mod hls_back_in_time;
 mod hls_keys;
 mod hls_live_silent;
 mod hls_playlist_give_up;
@@ -79,6 +80,7 @@ mod read_ahead_hls;
 mod read_ahead_rtsp;
 mod read_ahead_smooth;
 mod read_ahead_unplayable;
+mod read_size;
 mod redirect;
 mod redirect_userinfo;
 mod relay_mode;
@@ -113,6 +115,7 @@ mod server_refused;
 mod smooth_pull;
 mod srt;
 mod srt_wire;
+mod stale_clock;
 mod start_gate;
 #[macro_use]
 #[cfg(feature = "test-seams")]

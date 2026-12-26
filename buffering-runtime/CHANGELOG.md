@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A source whose PCRs are more than `jitter.discontinuity` apart plays when it arrives in bursts (#5245): a step of at most twice the smaller of the last two is the spacing of the clock and not a jump. Before, each segment threw the fill away and playout never started. The documentation of `BufferController::on_chunk` now asks for every PCR of a chunk, not only the last.
+- A stale or corrupt first media end no longer becomes the origin the fill is measured from (#5215): a first end more than `granularity_hold` from the PCR gives way to its track's first end that is near it. A PCR restart from 7200 s to 0 followed by one late PES of the old timeline paused playout for 3582 s of an hour, now 360 ms; a first PTS one hour too high delayed the start by one hour, now by one report. One end an hour too low while playing no longer resumes an hour before the held media.
+- A track that ended gives its slot back at `max_tracks`, so a source that keeps changing track ids is not starved for good at the 17th (#5215). Registered tracks and tracks that are merely sparse keep theirs.
+- The target falls again when the PCRs stop: it stayed at 2.88 s for as long as the stream ran, now it follows the stall memory's decay (#5215).
+
 ## [0.7.1] - 2026-12-19
 
 ### Added

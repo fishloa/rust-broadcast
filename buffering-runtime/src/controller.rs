@@ -17,6 +17,14 @@
 //! reset once because the two clocks differ); from then on `on_media` never
 //! feeds the estimator.
 //!
+//! **Stale and stopped clocks.** A first media end far from the PCR is not the
+//! origin of the fill once its track reports one that is near (see
+//! [`crate::tracks`]). When a track's end jumps far behind playback and comes
+//! back, playback resumes where it was, at most once per
+//! [`JitterConfig::hold`](crate::JitterConfig::hold). When chunks go on without
+//! PCRs for [`ControllerConfig::track_silence_timeout`], time alone moves the
+//! target.
+//!
 //! **Several tracks.** A TS mux sends video well ahead of play time and audio
 //! close to real time, so the media that can be *played* ends at the least
 //! advanced rendered track. The lead is therefore measured against the
@@ -53,6 +61,12 @@ fn lead_between(from: Clock27, media_end: Clock27) -> i64 {
     pcr_signed_distance(from.ticks(), media_end.ticks()) / TICKS_PER_US_I
 }
 
+/// Is `end` more than `limit` behind `position`?
+fn is_behind(position: Clock27, end: Clock27, limit: Duration) -> bool {
+    let limit = i64::try_from(window_micros(limit)).unwrap_or(i64::MAX);
+    lead_between(position, end) < -limit
+}
+
 fn to_u64(v: i64) -> u64 {
     u64::try_from(v.max(0)).unwrap_or(0)
 }
@@ -77,6 +91,14 @@ pub struct BufferController {
     queue_start: Option<Clock27>,
     last_playback: Option<Clock27>,
     fill_from: Option<Clock27>,
+    /// The track whose end jumped far behind playback, and where playback was.
+    left_at: Option<(u32, Clock27)>,
+    /// When playback last went back to such a position.
+    returned_at: Option<Instant>,
+    /// The latest PCR of the current timeline.
+    pcr: Option<Clock27>,
+    /// Arrival of the last chunk with a PCR.
+    last_pcr_at: Option<Instant>,
     pause_at: Instant,
     source_down: bool,
     degraded: bool,
@@ -121,6 +143,10 @@ impl BufferController {
             queue_start: None,
             last_playback: None,
             fill_from: None,
+            left_at: None,
+            returned_at: None,
+            pcr: None,
+            last_pcr_at: None,
             pause_at: Instant::ZERO,
             source_down: false,
             degraded: false,
@@ -152,9 +178,16 @@ impl BufferController {
         &self.cfg
     }
 
-    /// One chunk arrived. `pcr_27mhz` is the chunk's last PCR (raw, wrapped)
-    /// if it has one. Call this BEFORE [`on_media`](Self::on_media) for the
-    /// same chunk.
+    /// One chunk arrived. `pcr_27mhz` is a PCR (raw, wrapped) of the chunk if
+    /// it has one. Call this BEFORE [`on_media`](Self::on_media) for the same
+    /// chunk.
+    ///
+    /// **Several PCRs in one chunk: one call for each, in order**, all at the
+    /// same `arrival`, the chunk's `bytes` with the last and 0 with the others,
+    /// then the media ends. With the last one alone, a chunk that holds more
+    /// than [`JitterConfig::discontinuity`](crate::JitterConfig::discontinuity)
+    /// of media (32 KB at 250 kbit/s) looks like a clock jump whenever it
+    /// arrives in a burst, and each jump throws the fill away.
     ///
     /// **Delivery instant.** A chunk boundary is the delivery instant of the
     /// per-track granularity floor: every
@@ -182,6 +215,7 @@ impl BufferController {
         }
         self.last_chunk_at = Some(self.last_chunk_at.map_or(arrival, |t| t.max(arrival)));
         if let Some(pcr) = pcr_27mhz {
+            self.last_pcr_at = Some(arrival);
             if !self.pcr_seen {
                 self.pcr_seen = true;
                 if self.fed_media {
@@ -190,7 +224,17 @@ impl BufferController {
                 }
             }
             self.feed(arrival, pcr, bytes);
+            self.pcr = Some(pcr);
+        } else if self.pcr_stopped(arrival) {
+            self.after_sample(arrival);
         }
+    }
+
+    /// Has there been no PCR for the silence timeout, after there were some?
+    /// Time alone then moves the target.
+    fn pcr_stopped(&self, now: Instant) -> bool {
+        self.last_pcr_at
+            .is_some_and(|t| now.saturating_duration_since(t) >= self.cfg.track_silence_timeout)
     }
 
     /// The demuxer's media position advanced: `media_end_27mhz` is the end of
@@ -232,6 +276,7 @@ impl BufferController {
     /// point). At most
     /// [`ControllerConfig::max_tracks`](crate::ControllerConfig::max_tracks) distinct tracks are kept.
     pub fn register_track(&mut self, track: u32) {
+        self.tracks.make_room(track, self.cfg.track_silence_timeout);
         self.tracks.register(track, self.latest);
     }
 
@@ -267,6 +312,7 @@ impl BufferController {
         let now = now.max(self.latest);
         self.latest = now;
         self.jitter.anchor(now);
+        self.tracks.make_room(track, self.cfg.track_silence_timeout);
         let rules = self.step_rules();
         let Some(first) = self.tracks.deliver(track, now, media_end, rules) else {
             return;
@@ -316,6 +362,7 @@ impl BufferController {
             max_excess: self.cfg.nodata_after,
             gap_end_at: self.gap_end_at,
             epoch: self.chunks,
+            pcr: self.pcr,
         }
     }
 
@@ -428,7 +475,7 @@ impl BufferController {
             }
             return;
         }
-        let Some(origin) = self.fill_from.or(self.queue_start) else {
+        let Some(origin) = self.fill_origin(now) else {
             return;
         };
         let lead = lead_between(origin, media_end);
@@ -437,6 +484,24 @@ impl BufferController {
         if lead >= i64::try_from(need).unwrap_or(i64::MAX) && self.granularity_ready(now) {
             self.begin_playing(now, origin, lead);
         }
+    }
+
+    /// The position the fill is measured from.
+    fn fill_origin(&self, now: Instant) -> Option<Clock27> {
+        self.position_returned_to()
+            .or(self.fill_from)
+            .or_else(|| {
+                self.tracks
+                    .moved_origin(now, self.cfg.track_silence_timeout)
+            })
+            .or(self.queue_start)
+    }
+
+    /// Where playback was, once the track that jumped far behind it is back.
+    fn position_returned_to(&self) -> Option<Clock27> {
+        let (track, position) = self.left_at?;
+        let end = self.tracks.end_of(track)?;
+        (!is_behind(position, end, self.cfg.jitter.discontinuity)).then_some(position)
     }
 
     /// Start/resume gate on the delivery granularity (see the module docs of
@@ -481,8 +546,12 @@ impl BufferController {
                 lead,
             });
         }
+        if self.position_returned_to().is_some() {
+            self.returned_at = Some(now);
+        }
         self.state = State::Playing;
         self.fill_from = None;
+        self.left_at = None;
         self.neutral_pause = false;
         self.below_since = None;
     }
@@ -539,6 +608,13 @@ impl BufferController {
         }
         self.state = State::Starved;
         self.fill_from = Some(hold_at);
+        let rested = self
+            .returned_at
+            .is_none_or(|t| now.saturating_duration_since(t) >= self.cfg.jitter.hold);
+        self.left_at = self
+            .effective()
+            .filter(|e| rested && is_behind(playback, e.end, self.cfg.granularity_hold))
+            .map(|e| (e.limiting, playback));
     }
 
     fn maybe_reprime(&mut self, now: Instant, playback: Clock27, media_end: Clock27, lead: i64) {
@@ -584,6 +660,8 @@ impl BufferController {
         if reset_jitter {
             self.jitter.reset_baseline();
         }
+        self.pcr = None;
+        self.left_at = None;
         self.discontinuities = self.discontinuities.saturating_add(1);
         let old_end = self.effective().map(|e| e.end);
         self.tracks.rebaseline(now);
@@ -696,6 +774,10 @@ impl BufferController {
         self.queue_start = None;
         self.last_playback = None;
         self.fill_from = None;
+        self.left_at = None;
+        self.returned_at = None;
+        self.pcr = None;
+        self.last_pcr_at = None;
         self.source_down = false;
         self.degraded = false;
         self.pcr_seen = false;

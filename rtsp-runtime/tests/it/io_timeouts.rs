@@ -140,6 +140,129 @@ async fn a_response_dripped_one_byte_at_a_time_still_times_out_as_a_whole() {
     );
 }
 
+const FRAME: [u8; 5] = [b'$', 9, 0, 1, 0];
+
+fn client(
+    io: tokio::io::DuplexStream,
+    timeouts: Timeouts,
+) -> AsyncRtspClient<tokio::io::DuplexStream> {
+    AsyncRtspClient::from_stream(
+        io,
+        crate::support::io_config()
+            .with_session(crate::support::session().with_credentials(
+                broadcast_auth::Credentials::new("user".to_string(), "pass".to_string()),
+            ))
+            .with_timeouts(timeouts),
+    )
+}
+
+/// Answers each request with the next of `answers`, 4 s after it came, with an
+/// interleaved frame each second meanwhile and after the last answer.
+async fn slow_chatty_server(mut io: tokio::io::DuplexStream, answers: Vec<String>) {
+    let mut request = [0u8; 2048];
+    for answer in answers {
+        let _ = io.read(&mut request).await;
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = io.write_all(&FRAME).await;
+        }
+        let _ = io.write_all(answer.as_bytes()).await;
+    }
+    while io.write_all(&FRAME).await.is_ok() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+fn assert_read_timeout(outcome: Result<ClientEvent, Error>) {
+    assert!(
+        matches!(outcome, Err(Error::Timeout { what: "read", .. })),
+        "got {outcome:?}"
+    );
+}
+
+fn assert_ok(outcome: Result<ClientEvent, Error>) {
+    assert!(
+        matches!(&outcome, Ok(ClientEvent::Response { status, .. }) if status.is_success()),
+        "got {outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_sends_frames_and_no_answer_times_out_the_exchange() {
+    let (client_io, server_io) = duplex(4096);
+    tokio::spawn(slow_chatty_server(server_io, Vec::new()));
+    let mut c = client(client_io, short());
+    let start = tokio::time::Instant::now();
+    let outcome = tokio::time::timeout(Duration::from_secs(60), c.options(URI))
+        .await
+        .expect("frames must not hold the exchange");
+    assert_read_timeout(outcome);
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_server_that_floods_frames_times_out_the_exchange() {
+    let (client_io, mut server_io) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        let flood = FRAME.repeat(1024);
+        while server_io.write_all(&flood).await.is_ok() {}
+    });
+    let mut c = client(
+        client_io,
+        test_timeouts().with_read_idle(Duration::from_millis(200)),
+    );
+    let outcome = tokio::time::timeout(Duration::from_secs(10), c.options(URI))
+        .await
+        .expect("a flood must not hold the exchange");
+    assert_read_timeout(outcome);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_server_that_answers_within_the_limit_is_waited_for() {
+    let (client_io, server_io) = duplex(4096);
+    tokio::spawn(slow_chatty_server(
+        server_io,
+        vec!["RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n".to_string()],
+    ));
+    let mut c = client(client_io, short());
+    assert_ok(c.options(URI).await);
+    for _ in 0..4 {
+        assert!(
+            matches!(
+                c.recv_interleaved().await,
+                Ok(Some(ClientEvent::MediaData { .. }))
+            ),
+            "the frames before the answer are kept"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_after_a_challenge_has_its_own_limit() {
+    let (client_io, server_io) = duplex(4096);
+    tokio::spawn(slow_chatty_server(
+        server_io,
+        vec![
+            "RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\n"
+                .to_string(),
+            "RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n".to_string(),
+        ],
+    ));
+    assert_ok(client(client_io, short()).options(URI).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_exchange_after_a_long_silence_has_the_whole_limit() {
+    let (client_io, server_io) = duplex(4096);
+    tokio::spawn(slow_chatty_server(
+        server_io,
+        vec!["RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n".to_string()],
+    ));
+    let mut c = client(client_io, short());
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_ok(c.options(URI).await);
+}
+
 use rtsp_runtime::AsyncRtspServer;
 
 fn test_timeouts() -> broadcast_net::timeouts::Timeouts {

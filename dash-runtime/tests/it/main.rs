@@ -83,6 +83,8 @@ mod send_sync;
 #[cfg(feature = "server")]
 mod server_engine;
 mod static_fixtures;
+#[cfg(feature = "server")]
+mod takeover;
 mod template_match;
 mod timeline_identity;
 mod timeline_len_get;

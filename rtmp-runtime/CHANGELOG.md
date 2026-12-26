@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Added
 
+- `AsyncRtmpClient::service` and `io::ServerStatus` (#5227): a publishing client reads and answers its connection (`PingRequest`, the acknowledgement window, chunk size changes) while it sends and, through `service`, while it sends nothing, and a server error status, `_error` or close ends the publish with an `io::Error` whose source is the server's `ServerStatus`. Before, the adapter read only inside `next_events`, so a caller that only sent never answered a ping. `send_audio`, `send_video`, `send_metadata` and `write_frame` now fail with that error when the server ended the publish; the closing commands of `close_publish` still do not read. Events that do not end the publish are dropped while a send is in progress.
+
 - `ClientSession::media_bytes_received`, `ServerSession::media_bytes_received` and `ChunkAssembler::media_bytes_received`: a count that only grows of the payload bytes of audio, video, data and aggregate messages on the media stream, complete, still being reassembled or consumed over the length ceiling, with the bytes of a partly received chunk counted once as they arrive (#5213). Control and command messages never count, and neither does media the session would drop: Data AMF3, another message stream, anything before `play` or `publish` names the stream (`ChunkAssembler::set_media_stream`). A caller compares it with its last value to tell media progress from pings and acknowledgements.
 - `MessageTypeId::carries_media`.
 
