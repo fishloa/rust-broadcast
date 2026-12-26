@@ -442,3 +442,14 @@ fn scope_less_foreign_items_are_healed_to_the_winning_uri() {
         other => panic!("metadata unknown: {other:?}"),
     }
 }
+
+#[test]
+fn a_namespace_uri_written_with_a_reference_round_trips() {
+    let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:v="urn:v?a&amp;b"><body><div><v:x v:y="1"/></div></body></tt>"#;
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
+    let unknown = &doc.tt.body.as_ref().unwrap().divs[0].unknown_children[0];
+    assert_eq!(unknown.attributes[0].prefix.as_deref(), Some("v"));
+    let again = Document::parse_str(&doc.to_xml().unwrap(), crate::test_limits()).unwrap();
+    let unknown = &again.tt.body.as_ref().unwrap().divs[0].unknown_children[0];
+    assert_eq!(unknown.namespace.as_deref(), Some("urn:v?a&b"));
+}
