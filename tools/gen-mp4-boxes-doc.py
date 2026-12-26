@@ -167,9 +167,20 @@ def reexported(it: Item) -> bool:
     return any(re.search(r"\b" + re.escape(it.name) + r"\b", m.group(0)) for m in re.finditer(r"pub use [^;]*;", t, re.S))
 
 
+def path_is_public(it: Item) -> bool:
+    parts = it.module.split("::")
+    for n, seg in enumerate(parts):
+        parent = SRC / "lib.rs" if n == 0 else (SRC.joinpath(*parts[:n]) / "mod.rs")
+        if not parent.exists() or not re.search(r"^\s*pub mod " + re.escape(seg) + r"\b", parent.read_text(encoding="utf-8"), re.M):
+            return False
+    return True
+
+
 def link(it: Item) -> str:
     kind = "struct" if it.kind == "struct" else "enum"
     top = top_mod(it)
+    if path_is_public(it):
+        return f"[`{it.name}`]({DOCS_RS}/{'/'.join(it.module.split('::'))}/{kind}.{it.name}.html)"
     if reexported(it):
         return f"[`{it.name}`]({DOCS_RS}/{top}/{kind}.{it.name}.html)"
     return f"[`{it.name}`]({DOCS_RS}/?search={it.name})"
@@ -450,17 +461,18 @@ def box_row(kind, code, its, how, desc, m):
             notes.append(tn)
         tcell = " / ".join(link(i) for i in its)
         std = standard_of(it)
-        return f"| {cell_code(code)} | {md_escape(plain_name(it))} | {tcell} | {md_escape(fields_cell(it))} | {md_escape(std)} | {rw(it)} | {md_escape('; '.join(notes))} |"
+        tail = md_escape(std) + "<br>" + rw(it) + ("; " + md_escape("; ".join(notes)) if notes else "")
+        return f"| {cell_code(code)} | **{md_escape(plain_name(it))}**<br>{tcell}<br>Fields: {md_escape(fields_cell(it))}<br>{tail} |"
     where = ""
     if how.startswith("module"):
         where = "named in module " + how[7:].replace(",", ", ") + "; no type of its own"
     elif how == "identifier":
         where = "recognised identifier; no struct of its own"
     notes.insert(0, where)
-    return f"| {cell_code(code)} | {md_escape(desc) if desc else '-'} | - | - | - | - | {md_escape('; '.join(n for n in notes if n))} |"
+    return f"| {cell_code(code)} | {md_escape(desc) if desc else '-'}<br>{md_escape('; '.join(n for n in notes if n))} |"
 
 
-HEADER = "| Code | Name | Rust type | Typed fields | Standard and clause | Read/write | Notes |\n|---|---|---|---|---|---|---|"
+HEADER = "| Code | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
 
 
 def render(m):
@@ -557,14 +569,14 @@ def render(m):
             b.append("")
             b.append(f"Identified by [`SampleGroupType`]({DOCS_RS}/registered/enum.SampleGroupType.html); a group's entry is typed where a type is named below.")
             b.append("")
-            b.append("| Code | Meaning and standard | Entry type | Typed fields | Read/write |\n|---|---|---|---|---|")
+            b.append("| Code | Meaning and standard, entry type, typed fields |\n|---|---|")
             for kind, code, its, how, desc in rows:
                 if its:
                     it = its[0]
-                    b.append(f"| {cell_code(code)} | {md_escape(desc)} | {link(it)} | {md_escape(fields_cell(it))} | {rw(it)} |")
+                    b.append(f"| {cell_code(code)} | {md_escape(desc)}<br>{link(it)}, {rw(it)}<br>Fields: {md_escape(fields_cell(it))} |")
                 else:
                     extra = " (spec only)" if code in m["spec_only"] else ""
-                    b.append(f"| {cell_code(code)} | {md_escape(desc)}{extra} | identifier; entry is read through the group-description box | | |")
+                    b.append(f"| {cell_code(code)} | {md_escape(desc)}{extra}<br>identifier; the entry is read through the group-description box |")
             b.append("")
         else:
             by_kind_rows = defaultdict(list)

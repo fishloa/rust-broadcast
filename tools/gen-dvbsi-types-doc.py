@@ -113,11 +113,11 @@ def row(code: str, i, extra_note: str = "", name_override: str | None = None) ->
     if extra_note:
         notes.append(extra_note)
     if it is None:
-        return f"| {code} | {md_escape(name_override or name_of(i))} | `{i.rust_type}` | - | {md_escape(cite_of(i))} | - | {md_escape('; '.join(notes))} |"
+        return f"| {code} | **{md_escape(name_override or name_of(i))}**<br>`{i.rust_type}`<br>{md_escape(cite_of(i))}{('<br>' + md_escape('; '.join(notes))) if notes else ''} |"
     ob = opaque_fields(it)
     if ob:
         notes.append("bytes kept: " + ", ".join(f"`{n}`" for n in ob))
-    return f"| {code} | {md_escape(name_override or name_of(i))} | {link(it)} | {md_escape(fields_cell(it))} | {md_escape(cite_of(i))} | {rw(it)} | {md_escape('; '.join(notes))} |"
+    return f"| {code} | **{md_escape(name_override or name_of(i))}**<br>{link(it)}<br>Fields: {md_escape(fields_cell(it))}<br>{md_escape(cite_of(i))}<br>{rw(it)}{('; ' + md_escape('; '.join(notes))) if notes else ''} |"
 
 
 def code_of(i) -> str:
@@ -139,9 +139,9 @@ def table_page(title, intro, header, rows):
     return "\n".join([f"# {title}", "", intro, ""]) + "\n" + gen(title.lower().replace(" ", "-"), "\n".join([header] + rows))
 
 
-H_TABLE = "| table_id | Name | Rust type | Typed fields | Standard and clause | Read/write | Notes |\n|---|---|---|---|---|---|---|"
-H_DESC = "| Tag | Name | Rust type | Typed fields | Standard and clause | Read/write | Notes |\n|---|---|---|---|---|---|---|"
-H_EXT = "| Extension tag | Name | Rust type | Typed fields | Standard and clause | Read/write | Notes |\n|---|---|---|---|---|---|---|"
+H_TABLE = "| table_id | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
+H_DESC = "| Tag | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
+H_EXT = "| Extension tag | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
 
 
 def carousel_items():
@@ -277,19 +277,19 @@ def main():
         + gen("dvb-si-private-descriptors", "\n".join([H_DESC.replace("| Tag |", "| Tag |")] + rows))
     )
 
-    rows = ["| Type | Module | Typed fields | Read/write |", "|---|---|---|---|"]
+    rows = ["| Type, module, typed fields, read/write |", "|---|"]
     for it in car:
         ob = opaque_fields(it)
-        rows.append(f"| {link(it)} | `{it.module}` | {md_escape(fields_cell(it))}{' (bytes kept: ' + ', '.join(ob) + ')' if ob else ''} | {rw(it)} |")
+        rows.append(f"| {link(it)}<br>`{it.module}`, {rw(it)}<br>Fields: {md_escape(fields_cell(it))}{' (bytes kept: ' + ', '.join(ob) + ')' if ob else ''} |")
     outs["dvb-si-types/carousel.md"] = (
         "# DVB-SI data carousel types\n\nDSM-CC sections, download messages and the BIOP object-carousel messages. "
         "Generated: see the [index](TYPES.md).\n\n" + gen("dvb-si-carousel", "\n".join(rows))
     )
 
-    rows = ["| Enum | Module | Variants | Count |", "|---|---|---|---|"]
+    rows = ["| Enum, module, variants |", "|---|"]
     for it in enums:
         v = ", ".join(f"`{x}`" for x in it.variants[:24]) + (" …" if len(it.variants) > 24 else "")
-        rows.append(f"| {link(it)} | `{it.module}` | {v} | {len(it.variants)} |")
+        rows.append(f"| {link(it)}<br>`{it.module}`, {len(it.variants)} variants<br>{v} |")
     outs["dvb-si-types/coded-values.md"] = (
         "# DVB-SI coded values\n\nEnums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; "
         "a value the standard does not allocate is kept in a catch-all variant, so it round-trips. "
