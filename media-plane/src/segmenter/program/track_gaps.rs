@@ -41,6 +41,9 @@ struct Track {
     leads: bool,
     /// Where the last sample ends on the source's timeline; `None` before the first.
     end: Option<i64>,
+    /// Where the timeline that the track is on starts for it: its first sample,
+    /// or the first after a jump.
+    since: i64,
     /// Whether the last sample states a duration.
     measured: bool,
     /// How far the track is served behind (below zero: ahead of) the source's timeline.
@@ -113,6 +116,7 @@ impl TrackGaps {
                     timescale: spec.timescale,
                     leads,
                     end: None,
+                    since: 0,
                     measured: false,
                     level: 0,
                     home: 0,
@@ -242,11 +246,12 @@ impl TrackGaps {
             .filter(move |other| (other.us(other.home) - home).abs() <= slack)
     }
 
-    /// Whether another track went on, on this timeline, past the place where `track` ended at `end`:
-    /// a jump of the programme there would have taken it too.
+    /// Whether another track that was beside `track` where that ended at `end` went on from there: a
+    /// jump of the programme would have taken it too.
     fn is_passed(&self, id: TrackId, track: &Track, end: i64) -> bool {
         let limit = track.us(end).saturating_add(self.slack_us.unwrap_or(0));
         self.beside(id, track)
+            .filter(|other| other.us(other.since) <= limit)
             .any(|other| other.end.is_some_and(|end| other.us(end) > limit))
     }
 
@@ -254,6 +259,9 @@ impl TrackGaps {
     fn is_played_over(&self, id: TrackId, track: &Track, end: i64) -> bool {
         let limit = track.us(end).saturating_add(self.slack_us.unwrap_or(0));
         self.beside(id, track).any(|other| {
+            if other.us(other.since) > limit {
+                return false;
+            }
             let until = match other.resumed {
                 Some((from, before)) if other.us(from) > limit => Some(before),
                 _ => other.end,
@@ -306,10 +314,17 @@ impl TrackGaps {
         let measured = duration > 0;
         let mut home = track.home;
         let mut level = track.level;
+        let mut since = track.end.map_or(at, |_| track.since);
         let mut resumed = track.resumed;
         let mut alone = false;
         let mut taken = None;
         let mut gap = 0;
+        if track.end.is_none()
+            && let Some(lead) = self.tracks.values().find(|t| t.leads && t.end.is_some())
+        {
+            home = track.ticks(lead.us(lead.home));
+            level = home;
+        }
         if let Some(end) = track.end {
             let raw = level.saturating_sub(at.saturating_sub(end));
             let lost_us = track.us(home.saturating_sub(raw));
@@ -317,10 +332,14 @@ impl TrackGaps {
                 if jumps {
                     level = raw;
                     home = raw;
+                    since = at;
                 }
             } else if lost_us < -LOST_US {
                 level = raw;
                 home = raw;
+                if self.slack_us.is_some_and(|slack| -lost_us > slack) {
+                    since = at;
+                }
                 resumed = None;
             } else if lost_us <= LOST_US {
                 level = raw;
@@ -347,6 +366,7 @@ impl TrackGaps {
                     });
                     level = raw;
                     home = raw;
+                    since = at;
                     resumed = None;
                 } else {
                     let to = self.in_step_us(crossed.unwrap_or(track.us(home)));
@@ -355,6 +375,9 @@ impl TrackGaps {
                     level = raw.saturating_add(gap);
                     home = level;
                     resumed = crossed.is_none().then_some((at, end));
+                    if crossed.is_some() {
+                        since = at;
+                    }
                 }
             }
         }
@@ -369,6 +392,7 @@ impl TrackGaps {
         }
         if let Some(track) = self.tracks.get_mut(&id) {
             track.level = level;
+            track.since = since;
             track.home = home;
             track.resumed = resumed;
             track.measured = measured;
@@ -413,4 +437,255 @@ impl TrackGaps {
 
 fn dts(sample: &Sample) -> Option<i64> {
     sample.timing.and_then(|t| t.dts())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::segmenter::program::tests::segmenter_tests::{aac_track_spec, track_spec};
+    use broadcast_core::Profile;
+
+    const VIDEO: u32 = 1;
+    const AUDIO: u32 = 2;
+
+    fn gaps() -> TrackGaps {
+        let jumps = TimelineJumpConfig::for_profile(Profile::Server);
+        let mut gaps = TrackGaps::new(Some(jumps), PendingLimits::for_profile(Profile::Server));
+        gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+        ]);
+        gaps
+    }
+
+    fn scale(gaps: &TrackGaps, id: u32) -> f64 {
+        f64::from(gaps.tracks[&TrackId::new(id)].timescale.get())
+    }
+
+    /// One second of `id` from `at_s` on, and what comes of it: a gap as its seconds, a sample as `S`,
+    /// one after a gap of its own track as `A`.
+    fn second(gaps: &mut TrackGaps, id: u32, at_s: f64, jumps: bool) -> String {
+        let scale = scale(gaps, id);
+        let at = (at_s * scale) as i64;
+        let sample = Sample::new(vec![0], Some(at), Some(at), Some(scale as u32), true);
+        let steps = gaps.place(TrackId::new(id), sample.expect("valid timing"), jumps);
+        told(gaps, steps)
+    }
+
+    fn told(gaps: &TrackGaps, steps: Vec<Step>) -> String {
+        steps
+            .into_iter()
+            .map(|step| match step {
+                Step::Gap { track, ticks } => {
+                    format!("{:.2}", ticks as f64 / scale(gaps, track.value()))
+                }
+                Step::Sample { alone: false, .. } => "S".to_string(),
+                Step::Sample { alone: true, .. } => "A".to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Both tracks have played ten seconds.
+    fn playing() -> TrackGaps {
+        let mut gaps = gaps();
+        for at in 0..10 {
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
+        }
+        gaps
+    }
+
+    #[test]
+    fn a_short_gap_is_told_at_once() {
+        for id in [VIDEO, AUDIO] {
+            let mut gaps = playing();
+            assert_eq!(second(&mut gaps, id, 13.0, false), "3.00 S");
+            assert_eq!(second(&mut gaps, id, 14.0, false), "S");
+        }
+    }
+
+    #[test]
+    fn rounding_is_no_gap_and_lost_time_adds_up() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, AUDIO, 10.03, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 11.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 12.03, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 13.06, false), "0.06 S");
+        assert_eq!(second(&mut gaps, AUDIO, 14.06, false), "S");
+    }
+
+    #[test]
+    fn a_long_gap_beside_a_track_that_plays_on_is_told_at_once() {
+        let mut gaps = playing();
+        for at in 10..20 {
+            second(&mut gaps, VIDEO, f64::from(at), false);
+        }
+        assert_eq!(second(&mut gaps, AUDIO, 20.0, false), "10.00 S");
+    }
+
+    /// The step alone looks like a jump when the media comes faster than it is played.
+    #[test]
+    fn a_step_of_the_video_that_the_audio_plays_over_is_its_own_gap() {
+        let mut gaps = playing();
+        for at in 10..20 {
+            second(&mut gaps, AUDIO, f64::from(at), false);
+        }
+        assert_eq!(second(&mut gaps, VIDEO, 20.0, true), "10.00 A");
+    }
+
+    #[test]
+    fn a_jump_leaves_no_gap_in_the_track_that_crosses_it_later() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 10.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 41.0, false), "S");
+        assert_eq!(second(&mut gaps, VIDEO, 41.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 45.0, false), "3.00 S");
+    }
+
+    /// Audio that starts only after a jump was not beside the video before it.
+    #[test]
+    fn a_track_that_starts_after_the_jump_does_not_tell_that_there_was_none() {
+        let mut gaps = gaps();
+        for at in 0..10 {
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
+        }
+        for at in 40..50 {
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
+        }
+        assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S");
+        assert_eq!(second(&mut gaps, VIDEO, 41.0, false), "S");
+    }
+
+    #[test]
+    fn a_track_that_starts_after_a_jump_keeps_its_own_gaps() {
+        let mut gaps = gaps();
+        assert_eq!(second(&mut gaps, VIDEO, 0.0, false), "S");
+        assert_eq!(second(&mut gaps, VIDEO, 30.0, true), "S");
+        for at in 31..60 {
+            second(&mut gaps, VIDEO, f64::from(at), false);
+        }
+        assert_eq!(second(&mut gaps, AUDIO, 31.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 57.0, false), "25.00 S");
+    }
+
+    #[test]
+    fn a_track_that_steps_first_waits_for_the_video_to_jump() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, AUDIO, 40.0, false), "");
+        assert_eq!(second(&mut gaps, AUDIO, 41.0, false), "");
+        assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S S S");
+        assert_eq!(second(&mut gaps, AUDIO, 42.0, false), "S");
+    }
+
+    #[test]
+    fn a_track_that_steps_first_waits_until_the_video_has_played_on() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, AUDIO, 20.0, false), "");
+        for at in 10..15 {
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
+        }
+        assert_eq!(second(&mut gaps, VIDEO, 15.0, false), "S 10.00 S");
+    }
+
+    #[test]
+    fn no_track_waits_for_more_than_the_slack() {
+        let mut gaps = playing();
+        for at in 40..45 {
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "");
+        }
+        assert_eq!(second(&mut gaps, AUDIO, 45.0, false), "30.00 S S S S S S");
+        assert_eq!(second(&mut gaps, AUDIO, 46.0, false), "S");
+        assert_eq!(
+            second(&mut gaps, VIDEO, 40.0, true),
+            "30.00 S",
+            "the video keeps to the audio, and the jump is still marked"
+        );
+    }
+
+    #[test]
+    fn samples_whose_time_is_not_moving_are_not_held_without_bound() {
+        let mut gaps = playing();
+        let mut held = 0;
+        while second(&mut gaps, AUDIO, 40.0, false).is_empty() {
+            held += 1;
+        }
+        let limits = PendingLimits::for_profile(Profile::Server);
+        assert!(held < limits.max_samples.get(), "{held}");
+    }
+
+    #[test]
+    fn the_end_of_the_stream_releases_what_is_held() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, AUDIO, 40.0, false), "");
+        let steps = gaps.finish();
+        assert_eq!(told(&gaps, steps), "30.00 S");
+        assert!(gaps.finish().is_empty());
+    }
+
+    #[test]
+    fn samples_with_wrong_times_leave_no_gap() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, AUDIO, 500.0, false), "");
+        assert_eq!(second(&mut gaps, AUDIO, 11.0, false), "S S");
+        assert_eq!(second(&mut gaps, AUDIO, 12.0, false), "S");
+    }
+
+    /// The video steps before the audio beside its gap has come: that looks like a jump until it has.
+    #[test]
+    fn a_gap_taken_for_a_jump_is_given_back() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S");
+        for at in 10..16 {
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
+        }
+        assert_eq!(second(&mut gaps, VIDEO, 41.0, false), "30.00 S");
+        assert_eq!(second(&mut gaps, VIDEO, 42.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 16.0, false), "S");
+    }
+
+    #[test]
+    fn both_tracks_keep_gaps_of_their_own_length() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, VIDEO, 50.0, false), "40.00 S");
+        assert_eq!(second(&mut gaps, AUDIO, 25.0, false), "15.00 S");
+        assert_eq!(second(&mut gaps, VIDEO, 51.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 26.0, false), "S");
+    }
+
+    /// Pictures shown for longer than the slack say so in their durations.
+    #[test]
+    fn slides_are_no_gap() {
+        let mut gaps = gaps();
+        for at in [0, 8, 16, 24] {
+            for beside in at..at + 8 {
+                assert_eq!(second(&mut gaps, AUDIO, f64::from(beside), false), "S");
+            }
+            let sample = Sample::new(
+                vec![0],
+                Some(at.into()),
+                Some(at.into()),
+                Some(8 * 90_000),
+                true,
+            );
+            let mut sample = sample.expect("valid timing");
+            let ticks = i64::from(at) * 89_999;
+            sample.timing.as_mut().expect("a time").shift(ticks);
+            let steps = gaps.place(TrackId::new(VIDEO), sample, false);
+            assert_eq!(told(&gaps, steps), "S");
+        }
+    }
+
+    /// A sample without a duration is measured from the one before it by the segmenter's own clock.
+    #[test]
+    fn samples_without_a_duration_are_left_to_the_segmenter() {
+        let mut gaps = gaps();
+        for at in [0, 1, 9, 10] {
+            let at = Some(at * 90_000);
+            let sample = Sample::new(vec![0], at, at, None, true).expect("valid timing");
+            let steps = gaps.place(TrackId::new(VIDEO), sample, false);
+            assert_eq!(told(&gaps, steps), "S");
+        }
+    }
 }

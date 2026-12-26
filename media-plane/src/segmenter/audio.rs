@@ -748,7 +748,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(0)
         );
         follower.push(
@@ -760,7 +760,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(3_000),
             "the oldest sample is dropped first"
         );

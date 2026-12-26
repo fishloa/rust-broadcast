@@ -14,6 +14,7 @@ pub mod matroska;
 pub mod plane;
 pub mod repackage;
 pub mod rtmp_play_peer;
+pub mod smooth_live;
 pub mod still_image;
 pub mod ts_timeline;
 pub mod values;

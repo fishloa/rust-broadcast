@@ -334,6 +334,16 @@ fn times(media: &Collected, video: bool) -> Vec<f64> {
 }
 
 fn serve(output: Output, media: &Collected, delivery: Delivery) -> Served {
+    let arrivals = in_order(media, delivery.audio_late_s);
+    serve_arrivals(output, media, arrivals, delivery.live)
+}
+
+fn serve_arrivals(
+    output: Output,
+    media: &Collected,
+    arrivals: Vec<(f64, usize, Sample)>,
+    live: bool,
+) -> Served {
     let (main, writer) = trunk();
     let (audio, _audio_writer) = trunk();
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
@@ -350,8 +360,8 @@ fn serve(output: Output, media: &Collected, delivery: Delivery) -> Served {
         .and_then(AudioFollower::take_init);
     let mut events = Vec::new();
     let mut now = Instant::ZERO;
-    for (at, index, sample) in in_order(media, delivery.audio_late_s) {
-        if delivery.live {
+    for (at, index, sample) in arrivals {
+        if live {
             now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
         }
         writer.publish(
@@ -567,22 +577,38 @@ const GAPS: [[f64; 2]; 11] = [
     [3.0, 30.0],
 ];
 
+/// Every delivery where a container leaves a gap to the segmenter, and one of the others.
 fn assert_in_sync(output: Output) {
-    let media = source(LENGTH_S);
+    let media = source(45.0);
     let mut wrong = Vec::new();
-    for ingest in INGESTS {
-        for lost in GAPS {
-            let (gapped, resumed) = with_gaps(&media, lost);
-            let received = ingest.receive(&gapped);
-            for (name, delivery) in DELIVERIES {
-                let served = serve(output, &received, delivery);
-                let (before, after) = drift(&zeroed(&received, &gapped), &served, resumed);
-                if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S {
-                    wrong.push(format!(
-                        "{ingest:?} {name}, lost {lost:?} s: before {before:+.3} after {after:+.3}"
-                    ));
-                }
-            }
+    let mut check = |ingest: Ingest, lost: [f64; 2], name: &str, delivery: Delivery| {
+        let (gapped, resumed) = with_gaps(&media, lost);
+        let received = ingest.receive(&gapped);
+        let served = serve(output, &received, delivery);
+        let (before, after) = drift(&zeroed(&received, &gapped), &served, resumed);
+        let marks = served.segments.iter().filter(|s| s.1).count();
+        if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S || marks > 0 {
+            wrong.push(format!(
+                "{ingest:?} {name}, lost {lost:?} s: before {before:+.3} after {after:+.3}, {marks} marks"
+            ));
+        }
+    };
+    for lost in [
+        [0.5, 0.0],
+        [3.0, 0.0],
+        [10.0, 0.0],
+        [0.0, 0.5],
+        [0.0, 3.0],
+        [0.0, 10.0],
+        [10.0, 3.0],
+    ] {
+        for (name, delivery) in DELIVERIES {
+            check(Ingest::Boxes, lost, name, delivery);
+        }
+    }
+    for ingest in [Ingest::Ts, Ingest::Flv, Ingest::Rtp] {
+        for lost in [[3.0, 0.0], [0.0, 10.0]] {
+            check(ingest, lost, "live", LIVE);
         }
     }
     assert!(wrong.is_empty(), "{output:?}:\n{}", wrong.join("\n"));
@@ -606,4 +632,70 @@ fn audio_stays_with_the_video_in_ts() {
 #[test]
 fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
+}
+
+/// The timeline of both tracks moves by `jump_s` at [`GAP_AT_S`]; the samples arrive as if it had not.
+fn jumped(
+    media: &Collected,
+    base_s: f64,
+    jump_s: f64,
+    audio_late_s: f64,
+) -> (Collected, Vec<(f64, usize, Sample)>) {
+    let mut media = media.clone();
+    let mut arrivals = in_order(&media, audio_late_s);
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let shift = |index: usize, sample: &mut Sample| {
+        if seconds(sample, &specs[index]) >= base_s + 1.0 + GAP_AT_S {
+            let ticks = jump_s * f64::from(specs[index].timescale.get());
+            sample.timing.as_mut().expect("a time").shift(ticks as i64);
+        }
+    };
+    for (_, index, sample) in &mut arrivals {
+        shift(*index, sample);
+    }
+    for (index, track) in media.tracks.iter_mut().enumerate() {
+        for sample in &mut track.samples {
+            shift(index, sample);
+        }
+    }
+    (media, arrivals)
+}
+
+/// How far each track is from where a timeline without the jump has it, at the end.
+fn after_jump(media: &Collected, served: &Served, jump_s: f64) -> [f64; 2] {
+    [VIDEO, AUDIO].map(|index| {
+        let moved = moved(&media.tracks[index], &served.out[index]);
+        moved.last().expect("a sample").1 + jump_s
+    })
+}
+
+/// A jump of the whole programme takes no time, whichever track crosses it first.
+#[test]
+fn a_jump_of_both_tracks_leaves_no_gap() {
+    let media = source(45.0);
+    let mut wrong = Vec::new();
+    for output in OUTPUTS {
+        for jump_s in [30.0, 3600.0, -30.0] {
+            for audio_late_s in [0.0, 2.0, -2.0] {
+                let base = 4000.0;
+                let mut media = media.clone();
+                for track in &mut media.tracks {
+                    let ticks = (base * f64::from(track.spec.timescale.get())) as i64;
+                    for sample in &mut track.samples {
+                        sample.timing.as_mut().expect("a time").shift(ticks);
+                    }
+                }
+                let (jumped, arrivals) = jumped(&media, base, jump_s, audio_late_s);
+                let served = serve_arrivals(output, &jumped, arrivals, true);
+                let left = after_jump(&jumped, &served, jump_s);
+                let marks = served.segments.iter().filter(|s| s.1).count();
+                if left.iter().any(|l| l.abs() > 0.1) || marks != 1 {
+                    wrong.push(format!(
+                        "{output:?} jump {jump_s} audio late {audio_late_s}: {left:?}, {marks} marks"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
