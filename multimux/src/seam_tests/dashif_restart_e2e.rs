@@ -532,7 +532,7 @@ async fn nothing_resets_a_running_stream() {
             sent += 1;
             tokio::select! {
                 () = tokio::time::sleep(Duration::from_millis(500)) => {}
-                () = stop.notified() => return sent,
+                () = stop.notified(), if sent > SEGMENTS => return sent,
             }
         }
     };

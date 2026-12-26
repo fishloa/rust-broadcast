@@ -15,8 +15,8 @@ One request = one object (§6.2.3/§5.2.18). Four kinds, told apart by URL path 
 | Object | Detected by | Handling |
 |---|---|---|
 | Empty probe | zero-length body (§6.2.1) | `200`/`204` if the publishing point is valid + auth ok, else the §5.3 error; no state change |
-| Manifest | extension `.mpd` / `.m3u8` (§6.2.2, 16, 17) | parsed with the existing MPD parser (`transmux::dash`/`multimux::source::dash_pull`); only its `SegmentTemplate@media/@initialization` patterns and AdaptationSet/Representation grouping are used (switching sets, §6.4); a re-sent manifest MAY be ignored (§6.2.16g, 17e) — we ignore it after the first |
-| CMAF header | path matches the `SegmentTemplate@initialization` pattern (or, with no MPD, the path's final segment-name pattern); body `ftyp`+`moov` | register/replace the track; identical re-POST after an `lmsg` restarts the track (§6.2.19); a header differing beyond `elng` mid-session is a new generation |
+| Manifest | extension `.mpd` / `.m3u8` (§6.2.2, 16, 17) | parsed with the existing MPD parser (`transmux::dash`/`multimux::source::dash_pull`); only its `SegmentTemplate@media/@initialization` patterns and AdaptationSet/Representation grouping are used (switching sets, §6.4); a re-sent manifest MAY be ignored (§6.2.16g, 17e) — we ignore one that names the same tracks and templates; another one may start a new session (§4.1) |
+| CMAF header | path matches the `SegmentTemplate@initialization` pattern (or, with no MPD, the path's final segment-name pattern); body `ftyp`+`moov` | register/replace the track; identical re-POST after an `lmsg` restarts the track (§6.2.19); a changed header may start a new session (§4.1) |
 | CMAF segment / chunk | path matches `SegmentTemplate@media` with `$Number$` or `$Time$`; body `[styp][emsg*][prft][moof][mdat]` | demux against the track's header, push samples |
 
 Path → track: `$RepresentationID$` in the template. With no MPD (grouping trivial, §6.2.2) the track id is taken from the path via the deprecated `Streams(name)` convention or the single path component preceding the file name — chosen once at route config (`path_style`), documented, never inferred per request.
@@ -50,6 +50,25 @@ TCP accept (hyper http1)  ->  auth (broadcast-auth Verifier, Basic/Digest/Bearer
 | anything else malformed | `400` (§5.3.5e) |
 
 After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.3.3); the receiver must therefore accept a header and a repeated/overlapping segment idempotently (dedupe by `mfhd` sequence + `tfdt`; §6.2.10/6.2.11 say both SHOULD increase — a regression opens a discontinuity, it is not an error).
+
+### 4.1 A source that starts again with other settings (#5224)
+
+`dash-runtime::ingest::takeover::Takeover` decides, `multimux`'s pump swaps the session (a new `IngestDriver` and Trunk, the RTMP reconnect path). The specification has no end-of-session signal a receiver can rely on: §6.2 item 19 and §6.8 ask a restarted track for the same header, item 16g lets a receiver ignore an updated MPD, `lmsg` is only a SHOULD, and §6.9 has redundant sources post the same objects. A changed header or MPD alone therefore proves nothing; silence of the running source does.
+
+| Sender | What ends the old session |
+|---|---|
+| one request per segment | no upload open and three expected gaps between uploads without a new segment |
+| one open chunked `POST` per track | the uploads close with the connection, then three fragments' silence (the upload took as long as its media, so no gap is expected) |
+| changed header, same MPD (or none) | the silence of that track only: the others go on under their unchanged headers |
+| different MPD | the silence of all tracks; headers wait meanwhile, so the new source does not break it itself |
+| half-open connection of the dead source | `body_timeout`, or `max_silence` without a byte |
+| redundant senders of the old session | all of them silent |
+
+The gap is measured, not configured: an upload's media duration less the time it took, at least its longest fragment, the longest of the track's last three uploads; three of them after §5.3 item 2. `max_silence` (30 s) bounds it, so the lockout after the old source's last byte is 30 s at worst. The new session starts at its first segment: an MPD or header nobody follows up changes nothing.
+
+`lmsg` does not shorten the wait: a redundant source that stops sends it too while the other goes on.
+
+Known limits: a track set changed without a new MPD is not seen. An MPD that adds or removes a track is dropped when segments of the old tracks go on, so a redundant pair must stop together, and a source must wait for its header's answer before its first segment. After an outage of three segments a stale header of another source is indistinguishable from a restart.
 
 ## 5. Increments (each: transcription check → brief → Beam → audit → PR)
 

@@ -809,7 +809,7 @@ impl Pump {
     async fn replace(&mut self, successor: Successor) -> Result<(), SessionError> {
         tracing::info!(
             route = self.route.name(),
-            tracks = successor.headers.len(),
+            tracks = successor.tracks.len(),
             "dashif-ingest: the source started again with other tracks or headers; \
              a new session replaces the old one"
         );
@@ -826,7 +826,7 @@ impl Pump {
             ObjectKind::Manifest(ManifestFormat::Dash),
             &successor.manifest,
         )?;
-        for (representation_id, header) in successor.headers {
+        for (representation_id, header) in successor.tracks {
             feed(ObjectKind::Header { representation_id }, &header)?;
         }
         self.uploads.open.retain(|rep_id, (_, handle)| {

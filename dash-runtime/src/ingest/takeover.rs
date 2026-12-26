@@ -108,8 +108,8 @@ pub enum Offer {
 pub struct Successor {
     /// Its MPD.
     pub manifest: Bytes,
-    /// The CMAF headers held so far, in MPD order.
-    pub headers: Vec<(String, Bytes)>,
+    /// The tracks whose CMAF header is held so far, in MPD order, each with it.
+    pub tracks: Vec<(String, Bytes)>,
     /// The tracks that go on under an unchanged header: their open uploads
     /// belong to the new session
     /// ([`DashifIngestSession::resume_segment`](super::DashifIngestSession::resume_segment)),
@@ -609,7 +609,7 @@ impl Takeover {
             }
         }
         self.uploads.retain(|_, u| unchanged.contains(&u.track));
-        let headers = next
+        let tracks = next
             .grouping
             .switching_sets
             .iter()
@@ -620,7 +620,7 @@ impl Takeover {
         self.running = Some(next);
         Some(Successor {
             manifest,
-            headers,
+            tracks,
             unchanged,
         })
     }

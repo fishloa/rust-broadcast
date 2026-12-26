@@ -144,11 +144,7 @@ impl Rig {
 }
 
 fn names(successor: &Successor) -> Vec<&str> {
-    successor
-        .headers
-        .iter()
-        .map(|(id, _)| id.as_str())
-        .collect()
+    successor.tracks.iter().map(|(id, _)| id.as_str()).collect()
 }
 
 /// The other track goes on under its unchanged header meanwhile.
@@ -176,8 +172,8 @@ fn a_changed_header_is_taken_once_its_track_missed_three_segments() {
     );
     let successor = rig.post("v", 16_200).expect("the new session");
     assert_eq!(names(&successor), ["v", "a"]);
-    assert_eq!(successor.headers[0].1, new);
-    assert_eq!(successor.headers[1].1, rig.audio);
+    assert_eq!(successor.tracks[0].1, new);
+    assert_eq!(successor.tracks[1].1, rig.audio);
     assert_eq!(successor.unchanged, ["a"]);
     assert!(rig.post("v", 18_000).is_none(), "once");
 }
@@ -420,7 +416,7 @@ fn a_late_retry_does_not_undo_the_new_session() {
         Offer::Running
     );
     let successor = rig.post("v", 16_200).expect("the new session");
-    assert_eq!(successor.headers[0].1, new);
+    assert_eq!(successor.tracks[0].1, new);
     assert_eq!(
         rig.offer_since(&header("v"), &old, 16_100, 16_200),
         Offer::Running

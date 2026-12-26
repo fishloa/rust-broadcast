@@ -392,6 +392,7 @@ fn check_runtimes(run: &mut Run) {
         &ingest,
         |l| l.max_buffered_object_bytes,
     );
+    run.all(dash_runtime::ingest::takeover::TakeoverTimings::for_profile);
     run.all(dash_runtime::limits::AddressBounds::for_profile);
     let receiver = run.all(dash_runtime::ingest::interface2::receiver::ReceiverLimits::for_profile);
     run.media("ReceiverLimits::max_object_bytes", &receiver, |l| {

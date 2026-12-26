@@ -322,11 +322,16 @@ What an ingest source sends, and what it gets back (DASH-IF 1.3 §5.3):
 | Object | Recognised by | Answer |
 |---|---|---|
 | probe | empty body (§6.2.1) | `200` |
-| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
-| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` |
+| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD with the same tracks is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
+| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` while the source runs, see **Restart** |
 | segment / chunk | the MPD's `SegmentTemplate@media` (`$Number$` or `$Time$`) | `200`; `412` without a header yet; a re-POST of the same number is accepted and publishes nothing twice |
 
 - **Order**: the MPD first, then a header for **every** track (§6.2.2), then segments. The program is announced once all headers are in; segments that arrive earlier are held (bounded, then `500`).
+- **Restart** (#5224): an encoder that starts again with other settings replaces the old session with its first segment: a discontinuity, a new init segment and the new track set in the master playlist and MPD, while old segments stay served and catch-up recording goes on. The specification has no signal for this (§6.2 items 16g and 19 and §6.8 expect the same tracks and headers) and redundant sources use the same URLs, so what counts is that the old source is silent for three of its own segments:
+  - a **changed header** needs that of its own track; it is `400` while an upload of that track is open, or one of another track begun before the track fell silent.
+  - a **different MPD** (other tracks or URL templates) needs it of every track, with no upload open. It is answered `200` in any case; the headers after it are answered once the old source is known gone or running.
+  - A source that starts again sooner has its headers answered later, not refused: send no segment before the answer. If the old segment length is not known, or three of them are longer, the wait is 30 s, and an upload that receives nothing for 30 s counts as a dead connection. `body_timeout_secs` ends every other open upload.
+  - Not detected: a track set that changes without a new MPD, and a different MPD while another source goes on sending the old tracks (a redundant pair must stop together to add or remove a track).
 - **Low latency**: send a segment with `Transfer-Encoding: chunked` and every complete CMAF chunk (`moof`+`mdat`) is published — and served as an LL-HLS part — *while the request is still open*. A second concurrent segment for the same track is `409`; a stalled body is `408`, an oversized one `413` (chunks already published stay published).
 - **Auth** (`auth`): Basic, Digest, Bearer or any `OutputAuthSpec`; every request is authenticated before it is read. A challenge is `401` + `WWW-Authenticate` (RFC 9110), not the `403` §5.3.4 names. A non-loopback listener with no `auth` is refused unless `allow_open_ingest` is set.
 - **gzip**: request bodies with `Content-Encoding: gzip` are decompressed; the size cap applies to the decompressed bytes.
