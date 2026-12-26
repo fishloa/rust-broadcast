@@ -1840,7 +1840,8 @@ impl ProgramSegmenter {
     /// Segment `sample`, after the time its track has to leave out to be in
     /// step with the others again ([`track_gaps`]).
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
-        if let Some(gap) = self.gaps.before(track_id, &sample)
+        let follows = self.followers.iter().any(|f| f.source_track_id == track_id);
+        if let Some(gap) = self.gaps.before(track_id, &sample, follows)
             && let Err(e) = self.leave_gap(track_id, gap, &sample)
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
