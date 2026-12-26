@@ -765,8 +765,8 @@ fn every_part_carries_both_tracks() {
 }
 
 /// A part's declared duration must not exceed the part target (RFC 8216bis
-/// §4.4.4.9: "The duration of a Partial Segment MUST be less than or equal to
-/// the Part Target Duration").
+/// §4.4.4.9: a partial segment's duration must not exceed the Part Target
+/// Duration).
 #[test]
 fn part_duration_never_exceeds_part_target() {
     // 334 ms part target, 33.3 ms AUs: the pre-fix code emitted 367 ms parts.

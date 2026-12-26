@@ -228,8 +228,9 @@ pub fn h264_nal_is_encrypted(nal: &[u8]) -> bool {
 /// decrypts; the same clear/encrypted block partition is used for both.
 ///
 /// CBC **chains across the encrypted blocks within one NAL**: the first
-/// encrypted block uses `iv`, and each later encrypted block uses the previous
-/// encrypted block's ciphertext as its IV. The IV is reset only at the start of
+/// encrypted block starts with `iv`, and every later encrypted block is
+/// chained with the previous encrypted block's ciphertext in place of an IV.
+/// The IV is reset only at the start of
 /// each NAL (i.e. per call). This is what ffmpeg's Sample-AES decryptor does
 /// (`libavformat/hls_sample_aes.c` `decrypt_nal_unit`: one IV per NAL, then
 /// `av_aes_crypt(..., 1, ctx->iv, 1)` updating `ctx->iv` in place across the
@@ -389,13 +390,14 @@ pub fn ac3_decrypt_frame(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], frame: &[u8]
 ///
 /// The reset is what the independent oracle shows
 /// (`../fixtures/crypto/sample-aes-eac3/`): ffmpeg decodes the reset reference 9/9
-/// audio frames identical to clear but the carried-IV variant only 1/9, and
-/// Bento4's `mp4hls` output is byte-identical to the reset reference. See that
+/// audio frames the same as clear, but passes the carried-IV variant only once
+/// (1/9), and
+/// Bento4's `mp4hls` output matches the reset reference byte for byte. See that
 /// fixture's `PROVENANCE.md` / `bento4/proof.log`.
 ///
 /// The per-*syncframe* reset differs from the "IV is not reset at syncframe
-/// boundaries within an audio frame" reading: every stream ffmpeg or Bento4 can
-/// produce has one independent syncframe per audio frame, so both tools reset
+/// boundaries within an audio frame" reading: both ffmpeg and Bento4 give each
+/// audio frame a single independent syncframe, so they reset
 /// there. IV carried across an independent + dependent syncframe pair has **NO
 /// independent oracle** (see `fixtures/mp4/PROVENANCE.md` B3) — those dependent syncframes are
 /// treated like independent ones (reset) until an oracle says otherwise.
@@ -454,10 +456,10 @@ fn eac3_transform(
 ///
 /// # Unverified corner
 ///
-/// Carrying the IV across an independent syncframe *and its dependent
-/// syncframes* (a 7.1 access unit) has **no independent oracle** — every stream
-/// ffmpeg or Bento4 can produce has one independent syncframe per audio frame,
-/// and both reset there (`fixtures/mp4/PROVENANCE.md` B3). This implementation resets at every
+/// Passing the IV from an independent syncframe into its dependent
+/// syncframes (a 7.1 access unit) has **no independent oracle** — for every
+/// stream ffmpeg or Bento4 can write, an audio frame holds a single
+/// independent syncframe, and both reset there (`fixtures/mp4/PROVENANCE.md` B3). This implementation resets at every
 /// syncframe, including a dependent one; treat that case as unverified.
 ///
 /// # Errors
@@ -493,7 +495,7 @@ pub fn eac3_decrypt_frame(
 // --------------------------------------------------------------------------
 
 /// Derive the implicit IV from the media sequence number: the sequence number
-/// as a 128-bit big-endian integer, zero-padded to 16 bytes
+/// written as a 128-bit big-endian integer padded with zeros to 16 bytes
 /// (`private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §10).
 pub fn iv_from_sequence_number(media_sequence: u128) -> [u8; BLOCK_LEN] {
     media_sequence.to_be_bytes()

@@ -602,11 +602,10 @@ impl StreamingTsDemux {
                 if af.discontinuity_indicator {
                     // §2.4.3.5: a system time-base discontinuity is signalled by
                     // the `discontinuity_indicator` in a packet of the program's
-                    // **PCR_PID** — "When the discontinuity state is true for a
-                    // transport stream packet of a PID designated as a PCR_PID, the
-                    // next PCR in a transport stream packet with that same PID
-                    // represents a sample of a new system time clock for the
-                    // associated program." So the rebase is scoped twice over:
+                    // **PCR_PID** — §2.4.3.5: when a packet on a PID designated
+                    // as a PCR_PID is in the discontinuity state, that PID's
+                    // next PCR marks the start of a fresh system time clock
+                    // for its program. So the rebase is scoped twice over:
                     // only the packet's own PID can carry it, and only that PID's
                     // *program* is rebased. A multi-program multiplex therefore
                     // leaves the other programs' timelines untouched (r04-W50

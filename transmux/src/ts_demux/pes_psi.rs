@@ -166,10 +166,10 @@ pub(super) fn account_pes_held(
 /// between the last two stamped access units), rather than being handed the
 /// previous stamps verbatim: an identical `dts` pair gave the earlier of the
 /// two access units `duration = 0` and made the next stamped one absorb the
-/// whole gap (r04-W48). The T-STD permits exactly this derivation —
-/// "Decoding times tdn(j + 1), tdn(j + 2),... of access units without encoded
-/// DTS or PTS fields which directly follow access unit j may be derived from
-/// information in the elementary stream" (§2.4.2.6).
+/// whole gap (r04-W48). The T-STD permits exactly this derivation: §2.4.2.6
+/// lets the decoding times of access units that directly follow access unit
+/// j with no encoded DTS or PTS be derived from information in the
+/// elementary stream.
 ///
 /// With no measured period yet (fewer than two stamped access units seen) the
 /// previous stamps are reused, exactly as before — there is nothing to

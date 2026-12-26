@@ -22,7 +22,7 @@
 //!
 //! # References
 //!
-//! - ITU-T H.222.0 v9 (08/2023) | ISO/IEC 13818-1:2023 §2.4.2.1–§2.4.2.4 —
+//! - ITU-T H.222.0 (08/2023) = ISO/IEC 13818-1:2023 §2.4.2.1–§2.4.2.4 —
 //!   T-STD buffer model (symbols, sizes, leak rates)
 //! - ITU-T H.222.0 §2.4.2.6 — T-STD for audio
 //! - ISO/IEC 13818-4 §9.11.2 — TBsys_buffering_error
