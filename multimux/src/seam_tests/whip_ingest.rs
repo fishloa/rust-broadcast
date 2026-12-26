@@ -85,24 +85,8 @@ fn assets_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets"))
 }
 
-fn node_available() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-fn harness_ready() -> bool {
-    assets_dir().join("node_modules/playwright").is_dir()
-}
-
-macro_rules! skip_unless {
-    ($cond:expr, $why:expr) => {
-        if !$cond {
-            eprintln!("SKIP whip_ingest: {}", $why);
-            return;
-        }
-    };
+fn browser_ready() -> bool {
+    test_fixtures::process::browser::ready("whip_ingest", &assets_dir(), &[])
 }
 
 /// The measured result `tests/assets/whip_publish.mjs` prints as JSON.
@@ -119,7 +103,7 @@ struct WhipPublishResult {
 /// Shell out to the node/Playwright harness, returning its parsed JSON
 /// result. Panics (a genuine test failure, not a skip) if the child process
 /// itself couldn't be run or didn't print valid JSON -- by the time this is
-/// called, [`harness_ready`]/[`node_available`] have already confirmed the
+/// called, [`browser_ready`] have already confirmed the
 /// prerequisites are in place.
 fn run_whip_publish_check(whip_url: &str) -> WhipPublishResult {
     let output = Command::new("node")
@@ -175,12 +159,9 @@ async fn poll_until_extinf(client: &reqwest::Client, playlist_url: &str) -> Stri
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_browser_whip_publish_produces_llhls_segments() {
-    skip_unless!(node_available(), "node not on PATH");
-    skip_unless!(
-        harness_ready(),
-        "tests/assets/node_modules/playwright missing -- run `bun install` (or `npm install`) \
-         in multimux/tests/assets/ first"
-    );
+    if !browser_ready() {
+        return;
+    }
 
     let (bind_addr, bind_listener) = bind_tcp();
     let (whip_addr, whip_listener) = bind_tcp_addr();
@@ -264,12 +245,9 @@ async fn real_browser_whip_publish_produces_llhls_segments() {
 /// every session was fed a route-start clock and reaped on its first feed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_browser_whip_publish_after_the_connect_budget_still_produces_segments() {
-    skip_unless!(node_available(), "node not on PATH");
-    skip_unless!(
-        harness_ready(),
-        "tests/assets/node_modules/playwright missing -- run `bun install` (or `npm install`) \
-         in multimux/tests/assets/ first"
-    );
+    if !browser_ready() {
+        return;
+    }
 
     let (bind_addr, bind_listener) = bind_tcp();
     let (whip_addr, whip_listener) = bind_tcp_addr();
