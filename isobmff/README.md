@@ -39,7 +39,7 @@ for item in BoxIter::new(&bytes) {
 ## What is typed
 
 <!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
-**700** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **399** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
+**709** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **390** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
 
 | Area | Codes | Fields, types, standards |
 |---|---|---|
@@ -98,7 +98,7 @@ for item in BoxIter::new(&bytes) {
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
 | ISO/IEC 14496-12:2026 (ISOBMFF) | Every box type of the registry as a typed box (sections 4.2, 7.3.4, 8.11, 8.15: movie, track, sample table, fragments, items, sample group boxes, `emsg`), a streaming reader, and progressive and fragmented writers. Eight boxes of other specifications are typed from the text alone, no real file (listed in COVERAGE.md) | both | none known (not compared with the text) |
-| ISO/IEC 14496-12:2026, clause 10 | Sample group descriptions: `roll` and `prol` field by field; `rap `, `tele`, `sap `, `edrp`, `alst`, `it35`, `esgh`, `rash` by name, their entries as bytes | both | typed fields of those eight, and of the preselection entity group (`prsl`) |
+| ISO/IEC 14496-12:2026, clause 10 | Sample group descriptions: `roll`, `prol`, `rap `, `tele`, `sap `, `edrp`, `alst`, `it35`, `esgh` and `rash` field by field; the `prsl` preselection entity group | both | none known (not compared with the text) |
 | ISO/IEC 14496-14:2003 | `iods` | both | the rest of the standard |
 | ISO/IEC 14496-15:2017 | Configuration boxes `avcC`, `hvcC`, `vvcC` and the visual and audio sample entries that carry them | both | the 2022 and 2024 editions (not held); `vvcC` rests on GPAC and FFmpeg output and MPEG conformance files, not on the edition |
 | ISO/IEC 14496-30:2018 | `stpp`, `wvtt` with `vttC`, `vttc`, `vtte`, `vtta`, `payl`, `sttg`, `iden`, checked against MPEG conformance files and GPAC | both | `vlab` is kept as bytes (one source); text not held, clause numbers from previews |
