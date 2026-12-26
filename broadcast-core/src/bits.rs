@@ -223,12 +223,15 @@ impl<'a> BitReader<'a> {
             return Err(read_short(what, need, remaining));
         }
         let mut value: u64 = 0;
-        for _ in 0..n {
+        let mut left = need;
+        while left > 0 {
             let byte = self.data[self.bit_pos / BITS_PER_BYTE];
-            let bit_index = BYTE_MSB_INDEX - (self.bit_pos % BITS_PER_BYTE); // MSB first within the byte
-            let bit = (byte >> bit_index) & 1;
-            value = (value << 1) | u64::from(bit);
-            self.bit_pos += 1;
+            let available = BITS_PER_BYTE - (self.bit_pos % BITS_PER_BYTE);
+            let take = left.min(available);
+            let bits = (byte >> (available - take)) & (u8::MAX >> (BITS_PER_BYTE - take));
+            value = (value << take) | u64::from(bits);
+            self.bit_pos += take;
+            left -= take;
         }
         Ok(value)
     }
