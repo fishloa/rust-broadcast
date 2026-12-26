@@ -106,9 +106,8 @@ fn profile_level_id(config_hex: &str) -> Option<u8> {
         index => *SAMPLING_FREQUENCIES.get(index as usize)?,
     };
     let levels = match read(CHANNEL_CONFIGURATION_BITS)? {
-        0 => return None,
-        ..=STEREO_CHANNEL_CONFIGURATION => profile.stereo,
-        ..=SURROUND_CHANNEL_CONFIGURATION => profile.five_channel,
+        1..=STEREO_CHANNEL_CONFIGURATION => profile.stereo,
+        n if (1..=SURROUND_CHANNEL_CONFIGURATION).contains(&n) => profile.five_channel,
         _ => return None,
     };
     levels

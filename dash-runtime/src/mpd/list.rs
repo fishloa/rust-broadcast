@@ -30,10 +30,10 @@ pub fn importable_at(mpd: &Mpd, now: Option<jiff::Timestamp>) -> bool {
             .essential_properties
             .iter()
             .all(broadcast_dash::descriptors::essential_understood)
-        && !mpd
+        && mpd
             .availability_end_time
             .zip(now)
-            .is_some_and(|(end, now)| end < now)
+            .is_none_or(|(end, now)| now <= end)
 }
 
 /// 5.3.2.6.3 step 3e: the imported MPD's MPD-level and Period-level
