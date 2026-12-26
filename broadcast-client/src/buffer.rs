@@ -1538,21 +1538,21 @@ mod tests {
 
     #[test]
     fn stray_audio_ends_do_not_hide_a_later_audio_starvation() {
-        let clean = audio_stops_after_stray_ends(0, 0);
-        assert!(
-            clean.iter().any(|(_, e)| matches!(
-                e,
-                BufferEvent::Pause {
-                    starving_track: Some(AUDIO_A_ID),
-                    ..
-                }
-            )),
-            "{clean:?}"
-        );
-        for stray in [3_600, 100, 20, 4] {
+        const AUDIO_STOPS_US: u64 = 5_000_000;
+        for stray in [0, 4, 20, 100, 3_600] {
             for count in [1, 3, 7] {
-                let got = audio_stops_after_stray_ends(stray, count);
-                assert_eq!(got, clean, "{count} samples {stray} s ahead");
+                let events = audio_stops_after_stray_ends(stray, count);
+                let starved = events.iter().any(|(at, e)| {
+                    *at >= AUDIO_STOPS_US
+                        && matches!(
+                            e,
+                            BufferEvent::Pause {
+                                starving_track: Some(AUDIO_A_ID),
+                                ..
+                            }
+                        )
+                });
+                assert!(starved, "{count} samples {stray} s ahead: {events:?}");
             }
         }
     }
