@@ -85,6 +85,7 @@ mod tests {
         assert!(!observe(&mut window, 9..13));
         assert!(!observe(&mut window, 9..13));
         assert!(observe(&mut window, 9..13));
+        assert!(!observe(&mut window, 4..8));
         assert!(
             observe(&mut window, 10..14),
             "four chunks are now the usual"

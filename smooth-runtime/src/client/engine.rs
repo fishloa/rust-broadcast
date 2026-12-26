@@ -364,6 +364,7 @@ impl SmoothClient {
                         self.issue_fragment(si, chunk);
                     } else {
                         waiting.put_back(chunk);
+                        self.skip_lost(Vec::new());
                     }
                 }
             }
@@ -542,7 +543,6 @@ impl SmoothClient {
         let missing = FetchFailure { status }.is_not_found();
         if self.is_live && missing && matches!(self.manifest, ManifestCursor::Idle) {
             self.manifest_at = Some(now);
-            self.early = false;
         }
         self.streams[si].cursor = Cursor::RetryWait { chunk };
         self.outputs.push_back(Output::Retry(Retry::Fragment {
@@ -824,15 +824,12 @@ impl SmoothClient {
         if manifest.is_live && self.follow_restart(now) {
             broken.extend(self.rejoin(manifest));
         }
-        if self.skip_lost(&mut broken) {
-            self.discontinuity(&broken);
-        }
+        self.skip_lost(broken);
     }
 
     /// Each stream whose next chunk has left the server gives it up and joins its live edge, as
-    /// at the start; it is added to `broken`. Returns false when the caller's policy ended the
-    /// session.
-    fn skip_lost(&mut self, broken: &mut Vec<usize>) -> bool {
+    /// at the start: a break, like those of the streams in `broken`.
+    fn skip_lost(&mut self, mut broken: Vec<usize>) {
         for si in 0..self.streams.len() {
             let stream = &mut self.streams[si];
             if stream.abandoned || !stream.skip_lost(self.config.live_join_fragments) {
@@ -842,10 +839,10 @@ impl SmoothClient {
             let stream = StreamId::new(si);
             let status = None;
             if !self.dropped(Dropped::Fragment { stream, status }) {
-                return false;
+                return;
             }
         }
-        true
+        self.discontinuity(&broken);
     }
 
     /// Put out a discontinuity for a break in `streams`, unless each of them has had one since
@@ -1163,16 +1160,11 @@ impl SmoothClient {
     }
 
     /// Whether a newer manifest is needed: a stream waits for one, and no other is busy with
-    /// fetches that succeed. A stream whose fetches failed neither holds the others up nor waits
-    /// for them.
+    /// fetches that succeed. One whose fetches fail does not hold the others up.
     fn waits_for_manifest(&self) -> bool {
         let playing = || self.streams.iter().filter(|s| !s.abandoned);
-        let mut waiting = playing().filter(|s| s.waits_for_manifest()).peekable();
-        let busy = playing().any(|s| !s.stalled && !s.waits_for_manifest());
-        if busy {
-            return waiting.any(|s| s.stalled);
-        }
-        waiting.peek().is_some() || playing().next().is_none()
+        let waits = playing().any(Stream::waits_for_manifest) || playing().next().is_none();
+        waits && playing().all(|s| s.stalled || s.waits_for_manifest())
     }
 
     fn refresh_wait_us(&self) -> u64 {

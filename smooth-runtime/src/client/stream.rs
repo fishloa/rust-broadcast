@@ -176,7 +176,6 @@ impl Stream {
     /// given up.
     pub(crate) fn rejoin(&mut self, chunks: Vec<Chunk>) {
         self.timeline.restart(self.known_end);
-        self.window = Window::default();
         self.listed = Listed::Current;
         self.cursor = Cursor::Idle;
         self.failures.reset();

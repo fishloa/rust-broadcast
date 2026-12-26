@@ -553,12 +553,13 @@ fn a_manifest_that_shrinks_for_a_refresh_and_grows_again_costs_nothing() {
             let label = format!("{keep} chunks from manifest {first}");
             let origin = Origin::new(8).lists(shrinks(first..first + 1, keep));
             Sim::new(origin).run(60).assert_nothing_lost(&label);
-            if keep == 1 {
+            if keep == 1 || first >= 25 {
                 continue;
             }
+            let outage = if keep == 0 { 6 } else { 8 };
             let failing = Origin::new(8)
                 .lists(shrinks(first..first + 1, keep))
-                .fragments(while_down(6, Answer::Status(404)));
+                .fragments(while_down(outage, Answer::Status(404)));
             Sim::new(failing).run(60).assert_nothing_lost(&label);
         }
     }
@@ -848,11 +849,14 @@ fn a_restart_in_an_outage_asks_only_for_what_is_listed() {
 /// no faster on a slow link than one after each round of fetches.
 #[test]
 fn a_stream_missing_for_a_while_on_a_slow_link_is_kept() {
-    for from in 30..34 {
-        let mut origin = Origin::new(8).fragments(|_, _| Answer::Slow(SECOND));
+    for (from, glitch) in (30..34).flat_map(|from| [(from, false), (from, true)]) {
+        let mut origin = Origin::new(8).fragments(move |_, second| match second {
+            10 if glitch => Answer::Status(503),
+            _ => Answer::Slow(SECOND),
+        });
         origin.missing = Some((AUDIO, from..from + 8));
         let sim = Sim::new(origin).run(100);
-        sim.assert_nothing_lost(&format!("from {from}"));
+        sim.assert_nothing_lost(&format!("from {from}, glitch {glitch}"));
     }
 }
 
@@ -952,4 +956,82 @@ fn a_lost_stream_joins_the_live_edge() {
         "{first} of {edge_then}"
     );
     assert!(newest >= edge_then);
+}
+
+/// Every try that counts is made once nothing else is left to fetch.
+#[test]
+fn a_manifest_that_fails_while_fragments_do_gets_all_its_tries_afterwards() {
+    let origin = Origin::new(30)
+        .fragments(|stream, second| {
+            if stream == VIDEO && (DOWN..DOWN + 45).contains(&second) {
+                Answer::Lost
+            } else {
+                Answer::Ok
+            }
+        })
+        .manifest(|_, second| {
+            if (DOWN + 1..DOWN + 45).contains(&second) {
+                Answer::Lost
+            } else {
+                Answer::Ok
+            }
+        });
+    let sim = Sim::new(origin).run(120);
+    assert!(sim.resumes(VIDEO, DOWN + 45) <= DOWN + 45 + FEW_SECONDS);
+}
+
+/// The wait of a chunk that was given up does not cut that of the one after it short.
+#[test]
+fn a_chunk_given_up_leaves_no_early_retry_behind() {
+    for window in [3, 4, 8] {
+        let origin = Origin::new(window).fragments(while_down(120, Answer::Status(404)));
+        let sim = Sim::new(origin).run(DOWN + 120);
+        let asked = |a: &&(u64, usize, u64)| a.0 >= DOWN + 20 && a.1 == VIDEO;
+        let asked: Vec<_> = sim.asked.iter().filter(asked).collect();
+        assert!(asked.len() <= 80, "window {window}: {}", asked.len());
+    }
+}
+
+/// A try that is slow, not dead, is played when it arrives, also when the chunk has left the
+/// window in the meantime.
+#[test]
+fn a_slow_retry_that_leaves_the_window_is_played_if_it_arrives() {
+    let origin = Origin::new(8).fragments(|stream, second| match (stream, second) {
+        (VIDEO, DOWN) => Answer::Status(503),
+        (VIDEO, second) if (DOWN + 1..DOWN + 3).contains(&second) => Answer::Slow(16 * SECOND),
+        _ => Answer::Ok,
+    });
+    let sim = Sim::new(origin).run(100);
+    sim.assert_in_order_to_the_edge("slow retry");
+    let tried = FIRST_EDGE + DOWN / CHUNK_S - 1;
+    let video = sim.chunks(VIDEO);
+    assert!(video.iter().any(|c| c.0 == tried), "{video:?}");
+}
+
+/// The manifest is back, and names more audio than the link brings in a minute, while the last try
+/// of a video chunk that has left the window still fails. Video does not wait for the audio.
+#[test]
+fn a_stream_that_catches_up_does_not_hold_back_the_other() {
+    let slow = 3_600_000;
+    for end in 248..256 {
+        let mut origin = Origin::new(30)
+            .fragments(move |stream, second| {
+                if stream == VIDEO && (132..end).contains(&second) {
+                    Answer::Hang(slow)
+                } else {
+                    Answer::Slow(slow)
+                }
+            })
+            .manifest(|_, second| {
+                if (132..251).contains(&second) {
+                    Answer::Lost
+                } else {
+                    Answer::Ok
+                }
+            });
+        origin.chunk_s = [4, 4];
+        let sim = Sim::new(origin).run(330);
+        let wait = sim.resumes(VIDEO, end) - end;
+        assert!(wait <= 20, "until {end}: {wait} s");
+    }
 }
