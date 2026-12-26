@@ -999,8 +999,14 @@ fn a_media_time_that_goes_back_is_played_on() {
         }
         assert!(sim.fatal().is_none(), "listed {listed}: {:?}", sim.fatal());
         assert!(longest <= most, "listed {listed}: {longest} s");
-        let discontinuities = sim.count(|e| matches!(e, Event::Discontinuity));
-        assert_eq!(discontinuities, 1, "listed {listed}");
+        let started: Vec<usize> = (0..sim.events.len())
+            .filter(|&i| matches!(sim.events[i], Event::Variants(_)))
+            .collect();
+        assert_eq!(started.len(), 2, "listed {listed}: started {started:?}");
+        let next = sim.events[started[1]..]
+            .iter()
+            .find(|e| matches!(e, Event::Discontinuity | Event::Sample { .. }));
+        assert_eq!(next, Some(&Event::Discontinuity), "listed {listed}");
         let mut played = served.borrow().clone();
         let answered = played.len();
         played.sort_unstable();
