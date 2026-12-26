@@ -65,13 +65,6 @@ const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 /// Segments by which a wholly older view has to move on to be a live timeline of
 /// its own: the distance a client starts from the end of one (RFC 8216 §6.3.3).
 const OLDER_VIEW_SEGMENTS: u64 = 3;
-/// Target Durations without new media after which an undated older list is played after all:
-/// one less than a client starts behind the live edge (RFC 8216 §6.3.3), so that waiting for a
-/// newer list never uses up what is buffered.
-const OLDER_LIST_TARGET_DURATIONS: u32 = 2;
-/// Delta updates refused in a row after which the client asks for full playlists only: one is
-/// what an outage costs, two are an origin whose deltas do not work.
-const MAX_DELTA_REFUSALS: u32 = 2;
 
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
@@ -113,6 +106,12 @@ const CLIENT_MAX_REMEMBERED_SEGMENTS_DEVICE: usize = 256;
 const CLIENT_MAX_REMEMBERED_SEGMENTS_SERVER: usize = 1024;
 /// Headend: the same.
 const CLIENT_MAX_REMEMBERED_SEGMENTS_HEADEND: usize = 1024;
+/// Every profile: one less than the three Target Durations a client starts behind the live edge
+/// (RFC 8216 §6.3.3), so that waiting for a newer list does not use up what is buffered.
+const CLIENT_MAX_OLDER_LIST_TARGETS: u32 = 2;
+/// Every profile: one refused delta is what an outage costs, two are an origin whose deltas do
+/// not work.
+const CLIENT_MAX_DELTA_REFUSALS: u32 = 2;
 /// Embedded: a short reload cap. No run-time cost: a timing or retry count.
 const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the usual player reload cap.
@@ -259,6 +258,13 @@ pub struct ClientBounds {
     /// playlist without dates is told from an origin that restarted; zero takes every such
     /// playlist for a restart.
     pub max_remembered_segments: usize,
+    /// Target Durations without new media for which an undated older list is left alone, at
+    /// most [`Self::max_copy_lag`]; after that it is played if it moves on. More repeats fewer
+    /// segments between edges of different age, and joins an origin that restarted later.
+    pub max_older_list_targets: u32,
+    /// Playlist deltas refused in a row, because they do not apply or are no playlist, after
+    /// which only full playlists are asked for; zero never asks for a delta.
+    pub max_delta_refusals: u32,
     /// The non-blocking reload cadence is the Target Duration divided by this
     /// (RFC 8216 section 4.3.3.1 allows no more than one reload per Target
     /// Duration).
@@ -344,6 +350,8 @@ impl ClientBounds {
                 CLIENT_MAX_REMEMBERED_SEGMENTS_SERVER,
                 CLIENT_MAX_REMEMBERED_SEGMENTS_HEADEND,
             ),
+            max_older_list_targets: CLIENT_MAX_OLDER_LIST_TARGETS,
+            max_delta_refusals: CLIENT_MAX_DELTA_REFUSALS,
             max_reload_wait: profile.select(
                 CLIENT_MAX_RELOAD_WAIT_EMBEDDED,
                 CLIENT_MAX_RELOAD_WAIT_DEVICE,
@@ -452,6 +460,20 @@ impl ClientBounds {
     #[must_use]
     pub const fn with_max_remembered_segments(mut self, max_remembered_segments: usize) -> Self {
         self.max_remembered_segments = max_remembered_segments;
+        self
+    }
+
+    /// Replace [`Self::max_older_list_targets`].
+    #[must_use]
+    pub const fn with_max_older_list_targets(mut self, max_older_list_targets: u32) -> Self {
+        self.max_older_list_targets = max_older_list_targets;
+        self
+    }
+
+    /// Replace [`Self::max_delta_refusals`].
+    #[must_use]
+    pub const fn with_max_delta_refusals(mut self, max_delta_refusals: u32) -> Self {
+        self.max_delta_refusals = max_delta_refusals;
         self
     }
 
@@ -1843,7 +1865,7 @@ impl HlsClient {
     /// Feed a freshly fetched Media Playlist response that arrived at `now`.
     ///
     /// An older list without dates, of segments listed before, is left alone while newer media
-    /// came within the last two Target Durations: it is the answer of an edge that is behind.
+    /// came within [`ClientBounds::max_older_list_targets`]: it is the answer of an edge that is behind.
     ///
     /// # Errors
     /// [`Error::PlaylistNotUtf8`] / [`Error::PlaylistParse`] on malformed
@@ -1901,7 +1923,7 @@ impl HlsClient {
                 .is_some();
             let skip = can_skip
                 && self.last_full_playlist.is_some()
-                && self.delta_refusals < MAX_DELTA_REFUSALS;
+                && self.delta_refusals < self.bounds.max_delta_refusals;
             self.delta_asked = skip;
             self.pending_actions
                 .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
@@ -2192,7 +2214,7 @@ impl HlsClient {
         }
     }
 
-    /// Whether new media came within [`OLDER_LIST_TARGET_DURATIONS`] before `now`.
+    /// Whether new media came within [`ClientBounds::max_older_list_targets`] before `now`.
     fn media_came_lately(&self, now: Instant) -> bool {
         let (Some(held), Some(at)) = (
             &self.last_full_playlist,
@@ -2201,7 +2223,7 @@ impl HlsClient {
             return false;
         };
         let patience = Duration::from_secs(u64::from(held.target_duration.max(1)))
-            .saturating_mul(OLDER_LIST_TARGET_DURATIONS)
+            .saturating_mul(self.bounds.max_older_list_targets)
             .min(self.bounds.max_copy_lag);
         now.saturating_duration_since(at) < patience
     }

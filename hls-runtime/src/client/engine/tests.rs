@@ -20,6 +20,8 @@ fn tests_bounds() -> ClientBounds {
         max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
         max_copy_lag: Duration::from_secs(120),
         max_remembered_segments: 256,
+        max_older_list_targets: 2,
+        max_delta_refusals: 2,
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
         max_outstanding_resource_fetches: NonZeroUsize::MAX,
