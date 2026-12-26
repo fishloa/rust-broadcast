@@ -533,6 +533,28 @@ impl<const N: usize> Concat for [Vec<Event>; N] {
     }
 }
 
+/// The same, but the audio stays: it comes later than the video by more than the
+/// gap that is allowed, and the video that waits for its key frame has been on
+/// the audio's timeline all the time.
+#[test]
+fn a_new_video_track_stays_in_step_with_late_audio() {
+    let (v1, a1) = main_sources();
+    let v2 = renamed(&v1, NEW_VIDEO);
+    for behind in [1_300, 2_500] {
+        let mut events = v1.play(0, 5_300);
+        events.push(Event::Remove(5_300, VIDEO));
+        events.push(Event::Add(5_300, Box::new(v2.spec.clone())));
+        events.extend(v2.play(5_300, 14_000));
+        events.extend(late(a1.play(0, 14_000), behind));
+        let specs = vec![v1.spec.clone(), a1.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        let source = sorted([v2.play(6_000, 14_000), a1.play(0, 14_000)].concat_events());
+        let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], 6_000);
+        let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 6_000);
+        assert!((audio - video).abs() <= 60, "{behind}: {audio} {video}");
+    }
+}
+
 /// A new clock and new ids: the output goes on where it was, not at the new
 /// time.
 #[test]
