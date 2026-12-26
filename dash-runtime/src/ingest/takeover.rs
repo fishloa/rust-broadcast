@@ -124,6 +124,9 @@ struct Track {
     /// or started again.
     posted: bool,
     since: Instant,
+    /// When its last segment began.
+    began: Option<Instant>,
+    /// When its last media arrived.
     media: Option<Instant>,
     cadence: VecDeque<Duration>,
 }
@@ -134,6 +137,7 @@ impl Track {
             header: None,
             posted: false,
             since: now,
+            began: None,
             media: None,
             cadence: VecDeque::new(),
         }
@@ -322,6 +326,7 @@ impl Takeover {
             },
         );
         if let Some(track) = self.running.as_mut().and_then(|r| r.tracks.get_mut(track)) {
+            track.began = Some(now);
             track.hear(now);
         }
     }
@@ -383,6 +388,16 @@ impl Takeover {
         after(track.last_heard(), self.patience(id))
     }
 
+    /// Whether `track` goes on after `since`: it began a segment, or an upload
+    /// begun before still delivers when it should have been silent. What
+    /// arrives sooner may be the last bytes of a source that is gone.
+    fn went_on(&self, id: &str, track: &Track, since: Instant) -> bool {
+        track.began.is_some_and(|at| at > since)
+            || track
+                .media
+                .is_some_and(|at| at > after(since, self.patience(id)))
+    }
+
     fn is_live(&self, upload: &Upload, now: Instant) -> bool {
         after(upload.heard, self.timings.max_silence) > now
     }
@@ -409,8 +424,8 @@ impl Takeover {
         };
         let went_on = self.running.as_ref().is_some_and(|r| {
             r.tracks
-                .values()
-                .any(|t| t.media.is_some_and(|at| at > since))
+                .iter()
+                .any(|(id, track)| self.went_on(id, track, since))
         });
         if went_on {
             self.proposal = None;
@@ -485,8 +500,7 @@ impl Takeover {
         }
         if let Some(track) = current
             && track.header.as_ref() != Some(body)
-            && (track.media.is_some_and(|at| at > since)
-                || self.upload_refuses(id, track, since, now))
+            && (self.went_on(id, track, since) || self.upload_refuses(id, track, since, now))
         {
             return Ok(Offer::Running);
         }
@@ -587,8 +601,10 @@ impl Takeover {
             };
             track.cadence.clone_from(&old.cadence);
             track.media = None;
+            track.began = None;
             if track.header.is_some() && track.header == old.header {
                 track.media = old.media;
+                track.began = old.began;
                 unchanged.push(id.clone());
             }
         }
