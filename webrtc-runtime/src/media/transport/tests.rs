@@ -15,6 +15,9 @@ fn test_bounds() -> MediaTransportBounds {
         timer_floor: core::time::Duration::from_millis(1),
         replay_window: MIN_REPLAY_WINDOW,
         max_consecutive_bad_dtls_records: 8,
+        max_dtls_handshake_message: 16 << 10,
+        max_dtls_handshake_datagrams: 512,
+        max_ssrcs: 8,
     }
 }
 
@@ -41,6 +44,23 @@ fn transport_presets_pin_the_server_and_headend_values() {
             .map(|p| MediaTransportBounds::for_profile(p, epoch).max_remote_candidates_per_ip),
         [8, 14, 20, 20]
     );
+    let dtls_and_ssrcs = Profile::ALL.map(|p| {
+        let bounds = MediaTransportBounds::for_profile(p, epoch);
+        (
+            bounds.max_dtls_handshake_message,
+            bounds.max_dtls_handshake_datagrams,
+            bounds.max_ssrcs,
+        )
+    });
+    assert_eq!(
+        dtls_and_ssrcs,
+        [
+            (8 << 10, 128, 16),
+            (16 << 10, 256, 32),
+            (16 << 10, 512, 64),
+            (16 << 10, 512, 64),
+        ]
+    );
 }
 
 #[test]
@@ -54,6 +74,9 @@ fn transport_caps_grow_with_the_profile() {
             l.max_remote_candidates_per_ip,
             l.replay_window,
             l.max_consecutive_bad_dtls_records,
+            l.max_dtls_handshake_message,
+            l.max_dtls_handshake_datagrams,
+            l.max_ssrcs,
         ]
     });
     assert!(
@@ -134,6 +157,22 @@ fn a_bound_that_cannot_work_is_refused_when_the_transport_is_built() {
             ..
         }))
     ));
+    for (field, bounds) in [
+        (
+            "max_dtls_handshake_message",
+            test_bounds().with_max_dtls_handshake_message(0),
+        ),
+        (
+            "max_dtls_handshake_datagrams",
+            test_bounds().with_max_dtls_handshake_datagrams(0),
+        ),
+        ("max_ssrcs", test_bounds().with_max_ssrcs(0)),
+    ] {
+        assert!(matches!(
+            refused(bounds),
+            Some(Error::Media(MediaError::InvalidBounds { field: refused, .. })) if refused == field
+        ));
+    }
     assert!(
         refused(MediaTransportBounds {
             timer_floor: Duration::from_nanos(1),
@@ -1016,10 +1055,10 @@ fn encrypt_rtp_before_handshake_errors() {
 const OTHER_MASTER_KEY: [u8; 16] = [0xFF; 16];
 const OTHER_MASTER_SALT: [u8; 14] = [0xFF; 14];
 
-fn b3_srtp_context() -> SrtpContext {
+fn srtp_context(key: &[u8; 16], salt: &[u8; 14]) -> SrtpContext {
     SrtpContext::new(
-        &APPENDIX_B3_MASTER_KEY,
-        &APPENDIX_B3_MASTER_SALT,
+        key,
+        salt,
         ProtectionProfile::Aes128CmHmacSha1_80,
         None,
         None,
@@ -1028,16 +1067,23 @@ fn b3_srtp_context() -> SrtpContext {
     .unwrap()
 }
 
-fn other_srtp_context() -> SrtpContext {
-    SrtpContext::new(
-        &OTHER_MASTER_KEY,
-        &OTHER_MASTER_SALT,
-        ProtectionProfile::Aes128CmHmacSha1_80,
-        None,
-        None,
-        test_crypto().crypto(),
-    )
-    .unwrap()
+fn srtp_reader(key: &[u8; 16], salt: &[u8; 14]) -> SrtpReader {
+    let keys = ReadKeys {
+        key: key.to_vec(),
+        salt: salt.to_vec(),
+        profile: ProtectionProfile::Aes128CmHmacSha1_80,
+        crypto: test_crypto(),
+    };
+    let bounds = test_bounds();
+    SrtpReader::new(keys, bounds.replay_window, bounds.max_ssrcs).unwrap()
+}
+
+fn b3_srtp_context() -> SrtpContext {
+    srtp_context(&APPENDIX_B3_MASTER_KEY, &APPENDIX_B3_MASTER_SALT)
+}
+
+fn b3_srtp_reader() -> SrtpReader {
+    srtp_reader(&APPENDIX_B3_MASTER_KEY, &APPENDIX_B3_MASTER_SALT)
 }
 
 /// Builds a `MediaTransport` via the real constructor, then seeds
@@ -1050,7 +1096,7 @@ fn transport_with_completed_handshake(setup: SetupRole) -> (MediaTransport, Sock
     let peer: SocketAddr = "127.0.0.1:5000".parse().unwrap();
     mt.dtls_peer = Some(peer);
     mt.selected_pair_addr = Some(peer);
-    mt.srtp_read = Some(b3_srtp_context());
+    mt.srtp_read = Some(b3_srtp_reader());
     mt.srtp_write = Some(b3_srtp_context());
     (mt, peer)
 }
@@ -1179,7 +1225,7 @@ fn decrypted_rtp_preserves_the_header_extension() {
     let mut pkt = rtp_test_packet(0);
     pkt.extension = Some(rtp_packet::HeaderExtension {
         profile_id: 0xBEDE,
-        data: &[0xDE, 0xAD, 0xBE, 0xEF],
+        data: &[0x12, 0xAD, 0xBE, 0xEF],
     });
     let ciphertext = oracle
         .encrypt_rtp(&pkt.try_to_bytes().unwrap())
@@ -1196,7 +1242,7 @@ fn decrypted_rtp_preserves_the_header_extension() {
                 .as_ref()
                 .expect("extension must not be dropped");
             assert_eq!(ext.profile_id, 0xBEDE);
-            assert_eq!(ext.data, vec![0xDE, 0xAD, 0xBE, 0xEF]);
+            assert_eq!(ext.data, vec![0x12, 0xAD, 0xBE, 0xEF]);
         }
         other => panic!("expected exactly one MediaEvent::Rtp, got {other:?}"),
     }
@@ -1221,7 +1267,7 @@ fn authenticated_bare_feedback_srtcp_decodes_as_rtcp_unknown_forged_is_an_error(
     // an `AuthFailure` event, not `Err` (audit run-09 W20): anyone can
     // send a byte in the SRTP/SRTCP band, so this is the expected
     // outcome for spoofed traffic, not a transport error.
-    let mut forger = other_srtp_context();
+    let mut forger = srtp_context(&OTHER_MASTER_KEY, &OTHER_MASTER_SALT);
     let forged = forger.encrypt_rtcp(&PLI).unwrap().to_vec();
     let events = mt
         .handle_datagram(peer, &forged, test_now())
@@ -1499,9 +1545,9 @@ fn retired_read_context_recovers_packet_that_fails_the_new_key() {
     // completed": `srtp_read` is the *new* key, `retired_srtp_read` is
     // the *old* one, both present at once — the exact window RFC 5764
     // §5.2 describes.
-    mt.srtp_read = Some(other_srtp_context());
+    mt.srtp_read = Some(srtp_reader(&OTHER_MASTER_KEY, &OTHER_MASTER_SALT));
     mt.retired_srtp_read = Some((
-        b3_srtp_context(),
+        b3_srtp_reader(),
         mt.now_at(test_now()) + RETIRED_KEY_RETENTION,
     ));
 

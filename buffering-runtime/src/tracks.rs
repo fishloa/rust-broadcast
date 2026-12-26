@@ -61,6 +61,17 @@
 //! delivering for a bounded wait), so a start/resume is never granted before the
 //! floor could have been learnt.
 //!
+//! **Origin.** The fill is measured from the earliest first report. A first
+//! report further than `granularity_hold` from the PCR of the moment is a
+//! straggler of an older timeline or corrupt: the start of its track moves to
+//! the first report that is near the PCR. A track that never is keeps its
+//! first report, and without a PCR every report counts as near.
+//!
+//! **Slots.** At the cap a new track takes the slot of the track that has been
+//! silent longest, if that one was never registered and has been silent for the
+//! silence timeout plus the longest interval it ever showed between deliveries
+//! (or, with no interval known, until its granularity memory has lapsed).
+//!
 //! All position comparisons are wrap-safe (`broadcast_common::clock33`).
 
 use core::time::Duration;
@@ -90,6 +101,10 @@ fn before(a: Clock27, b: Clock27) -> bool {
     pcr_signed_distance(a.ticks(), b.ticks()) > 0
 }
 
+fn distance(a: Clock27, b: Clock27) -> Duration {
+    micros_as_duration(pcr_signed_distance(a.ticks(), b.ticks()).unsigned_abs() / TICKS_PER_US)
+}
+
 /// Delivery-instant bookkeeping for the granularity measurement.
 #[derive(Clone, Copy, Debug)]
 struct Step {
@@ -117,6 +132,8 @@ pub(crate) struct StepRules {
     /// Number of `on_chunk` calls so far: the delivery-window counter. 0 means
     /// the caller does not use chunk calls (time-based coalescing applies).
     pub(crate) epoch: u64,
+    /// The latest PCR of the current timeline.
+    pub(crate) pcr: Option<Clock27>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +141,11 @@ struct Track {
     id: u32,
     registered: bool,
     end: Option<Clock27>,
+    /// First end, or the first one near the PCR.
+    start: Option<Clock27>,
+    start_is_near: bool,
+    /// Longest interval between two deliveries so far.
+    longest_wait: Option<Duration>,
     /// Arrival time of the last delivery, or of the registration while none.
     seen_at: Instant,
     step: Option<Step>,
@@ -219,6 +241,10 @@ pub(crate) struct TrackSet {
     /// starts (a registration made before any media carries a clock that has
     /// not started, so it cannot be the origin).
     first_delivery: Option<Instant>,
+    /// Arrival time of the most recent report, kept or refused.
+    last_report: Option<Instant>,
+    /// A track's start moved since the last (re)start.
+    moved: bool,
 }
 
 impl TrackSet {
@@ -230,6 +256,8 @@ impl TrackSet {
             gran_decay,
             last_delivery: None,
             first_delivery: None,
+            last_report: None,
+            moved: false,
         }
     }
 
@@ -241,6 +269,35 @@ impl TrackSet {
         self.v.clear();
         self.last_delivery = None;
         self.first_delivery = None;
+        self.last_report = None;
+        self.moved = false;
+    }
+
+    /// At the cap, free the slot an unknown `id` needs (see the module docs).
+    /// Silence is measured to the previous report on any track, a refused one
+    /// included, so a global gap ends no track.
+    pub(crate) fn make_room(&mut self, id: u32, silence: Duration) {
+        if self.v.len() < self.max_tracks || self.v.iter().any(|t| t.id == id) {
+            return;
+        }
+        let Some(clock) = self.last_report else {
+            return;
+        };
+        let lapsed = self.gran_hold.saturating_add(self.gran_decay).max(silence);
+        let ended = |t: &Track| {
+            let patience = t.longest_wait.map_or(lapsed, |w| silence.saturating_add(w));
+            !t.registered && clock.saturating_duration_since(t.seen_at) >= patience
+        };
+        let oldest = self
+            .v
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| ended(t))
+            .min_by_key(|(_, t)| t.seen_at)
+            .map(|(i, _)| i);
+        if let Some(i) = oldest {
+            self.v.remove(i);
+        }
     }
 
     fn slot(&mut self, id: u32, now: Instant) -> Option<&mut Track> {
@@ -254,6 +311,9 @@ impl TrackSet {
                     id,
                     registered: false,
                     end: None,
+                    start: None,
+                    start_is_near: false,
+                    longest_wait: None,
                     seen_at: now,
                     step: None,
                     first_at: now,
@@ -289,9 +349,20 @@ impl TrackSet {
         end: Clock27,
         rules: StepRules,
     ) -> Option<bool> {
+        self.last_report = Some(self.last_report.map_or(now, |l| l.max(now)));
+        let near = rules.pcr.is_none_or(|p| distance(p, end) <= self.gran_hold);
         let t = self.slot(id, now)?;
         let first = t.end.is_none();
         t.end = Some(end);
+        let wait = now.saturating_duration_since(t.seen_at);
+        if !first && !wait.is_zero() {
+            t.longest_wait = Some(t.longest_wait.map_or(wait, |w| w.max(wait)));
+        }
+        let moves = !first && near && !t.start_is_near;
+        if first || moves {
+            t.start = Some(end);
+            t.start_is_near = near;
+        }
         t.seen_at = t.seen_at.max(now);
         if first {
             t.seen_at = now;
@@ -299,6 +370,7 @@ impl TrackSet {
             t.first_at = now;
         }
         t.observe_step(now, end, rules);
+        self.moved |= moves;
         self.last_delivery = Some(self.last_delivery.map_or(now, |l| l.max(now)));
         self.first_delivery.get_or_insert(now);
         Some(first)
@@ -380,11 +452,31 @@ impl TrackSet {
         self.v.retain(|t| t.registered);
         self.last_delivery = None;
         self.first_delivery = None;
+        self.moved = false;
         for t in &mut self.v {
             t.end = None;
+            t.start = None;
             t.step = None;
             t.seen_at = now;
         }
+    }
+
+    /// The last reported end of `id`.
+    pub(crate) fn end_of(&self, id: u32) -> Option<Clock27> {
+        self.v.iter().find(|t| t.id == id)?.end
+    }
+
+    /// The earliest start over the non-excluded tracks, if one moved.
+    pub(crate) fn moved_origin(&self, now: Instant, silence: Duration) -> Option<Clock27> {
+        if !self.moved {
+            return None;
+        }
+        let clock = self.silence_clock(now);
+        self.v
+            .iter()
+            .filter(|t| !self.is_silent(t, &silence, clock))
+            .filter_map(|t| t.start)
+            .reduce(|a, b| if before(b, a) { b } else { a })
     }
 
     /// Earliest end over the non-excluded tracks (see the module docs for the
@@ -425,6 +517,7 @@ impl TrackSet {
 #[cfg(test)]
 mod tests {
     use super::{StepRules, TrackSet};
+    use alloc::vec::Vec;
     use broadcast_common::clock33::Clock27;
     use broadcast_core::stage::Instant;
     use core::time::Duration;
@@ -444,6 +537,7 @@ mod tests {
             max_excess,
             gap_end_at: gap.map(Instant::after_epoch),
             epoch,
+            pcr: None,
         }
     }
 
@@ -717,5 +811,50 @@ mod tests {
             Duration::from_secs(3),
             Duration::MAX
         ));
+    }
+
+    #[test]
+    fn a_registered_track_never_gives_up_its_slot() {
+        let silence = Duration::from_secs(3);
+        let mut s = TrackSet::new(Duration::from_secs(30), Duration::from_secs(30), 2);
+        let r = short(1, None);
+        s.register(1, Instant::ZERO);
+        for ms in (0..200_000).step_by(1_000) {
+            s.deliver(2, Instant::from_millis(ms), clock(ms / 1_000), r);
+        }
+        s.make_room(3, silence);
+        assert_eq!(s.v.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn the_longest_ended_track_gives_way_first() {
+        let mut s = TrackSet::new(Duration::from_secs(30), Duration::from_secs(30), 3);
+        let r = short(1, None);
+        for t in 0..20 {
+            for (id, ends) in [(1, 6), (2, 2), (3, 20)] {
+                if t < ends {
+                    s.deliver(id, Instant::from_millis(t * 1_000), clock(t), r);
+                }
+            }
+        }
+        s.make_room(4, Duration::from_secs(3));
+        assert_eq!(s.v.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn a_rebaseline_forgets_that_a_start_moved() {
+        let silence = Duration::from_secs(3);
+        let mut s = set();
+        let r = StepRules {
+            pcr: Some(clock(100)),
+            ..short(1, None)
+        };
+        s.deliver(1, Instant::ZERO, clock(1), r);
+        s.deliver(1, Instant::from_millis(40), clock(100), r);
+        let now = Instant::from_millis(80);
+        assert_eq!(s.moved_origin(now, silence), Some(clock(100)));
+        s.rebaseline(now);
+        s.deliver(1, now, clock(101), r);
+        assert_eq!(s.moved_origin(now, silence), None);
     }
 }

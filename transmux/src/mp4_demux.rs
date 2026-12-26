@@ -343,6 +343,21 @@ impl Mp4Demux {
         self.reader.is_fragmented()
     }
 
+    /// How many tracks the one `moov` maps, once it has been read, and `None`
+    /// before. Each of them is announced by [`DemuxEvent::TrackAdded`] at its
+    /// first sample or at the end of the input; a second `moov` is an error, so
+    /// no later event adds a track. A track the `moov` could not map is not
+    /// counted.
+    #[must_use]
+    pub fn declared_tracks(&self) -> Option<usize> {
+        let mapped = self
+            .tracks
+            .iter()
+            .filter(|state| state.mapped.is_some())
+            .count();
+        (self.saw_tracks && mapped > 0).then_some(mapped)
+    }
+
     /// Every mapped track's spec, as the `moov` announced it, available as
     /// soon as that `moov` has been parsed (an init alone, no `finish`).
     ///

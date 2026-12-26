@@ -421,3 +421,67 @@ fn a_refused_manifest_does_not_hold_the_tracks() {
     let later = answer(&mut s, at(40_000), |_| StatusCode::OK);
     assert!(later.contains(&"/pp/v/2.m4s".to_owned()), "{later:?}");
 }
+
+/// After a refusal the session can start again as a new one: the probe, the
+/// headers and the manifest go up first and nothing that waited before does.
+#[test]
+fn a_restart_after_a_refusal_starts_the_session_again() {
+    for naming in [CmafNaming::Streams, CmafNaming::Manifest] {
+        let mut s = CmafSender::new(config(naming), tracks(), at(0));
+        s.on_header("v", Bytes::from_static(b"hv"), at(0));
+        s.on_header("a", Bytes::from_static(b"ha"), at(0));
+        let probe = s.poll(at(0)).unwrap();
+        s.on_response(probe.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
+        assert!(s.is_stopped());
+        s.on_segment("v", Bytes::from_static(b"old"), SEG, at(1));
+        s.restart();
+        assert!(!s.is_stopped());
+        s.on_segment("v", Bytes::from_static(b"new-v"), SEG, at(3));
+        s.on_segment("a", Bytes::from_static(b"new-a"), SEG, at(3));
+        let mut bodies = Vec::new();
+        for _ in 0..64 {
+            let Some(request) = s.poll(at(3)) else {
+                break;
+            };
+            bodies.push(request.body.to_vec());
+            s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(3));
+        }
+        assert_eq!(bodies[0], b"hv", "the probe first: {naming:?}");
+        let position = |body: &[u8]| bodies.iter().position(|b| b == body);
+        assert!(position(b"ha") < position(b"new-a"), "{naming:?}");
+        assert!(position(b"hv") < position(b"new-v"), "{naming:?}");
+        assert!(position(b"old").is_none(), "{naming:?}");
+        assert!(position(b"new-v").is_some() && position(b"new-a").is_some());
+        if naming == CmafNaming::Manifest {
+            assert!(
+                bodies.iter().any(|b| b.starts_with(b"<?xml")),
+                "the manifest goes up again"
+            );
+        }
+    }
+}
+
+/// A header one track's receiver refuses does not hold the other track.
+#[test]
+fn a_refused_header_of_one_track_does_not_stop_the_other() {
+    let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
+    s.on_header("v", Bytes::from_static(b"hv"), at(0));
+    s.on_header("a", Bytes::from_static(b"ha"), at(0));
+    let probe = s.poll(at(0)).unwrap();
+    s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
+    s.on_segment("v", Bytes::from_static(b"sv"), SEG, at(0));
+    s.on_segment("a", Bytes::from_static(b"sa"), SEG, at(0));
+    let mut sent = Vec::new();
+    for _ in 0..64 {
+        let Some(request) = s.poll(at(0)) else { break };
+        let status = if request.body.as_ref() == b"ha" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::OK
+        };
+        sent.push(request.body.to_vec());
+        s.on_response(request.id, &ResponseHead::new(status), at(0));
+    }
+    assert!(!s.is_stopped());
+    assert!(sent.iter().any(|b| b == b"sv"), "{sent:?}");
+}
