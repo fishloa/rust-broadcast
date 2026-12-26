@@ -2409,9 +2409,14 @@ fn the_history_of_a_live_window_stays_within_its_bounds() {
     }
     assert_eq!(history.len(), 11, "20 s of 2 s segments");
     let soon = Some(Duration::from_secs(1));
-    assert!(history.lists(&list(90, 6, "2.0"), &held, soon));
-    assert!(!history.lists(&list(90, 6, "2.1"), &held, soon));
-    assert!(!history.lists(&list(80, 6, "2.0"), &held, soon));
+    assert!(history.lists(&list(90, 6, "2.0"), &held, soon, true));
+    assert!(!history.lists(&list(90, 6, "2.1"), &held, soon, true));
+    assert!(!history.lists(&list(80, 6, "2.0"), &held, soon, true));
+    assert!(!history.lists(&list(90, 6, "2.0"), &held, None, false));
+    assert!(
+        !history.lists(&list(90, 2, "2.0"), &held, soon, true),
+        "a short list"
+    );
 
     let mut nothing = History::default();
     nothing.depart(&held, None, lag, 0);

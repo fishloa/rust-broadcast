@@ -183,13 +183,20 @@ fn paused(t: u64, from: u64, len: u64) -> u64 {
 
 #[test]
 fn edges_of_different_age_repeat_little() {
-    for (lag, most) in [(1, 0), (5, 0), (6, 0), (7, 3), (12, 18), (30, 63)] {
+    for (lag, most, most_without) in [
+        (1, 0, 0),
+        (5, 0, 0),
+        (6, 0, 0),
+        (7, 3, 3),
+        (12, 3, 18),
+        (30, 15, 63),
+    ] {
         let view = |t: u64| {
             let behind = if t % 4 == 2 { lag } else { 0 };
             Some(window(0, live(t) - behind, "s", 0))
         };
         let [given, none, _] = both(&format!("alternating edges, lag {lag}"), 240, 2, &view);
-        for t in [given, none] {
+        for (t, most) in [(given, most), (none, most_without)] {
             assert!(t.repeated() <= most, "lag {lag}: {}", t.repeated());
             assert!(t.stall() <= 4, "lag {lag}: {} s", t.stall());
         }

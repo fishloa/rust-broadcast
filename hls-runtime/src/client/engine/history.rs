@@ -127,7 +127,9 @@ impl History {
     /// Whether `older` is an old list of the timeline `held` belongs to, and not the list of
     /// an origin that restarted and uses the same names again:
     ///
-    /// - every segment is remembered under its number;
+    /// - segments of it are remembered, and no number of it is remembered for another segment
+    ///   (one never listed says nothing when the time is `measured`: edges of different age
+    ///   leave holes, as does a host that reloads rarely);
     /// - it does not start where the memory starts, as a restarted timeline does;
     /// - it is as long as the list held, to within a segment: a restarted one starts short;
     /// - `unheard`, the time since the last playlist, is too short for a restarted origin to
@@ -137,6 +139,7 @@ impl History {
         older: &MediaPlaylist,
         held: &MediaPlaylist,
         unheard: Option<Duration>,
+        measured: bool,
     ) -> bool {
         let starts_later = self
             .departed
@@ -149,10 +152,11 @@ impl History {
         let longest_ms = held.segments.iter().map(|s| duration_ms(s.duration)).max();
         listed_ms.saturating_add(longest_ms.unwrap_or_default()) >= media_ms(held)
             && unheard.is_some_and(|unheard| unheard < Duration::from_millis(listed_ms))
+            && numbered(older).any(|(msn, _)| self.departed.contains_key(&msn))
             && numbered(older).all(|(msn, segment)| {
                 self.departed
                     .get(&msn)
-                    .is_some_and(|known| known.identity.is(Identity::of(segment)))
+                    .map_or(measured, |known| known.identity.is(Identity::of(segment)))
             })
     }
 }

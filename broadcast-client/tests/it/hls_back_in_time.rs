@@ -52,6 +52,16 @@ fn number_of(url: &Url) -> u64 {
 }
 
 fn play(config: Config, secs: u64, playlist: &mut dyn FnMut(u64, &Url) -> Answer) -> Run {
+    play_over(0, config, secs, playlist)
+}
+
+/// [`play`] where every answer takes `latency` microseconds.
+fn play_over(
+    latency: u64,
+    config: Config,
+    secs: u64,
+    playlist: &mut dyn FnMut(u64, &Url) -> Answer,
+) -> Run {
     let ts = |us| Instant::from_micros(us);
     let start = Url::parse(TS_PLAYLIST_URL).expect("a URL");
     let mut session = Session::open(start, config, ts(0)).expect("a session");
@@ -69,7 +79,7 @@ fn play(config: Config, secs: u64, playlist: &mut dyn FnMut(u64, &Url) -> Answer
                     } else {
                         run.playlists.push(now);
                     }
-                    waiting.push((now, conn, url));
+                    waiting.push((now + latency, conn, url));
                 }
                 Action::Close { conn } => waiting.retain(|w| w.1 != conn),
                 Action::WakeAt(at) => {
@@ -136,7 +146,7 @@ fn without_memory() -> Config {
 
 #[test]
 fn a_session_between_edges_of_different_age_repeats_little() {
-    for (lag, most) in [(7, 3), (12, 18), (30, 63)] {
+    for (lag, most) in [(7, 3), (12, 8), (30, 23)] {
         let run = |config| {
             let mut answers = 0u64;
             play(config, 240, &mut |now, _| {
@@ -171,6 +181,10 @@ fn a_session_between_edges_of_different_age_repeats_little() {
             before.fatal
         );
         assert!(repeated(&before) > 300, "the old rule repeats");
+        for r in [&before, &after] {
+            let last = r.media.last().expect("media").0;
+            assert!(last >= 236 * SEC, "the last segment asked for at {last} us");
+        }
         assert!(repeated(&after) <= most, "{}", repeated(&after));
         assert!(after.stall_s() <= 4, "{} s", after.stall_s());
         assert!(!after.fatal);
@@ -204,6 +218,29 @@ fn a_session_joins_a_restart_as_fast_as_before() {
         assert_eq!(after.discontinuities, before.discontinuities);
         let media_of = |at, n| if at < 100 * SEC { n } else { RESTARTED + n };
         assert_eq!(after.repeated(media_of), 0);
+    }
+}
+
+/// Segments of the old timeline are on their way when the new one comes: they are dropped and
+/// their places in the request window are free for the new ones, whatever their numbers.
+#[test]
+fn a_restart_with_fetches_on_their_way_plays_on() {
+    for (latency_ms, restart) in [(1_500, 0), (1_500, 44), (2_500, 0), (2_500, 47)] {
+        let run = play_over(latency_ms * 1_000, hls_config(), 200, &mut |now, _| {
+            let t = now / SEC;
+            Answer::Body(if t < 100 {
+                plain(t / SEG_S)
+            } else {
+                plain(restart + (t - 100) / SEG_S).replace(",\ns", ",\nn")
+            })
+        });
+        let last = run.media.last().expect("media").0 / SEC;
+        println!(
+            "latency {latency_ms} ms, restart at {restart}: stall {} s, last at {last} s",
+            run.stall_s()
+        );
+        assert!(last >= 190);
+        assert!(run.stall_s() <= 8, "{} s", run.stall_s());
     }
 }
 
@@ -290,15 +327,13 @@ fn an_origin_that_sends_only_deltas_is_not_asked_in_a_loop() {
     let mut config = hls_config();
     config.hls_bounds.max_playlist_failures =
         broadcast_net::backoff::RetryLimit::AtMost(core::num::NonZeroU32::new(LIMIT).unwrap());
+    let mut deltas = 0;
     let run = play(config, 600, &mut |now, _| {
+        deltas += u32::from(now > 0);
         let list = low_latency(now, now > 0);
         Answer::Body(list.replace("SEGMENTS=14", "SEGMENTS=400"))
     });
     println!("asked at {:?}", run.playlists);
     assert!(run.fatal);
-    assert!(
-        run.playlists.len() <= LIMIT as usize + 2 + 1,
-        "{:?}",
-        run.playlists
-    );
+    assert_eq!(deltas, 1 + LIMIT, "one free, the others are failures");
 }

@@ -1816,7 +1816,7 @@ impl HlsClient {
 
     /// [`Self::on_playlist_at`] for a caller without a clock: the reload waits stand for the
     /// time between two playlists, and a reload that failed ([`Self::on_failure`]) makes it
-    /// unknown.
+    /// unknown. Older copies are recognised less often than with a clock.
     ///
     /// # Errors
     /// As [`Self::on_playlist_at`].
@@ -2228,7 +2228,8 @@ impl HlsClient {
         let unheard = self.hear_view(&playlist, now);
         self.old_list = !playlist.endlist
             && self.last_full_playlist.as_ref().is_some_and(|held| {
-                playlist.msn < held.msn && self.history.lists(&playlist, held, unheard)
+                playlist.msn < held.msn
+                    && self.history.lists(&playlist, held, unheard, now.is_some())
             });
         if self.waits_out_older_copy(&playlist, next_msn)? {
             return Ok(());
