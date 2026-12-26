@@ -296,9 +296,8 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// Whether `tracks` has a new video or audio track where a carried one is
     /// gone, so that going on would never carry that media again.
     fn is_replaced_by(&self, tracks: &[TrackSpec]) -> bool {
-        let is_in = |set: &[TrackSpec], spec: &TrackSpec| {
-            set.iter().any(|t| t.track_id == spec.track_id)
-        };
+        let is_in =
+            |set: &[TrackSpec], spec: &TrackSpec| set.iter().any(|t| t.track_id == spec.track_id);
         let kind = |spec: &TrackSpec| MediaPreference::of(&spec.config);
         let mut gone = self
             .specs

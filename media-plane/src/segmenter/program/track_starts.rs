@@ -75,7 +75,12 @@ impl TrackStarts {
         }
         if let Some(started) = self.started.get_mut(&track) {
             let ticks = i64::try_from(started.clock.tick(sample)).unwrap_or(i64::MAX);
-            let ns = rescale_i64(ticks, started.timescale, Timescale::NANOS, Rounding::Nearest);
+            let ns = rescale_i64(
+                ticks,
+                started.timescale,
+                Timescale::NANOS,
+                Rounding::Nearest,
+            );
             started.end_ns = started.end_ns.saturating_add(ns);
             started.source_end_ns = dts.map(|d| to_ns(d.saturating_add(i64::from(lasts))));
         }

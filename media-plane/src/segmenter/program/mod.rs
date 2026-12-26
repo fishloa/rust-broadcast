@@ -788,8 +788,7 @@ impl AnySegmenter {
     }
 
     /// Take the tracks that are not in `keep` out of a running TS-HLS
-    /// segmenter. Returns whether it is left without video, so that the next
-    /// video track has to start on a random-access point.
+    /// segmenter. Returns whether there was one.
     fn retain_tracks(&mut self, keep: &[TrackSpec]) -> bool {
         let AnySegmenter::Ts(seg) = self else {
             return false;
@@ -799,12 +798,19 @@ impl AnySegmenter {
             .map(|t| t.track_id)
             .filter(|id| !keep.iter().any(|k| k.track_id == *id))
             .collect();
-        for track_id in gone {
-            if let Err(e) = seg.remove_track(track_id) {
+        for track_id in &gone {
+            if let Err(e) = seg.remove_track(*track_id) {
                 tracing::warn!(error = %e, %track_id, "TS-HLS segmenter kept a removed track");
             }
         }
-        !seg.tracks().any(|t| t.config.is_video())
+        !gone.is_empty()
+    }
+
+    fn has_video(&self) -> bool {
+        match self {
+            AnySegmenter::Fmp4(_) => false,
+            AnySegmenter::Ts(seg) => seg.tracks().any(|t| t.config.is_video()),
+        }
     }
 
     /// Apply a changed track spec in place (issue #1425). fMP4 cannot, and
@@ -1895,7 +1901,10 @@ impl ProgramSegmenter {
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
                     // (item 5).
-                    self.record_break(sample.timing.and_then(|t| t.dts()).unwrap_or(pts), timescale);
+                    self.record_break(
+                        sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
+                        timescale,
+                    );
                     self.pending_anchor = Some(fresh);
                 }
             }
@@ -1979,10 +1988,7 @@ impl ProgramSegmenter {
                 follower.turn(crate::segmenter::audio::Turn {
                     seq: opened,
                     source: (source, timescale),
-                    decode: (
-                        i64::try_from(decode).unwrap_or(i64::MAX),
-                        decode_timescale,
-                    ),
+                    decode: (i64::try_from(decode).unwrap_or(i64::MAX), decode_timescale),
                 });
             }
         }
@@ -2045,7 +2051,7 @@ impl ProgramSegmenter {
     /// For [`Container::MpegTs`], the running segmenter changes its tracks in
     /// place: [`StreamingTsHlsSegmenter::remove_track`] for each one the set
     /// no longer has, then [`StreamingTsHlsSegmenter::add_track`] for each new
-    /// one. It is rebuilt only after a gap, or when it refuses a track.
+    /// one. It is rebuilt after a gap, or when the set changes nothing in it.
     ///
     /// For [`Container::Fmp4`], [`LlHlsSegmenter`] has no `add_track` so
     /// the segmenter is rebuilt from the trunk's current track set. Rebuilding
@@ -2096,18 +2102,20 @@ impl ProgramSegmenter {
             return TrackChange::NoMuxableMedia;
         }
 
-        let mut admitted = is_ts && self.gap.is_none();
-        if admitted {
-            let without_video = self.seg.retain_tracks(&new_specs);
+        let mut admitted = false;
+        if is_ts && self.gap.is_none() {
+            admitted = self.seg.retain_tracks(&new_specs);
+            let had_video = self.seg.has_video();
             for spec in &new_specs {
-                admitted &= match self.seg.update_track(spec, events) {
+                admitted |= match self.seg.update_track(spec, events) {
+                    Ok(transmux::UpdateTrackOutcome::Unchanged) => false,
                     Ok(transmux::UpdateTrackOutcome::Unknown) | Err(_) => {
                         self.seg.add_track(spec, events)
                     }
                     Ok(_) => true,
                 };
             }
-            if without_video && new_specs.iter().any(|t| t.config.is_video()) {
+            if admitted && !had_video && self.seg.has_video() {
                 self.rearm_start_gate(self.start_gate_open || self.gate_video_only);
             }
         }
@@ -2210,8 +2218,8 @@ impl ProgramSegmenter {
                     }
                 }
                 Container::MpegTs => {
-                    // TS segmenter: the rebuild path, after a gap or when a
-                    // track could not be admitted (unusual).
+                    // TS segmenter: the rebuild path, after a gap or when the
+                    // set changed nothing.
                     //
                     // Seeded from `self.segment_writer.next_sequence_number()`
                     // — same reasoning as `try_new`'s own Ts arm: the plain

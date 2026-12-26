@@ -653,10 +653,7 @@ impl StreamingTsHlsSegmenter {
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
         let target_ticks = target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
-        let tracks = tracks
-            .into_iter()
-            .map(StreamTrackState::new)
-            .collect();
+        let tracks = tracks.into_iter().map(StreamTrackState::new).collect();
 
         Ok(Self {
             pending_limits,
@@ -1061,8 +1058,7 @@ impl StreamingTsHlsSegmenter {
         let closing = self.anchor;
         let opened = self.tracks[closing].secs(self.tracks[closing].base_decode);
         let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
-        let fresh =
-            self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
+        let fresh = self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
         let closes = !fresh && self.tracks.iter().any(holds);
         let anchor = &self.tracks[closing];
         let closed_anchor_dur = anchor.ticks(at).saturating_sub(anchor.base_decode);
@@ -1351,8 +1347,7 @@ impl StreamingTsHlsSegmenter {
         let changes = self.tracks.iter().any(|t| t.gone);
         let mut track = StreamTrackState::new(spec);
         track.joins = self.tracks.iter().any(|t| t.started);
-        track.needs_rap =
-            track.joins && new_is_video && (anchor_gone || !current_anchor_is_video);
+        track.needs_rap = track.joins && new_is_video && (anchor_gone || !current_anchor_is_video);
         track.waits = track.needs_rap || (track.joins && changes);
         let waits = track.waits;
         self.tracks.push(track);

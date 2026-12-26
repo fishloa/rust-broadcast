@@ -853,7 +853,10 @@ impl HlsMuxState {
     /// PIDs.
     pub(crate) fn succeed(&mut self, spec: &TrackSpec) {
         let codec = core::mem::discriminant(&spec.config);
-        let same_id = self.retired.iter().position(|r| r.track_id == spec.track_id);
+        let same_id = self
+            .retired
+            .iter()
+            .position(|r| r.track_id == spec.track_id);
         if self.ids.knows(spec.track_id) && same_id.is_none() {
             return;
         }
