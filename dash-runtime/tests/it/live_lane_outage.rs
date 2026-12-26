@@ -131,7 +131,7 @@ fn a_stream_whose_fragments_fail_for_a_while_plays_again() {
 /// The failing segments and the finished ones queued behind them fill `max_inflight_segments`,
 /// which all streams share, and each segment given up is a discontinuity for all of them.
 #[test]
-#[ignore = "#5254: a stream that fails holds up the other one; the fix belongs in client/engine"]
+#[ignore = "#5275: a stream that fails holds up the other one; the fix belongs in client/engine"]
 fn a_stream_whose_fragments_fail_leaves_the_other_alone() {
     for (failing, other) in [(AUDIO, VIDEO), (VIDEO, AUDIO)] {
         let lanes = LANES.into_iter().find(|lanes| *lanes == [failing]);
@@ -149,7 +149,7 @@ fn a_stream_whose_fragments_fail_leaves_the_other_alone() {
 /// A segment whose request timed out about when it left the window is given up as expired, with a
 /// discontinuity, and then asked for again and played: nothing is missing.
 #[test]
-#[ignore = "#5254: a discontinuity for a segment that is played; the fix belongs in client/engine"]
+#[ignore = "#5275: a discontinuity for a segment that is played; the fix belongs in client/engine"]
 fn a_stream_that_loses_nothing_has_no_discontinuity() {
     let report = outage(Addressing::TimelineTime, &[VIDEO], 10, How::Hang);
     let missing = [AUDIO, VIDEO].map(|lane| report.missing(lane));
