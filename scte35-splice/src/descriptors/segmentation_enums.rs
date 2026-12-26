@@ -424,7 +424,8 @@ impl SegmentationTypeId {
     ///
     /// Writing follows the syntax table (Table 20): [`Self::ProviderPromoStart`]
     /// and [`Self::DistributorPromoStart`] report `false`, so
-    /// [`SegmentationDescriptor::serialize_into`](crate::descriptors::SegmentationDescriptor::serialize_into)
+    /// `Serialize::serialize_into` on
+    /// [`SegmentationDescriptor`](crate::descriptors::SegmentationDescriptor)
     /// refuses a `sub_segments` appendix on them. Reading is unaffected by this
     /// predicate: a wire descriptor is parsed by `descriptor_length`, and two
     /// bytes that follow `segments_expected` on a type reporting `false` are
