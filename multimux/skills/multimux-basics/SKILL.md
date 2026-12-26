@@ -90,6 +90,11 @@ fields, not builder methods. The only `with_*` builders in this crate are
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
+- **`rtsps://`** servers are always verified, by the system's trust store or, on
+  an `rtsp` input or `rtsp_push` output, by `"ca_certificate_pem_file"` (a
+  private CA). `"client_certificate": { "certificate_pem_file",
+  "private_key_pem_file" }` is presented to a server that asks (`RtspTlsSpec` in
+  `multimux/src/config/mod.rs`). No key turns the check off.
 - **Output auth** is one `output_auth` for every route and every output
   (`OutputAuthSpec`: `basic`, `digest`, `bearer`, `forwarded`, `signed_url`,
   `custom`). `null` (the default) leaves everything open.
@@ -178,7 +183,8 @@ duplicate name), `DELETE /admin/routes/{name}`, `POST /admin/reload` (only
 works when the origin knows its config file path). Each route's status is a
 `RouteStatus` (`multimux/src/origin/admin.rs`): `name`, `input_kind`,
 `outputs`, `health`, `output_error`, `ts_hls_idr`, `created_at_unix_nanos`,
-plus `recording_error` (why a DVR route is served and not recorded).
+plus `recording_error` (why a DVR route, or a programme of it, is served and not
+recorded; it names each archive).
 
 ```bash
 curl -u admin:hunter2 http://127.0.0.1:9090/admin/routes
@@ -194,7 +200,12 @@ curl -X POST http://127.0.0.1:9090/admin/reload
 `GET /healthz` (always `200`), `GET /readyz` (`200` once a route is live),
 `GET /metrics` (Prometheus text). Metrics render through
 `multimux::prometheus::install()`, which is idempotent
-(`multimux/src/prometheus.rs`).
+(`multimux/src/prometheus.rs`). Each push output reports
+`multimux_push_output_state{route,kind,output,state}` (one series per state,
+`1` for the current one) and `multimux_push_output_{units_sent,units_dropped,bytes_sent,reconnects}_total{route,kind,output}`;
+`output` is its position in `outputs`. The admin route status has the same as
+`push_outputs`, with the last error (`multimux/docs/COVERAGE.md`, "Push output
+status").
 
 ## multimux-cli quick start
 

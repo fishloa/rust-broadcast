@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::{CmafPushNaming, DashifCmafPushSpec};
 use crate::defaults::{CMAF_PUSH_MAX_FILL, TRUNK_WAKE_CAP};
+use crate::push::dashif::{note_response, transport_failure_text};
+use crate::push::status::{PushOutputStatus, PushState};
 use crate::push::{RefusalBackoff, RefusalStep};
 
 /// The `User-Agent` every request carries (§5.1).
@@ -67,6 +69,7 @@ pub(crate) async fn run_cmaf_push(
     target: Duration,
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
+    status: &PushOutputStatus,
 ) {
     let config = match sender_config(spec) {
         Ok(config) => config,
@@ -100,7 +103,16 @@ pub(crate) async fn run_cmaf_push(
             return;
         }
     };
-    drive_cmaf_push(&client, trunk, target, config, reconnect, cancel).await;
+    drive_cmaf_push(
+        &client,
+        trunk,
+        target,
+        config,
+        reconnect,
+        cancel,
+        Some(status),
+    )
+    .await;
 }
 
 /// Drive one Interface-1 push session: the Trunk's samples, losses and
@@ -112,6 +124,7 @@ pub(crate) async fn drive_cmaf_push(
     config: CmafSenderConfig,
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
+    status: Option<&PushOutputStatus>,
 ) {
     let clock = SystemHostClock::new();
     let now = || broadcast_core::stage::Instant::from_micros(clock.mono_us());
@@ -148,7 +161,7 @@ pub(crate) async fn drive_cmaf_push(
     let mut refusals = RefusalBackoff::new(reconnect);
     loop {
         if source.sender().is_stopped() {
-            log_events(&mut source);
+            log_events(&mut source, status);
             if closing.is_some() || cancel.is_cancelled() {
                 return;
             }
@@ -158,6 +171,9 @@ pub(crate) async fn drive_cmaf_push(
                         attempts = refusals.attempts(),
                         "dashif cmaf push gives up: the receiver kept refusing the credentials"
                     );
+                    if let Some(status) = status {
+                        status.set_state(PushState::GivenUp);
+                    }
                     return;
                 }
                 RefusalStep::Resume => source.sender().restart(),
@@ -171,7 +187,7 @@ pub(crate) async fn drive_cmaf_push(
         if let Some(until) = closing
             && (source.sender().is_idle() || until <= now())
         {
-            log_events(&mut source);
+            log_events(&mut source, status);
             return;
         }
         if closing.is_none() {
@@ -186,7 +202,7 @@ pub(crate) async fn drive_cmaf_push(
                 .map(|deadline| deadline.saturating_duration_since(now()));
             in_flight.spawn(perform(client.clone(), request, timeout));
         }
-        log_events(&mut source);
+        log_events(&mut source, status);
         let wait = source
             .sender()
             .next_deadline()
@@ -197,9 +213,12 @@ pub(crate) async fn drive_cmaf_push(
             () = cancel.cancelled(), if closing.is_none() => {}
             () = tokio::time::sleep(wait) => {}
             Some(done) = in_flight.join_next(), if !in_flight.is_empty() => {
-                if let Ok((id, outcome)) = done {
+                if let Ok((id, outcome, body_len)) = done {
                     match outcome {
                         Ok(head) => {
+                            if let Some(status) = status {
+                                note_response(status, head.status, body_len);
+                            }
                             let mut response = ResponseHead::new(head.status);
                             if let Some(location) = head.location.as_deref() {
                                 response = response.with_location(location);
@@ -209,7 +228,13 @@ pub(crate) async fn drive_cmaf_push(
                             }
                             source.sender().on_response(id, &response, now());
                         }
-                        Err(failure) => source.sender().on_failure(id, failure, now()),
+                        Err(failure) => {
+                            if let Some(status) = status {
+                                status.set_error(transport_failure_text(failure).to_owned());
+                                status.set_state(PushState::BackingOff);
+                            }
+                            source.sender().on_failure(id, failure, now());
+                        }
                     }
                 }
             }
@@ -253,8 +278,10 @@ async fn perform(
 ) -> (
     dash_runtime::ingest::interface2::sender::RequestId,
     Result<Answer, TransportFailure>,
+    u64,
 ) {
     let id = request.id;
+    let body_len = request.body.len() as u64;
     let mut builder = client
         .request(request.method.clone(), request.url.clone())
         .header(reqwest::header::USER_AGENT, request.user_agent.as_str())
@@ -286,16 +313,38 @@ async fn perform(
         Err(error) if error.is_timeout() => Err(TransportFailure::Timeout),
         Err(_) => Err(TransportFailure::Aborted),
     };
-    (id, outcome)
+    (id, outcome, body_len)
 }
 
-fn log_events(source: &mut CmafSource) {
+fn log_events(source: &mut CmafSource, status: Option<&PushOutputStatus>) {
     while let Some(event) = source.next_event() {
         tracing::warn!(?event, "dashif cmaf push");
     }
     let sender = source.sender();
     while let Some(event) = sender.next_event() {
         log_event(&event);
+        if let Some(status) = status {
+            note_event(status, &event);
+        }
+    }
+}
+
+fn note_event(status: &PushOutputStatus, event: &CmafSenderEvent) {
+    match event {
+        CmafSenderEvent::Uploaded { track: Some(_), .. } => status.add_units_sent(1),
+        CmafSenderEvent::GaveUp { track: Some(_), .. } => status.add_units_dropped(1),
+        CmafSenderEvent::TrackFailed { status: code, .. } => {
+            status.set_error(match code {
+                Some(code) => format!("the receiver answered {code}"),
+                None => "the connection failed".to_owned(),
+            });
+            status.set_state(PushState::Refused);
+        }
+        CmafSenderEvent::Stopped { status: code } => {
+            status.set_error(format!("the receiver answered {code}"));
+            status.set_state(PushState::Refused);
+        }
+        _ => {}
     }
 }
 

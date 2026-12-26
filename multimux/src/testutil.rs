@@ -487,42 +487,147 @@ pub(crate) fn rendered_total(metric: &str, route_label: &str) -> Option<f64> {
         .and_then(|v| v.parse::<f64>().ok())
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct LogCapture(Arc<std::sync::Mutex<String>>);
+
+struct LogFields<'a>(&'a mut String);
+
+impl tracing::field::Visit for LogFields<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        use std::fmt::Write as _;
+        let _ = write!(self.0, "{}={value:?} ", field.name());
+    }
+}
+
+impl tracing::Subscriber for LogCapture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut lines = self.0.lock().expect("capture");
+        event.record(&mut LogFields(&mut lines));
+        lines.push('\n');
+    }
+}
+
+impl LogCapture {
+    /// Captures every event of this thread until the guard drops: the whole test on a
+    /// current-thread runtime.
+    pub(crate) fn install() -> (Self, tracing::subscriber::DefaultGuard) {
+        let capture = Self::default();
+        let guard = tracing::subscriber::set_default(capture.clone());
+        (capture, guard)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.0.lock().expect("capture").clone()
+    }
+}
+
 /// Every event `f` emits on this thread, one line each of `name=value` pairs.
 pub(crate) fn logged(f: impl FnOnce()) -> String {
-    #[derive(Clone, Default)]
-    struct Capture(Arc<std::sync::Mutex<String>>);
+    let (capture, guard) = LogCapture::install();
+    f();
+    drop(guard);
+    capture.text()
+}
 
-    struct Fields<'a>(&'a mut String);
+/// A loopback HTTP origin in front of `target` that answers the first `compress` requests whose
+/// path contains `only` (every path when empty) with the real upstream body in `gzip`, and every
+/// other request as the upstream does. Returns the URL of `target` through the proxy and the count
+/// of requests it compressed.
+pub(crate) async fn gzip_proxy(
+    target: &str,
+    only: &'static str,
+    compress: usize,
+) -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    impl tracing::field::Visit for Fields<'_> {
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            use std::fmt::Write as _;
-            let _ = write!(self.0, "{}={value:?} ", field.name());
-        }
+    #[derive(Clone)]
+    struct Proxy {
+        upstream: String,
+        only: &'static str,
+        left: Arc<AtomicUsize>,
+        compressed: Arc<AtomicUsize>,
+        client: reqwest::Client,
     }
 
-    impl tracing::Subscriber for Capture {
-        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-            true
+    async fn forward(State(proxy): State<Proxy>, request: Request) -> Response {
+        let uri = request.uri().clone();
+        let path = uri.path_and_query().map_or("/", |p| p.as_str());
+        let mut upstream = proxy.client.get(format!("{}{path}", proxy.upstream));
+        if let Some(range) = request.headers().get(header::RANGE) {
+            upstream = upstream.header(header::RANGE, range);
         }
-        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
+        let Ok(answer) = upstream.send().await else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let status = answer.status();
+        let content_type = answer.headers().get(header::CONTENT_TYPE).cloned();
+        let content_range = answer.headers().get(header::CONTENT_RANGE).cloned();
+        let Ok(body) = answer.bytes().await else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let take = uri.path().contains(proxy.only)
+            && proxy
+                .left
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+        let mut response = Response::builder().status(status);
+        if let Some(value) = content_type {
+            response = response.header(header::CONTENT_TYPE, value);
         }
-        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-        fn enter(&self, _: &tracing::span::Id) {}
-        fn exit(&self, _: &tracing::span::Id) {}
-        fn event(&self, event: &tracing::Event<'_>) {
-            let mut lines = self.0.lock().expect("capture");
-            event.record(&mut Fields(&mut lines));
-            lines.push('\n');
+        if let Some(value) = content_range {
+            response = response.header(header::CONTENT_RANGE, value);
         }
+        let body = if take {
+            proxy.compressed.fetch_add(1, Ordering::SeqCst);
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(&body).expect("gzip");
+            response = response.header(header::CONTENT_ENCODING, "gzip");
+            encoder.finish().expect("gzip")
+        } else {
+            body.to_vec()
+        };
+        response.body(Body::from(body)).expect("response")
     }
 
-    let capture = Capture::default();
-    tracing::subscriber::with_default(capture.clone(), f);
-    let lines = capture.0.lock().expect("capture");
-    lines.clone()
+    let target = url::Url::parse(target).expect("target url");
+    let upstream = format!("{}://{}", target.scheme(), target.authority());
+    let compressed = Arc::new(AtomicUsize::new(0));
+    let proxy = Proxy {
+        upstream,
+        only,
+        left: Arc::new(AtomicUsize::new(compress)),
+        compressed: Arc::clone(&compressed),
+        client: crate::source::client_host::http_client().expect("client"),
+    };
+    let app = Router::new().fallback(forward).with_state(proxy);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral loopback port");
+    let addr = listener.local_addr().expect("local addr");
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("axum server");
+    });
+    let through = format!(
+        "http://{addr}{}",
+        target.path().to_owned() + &target.query().map(|q| format!("?{q}")).unwrap_or_default()
+    );
+    (through, compressed, server)
 }
 
 /// Fails when `text` holds the user information, the stream key or the query

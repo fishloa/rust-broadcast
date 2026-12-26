@@ -23,6 +23,7 @@ use broadcast_client::{
 };
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_core::units::NANOS_PER_MICRO;
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
@@ -35,6 +36,7 @@ use tokio::time::Instant;
 use transmux::TrackSpec;
 
 use crate::clock::{HostClock, SystemHostClock};
+use crate::config::{RtspTlsKey, RtspTlsSpec};
 use crate::error::{ConfigField, MultimuxError, Phase, ProtocolFailure};
 use crate::source::driver::{IngestStep, StepOutcome, ts};
 use http;
@@ -61,18 +63,111 @@ pub(crate) fn client_identity(
     spec: &crate::config::ClientCertificateSpec,
 ) -> Result<ClientIdentity, String> {
     use rustls::pki_types::pem::PemObject;
-    let chain = rustls::pki_types::CertificateDer::pem_file_iter(&spec.certificate_pem_file)
-        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
-        .map_err(|e| format!("certificate {}: {e}", spec.certificate_pem_file))?;
-    if chain.is_empty() {
-        return Err(format!(
-            "certificate {}: no certificate",
-            spec.certificate_pem_file
-        ));
-    }
-    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&spec.private_key_pem_file)
-        .map_err(|e| format!("private key {}: {e}", spec.private_key_pem_file))?;
+    let chain = certificates(&spec.certificate_pem_file)?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&spec.private_key_pem_file).map_err(
+        |e| {
+            format!(
+                "private key {}: {}",
+                spec.private_key_pem_file,
+                key_fault(&e)
+            )
+        },
+    )?;
     Ok((chain, key))
+}
+
+/// Why a private key file cannot be read. The parser's own text can quote the
+/// file, and so the key.
+fn key_fault(error: &rustls::pki_types::pem::Error) -> String {
+    use rustls::pki_types::pem::Error;
+    match error {
+        Error::Io(error) => error.to_string(),
+        Error::NoItemsFound => "no private key".to_string(),
+        _ => "not a valid PEM file".to_string(),
+    }
+}
+
+/// The certificates of the PEM file at `path`: at least one.
+fn certificates(path: &str) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, String> {
+    use rustls::pki_types::pem::PemObject;
+    let certificates = rustls::pki_types::CertificateDer::pem_file_iter(path)
+        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("certificate {path}: {e}"))?;
+    if certificates.is_empty() {
+        return Err(format!("certificate {path}: no certificate"));
+    }
+    Ok(certificates)
+}
+
+/// The files of `spec`, read and checked as the TLS library will take them.
+type RtspsFiles = (
+    Option<Vec<rustls::pki_types::CertificateDer<'static>>>,
+    Option<ClientIdentity>,
+);
+
+fn rtsps_files(spec: &RtspTlsSpec) -> Result<RtspsFiles, (RtspTlsKey, String)> {
+    let ca = |reason| (RtspTlsKey::CaCertificate, reason);
+    let client = |reason| (RtspTlsKey::ClientCertificate, reason);
+    let mut store = rustls::RootCertStore::empty();
+    let mut roots = None;
+    if let Some(path) = &spec.ca_certificate_pem_file {
+        let certificates = certificates(path).map_err(ca)?;
+        for certificate in &certificates {
+            store
+                .add(certificate.clone())
+                .map_err(|e| ca(format!("certificate {path}: {e}")))?;
+        }
+        roots = Some(certificates);
+    }
+    let mut identity = None;
+    if let Some(certificate) = &spec.client_certificate {
+        let (chain, key) = client_identity(certificate).map_err(client)?;
+        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .and_then(|builder| {
+            builder
+                .with_root_certificates(store)
+                .with_client_auth_cert(chain.clone(), key.clone_key())
+        })
+        .map_err(|e| {
+            client(format!(
+                "certificate {} with private key {}: {e}",
+                certificate.certificate_pem_file, certificate.private_key_pem_file
+            ))
+        })?;
+        identity = Some((chain, key));
+    }
+    Ok((roots, identity))
+}
+
+/// Whether the files of `spec` can be used by this build, or which key names
+/// one that cannot.
+pub(crate) fn check_rtsps_files(spec: &RtspTlsSpec) -> Result<(), (RtspTlsKey, String)> {
+    rtsps_files(spec).map(|_| ())
+}
+
+/// The TLS configuration `spec` describes: the platform trust store and no
+/// client certificate when it names no file.
+#[cfg(feature = "tls")]
+pub(crate) fn rtsps_config(
+    spec: &RtspTlsSpec,
+) -> Result<rtsp_runtime::tls::TlsClientConfig, (RtspTlsKey, String)> {
+    use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots};
+    let (roots, identity) = rtsps_files(spec)?;
+    let der = |certificates: Vec<rustls::pki_types::CertificateDer<'static>>| {
+        certificates.iter().map(|c| c.to_vec()).collect::<Vec<_>>()
+    };
+    let config = TlsClientConfig::new(roots.map_or(TlsRoots::Platform, |roots| {
+        TlsRoots::Certificates(der(roots))
+    }));
+    Ok(match identity {
+        Some((chain, key)) => {
+            config.with_client_identity(TlsIdentity::new(der(chain), key.secret_der().to_vec()))
+        }
+        None => config,
+    })
 }
 
 /// [`http_client`] presenting `identity` to a server that asks for a client
@@ -112,6 +207,115 @@ pub(crate) struct EventIngest {
     tracker: ProgramTracker,
     known: BTreeMap<TrackId, TrackSpec>,
     stitch: Option<Stitcher>,
+    jumps: ReportedJumps,
+}
+
+/// Tells which of the session's [`Event::Discontinuity`] reports are jumps of a programme's
+/// timeline. The session also reports a new connection, a DASH Period boundary, and samples it had
+/// to skip, after which the timeline may go on where it was.
+///
+/// A report is a jump when the programme's leading track (video, or its first audio track) then
+/// moves by more than the thresholds the segmenter finds an unreported jump with. The segmenter
+/// allows a forward step for the time that passed, because lost media looks the same; the report
+/// settles that, so no time is allowed here.
+struct ReportedJumps {
+    thresholds: transmux::TimelineJumpConfig,
+    programs: BTreeMap<Option<transmux::ProgramNumber>, ProgramJumps>,
+}
+
+#[derive(Default)]
+struct ProgramJumps {
+    /// The first of the tracks a detector watches: two video tracks that jump together are one
+    /// jump.
+    lead: Option<TrackId>,
+    /// The presentation time of the last sample of the leading track, whichever track led then.
+    last_us: Option<i128>,
+    reported: Option<Report>,
+}
+
+/// A report whose jump has not been seen yet: the tracks of a source need not jump together.
+#[derive(Clone, Copy)]
+enum Report {
+    Fresh,
+    Until(i128),
+}
+
+impl ReportedJumps {
+    fn new() -> Self {
+        Self {
+            thresholds: transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Server),
+            programs: BTreeMap::new(),
+        }
+    }
+
+    fn set_tracks(&mut self, specs: &[TrackSpec]) {
+        let mut by_program: BTreeMap<_, Vec<TrackSpec>> = BTreeMap::new();
+        for spec in specs {
+            by_program
+                .entry(spec.program_number)
+                .or_default()
+                .push(spec.clone());
+        }
+        self.programs
+            .retain(|number, _| by_program.contains_key(number));
+        for (number, specs) in by_program {
+            let mut detector = transmux::JumpDetector::new(None);
+            detector.on_tracks(&specs);
+            let watched = specs.iter().map(|s| s.track_id);
+            self.programs.entry(number).or_default().lead =
+                watched.filter(|id| detector.watches(*id)).min();
+        }
+    }
+
+    fn report(&mut self) {
+        for program in self.programs.values_mut() {
+            program.reported = Some(Report::Fresh);
+        }
+    }
+
+    /// Whether `sample` is the first of its programme's new timeline.
+    fn opens_timeline(&mut self, spec: &TrackSpec, sample: &transmux::Sample) -> bool {
+        let Some(program) = self.programs.get_mut(&spec.program_number) else {
+            return false;
+        };
+        let Some(pts) = sample.timing.and_then(|t| t.pts()) else {
+            return false;
+        };
+        if program.lead != Some(spec.track_id) {
+            return false;
+        }
+        let at_us = rescale(
+            i128::from(pts),
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        );
+        let back_us = span_us(self.thresholds.backward);
+        let slack_us = span_us(self.thresholds.forward_slack);
+        let jumped = program
+            .last_us
+            .replace(at_us)
+            .is_some_and(|last_us| !(-back_us..=slack_us).contains(&(at_us - last_us)));
+        match program.reported {
+            Some(_) if jumped => {
+                program.reported = None;
+                true
+            }
+            Some(Report::Fresh) => {
+                program.reported = Some(Report::Until(at_us.saturating_add(slack_us)));
+                false
+            }
+            Some(Report::Until(end_us)) if at_us > end_us => {
+                program.reported = None;
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+fn span_us(span: Duration) -> i128 {
+    i128::try_from(span.as_micros()).unwrap_or(i128::MAX)
 }
 
 impl EventIngest {
@@ -121,6 +325,7 @@ impl EventIngest {
                 .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
             known: BTreeMap::new(),
             stitch: None,
+            jumps: ReportedJumps::new(),
         }
     }
 
@@ -168,17 +373,24 @@ impl Stage for EventIngest {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.set_tracks(&specs);
                 }
+                self.jumps.set_tracks(&specs);
                 self.tracks(specs);
             }
             Event::Sample {
                 track, mut sample, ..
             } => {
+                if let Some(spec) = self.known.get(&track)
+                    && self.jumps.opens_timeline(spec, &sample)
+                {
+                    self.tracker.discontinuity(track);
+                }
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.apply(track, std::slice::from_mut(&mut sample));
                 }
                 self.tracker.sample(track, sample);
             }
             Event::Discontinuity => {
+                self.jumps.report();
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.discontinuity();
                 }
@@ -324,6 +536,7 @@ pub(crate) struct SessionStep {
     stalled_seen: bool,
     finite: bool,
     media_watch: MediaWatch,
+    quiet: crate::source::quiet_failures::QuietFailures,
     transport_error: Option<String>,
     /// A refused datagram send or read reports an earlier datagram's ICMP error, so it counts
     /// against the attempt only while the session keeps the connection: the session's own close
@@ -410,6 +623,7 @@ impl SessionStep {
             stalled_seen: false,
             finite: false,
             media_watch: MediaWatch::default(),
+            quiet: Default::default(),
             transport_error: None,
             datagram_errors: BTreeMap::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -695,6 +909,7 @@ impl SessionStep {
                 Event::Tracks(_) | Event::Sample { .. } => {
                     self.media_seen = true;
                     if matches!(event, Event::Sample { .. }) {
+                        self.quiet.media();
                         let change = self.media_watch.on_media(self.now_us());
                         self.report_media(change);
                     }
@@ -711,6 +926,17 @@ impl SessionStep {
                 other => {
                     if let Some(class) = other.attempt_failure(self.labels.session_retries) {
                         verdict = verdict.max(Verdict::Failed(self.failure_error(class)));
+                    } else if self.labels.session_retries {
+                        self.quiet.note(self.labels.what, &other);
+                    } else if let Some(encoding) =
+                        crate::source::quiet_failures::refused_encoding(&other)
+                    {
+                        verdict = verdict.max(Verdict::Failed(MultimuxError::Connect {
+                            reason: format!(
+                                "{}: the server answered with Content-Encoding {encoding}",
+                                self.labels.what
+                            ),
+                        }));
                     }
                 }
             }
@@ -1167,6 +1393,20 @@ pub(crate) struct TlsHost {
 }
 
 impl TlsHost {
+    /// The host of a pull whose TLS settings are `spec`, its files read now.
+    #[cfg(feature = "tls")]
+    pub(crate) fn from_files(spec: &RtspTlsSpec) -> Result<Self, String> {
+        let config = rtsps_config(spec).map_err(|(_, reason)| reason)?;
+        Ok(Self {
+            config: Some(config),
+        })
+    }
+
+    #[cfg(not(feature = "tls"))]
+    pub(crate) fn from_files(_spec: &RtspTlsSpec) -> Result<Self, String> {
+        Ok(Self::default())
+    }
+
     async fn connect(
         &self,
         host: &str,
@@ -1511,6 +1751,145 @@ mod tests {
             }
             other => panic!("expected Damage, got {other:?}"),
         }
+    }
+
+    /// What reaches the driver of `(track, seconds)` samples of two programmes, each with a video
+    /// track; `None` is a report. A discontinuity shows as the programme it is for.
+    fn breaks(ingest: &mut EventIngest, input: &[Option<(u32, i64)>]) -> Vec<Result<i64, u32>> {
+        let specs = [1u32, 2].map(|n| {
+            media_plane::ts_session::test_support::track_spec(TrackId::new(n)).with_program(
+                transmux::ProgramNumber::new(u16::try_from(n).expect("fits")),
+            )
+        });
+        let mut feed = |event| {
+            ingest.feed(event, stage::Instant::ZERO).expect("feed");
+        };
+        feed(Event::Tracks(specs.to_vec()));
+        for item in input {
+            feed(match *item {
+                None => Event::Discontinuity,
+                Some((track, seconds)) => {
+                    let at = Some(seconds * 90_000);
+                    Event::Sample {
+                        track: TrackId::new(track),
+                        sample: transmux::Sample::new(vec![0], at, at, Some(90_000), true)
+                            .expect("timing"),
+                        join: None,
+                    }
+                }
+            });
+        }
+        events(ingest)
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Discontinuity { program } => Some(Err(program.get())),
+                SessionEvent::Sample { sample, .. } => {
+                    Some(Ok(sample.timing.and_then(|t| t.dts())? / 90_000))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reported_jump_reaches_the_driver_before_its_first_sample_in_each_programme() {
+        let new = || EventIngest::new();
+        for to in [18, 2, 3_610] {
+            assert_eq!(
+                breaks(
+                    &mut new(),
+                    &[
+                        Some((1, 10)),
+                        Some((2, 10)),
+                        None,
+                        Some((1, to)),
+                        Some((2, 11)),
+                        Some((1, to + 1)),
+                        Some((2, to)),
+                    ]
+                ),
+                [
+                    Ok(10),
+                    Ok(10),
+                    Err(0),
+                    Ok(to),
+                    Ok(11),
+                    Ok(to + 1),
+                    Err(1),
+                    Ok(to)
+                ],
+                "to {to}"
+            );
+        }
+    }
+
+    /// Two video tracks of one programme jump together: the first one's jump is the programme's.
+    #[test]
+    fn the_first_video_track_reports_for_its_programme() {
+        let mut ingest = EventIngest::new();
+        let mut feed = |event| ingest.feed(event, stage::Instant::ZERO).expect("feed");
+        feed(Event::Tracks(vec![spec(1, false), spec(2, false)]));
+        let sample = |track: u32, seconds: i64| {
+            let at = Some(seconds * 90_000);
+            Event::Sample {
+                track: TrackId::new(track),
+                sample: transmux::Sample::new(vec![0], at, at, Some(90_000), true).expect("timing"),
+                join: None,
+            }
+        };
+        feed(sample(1, 10));
+        feed(sample(2, 10));
+        feed(Event::Discontinuity);
+        for (track, seconds) in [(2, 90), (1, 90), (2, 91)] {
+            feed(sample(track, seconds));
+        }
+        let order: Vec<Option<u32>> = events(&mut ingest)
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Discontinuity { .. } => Some(None),
+                SessionEvent::Sample { track_id, .. } => Some(Some(track_id.value())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, [Some(1), Some(2), Some(2), None, Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_report_without_a_jump_is_no_discontinuity() {
+        let mut ingest = EventIngest::new();
+        let goes_on = [Some((1, 10)), None, Some((1, 11)), Some((1, 14))];
+        assert_eq!(breaks(&mut ingest, &goes_on), [Ok(10), Ok(11), Ok(14)]);
+        let mut ingest = EventIngest::new();
+        let first = [None, Some((1, 500)), Some((1, 501))];
+        assert_eq!(breaks(&mut ingest, &first), [Ok(500), Ok(501)]);
+    }
+
+    /// A report is spent once the timeline has gone on: media lost much later is lost media.
+    #[test]
+    fn a_report_does_not_wait_for_ever() {
+        let mut ingest = EventIngest::new();
+        let mut input = vec![Some((1, 10)), None];
+        input.extend((11..=17).map(|s| Some((1, s))));
+        input.push(Some((1, 40)));
+        assert!(breaks(&mut ingest, &input).iter().all(Result::is_ok));
+    }
+
+    /// A DASH pull keeps one timeline in the trunk, and still says where the source's own jumped.
+    #[test]
+    fn a_stitched_jump_is_reported_too() {
+        let mut ingest = EventIngest::new().stitching();
+        assert_eq!(
+            breaks(
+                &mut ingest,
+                &[Some((1, 10)), None, Some((1, 2)), Some((1, 3))]
+            ),
+            [Ok(10), Err(0), Ok(11), Ok(12)]
+        );
+        let mut ingest = EventIngest::new().stitching();
+        assert_eq!(
+            breaks(&mut ingest, &[Some((1, 10)), None, Some((1, 11))]),
+            [Ok(10), Ok(11)]
+        );
     }
 
     #[test]

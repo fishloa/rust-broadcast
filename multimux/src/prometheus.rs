@@ -44,9 +44,16 @@
 //!   request answered `500` because an archive period that may hold the
 //!   resource could not be read.
 //! - `multimux_dvr_archive_unreadable` (`DVR_ARCHIVE_UNREADABLE`) — gauge,
-//!   labels `route`, for a route with DVR on: 1.0 while the route is served
-//!   and not recorded because its archive could not be read when it started,
-//!   else 0.0.
+//!   labels `route`, for a route with DVR on: 1.0 while the route, or a program
+//!   of it, is served and not recorded because an archive could not be read
+//!   when it started, else 0.0.
+//! - `multimux_dvr_recorder_uncreatable` (`DVR_RECORDER_UNCREATABLE`) — gauge,
+//!   labels `route`, for a route with DVR on: 1.0 while the route, or a program
+//!   of it, is served and not recorded because no recorder can be created (a
+//!   directory that cannot be created, locked or listed), else 0.0.
+//! - `multimux_whep_listening` (`WHEP_LISTENING`) — gauge, labels `route` and
+//!   `listen`: 1.0 while a WHEP output accepts viewers on its address, 0.0
+//!   while the address cannot be bound and is tried again.
 //! - `multimux_dvr_archive_locked_total` (`DVR_ARCHIVE_LOCKED_TOTAL`),
 //!   `multimux_dvr_gap_segments_total` (`DVR_GAP_SEGMENTS_TOTAL`) and
 //!   `multimux_dvr_predecessor_flush_failed_total`
@@ -64,6 +71,24 @@
 //! - `multimux_ts_hls_non_idr_total` (`TS_HLS_NON_IDR_TOTAL`) — counter, labels
 //!   `route`, `mode`: a `ts_hls` output waited past its bound for an IDR picture
 //!   that never came (see `Route::ts_hls_idr_fallback`).
+//! - `multimux_push_output_state` (`PUSH_OUTPUT_STATE`) — gauge, labels
+//!   `route`, `kind`, `output`, `state`: for each push output of a route one
+//!   series per `state` (`connecting`, `live`, `backing_off`, `refused`,
+//!   `given_up`), `1.0` for the state the output is in and `0.0` for the
+//!   others; all `0.0` once its route is removed or replaced. `kind` is the
+//!   output type token (`srt_push`, `rtmp_push`, `rtsp_push`, `udp_push`,
+//!   `dashif_cmaf_push`, `dashif_push`) and `output` its position in the
+//!   route's `outputs`, so the series count is bounded by the configuration
+//!   and no label holds a URL, host, path or key.
+//! - `multimux_push_output_units_sent_total` /
+//!   `multimux_push_output_units_dropped_total` /
+//!   `multimux_push_output_bytes_sent_total` /
+//!   `multimux_push_output_reconnects_total`
+//!   (`PUSH_OUTPUT_UNITS_SENT_TOTAL` / `PUSH_OUTPUT_UNITS_DROPPED_TOTAL` /
+//!   `PUSH_OUTPUT_BYTES_SENT_TOTAL` / `PUSH_OUTPUT_RECONNECTS_TOTAL`) —
+//!   counters, labels `route`, `kind`, `output`: samples (segments for the
+//!   DASH-IF pushes) delivered and dropped or given up, payload bytes
+//!   delivered, and connections made again after the first.
 //!
 //! Cardinality is bounded on purpose: `route` is either a configured stream
 //! name or the fixed token `"unknown"`, and `path` is one of a small fixed
@@ -140,9 +165,19 @@ pub(crate) const DVR_PIN_REARMED_TOTAL: &str = "multimux_dvr_pin_rearmed_total";
 /// next feed, and every failed attempt counts. Labels: `route`.
 pub(crate) const DVR_SI_ERRORS_TOTAL: &str = "multimux_dvr_si_errors_total";
 
-/// Gauge: 1.0 while a route is served and not recorded because its DVR archive
-/// could not be read when it started, else 0.0. Labels: `route`.
+/// Gauge: 1.0 while a route, or a program of it, is served and not recorded
+/// because a DVR archive could not be read when it started, else 0.0. Labels:
+/// `route`.
 pub(crate) const DVR_ARCHIVE_UNREADABLE: &str = "multimux_dvr_archive_unreadable";
+
+/// Gauge: 1.0 while a route, or a program of it, is served and not recorded
+/// because no DVR recorder can be created for it, else 0.0. Labels: `route`.
+pub(crate) const DVR_RECORDER_UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
+
+/// Gauge: 1.0 while a WHEP output listens, 0.0 while its address cannot be
+/// bound. Labels: `route`, `listen` (the configured address).
+#[cfg(feature = "whep")]
+pub(crate) const WHEP_LISTENING: &str = "multimux_whep_listening";
 
 /// Counter: catch-up requests answered `500` because an archive period that
 /// may hold the resource could not be read (an I/O failure or a rejected
@@ -205,6 +240,26 @@ pub(crate) const WEBRTC_DTLS_REFUSED_TOTAL: &str = "multimux_webrtc_dtls_refused
 /// peer-certificate curve.
 #[cfg(any(feature = "whip", feature = "whep"))]
 pub(crate) const DTLS_REFUSED_UNSUPPORTED_CURVE: &str = "unsupported_certificate_curve";
+
+/// Gauge: one series per `state` for each push output, `1.0` for its current
+/// state. Labels: `route`, `kind`, `output`, `state`.
+pub(crate) const PUSH_OUTPUT_STATE: &str = "multimux_push_output_state";
+
+/// Counter: samples (segments for a DASH-IF push) a push output delivered.
+/// Labels: `route`, `kind`, `output`.
+pub(crate) const PUSH_OUTPUT_UNITS_SENT_TOTAL: &str = "multimux_push_output_units_sent_total";
+
+/// Counter: samples (segments for a DASH-IF push) a push output dropped or
+/// gave up. Labels: `route`, `kind`, `output`.
+pub(crate) const PUSH_OUTPUT_UNITS_DROPPED_TOTAL: &str = "multimux_push_output_units_dropped_total";
+
+/// Counter: payload bytes a push output delivered. Labels: `route`, `kind`,
+/// `output`.
+pub(crate) const PUSH_OUTPUT_BYTES_SENT_TOTAL: &str = "multimux_push_output_bytes_sent_total";
+
+/// Counter: connections a push output made again after the first. Labels:
+/// `route`, `kind`, `output`.
+pub(crate) const PUSH_OUTPUT_RECONNECTS_TOTAL: &str = "multimux_push_output_reconnects_total";
 
 static HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
 

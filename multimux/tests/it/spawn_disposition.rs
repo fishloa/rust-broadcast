@@ -80,6 +80,12 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "spawn_blocking DVR write; awaited inline",
     ),
     (
+        "testutil.rs",
+        "forward",
+        1,
+        "the loopback gzip proxy of a pull test; the test aborts the returned handle",
+    ),
+    (
         "source/client_host.rs",
         "perform",
         1,

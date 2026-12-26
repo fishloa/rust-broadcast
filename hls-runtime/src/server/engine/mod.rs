@@ -489,6 +489,8 @@ struct Window {
     /// The cursor reported lost segments (`Lagged`/`Gap`) since the last
     /// push: the next segment does not follow the window's last one.
     gap_pending: bool,
+    /// The numbering goes on from another origin's, whose playlists clients may have seen.
+    continues_another: bool,
 }
 
 impl Window {
@@ -505,6 +507,7 @@ impl Window {
             iframe_total_duration_nanos: 0,
             discontinuity_sequence: 0,
             gap_pending: false,
+            continues_another: false,
         }
     }
 
@@ -541,7 +544,8 @@ impl Window {
     /// (numbers skipped, a repeat or a decrease), or that follows reported
     /// lost segments, starts a new run: the old entries are cleared and the
     /// entry is marked discontinuous (RFC 8216 §4.3.2.3) rather than being
-    /// appended under a wrong implied number.
+    /// appended under a wrong implied number. Segments lost before the first
+    /// one any playlist showed are no discontinuity: nothing precedes it.
     fn push(
         &mut self,
         entry: SegmentEntry,
@@ -556,8 +560,8 @@ impl Window {
             .is_none_or(|last| last.sequence_number.checked_next() == Some(entry.sequence_number));
         let mut discontinuous = entry.discontinuous;
         if !follows || self.gap_pending {
+            discontinuous |= !self.segments.is_empty() || self.continues_another;
             self.clear_rolling_off();
-            discontinuous = true;
         }
         self.gap_pending = false;
         // RFC 8216bis §4.4.4.5: a different Media Initialization Section
@@ -2170,6 +2174,8 @@ impl HlsOrigin {
             window: Mutex::new({
                 let mut window = Window::new(window_segments);
                 window.discontinuity_sequence = config.discontinuity_sequence;
+                window.continues_another =
+                    config.media_sequence_offset > 0 || config.discontinuity_sequence > 0;
                 window
             }),
             init: Mutex::new(InitStore::new(config.init_history)),
@@ -4006,6 +4012,7 @@ impl HlsOrigin {
                     })
                     .collect(),
             );
+            open.discontinuous = open_parts.first().is_some_and(|p| p.discontinuous);
             if let Some(map) = self.map_for(track_id, open_gen) {
                 open = open.with_map(map);
             }

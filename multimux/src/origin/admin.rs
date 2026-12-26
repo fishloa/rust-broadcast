@@ -129,6 +129,7 @@ struct RouteRuntime {
     cancel: tokio_util::sync::CancellationToken,
     handle: tokio::task::JoinHandle<()>,
     push_handles: Vec<tokio::task::JoinHandle<()>>,
+    push_status: Vec<Arc<crate::push::status::PushOutputStatus>>,
 }
 
 impl std::fmt::Debug for RouteRuntime {
@@ -163,6 +164,7 @@ struct PendingRuntime {
 struct RollbackGuard {
     cancel: tokio_util::sync::CancellationToken,
     aborts: Vec<tokio::task::AbortHandle>,
+    statuses: Vec<Arc<crate::push::status::PushOutputStatus>>,
     armed: bool,
 }
 
@@ -182,6 +184,9 @@ impl Drop for RollbackGuard {
         for h in &self.aborts {
             h.abort();
         }
+        for status in &self.statuses {
+            status.retire();
+        }
     }
 }
 
@@ -193,6 +198,7 @@ impl PendingRuntime {
             rollback: RollbackGuard {
                 cancel: runtime.cancel.clone(),
                 aborts,
+                statuses: runtime.push_status.clone(),
                 armed: true,
             },
             runtime,
@@ -206,7 +212,13 @@ impl PendingRuntime {
     }
 
     /// Attach the push/WHEP handles spawned against this guard's store.
-    fn with_push_handles(mut self, handles: Vec<tokio::task::JoinHandle<()>>) -> Self {
+    fn with_push_handles(
+        mut self,
+        handles: Vec<tokio::task::JoinHandle<()>>,
+        status: Vec<Arc<crate::push::status::PushOutputStatus>>,
+    ) -> Self {
+        self.rollback.statuses.extend(status.iter().cloned());
+        self.runtime.push_status.extend(status);
         self.rollback
             .aborts
             .extend(handles.iter().map(|h| h.abort_handle()));
@@ -504,9 +516,11 @@ impl RouteRegistry {
             cancel: route_cancel,
             handle,
             push_handles: Vec::new(),
+            push_status: Vec::new(),
         });
 
-        let mut push_handles = super::spawn_push_outputs(route, guarded.store(), &push_cancel)?;
+        let (mut push_handles, push_status) =
+            super::spawn_push_outputs(route, guarded.store(), &push_cancel)?;
         // Audit run 7, W6: the startup path (`Server`) spawns
         // WHEP egress here too, but this admin path never did — so with the
         // admin API enabled (every startup route goes through `add_route`)
@@ -519,7 +533,9 @@ impl RouteRegistry {
             self.ctx.output_auth.clone(),
             &self.ctx.base_config,
         ));
-        Ok(guarded.with_push_handles(push_handles).into_runtime())
+        Ok(guarded
+            .with_push_handles(push_handles, push_status)
+            .into_runtime())
     }
 
     /// `POST /admin/routes`: validates `route`, rejects a duplicate `name`
@@ -533,6 +549,7 @@ impl RouteRegistry {
     /// panicking factory can neither poison `inner` into a permanent admin
     /// lockout nor block a concurrent reader.
     pub(crate) async fn add_route(&self, route: Route) -> crate::Result<RouteStatus> {
+        crate::config::check_route_paths(&self.ctx.allowed_roots, &route)?;
         route.validate_standalone(&self.ctx.base_config.playlist_name)?;
         let _name = self.lock_names([route.name.as_str()]).await;
         self.check_name_free(&route)?;
@@ -713,6 +730,9 @@ impl RouteRegistry {
         let new_config = Config::from_json_file(&path)?;
         let (_names, global, plan, added_archives) = loop {
             let plan = self.plan_reload(&new_config);
+            for route in plan.added.iter().chain(&plan.changed) {
+                crate::config::check_route_paths(&self.ctx.allowed_roots, route)?;
+            }
             let names = self
                 .lock_names(plan.touched().iter().map(String::as_str))
                 .await;
@@ -1063,6 +1083,9 @@ async fn drain_route(runtime: RouteRuntime) {
     for h in runtime.push_handles {
         super::join_supervisor(h, "admin: push task").await;
     }
+    for status in &runtime.push_status {
+        status.retire();
+    }
 }
 
 /// One route's admin-visible status — `GET /admin/routes`/`GET
@@ -1089,7 +1112,7 @@ pub struct RouteStatus {
     pub health: String,
     /// The typed error that failed this route's output
     /// ([`crate::route::RouteHandle::output_error`]), e.g. HEVC delivered to
-    /// a `ts_hls` output; `null` while the output is healthy.
+    /// a `ts_hls` output, or why a `whep` output cannot listen; `null` while the output is healthy.
     pub output_error: Option<String>,
     /// `"fell_back"` or `"awaiting"` once a `ts_hls` output passed its IDR-wait
     /// bound without an IDR picture
@@ -1106,6 +1129,12 @@ pub struct RouteStatus {
     /// microseconds apart (as an add-then-reload-immediately test would)
     /// must compare unequal, not coincidentally round to the same second.
     pub created_at_unix_nanos: u128,
+    /// One entry per push output (`srt_push`, `rtmp_push`, `rtsp_push`,
+    /// `udp_push`, `dashif_cmaf_push`, `dashif_push`) of this route, in
+    /// configuration order: the same state, counts and last error the
+    /// `multimux_push_output_*` metrics carry. Empty for a route without
+    /// push outputs.
+    pub push_outputs: Vec<crate::push::status::PushOutputReport>,
 }
 
 impl RouteStatus {
@@ -1123,6 +1152,7 @@ impl RouteStatus {
                 .as_nanosecond()
                 .try_into()
                 .unwrap_or(0),
+            push_outputs: rt.push_status.iter().map(|s| s.report()).collect(),
         }
     }
 }
@@ -1133,8 +1163,8 @@ impl RouteStatus {
 struct RouteReport {
     #[serde(flatten)]
     status: RouteStatus,
-    /// [`RouteHandle::recording_error`]; `null` for a route that records or
-    /// has no DVR.
+    /// [`RouteHandle::recording_error`]; `null` for a route that records
+    /// every program or has no DVR.
     recording_error: Option<String>,
 }
 
@@ -1637,29 +1667,19 @@ pub(crate) async fn serve_with_admin(
     Ok(())
 }
 
-/// What `route` finds of its DVR archives as it starts. An archive that
-/// cannot be read is not an error of the origin, nor of the other routes: the
-/// route is served and not recorded until it can be
-/// ([`RouteHandle::recording_error`]).
+/// What `route` finds of its DVR archives as it starts: nothing when DVR is
+/// off. An archive that cannot be read is not an error of the origin, nor of
+/// the other routes: the program it belongs to is served and not recorded
+/// until it can be ([`RouteHandle::recording_error`]).
 ///
 /// # Errors
-/// As [`archive_floor_of`], for a mistake in the configuration only.
-pub(super) async fn archives_of(route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
-    crate::dvr::ArchiveStart::from_floors(archive_floor_of(route).await)
-}
-
-/// The highest sequence number each of `route`'s DVR program archives already
-/// holds, or none when DVR is off (see `crate::dvr::archive_seq_floors`).
-///
-/// # Errors
-/// [`crate::MultimuxError::ArchiveScan`] when the archive scan could not run,
 /// [`crate::MultimuxError::ConfigInvalid`] for a route name that cannot name
 /// an archive.
-pub(super) async fn archive_floor_of(route: &Route) -> crate::Result<crate::dvr::ArchiveFloors> {
+pub(super) async fn archives_of(route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
     if route.dvr.enabled {
-        crate::dvr::archive_seq_floors(&route.dvr, &route.name, super::route_container(route)).await
+        crate::dvr::read_archives(&route.dvr, &route.name, super::route_container(route)).await
     } else {
-        Ok(crate::dvr::ArchiveFloors::new())
+        Ok(crate::dvr::ArchiveStart::default())
     }
 }
 
@@ -1760,6 +1780,7 @@ mod tests {
             cancel,
             handle: tokio::spawn(async {}),
             push_handles: vec![push],
+            push_status: Vec::new(),
         };
         drain_route(runtime).await;
         assert!(
@@ -1788,6 +1809,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: url.to_string(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: vec![OutputKind::LlHls],
             dvr: DvrConfig::default(),
@@ -1864,12 +1886,15 @@ mod tests {
         let mut route = rtsp_route("cam", "rtsp://host/cam");
         route.dvr = dvr;
         assert_eq!(
-            archive_floor_of(&route).await.expect("floor"),
+            archives_of(&route).await.expect("floor").floors,
             floors(&[(0, 3)])
         );
 
         let plain = rtsp_route("cam", "rtsp://host/cam");
-        assert_eq!(archive_floor_of(&plain).await.expect("floor"), floors(&[]));
+        assert_eq!(
+            archives_of(&plain).await.expect("floor").floors,
+            floors(&[])
+        );
     }
 
     fn dvr_route(root: &std::path::Path, name: &str) -> Route {
@@ -1995,7 +2020,7 @@ mod tests {
         }
         crate::testutil::record_archive_run(&root, "moved@1538", container, 0, &[(1, 9)]);
         let route = dvr_route(&root, "moved");
-        archive_floor_of(&route).await.expect("floors");
+        archives_of(&route).await.expect("floors");
         assert_eq!(archived(&root, "moved"), [3, 4], "two periods kept");
         assert_eq!(archived(&root, "moved@1538"), [1]);
     }
@@ -2025,7 +2050,7 @@ mod tests {
             .with_enabled(true)
             .with_archive_root(root.to_string_lossy().to_string())
             .with_retention_periods(10);
-        let floors_read = archive_floor_of(&route).await.expect("floors");
+        let floors_read = archives_of(&route).await.expect("floors").floors;
         assert_eq!(floors_read, floors(&[(0, 2), (1538, 5)]));
 
         let store = RouteHandle::new(RouteConfig::default())
@@ -2074,7 +2099,7 @@ mod tests {
             .with_archive_root(root.to_string_lossy().to_string())
             .with_retention_periods(10);
         assert_eq!(
-            archive_floor_of(&route).await.expect("floors"),
+            archives_of(&route).await.expect("floors").floors,
             floors(&[(0, 0), (1538, 3)])
         );
     }
@@ -2094,7 +2119,7 @@ mod tests {
         let container = transmux::Container::Fmp4;
         crate::testutil::record_archive_run(&root, "cam", container, 0, &[(1, 1), (2, 2)]);
         let floor =
-            archive_floor_of(&route).await.expect("floor")[&crate::dvr::ProgramArchive::Default];
+            archives_of(&route).await.expect("floor").floors[&crate::dvr::ProgramArchive::Default];
         assert_eq!(floor, 2);
         crate::testutil::record_archive_run(
             &root,
@@ -2109,7 +2134,7 @@ mod tests {
         let seqs: Vec<u32> = scan.segments.iter().map(|s| s.seq.value()).collect();
         assert_eq!(seqs, [1, 2, 3, 4]);
         assert_eq!(
-            archive_floor_of(&route).await.expect("floor"),
+            archives_of(&route).await.expect("floor").floors,
             floors(&[(0, 4)])
         );
 
@@ -2373,6 +2398,72 @@ mod tests {
         registry.remove_route("pushy").await.expect("remove");
     }
 
+    /// Every push output of a route shows in the admin status, by its
+    /// position in the configuration, from the moment the route is added; no
+    /// secret of its destination is in the status or its metrics; and removing
+    /// the route clears the output's state series.
+    #[tokio::test]
+    async fn the_admin_status_lists_every_push_output_and_removal_clears_its_series() {
+        crate::prometheus::install();
+        let registry = RouteRegistry::new(ctx_for_tests(), None);
+        let mut route = rtsp_route("pushmet-status", "rtsp://host/pushmet-status");
+        for output in [
+            serde_json::json!({"srt_push": {"url": "srt://127.0.0.1:1?streamid=STREAMKEY123"}}),
+            serde_json::json!({"rtmp_push": {"url": "rtmp://admin:hunter2@127.0.0.1:1/live/STREAMKEY123"}}),
+            serde_json::json!({"rtsp_push": {"url": "rtsp://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+            serde_json::json!({"udp_push": {"url": "udp://127.0.0.1:1"}}),
+            serde_json::json!({"dashif_push": {"url": "http://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+            serde_json::json!({"dashif_cmaf_push": {"url": "http://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+        ] {
+            route
+                .outputs
+                .push(serde_json::from_value(output).expect("an output"));
+        }
+        registry.add_route(route).await.expect("add");
+        let status = registry.get_route("pushmet-status").expect("route");
+        let kinds: Vec<(usize, &str, &str)> = status
+            .push_outputs
+            .iter()
+            .map(|o| (o.output, o.kind.as_str(), o.state))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (1, "srt_push", "connecting"),
+                (2, "rtmp_push", "connecting"),
+                (3, "rtsp_push", "connecting"),
+                (4, "udp_push", "connecting"),
+                (5, "dashif_push", "connecting"),
+                (6, "dashif_cmaf_push", "connecting"),
+            ]
+        );
+        let json = serde_json::to_string(&status.push_outputs).expect("json");
+        crate::testutil::assert_no_push_secret(&json);
+        let render = crate::prometheus::install().render();
+        let ours: Vec<&str> = render
+            .lines()
+            .filter(|l| l.starts_with("multimux_push_output_state") && l.contains("pushmet-status"))
+            .collect();
+        assert_eq!(ours.len(), 6 * 5, "{ours:#?}");
+        crate::testutil::assert_no_push_secret(&ours.concat());
+        assert_eq!(
+            ours.iter().filter(|l| l.ends_with(" 1")).count(),
+            6,
+            "one live state per output: {ours:#?}"
+        );
+        registry
+            .remove_route("pushmet-status")
+            .await
+            .expect("remove");
+        let render = crate::prometheus::install().render();
+        let after: Vec<&str> = render
+            .lines()
+            .filter(|l| l.starts_with("multimux_push_output_state") && l.contains("pushmet-status"))
+            .collect();
+        assert_eq!(after.len(), 6 * 5);
+        assert!(after.iter().all(|l| l.ends_with(" 0")), "{after:#?}");
+    }
+
     /// Shutting the registry down stops and unregisters every route.
     #[tokio::test]
     async fn shutdown_all_stops_every_route() {
@@ -2469,6 +2560,7 @@ mod tests {
             cancel: tokio_util::sync::CancellationToken::new(),
             handle: tokio::spawn(async {}),
             push_handles: Vec::new(),
+            push_status: Vec::new(),
         };
         let debug = format!("{runtime:?}");
         assert!(debug.contains("cam"), "{debug}");
@@ -2494,6 +2586,7 @@ mod tests {
             cancel: cancel.clone(),
             handle,
             push_handles: vec![push],
+            push_status: Vec::new(),
         };
         drop(PendingRuntime::new(runtime));
         assert!(cancel.is_cancelled(), "the route token must be cancelled");
@@ -2623,6 +2716,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://host/a".to_string(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: Vec::new(),
             dvr: DvrConfig::default(),

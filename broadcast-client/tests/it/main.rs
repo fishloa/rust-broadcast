@@ -27,6 +27,7 @@ mod auth;
 mod buffer;
 mod close_keeps_events;
 mod config_timeouts;
+mod content_encoding;
 mod cookies;
 #[cfg(feature = "rtsp2")]
 mod damage_policy_sources;
