@@ -313,13 +313,14 @@ impl BufferController {
         self.latest = now;
         self.jitter.anchor(now);
         self.tracks.make_room(track, self.cfg.track_silence_timeout);
-        self.tracks
+        let jumps = self
+            .tracks
             .note_jump(track, now, media_end, self.cfg.jitter.discontinuity);
         let rules = self.step_rules();
         let Some(first) = self.tracks.deliver(track, now, media_end, rules) else {
             return;
         };
-        if !self.pcr_seen && self.has_jumped(now, track, media_end) {
+        if !self.pcr_seen && !jumps && self.has_jumped(now, track, media_end) {
             self.start_over(now, track);
             let rules = self.step_rules();
             self.tracks.deliver(track, now, media_end, rules);
@@ -368,7 +369,9 @@ impl BufferController {
         } else {
             self.restart_pending_fill();
         }
-        self.media_ref = Some(track);
+        if !self.media_ref.is_some_and(|r| self.tracks.is_dense(r)) {
+            self.media_ref = Some(track);
+        }
     }
 
     /// A track taking over the PCR-less feed starts a fresh baseline: its
@@ -1228,16 +1231,18 @@ mod tests {
     }
 
     #[test]
-    fn the_end_that_jumps_is_the_first_of_the_new_timeline() {
+    fn a_jump_counts_when_the_track_stays_away_and_starts_with_that_end() {
         let mut c = BufferController::new(plain_config(), None).expect("config validates");
         c.register_track(1);
         for n in 0..4 {
             c.on_track_media(Instant::from_millis(40 * n), 0, ticks(1_080_000 * n));
         }
-        let jumped = ticks(270_000_000);
-        c.on_track_media(Instant::from_millis(160), 0, jumped);
+        c.on_track_media(Instant::from_millis(160), 0, ticks(270_000_000));
+        assert_eq!(c.stats().discontinuities, 0);
+        let stays = ticks(271_080_000);
+        c.on_track_media(Instant::from_millis(200), 0, stays);
         assert_eq!(c.stats().discontinuities, 1);
-        assert_eq!(c.queue_start, Some(jumped));
-        assert_eq!(c.tracks.end_of(0), Some(jumped));
+        assert_eq!(c.queue_start, Some(stays));
+        assert_eq!(c.tracks.end_of(0), Some(stays));
     }
 }

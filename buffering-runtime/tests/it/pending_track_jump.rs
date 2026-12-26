@@ -100,16 +100,23 @@ fn steps_of_a_sparse_track_in_a_burst_are_no_jump() {
     assert!(r.start_ms.is_some());
 }
 
-/// `secs` s of a stream without PCRs whose tracks are all registered, a report
+struct Played {
+    /// Ms not played, or played away from the end of every track.
+    unplayed: i64,
+    state: State,
+    pauses: usize,
+    rebaselined: usize,
+}
+
+/// `secs` s of a stream without PCRs of the registered `tracks`, a report
 /// of each every 40 ms; `end` gives the end of a track in ms, if it reports.
-/// Returns the ms not played, or played away from the end of every track, and
-/// the state at the end.
-fn unplayed(secs: i64, end: impl Fn(u32, i64) -> Option<i64>) -> (i64, State) {
+fn play(secs: i64, tracks: &[u32], end: impl Fn(u32, i64) -> Option<i64>) -> Played {
     let mut c = BufferController::new(ControllerConfig::for_profile(Profile::Server), None)
         .expect("a valid configuration");
-    for track in [VIDEO, AUDIO, SUBTITLES] {
-        c.register_track(track);
+    for track in tracks {
+        c.register_track(*track);
     }
+    let (mut pauses, mut rebaselined) = (0, 0);
     let mut playing: Option<(i64, i64)> = None;
     let mut unplayed = 0;
     let mut ends = [None; 4];
@@ -129,7 +136,11 @@ fn unplayed(secs: i64, end: impl Fn(u32, i64) -> Option<i64>) -> (i64, State) {
                     let media = i64::try_from(media_27mhz.ticks() / TICKS_PER_MS).expect("fits");
                     playing = Some((media, now));
                 }
-                Event::Pause { .. } => playing = None,
+                Event::Pause { .. } => {
+                    playing = None;
+                    pauses += 1;
+                }
+                Event::Rebaselined => rebaselined += 1,
                 _ => {}
             }
         }
@@ -139,7 +150,19 @@ fn unplayed(secs: i64, end: impl Fn(u32, i64) -> Option<i64>) -> (i64, State) {
         });
         unplayed += if right { 0 } else { 40 };
     }
-    (unplayed, c.state())
+    Played {
+        unplayed,
+        state: c.state(),
+        pauses,
+        rebaselined,
+    }
+}
+
+/// [`play`] with every track registered: the ms not played, and the state at
+/// the end.
+fn unplayed(secs: i64, end: impl Fn(u32, i64) -> Option<i64>) -> (i64, State) {
+    let played = play(secs, &[VIDEO, AUDIO, SUBTITLES], end);
+    (played.unplayed, played.state)
 }
 
 /// `away` in every second group of `group` ms from `from` to `to`.
@@ -231,7 +254,7 @@ fn a_jump_after_a_stall_is_followed_while_a_new_track_is_waited_for() {
             let by = if now >= 12_000 { HOUR_MS } else { 0 };
             c.on_chunk(at, 1316, None);
             c.on_track_media(at, VIDEO, pos(BASE_MS + 700 + now + by));
-            if now == 12_000 {
+            if now == 12_040 {
                 assert_eq!(c.state(), State::Buffering);
                 assert_eq!(c.stats().reason, Reason::Discontinuity);
             }
@@ -253,7 +276,7 @@ fn a_jump_after_a_stall_is_followed_while_a_new_track_is_waited_for() {
             }
         }
     }
-    assert_eq!(resumed, Some(12_700));
+    assert_eq!(resumed, Some(12_740));
 }
 
 #[test]
@@ -287,5 +310,60 @@ fn audio_that_comes_back_once_resumes_where_playback_was() {
         let unplayed = of(away);
         println!("{away} ms: {unplayed} ms not played, {clean} without");
         assert!(unplayed <= clean + 400, "{away}: {unplayed}, {clean}");
+    }
+}
+
+/// The end of the picture reported at `t`, one every `period` ms in the decode
+/// order of B-frames.
+fn b_frames(t: i64, period: i64) -> Option<i64> {
+    const DISPLAYED: [i64; 5] = [0, 4, 2, 1, 3];
+    let n = (t + 39) / period;
+    let place = DISPLAYED[usize::try_from(n % 5).expect("an index")];
+    ((n * period + 39) / 40 * 40 == t).then_some((n - n % 5 + place) * period)
+}
+
+/// The estimator follows the first track to report once all are there: here
+/// the audio.
+#[test]
+fn steady_slow_video_with_b_frames_is_never_taken_for_a_jump() {
+    for period in [500, 400, 333] {
+        for (tracks, video) in [(&[][..], 2), (&[1, 2], 1)] {
+            for ahead in [900, 1_700, 2_500] {
+                let played = play(140, tracks, |track, t| match track {
+                    SUBTITLES => None,
+                    id if id == video => b_frames(t, period).map(|end| ahead + end),
+                    _ => Some(500 + t),
+                });
+                let what = format!("{period} ms, {} registered, {ahead} ms ahead", tracks.len());
+                println!("{what}: {} ms not played", played.unplayed);
+                assert_eq!(played.rebaselined, 0, "{what}");
+                assert_eq!(played.pauses, 0, "{what}");
+                assert_eq!(played.state, State::Playing, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn video_that_slows_down_with_b_frames_starts_over_once_at_most() {
+    for period in [1_000, 1_500, 2_000, 3_000] {
+        for slows in [10_000, 31_000, 47_000] {
+            let played = play(140, &[VIDEO, AUDIO], |track, t| match track {
+                VIDEO if t < slows => Some(740 + t),
+                VIDEO => b_frames(t - slows, period).map(|end| 740 + slows + end),
+                AUDIO => Some(500 + t),
+                _ => None,
+            });
+            println!(
+                "{period} ms from {slows} ms: {} ms not played, {} restarts",
+                played.unplayed, played.rebaselined
+            );
+            assert!(
+                played.rebaselined <= 1,
+                "{period} {slows}: {}",
+                played.rebaselined
+            );
+            assert_eq!(played.state, State::Playing, "{period} {slows}");
+        }
     }
 }

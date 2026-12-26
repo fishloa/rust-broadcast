@@ -180,7 +180,8 @@ struct Track {
     /// 27 MHz ticks.
     jumped: Option<i64>,
     /// Steps of the end in a row that were no longer than a jump, up to
-    /// [`DENSE_STEPS`]. A jump does not end the row.
+    /// [`DENSE_STEPS`]. A jump ends the row only after a long wait: video that has
+    /// slowed down would be seen to jump with each reordered picture.
     short_steps: u8,
 }
 
@@ -370,38 +371,51 @@ impl TrackSet {
     }
 
     /// Record it when `end` leaves the timeline of the last end of `id`. Only a
-    /// track known to be dense can tell. A jump there and back is none.
+    /// track known to be dense can tell. A jump there and back is none, also
+    /// back in the short steps of B-frames. Returns whether this very step is
+    /// one: it counts only if the next end does not take it back.
     pub(crate) fn note_jump(
         &mut self,
         id: u32,
         now: Instant,
         end: Clock27,
         discontinuity: Duration,
-    ) {
+    ) -> bool {
         let Some(t) = self.v.iter_mut().find(|t| t.id == id) else {
-            return;
+            return false;
         };
-        let Some(last) = t.end else { return };
+        let Some(last) = t.end else { return false };
         let step = distance(last, end);
+        if step.is_zero() {
+            return false;
+        }
+        let waited = now.saturating_duration_since(t.seen_at);
         let allowed = if before(end, last) {
             discontinuity
         } else {
-            discontinuity.saturating_add(now.saturating_duration_since(t.seen_at))
+            discontinuity.saturating_add(waited)
         };
-        if step.is_zero() {
-            return;
-        }
         let dense = t.short_steps >= DENSE_STEPS;
         if step <= discontinuity {
             t.short_steps = t.short_steps.saturating_add(1).min(DENSE_STEPS);
-        } else if !dense || step <= allowed {
+        } else if !dense || step <= allowed || waited > discontinuity {
             t.short_steps = 0;
         }
-        if dense && step > allowed {
+        let reordered = t.jumped.is_some() && step <= discontinuity && before(end, last);
+        let jumps = dense && step > allowed;
+        if reordered || jumps {
             let by = pcr_signed_distance(last.ticks(), end.ticks())
                 .saturating_add(t.jumped.unwrap_or(0));
             t.jumped = (span(by) > discontinuity).then_some(by);
         }
+        jumps
+    }
+
+    /// Are the steps of `id` known to be short?
+    pub(crate) fn is_dense(&self, id: u32) -> bool {
+        self.v
+            .iter()
+            .any(|t| t.id == id && t.short_steps >= DENSE_STEPS)
     }
 
     /// Where `end` of `id` would be without the jumps of the track since the
