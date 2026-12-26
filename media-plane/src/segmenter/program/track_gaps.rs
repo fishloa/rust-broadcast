@@ -196,7 +196,7 @@ impl TrackGaps {
             });
             track.anchored = track.level;
         }
-        self.settle();
+        self.settle(id);
         gap
     }
 
@@ -210,8 +210,11 @@ impl TrackGaps {
         self.tracks.iter().filter(others).map(|(_, t)| t)
     }
 
-    fn settle(&mut self) {
-        let unsure = |(id, t): (&TrackId, &Track)| t.unsure.then_some(*id);
+    /// Judge the steps after a sample of `came`. That a track is not ahead any more says nothing
+    /// while it has no media, so a time that was wrong stays so until its own next sample.
+    fn settle(&mut self, came: TrackId) {
+        let unsure =
+            |(id, t): (&TrackId, &Track)| (t.unsure && (!t.wrong || *id == came)).then_some(*id);
         let ids: Vec<TrackId> = self.tracks.iter().filter_map(unsure).collect();
         for id in ids {
             let Some(track) = self.tracks.get(&id) else {
