@@ -78,7 +78,11 @@ fn sgpd_box(code: &[u8; 4], entries: &[&[u8]]) -> Vec<u8> {
 fn check_entry(code: &[u8; 4], entry: &[u8], typed: impl Fn(&SgpdEntry) -> bool) {
     let one = sgpd_box(code, &[entry]);
     let box_ = SampleGroupDescriptionBox::parse(&one).expect("sgpd");
-    assert!(typed(&box_.entries[0]), "typed for {code:?}: {:?}", box_.entries[0]);
+    assert!(
+        typed(&box_.entries[0]),
+        "typed for {code:?}: {:?}",
+        box_.entries[0]
+    );
     let back = bytes_of(&box_);
     assert_eq!(back, one, "sgpd round trip {code:?}");
     let mut too_many = entry.to_vec();
@@ -190,12 +194,24 @@ fn tscl_layout_p84_8_4_5_2_2() {
     let v = vec![
         9,
         bits(&[(3, 2), (1, 1), (0x1F, 5)]),
-        0x01, 0x23, 0x45, 0x67,
-        0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23,
+        0x01,
+        0x23,
+        0x45,
+        0x67,
+        0x89,
+        0xAB,
+        0xCD,
+        0xEF,
+        0x01,
+        0x23,
         0x5A,
-        0x12, 0x34, 0x56, 0x78,
+        0x12,
+        0x34,
+        0x56,
+        0x78,
         1,
-        0x9A, 0xBC,
+        0x9A,
+        0xBC,
     ];
     let e = TemporalLayerEntry::parse(&v).expect("tscl");
     assert_eq!(e.temporal_layer_id, 9);
@@ -286,11 +302,25 @@ fn linf_layout_p102_9_6_3_2() {
     assert_eq!(e.num_layers_in_track(), Some(3));
     assert_eq!(e.layers.len(), 3);
     assert_eq!(
-        (e.layers[0].reserved, e.layers[0].layer_id, e.layers[0].min_temporal_id, e.layers[0].max_temporal_id, e.layers[0].reserved_flag, e.layers[0].sub_layer_presence_flags),
+        (
+            e.layers[0].reserved,
+            e.layers[0].layer_id,
+            e.layers[0].min_temporal_id,
+            e.layers[0].max_temporal_id,
+            e.layers[0].reserved_flag,
+            e.layers[0].sub_layer_presence_flags
+        ),
         (0xF, 0x3F, 7, 7, true, 0x7F)
     );
     assert_eq!(
-        (e.layers[1].reserved, e.layers[1].layer_id, e.layers[1].min_temporal_id, e.layers[1].max_temporal_id, e.layers[1].reserved_flag, e.layers[1].sub_layer_presence_flags),
+        (
+            e.layers[1].reserved,
+            e.layers[1].layer_id,
+            e.layers[1].min_temporal_id,
+            e.layers[1].max_temporal_id,
+            e.layers[1].reserved_flag,
+            e.layers[1].sub_layer_presence_flags
+        ),
         (0, 0, 0, 0, false, 0)
     );
     assert_eq!(e.layers[2].layer_id, 0x2A);
@@ -446,7 +476,10 @@ fn scif_and_mvif_layouts_p133_to_135() {
     assert_eq!(e.tl_switching_distance, 0x22);
     assert_eq!(e.children.len(), 5);
     assert!(matches!(e.children[0], NaluGroupChild::TierInfo(_)));
-    assert!(matches!(e.children[1], NaluGroupChild::SvcDependencyRange(_)));
+    assert!(matches!(
+        e.children[1],
+        NaluGroupChild::SvcDependencyRange(_)
+    ));
     assert!(matches!(e.children[2], NaluGroupChild::PriorityRange(_)));
     assert!(matches!(e.children[3], NaluGroupChild::TierBitRate(_)));
     assert!(matches!(e.children[4], NaluGroupChild::Unknown { .. }));
@@ -460,12 +493,7 @@ fn scif_and_mvif_layouts_p133_to_135() {
     check_entry(b"scif", &np, |x| matches!(x, SgpdEntry::Scif(_)));
     check_entry(b"scif", &v, |x| matches!(x, SgpdEntry::Scif(_)));
     // B.2.11.3.2 (p135): reserved(4), is_tl_switching_point(1), reserved(3).
-    let mut m = vec![
-        0x21,
-        0x21,
-        bits(&[(0xF, 4), (1, 1), (0x07, 3)]),
-        0x33,
-    ];
+    let mut m = vec![0x21, 0x21, bits(&[(0xF, 4), (1, 1), (0x07, 3)]), 0x33];
     let vipr = boxed(b"vipr", &[0x00, 0x01, 0x00, 0x00, 0x00, 0x05]);
     let m2 = {
         let mut x = m.clone();
@@ -503,7 +531,10 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
         check_entry(b"scnm", &v, |x| matches!(x, SgpdEntry::Scnm(_)));
     }
     // B.4.2 (p137): tierCount(8), tierCount x { tierID(16), delta signed(16) }.
-    for tiers in [vec![(1u16, -1i16)], vec![(1, -32768), (2, 32767), (0xFFFF, 0)]] {
+    for tiers in [
+        vec![(1u16, -1i16)],
+        vec![(1, -32768), (2, 32767), (0xFFFF, 0)],
+    ] {
         let mut v = vec![tiers.len() as u8];
         for (id, d) in &tiers {
             v.extend_from_slice(&id.to_be_bytes());
@@ -579,7 +610,11 @@ fn clause_10_7_to_10_10_layouts() {
         check_entry(b"stmi", &v, |x| matches!(x, SgpdEntry::Stmi(_)));
     }
     // 10.8.2 drap: DRAP_type(3), reserved(29).
-    for (ty, res, word) in [(0u8, 0u32, 0u32), (3, 0, 0x6000_0000), (7, 0x1FFF_FFFF, 0xFFFF_FFFF)] {
+    for (ty, res, word) in [
+        (0u8, 0u32, 0u32),
+        (3, 0, 0x6000_0000),
+        (7, 0x1FFF_FFFF, 0xFFFF_FFFF),
+    ] {
         let v = u32b(word);
         let e = VisualDrapEntry::parse(&v).expect("drap");
         assert_eq!(e.drap_type(), ty);
@@ -618,7 +653,23 @@ fn gpp_layouts_tables_9_1_and_9_2() {
     // 9.2.1 Table 9.1 AnnexGstruc: count(16), per point tx(32), dec(32),
     // pre_dec_buf_size(32), init_pre(32), init_post(32).
     let mut v = vec![0, 3];
-    for x in [1u32, 2, 3, 4, 5, 0xFFFF_FFFF, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
+    for x in [
+        1u32,
+        2,
+        3,
+        4,
+        5,
+        0xFFFF_FFFF,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+    ] {
         v.extend_from_slice(&u32b(x));
     }
     let e = PssAnnexGSampleGroupEntry::parse(&v).expect("3gag");
@@ -673,10 +724,17 @@ fn forged_count_sgpd_allocates_nothing() {
     let r = SampleGroupDescriptionBox::parse_body(&body);
     assert!(r.is_err(), "{r:?}");
     let peak = test_alloc::ThreadCapped::<ALLOC_BUDGET>::peak();
-    assert!(peak - before < 4096, "forged entry_count allocated {}", peak - before);
+    assert!(
+        peak - before < 4096,
+        "forged entry_count allocated {}",
+        peak - before
+    );
     // Forged inner counts refuse the entry and allocate nothing proportional.
     let cases: [(&[u8; 4], Vec<u8>); 7] = [
-        (b"stmi", [b"mdta".as_slice(), &u32b(0xFFFF_FFFF), &u32b(1)].concat()),
+        (
+            b"stmi",
+            [b"mdta".as_slice(), &u32b(0xFFFF_FFFF), &u32b(1)].concat(),
+        ),
         (b"3gag", vec![0xFF, 0xFF, 0, 0, 0, 0]),
         (b"avcb", vec![0xFF, 0xFF, 0, 0, 0, 0]),
         (b"nalm", vec![0x03, 0xFF, 0xFF, 0, 0, 0, 0]),
@@ -689,10 +747,17 @@ fn forged_count_sgpd_allocates_nothing() {
     for (code, entry) in &cases {
         let n = sgpd_box(code, &[entry]);
         let b = SampleGroupDescriptionBox::parse(&n).expect("sgpd");
-        assert_eq!(b.entries, vec![SgpdEntry::Unknown(entry.clone())], "{code:?}");
+        assert_eq!(
+            b.entries,
+            vec![SgpdEntry::Unknown(entry.clone())],
+            "{code:?}"
+        );
         assert_eq!(bytes_of(&b), n);
     }
     let peak2 = test_alloc::ThreadCapped::<ALLOC_BUDGET>::peak();
-    assert!(peak2 - before2 < 1 << 16, "forged inner counts allocated {}", peak2 - before2);
+    assert!(
+        peak2 - before2 < 1 << 16,
+        "forged inner counts allocated {}",
+        peak2 - before2
+    );
 }
-
