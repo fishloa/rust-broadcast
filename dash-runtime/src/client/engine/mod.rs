@@ -734,6 +734,7 @@ impl DashClient {
         for n in scan.notices {
             self.notice_once(n);
         }
+        self.rename_alt_periods();
         self.prune_alt_events(&scan.alt_periods, &scan.alt_events);
         for (period, event, status) in scan.received {
             self.receive_alt_event(period, event, status);
@@ -1555,6 +1556,7 @@ impl DashClient {
             live.early.clear();
             live.missing_seen.clear();
             live.reach = live::Reach::default();
+            live.astray = None;
         }
     }
 
@@ -2278,7 +2280,10 @@ impl DashClient {
                 .map_err(|_| DropCause::UnusableUrl)?;
         let applies = params.includes("segment");
         let query = applies.then(|| params.query()).flatten();
-        let planned = plan_representation(mpd, at, &self.plan_options());
+        let planned = plan_representation(mpd, at, &self.plan_options().after_restart())
+            .ok()
+            .filter(|p| self.may_start_after(p.plan.restart()))
+            .map_or_else(|| plan_representation(mpd, at, &self.plan_options()), Ok);
         let init = Self::init_reference(mpd, at, &planned)?.ok_or(DropCause::NoInitialization)?;
         let (plan, index) = match planned {
             Ok(p) => {
@@ -3252,7 +3257,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return Ok(None);
         };
-        let planned = plan_representation(mpd, at, &PlanOptions::new(self.dash.address));
+        let planned = plan_representation(mpd, at, &self.plan_options().after_restart());
         let Some((reference, _)) = Self::init_reference(mpd, at, &planned)? else {
             return Ok(None);
         };
@@ -3697,9 +3702,8 @@ fn scan_mpd_events(
         ..MpdScan::default()
     };
     for (index, period) in mpd.periods.iter().enumerate() {
-        if let Some(key) = alt::period_key(mpd, index) {
-            scan.alt_periods.insert(key);
-        }
+        let period_key = alt::period_key(mpd, index);
+        scan.alt_periods.extend(period_key.clone());
         let length = timings
             .get(index)
             .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
@@ -3709,6 +3713,7 @@ fn scan_mpd_events(
                 known |= scan_event(
                     index,
                     period,
+                    period_key.as_ref(),
                     stream,
                     event,
                     length,
@@ -3720,7 +3725,7 @@ fn scan_mpd_events(
         }
         for pre in &period.preselections {
             if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
-                let key = (period.id.clone(), pre.id.clone());
+                let key = (period_key.clone(), pre.id.clone());
                 scan.preselection_keys.insert(key.clone());
                 if supplementary_seen.insert(key) {
                     scan.out.push(Output::SupplementaryVideo {
@@ -3739,6 +3744,7 @@ fn scan_mpd_events(
 fn scan_event(
     index: usize,
     period: &broadcast_dash::Period,
+    period_key: Option<&alt::PeriodKey>,
     stream: &broadcast_dash::EventStream,
     event: &broadcast_dash::StreamEvent,
     length: Option<core::time::Duration>,
@@ -3763,7 +3769,7 @@ fn scan_event(
     };
     match sel {
         Ok(sel) => {
-            let key = (period.id.clone(), sel.id, sel.start);
+            let key = (period_key.cloned(), sel.id, sel.start);
             scan.selection_keys.insert(key.clone());
             if selections_seen.insert(key) {
                 scan.out.push(Output::NonLinearSelection {

@@ -49,6 +49,8 @@ pub struct PlanOptions<'a> {
     pub horizon_utc: Option<jiff::Timestamp>,
     /// The parsed `sidx` and its anchor, for a SegmentBase Representation.
     pub index: Option<(&'a SegmentIndexBox, u64)>,
+    /// Read a `SegmentTimeline` that steps back from its last step on.
+    pub(crate) after_restart: bool,
 }
 
 impl<'a> PlanOptions<'a> {
@@ -61,6 +63,7 @@ impl<'a> PlanOptions<'a> {
             use_availability_time_offset: false,
             horizon_utc: None,
             index: None,
+            after_restart: false,
         }
     }
 
@@ -75,6 +78,11 @@ impl<'a> PlanOptions<'a> {
     #[must_use]
     pub fn with_horizon(mut self, horizon_utc: jiff::Timestamp) -> Self {
         self.horizon_utc = Some(horizon_utc);
+        self
+    }
+
+    pub(crate) fn after_restart(mut self) -> Self {
+        self.after_restart = true;
         self
     }
 
@@ -145,6 +153,7 @@ pub fn plan_representation(
     input.period_start = start;
     input.period_end = timing.end;
     input.index = opts.index;
+    input.after_restart = opts.after_restart;
     if mpd.kind == PresentationType::Dynamic {
         let ast = mpd
             .availability_start_time
@@ -169,4 +178,84 @@ pub fn plan_representation(
         candidates,
         period: timing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_core::ParseWith;
+
+    fn bounds() -> AddressBounds {
+        AddressBounds {
+            max_timeline_segments: 1_000,
+            max_base_candidates: 64,
+        }
+    }
+
+    /// `entries` of 100 ticks in a `SegmentTemplate` or a `SegmentList`.
+    fn stepped(kind: &str, listed: bool, entries: &[u64]) -> String {
+        let s: String = entries
+            .iter()
+            .map(|t| format!(r#"<S t="{t}" d="100"/>"#))
+            .collect();
+        let segments = if listed {
+            let urls: String = (0..entries.len())
+                .map(|i| format!(r#"<SegmentURL media="{i}.m4s"/>"#))
+                .collect();
+            format!(
+                r#"<SegmentList timescale="100" startNumber="5"><SegmentTimeline>{s}</SegmentTimeline>{urls}</SegmentList>"#
+            )
+        } else {
+            format!(
+                r#"<SegmentTemplate timescale="100" startNumber="5" media="$Number$.m4s"><SegmentTimeline>{s}</SegmentTimeline></SegmentTemplate>"#
+            )
+        };
+        format!(
+            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" {kind} minBufferTime="PT1S"><Period id="p" start="PT0S"><AdaptationSet mimeType="video/mp4">{segments}<Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
+        )
+    }
+
+    /// Shaka Packager and nginx-rtmp go on with the list when the media time goes back.
+    #[test]
+    fn a_live_timeline_that_went_back_is_what_follows_the_last_step() {
+        let live = r#"type="dynamic" availabilityStartTime="2026-01-01T00:00:00Z" minimumUpdatePeriod="PT2S""#;
+        let planned = |entries: &[u64], listed: bool, after_restart: bool| {
+            let mpd = stepped(live, listed, entries);
+            let mpd =
+                Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash()).expect("an MPD");
+            let options = PlanOptions {
+                after_restart,
+                ..PlanOptions::new(bounds())
+            };
+            plan_representation(&mpd, RepRef::at(0, 0, 0), &options).map(|p| {
+                p.plan
+                    .iter()
+                    .map(|s| (s.time_ticks, s.number, s.reference))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let cases: [(&[u64], &[usize]); 4] = [
+            (&[900, 1_000, 0, 100], &[2, 3]),
+            (&[900, 1_000, 50, 150, 20], &[4]),
+            (&[900, 1_000, 1_000, 1_100], &[2, 3]),
+            (&[900, 1_000, 1_100], &[0, 1, 2]),
+        ];
+        for (entries, kept) in cases {
+            for listed in [false, true] {
+                let expected: Vec<_> = kept
+                    .iter()
+                    .map(|&i| {
+                        let number = i as u64 + 5;
+                        let name = if listed { i as u64 } else { number };
+                        (entries[i], number, format!("{name}.m4s"))
+                    })
+                    .collect();
+                let found = planned(entries, listed, true).expect("a plan");
+                assert_eq!(found, expected, "{entries:?} listed {listed}");
+                let refused = planned(entries, listed, false).is_err();
+                assert_eq!(refused, kept.len() < entries.len(), "{entries:?}");
+            }
+        }
+        assert!(planned(&[900, 1_000, 1_050], false, true).is_err());
+    }
 }
