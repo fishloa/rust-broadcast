@@ -523,6 +523,9 @@ fn a_restart_whose_streams_come_back_apart_is_marked_once() {
     }
 }
 
+/// The list, as first chunk and edge, of a server whose newest chunk is before this edge.
+type Listing = fn(u64) -> (u64, u64);
+
 /// Copies of whole, cut and growing lists are no restart.
 #[test]
 fn an_old_copy_is_not_marked_as_a_restart() {
@@ -530,7 +533,7 @@ fn an_old_copy_is_not_marked_as_a_restart() {
     let whole = |edge: u64| (edge - 8, edge);
     let shorter_window = |edge: u64| (edge - 3, edge);
     let cut_at_the_end = |edge: u64| (edge - 8, edge - 3);
-    let cases: [(&str, [fn(u64) -> (u64, u64); 2]); 4] = [
+    let cases: [(&str, [Listing; 2]); 4] = [
         ("whole", [whole, whole]),
         ("growing since the start", [growing, growing]),
         ("an edge with a shorter window", [whole, shorter_window]),
