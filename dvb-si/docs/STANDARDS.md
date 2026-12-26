@@ -18,33 +18,38 @@ How many tables and descriptors `dvb-si` types, and which editions of which stan
 | Text (EN 300 468 Annex A) | **7** charset decoders covering every Table A.3 selector + Annex A.1 control codes |
 | DSM-CC carousel | **12** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree |
 | Registries | **171** CA_system_id and **174** private_data_specifier names (TSDuck data, build-time) |
-| Standards | **19** standards / families — see the table below |
+| Standards | **20** standards / families — see the table below |
 | Known gaps | **9** allocated codes not yet typed — listed in [NOT-TYPED.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md) |
 
 ### Standards supported
 
-| Standard | Title | Edition implemented | Scope covered | Status |
-|---|---|---|---|---|
-| ETSI EN 300 468 | DVB Service Information (SI) | V1.20.1 (2026-09); RFU defaults audited back to V1.3.1 | all SI tables (NIT, BAT, SDT, EIT, TDT, TOT, RST, ST, SAT, DIT, SIT), Table 12 descriptors 0x40–0x7F, Table 109 extension descriptors, Annex A text, Annexes D/G/H/L audio descriptors | Full (98/98 allocated codes) |
-| Rec. ITU-T H.222.0 \| ISO/IEC 13818-1 | MPEG-2 Systems — PSI and descriptors | 08/2023 text (clause numbers in COVERAGE.md); MPEG-H 3D audio descriptors 06/2021 | PAT, CAT, PMT, TSDT; Table 2-45 descriptors; Table 2-110 extension descriptors | Partial (82/85 allocated codes) |
-| ISO/IEC 13818-6 | DSM-CC (data/object carousel) | as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not held) | DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier, association_tag and stream_event descriptors | Partial (4/8 allocated codes) |
-| ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; linkage types 0x0B, 0x0C; data_broadcast selectors 0x0005-0x0007, 0x0009, 0x000B; DII carousel descriptors | Full (29/29 allocated codes) |
-| ETSI TS 102 006 | DVB System Software Update (SSU) | V1.4.1 | UNT section, compatibilityDescriptor, SSU data_broadcast_id selector, linkage types 0x09, 0x0A | Full (16/16 allocated codes) |
-| ETSI TS 102 809 | Application signalling (HbbTV AIT) | V1.3.1 | AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, data_broadcast selectors 0x00F0-0x00F2, protection message section + descriptor | Full (16/16 allocated codes) |
-| ETSI TS 102 727 | DVB-MHP 1.1.3 | V1.1.1 (descriptor subset) | DVB-J application + location AIT descriptors, XAIT_location, XAIT_PID | Partial (11/12 allocated codes) |
-| ETSI TS 102 323 | TV-Anytime carriage in DVB | V1.4.1 | container, RCT, CIT, RNT sections; default_authority, related_content, TVA_id, content_identifier descriptors | Full (11/11 allocated codes) |
-| ETSI TS 102 772 | MPE-IFEC | V1.1.1 | MPE-IFEC section | Full (1/1 allocated codes) |
-| ETSI EN 303 560 | DVB TTML subtitling | V1.1.1 | TTML_subtitling descriptor, downloadable font info section (DFIS), linkage type 0x20 | Full (2/2 allocated codes) |
-| ETSI TS 102 825-9 | CPCM system adaptation | V1.2.1 | cpcm_delivery_signalling extension descriptor | Full (1/1 allocated codes) |
-| ETSI TS 101 154 | Audio/video coding in DVB | V2.10.1 | PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); AVS private_data_specifier rules | Partial |
-| ETSI TS 101 162 | DVB identifiers | registry data from TSDuck (see registries/README.md) | CA_system_id and private_data_specifier value → name lookups | Partial |
-| NorDig Unified Requirements | Nordic IRD requirements | v3.2.2 (2025-11) | logical channel descriptor v1 (0x83) + v2 (0x87), PDS 0x00000029 | Full (scoped) |
-| EACEM / D-Book | Logical channel numbering | private (PDS 0x00000028); EACEM TR-030 is not held | logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the held NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`) | Full (scoped) |
-| GY/T 270-2013 | China DTV closed captions | 2013 | caption_service_descriptor (0x86), `StreamType::ChinaClosedCaption` | Full (scoped) |
-| GY/T 420-2025, GY/T 422-2025 | China UHD encapsulation / multi-audio | 2025 | AVS2_video (0x40 under 'AVSV'), AVS3_video; GY/T 422 audio_preselection profile | Full (scoped) |
-| T/AI 109.6-2022, T/AI 109.7-2024 | AVS3 media format / audio transport | 2022 / 2024 | AVS3_video (0xD1), AVS3_audio (0xD2), AVS2_audio (0xD3) | Full (scoped) |
-| T/UWA 012.2-2023 | UWA UHD TS encapsulation | 2023 | older AVS3 video descriptor (tag 62) | Full (scoped) |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 300 468, DVB Service Information (SI); V1.20.1 (2026-09); RFU defaults audited back to V1.3.1 | all SI tables (NIT, BAT, SDT, EIT, TDT, TOT, RST, ST, SAT, DIT, SIT), Table 12 descriptors 0x40–0x7F, Table 109 extension descriptors, Annex A text, Annexes D/G/H/L audio descriptors | both | none known (not compared with the text) |
+| Rec. ITU-T H.222.0 \| ISO/IEC 13818-1, MPEG-2 Systems — PSI and descriptors; 08/2023, MPEG-H 3D audio descriptors 06/2021 | PAT, CAT, PMT, TSDT; Table 2-45 descriptors; Table 2-110 extension descriptors: 70 of its 85 codes, all but those of the next rows | both | none known (not compared with the text) |
+| Rec. ITU-T H.222.0 \| ISO/IEC 13818-1, MPEG-2 Systems — PSI and descriptors; 08/2023, MPEG-H 3D audio descriptors 06/2021 | ISO_IEC_14496_scene_description_section (0x04), ISO_IEC_14496_object_descriptor_section (0x05), Metadata_section (0x06), ISO_IEC_14496_section (0x08), ISO/IEC 23001-11 green access unit section (0x09), IOD_descriptor (0x1D), MPEG-4_text_descriptor (0x2D), ODUpdate_descriptor (0x02), MPEG-H_3dAudio_config_descriptor (0x09), MPEG-H_3dAudio_command_descriptor (0x0E), timed_metadata_extension_descriptor (0x11), LCEVC_linkage_descriptor (0x18): the other fields, and one part as bytes | both | typed fields for: payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) of ISO_IEC_14496_scene_description_section (0x04), ISO_IEC_14496_object_descriptor_section (0x05), ISO_IEC_14496_section (0x08); `metadata_byte`s (the metadata Access Unit) of Metadata_section (0x06); `Green_AU()` of ISO/IEC 23001-11 green access unit section (0x09); `InitialObjectDescriptor()` of IOD_descriptor (0x1D); `textConfig()` of MPEG-4_text_descriptor (0x2D); body of ODUpdate_descriptor (0x02), MPEG-H_3dAudio_config_descriptor (0x09), MPEG-H_3dAudio_command_descriptor (0x0E), timed_metadata_extension_descriptor (0x11), LCEVC_linkage_descriptor (0x18) |
+| Rec. ITU-T H.222.0 \| ISO/IEC 13818-1, MPEG-2 Systems — PSI and descriptors; 08/2023, MPEG-H 3D audio descriptors 06/2021 | IPMP_Control_Information_section (0x07), ISO/IEC 23001-10 quality access unit section (0x0A), ISO/IEC 23001-13 media orchestration access unit section (0x0B): the body, as bytes | both | typed fields |
+| ISO/IEC 13818-6, DSM-CC (data/object carousel); as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not held) | DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier, association_tag and stream_event descriptors: 4 of its 8 codes, all but those of the next rows | both | none known (not compared with the text) |
+| ISO/IEC 13818-6, DSM-CC (data/object carousel); as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not held) | DSM-CC sections (0x38–0x39), ISO/IEC 13818-6 stream descriptor (0x16), NPT_endpoint_descriptor (0x18), stream_mode_descriptor (0x19): the body, as bytes | both | typed fields |
+| ETSI EN 301 192, DVB data broadcasting; V1.7.1 | MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; linkage types 0x0B, 0x0C; data_broadcast selectors 0x0005-0x0007, 0x0009, 0x000B; DII carousel descriptors | both | none known (not compared with the text) |
+| ETSI TS 102 006, DVB System Software Update (SSU); V1.4.1 | UNT section, compatibilityDescriptor, SSU data_broadcast_id selector, linkage types 0x09, 0x0A | both | none known (not compared with the text) |
+| ETSI TS 102 809, Application signalling (HbbTV AIT); V1.3.1 | AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, data_broadcast selectors 0x00F0-0x00F2, protection message section + descriptor | both | none known (not compared with the text) |
+| ETSI TS 102 727, DVB-MHP 1.2.2; V1.1.1 (descriptor subset) | DVB-J application + location AIT descriptors, XAIT_location, XAIT_PID: 11 of its 12 codes, all but those of the next rows | both | none known (not compared with the text) |
+| ETSI TS 102 727, DVB-MHP 1.2.2; V1.1.1 (descriptor subset) | DVB-HTML_application_descriptor (0x08): the body, as bytes | both | typed fields |
+| ETSI TS 102 323, TV-Anytime carriage in DVB; V1.4.1 | container, RCT, CIT, RNT sections; default_authority, related_content, TVA_id, content_identifier descriptors | both | none known (not compared with the text) |
+| ETSI TS 102 772, MPE-IFEC; V1.1.1 | MPE-IFEC section | both | none known (not compared with the text) |
+| ETSI EN 303 560, DVB TTML subtitling; V1.1.1 | TTML_subtitling descriptor, downloadable font info section (DFIS), linkage type 0x20 | both | none known (not compared with the text) |
+| ETSI TS 102 825-9, CPCM system adaptation; V1.2.1 | cpcm_delivery_signalling extension descriptor | both | none known (not compared with the text) |
+| ETSI TS 101 154, Audio/video coding in DVB; V2.10.1 | names of the PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); the private scope AVS descriptors need | read | none known (not compared with the text) |
+| ETSI TS 101 162, DVB identifiers; registry data from TSDuck, no edition | names of CA_system_id and private_data_specifier values | read | names of the other identifiers (bouquet, network, platform) |
+| NorDig Unified Requirements, Nordic IRD requirements; v3.2.2 (2025-11) | logical channel descriptor v1 (0x83) + v2 (0x87), PDS 0x00000029 | both | none known (not compared with the text) |
+| EACEM / D-Book, Logical channel numbering; EACEM TR-030, text not held | logical_channel descriptor (0x83, PDS 0x00000028) with its 10-bit channel number, from real captures | both | none known (not compared with the text) |
+| GY/T 270-2013, China DTV closed captions; 2013 | caption_service_descriptor (0x86), `StreamType::ChinaClosedCaption` | both | none known (not compared with the text) |
+| GY/T 420-2025, GY/T 422-2025, China UHD encapsulation / multi-audio; 2025 | AVS2_video (0x40 under 'AVSV'), AVS3_video; GY/T 422 audio_preselection profile | both | none known (not compared with the text) |
+| T/AI 109.7-2024, AVS2 audio transport; 2024 | AVS2_audio descriptor (0xD3) | both | `anc_data_block()`, kept as bytes (defined in a standard that is not held) |
+| T/AI 109.6-2022, T/AI 109.7-2024, AVS3 media format / audio transport; 2022 / 2024 | AVS3_video (0xD1) and AVS3_audio (0xD2) descriptors | both | none known (not compared with the text) |
+| T/UWA 012.2-2023, UWA UHD TS encapsulation; 2023 | older AVS3 video descriptor (tag 62) | both | none known (not compared with the text) |
 
-Status: **Full** = every code the edition allocates is typed; **Partial** = some are (the tally counts allocated codes, so a single untyped one shows); **Full (scoped)** = typed, but only decoded inside the private_data_specifier / registration scope the standard requires (opt in via `DescriptorRegistry`); **Not implemented** = bytes are preserved but not typed. Every count above is generated by `tools/gen-dvbsi-coverage.py` from the crate's dispatch lists and CI fails if it goes stale.
+Where a part is kept as bytes nothing is lost: it is written back as it was read. The GY/T, T/AI, T/UWA, NorDig and EACEM descriptors are read only inside their private scope, enabled on a `DescriptorRegistry`. By design: no decoding of the pictures, sound or applications the tables describe. Generated by `tools/gen-dvbsi-coverage.py` from the crate's dispatch lists; CI fails if it goes stale.
 
 <!-- END GENERATED: dvb-si-at-a-glance -->

@@ -17,15 +17,15 @@
 //! carry on and record what they skipped as a [`ParseFinding`] in a
 //! [`Findings`] list. This version is facts-only for the types that do not
 //! yet carry a serializer, a recorded exception to the workspace round-trip
-//! rule; [`AudioSpecificConfig`] and [`Hdr10PlusMetadata`] already
-//! round-trip.
+//! rule. What can be written, and what each structure still lacks, is in
+//! [`pages::editions`].
 //!
 //! # Reference pages
 //!
 //! - [`pages::examples`]: broadcast-bitstream examples
 //! - [`pages::facts_only`]: The facts-only exception
 //! - [`pages::modules`]: what each module holds
-//! - [`pages::editions`]: the standards and editions cited
+//! - [`pages::editions`]: what is read and written of each standard, and what is missing
 //!
 //! # Quickstart
 //!

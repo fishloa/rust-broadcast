@@ -228,3 +228,109 @@ async fn catchup_output_end_to_end() {
 
     server.abort();
 }
+
+fn listed_addresses(playlist_url: &str, text: &str) -> Vec<reqwest::Url> {
+    let playlist = MediaPlaylist::parse(text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("{playlist_url}: {e}\n{text}"));
+    let base = reqwest::Url::parse(playlist_url).expect("playlist URL");
+    let maps = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("#EXT-X-MAP:URI=\"")?.split('"').next());
+    let mut addresses: Vec<reqwest::Url> = playlist
+        .segments
+        .iter()
+        .map(|segment| segment.uri.as_str())
+        .chain(maps)
+        .map(|uri| base.join(uri).expect("address"))
+        .collect();
+    addresses.sort();
+    addresses.dedup();
+    addresses
+}
+
+/// Fetches every address the playlist lists, segments and inits. An address
+/// may stop answering only once the playlist has stopped listing it.
+async fn every_address_answers(client: &reqwest::Client, playlist_url: &str) -> usize {
+    let addresses = listed_addresses(playlist_url, &get_playlist(client, playlist_url).await);
+    assert!(addresses.iter().any(|a| a.path().contains("init-")));
+    for address in &addresses {
+        let resp = client.get(address.clone()).send().await.unwrap();
+        if resp.status() != StatusCode::OK {
+            let again = client.get(playlist_url).send().await.unwrap();
+            let listed = again.status() == StatusCode::OK
+                && listed_addresses(playlist_url, &again.text().await.unwrap()).contains(address);
+            assert!(!listed, "{playlist_url} lists {address}: {}", resp.status());
+            continue;
+        }
+        assert!(!resp.bytes().await.unwrap().is_empty(), "{address}");
+    }
+    addresses.len()
+}
+
+async fn wait_for_period(root: &std::path::Path, period: usize) {
+    let playlist = root.join("cam").join(format!("p{period}.m3u8"));
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    while !std::fs::read_to_string(&playlist).is_ok_and(|text| text.contains("#EXTINF:")) {
+        assert!(tokio::time::Instant::now() < deadline, "no {playlist:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn every_catchup_playlist_answers(
+    client: &reqwest::Client,
+    stream: &str,
+    periods: impl Iterator<Item = usize>,
+) {
+    for name in ["catchup.m3u8", "catchup.m3u8?window_secs=2"] {
+        every_address_answers(client, &format!("{stream}/{name}")).await;
+    }
+    for period in periods {
+        let listed = every_address_answers(client, &format!("{stream}/vod/p{period}.m3u8")).await;
+        assert!(listed > 1, "period {period} lists {listed} addresses");
+    }
+}
+
+fn start(tmp: &std::path::Path) -> (String, tokio::task::JoinHandle<crate::Result<()>>) {
+    let (bind, listener) = bind_tcp();
+    let config = file_config(bind, fixture_string("ts/h264-aac.ts"), tmp);
+    let request = crate::ServeRequest::new(config)
+        .with_registry(SchemeRegistry::new())
+        .with_prebound_media(listener);
+    let server = tokio::spawn(crate::Server::new(request).serve());
+    (format!("http://{bind}/cam"), server)
+}
+
+/// #5276: `/vod/pN.m3u8` lies one level below the segments it lists, and its
+/// addresses did not say so. Fetched as a player does, against the address of
+/// the playlist: while a period records, after it closed, after the oldest was
+/// pruned and after a restart.
+#[tokio::test]
+async fn every_address_a_catch_up_playlist_lists_answers() {
+    let tmp = test_fixtures::process::scratch_dir("catchup-addresses");
+    let client = crate::support::http::client();
+    let (stream, server) = start(&tmp);
+
+    wait_for_period(&tmp, 0).await;
+    every_catchup_playlist_answers(&client, &stream, 0..1).await;
+    wait_for_period(&tmp, 1).await;
+    every_catchup_playlist_answers(&client, &stream, 0..2).await;
+    wait_for_period(&tmp, 3).await;
+    every_catchup_playlist_answers(&client, &stream, 2..4).await;
+    let pruned = client.get(format!("{stream}/vod/p0.m3u8")).send().await;
+    assert_eq!(pruned.unwrap().status(), StatusCode::NOT_FOUND);
+
+    server.abort();
+    let _ = server.await;
+    let (stream, server) = start(&tmp);
+    let newest = std::fs::read_dir(tmp.join("cam"))
+        .expect("archive")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_prefix('p')?.strip_suffix(".m3u8")?.parse().ok()
+        })
+        .max()
+        .unwrap_or(0usize);
+    wait_for_period(&tmp, newest + 1).await;
+    every_catchup_playlist_answers(&client, &stream, newest..newest + 2).await;
+    server.abort();
+}

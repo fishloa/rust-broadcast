@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `EBU_R_128` (-23.0 LUFS +-0.2 LU, true peak <= -1 dBTP with the +-0.3 dB measurement tolerance) and `EBU_R_128_LIVE` (+-1.0 LU), with `EBU_PROFILES`, from EBU R 128-2023 recommendations h), i) and m). `LoudnessProfile::true_peak_tolerance_db`: the measurement tolerance of the true-peak limit, 0 for the Chinese profiles, so they judge as before. R 128 s1 and s2 are not held, so short-form and streaming targets are not modelled (#5284).
 
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ## [0.11.0] - 2026-12-04
 ### Breaking
 
