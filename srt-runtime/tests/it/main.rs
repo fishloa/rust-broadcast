@@ -10,6 +10,7 @@ mod io_concurrent_listener;
 mod io_config;
 mod io_connection_keys;
 mod io_damage;
+mod io_encryption_refusals;
 mod io_forwarder_abort_on_drop;
 mod io_handshake;
 mod io_isn_socket_id_randomization;

@@ -67,8 +67,6 @@ const fn secret(name: &'static str) -> Key {
 const TYPE_TAG: &str = "type";
 const SCHEME_TAG: &str = "scheme";
 const CUSTOM: &str = "custom";
-const SRT: &str = "srt";
-const SRT_PUSH: &str = "srt_push";
 
 const INPUT_AUTH: Shape = Shape::Forms(&[
     &[&[leaf("username"), secret("password")]],
@@ -112,6 +110,8 @@ const UDP_SOCKET: &[Key] = &[
     leaf("send_ttl"),
     leaf("send_interface"),
 ];
+
+const SRT_ENCRYPTION: &[Key] = &[secret("passphrase"), leaf("pbkeylen")];
 
 const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
 
@@ -175,7 +175,7 @@ const INPUT: Shape = Shape::Tagged {
             ]],
         ),
         (
-            SRT,
+            "srt",
             &[
                 &[
                     leaf("listen"),
@@ -184,6 +184,7 @@ const INPUT: Shape = Shape::Tagged {
                     leaf("latency"),
                 ],
                 UDP_SOCKET,
+                SRT_ENCRYPTION,
             ],
         ),
         (CUSTOM, PLUGIN_KEYS),
@@ -237,7 +238,10 @@ const OUTPUT: Shape = Shape::Named(&[&[
     leaf("smooth"),
     leaf("ts_hls"),
     leaf("catchup"),
-    key(SRT_PUSH, Shape::Object(&[PUSH, UDP_SOCKET])),
+    key(
+        "srt_push",
+        Shape::Object(&[PUSH, UDP_SOCKET, SRT_ENCRYPTION]),
+    ),
     key("rtmp_push", Shape::Object(&[PUSH])),
     key("rtsp_push", Shape::Object(&[PUSH, &[PACER], RTSPS_TLS])),
     key(
@@ -394,13 +398,6 @@ const CONTAINED_KEY_MIN: usize = 3;
 /// A misspelling changes at most one letter in this many.
 const LETTERS_PER_TYPO: usize = 3;
 
-const SRT_IS_CLEAR: &str = "multimux has no SRT encryption, neither for an `srt` input nor for an \
-     `srt_push` output: the stream would travel unencrypted. Remove the key and keep the link on a \
-     trusted network or inside a VPN";
-
-/// Names SRT implementations give the settings of its encryption.
-const SRT_ENCRYPTION_KEYS: [&str; 3] = ["passphrase", "pbkeylen", "encryption"];
-
 const PLUGIN_PARAMS: &str = "a plug-in scheme's own keys go inside `params`";
 
 /// Parse a whole configuration file.
@@ -546,11 +543,7 @@ impl Object<'_> {
         let shown = shown.escape_debug().to_string();
         let mut message = format!("unknown key `{}`", place.below(Step::Key(&shown)));
         let within = self.variant.or(place.name());
-        let hint = if matches!(within, Some(SRT | SRT_PUSH))
-            && closest(&shown, SRT_ENCRYPTION_KEYS.into_iter()).is_some()
-        {
-            SRT_IS_CLEAR.to_string()
-        } else if within == Some(CUSTOM) {
+        let hint = if within == Some(CUSTOM) {
             PLUGIN_PARAMS.to_string()
         } else if let Some(owner) = self
             .owner_below(name, place)

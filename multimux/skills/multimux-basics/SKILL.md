@@ -84,9 +84,12 @@ fields, not builder methods. The only `with_*` builders in this crate are
   `POST /admin/routes`; the message names the key and its place
   (``unknown key `routes[2].input.auht`: did you mean `auth`?``). A plug-in's
   own keys go inside `params`, which multimux does not check.
-- **SRT is not encrypted**, as an input or as an `srt_push` output: there is no
-  key for a passphrase, and one is refused wherever it is written. `rtmp_push`
-  takes `rtmp://` only; an `rtmps://` target is refused.
+- **SRT encryption** is `"passphrase"` (10 to 79 bytes) and optionally
+  `"pbkeylen"` (16, the default, 24 or 32) on an `srt` input or `srt_push`
+  output, never in the URL (`SrtEncryptionSpec` in
+  `multimux/src/config/srt.rs`). There is no fallback: with a passphrase a peer
+  that does not encrypt or has another one is refused, without one a peer that
+  encrypts is. `rtmp_push` takes `rtmp://` only; an `rtmps://` target is refused.
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).

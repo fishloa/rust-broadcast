@@ -2010,7 +2010,9 @@ fn spawn_push_outputs(
                 format,
                 reconnect,
                 socket,
+                encryption,
             } => {
+                let encryption = encryption.clone();
                 let udp = socket
                     .to_srt_options(crate::error::ConfigField::RoutesOutputsRecvBufferBytes)?;
                 let url = url.clone();
@@ -2020,9 +2022,12 @@ fn spawn_push_outputs(
                     .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect, udp) = (url.clone(), reconnect.clone(), udp.clone());
+                    let encryption = encryption.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "SRT push output starting");
-                        let config = crate::push::SrtTransportConfig::default().with_udp(udp);
+                        let config = crate::push::SrtTransportConfig::default()
+                            .with_udp(udp)
+                            .with_encryption(encryption);
                         crate::push::drive_push::<crate::push::SrtTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )
@@ -2432,13 +2437,12 @@ fn spawn_ingest(
             stream_id,
             latency,
             socket,
+            encryption,
         } => {
             // `config.validate()` (called at the top of the serve path)
             // already enforced exactly one of `listen`/`remote` is `Some`.
             let is_listener = listen.is_some();
-            if is_listener {
-                // See `InputSpec::Srt`'s own doc: no passphrase field exists
-                // yet, so a listener-mode route accepts any Caller.
+            if is_listener && !encryption.is_on() {
                 tracing::warn!(
                     route = %name,
                     "SRT ingest listener is running with no passphrase/auth of any kind — \
@@ -2456,6 +2460,7 @@ fn spawn_ingest(
             }
             .with_stream_id(stream_id.clone())
             .with_latency(*latency)
+            .with_encryption(encryption.clone())
             .with_udp_options(
                 socket.to_srt_options(crate::error::ConfigField::RoutesInputRecvBufferBytes)?,
             )

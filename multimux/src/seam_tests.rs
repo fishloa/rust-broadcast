@@ -26,6 +26,10 @@ pub mod sdp_session;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod spawn_ownership;
+#[path = "seam_tests/srt_encryption.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod srt_encryption;
 #[path = "seam_tests/srt_url_golden.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]

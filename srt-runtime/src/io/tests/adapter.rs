@@ -394,7 +394,7 @@ async fn test_core_with_channels(
         send_errors: Arc::new(AtomicU64::new(0)),
         kek_cache: crate::crypto::KekCache::with_capacity(crate::test_support::DEFAULT_MAX_PENDING),
         key_failures: KeyFailures::new(&crate::test_support::DEFAULT_LISTENER_LIMITS),
-        key_requests_refused: Arc::new(AtomicU64::new(0)),
+        refusals: watch::channel(ListenerRefusals::default()).0,
         accepting: true,
         last_pending_tick: Instant::now(),
     };

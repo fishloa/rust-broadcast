@@ -28,6 +28,10 @@ pub struct SrtTransportConfig {
     /// The socket options for the push's UDP socket (`SO_RCVBUF`, reuse). The
     /// default leaves every option at the system's value.
     pub udp: broadcast_net::net::UdpOptions,
+    /// The encryption of the connection, applied over [`Self::srt_config`].
+    pub encryption: crate::config::SrtEncryptionSpec,
+    /// The socket adapter's timers and key refresh.
+    pub(crate) io: srt_runtime::io::IoConfig,
 }
 
 impl Default for SrtTransportConfig {
@@ -37,6 +41,8 @@ impl Default for SrtTransportConfig {
                 broadcast_core::Profile::Server,
             ),
             udp: broadcast_net::net::UdpOptions::new(),
+            encryption: crate::config::SrtEncryptionSpec::default(),
+            io: crate::source::srt::io_config(),
         }
     }
 }
@@ -46,6 +52,14 @@ impl SrtTransportConfig {
     #[must_use]
     pub fn with_udp(mut self, udp: broadcast_net::net::UdpOptions) -> Self {
         self.udp = udp;
+        self
+    }
+
+    /// Encrypt the connection: a server without the same passphrase gets no
+    /// media.
+    #[must_use]
+    pub fn with_encryption(mut self, encryption: crate::config::SrtEncryptionSpec) -> Self {
+        self.encryption = encryption;
         self
     }
 
@@ -83,9 +97,12 @@ impl std::fmt::Debug for SrtTransport {
 /// The URL grammar (`srt://` or scheme-less authority, bracketed IPv6,
 /// percent decoding, the latency cap and the default port) is
 /// [`srt_runtime::SrtUrl`](SrtUrl)'s. A push dials out, so only `mode=caller`
-/// is accepted, and SRT payload encryption is not implemented here, so a
-/// `passphrase` is rejected rather than silently ignored.
-fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
+/// is accepted, and a `passphrase` is refused: a URL is shown in too many
+/// places for a secret, which has its own key in the configuration.
+fn parse_srt_url(
+    url: &str,
+    encryption: &crate::config::SrtEncryptionSpec,
+) -> Result<(String, SrtUrl), srt_runtime::Error> {
     let invalid =
         |what: &'static str| srt_runtime::Error::io(std::io::ErrorKind::InvalidInput, what);
     let parsed = match SrtUrl::parse(url) {
@@ -107,7 +124,14 @@ fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     }
     if parsed.passphrase.is_some() {
         return Err(invalid(
-            "srt url: passphrase/encryption is not supported for a push output",
+            "srt url: a passphrase is not read from the URL; set it with the `passphrase` key \
+             beside `url`",
+        ));
+    }
+    if parsed.pbkeylen.is_some() && encryption.is_on() {
+        return Err(invalid(
+            "srt url: the key length is not read from the URL; set it with the `pbkeylen` key \
+             beside `url`",
         ));
     }
     Ok((parsed.dial_addr(), parsed))
@@ -115,18 +139,21 @@ fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn parse_srt_url_for_test(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
-    parse_srt_url(url)
+    parse_srt_url(url, &Default::default())
 }
 
 /// Validate an `srt://` push URL at config time (audit W17), so a bad URL
 /// (missing host, bad port, unsupported `mode`/`passphrase`, out-of-range
 /// `latency`) surfaces as a config error — including on an admin add/reload —
 /// rather than when the push task first dials.
-pub(crate) fn validate_srt_url(url: &str) -> Result<(), String> {
+pub(crate) fn validate_srt_url(
+    url: &str,
+    encryption: &crate::config::SrtEncryptionSpec,
+) -> Result<(), String> {
     // The URL itself is never echoed: its `streamid`/`passphrase` are
     // credentials (audit T14, #1142). The destination (host:port) and the
     // fixed reason say what is wrong.
-    parse_srt_url(url).map(|_| ()).map_err(|e| {
+    parse_srt_url(url, encryption).map(|_| ()).map_err(|e| {
         format!(
             "not a valid srt:// URL ({}): {e}",
             crate::redact::redact_destination(url)
@@ -140,8 +167,8 @@ impl PushTransport for SrtTransport {
     type Error = srt_runtime::Error;
 
     async fn connect(url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
-        let (addr, srt_url) = parse_srt_url(url)?;
-        let mut srt_config = config.srt_config.clone();
+        let (addr, srt_url) = parse_srt_url(url, &config.encryption)?;
+        let mut srt_config = config.encryption.apply(config.srt_config.clone())?;
         if let Some(stream_id) = srt_url.stream_id {
             srt_config.stream_id = Some(stream_id);
         }
@@ -150,11 +177,7 @@ impl PushTransport for SrtTransport {
         }
         let socket = SrtSocket::connect(
             addr,
-            SrtSocketConfig::new(
-                srt_config,
-                crate::source::srt::io_config(),
-                config.udp.clone(),
-            ),
+            SrtSocketConfig::new(srt_config, config.io, config.udp.clone()),
         )
         .await?;
         match socket.recv_buffer_size() {
@@ -226,16 +249,17 @@ mod tests {
             "srt://host:9000?streamid=SECRETSTREAM&latency=99999",
             "srt://?streamid=SECRETSTREAM&passphrase=SECRETPASS",
         ] {
-            let err = validate_srt_url(url).unwrap_err();
+            let err = validate_srt_url(url, &Default::default()).unwrap_err();
             for secret in ["SECRETSTREAM", "SECRETPASS", "99999"] {
                 assert!(!err.contains(secret), "{secret} in {err:?} (from {url})");
             }
             assert!(err.contains("not a valid srt:// URL"), "{err}");
         }
         assert_eq!(
-            validate_srt_url("srt://host:9000?passphrase=SECRETPASS").unwrap_err(),
+            validate_srt_url("srt://host:9000?passphrase=SECRETPASS", &Default::default())
+                .unwrap_err(),
             "not a valid srt:// URL (srt://host:9000/<redacted>): io error during srt url: \
-             passphrase/encryption is not supported for a push output: InvalidInput"
+             a passphrase is not read from the URL; set it with the `passphrase` key beside `url`: InvalidInput"
         );
     }
     use srt_runtime::io::SrtListener;
@@ -250,7 +274,7 @@ mod tests {
     #[test]
     fn parse_srt_url_separates_address_from_query() {
         let (addr, url) =
-            parse_srt_url("srt://example.com:9001?streamid=live/cam&latency=120").unwrap();
+            parse_srt_url_for_test("srt://example.com:9001?streamid=live/cam&latency=120").unwrap();
         assert_eq!(
             addr, "example.com:9001",
             "the dial address is host:port only"
@@ -260,15 +284,16 @@ mod tests {
 
         // Scheme-less `host:port` is accepted, and a bare host takes the
         // default port.
-        let (addr, _) = parse_srt_url("example.com:9000").unwrap();
+        let (addr, _) = parse_srt_url_for_test("example.com:9000").unwrap();
         assert_eq!(addr, "example.com:9000");
-        let (addr, url) = parse_srt_url("example.com").unwrap();
+        let (addr, url) = parse_srt_url_for_test("example.com").unwrap();
         assert_eq!(addr, "example.com:9000");
         assert_eq!(url.latency, None);
 
         // Haivision `#!::r=…` streamid keeps the whole value (a live stream
         // key is a credential, so only the shape is asserted here).
-        let (_, url) = parse_srt_url("srt://h:9000?streamid=#!::r=live/cam,m=publish").unwrap();
+        let (_, url) =
+            parse_srt_url_for_test("srt://h:9000?streamid=#!::r=live/cam,m=publish").unwrap();
         assert_eq!(url.stream_id.as_deref(), Some("#!::r=live/cam,m=publish"));
 
         // Hostile inputs are rejected, never panicked on: an empty host, a
@@ -288,12 +313,12 @@ mod tests {
             "::1",
             "::1:9000",
         ] {
-            let Err(srt_runtime::Error::Io { .. }) = parse_srt_url(url) else {
+            let Err(srt_runtime::Error::Io { .. }) = parse_srt_url_for_test(url) else {
                 panic!("{url:?} must be rejected");
             };
         }
         // `mode=caller` is accepted.
-        assert!(parse_srt_url("host:9000?mode=caller").is_ok());
+        assert!(parse_srt_url_for_test("host:9000?mode=caller").is_ok());
     }
 
     /// SRT loopback (issue #744): spawn a real test-owned `SrtListener` that

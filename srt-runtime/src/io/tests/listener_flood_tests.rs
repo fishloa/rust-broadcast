@@ -140,7 +140,7 @@ async fn a_socket_with_a_wrong_passphrase_gets_one_derivation_a_window() {
         assert_eq!(core.kek_cache.derivations(), 2 * u64::from(window));
         tokio::time::advance(crate::test_support::DEFAULT_KEY_FAILURE_WINDOW).await;
     }
-    assert_eq!(core.key_requests_refused.load(Ordering::Relaxed), 3 * 99);
+    assert_eq!(core.refusals.borrow().unanswered, 3 * 99);
 }
 
 /// #5187: one address with many sockets stays inside its limit and takes

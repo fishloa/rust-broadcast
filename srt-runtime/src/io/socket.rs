@@ -298,6 +298,7 @@ impl SrtSocket {
             send_channel_capacity: io.channels.send,
             deliver_channel_capacity: io.channels.deliver,
             max_bw: io.max_bw,
+            refuse_cleartext: io.refuse_cleartext,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
         }))
@@ -736,7 +737,7 @@ impl Driver {
             p.cadence.handshake_retransmit,
             0,
         );
-        let params = CallerParams::new(
+        let mut params = CallerParams::new(
             settled_handshake,
             p.negotiated.own_socket_id,
             p.our_initial_seq,
@@ -752,6 +753,7 @@ impl Driver {
         .with_damage_policy(p.damage_policy.clone())
         .with_max_bw(p.max_bw)
         .with_km_refresh_thresholds(p.crypto_thresholds);
+        params.refuse_cleartext = p.refuse_cleartext;
         let mut link = Link::new(link_epoch, &setup, &params);
         let concluded_at = Instant::now();
         link.start_idle_clock(LinkInstant::from_micros(

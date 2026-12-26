@@ -113,6 +113,10 @@ pub enum OutputKind {
         /// every option at the system's value.
         #[serde(default, flatten)]
         socket: crate::config::UdpSocketSpec,
+        /// The encryption of the link, as sibling keys (`passphrase`,
+        /// `pbkeylen`); omitted is an unencrypted link.
+        #[serde(default, flatten)]
+        encryption: crate::config::SrtEncryptionSpec,
     },
     /// Push to a remote RTMP server (client publish). Issue #744.
     #[serde(rename = "rtmp_push")]
@@ -242,12 +246,14 @@ impl std::fmt::Debug for OutputKind {
                 format,
                 reconnect,
                 socket,
+                encryption,
             } => f
                 .debug_struct("SrtPush")
                 .field("url", &crate::redact::redact_destination(url))
                 .field("format", format)
                 .field("reconnect", reconnect)
                 .field("socket", socket)
+                .field("encryption", encryption)
                 .finish(),
             OutputKind::RtmpPush {
                 url,
@@ -460,6 +466,7 @@ mod tests {
     fn is_push_is_true_for_exactly_the_push_kinds() {
         let push = |kind: fn(String) -> OutputKind| kind("x://h".to_string()).is_push();
         assert!(push(|url| OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: crate::config::UdpSocketSpec::default(),
             url,
             format: None,
@@ -507,6 +514,7 @@ mod tests {
             reconnect: None,
         };
         let srt = OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: crate::config::UdpSocketSpec::default(),
             url: "srt://host:9000?streamid=secret-stream".to_string(),
             format: None,
@@ -569,6 +577,7 @@ mod tests {
     #[test]
     fn non_http_kinds_have_their_labels_and_are_not_buildable() {
         let srt = OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: crate::config::UdpSocketSpec::default(),
             url: "srt://h:9000".into(),
             format: None,

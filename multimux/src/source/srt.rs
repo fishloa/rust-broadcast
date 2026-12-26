@@ -57,10 +57,15 @@
 //! to satisfy a trait it cannot honour. The scoped cost of closing this is
 //! recorded in this crate's CHANGELOG rather than guessed at here.
 //!
-//! Encrypted SRT (`draft-sharabayko-srt-01` §6) is not offered by this source:
-//! the route has no passphrase field, so a Caller that asks for encryption is
-//! refused in the handshake. `srt-runtime` itself negotiates keys and decrypts
-//! payloads when its handshake is given a passphrase.
+//! # Encryption
+//!
+//! With a passphrase ([`SrtRoute::with_encryption`]) `srt-runtime` negotiates
+//! the keys, follows the peer's key refreshes and decrypts the payload
+//! (`draft-sharabayko-srt-01` §6). There is no fallback: a listener refuses a
+//! Caller that does not encrypt or has another passphrase, a caller refuses
+//! such a listener, a packet sent in the clear on an encrypted connection is
+//! dropped and counted as damage, and a listener without a passphrase refuses a
+//! Caller that encrypts. What a listener refused is logged with a limit.
 //!
 //! # The end of a stream, and what was lost
 //!
@@ -86,14 +91,15 @@ use srt_runtime::io::{IoConfig, SrtEvent, SrtListener, SrtSocket, SrtSocketConfi
 use std::num::NonZeroU32;
 
 /// The tokio adapter's sizes, timers and listener bounds every SRT socket of this crate runs
-/// with: the `Server` preset.
+/// with: the `Server` preset. An encrypted connection takes no packet sent in the clear.
 pub(crate) fn io_config() -> IoConfig {
-    IoConfig::for_profile(broadcast_core::Profile::Server)
+    IoConfig::for_profile(broadcast_core::Profile::Server).with_cleartext_refused()
 }
 use tokio::sync::{Mutex, OnceCell};
 
 use crate::error::{MultimuxError, Result};
 use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
+use crate::source::srt_refusals::SrtRefusalLog;
 use crate::source::{Source, Timeouts};
 use media_plane::ts_session::TsIngestSession;
 
@@ -109,6 +115,7 @@ pub struct SrtRoute {
     remote: Option<String>,
     stream_id: Option<String>,
     latency: Option<Duration>,
+    encryption: crate::config::SrtEncryptionSpec,
     /// The socket options of the route's UDP socket; `UdpOptions::new()` (every
     /// option at the system's value) unless the config sets them.
     udp: UdpOptions,
@@ -122,7 +129,13 @@ pub struct SrtRoute {
     /// Bind-once, reuse-forever (listener mode only) — see the module doc.
     /// [`SrtListener::accept`] takes `&mut self`, hence the `Mutex` (an
     /// `OnceCell` alone only gives shared access).
-    listener: OnceCell<Arc<Mutex<SrtListener>>>,
+    listener: OnceCell<BoundListener>,
+}
+
+#[derive(Clone)]
+struct BoundListener {
+    listener: Arc<Mutex<SrtListener>>,
+    refusals: Arc<Mutex<SrtRefusalLog>>,
 }
 
 /// Manual `Debug`: `listener`'s inner `SrtListener` has no `Debug` impl of
@@ -135,6 +148,7 @@ impl std::fmt::Debug for SrtRoute {
             .field("remote", &self.remote)
             .field("stream_id", &self.stream_id)
             .field("latency", &self.latency)
+            .field("encryption", &self.encryption)
             .finish()
     }
 }
@@ -149,6 +163,7 @@ impl SrtRoute {
             remote: None,
             stream_id: None,
             latency: None,
+            encryption: Default::default(),
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
@@ -166,6 +181,7 @@ impl SrtRoute {
             remote: Some(remote.into()),
             stream_id: None,
             latency: None,
+            encryption: Default::default(),
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
@@ -188,6 +204,14 @@ impl SrtRoute {
     #[must_use]
     pub fn with_latency(mut self, latency: Option<Duration>) -> Self {
         self.latency = latency;
+        self
+    }
+
+    /// Encrypts the route's connections: a peer without the same passphrase
+    /// is refused.
+    #[must_use]
+    pub fn with_encryption(mut self, encryption: crate::config::SrtEncryptionSpec) -> Self {
+        self.encryption = encryption;
         self
     }
 
@@ -227,7 +251,7 @@ impl SrtRoute {
         self
     }
 
-    fn handshake_config(&self) -> HandshakeConfig {
+    fn handshake_config(&self) -> Result<HandshakeConfig> {
         let mut cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(
             broadcast_core::Profile::Server,
         )
@@ -235,14 +259,18 @@ impl SrtRoute {
         if let Some(latency) = self.latency {
             cfg.latency = latency;
         }
-        cfg
+        self.encryption
+            .apply(cfg)
+            .map_err(|e| MultimuxError::Connect {
+                reason: format!("srt: {e}"),
+            })
     }
 
-    async fn ensure_listener(&self) -> Result<Arc<Mutex<SrtListener>>> {
+    async fn ensure_listener(&self) -> Result<BoundListener> {
         let listen = self.listen.as_ref().ok_or_else(|| MultimuxError::Connect {
             reason: "srt: accept_listener on a caller-mode route".into(),
         })?;
-        let cfg = self.handshake_config();
+        let cfg = self.handshake_config()?;
         self.listener
             .get_or_try_init(|| async {
                 SrtListener::bind(
@@ -263,7 +291,14 @@ impl SrtRoute {
                         "SRT listener receive buffer unreadable"
                     ),
                 })
-                .map(|l| Arc::new(Mutex::new(l)))
+                .map(|l| BoundListener {
+                    refusals: Arc::new(Mutex::new(SrtRefusalLog::new(
+                        self.name.clone(),
+                        self.encryption.is_on(),
+                        l.refusals(),
+                    ))),
+                    listener: Arc::new(Mutex::new(l)),
+                })
                 .map_err(|e| MultimuxError::Connect {
                     reason: format!("srt: bind {listen}: {e}"),
                 })
@@ -277,7 +312,7 @@ impl SrtRoute {
     /// and racing to re-bind it.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) async fn bound_addr(&self) -> Result<std::net::SocketAddr> {
-        let listener = self.ensure_listener().await?;
+        let listener = self.ensure_listener().await?.listener;
         let guard = listener.lock().await;
         guard.local_addr().map_err(|e| MultimuxError::Connect {
             reason: format!("srt: local address: {e}"),
@@ -343,7 +378,7 @@ impl Dialer for SrtDialer {
 /// by this port. The post-accept read is bounded by
 /// [`Timeouts::read_idle`] in the drive loop's first bounded read.
 pub async fn accept_listener(route: &SrtRoute) -> Result<SrtSocket> {
-    let listener = route.ensure_listener().await?;
+    let listener = route.ensure_listener().await?.listener;
 
     // Guard dropped at the end of this call, before any read loop — an
     // accepted-but-unresolved connection must never hold the listener lock.
@@ -504,6 +539,13 @@ pub async fn run_srt_caller(
         crate::source::ts_demux_limits(route.max_pes_unit_bytes, route.damaged_units);
     config.srt.stream_id.clone_from(&route.stream_id);
     config.srt.udp = route.udp.clone();
+    config.srt.encryption =
+        route
+            .encryption
+            .client()
+            .map_err(|(key, rule)| MultimuxError::Connect {
+                reason: format!("srt: {key:?} {rule}"),
+            })?;
     if let Some(latency) = route.latency {
         config.srt.latency = latency;
     }
@@ -545,6 +587,22 @@ pub async fn run_srt_caller(
 /// [Why listener mode is not a `Listener` yet](self#why-listener-mode-is-not-a-listener-yet)
 /// for why this is not `poll_accept`-shaped.
 pub async fn run_srt_listener_once(
+    route: &SrtRoute,
+    trunk_config: TrunkConfig,
+    handshake: HandshakePolicy,
+    route_handle: &std::sync::Arc<crate::route::RouteHandle>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<()> {
+    let refusals = route.ensure_listener().await?.refusals;
+    let mut refusals = refusals.lock().await;
+    let served = serve_one_caller(route, trunk_config, handshake, route_handle, cancel);
+    tokio::select! {
+        ended = served => ended,
+        never = refusals.run() => match never {},
+    }
+}
+
+async fn serve_one_caller(
     route: &SrtRoute,
     trunk_config: TrunkConfig,
     handshake: HandshakePolicy,
@@ -1071,11 +1129,13 @@ mod tests {
         let route = SrtRoute::new_caller("cam", "127.0.0.1:1")
             .with_stream_id(Some("live/cam".to_string()))
             .with_latency(Some(Duration::from_millis(250)));
-        let config = route.handshake_config();
+        let config = route.handshake_config().expect("handshake");
         assert_eq!(config.stream_id.as_deref(), Some("live/cam"));
         assert_eq!(config.latency, Duration::from_millis(250));
 
-        let plain = SrtRoute::new_caller("cam", "127.0.0.1:1").handshake_config();
+        let plain = SrtRoute::new_caller("cam", "127.0.0.1:1")
+            .handshake_config()
+            .expect("handshake");
         assert_eq!(plain.stream_id, None);
         assert_ne!(plain.latency, Duration::from_millis(250));
     }

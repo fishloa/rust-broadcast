@@ -469,6 +469,14 @@ pub enum ConfigField {
     RoutesInputClientCertificate,
     /// The config field `routes.outputs[].ca_certificate_pem_file` failed validation.
     RoutesOutputsCaCertificatePemFile,
+    /// The config field `routes.input.passphrase` failed validation.
+    RoutesInputPassphrase,
+    /// The config field `routes.input.pbkeylen` failed validation.
+    RoutesInputPbkeylen,
+    /// The config field `routes.outputs[].passphrase` failed validation.
+    RoutesOutputsPassphrase,
+    /// The config field `routes.outputs[].pbkeylen` failed validation.
+    RoutesOutputsPbkeylen,
 }
 
 impl ConfigField {
@@ -560,6 +568,10 @@ impl ConfigField {
             Self::RoutesInputCaCertificatePemFile => "routes.input.ca_certificate_pem_file",
             Self::RoutesInputClientCertificate => "routes.input.client_certificate",
             Self::RoutesOutputsCaCertificatePemFile => "routes.outputs[].ca_certificate_pem_file",
+            Self::RoutesInputPassphrase => "routes.input.passphrase",
+            Self::RoutesInputPbkeylen => "routes.input.pbkeylen",
+            Self::RoutesOutputsPassphrase => "routes.outputs[].passphrase",
+            Self::RoutesOutputsPbkeylen => "routes.outputs[].pbkeylen",
         }
     }
 }

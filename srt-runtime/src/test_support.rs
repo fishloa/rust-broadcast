@@ -47,6 +47,7 @@ pub(crate) const DEFAULT_LISTENER_LIMITS: crate::io::ListenerLimits = crate::io:
 #[cfg(feature = "tokio")]
 pub(crate) fn io_config() -> crate::io::IoConfig {
     crate::io::IoConfig {
+        refuse_cleartext: false,
         max_datagram: 1500,
         timeouts: SRT_TIMEOUTS,
         km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
