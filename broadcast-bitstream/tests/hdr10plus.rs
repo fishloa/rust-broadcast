@@ -50,6 +50,36 @@ fn every_sei_in_the_stream_round_trips_byte_exact() {
     }
 }
 
+/// The AV1 envelope is built from the HDR10+ AV1 specification §2.1 (no AV1
+/// stream with HDR10+ is held); the T.35 payload inside it is the real one.
+#[test]
+fn the_same_message_in_an_av1_metadata_obu_parses_equal() {
+    let Some(es) = fixture_es() else { return };
+    let nal = &hdr10plus_sei_nals(&es)[0];
+    let t35 =
+        &Hdr10PlusMetadata::hevc_sei_nal_payloads(nal, &mut broadcast_bitstream::Findings::new())
+            [0];
+    let hevc = Hdr10PlusMetadata::parse(t35).unwrap();
+
+    let mut obu = vec![4u8];
+    obu.extend_from_slice(t35);
+    obu.push(0x80);
+    obu.extend_from_slice(&[0, 0]);
+    let av1 =
+        Hdr10PlusMetadata::from_av1_metadata_obu(&obu, &mut broadcast_bitstream::Findings::new())
+            .expect("HDR10+ in a metadata OBU");
+    assert_eq!(av1, hevc);
+
+    let mut findings = broadcast_bitstream::Findings::new();
+    let mut other = obu.clone();
+    other[0] = 1;
+    assert!(Hdr10PlusMetadata::from_av1_metadata_obu(&other, &mut findings).is_none());
+    let mut cut = obu.clone();
+    cut.truncate(12);
+    assert!(Hdr10PlusMetadata::from_av1_metadata_obu(&cut, &mut findings).is_none());
+    assert!(!findings.is_empty(), "a damaged message is reported");
+}
+
 #[test]
 fn first_sei_decodes_to_the_values_ffprobe_reports() {
     let Some(es) = fixture_es() else { return };

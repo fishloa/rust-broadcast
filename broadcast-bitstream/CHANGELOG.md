@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `h262::SequenceHeaderGeometry::frame_rate` applies the `frame_rate_extension_n` and `frame_rate_extension_d` of the `sequence_extension()` (ITU-T H.262 §6.2.2.3, §6.3.3, `frame_rate_value * (n + 1) / (d + 1)`); it returned the Table 6-4 rate alone, wrong for a stream that uses the extension. New accessor `frame_rate_extension()` (#5283).
 - The AC-4 table of contents parser refuses a `variable_bits` value above 31 bits. A forged extension near 2^64 overflowed when the base value was added: a panic with overflow checks, a wrong small value without them. Found by the `broadcast_bitstream_ac4_toc` fuzz target.
 - `avc_access_unit_parameter_sets` keeps one SPS per `seq_parameter_set_id` (0..=31) and one PPS per `pic_parameter_set_id` (0..=255), a later one replacing an earlier one of its id, and ignores a set whose id does not decode; the lists were unbounded.
 - `hevc_pps_ids` and `hevc_slice_pps_id` accept `pps_pic_parameter_set_id` up to 63 (ITU-T H.265 §7.4.3.3.1); they stopped at 15. The base-layer check of the H.265 id readers reads the whole `nuh_layer_id`, not its high bit alone.
@@ -21,6 +22,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `hrd`: the CPB bit rate and size of a VUI `hrd_parameters()`, `SpsDisplayFacts::hrd` for H.264 and H.265 SPS (`HrdParameters::{nal, vcl}` of `CpbSpec { bit_rate, cpb_size, cbr }`; H.264 equations E-81/E-82, H.265 E-87/E-88; the highest sub-layer for H.265). A CPB whose scaled value does not fit 64 bits is left out; the VUI walk is unchanged (#5283).
+
+- AC-3 and E-AC-3 level and downmix fields (`ac3_levels`, ETSI TS 102 366 §4.4.2.4 to §4.4.2.10, Tables 4.4 to 4.6, Annex D.1.3 and Tables D.1.1 to D.1.5): `Ac3SyncframeInfo::{dialnorm, dialnorm_db, compr, centre_mix_level, surround_mix_level, dolby_surround_mode, downmix}` (the Annex D `xbsi1e` levels when `bsid` is 6) and `Ec3SyncframeInfo::{dialnorm, dialnorm_db, compr, downmix, dolby_surround_mode}` (the `mixmdate` levels and the `infomdate` `dsurmod`); a frame that ends inside them keeps the fields before the end (#5283).
+
+- `timecode`: the H.265 time code SEI message (payloadType 136, §D.2.27/§D.3.27): `TimeCodeSei::parse` and `time_codes_from_hevc_sei_nal` return each stated `ClockTimestamp` (frame count, seconds/minutes/hours when present, `CountingType` of Table D.11, discontinuity and dropped-count flags, signed time offset); a damaged message is a finding and costs only itself (#5283).
+
+- MPEG-2 video (`h262`): `SequenceHeaderGeometry::sequence_extension` (`SequenceExtension`: `profile`/`level` as `Mpeg2Profile`/`Mpeg2Level` from Tables 8-1 to 8-3, `progressive_sequence`, `chroma_format` as `ChromaFormat`; H.262 §6.2.2.3), `parse_picture_at` (`PictureHeader`: `temporal_reference`, `PictureCodingType`, and `PictureCodingExtension` with `picture_structure`, `top_field_first`, `repeat_first_field`, `progressive_frame`; §6.2.3, §6.2.3.1) and `find_group_of_pictures_header`/`parse_group_of_pictures_at` (`GroupOfPicturesHeader`: `GopTimeCode` of Table 6-11, `closed_gop`, `broken_link`; §6.2.2.6) (#5283).
+
+- H.266 SPS: `VvcSpsInfo::timing` (`VvcTiming`: `num_units_in_tick` and `time_scale` of `general_timing_hrd_parameters()`, the highest sub-layer's `elemental_duration_in_tc`, and `picture_rate()` as an exact fraction when the picture interval is fixed; H.266 §7.3.5.1, §7.3.5.2, §7.4.6), `VvcColourDescription::full_range` (`vui_full_range_flag`) and `VvcSpsInfo::vui_aspect_ratio` (`VvcAspectRatio`: the wire `vui_aspect_ratio_idc` and the extended SAR; the table that names the other codes is H.274, not held, so no ratio is derived) (#5283).
+- HDR10 static metadata from H.264 SEI messages (`HdrStaticMetadata::absorb_avc_sei_nal`, mastering display colour volume and content light level, ITU-T H.264 D.1.29, D.1.31) and from AV1 `OBU_METADATA` (`av1::parse_metadata_obu`: `MetadataObu::{HdrCll, HdrMdcv, ItuT35, Other}`, the wire fixed-point values; `HdrStaticMetadata::absorb_av1_metadata_obu` converts them to the `mdcv`/`clli` units, rounded half up, and reports a value that does not fit instead of clamping); HDR10+ from AV1 (`Hdr10PlusMetadata::from_av1_metadata_obu`, the T.35 payload of the HDR10+ AV1 Metadata Handling Specification 1.0.1 §2.1) (#5283).
+- `HdrStaticMetadata` reads the alternative transfer characteristics SEI message (payloadType 147, ITU-T H.264 D.1.32 / H.265 D.2.38) from H.264 (`absorb_avc_sei_nal`) and H.265 NAL units: `preferred_transfer()`, `with_preferred_transfer`, and `effective_transfer(vui)`, the `transferCharacteristics` of H.265 D.3.38 (the preferred value replaces the VUI one). `to_hevc_declarative_sei_nal` writes it back (#5283).
 - `hevc_vps_id` and `hevc_pps_id`: the `vps_video_parameter_set_id` of an H.265 VPS and the `pps_pic_parameter_set_id` of a PPS, base layer only. `avc_sps_id` no longer needs the `h264` feature.
 
 

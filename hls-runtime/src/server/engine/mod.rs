@@ -2306,7 +2306,9 @@ impl HlsOrigin {
         // VIDEO-RANGE is otherwise derived from the first track (in track-id
         // order) whose display carries a colour description (RFC 8216bis
         // §4.4.6.2). `None` when no such track exists OR its transfer code has
-        // no defined mapping (attribute omitted).
+        // no defined mapping (attribute omitted). An alternative transfer
+        // characteristics SEI message replaces the VUI value (ITU-T H.265
+        // D.3.38 / H.264 D.2.32: decoders use the preferred value).
         let video_range = match &dolby_vision {
             Some(dv) => Some(dv.video_range),
             // The first track carrying a colour description decides, even
@@ -2314,10 +2316,19 @@ impl HlsOrigin {
             // the attribute rather than deferring to a later track.
             None => ordered
                 .iter()
-                .find_map(|spec| spec.display.as_ref()?.video_signal.as_ref()?.colour())
-                .and_then(|colour| {
-                    VideoRange::from_transfer_characteristics(colour.transfer().code())
-                }),
+                .find_map(|spec| {
+                    let vui = spec
+                        .display
+                        .as_ref()
+                        .and_then(|d| d.video_signal.as_ref())
+                        .and_then(|v| v.colour())
+                        .map(|colour| colour.transfer());
+                    match &spec.hdr {
+                        Some(hdr) => hdr.effective_transfer(vui),
+                        None => vui,
+                    }
+                })
+                .and_then(|transfer| VideoRange::from_transfer_characteristics(transfer.code())),
         };
         let resolution = ordered.iter().find_map(|spec| {
             let (w, h) = match &spec.config {
