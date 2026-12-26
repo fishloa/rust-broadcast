@@ -54,15 +54,11 @@ const ZLIB_DEFLATE_METHOD: u8 = 8;
 const ZLIB_CHECK_MODULUS: u16 = 31;
 const ZLIB_CHECK_SHIFT: u32 = 8;
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
-const TEXT_MARKERS: [&[u8]; 4] = [b"#EXTM3U", b"WEBVTT", b"ID3", b"<"];
-const TS_SYNC: u8 = 0x47;
-const BOX_HEADER_LEN: usize = 8;
-const BOX_TYPE_START: usize = 4;
-const BOX_LARGE_SIZE: u32 = 1;
+const TEXT_MARKERS: &[&[u8]] = &[b"#EXTM3U", b"WEBVTT", b"ID3", b"<?xml", b"<"];
+const TS_SYNC: u8 = mpeg_ts::ts::TS_SYNC_BYTE;
 const ADTS_SYNC_MASK: u8 = 0xE0;
 const AUDIO_SYNC_FIRST: u8 = 0xFF;
 const AC3_SYNC: [u8; 2] = [0x0B, 0x77];
-const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
 fn is_prefix_of_any(bytes: &[u8], whole: &[&[u8]]) -> bool {
     whole
@@ -72,7 +68,8 @@ fn is_prefix_of_any(bytes: &[u8], whole: &[&[u8]]) -> bool {
 
 fn is_zlib_header(first: u8, second: u8) -> bool {
     first & ZLIB_METHOD_MASK == ZLIB_DEFLATE_METHOD
-        && (u16::from(first) << ZLIB_CHECK_SHIFT | u16::from(second)) % ZLIB_CHECK_MODULUS == 0
+        && (u16::from(first) << ZLIB_CHECK_SHIFT | u16::from(second))
+            .is_multiple_of(ZLIB_CHECK_MODULUS)
 }
 
 fn begins_like_media(bytes: &[u8]) -> Sniff {
@@ -87,7 +84,7 @@ fn begins_like_media(bytes: &[u8]) -> Sniff {
     if TEXT_MARKERS.iter().any(|m| text.starts_with(m)) || text[0].is_ascii_digit() {
         return Sniff::Plain;
     }
-    if is_prefix_of_any(text, &TEXT_MARKERS) {
+    if is_prefix_of_any(text, TEXT_MARKERS) {
         return Sniff::Undecided;
     }
     if text[0] == TS_SYNC {
@@ -97,26 +94,25 @@ fn begins_like_media(bytes: &[u8]) -> Sniff {
             None => Sniff::Undecided,
         };
     }
-    if bytes.len() >= BOX_HEADER_LEN {
-        let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        let kind = &bytes[BOX_TYPE_START..BOX_HEADER_LEN];
-        let sized = size == 0 || size == BOX_LARGE_SIZE || size as usize >= BOX_HEADER_LEN;
-        if sized && kind.iter().all(|b| b.is_ascii_alphanumeric() || *b == b' ') {
-            return Sniff::Plain;
-        }
+    if let Ok(header) = <isobmff::box_types::BoxHeader as broadcast_core::Parse>::parse(bytes)
+        && header
+            .box_type
+            .get()
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b' ')
+    {
+        return Sniff::Plain;
     }
     if text[0] == AUDIO_SYNC_FIRST
         && bytes
             .get(1)
             .is_some_and(|b| b & ADTS_SYNC_MASK == ADTS_SYNC_MASK)
         || bytes.starts_with(&AC3_SYNC)
-        || bytes.starts_with(&EBML_MAGIC)
     {
         return Sniff::Plain;
     }
-    let could_still_be_binary_media = bytes.len() < BOX_HEADER_LEN
-        && (is_prefix_of_any(bytes, &[&EBML_MAGIC])
-            || bytes.first() == Some(&AUDIO_SYNC_FIRST)
+    let could_still_be_binary_media = bytes.len() < isobmff::box_types::BOX_HEADER_MIN_SIZE
+        && (bytes.first() == Some(&AUDIO_SYNC_FIRST)
             || bytes.first() == Some(&AC3_SYNC[0])
             || bytes.first() == Some(&0)
             || bytes
