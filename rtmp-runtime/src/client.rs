@@ -477,6 +477,16 @@ impl ClientSession {
         Ok((out, events))
     }
 
+    /// Payload bytes of audio, video, data and aggregate messages the peer has sent so far,
+    /// complete or still being reassembled; pings, acknowledgements, window and chunk-size
+    /// messages and commands never count. Only grows, so a caller that compares it with the
+    /// value it saw last learns whether media bytes arrived, which a received byte count cannot
+    /// tell it.
+    #[must_use]
+    pub fn media_bytes_received(&self) -> u64 {
+        self.assembler.media_bytes_received()
+    }
+
     /// Bytes buffered from the peer that have not yet formed a complete
     /// message — a non-zero value at end of input means the stream was cut
     /// mid-handshake or mid-message, which the session reports as

@@ -87,6 +87,7 @@ pub(crate) struct RtmpSource {
     conn: Option<ConnId>,
     next_conn: u32,
     recorded: bool,
+    media_mark: u64,
     tracks: BTreeMap<TrackId, TrackSpec>,
     tracks_dirty: bool,
     seen_first_sample: bool,
@@ -127,6 +128,7 @@ impl RtmpSource {
             conn: None,
             next_conn: FIRST_CONN_ID,
             recorded: false,
+            media_mark: 0,
             tracks: BTreeMap::new(),
             tracks_dirty: false,
             seen_first_sample: false,
@@ -189,6 +191,7 @@ impl RtmpSource {
         }
         self.now_us = now_us;
         let mut client = ClientSession::new(self.client_config());
+        self.media_mark = 0;
         let hello = client.start();
         self.client = Some(client);
         self.actions.push_back(Action::Send { conn, bytes: hello });
@@ -241,8 +244,16 @@ impl RtmpSource {
                 _ => {}
             }
         }
-        self.policy
-            .on_bytes(bytes.len(), Instant::from_micros(now_us), sampled);
+        let media_bytes = self
+            .client
+            .as_ref()
+            .map_or(self.media_mark, ClientSession::media_bytes_received);
+        let progressed = media_bytes > self.media_mark;
+        self.media_mark = media_bytes;
+        if progressed || sampled {
+            self.policy
+                .on_bytes(bytes.len(), Instant::from_micros(now_us), sampled);
+        }
         self.pump_policy(now_us);
     }
 
