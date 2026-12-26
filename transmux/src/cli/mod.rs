@@ -1409,15 +1409,19 @@ mod decrypt_keys {
     use super::{CliError, CliResult, KEY_ID_LEN, OutputFormat, PROFILE, parse_key};
     use crate::cenc_decrypt::KeyMap;
     use crate::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
+    use broadcast_common::bounded::{Limit, read_file_bounded_string};
     use broadcast_core::cenc::CencScheme;
+
+    const KEY_FILE_BYTES: u64 = 1 << 20;
+    const KEY_FILE_LIMIT: Limit = Limit::new("key file", KEY_FILE_BYTES);
 
     /// Every key specification the arguments name: `--key`, the lines of each
     /// `--key-file` and the entries of each `--key-env` variable.
     pub(super) fn all_specs(args: &super::Args) -> CliResult<Vec<String>> {
         let mut specs = args.keys.clone();
         for path in &args.key_files {
-            let text = std::fs::read_to_string(path).map_err(|error| {
-                CliError::KeySource(format!("cannot read {}: {}", path.display(), error.kind()))
+            let text = read_file_bounded_string(path, KEY_FILE_LIMIT).map_err(|error| {
+                CliError::KeySource(format!("cannot read {}: {error}", path.display()))
             })?;
             specs.extend(
                 text.lines()

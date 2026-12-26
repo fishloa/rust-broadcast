@@ -283,6 +283,7 @@ pub(crate) fn redact_key_spec(spec: &str) -> String {
 /// The protection schemes `--encrypt` offers.
 #[cfg(feature = "cenc")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[non_exhaustive]
 pub enum EncryptSchemeArg {
     /// AES-CTR full-sample/subsample (`cenc`).
     Cenc,
