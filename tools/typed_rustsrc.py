@@ -21,6 +21,7 @@ class Field:
     name: str
     ty: str
     doc: str
+    deprecated: bool = False
 
     @property
     def opaque(self) -> bool:
@@ -42,6 +43,7 @@ class Item:
     read: bool = False
     write: bool = False
     line: int = 0
+    deprecated: bool = False
 
 
 def blank_test_modules(text: str) -> str:
@@ -131,15 +133,18 @@ def clean_doc(lines: list[str]) -> str:
 
 def parse_chunk(chunk: str):
     docs, rest = [], []
+    dep = False
     for line in chunk.splitlines():
         s = line.strip()
         if s.startswith("///"):
             docs.append(s[3:].strip())
+        elif s.startswith("#[deprecated"):
+            dep = True
         elif s.startswith("#[") or s.startswith("//"):
             continue
         else:
             rest.append(s)
-    return clean_doc(docs), " ".join(rest).strip()
+    return clean_doc(docs), " ".join(rest).strip(), dep
 
 
 def module_of(path: Path, src: Path) -> str:
@@ -184,10 +189,14 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
             offsets.append(pos)
             pos += len(l) + 1
         docs: list[str] = []
+        dep_item = False
         for n, line in enumerate(lines):
             s = line.strip()
             if s.startswith("///"):
                 docs.append(s[3:].strip())
+                continue
+            if s.startswith("#[deprecated"):
+                dep_item = True
                 continue
             if s.startswith("#[") or s.startswith("//"):
                 continue
@@ -195,7 +204,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
             if m:
                 kind, name = m.groups()
                 start = offsets[n] + line.index("pub ")
-                it = Item(name, kind, clean_doc(docs), f, mod, line=n + 1)
+                it = Item(name, kind, clean_doc(docs), f, mod, line=n + 1, deprecated=dep_item)
                 brace = text.find("{", start)
                 paren = text.find("(", start)
                 semi = text.find(";", start)
@@ -203,7 +212,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                 if kind == "struct" and paren != -1 and paren < (brace if brace != -1 else 10**12) and paren < semi + 1 and text[after_name:paren].strip() in ("", "<'a>") or (kind == "struct" and paren != -1 and (semi != -1 and paren < semi) and (brace == -1 or paren < brace)):
                     end = match_close(text, paren, "(", ")")
                     for chunk in split_top(text[paren + 1 : end]):
-                        _, rest = parse_chunk(chunk)
+                        _, rest, _dep = parse_chunk(chunk)
                         if rest.startswith("pub ") and not rest.startswith("pub("):
                             it.tuple_fields.append(rest[4:].strip())
                         else:
@@ -212,13 +221,13 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                     end = match_close(text, brace, "{", "}")
                     body = text[brace + 1 : end]
                     for chunk in split_top(body):
-                        d, rest = parse_chunk(chunk)
+                        d, rest, dep = parse_chunk(chunk)
                         if not rest:
                             continue
                         if kind == "struct":
                             fm = re.match(r"pub (\w+)\s*:\s*(.+)$", rest)
                             if fm:
-                                it.fields.append(Field(fm.group(1), fm.group(2).strip(), d))
+                                it.fields.append(Field(fm.group(1), fm.group(2).strip(), d, dep))
                             else:
                                 it.private_fields = True
                         else:
@@ -227,6 +236,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                                 it.variants.append(vm.group(1))
                 items.append(it)
             docs = []
+            dep_item = False
     for it in items:
         it.read = it.name in impl_read or it.name in inh_read
         it.write = it.name in impl_write or it.name in inh_write

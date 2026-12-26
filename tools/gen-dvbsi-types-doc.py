@@ -70,7 +70,7 @@ def link(it: Item) -> str:
 
 def fields_cell(it: Item) -> str:
     if it.fields:
-        names = [f"`{f.name}`" + (" (bytes)" if f.opaque else "") for f in it.fields]
+        names = [f"`{f.name}`" + (" (bytes)" if f.opaque else "") + (" (deprecated)" if f.deprecated else "") for f in it.fields]
         if it.private_fields and it.accessors:
             names.append("accessors: " + ", ".join(f"`{a}`" for a in it.accessors))
         return ", ".join(names)
@@ -114,6 +114,8 @@ def row(code: str, i, extra_note: str = "", name_override: str | None = None) ->
         notes.append(extra_note)
     if it is None:
         return f"| {code} | **{md_escape(name_override or name_of(i))}**<br>`{i.rust_type}`<br>{md_escape(cite_of(i))}{('<br>' + md_escape('; '.join(notes))) if notes else ''} |"
+    if it.deprecated:
+        notes.append("type deprecated")
     ob = opaque_fields(it)
     if ob:
         notes.append("bytes kept: " + ", ".join(f"`{n}`" for n in ob))

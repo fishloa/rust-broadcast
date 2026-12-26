@@ -280,7 +280,7 @@ def fields_cell(it: Item) -> str:
     if it.fields:
         names = []
         for f in it.fields:
-            names.append(f"`{f.name}`" + (" (bytes)" if f.opaque else ""))
+            names.append(f"`{f.name}`" + (" (bytes)" if f.opaque else "") + (" (deprecated)" if f.deprecated else ""))
         if it.private_fields and it.accessors:
             names.append("accessors: " + ", ".join(f"`{a}`" for a in it.accessors))
         return ", ".join(names)
@@ -456,6 +456,8 @@ def box_row(kind, code, its, how, desc, m):
         notes.append("not in any MP4RA table")
     if its:
         it = its[0]
+        if it.deprecated:
+            notes.append("type deprecated")
         tn = typing_note(it)
         if tn:
             notes.append(tn)
