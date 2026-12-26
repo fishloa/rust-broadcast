@@ -136,7 +136,14 @@ mod tests {
             lines
                 .iter()
                 .filter(|line| line.contains(reason))
-                .filter_map(|line| line.split("count=").nth(1)?.split(' ').next()?.parse().ok())
+                .filter_map(|line| {
+                    line.split("count=")
+                        .nth(1)?
+                        .split(' ')
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
                 .sum::<u64>()
         };
         assert_eq!(count("does not encrypt"), 3000);

@@ -129,6 +129,7 @@ struct RouteRuntime {
     cancel: tokio_util::sync::CancellationToken,
     handle: tokio::task::JoinHandle<()>,
     push_handles: Vec<tokio::task::JoinHandle<()>>,
+    push_status: Vec<Arc<crate::push::status::PushOutputStatus>>,
 }
 
 impl std::fmt::Debug for RouteRuntime {
@@ -163,6 +164,7 @@ struct PendingRuntime {
 struct RollbackGuard {
     cancel: tokio_util::sync::CancellationToken,
     aborts: Vec<tokio::task::AbortHandle>,
+    statuses: Vec<Arc<crate::push::status::PushOutputStatus>>,
     armed: bool,
 }
 
@@ -182,6 +184,9 @@ impl Drop for RollbackGuard {
         for h in &self.aborts {
             h.abort();
         }
+        for status in &self.statuses {
+            status.retire();
+        }
     }
 }
 
@@ -193,6 +198,7 @@ impl PendingRuntime {
             rollback: RollbackGuard {
                 cancel: runtime.cancel.clone(),
                 aborts,
+                statuses: runtime.push_status.clone(),
                 armed: true,
             },
             runtime,
@@ -206,7 +212,13 @@ impl PendingRuntime {
     }
 
     /// Attach the push/WHEP handles spawned against this guard's store.
-    fn with_push_handles(mut self, handles: Vec<tokio::task::JoinHandle<()>>) -> Self {
+    fn with_push_handles(
+        mut self,
+        handles: Vec<tokio::task::JoinHandle<()>>,
+        status: Vec<Arc<crate::push::status::PushOutputStatus>>,
+    ) -> Self {
+        self.rollback.statuses.extend(status.iter().cloned());
+        self.runtime.push_status.extend(status);
         self.rollback
             .aborts
             .extend(handles.iter().map(|h| h.abort_handle()));
@@ -504,9 +516,11 @@ impl RouteRegistry {
             cancel: route_cancel,
             handle,
             push_handles: Vec::new(),
+            push_status: Vec::new(),
         });
 
-        let mut push_handles = super::spawn_push_outputs(route, guarded.store(), &push_cancel)?;
+        let (mut push_handles, push_status) =
+            super::spawn_push_outputs(route, guarded.store(), &push_cancel)?;
         // Audit run 7, W6: the startup path (`Server`) spawns
         // WHEP egress here too, but this admin path never did — so with the
         // admin API enabled (every startup route goes through `add_route`)
@@ -519,7 +533,9 @@ impl RouteRegistry {
             self.ctx.output_auth.clone(),
             &self.ctx.base_config,
         ));
-        Ok(guarded.with_push_handles(push_handles).into_runtime())
+        Ok(guarded
+            .with_push_handles(push_handles, push_status)
+            .into_runtime())
     }
 
     /// `POST /admin/routes`: validates `route`, rejects a duplicate `name`
@@ -1067,6 +1083,9 @@ async fn drain_route(runtime: RouteRuntime) {
     for h in runtime.push_handles {
         super::join_supervisor(h, "admin: push task").await;
     }
+    for status in &runtime.push_status {
+        status.retire();
+    }
 }
 
 /// One route's admin-visible status — `GET /admin/routes`/`GET
@@ -1110,6 +1129,12 @@ pub struct RouteStatus {
     /// microseconds apart (as an add-then-reload-immediately test would)
     /// must compare unequal, not coincidentally round to the same second.
     pub created_at_unix_nanos: u128,
+    /// One entry per push output (`srt_push`, `rtmp_push`, `rtsp_push`,
+    /// `udp_push`, `dashif_cmaf_push`, `dashif_push`) of this route, in
+    /// configuration order: the same state, counts and last error the
+    /// `multimux_push_output_*` metrics carry. Empty for a route without
+    /// push outputs.
+    pub push_outputs: Vec<crate::push::status::PushOutputReport>,
 }
 
 impl RouteStatus {
@@ -1127,6 +1152,7 @@ impl RouteStatus {
                 .as_nanosecond()
                 .try_into()
                 .unwrap_or(0),
+            push_outputs: rt.push_status.iter().map(|s| s.report()).collect(),
         }
     }
 }
@@ -1754,6 +1780,7 @@ mod tests {
             cancel,
             handle: tokio::spawn(async {}),
             push_handles: vec![push],
+            push_status: Vec::new(),
         };
         drain_route(runtime).await;
         assert!(
@@ -2372,6 +2399,72 @@ mod tests {
         registry.remove_route("pushy").await.expect("remove");
     }
 
+    /// Every push output of a route shows in the admin status, by its
+    /// position in the configuration, from the moment the route is added; no
+    /// secret of its destination is in the status or its metrics; and removing
+    /// the route clears the output's state series.
+    #[tokio::test]
+    async fn the_admin_status_lists_every_push_output_and_removal_clears_its_series() {
+        crate::prometheus::install();
+        let registry = RouteRegistry::new(ctx_for_tests(), None);
+        let mut route = rtsp_route("pushmet-status", "rtsp://host/pushmet-status");
+        for output in [
+            serde_json::json!({"srt_push": {"url": "srt://127.0.0.1:1?streamid=STREAMKEY123"}}),
+            serde_json::json!({"rtmp_push": {"url": "rtmp://admin:hunter2@127.0.0.1:1/live/STREAMKEY123"}}),
+            serde_json::json!({"rtsp_push": {"url": "rtsp://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+            serde_json::json!({"udp_push": {"url": "udp://127.0.0.1:1"}}),
+            serde_json::json!({"dashif_push": {"url": "http://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+            serde_json::json!({"dashif_cmaf_push": {"url": "http://admin:hunter2@127.0.0.1:1/STREAMKEY123"}}),
+        ] {
+            route
+                .outputs
+                .push(serde_json::from_value(output).expect("an output"));
+        }
+        registry.add_route(route).await.expect("add");
+        let status = registry.get_route("pushmet-status").expect("route");
+        let kinds: Vec<(usize, &str, &str)> = status
+            .push_outputs
+            .iter()
+            .map(|o| (o.output, o.kind.as_str(), o.state))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (1, "srt_push", "connecting"),
+                (2, "rtmp_push", "connecting"),
+                (3, "rtsp_push", "connecting"),
+                (4, "udp_push", "connecting"),
+                (5, "dashif_push", "connecting"),
+                (6, "dashif_cmaf_push", "connecting"),
+            ]
+        );
+        let json = serde_json::to_string(&status.push_outputs).expect("json");
+        crate::testutil::assert_no_push_secret(&json);
+        let render = crate::prometheus::install().render();
+        let ours: Vec<&str> = render
+            .lines()
+            .filter(|l| l.starts_with("multimux_push_output_state") && l.contains("pushmet-status"))
+            .collect();
+        assert_eq!(ours.len(), 6 * 5, "{ours:#?}");
+        crate::testutil::assert_no_push_secret(&ours.concat());
+        assert_eq!(
+            ours.iter().filter(|l| l.ends_with(" 1")).count(),
+            6,
+            "one live state per output: {ours:#?}"
+        );
+        registry
+            .remove_route("pushmet-status")
+            .await
+            .expect("remove");
+        let render = crate::prometheus::install().render();
+        let after: Vec<&str> = render
+            .lines()
+            .filter(|l| l.starts_with("multimux_push_output_state") && l.contains("pushmet-status"))
+            .collect();
+        assert_eq!(after.len(), 6 * 5);
+        assert!(after.iter().all(|l| l.ends_with(" 0")), "{after:#?}");
+    }
+
     /// Shutting the registry down stops and unregisters every route.
     #[tokio::test]
     async fn shutdown_all_stops_every_route() {
@@ -2468,6 +2561,7 @@ mod tests {
             cancel: tokio_util::sync::CancellationToken::new(),
             handle: tokio::spawn(async {}),
             push_handles: Vec::new(),
+            push_status: Vec::new(),
         };
         let debug = format!("{runtime:?}");
         assert!(debug.contains("cam"), "{debug}");
@@ -2493,6 +2587,7 @@ mod tests {
             cancel: cancel.clone(),
             handle,
             push_handles: vec![push],
+            push_status: Vec::new(),
         };
         drop(PendingRuntime::new(runtime));
         assert!(cancel.is_cancelled(), "the route token must be cancelled");

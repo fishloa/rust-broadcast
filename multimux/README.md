@@ -34,7 +34,7 @@ assert!(matches!(config.routes[0].input, InputSpec::Rtsp { .. }));
 - Receive or send DASH-IF Live Media Ingest? Inputs `dashif_ingest` (Interface-1) and `dashif_interface2`, outputs `dashif_cmaf_push` (Interface-1) and `dashif_push` (Interface-2); see [docs/COVERAGE.md](docs/COVERAGE.md#dash-if-live-media-ingest).
 - Cap one client's share of the request pool? `max_concurrent_requests_per_ip` (opt-in; set it when viewers reach the origin directly), see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
 - Decide when a client that stops reading is disconnected? `idle_write_timeout_secs`, see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
-- Expose health and Prometheus metrics? `prometheus`, `origin::router`, `examples/broadcast-origin.md`.
+- Expose health and Prometheus metrics? `prometheus`, `origin::router`, `examples/broadcast-origin.md`. A push output's state, counts and reconnects: `multimux_push_output_*`, see [docs/COVERAGE.md](docs/COVERAGE.md#push-output-status).
 - Inspect or change routes at runtime? `RouteHandle`, `origin::admin`, `examples/broadcast-origin.md`.
 
 ## Modules

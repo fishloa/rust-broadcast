@@ -107,6 +107,10 @@ pub struct Session {
     next_conn: u32,
     live_conn: Option<ConnId>,
     known_conns: HashMap<ConnId, Url>,
+    encoding_refused: bool,
+    sniffing: HashMap<ConnId, Sniffing>,
+    suspect_encoding: Option<String>,
+    held_event: Option<Event>,
     refused_conns: HashSet<ConnId>,
     conn_auth: HashMap<ConnId, ConnAuth>,
     ts_wake: Option<Instant>,
@@ -342,6 +346,10 @@ impl Session {
             next_conn: FIRST_CONN_ID,
             live_conn: None,
             known_conns: HashMap::new(),
+            encoding_refused: false,
+            sniffing: HashMap::new(),
+            suspect_encoding: None,
+            held_event: None,
             refused_conns: HashSet::new(),
             conn_auth: HashMap::new(),
             ts_wake: None,
@@ -419,6 +427,9 @@ impl Session {
                 continue;
             }
             self.attach_identity(&mut action);
+            if let Action::HttpRequest { headers, .. } = &mut action {
+                crate::content_encoding::ask_for_identity(headers);
+            }
             return Some(action);
         }
         None
@@ -426,6 +437,9 @@ impl Session {
 
     /// Poll next event.
     pub fn next_event(&mut self) -> Option<Event> {
+        if let Some(held) = self.held_event.take() {
+            return Some(held);
+        }
         if self.closed && self.events.is_empty() {
             return None;
         }
@@ -433,7 +447,24 @@ impl Session {
             self.drain_source();
             self.settle_buffer();
         }
-        self.events.pop_front()
+        let event = self.events.pop_front();
+        match &event {
+            Some(Event::Sample { .. }) => {
+                self.encoding_refused = false;
+                self.suspect_encoding = None;
+            }
+            Some(failure) if failure.is_unreadable_body() => {
+                if let Some(encoding) = self.suspect_encoding.take() {
+                    self.held_event = event;
+                    return Some(Event::Error {
+                        kind: ErrorKind::ContentEncoding { encoding },
+                        fatal: false,
+                    });
+                }
+            }
+            _ => {}
+        }
+        event
     }
 
     /// Response callback; `now` is the host clock when the response head arrived.
@@ -449,6 +480,22 @@ impl Session {
             return;
         }
         self.now_us = now_us;
+        if status.is_success()
+            && let Some(encoding) = crate::content_encoding::declared(headers)
+            && self.is_pull_conn(conn)
+        {
+            self.sniffing.insert(
+                conn,
+                Sniffing {
+                    status,
+                    headers: headers.clone(),
+                    encoding,
+                    at: now,
+                    body: Vec::new(),
+                },
+            );
+            return;
+        }
         if let Some(h) = self.adaptive.as_mut() {
             h.on_response(
                 conn,
@@ -604,6 +651,55 @@ impl Session {
         self.drain_source();
     }
 
+    fn is_pull_conn(&self, conn: ConnId) -> bool {
+        match &self.adaptive {
+            Some(h) => h.conns().contains(&conn),
+            None => self.known_conns.contains_key(&conn),
+        }
+    }
+
+    fn sniff_chunk(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
+        let Some(held) = self.sniffing.get_mut(&conn) else {
+            return;
+        };
+        held.body.extend_from_slice(bytes);
+        match crate::content_encoding::sniff(&held.encoding, &held.body) {
+            crate::content_encoding::Sniff::Undecided => {}
+            crate::content_encoding::Sniff::Plain => self.release_sniffed(conn, now),
+            crate::content_encoding::Sniff::Encoded => {
+                if let Some(held) = self.sniffing.remove(&conn) {
+                    self.refuse_encoded(conn, held.encoding, now);
+                }
+            }
+        }
+    }
+
+    fn release_sniffed(&mut self, conn: ConnId, now: Instant) {
+        let Some(held) = self.sniffing.remove(&conn) else {
+            return;
+        };
+        let mut headers = held.headers;
+        headers.remove(http::header::CONTENT_ENCODING);
+        headers.remove(http::header::CONTENT_LENGTH);
+        self.suspect_encoding = Some(held.encoding);
+        self.on_response(conn, held.status, &headers, held.at);
+        if !held.body.is_empty() {
+            self.on_data(conn, &held.body, now);
+        }
+    }
+
+    fn refuse_encoded(&mut self, conn: ConnId, encoding: String, now: Instant) {
+        self.actions.push_back(Action::Close { conn });
+        let reason = format!("content-encoding {encoding}");
+        if !core::mem::replace(&mut self.encoding_refused, true) {
+            self.events.push_back(Event::Error {
+                kind: ErrorKind::ContentEncoding { encoding },
+                fatal: false,
+            });
+        }
+        self.on_closed(conn, Some(TransportError::other(reason)), now);
+    }
+
     /// Data callback.
     ///
     /// Bytes are accepted even while [`Self::read_paused`] is true for `conn`
@@ -612,6 +708,10 @@ impl Session {
     pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
+            return;
+        }
+        if self.sniffing.contains_key(&conn) {
+            self.sniff_chunk(conn, bytes, now);
             return;
         }
         if let Some(r) = self.rtsp.as_mut() {
@@ -699,6 +799,7 @@ impl Session {
         if self.closed {
             return;
         }
+        self.release_sniffed(conn, now);
         let hint = if error.is_some() {
             Hint::SourceError
         } else {
@@ -1477,6 +1578,7 @@ impl Session {
     /// Close every connection and take no more input; the queued events stay.
     fn shut(&mut self, now: Instant) {
         self.closed = true;
+        self.sniffing.clear();
         let mut seen: BTreeSet<ConnId> = BTreeSet::new();
         let mut order: Vec<ConnId> = Vec::new();
         for action in self.actions.drain(..) {
@@ -1984,6 +2086,16 @@ impl Session {
     pub fn dropped_events(&self) -> u64 {
         self.events.dropped()
     }
+}
+
+/// The head of a 2xx answer that declares a `Content-Encoding`, kept with the first bytes of its
+/// body until they say whether the body is really encoded.
+struct Sniffing {
+    status: StatusCode,
+    headers: HeaderMap,
+    encoding: String,
+    at: Instant,
+    body: Vec<u8>,
 }
 
 fn has_authorization(headers: &[(String, String)]) -> bool {

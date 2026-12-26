@@ -23,7 +23,9 @@ quick-xml = { workspace = true, optional = true }
 thiserror  = { version = "2", default-features = false }
 
 [dev-dependencies]
+test-alloc    = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
+test-harness  = { path = "../test-harness" }
 
 [[example]]
 name = "from_scratch"
@@ -39,6 +41,10 @@ required-features = ["std"]
 
 [[example]]
 name = "flatten_document"
+required-features = ["std"]
+
+[[test]]
+name = "costs"
 required-features = ["std"]
 
 [features]

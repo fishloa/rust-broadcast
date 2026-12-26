@@ -169,15 +169,18 @@ struct Shape {
     /// livesim2's `startrel_` moves `availabilityStartTime` with every request, so each MPD
     /// refresh is a Reset (design 5.2): the stream is allowed, and expected, to rejoin.
     moves_start_time: bool,
+    /// Segment URLs carry `$Time$`; livesim2 then writes no `@startNumber`.
+    names_are_times: bool,
 }
 
-const SHAPES: [Shape; 6] = [
+const SHAPES: [Shape; 7] = [
     Shape {
         name: "host-clock",
         path: "utc_head/testpic_2s/Manifest.mpd",
         prefer_host: true,
         strict_availability: true,
         moves_start_time: false,
+        names_are_times: false,
     },
     Shape {
         name: "utc-head",
@@ -185,6 +188,7 @@ const SHAPES: [Shape; 6] = [
         prefer_host: false,
         strict_availability: false,
         moves_start_time: false,
+        names_are_times: false,
     },
     Shape {
         name: "utc-direct",
@@ -192,6 +196,7 @@ const SHAPES: [Shape; 6] = [
         prefer_host: false,
         strict_availability: false,
         moves_start_time: false,
+        names_are_times: false,
     },
     Shape {
         name: "timeline-number",
@@ -199,6 +204,15 @@ const SHAPES: [Shape; 6] = [
         prefer_host: false,
         strict_availability: false,
         moves_start_time: false,
+        names_are_times: false,
+    },
+    Shape {
+        name: "timeline-time",
+        path: "utc_head/segtimeline_1/testpic_2s/Manifest.mpd",
+        prefer_host: false,
+        strict_availability: false,
+        moves_start_time: false,
+        names_are_times: true,
     },
     Shape {
         name: "start-relative",
@@ -206,6 +220,7 @@ const SHAPES: [Shape; 6] = [
         prefer_host: false,
         strict_availability: false,
         moves_start_time: true,
+        names_are_times: false,
     },
     Shape {
         name: "periods",
@@ -213,6 +228,7 @@ const SHAPES: [Shape; 6] = [
         prefer_host: false,
         strict_availability: false,
         moves_start_time: false,
+        names_are_times: false,
     },
 ];
 
@@ -466,7 +482,14 @@ fn verify(shape: &Shape, observed: &Observed) {
             in_order,
             "{name}: {rep} segments out of order or repeated: {numbers:?}"
         );
-        let contiguous = numbers.windows(2).all(|w| w[1] == w[0] + 1);
+        // `$Time$` names a segment by its start in ticks: 2 s apart for video, and for audio by
+        // 2 s give or take one AAC frame, so a missing segment doubles a step.
+        let step = if shape.names_are_times {
+            numbers.windows(2).map(|w| w[1] - w[0]).min().unwrap_or(1)
+        } else {
+            1
+        };
+        let contiguous = numbers.windows(2).all(|w| w[1] - w[0] < 2 * step);
         assert!(contiguous, "{name}: {rep} has a gap: {numbers:?}");
     }
 

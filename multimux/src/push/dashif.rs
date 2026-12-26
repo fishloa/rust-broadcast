@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::sender::{
-    DashManifest, DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
+    DashManifest, DeletePolicy, ObjectKind, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
     SenderConfig, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
 };
 use media_plane::trunk::{SegmentCursorItem, Trunk};
@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::DashifPushSpec;
 use crate::defaults::TRUNK_WAKE_CAP;
+use crate::push::status::{PushOutputStatus, PushState};
 use crate::push::{RefusalBackoff, RefusalStep};
 use crate::source::damage_log::DamageLog;
 
@@ -91,11 +92,13 @@ pub(crate) fn sender_config(
     })
 }
 
-/// Where and how often a push logs the segments it lost.
+/// Where and how often a push logs the segments it lost, and the status it
+/// keeps up to date.
 #[derive(Clone, Copy)]
 pub(crate) struct DamageLogging<'a> {
     pub(crate) route: &'a str,
     pub(crate) interval: std::time::Duration,
+    pub(crate) status: Option<&'a PushOutputStatus>,
 }
 
 /// Run one `dashif_push` output over `trunk`, its init segment read from
@@ -164,9 +167,10 @@ pub(crate) async fn drive_dashif_push<I>(
     let mut sender = Sender::new(config);
     let mut cursor = trunk.subscribe_segments();
     let mut refusals = RefusalBackoff::new(reconnect);
+    let status = damage_logging.status;
     loop {
         if sender.is_stopped() {
-            log_events(&mut sender);
+            log_events(&mut sender, status);
             if cancel.is_cancelled() {
                 return;
             }
@@ -176,6 +180,9 @@ pub(crate) async fn drive_dashif_push<I>(
                         attempts = refusals.attempts(),
                         "dashif push gives up: the receiver kept refusing the credentials"
                     );
+                    if let Some(status) = status {
+                        status.set_state(PushState::GivenUp);
+                    }
                     return;
                 }
                 RefusalStep::Resume => sender.restart(),
@@ -183,7 +190,7 @@ pub(crate) async fn drive_dashif_push<I>(
             }
         }
         if cancel.is_cancelled() {
-            finish(client, &mut sender, &now).await;
+            finish(client, &mut sender, &now, status).await;
             return;
         }
         while let Some(item) = cursor.poll() {
@@ -197,10 +204,17 @@ pub(crate) async fn drive_dashif_push<I>(
                     sender.on_segment(segment, now());
                 }
                 SegmentCursorItem::Terminated => {
-                    finish(client, &mut sender, &now).await;
+                    finish(client, &mut sender, &now, status).await;
                     return;
                 }
                 other => {
+                    if let Some(status) = status {
+                        status.add_units_dropped(match &other {
+                            SegmentCursorItem::Lagged { skipped }
+                            | SegmentCursorItem::Gap { skipped } => *skipped,
+                            _ => 1,
+                        });
+                    }
                     if let Some(damage) = other.damage() {
                         damage_log.note(
                             damage_logging.route,
@@ -215,10 +229,10 @@ pub(crate) async fn drive_dashif_push<I>(
             }
         }
         while let Some(request) = sender.poll(now()) {
-            perform(client, &mut sender, request, &now).await;
+            perform(client, &mut sender, request, &now, status).await;
         }
         damage_log.tick(now(), damage_logging.interval);
-        log_events(&mut sender);
+        log_events(&mut sender, status);
         let wait = sender
             .next_deadline()
             .map(|at| at.saturating_duration_since(now()))
@@ -239,15 +253,19 @@ pub(crate) async fn drive_dashif_push<I>(
 }
 
 /// End the stream and send what is left, for at most [`END_DRAIN`].
-async fn finish<F>(client: &reqwest::Client, sender: &mut Sender, now: &F)
-where
+async fn finish<F>(
+    client: &reqwest::Client,
+    sender: &mut Sender,
+    now: &F,
+    status: Option<&PushOutputStatus>,
+) where
     F: Fn() -> broadcast_core::stage::Instant,
 {
     sender.on_end(now());
     let drain = async {
         while !sender.is_stopped() {
             match sender.poll(now()) {
-                Some(request) => perform(client, sender, request, now).await,
+                Some(request) => perform(client, sender, request, now, status).await,
                 None => match sender.next_deadline() {
                     Some(at) => tokio::time::sleep(at.saturating_duration_since(now())).await,
                     None => break,
@@ -256,7 +274,7 @@ where
         }
     };
     let _ = tokio::time::timeout(END_DRAIN, drain).await;
-    log_events(sender);
+    log_events(sender, status);
 }
 
 async fn perform<F>(
@@ -264,9 +282,11 @@ async fn perform<F>(
     sender: &mut Sender,
     request: OutboundRequest,
     now: &F,
+    status: Option<&PushOutputStatus>,
 ) where
     F: Fn() -> broadcast_core::stage::Instant,
 {
+    let body_len = request.body.len() as u64;
     let mut builder = client
         .request(request.method.clone(), request.url.clone())
         .header(reqwest::header::USER_AGENT, request.user_agent.as_str())
@@ -298,6 +318,9 @@ async fn perform<F>(
             if let Some(challenge) = challenge.as_deref() {
                 head = head.with_www_authenticate(challenge);
             }
+            if let Some(status) = status {
+                note_response(status, response.status(), body_len);
+            }
             sender.on_response(request.id, &head, now());
         }
         Err(error) => {
@@ -306,14 +329,67 @@ async fn perform<F>(
             } else {
                 TransportFailure::Aborted
             };
+            if let Some(status) = status {
+                status.set_error(transport_failure_text(failure).to_owned());
+                status.set_state(PushState::BackingOff);
+            }
             sender.on_failure(request.id, failure, now());
         }
     }
 }
 
-fn log_events(sender: &mut Sender) {
+fn log_events(sender: &mut Sender, status: Option<&PushOutputStatus>) {
     while let Some(event) = sender.next_event() {
         log_event(&event);
+        if let Some(status) = status {
+            note_event(status, &event);
+        }
+    }
+}
+
+pub(crate) fn transport_failure_text(failure: TransportFailure) -> &'static str {
+    match failure {
+        TransportFailure::Timeout => "the request timed out",
+        _ => "the connection failed",
+    }
+}
+
+/// What one answer of the receiver says about the push: a `2xx` is live and
+/// carries its body, a refusal of the credentials is `refused`, any other
+/// error answer is `backing_off`; a redirect says nothing.
+pub(crate) fn note_response(status: &PushOutputStatus, code: http::StatusCode, body_len: u64) {
+    if code.is_success() {
+        status.live_again();
+        status.add_bytes_sent(body_len);
+    } else if matches!(
+        code,
+        http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN
+    ) {
+        status.set_error(format!("the receiver answered {code}"));
+        status.set_state(PushState::Refused);
+    } else if code.is_client_error() || code.is_server_error() {
+        status.set_error(format!("the receiver answered {code}"));
+        status.set_state(PushState::BackingOff);
+    }
+}
+
+fn note_event(status: &PushOutputStatus, event: &SenderEvent) {
+    match event {
+        SenderEvent::Uploaded {
+            kind: ObjectKind::Segment,
+            ..
+        }
+        | SenderEvent::LateUploaded { .. } => status.add_units_sent(1),
+        SenderEvent::GaveUp {
+            kind: ObjectKind::Segment,
+            ..
+        }
+        | SenderEvent::BacklogDropped { .. } => status.add_units_dropped(1),
+        SenderEvent::Stopped { status: code } => {
+            status.set_error(format!("the receiver answered {code}"));
+            status.set_state(PushState::Refused);
+        }
+        _ => {}
     }
 }
 
@@ -405,7 +481,7 @@ mod tests {
                         let refused = ResponseHead::new(http::StatusCode::PERMANENT_REDIRECT);
                         sender.on_response(request.id, &refused, now);
                     }
-                    log_events(&mut sender);
+                    log_events(&mut sender, None);
                 }
                 Err((_, reason)) => errors.push_str(&reason),
             }

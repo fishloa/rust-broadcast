@@ -324,6 +324,12 @@ async fn an_encrypted_push_plays_on_an_encrypted_route_and_neither_tells_the_pas
     );
     origin.wait_until_played("in").await;
     wire.assert_encrypted();
+    let sending = origin.push_report("out", |push| {
+        push["state"] == "live" && push["units_sent"].as_u64() > Some(0)
+    });
+    let sending = sending.await;
+    assert_eq!(sending["kind"], "srt_push");
+    assert!(sending["bytes_sent"].as_u64() > Some(0), "{sending}");
     for name in ["in", "out"] {
         let status = origin.status(name).await.expect("status").to_string();
         assert!(!status.contains("S3CRET"), "{status}");
@@ -391,7 +397,14 @@ async fn a_push_sends_no_media_to_a_peer_without_its_key() {
         }
 
         let (log, _guard) = capture();
-        let _origin = Origin::start(vec![push_route("out", wire.addr, PASSPHRASE, 16)], false);
+        let origin = Origin::start(vec![push_route("out", wire.addr, PASSPHRASE, 16)], true);
+        let refused = origin.push_report("out", |push| !push["last_error"].is_null());
+        let refused = refused.await;
+        let why = refused["last_error"].as_str().expect("a text");
+        assert!(why.contains(&reason.to_string()), "{refused}");
+        assert_eq!(refused["state"], "backing_off");
+        assert_eq!(refused["bytes_sent"], 0);
+        assert!(!refused.to_string().contains("S3CRET"), "{refused}");
         eventually("the refusal is logged", || {
             log.all_lines().iter().any(|line| {
                 line.contains("push connect failed") && line.contains(&reason.to_string())

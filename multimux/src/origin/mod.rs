@@ -1843,7 +1843,7 @@ async fn route_startup(
         streams.insert(route.name.clone(), (store.clone(), outputs));
         stores.push(Arc::clone(&store));
 
-        let push_handles = spawn_push_outputs(route, Arc::clone(&store), cancel)?;
+        let (push_handles, _statuses) = spawn_push_outputs(route, Arc::clone(&store), cancel)?;
         for h in push_handles {
             supervisor_handles.push((route.name.clone(), h));
         }
@@ -1997,17 +1997,47 @@ async fn follow_trunk<F, Fut>(
 /// each awaiting the route's first `Trunk` (via
 /// [`RouteHandle::await_first_trunk`]) before subscribing. Returns a
 /// `JoinHandle` per push output; empty vec when `route` has no push outputs.
+/// The tasks of a route's push outputs and the status each one keeps.
+type SpawnedPushOutputs = (
+    Vec<tokio::task::JoinHandle<()>>,
+    Vec<Arc<crate::push::status::PushOutputStatus>>,
+);
+
 fn spawn_push_outputs(
     route: &crate::config::Route,
     store: Arc<RouteHandle>,
     cancel: &tokio_util::sync::CancellationToken,
+) -> crate::Result<SpawnedPushOutputs> {
+    let mut statuses = Vec::new();
+    match spawn_push_outputs_into(route, store, cancel, &mut statuses) {
+        Ok(handles) => Ok((handles, statuses)),
+        Err(error) => {
+            for status in &statuses {
+                status.retire();
+            }
+            Err(error)
+        }
+    }
+}
+
+fn spawn_push_outputs_into(
+    route: &crate::config::Route,
+    store: Arc<RouteHandle>,
+    cancel: &tokio_util::sync::CancellationToken,
+    statuses: &mut Vec<Arc<crate::push::status::PushOutputStatus>>,
 ) -> crate::Result<Vec<tokio::task::JoinHandle<()>>> {
     let mut handles = Vec::new();
-    for kind in &route.outputs {
+    for (index, kind) in route.outputs.iter().enumerate() {
+        let mut new_status = || {
+            let status =
+                crate::push::status::PushOutputStatus::new(&route.name, kind.name(), index);
+            statuses.push(Arc::clone(&status));
+            status
+        };
         match kind {
             crate::output::OutputKind::SrtPush {
                 url,
-                format,
+                format: _,
                 reconnect,
                 socket,
                 encryption,
@@ -2016,11 +2046,12 @@ fn spawn_push_outputs(
                 let udp = socket
                     .to_srt_options(crate::error::ConfigField::RoutesOutputsRecvBufferBytes)?;
                 let url = url.clone();
-                let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
                     .clone()
                     .unwrap_or_else(crate::config::default_push_reconnect);
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let status = Arc::clone(&status);
                     let (url, reconnect, udp) = (url.clone(), reconnect.clone(), udp.clone());
                     let encryption = encryption.clone();
                     async move {
@@ -2028,8 +2059,8 @@ fn spawn_push_outputs(
                         let config = crate::push::SrtTransportConfig::default()
                             .with_udp(udp)
                             .with_encryption(encryption);
-                        crate::push::drive_push::<crate::push::SrtTransport>(
-                            trunk, url, config, format, reconnect, cancel,
+                        crate::push::drive_push_reporting::<crate::push::SrtTransport>(
+                            trunk, url, config, reconnect, cancel, status,
                         )
                         .await;
                     }
@@ -2037,17 +2068,18 @@ fn spawn_push_outputs(
             }
             crate::output::OutputKind::RtmpPush {
                 url,
-                format,
+                format: _,
                 reconnect,
                 tls,
             } => {
                 let tls = tls.clone();
                 let url = url.clone();
-                let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
                     .clone()
                     .unwrap_or_else(crate::config::default_push_reconnect);
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let status = Arc::clone(&status);
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     let tls = tls.clone();
                     async move {
@@ -2074,8 +2106,8 @@ fn spawn_push_outputs(
                             crate::source::default_timeouts(),
                         )
                         .with_tls(tls);
-                        crate::push::drive_push::<crate::push::RtmpTransport>(
-                            trunk, url, config, format, reconnect, cancel,
+                        crate::push::drive_push_reporting::<crate::push::RtmpTransport>(
+                            trunk, url, config, reconnect, cancel, status,
                         )
                         .await;
                     }
@@ -2083,14 +2115,13 @@ fn spawn_push_outputs(
             }
             crate::output::OutputKind::RtspPush {
                 url,
-                format,
+                format: _,
                 reconnect,
                 pacer,
                 tls,
             } => {
                 let tls = tls.clone();
                 let url = url.clone();
-                let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
                     .clone()
                     .unwrap_or_else(crate::config::default_push_reconnect);
@@ -2098,7 +2129,9 @@ fn spawn_push_outputs(
                     Some(spec) => spec.resolve()?,
                     None => crate::push::PacerSpec::live_edge(),
                 };
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let status = Arc::clone(&status);
                     let (url, reconnect, pacer) = (url.clone(), reconnect.clone(), pacer.clone());
                     let tls = tls.clone();
                     async move {
@@ -2106,8 +2139,8 @@ fn spawn_push_outputs(
                         let config = crate::push::RtspTransportConfig::default()
                             .with_pacer(pacer)
                             .with_tls(tls);
-                        crate::push::drive_push::<crate::push::RtspTransport>(
-                            trunk, url, config, format, reconnect, cancel,
+                        crate::push::drive_push_reporting::<crate::push::RtspTransport>(
+                            trunk, url, config, reconnect, cancel, status,
                         )
                         .await;
                     }
@@ -2115,7 +2148,7 @@ fn spawn_push_outputs(
             }
             crate::output::OutputKind::UdpPush {
                 url,
-                format,
+                format: _,
                 reconnect,
                 socket,
                 datagram_packets,
@@ -2133,11 +2166,12 @@ fn spawn_push_outputs(
                     None => crate::push::PacerSpec::live_edge(),
                 };
                 let url = url.clone();
-                let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
                     .clone()
                     .unwrap_or_else(crate::config::default_push_reconnect);
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let status = Arc::clone(&status);
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     let (udp, pacer) = (udp.clone(), pacer.clone());
                     async move {
@@ -2146,8 +2180,8 @@ fn spawn_push_outputs(
                             .with_udp(udp)
                             .with_datagram_packets(datagram_packets)
                             .with_pacer(pacer);
-                        crate::push::drive_push::<crate::push::UdpTransport>(
-                            trunk, url, config, format, reconnect, cancel,
+                        crate::push::drive_push_reporting::<crate::push::UdpTransport>(
+                            trunk, url, config, reconnect, cancel, status,
                         )
                         .await;
                     }
@@ -2156,8 +2190,10 @@ fn spawn_push_outputs(
             crate::output::OutputKind::DashifCmafPush(spec) => {
                 let spec = spec.clone();
                 let target = store.target_duration();
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let spec = spec.clone();
+                    let status = Arc::clone(&status);
                     async move {
                         crate::push::cmaf::run_cmaf_push(
                             &spec,
@@ -2165,6 +2201,7 @@ fn spawn_push_outputs(
                             target,
                             crate::config::default_push_reconnect(),
                             cancel,
+                            &status,
                         )
                         .await;
                     }
@@ -2173,9 +2210,11 @@ fn spawn_push_outputs(
             crate::output::OutputKind::DashifPush(spec) => {
                 let spec = spec.clone();
                 let store_push = Arc::clone(&store);
+                let status = new_status();
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let store = Arc::clone(&store_push);
                     let spec = spec.clone();
+                    let status = Arc::clone(&status);
                     async move {
                         let route = store.name().to_string();
                         let interval = store.damage_log_interval();
@@ -2189,6 +2228,7 @@ fn spawn_push_outputs(
                             crate::push::dashif::DamageLogging {
                                 route: &route,
                                 interval,
+                                status: Some(&status),
                             },
                         )
                         .await;

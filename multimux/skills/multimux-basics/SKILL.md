@@ -203,7 +203,12 @@ curl -X POST http://127.0.0.1:9090/admin/reload
 `GET /healthz` (always `200`), `GET /readyz` (`200` once a route is live),
 `GET /metrics` (Prometheus text). Metrics render through
 `multimux::prometheus::install()`, which is idempotent
-(`multimux/src/prometheus.rs`).
+(`multimux/src/prometheus.rs`). Each push output reports
+`multimux_push_output_state{route,kind,output,state}` (one series per state,
+`1` for the current one) and `multimux_push_output_{units_sent,units_dropped,bytes_sent,reconnects}_total{route,kind,output}`;
+`output` is its position in `outputs`. The admin route status has the same as
+`push_outputs`, with the last error (`multimux/docs/COVERAGE.md`, "Push output
+status").
 
 ## multimux-cli quick start
 

@@ -10,6 +10,7 @@ use rtsp_runtime::tls::{TlsClientConfig, TlsServerConfig};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
+use super::damaged_archive_start::Origin;
 use super::push_rtmp_reads::{Script, Stats, serve_connection};
 use super::push_rtsps::{
     GUARD, PASSWORD, Recorded, STREAM_KEY, USER, Wire, assert_no_second_connection,
@@ -195,4 +196,65 @@ async fn a_refused_push_logs_the_cause_and_no_secret() {
     for secret in [USER, PASSWORD, STREAM_KEY] {
         assert!(!text.contains(secret), "{secret} reached the log: {text}");
     }
+}
+
+/// A route's `rtmps://` push shows its state, counts and last error in the
+/// admin API as every other push does.
+#[tokio::test]
+async fn the_admin_api_shows_a_live_push_and_one_whose_server_is_not_trusted() {
+    let dir = test_fixtures::process::scratch_dir("multimux-rtmps-ca");
+    let ca = dir.join("ca.pem");
+    let issued = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    std::fs::write(&ca, issued.cert.pem()).unwrap();
+    let server = TlsServerConfig::new(rtsp_runtime::tls::TlsIdentity::new(
+        vec![issued.cert.der().to_vec()],
+        issued.signing_key.serialize_der(),
+    ));
+    let (listener, url) = listen().await;
+    let serving = tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let server = server.clone();
+            tokio::spawn(async move {
+                if let Ok(tls) = rtsp_runtime::tls::accept(tcp, &server).await {
+                    serve_connection(tls, Script::default(), Arc::default(), 0).await;
+                }
+            });
+        }
+    });
+    let route = |name: &str, ca: Option<&std::path::Path>| {
+        serde_json::from_value::<crate::config::Route>(serde_json::json!({
+            "name": name,
+            "input": {
+                "type": "file", "loop": true,
+                "path": crate::support::shared_it::fixture_string("ts/h264-aac.ts"),
+            },
+            "outputs": ["llhls", {"rtmp_push": {"url": url, "ca_certificate_pem_file": ca}}],
+        }))
+        .expect("route")
+    };
+    let origin = Origin::start(
+        vec![route("trusted", Some(&ca)), route("untrusted", None)],
+        true,
+    );
+    let live = origin
+        .push_report("trusted", |push| {
+            push["state"] == "live" && push["bytes_sent"].as_u64() > Some(0)
+        })
+        .await;
+    assert_eq!(live["kind"], "rtmp_push");
+    assert!(live["units_sent"].as_u64() > Some(0), "{live}");
+    let refused = origin
+        .push_report("untrusted", |push| !push["last_error"].is_null())
+        .await;
+    let why = refused["last_error"].as_str().unwrap();
+    assert!(why.contains("certificate"), "{refused}");
+    assert_eq!(refused["state"], "backing_off");
+    assert_eq!(refused["bytes_sent"], 0);
+    for report in [live, refused] {
+        for secret in [USER, PASSWORD, STREAM_KEY] {
+            assert!(!report.to_string().contains(secret), "{report}");
+        }
+    }
+    serving.abort();
 }

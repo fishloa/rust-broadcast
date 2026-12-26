@@ -10,12 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
+- `Document::to_xml` leaves the document as it is: it no longer changes the namespace of a preserved attribute or element whose prefix the document binds to another URI elsewhere (#5233).
+- `Document::to_xml` refuses with a `WriteRefusal` a tree built through the struct API that no reader would take: a preserved name that is not an XML name or is in the `xmlns` namespace, two attributes of one name on an element, a character outside the XML 1.0 `Char` production (#5233).
+
 ### Security
 
 - Reading a document no longer copies every namespace declaration in scope for every element. The declarations the model keeps (`scoped_namespaces`, the prefix and namespace of foreign attributes and unknown elements) are bounded by `XmlLimits::max_namespace_ratio` and `namespace_floor_bytes`; past it the document is refused with `Error::TooLarge` naming `namespace_bytes` (#5214).
 
 ### Fixed
 
+- `Document::to_xml` could write a preserved attribute or element under another namespace, or under a prefix it did not declare, when the document bound one prefix to several URIs, bound a conventional prefix (`ebutts`, `smpte`, ...) to a URI of its own or an extension namespace to a prefix of its own, or when a caller gave no usable prefix. Every URI now has a declared prefix and names are written by URI. A document that read back correctly before is written byte for byte as before, except that namespaces used only below `<set>` in `<font>` are declared in another order (#5233).
+- `Document::to_xml` writes the children of an `<image>` or `<audio>` inside `<p>` or `<span>`, and of a `<style>` inside `<region>`, instead of dropping them (#5233).
+- `Document::to_xml` no longer takes quadratic time in the number of prefixes a document declares (#5233).
+- `flatten` borrows inherited region ids and style values, and works out a region's style once, so it allocates in proportion to the document and its result: a 49 KB document that allocated 37 MB takes 0.16 MB. The result is unchanged (#5233).
 - `scoped_namespaces` holds the normalized URI of a declaration, as `namespace` already did, so a URI written with a reference (`&amp;`) finds its prefix and is not escaped twice when written back. A declaration whose value is not valid XML text is left out (#5214).
 
 ## [0.11.1] - 2026-12-17

@@ -650,11 +650,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/client/engine/live.rs",
-                "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
-                SENTINEL,
-            ),
-            (
-                "src/client/engine/live.rs",
                 "const MAX_LANE_STEPS: usize = 8;",
                 ALGORITHMIC_BOUND,
             ),
