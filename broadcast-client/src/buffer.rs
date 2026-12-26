@@ -727,11 +727,20 @@ impl Feeder {
             .audio_max_end
             .get(&track)
             .copied()
+            .filter(|m| !self.is_stray(*m, end, timescale))
             .map_or(end, |m| m.max(end));
         self.audio_max_end.insert(track, max_end);
         if rendered {
             self.queue_audio_end(track);
         }
+    }
+
+    /// An end further ahead of the next sample's than a discontinuity was a corrupt PTS or
+    /// an older timeline.
+    fn is_stray(&self, end: i64, next: i64, timescale: Timescale) -> bool {
+        let ahead = i128::from(end) - i128::from(next);
+        let limit = i128::from(instant_micros(self.config.jitter.discontinuity));
+        rescale(ahead, timescale, Timescale::MICROS, Rounding::TowardZero) > limit
     }
 
     pub(crate) fn rejoin(&mut self) {
@@ -1278,6 +1287,7 @@ mod tests {
         key: Sample,
         plain: Sample,
         audio: Sample,
+        stray_audio: Option<(i64, i64)>,
         specs: BTreeMap<u32, TrackSpec>,
         emitting: Vec<u32>,
         now: u64,
@@ -1316,6 +1326,7 @@ mod tests {
                 key: key.unwrap(),
                 plain: plain.unwrap(),
                 audio: st.audio.1[0].clone(),
+                stray_audio: None,
                 specs,
                 emitting: Vec::new(),
                 now: 0,
@@ -1371,7 +1382,11 @@ mod tests {
                 let ts = i64::from(spec.timescale.get());
                 let slice = u32::try_from(ts / SLICES_PER_SEC).unwrap();
                 let dur = std::num::NonZeroU32::new(slice).expect("a non-zero slice span");
-                let pts = ts + k * i64::from(slice);
+                let stray = self
+                    .stray_audio
+                    .filter(|(at, _)| *at == k && id != VIDEO_ID)
+                    .map_or(0, |(_, secs)| secs * ts);
+                let pts = 100 * ts + k * i64::from(slice) + stray;
                 let track = TrackId::new(id);
                 let mut s = if id == VIDEO_ID {
                     if k == 0 {
@@ -1430,7 +1445,7 @@ mod tests {
         }
 
         fn emitted_end_27mhz(&self) -> u64 {
-            let secs = 1 + self.next_slice / SLICES_PER_SEC;
+            let secs = 100 + self.next_slice / SLICES_PER_SEC;
             u64::try_from(secs).unwrap() * PCR_HZ
         }
 
@@ -1469,6 +1484,37 @@ mod tests {
             *hold_at_27mhz + STARVE_MARGIN_27MHZ >= emitted_end,
             "{hold_at_27mhz} {emitted_end}"
         );
+    }
+
+    /// Playing for 4 s with one audio sample `stray_secs` off, then no more audio.
+    fn audio_stops_after_a_stray_end(stray_secs: i64) -> Vec<(u64, BufferEvent)> {
+        const BEFORE_STRAY: i64 = 20;
+        let mut r = Rig::new();
+        r.announce(&[VIDEO_ID, AUDIO_A_ID]);
+        r.prefill();
+        r.stray_audio = Some((r.next_slice + BEFORE_STRAY, stray_secs));
+        r.run_for(4_000_000);
+        r.emitting = vec![VIDEO_ID];
+        r.run_for(8_000_000);
+        r.events
+    }
+
+    #[test]
+    fn one_stray_audio_end_does_not_hide_a_later_audio_starvation() {
+        let clean = audio_stops_after_a_stray_end(0);
+        assert!(
+            clean.iter().any(|(_, e)| matches!(
+                e,
+                BufferEvent::Pause {
+                    starving_track: Some(AUDIO_A_ID),
+                    ..
+                }
+            )),
+            "{clean:?}"
+        );
+        for stray in [3_600, 100, 20, 4, -4, -20, -50] {
+            assert_eq!(audio_stops_after_a_stray_end(stray), clean, "{stray} s");
+        }
     }
 
     #[test]

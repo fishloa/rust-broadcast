@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- One stale or corrupt media end no longer becomes the origin the fill is measured from (#5215). An end that leaves its track's own series counts only when the next report continues it, and a track that changes timeline during a fill moves the origin with it. A PCR restart from 7200 s to 0 followed by one late PES of the old timeline paused playout for 3582 s of an hour, now 320 ms; a first PTS one hour too high delayed the start by one hour, now by one report. One end an hour too low while playing no longer pauses.
+- A track that ended gives its slot back at `max_tracks`, so a source that keeps changing track ids is not starved for good at the 17th (#5215). Registered tracks and tracks that are merely sparse keep theirs.
+- The target falls again when the PCRs stop: it stayed at 2.88 s for as long as the stream ran, now it follows the stall memory's decay, and delivery gaps are still learnt (#5215).
+- One corrupt PCR no longer pauses playout for 360 ms while media is held (#5215). A real PCR jump while playing is acted on at the next PCR instead of the first.
+
 ## [0.7.1] - 2026-12-19
 
 ### Added

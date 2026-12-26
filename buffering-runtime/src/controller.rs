@@ -17,6 +17,14 @@
 //! reset once because the two clocks differ); from then on `on_media` never
 //! feeds the estimator.
 //!
+//! **Stale and corrupt clocks.** A value that leaves its own series (a media
+//! end of a track, or a PCR while playing) is acted on only when the next one
+//! continues it, so one bad value moves nothing. When a track does change
+//! timeline during a fill, the fill is measured from where it now is (see
+//! [`crate::tracks`]). When chunks go on without PCRs for
+//! [`ControllerConfig::track_silence_timeout`], the target follows time alone
+//! and each delivery gap is charged as its own delay sample.
+//!
 //! **Several tracks.** A TS mux sends video well ahead of play time and audio
 //! close to real time, so the media that can be *played* ends at the least
 //! advanced rendered track. The lead is therefore measured against the
