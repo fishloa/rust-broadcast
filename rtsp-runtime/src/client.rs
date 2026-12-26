@@ -928,6 +928,9 @@ impl ClientSession {
             None => return Ok(None),
         };
 
+        if crate::auth::refuses_for_good(response, already) {
+            return Ok(None);
+        }
         let plan = crate::auth::plan_retry(response, creds, already, &self.limits)?;
         self.authenticator = Some(plan.authenticator);
         if !plan.retry {
@@ -1118,6 +1121,30 @@ mod tests {
             .handle_data_strict(b"RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\n\r\n")
             .unwrap_err();
         assert!(matches!(err, Error::MissingAuthChallenge), "{err:?}");
+    }
+
+    /// #5276: gortsplib (mediamtx) refuses a wrong password with a `401` that
+    /// has no challenge. That is an answer, not a broken connection.
+    #[test]
+    fn a_refused_retry_without_a_challenge_is_the_answer() {
+        let mut c = crate::test_support::session();
+        c.authenticate_with(Credentials::new("u", "p"), Some("Basic realm=\"x\""))
+            .unwrap();
+        c.describe("rtsp://h/s").unwrap();
+        let retry = c
+            .handle_data_strict(&wire_401("Basic realm=\"cam\""))
+            .unwrap();
+        assert!(matches!(retry.as_slice(), [ClientEvent::AuthRetry { .. }]));
+        let refused = c
+            .handle_data_strict(b"RTSP/1.0 401 Unauthorized\r\nCSeq: 2\r\n\r\n")
+            .unwrap();
+        assert!(matches!(
+            refused.as_slice(),
+            [ClientEvent::Response {
+                status: StatusCode::Unauthorized,
+                ..
+            }]
+        ));
     }
 
     #[test]

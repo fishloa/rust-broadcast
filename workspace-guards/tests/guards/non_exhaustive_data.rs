@@ -33,12 +33,11 @@ const fn runtime(
     }
 }
 
-/// Members with no `src/lib.rs` (pure binaries: `dvb-tools`, `multimux-cli`).
+/// Members with no `src/lib.rs` (pure binaries: `dvb-tools`).
 /// (`dvb-stream` is a TABLE entry: its `ResyncStats` is a config/stats struct
 /// covered by the struct rule, and it has no public enums.)
 pub const EXEMPT: &[&str] = &[
     "dvb-tools",
-    "multimux-cli",
     "test-alloc",
     "test-fixtures",
     "test-harness",
