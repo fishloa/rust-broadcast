@@ -146,7 +146,7 @@ pub(crate) mod segmenter_tests {
             timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
             without_media: Default::default(),
             anchor_moves: Default::default(),
-            gaps: crate::segmenter::program::track_gaps::TrackGaps::default(),
+            gaps: Some(crate::segmenter::program::track_gaps::TrackGaps::default()),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };
         ps.timeline.on_tracks(&ps.published_tracks);

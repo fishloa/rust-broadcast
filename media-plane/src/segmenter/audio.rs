@@ -362,18 +362,6 @@ impl AudioFollower {
         self.publish_ready(leaders);
     }
 
-    /// Serve the sample that decodes at `dts`, and what follows it, `level`
-    /// ticks behind the source, unless it is served that late already: a
-    /// rendition is put back in its place after a segment without media.
-    pub(crate) fn serve_at(&mut self, level: i64, dts: i64) -> transmux::Result<()> {
-        let track = self.source_track_id;
-        let served = self.seg.follower_offset(track, dts).unwrap_or(level);
-        match u64::try_from(level.saturating_sub(served)) {
-            Ok(ticks) if ticks > 0 => self.seg.leave_gap(track, ticks),
-            _ => Ok(()),
-        }
-    }
-
     fn precedes_origin(&self, sample: &Sample) -> bool {
         match (self.origin, sample.timing.and_then(|t| t.dts())) {
             (Some((origin, origin_ts)), Some(dts)) => {
@@ -387,15 +375,9 @@ impl AudioFollower {
         if let Some(dts) = sample.timing.and_then(|t| t.dts()) {
             self.newest_dts = Some(self.newest_dts.map_or(dts, |n| n.max(dts)));
         }
-        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(self.source_track_id, sample) {
             self.report(DamageKind::MediaUnitDropped, "audio follower sample push");
             tracing::warn!(error = %e, "audio follower push failed");
-            if matches!(e, transmux::Error::LimitExceeded(_))
-                && let Err(e) = self.seg.leave_gap(self.source_track_id, u64::from(lasts))
-            {
-                tracing::warn!(error = %e, "audio follower gap failed");
-            }
         }
     }
 

@@ -279,7 +279,11 @@ fn config(output: Output) -> SegmenterConfig {
             .with_ts_cut_policy(SegmentCutPolicy::AnyRap),
         Output::TsIdrOnly => config
             .with_container(Container::MpegTs)
-            .with_ts_cut_policy(SegmentCutPolicy::IdrOnly),
+            .with_ts_cut_policy(SegmentCutPolicy::IdrOnly)
+            // TS carries the audio beside the video all the same.
+            .with_audio_rendition_sources(vec![
+                transmux::audio_profile::AudioTrackSelector::Index(0),
+            ]),
     }
 }
 
@@ -335,7 +339,7 @@ fn times(media: &Collected, video: bool) -> Vec<f64> {
 
 fn serve(output: Output, media: &Collected, delivery: Delivery) -> Served {
     let arrivals = in_order(media, delivery.audio_late_s);
-    serve_arrivals(output, media, arrivals, delivery.live, config(output))
+    serve_arrivals(output, media, arrivals, delivery.live)
 }
 
 fn serve_arrivals(
@@ -343,7 +347,6 @@ fn serve_arrivals(
     media: &Collected,
     arrivals: Vec<(f64, usize, Sample)>,
     live: bool,
-    config: SegmenterConfig,
 ) -> Served {
     let (main, writer) = trunk();
     let (audio, _audio_writer) = trunk();
@@ -352,7 +355,7 @@ fn serve_arrivals(
     let mut cursor = main.subscribe_segments();
     let mut audio_cursor = audio.subscribe_segments();
     let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&main, config, &siblings, Instant::ZERO);
+        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
     let init = segmenter.init_segment();
     let audio_init = segmenter
@@ -592,7 +595,6 @@ fn apart_at_start(media: &Collected, served: &Served) -> f64 {
 
 /// Audio that came 2 s early starts 2 s ahead of its place, and half a second without video puts it
 /// nearer to it: nothing is left out then, for that would only bring the 2 s back.
-/// (A rendition of its own is put in its place from the start.)
 const NEARER_ITS_PLACE: (&str, [f64; 2]) = ("audio-2s-early", [0.5, 0.0]);
 
 /// Every delivery where a container leaves a gap to the segmenter, and one of the others.
@@ -605,8 +607,7 @@ fn assert_in_sync(output: Output) {
         let served = serve(output, &received, delivery);
         let source = zeroed(&received, &gapped);
         let (before, mut after) = drift(&source, &served, resumed);
-        let boxes = ingest == Ingest::Boxes && output != Output::SplitAudio;
-        if boxes && (name, lost) == NEARER_ITS_PLACE {
+        if ingest == Ingest::Boxes && (name, lost) == NEARER_ITS_PLACE {
             let start = apart_at_start(&source, &served);
             assert!(
                 start < -1.5,
@@ -650,11 +651,6 @@ fn audio_stays_with_the_video_in_fmp4() {
 }
 
 #[test]
-fn audio_in_its_own_rendition_stays_with_the_video() {
-    assert_in_sync(Output::SplitAudio);
-}
-
-#[test]
 fn audio_stays_with_the_video_in_ts() {
     assert_in_sync(Output::Ts);
 }
@@ -664,36 +660,35 @@ fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
 }
 
-/// A rendition of its own is put in its place to the sample, beside a source whose timeline has
-/// stepped before, also when it is declared in another
-/// timescale than the source has: HE-AAC states twice the rate of its core.
+/// A programme with its audio in a rendition of its own is served as it was before the gap rule
+/// (issue #5298): how far the audio is from the video after the gap, and the longest segment, as
+/// measured then. The same gaps in one segment for both tracks are left out.
 #[test]
-fn audio_in_its_own_rendition_is_exactly_in_its_place_after_a_gap() {
-    use transmux::audio_profile::{AudioProfile, AudioProfileOverride, AudioTrackSelector};
-    let he_aac = AudioProfileOverride {
-        track: AudioTrackSelector::Index(0),
-        audio_profile: AudioProfile::HeAac,
-    };
-    let (mut gapped, _) = with_gaps(&source(55.0), [0.0, 1.0]);
-    for track in &mut gapped.tracks {
-        let spec = track.spec.clone();
-        let step = i64::from(spec.timescale.get()) * 3;
-        for sample in &mut track.samples {
-            if seconds(sample, &spec) >= 11.0 {
-                sample.timing.as_mut().expect("a time").shift(step);
-            }
-        }
-    }
-    for declared in [Vec::new(), vec![he_aac]] {
-        let arrivals = in_order(&gapped, 0.0);
-        let config = config(Output::SplitAudio).with_audio_profiles(declared.clone());
-        let served = serve_arrivals(Output::SplitAudio, &gapped, arrivals, true, config);
-        let [video, audio] = [VIDEO, AUDIO].map(|index| {
-            let moved = moved(&gapped.tracks[index], &served.out[index]);
-            moved.last().expect("media").1
-        });
-        assert!((video + 3.0).abs() < 0.002, "{video:+.4} s");
-        assert!((audio - video).abs() < 0.002, "{declared:?}: {audio:+.4} s");
+fn a_gap_beside_a_rendition_of_its_own_is_served_as_before() {
+    let media = source(55.0);
+    for (lost, before_the_rule_s, longest_s) in [
+        ([0.5, 0.0], 1.720, 3.2),
+        ([3.0, 0.0], 4.680, 3.2),
+        ([10.0, 0.0], 10.600, 3.2),
+        ([0.0, 0.5], -0.488, 3.0),
+        ([0.0, 3.0], -2.995, 3.0),
+        ([10.0, 3.0], 7.605, 3.2),
+    ] {
+        let (gapped, resumed) = with_gaps(&media, lost);
+        let after = |output| {
+            let served = serve(output, &gapped, LIVE);
+            let longest = served.segments.iter().map(|s| s.0).max();
+            let longest = longest.expect("segments").as_secs_f64();
+            (drift(&gapped, &served, resumed).1, longest)
+        };
+        let (split, longest) = after(Output::SplitAudio);
+        assert!(
+            (split - before_the_rule_s).abs() < 0.001,
+            "{lost:?}: {split:+.4}"
+        );
+        assert!((longest - longest_s).abs() < 0.05, "{lost:?}: {longest}");
+        let (muxed, _) = after(Output::Fmp4);
+        assert!(muxed.abs() < IN_SYNC_S, "{lost:?}: {muxed:+.4}");
     }
 }
 
@@ -749,7 +744,7 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
                     }
                 }
                 let (jumped, arrivals) = jumped(&media, base, jump_s, audio_late_s);
-                let served = serve_arrivals(output, &jumped, arrivals, true, config(output));
+                let served = serve_arrivals(output, &jumped, arrivals, true);
                 let left = after_jump(&jumped, &served, jump_s);
                 let marks = served.segments.iter().filter(|s| s.1).count();
                 if left.iter().any(|l| l.abs() > 0.1) || marks != 1 {
@@ -769,7 +764,7 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
 fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
     let media = source(260.0);
     let (gapped, _) = with_gaps(&media, [200.0, 0.0]);
-    for output in [Output::Fmp4, Output::SplitAudio, Output::Ts] {
+    for output in [Output::Fmp4, Output::Ts] {
         let served = serve(output, &gapped, LIVE);
         let moved = [VIDEO, AUDIO].map(|index| {
             let track = &gapped.tracks[index];

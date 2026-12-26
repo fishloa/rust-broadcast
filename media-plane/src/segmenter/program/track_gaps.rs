@@ -29,9 +29,7 @@ const SURE_US: i128 = 2_000_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Gap {
     pub(super) ticks: i64,
-    /// How far the track is then served behind the source.
-    pub(super) level: i64,
-    /// How much further behind that is than when the media clock was last
+    /// How much further behind the source the track is then served than when the media clock was last
     /// taken from the track ([`TrackGaps::anchored`]).
     pub(super) past_anchor: i64,
 }
@@ -145,9 +143,8 @@ impl TrackGaps {
     }
 
     /// The time that `id` has to leave out before `sample`.
-    pub(super) fn before(&mut self, id: TrackId, sample: &Sample, follows: bool) -> Option<Gap> {
+    pub(super) fn before(&mut self, id: TrackId, sample: &Sample) -> Option<Gap> {
         let beside = self.beside(id).map(|t| (t.level_us(), t.end_us()));
-        let placed = self.beside(id).map(|t| t.level_us() + t.off_us);
         let track = self.tracks.get_mut(&id)?;
         let at = sample.timing.and_then(|t| t.dts())?;
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
@@ -156,12 +153,7 @@ impl TrackGaps {
                 track.level = beside.map_or(0, |(level, _)| track.ticks(level));
                 track.anchored = track.level;
                 let starts = self.starts.get_or_insert(track.us(at));
-                let own = if follows {
-                    None
-                } else {
-                    Some(*starts - track.us(at))
-                };
-                track.off_us = own.or(placed).unwrap_or(0) - track.us(track.level);
+                track.off_us = *starts - track.us(at) - track.us(track.level);
             }
             Some(end) if track.measured => {
                 let step = at.saturating_sub(end);
@@ -189,7 +181,6 @@ impl TrackGaps {
             track.level = track.level.saturating_add(ticks);
             gap = Some(Gap {
                 ticks,
-                level: track.level,
                 past_anchor: track.level.saturating_sub(track.anchored),
             });
             track.anchored = track.level;
@@ -295,7 +286,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, sync);
             let gap = self
                 .gaps
-                .before(TrackId::new(id), &sample.expect("valid timing"), false);
+                .before(TrackId::new(id), &sample.expect("valid timing"));
             gap.map_or(0, |gap| (gap.ticks as f64 / scale * 1_000.0).round() as i64)
         }
 
@@ -448,17 +439,10 @@ mod tests {
         }
     }
 
-    /// A segmenter puts the first samples of its tracks together; a rendition of its own comes where
-    /// the source has it beside the video.
+    /// A segmenter puts the first samples of its tracks together.
     #[test]
     fn where_a_track_is_really_served() {
-        const SECOND: u32 = 3;
         let mut rig = Rig::new();
-        rig.gaps.on_tracks(&[
-            track_spec(TrackId::new(VIDEO)),
-            aac_track_spec(TrackId::new(AUDIO)),
-            aac_track_spec(TrackId::new(SECOND)),
-        ]);
         rig.one(AUDIO, 0..100);
         rig.one(AUDIO, 200..300);
         rig.one(VIDEO, 300..320);
@@ -466,10 +450,6 @@ mod tests {
         assert_eq!(place(rig.track(AUDIO)), -10_000);
         assert_eq!(rig.track(VIDEO).level_us(), -10_000_000);
         assert_eq!(place(rig.track(VIDEO)), -30_000);
-        let sample = Sample::new(vec![0], Some(1_411_200), Some(1_411_200), Some(1024), true);
-        let sample = sample.expect("valid timing");
-        rig.gaps.before(TrackId::new(SECOND), &sample, true);
-        assert_eq!(place(rig.track(SECOND)), -30_000);
     }
 
     /// The audio is served 2 s early from the start. Without half a second of video it is nearer
@@ -686,6 +666,10 @@ mod tests {
 
     const TWO_TRACKS: [TrackId; 2] = [TrackId::new(VIDEO), TrackId::new(AUDIO)];
 
+    fn gaps(segmenter: &mut ProgramSegmenter) -> &mut TrackGaps {
+        segmenter.gaps.as_mut().expect("one segment for all tracks")
+    }
+
     fn tenth(at: i64, sync: bool) -> Sample {
         let dts = Some(at * 9_000);
         Sample::new(vec![0], dts, dts, Some(9_000), sync).expect("valid timing")
@@ -709,15 +693,11 @@ mod tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         for at in 0..300 {
             if !(100..200).contains(&at) {
-                let gap = segmenter
-                    .gaps
-                    .before(TWO_TRACKS[0], &tenth(at, false), false);
+                let gap = gaps(&mut segmenter).before(TWO_TRACKS[0], &tenth(at, false));
                 assert_eq!(gap, None);
             }
             assert_eq!(
-                segmenter
-                    .gaps
-                    .before(TWO_TRACKS[1], &tenth(at, true), false),
+                gaps(&mut segmenter).before(TWO_TRACKS[1], &tenth(at, true)),
                 None
             );
         }
@@ -728,17 +708,17 @@ mod tests {
     fn a_debt_ends_with_the_segmenter_it_was_made_in() {
         let key = tenth(300, true);
         let (_trunk, _writer, mut segmenter) = owing();
-        assert!(segmenter.gaps.before(TWO_TRACKS[0], &key, false).is_some());
+        assert!(gaps(&mut segmenter).before(TWO_TRACKS[0], &key).is_some());
 
         for fmp4 in [true, false] {
             let (_trunk, _writer, mut segmenter) = owing();
             segmenter.rearm_start_gate(fmp4);
-            assert_eq!(segmenter.gaps.before(TWO_TRACKS[0], &key, false), None);
+            assert_eq!(gaps(&mut segmenter).before(TWO_TRACKS[0], &key), None);
         }
 
         let (trunk, _writer, mut segmenter) = owing();
         segmenter.enter_gap(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
-        assert_eq!(segmenter.gaps.before(TWO_TRACKS[0], &key, false), None);
+        assert_eq!(gaps(&mut segmenter).before(TWO_TRACKS[0], &key), None);
     }
 
     #[test]
@@ -757,16 +737,10 @@ mod tests {
         let mut left = Vec::new();
         for at in 0..300 {
             if !(100..200).contains(&at) {
-                left.extend(
-                    segmenter
-                        .gaps
-                        .before(TWO_TRACKS[1], &tenth(at, true), false),
-                );
+                left.extend(gaps(&mut segmenter).before(TWO_TRACKS[1], &tenth(at, true)));
             }
             assert_eq!(
-                segmenter
-                    .gaps
-                    .before(TWO_TRACKS[0], &tenth(at, true), false),
+                gaps(&mut segmenter).before(TWO_TRACKS[0], &tenth(at, true)),
                 None
             );
         }
@@ -785,10 +759,9 @@ mod tests {
         segmenter.timescale_moves.insert(TWO_TRACKS[0], moves);
         let gap = Gap {
             ticks: 180_000,
-            level: 0,
             past_anchor: 0,
         };
-        let left = segmenter.leave_gap(TWO_TRACKS[0], gap, &tenth(0, true));
+        let left = segmenter.leave_gap(TWO_TRACKS[0], gap);
         left.expect("a gap");
         let told: Vec<_> = segmenter.without_media.values().copied().collect();
         assert_eq!(told, [std::time::Duration::from_secs(2)]);
@@ -856,7 +829,7 @@ mod tests {
                 let dts = Some(at * 9_000);
                 let lasts = (at % every != 0).then_some(9_000);
                 let sample = Sample::new(vec![0], dts, dts, lasts, true).expect("valid timing");
-                assert_eq!(rig.gaps.before(TrackId::new(VIDEO), &sample, false), None);
+                assert_eq!(rig.gaps.before(TrackId::new(VIDEO), &sample), None);
             }
             assert_eq!(rig.track(VIDEO).level, 0);
         }
