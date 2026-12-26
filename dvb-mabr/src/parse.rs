@@ -1,7 +1,7 @@
 //! Shared XML pull-parsing core and namespace constants — ETSI TS 103 769
 //! V1.2.1 Annex A (baseline schema + extensibility mechanism).
 //!
-//! Every parser in this crate consumes [`quick_xml::NsReader`] events directly
+//! Every parser in this crate consumes [`ScopedReader`] events directly
 //! into its typed output structs in one pass: [`Events`] hands a parser the
 //! next child start tag of the element it is building ([`StartTag`]), the
 //! parser fills its struct from the tag's attributes and recurses for the
@@ -14,14 +14,15 @@
 //! (`:2019:`) and schema-version-2 (`:2024:`) baseline namespaces use the same
 //! element/attribute local names (Annex A.0-1), so either matches; an element
 //! in any other namespace is an extension and is skipped (MABR-W1, #1121).
-//! Namespace resolution is quick-xml's (`NsReader`).
+//! Namespace resolution is quick-xml's, through [`ScopedReader`].
 
 extern crate alloc;
 
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 
-use broadcast_common::xml_chars::{TagAttribute, XmlBudget, XmlCharError, XmlLimits};
-use quick_xml::NsReader;
+use broadcast_common::xml_chars::{XmlBudget, XmlCharError, XmlLimits};
+use broadcast_common::xml_reader::{ScopedAttribute, ScopedReader};
 use quick_xml::events::{BytesStart, Event};
 
 use crate::error::{Error, Result, StructureError};
@@ -62,9 +63,9 @@ pub(crate) fn is_baseline_namespace(ns: Option<&str>) -> bool {
 /// quick-xml's `Attributes` iterator.
 #[derive(Debug)]
 pub(crate) struct StartTag {
-    namespace: Option<String>,
+    namespace: Option<Arc<str>>,
     local: String,
-    attributes: alloc::vec::Vec<TagAttribute>,
+    attributes: alloc::vec::Vec<ScopedAttribute>,
     /// Self-closing (`<X/>`): no content and no end tag follows.
     empty: bool,
 }
@@ -112,9 +113,9 @@ impl StartTag {
     }
 }
 
-/// The pull parser: a [`quick_xml::NsReader`] over the input.
+/// The pull parser: a [`ScopedReader`] over the input.
 pub(crate) struct Events<'a> {
-    reader: NsReader<&'a [u8]>,
+    reader: ScopedReader<'a>,
     budget: XmlBudget,
 }
 
@@ -124,10 +125,9 @@ fn exceeded(e: broadcast_core::error::LimitExceeded) -> Error {
 
 impl<'a> Events<'a> {
     pub(crate) fn new(xml: &'a str, limits: XmlLimits) -> Result<Self> {
-        let budget = XmlBudget::new(limits);
-        budget.check_input(xml.len()).map_err(exceeded)?;
+        let budget = XmlBudget::for_document(limits, xml.len()).map_err(exceeded)?;
         Ok(Self {
-            reader: NsReader::from_str(xml),
+            reader: ScopedReader::new(xml),
             budget,
         })
     }
@@ -152,10 +152,7 @@ impl<'a> Events<'a> {
         let event = match self.reader.read_event() {
             Ok(event) => event,
             Err(e) => {
-                return Err(Error::XmlParse(broadcast_common::xml_chars::message_at(
-                    &self.reader,
-                    &e.to_string(),
-                )));
+                return Err(Error::XmlParse(self.reader.message_at(&e.to_string())));
             }
         };
         self.account(&event)?;
@@ -168,15 +165,12 @@ impl<'a> Events<'a> {
 
     /// Build the [`StartTag`] for a start/empty event, resolving the element
     /// and attribute namespaces with the reader's resolver.
-    fn start_tag(
-        &self,
-        ns: core::result::Result<Option<String>, XmlCharError>,
-        e: &BytesStart<'_>,
-        empty: bool,
-    ) -> Result<StartTag> {
-        let namespace = ns.map_err(Error::XmlInvalid)?;
-        let attributes = broadcast_common::xml_chars::read_attributes_checked(
-            &self.reader,
+    fn start_tag(&self, e: &BytesStart<'_>, empty: bool) -> Result<StartTag> {
+        let namespace = self
+            .reader
+            .element_namespace(e)
+            .map_err(Error::XmlInvalid)?;
+        let attributes = self.reader.attributes(
             e,
             |m| Error::XmlInvalid(XmlCharError::reader(m.to_string())),
             |count, value| self.budget.admit_attribute(count, value).map_err(exceeded),
@@ -189,17 +183,10 @@ impl<'a> Events<'a> {
         })
     }
 
-    /// The next event with its (owned) element-namespace resolution.
-    fn read(
-        &mut self,
-    ) -> Result<(
-        core::result::Result<Option<String>, XmlCharError>,
-        Event<'a>,
-    )> {
-        let (ns, event) =
-            broadcast_common::xml_chars::read_event(&mut self.reader).map_err(Error::XmlInvalid)?;
+    fn read(&mut self) -> Result<Event<'a>> {
+        let event = self.reader.read_event().map_err(Error::XmlInvalid)?;
         self.account(&event)?;
-        Ok((ns, event))
+        Ok(event)
     }
 
     /// The one place character data is decoded and validated: `Some(text)` for
@@ -241,13 +228,13 @@ impl<'a> Events<'a> {
     /// tag.
     fn next_tag(&mut self) -> Result<Option<StartTag>> {
         loop {
-            let (ns, event) = self.read()?;
+            let event = self.read()?;
             if self.char_data(&event)?.is_some() {
                 continue;
             }
             match event {
-                Event::Start(e) => return self.start_tag(ns, &e, false).map(Some),
-                Event::Empty(e) => return self.start_tag(ns, &e, true).map(Some),
+                Event::Start(e) => return self.start_tag(&e, false).map(Some),
+                Event::Empty(e) => return self.start_tag(&e, true).map(Some),
                 Event::End(_) => return Ok(None),
                 // The parent element is still open: a truncated document, not
                 // an end of its children.
@@ -263,10 +250,10 @@ impl<'a> Events<'a> {
     /// The document's root start tag; rejects content before it.
     pub(crate) fn root(&mut self) -> Result<StartTag> {
         loop {
-            let (ns, event) = self.read()?;
+            let event = self.read()?;
             match event {
-                Event::Start(e) => return self.start_tag(ns, &e, false),
-                Event::Empty(e) => return self.start_tag(ns, &e, true),
+                Event::Start(e) => return self.start_tag(&e, false),
+                Event::Empty(e) => return self.start_tag(&e, true),
                 Event::Text(t) if !t.trim_ascii().is_empty() => {
                     return Err(Self::structure(StructureError::CharDataOutsideRoot));
                 }
