@@ -841,6 +841,33 @@ mod tests {
             while matches!(tls.read(&mut sink).await, Ok(n) if n > 0) {}
         }
 
+        #[tokio::test]
+        async fn a_refused_certificate_is_named_in_the_routes_error() {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let port = listener.local_addr().expect("local addr").port();
+            tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.expect("accept");
+                let _ = rtsp_runtime::tls::accept(tcp, &server_config()).await;
+            });
+            let route = RtspRoute::new("tls", format!("rtsps://localhost:{port}/stream"));
+            let route_handle =
+                std::sync::Arc::new(crate::route::RouteHandle::new(RouteConfig::default()));
+            let error = tokio::time::timeout(
+                HANG_GUARD,
+                run_rtsp(
+                    &route,
+                    trunk_config(),
+                    handshake(),
+                    &route_handle,
+                    tokio_util::sync::CancellationToken::new(),
+                ),
+            )
+            .await
+            .expect("a refused certificate ends the attempt")
+            .to_string();
+            assert!(error.contains("certificate"), "no cause named: {error}");
+        }
+
         /// A genuine TLS handshake against a real self-signed-cert loopback server,
         /// then a real DESCRIBE -> SETUP -> PLAY -> depayload exchange over the encrypted
         /// socket: TLS is negotiated (a plaintext stream could never complete the handshake

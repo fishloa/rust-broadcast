@@ -135,26 +135,33 @@ pub fn char_data(event: &Event<'_>) -> Result<Option<String>, XmlCharError> {
 /// The URI is the normalized value of its declaring attribute (Namespaces in
 /// XML 1.0 §3): references resolved, whitespace normalized, and every
 /// character in the `Char` production ([`XmlCharError::BadChar`] otherwise).
+///
+/// Every call reads and copies the whole URI. Called for each name of a
+/// document, that costs the length of a declaration times the number of names
+/// in its scope; read a document through
+/// [`ScopedReader`](crate::xml_reader::ScopedReader) instead.
 pub fn namespace_of(result: ResolveResult<'_>) -> Result<Option<String>, XmlCharError> {
     match result {
         ResolveResult::Unbound => Ok(None),
-        ResolveResult::Bound(ns) => {
-            let declaration = Attribute {
-                key: QName(XMLNS),
-                value: Cow::Borrowed(ns.into_inner()),
-            };
-            let uri = declaration
-                .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|e| XmlCharError::reader(e.to_string()))?;
-            if uri.chars().all(is_xml_char) {
-                Ok(Some(uri.into_owned()))
-            } else {
-                Err(XmlCharError::BadChar)
-            }
-        }
+        ResolveResult::Bound(ns) => normalized_uri(ns.into_inner()).map(Some),
         ResolveResult::Unknown(prefix) => Err(XmlCharError::UnknownPrefix {
             prefix: prefix.to_string(),
         }),
+    }
+}
+
+pub(crate) fn normalized_uri(raw: &str) -> Result<String, XmlCharError> {
+    let declaration = Attribute {
+        key: QName(XMLNS),
+        value: Cow::Borrowed(raw),
+    };
+    let uri = declaration
+        .normalized_value(XmlVersion::Implicit1_0)
+        .map_err(|e| XmlCharError::reader(e.to_string()))?;
+    if uri.chars().all(is_xml_char) {
+        Ok(uri.into_owned())
+    } else {
+        Err(XmlCharError::BadChar)
     }
 }
 
@@ -180,6 +187,10 @@ pub fn message_at(reader: &NsReader<&[u8]>, message: &str) -> String {
 /// The next event with its owned element-namespace resolution: the
 /// namespace outcome is the [`namespace_of`] result, a reader failure is
 /// [`XmlCharError::Reader`].
+///
+/// Copies the namespace URI for every element, as [`namespace_of`] does;
+/// [`ScopedReader::read_event`](crate::xml_reader::ScopedReader::read_event)
+/// does not.
 pub fn read_event<'a>(
     reader: &mut NsReader<&'a [u8]>,
 ) -> Result<(Result<Option<String>, XmlCharError>, Event<'a>), XmlCharError> {
@@ -195,6 +206,10 @@ pub fn read_event<'a>(
 /// normalized and validated against the `Char` production, and each name
 /// resolved against `reader`'s current namespace scope. `fail` turns a
 /// description into the caller's error.
+///
+/// Copies the namespace URI for every prefixed attribute, as [`namespace_of`]
+/// does; [`ScopedReader::attributes`](crate::xml_reader::ScopedReader::attributes)
+/// does not.
 pub fn read_attributes<E>(
     reader: &NsReader<&[u8]>,
     start: &BytesStart<'_>,
@@ -211,15 +226,31 @@ pub fn read_attributes_checked<E>(
     reader: &NsReader<&[u8]>,
     start: &BytesStart<'_>,
     fail: impl Fn(&str) -> E,
-    mut admit: impl FnMut(usize, &str) -> Result<(), E>,
+    admit: impl FnMut(usize, &str) -> Result<(), E>,
 ) -> Result<Vec<TagAttribute>, E> {
     let resolver = reader.resolver();
+    walk_attributes(start, &fail, admit, |key, value| {
+        let (ns, local) = resolver.resolve_attribute(key);
+        Ok(TagAttribute {
+            namespace: namespace_of(ns).map_err(|e| fail(&e.to_string()))?,
+            name: local.into_inner().to_string(),
+            value,
+        })
+    })
+}
+
+pub(crate) fn walk_attributes<T, E>(
+    start: &BytesStart<'_>,
+    fail: &impl Fn(&str) -> E,
+    mut admit: impl FnMut(usize, &str) -> Result<(), E>,
+    build: impl Fn(QName<'_>, String) -> Result<T, E>,
+) -> Result<Vec<T>, E> {
     let mut out = Vec::new();
     for attr in start.attributes() {
         let attr = attr.map_err(|e| fail(&e.to_string()))?;
         let key: QName<'_> = attr.key;
         let is_declaration = match key.prefix() {
-            None => key.as_ref() == "xmlns",
+            None => key.as_ref() == XMLNS,
             Some(p) => p.is_xmlns(),
         };
         if is_declaration {
@@ -232,12 +263,7 @@ pub fn read_attributes_checked<E>(
         if !value.chars().all(is_xml_char) {
             return Err(fail(BAD_CHAR));
         }
-        let (ns, local) = resolver.resolve_attribute(key);
-        out.push(TagAttribute {
-            namespace: namespace_of(ns).map_err(|e| fail(&e.to_string()))?,
-            name: local.into_inner().to_string(),
-            value: value.into_owned(),
-        });
+        out.push(build(key, value.into_owned())?);
     }
     Ok(out)
 }
@@ -276,6 +302,22 @@ const XML_MAX_ATTRIBUTES_SERVER: usize = 256;
 /// Headend: the widest element in a full EPG.
 const XML_MAX_ATTRIBUTES_HEADEND: usize = 512;
 
+/// Embedded: a document of nothing but `<a/>` (4 bytes) in a namespace of 128
+/// bytes, twice the longest URI the DASH, Smooth, CPIX, TTML and MABR schemas
+/// use.
+const XML_MAX_NAMESPACE_RATIO_EMBEDDED: usize = 32;
+/// Device, Server and Headend: the same document in a namespace of 256 bytes,
+/// or a TTML document that keeps fifteen vendor declarations (about 100 bytes
+/// each) with every 24-byte element or attribute.
+const XML_MAX_NAMESPACE_RATIO: usize = 64;
+/// Embedded: 1 MiB, what a TTML document of a few KB needs to keep fifteen
+/// vendor declarations with each of 600 attributes; under 1% of the 256 MiB
+/// memory budget.
+const XML_NAMESPACE_FLOOR_EMBEDDED: usize = 1 << 20;
+/// Device, Server and Headend: 4 MiB, the same for 2400 attributes, and no
+/// more than one attribute value may already take.
+const XML_NAMESPACE_FLOOR: usize = 4 << 20;
+
 /// Hostile-input bounds for a document read from a server the caller does not
 /// control. The caller supplies every number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,6 +333,17 @@ pub struct XmlLimits {
     pub max_attribute_bytes: usize,
     /// Most attributes on one element.
     pub max_attributes: usize,
+    /// Most bytes of namespace declarations copied into the result (URIs, and
+    /// whole declarations where a reader keeps them), as a multiple of the
+    /// document's length. A
+    /// reader that owns the URI of every element and attribute would otherwise
+    /// hold one long declaration once for each name in its scope.
+    /// [`Self::namespace_floor_bytes`] is allowed however short the document.
+    pub max_namespace_ratio: usize,
+    /// Bytes of namespace declarations a document may always have copied into
+    /// the result, so a short document that keeps many small declarations is
+    /// not refused for a few hundred KB.
+    pub namespace_floor_bytes: usize,
 }
 
 impl XmlLimits {
@@ -318,6 +371,18 @@ impl XmlLimits {
                 XML_MAX_ATTRIBUTES_DEVICE,
                 XML_MAX_ATTRIBUTES_SERVER,
                 XML_MAX_ATTRIBUTES_HEADEND,
+            ),
+            max_namespace_ratio: profile.select(
+                XML_MAX_NAMESPACE_RATIO_EMBEDDED,
+                XML_MAX_NAMESPACE_RATIO,
+                XML_MAX_NAMESPACE_RATIO,
+                XML_MAX_NAMESPACE_RATIO,
+            ),
+            namespace_floor_bytes: profile.select(
+                XML_NAMESPACE_FLOOR_EMBEDDED,
+                XML_NAMESPACE_FLOOR,
+                XML_NAMESPACE_FLOOR,
+                XML_NAMESPACE_FLOOR,
             ),
         }
     }
@@ -356,6 +421,20 @@ impl XmlLimits {
         self.max_attributes = max_attributes;
         self
     }
+
+    /// Replace [`Self::max_namespace_ratio`].
+    #[must_use]
+    pub const fn with_max_namespace_ratio(mut self, max_namespace_ratio: usize) -> Self {
+        self.max_namespace_ratio = max_namespace_ratio;
+        self
+    }
+
+    /// Replace [`Self::namespace_floor_bytes`].
+    #[must_use]
+    pub const fn with_namespace_floor_bytes(mut self, namespace_floor_bytes: usize) -> Self {
+        self.namespace_floor_bytes = namespace_floor_bytes;
+        self
+    }
 }
 
 /// Which bound of [`XmlLimits`] was exceeded.
@@ -372,6 +451,8 @@ pub enum XmlLimit {
     AttributeBytes,
     /// Attributes on one element.
     Attributes,
+    /// Bytes of namespace declarations copied into the result.
+    NamespaceBytes,
 }
 
 impl XmlLimit {
@@ -384,6 +465,7 @@ impl XmlLimit {
             Self::Elements => "elements",
             Self::AttributeBytes => "attribute_bytes",
             Self::Attributes => "attributes",
+            Self::NamespaceBytes => "namespace_bytes",
         }
     }
 }
@@ -400,17 +482,36 @@ pub struct XmlBudget {
     limits: XmlLimits,
     elements: usize,
     depth: usize,
+    document_bytes: usize,
+    namespace_bytes: usize,
 }
 
 impl XmlBudget {
-    /// A fresh tally for one document.
+    /// A fresh tally for one document of unknown length: the namespace bound
+    /// is taken against [`XmlLimits::max_bytes`]. Use
+    /// [`for_document`](Self::for_document) when the length is known.
     #[must_use]
     pub fn new(limits: XmlLimits) -> Self {
         Self {
             limits,
             elements: 0,
             depth: 0,
+            document_bytes: limits.max_bytes,
+            namespace_bytes: 0,
         }
+    }
+
+    /// A fresh tally for a document of `len` bytes.
+    ///
+    /// # Errors
+    /// [`LimitExceeded`] when `len` is over [`XmlLimits::max_bytes`].
+    pub fn for_document(limits: XmlLimits, len: usize) -> Result<Self, LimitExceeded> {
+        let budget = Self {
+            document_bytes: len,
+            ..Self::new(limits)
+        };
+        budget.check_input(len)?;
+        Ok(budget)
     }
 
     /// The bounds this tally enforces.
@@ -449,6 +550,28 @@ impl XmlBudget {
     /// Count an end tag.
     pub fn close_element(&mut self) {
         self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Count `bytes` of a namespace declaration about to be copied into the
+    /// result; fails past [`XmlLimits::max_namespace_ratio`] times the
+    /// document's length and past [`XmlLimits::namespace_floor_bytes`].
+    ///
+    /// # Errors
+    /// [`LimitExceeded`] naming [`XmlLimit::NamespaceBytes`].
+    pub fn admit_namespace(&mut self, bytes: usize) -> Result<(), LimitExceeded> {
+        self.namespace_bytes = self.namespace_bytes.saturating_add(bytes);
+        let max = self
+            .document_bytes
+            .saturating_mul(self.limits.max_namespace_ratio)
+            .max(self.limits.namespace_floor_bytes);
+        if self.namespace_bytes > max {
+            return Err(exceeded(
+                XmlLimit::NamespaceBytes,
+                max,
+                self.namespace_bytes,
+            ));
+        }
+        Ok(())
     }
 
     /// Check the `count`-th (1-based) attribute of a start tag, whose
@@ -854,6 +977,8 @@ mod tests {
             max_elements: 4,
             max_attribute_bytes: 2,
             max_attributes: 1,
+            max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         };
         let mut b = XmlBudget::new(limits);
         assert_eq!(

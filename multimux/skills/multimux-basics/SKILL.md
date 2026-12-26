@@ -49,7 +49,8 @@ the same directory is the eight-source, seven-transport config with
 signed-URL egress and the admin API, and `broadcast-origin.md` walks through
 it.)
 
-Load and validate — **always both**, `from_json_file` does not validate:
+Load: `from_json_file` parses and validates. A config built any other way (in
+code, or with `serde_json`) needs `validate()`:
 
 ```rust
 use multimux::config::{Config, InputSpec};
@@ -79,6 +80,13 @@ fields, not builder methods. The only `with_*` builders in this crate are
 `RouteConfig::with_*`/`RouteHandle::with_*` in `multimux/src/route/mod.rs`, plus
 `DvrConfig` field assignment in `multimux/src/dvr.rs`.)
 
+- **Unknown keys are errors** at every level, in a file and in
+  `POST /admin/routes`; the message names the key and its place
+  (``unknown key `routes[2].input.auht`: did you mean `auth`?``). A plug-in's
+  own keys go inside `params`, which multimux does not check.
+- **SRT is not encrypted**, as an input or as an `srt_push` output: there is no
+  key for a passphrase, and one is refused wherever it is written. `rtmp_push`
+  takes `rtmp://` only; an `rtmps://` target is refused.
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
@@ -292,7 +300,7 @@ two registration points, via `register_output`/`register_auth`.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `tls` | on | `rtsps://` sources (rustls via `rtsp-runtime`) |
+| `tls` | on | `rtsps://` sources and push targets (rustls via `rtsp-runtime`) |
 | `whip` | off | WHIP ingest; pulls the ICE/DTLS-SRTP tree (`webrtc-runtime` `media`) |
 | `whep` | off | WHEP viewer egress (independent of `whip`) |
 
@@ -302,8 +310,8 @@ wanted.
 
 ## Pitfalls
 
-- **`from_json_file` parses, it does not validate.** Call `config.validate()`
-  and propagate the error: it is where the secure-by-default rules live (an
+- **A config that does not come from `from_json_file` is not validated yet.**
+  Call `config.validate()` and propagate the error: it is where the secure-by-default rules live (an
   unauthenticated ingest listener on a non-loopback address needs
   `"allow_open_ingest": true`; `admin.bind` must differ from `bind`;
   `request_timeout_secs` must exceed 5.0; `ts_hls` cannot mix with the fMP4

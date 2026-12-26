@@ -1225,7 +1225,7 @@ impl TlsHost {
             .unwrap_or_else(rtsp_runtime::tls::TlsClientConfig::platform_roots);
         let stream = rtsp_runtime::tls::connect(tcp, host, &config)
             .await
-            .map_err(|e| format!("TLS handshake {addr}: {e}"))?;
+            .map_err(|e| format!("TLS handshake {addr}: {}", crate::error::with_causes(&e)))?;
         let (reader, writer) = tokio::io::split(stream);
         Ok((Box::new(reader), Box::new(writer)))
     }

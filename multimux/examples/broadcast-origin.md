@@ -49,7 +49,7 @@ RFC 8216bis §4.4.3.8 requires `PART-HOLD-BACK >= 2×` the part target and recom
 
 **Ingest authentication.** A listener that admits a publisher with no authentication is refused
 on a non-loopback address unless the config says `"allow_open_ingest": true`. This example sets it
-because the SRT listener has no passphrase support; the RTMP listener is protected by
+because the SRT listener has no passphrase support (a `passphrase` key is refused); the RTMP listener is protected by
 `stream_key`. Drop the flag (and bind SRT to a loopback address or put it behind a trusted
 network) for anything exposed to the internet.
 

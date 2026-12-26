@@ -56,6 +56,18 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "spawn_blocking final archive flush and recorder release of programs gone after a replace; bounded (two polls per program), detached by the ingest loop, the handle returned to tests",
     ),
     (
+        "route/mod.rs",
+        "release_retained_in_time",
+        1,
+        "timer that frees the replaced programs a program retains; owned by that program (AbortOnDropHandle), aborted when it is replaced or dropped, holds it weakly",
+    ),
+    (
+        "route/mod.rs",
+        "continue_from",
+        1,
+        "one-shot timer that lets go of a replaced route's media; ends after one retention period, holds the route's map weakly",
+    ),
+    (
         "http.rs",
         "ensure_warm",
         1,
