@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
+### Added
+
+- `PreloadHint`, `LowLatencyConfig::other_preload_hints` (`with_other_preload_hints`) and `LowLatencyConfig::preload_hints`; `SkipInfo::states_removed_dateranges`; `ParseDiagnosticKind::{InvalidPreloadHint, InvalidRenditionReport}` (#5286).
+
+### Fixed
+
+- A playlist with a `PART` and a `MAP` preload hint keeps both (RFC 8216bis §6.2.6): the second replaced the first and could take over its byte range. The `preload_hint_*` fields hold the first `PART` hint. A hint of a `TYPE` this crate does not know was read as `PART`; it is now only kept as a line (#5286).
+- An `#EXT-X-RENDITION-REPORT` without `LAST-MSN`, which §4.4.5.4 allows, has the media sequence number of the playlist it is in; it made the whole playlist unreadable. A report or a preload hint that cannot be read is kept as a line and reported as a diagnostic, and the playlist stays usable (#5286).
+- A `PART-HOLD-BACK` between two and three part targets, which §4.4.3.8 allows, is kept on reading and writing; it was raised to three, so a client played further from the live edge than the server asked for. One under two part targets still becomes three (#5286).
+- An `#EXTINF` title with a `"` can be written; such a playlist parsed and then failed to render (#5286).
+- An empty `RECENTLY-REMOVED-DATERANGES` is written back (#5286).
+
 ## [0.11.1] - 2026-12-17
 ### Changed
 

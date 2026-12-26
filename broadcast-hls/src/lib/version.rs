@@ -285,6 +285,10 @@ pub(super) fn any_media_typed_req_attr(
         has_req_attr(&ll.sc_extra_attrs)
             || has_req_attr(&ll.pi_extra_attrs)
             || has_req_attr(&ll.ph_extra_attrs)
+            || ll
+                .other_preload_hints
+                .iter()
+                .any(|hint| has_req_attr(&hint.extra_attrs))
     }) {
         return true;
     }
@@ -355,7 +359,7 @@ impl MediaPlaylist {
         // Rows 9/10: EXT-X-SKIP, optionally replacing EXT-X-DATERANGE.
         if let Some(skip) = &self.skip {
             bump_version(&mut v, VERSION_SKIP);
-            if !skip.recently_removed_daterange_ids.is_empty() {
+            if skip.states_removed_dateranges || !skip.recently_removed_daterange_ids.is_empty() {
                 bump_version(&mut v, VERSION_SKIP_REPLACES_DATERANGE);
             }
         }

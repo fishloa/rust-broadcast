@@ -8,7 +8,8 @@
 
 use broadcast_core::cenc::CencScheme;
 use broadcast_hls::{
-    DecimalSeconds, Error, MasterPlaylist, MediaPlaylist, MediaSegment, Variant, cenc_ext_x_key,
+    DecimalSeconds, Error, MasterPlaylist, MediaPlaylist, MediaSegment, PreloadHint,
+    PreloadHintType, Variant, cenc_ext_x_key,
 };
 
 #[test]
@@ -211,32 +212,112 @@ fn cenc_ctr_emits_sample_aes_ctr_ext_x_key() {
     );
 }
 
+/// RFC 8216bis §4.4.5.4: a server may leave out an attribute whose value is that
+/// of the playlist the report is in.
 #[test]
-fn rendition_report_without_last_msn_is_rejected() {
-    // Audit BH-W2 (issue #1111): LAST-MSN is REQUIRED
-    // (RFC 8216bis §4.4.5.3). Previously it silently defaulted to 0, so a
-    // client following the report requested _HLS_msn=0 (long gone) and a
-    // re-render fabricated LAST-MSN=0.
-    let pl = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.m4s\n\
-              #EXT-X-RENDITION-REPORT:URI=\"b.m3u8\"\n#EXT-X-ENDLIST\n";
-    let err = MediaPlaylist::parse(pl, &crate::support::limits())
-        .expect_err("missing LAST-MSN must be an error");
-    assert!(
-        matches!(&err, Error::HlsParse { reason, .. } if reason.contains("LAST-MSN")),
-        "error should name the missing attribute: {err:?}"
-    );
+fn a_rendition_report_without_last_msn_has_that_of_its_playlist() {
+    let head = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:40\n";
+    let report = "#EXT-X-RENDITION-REPORT:URI=\"b.m3u8\"\n";
+    let part = "#EXT-X-PART:DURATION=1,URI=\"p.m4s\"\n";
+    for (body, last_msn) in [
+        (String::from("#EXTINF:4,\na.m4s\n#EXTINF:4,\nb.m4s\n"), 41),
+        (format!("#EXTINF:4,\na.m4s\n{part}"), 41),
+        (
+            String::from("#EXT-X-SKIP:SKIPPED-SEGMENTS=5\n#EXTINF:4,\na.m4s\n"),
+            45,
+        ),
+    ] {
+        let playlist = parse(&format!("{head}{body}{report}"));
+        assert_eq!(
+            playlist.rendition_reports[0].last_msn,
+            broadcast_hls::MediaSequence::new(last_msn),
+            "{body}"
+        );
+        let written = playlist.to_m3u8().unwrap();
+        assert!(
+            written.contains(&format!("URI=\"b.m3u8\",LAST-MSN={last_msn}\n")),
+            "{written}"
+        );
+    }
+}
 
-    // With LAST-MSN present it still parses.
-    let ok = MediaPlaylist::parse(
-        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.m4s\n\
-         #EXT-X-RENDITION-REPORT:URI=\"b.m3u8\",LAST-MSN=42\n#EXT-X-ENDLIST\n",
-        &crate::support::limits(),
-    )
-    .expect("LAST-MSN present must parse");
-    assert_eq!(
-        ok.rendition_reports[0].last_msn,
-        broadcast_hls::MediaSequence::new(42)
-    );
+/// A report or a hint that cannot be read costs neither the playlist nor its own line.
+#[test]
+fn a_bad_rendition_report_or_preload_hint_is_reported_and_kept() {
+    use broadcast_hls::ParseDiagnosticKind::{InvalidPreloadHint, InvalidRenditionReport};
+    for (line, kind) in [
+        (
+            "#EXT-X-RENDITION-REPORT:LAST-MSN=4",
+            Some(InvalidRenditionReport),
+        ),
+        (
+            "#EXT-X-RENDITION-REPORT:URI=\"b.m3u8\",LAST-MSN=x",
+            Some(InvalidRenditionReport),
+        ),
+        ("#EXT-X-PRELOAD-HINT:TYPE=PART", Some(InvalidPreloadHint)),
+        ("#EXT-X-PRELOAD-HINT:TYPE=KEY,URI=\"k\"", None),
+    ] {
+        let playlist = parse(&format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.m4s\n{line}\n"
+        ));
+        assert_eq!(playlist.segments.len(), 1);
+        assert!(playlist.rendition_reports.is_empty() && playlist.low_latency.is_none());
+        let kinds: Vec<_> = playlist.diagnostics.iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, Vec::from_iter(kind), "{line}");
+        assert!(playlist.to_m3u8().unwrap().contains(line), "{line}");
+    }
+}
+
+#[test]
+fn a_part_hint_and_a_map_hint_are_both_kept() {
+    const PART: &str = "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"p.mp4\",BYTERANGE-START=100\n";
+    const MAP: &str = "#EXT-X-PRELOAD-HINT:TYPE=MAP,URI=\"init.mp4\"\n";
+    for hints in [[PART, MAP], [MAP, PART]] {
+        let playlist = parse(&format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.m4s\n{}",
+            hints.concat()
+        ));
+        let ll = playlist.low_latency.as_ref().unwrap();
+        assert_eq!(ll.preload_hint_type, PreloadHintType::Part);
+        assert_eq!(ll.preload_hint_part.as_deref(), Some("p.mp4"));
+        assert_eq!(ll.preload_hint_byte_range_start, Some(100));
+        let map = PreloadHint::new(PreloadHintType::Map, "init.mp4".into());
+        assert_eq!(ll.other_preload_hints, [map]);
+        let written = playlist.to_m3u8().unwrap();
+        assert!(written.contains(PART) && written.contains(MAP), "{written}");
+        assert_eq!(parse(&written), playlist);
+    }
+}
+
+#[test]
+fn a_title_with_a_quote_is_written_back() {
+    let line = "#EXTINF:4,The \"Late\" Show\n";
+    let playlist = parse(&format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n{line}a.m4s\n"));
+    assert!(playlist.to_m3u8().unwrap().contains(line));
+}
+
+#[test]
+fn a_part_hold_back_between_two_and_three_part_targets_is_kept() {
+    let line = "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=1.2\n";
+    let playlist = parse(&format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n{line}#EXT-X-PART-INF:PART-TARGET=0.5\n"
+    ));
+    let held = playlist.low_latency.as_ref().unwrap().part_hold_back;
+    assert_eq!(held.map(|h| h.get()), Some(1.2));
+    assert!(playlist.to_m3u8().unwrap().contains(line));
+}
+
+#[test]
+fn an_empty_list_of_removed_date_ranges_is_written_back() {
+    let line = "#EXT-X-SKIP:SKIPPED-SEGMENTS=3,RECENTLY-REMOVED-DATERANGES=\"\"\n";
+    let playlist = parse(&format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n{line}#EXTINF:4,\na.m4s\n"
+    ));
+    assert!(playlist.to_m3u8().unwrap().contains(line));
+}
+
+fn parse(text: &str) -> MediaPlaylist {
+    MediaPlaylist::parse(text, &crate::support::limits()).expect("parse")
 }
 
 #[test]

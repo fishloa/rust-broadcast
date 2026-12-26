@@ -453,6 +453,9 @@ pub(super) const CONTROL_MAX_C1: u32 = 0x9F;
 
 /// Hold-back floor as a multiple of `PART-TARGET` (RFC 8216bis §6.2.4).
 pub(super) const HOLD_BACK_PART_TARGETS: f64 = 3.0;
+/// The smallest legal `PART-HOLD-BACK`, in Part Target Durations (RFC 8216bis
+/// §4.4.3.8).
+pub(super) const MIN_HOLD_BACK_PART_TARGETS: f64 = 2.0;
 
 /// Fractional digits in a millihertz value: 1000 mHz per Hz.
 pub(super) const MILLIHERTZ_PER_HZ_DECIMAL: u32 = 1000;
@@ -499,6 +502,19 @@ pub(super) fn validate_quoted_string(value: &str, what: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// Reject a value that would end its line: an `#EXTINF` title is plain text to
+/// the end of the line (RFC 8216 §4.3.2.1), so a `"` in it is fine.
+pub(super) fn validate_line(value: &str, what: &str) -> Result<()> {
+    match value.chars().find(|c| matches!(c, '\r' | '\n')) {
+        Some(bad) => Err(Error::InvalidQuotedString {
+            what: what.to_string(),
+            bad_char: bad,
+            value: value.to_string(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The opaque playlist-level tag lines that [`MediaPlaylist::iframes_only`]

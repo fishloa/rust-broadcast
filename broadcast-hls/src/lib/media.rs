@@ -261,7 +261,7 @@ impl MediaPlaylist {
                 "#EXT-X-SKIP:SKIPPED-SEGMENTS={}",
                 skip.skipped_segments
             ));
-            if !skip.recently_removed_daterange_ids.is_empty() {
+            if skip.states_removed_dateranges || !skip.recently_removed_daterange_ids.is_empty() {
                 s.push_str(&format!(
                     ",RECENTLY-REMOVED-DATERANGES=\"{}\"",
                     skip.recently_removed_daterange_ids.join("\t")
@@ -311,7 +311,7 @@ impl MediaPlaylist {
         validate_tag_body("segment pre-tag", &seg.pre_tags)?;
         validate_uri(&seg.uri, "segment URI")?;
         if let Some(title) = &seg.title {
-            validate_quoted_string(title, "EXTINF title")?;
+            validate_line(title, "EXTINF title")?;
         }
         let mut s = String::new();
         // Segment-scoped tags in their original position (audit BH-W5).
@@ -378,7 +378,6 @@ impl MediaPlaylist {
         // Format with exactly 3 decimal places per RFC 8216 examples.
         match &seg.title {
             Some(title) => {
-                validate_quoted_string(title, "EXTINF title")?;
                 s.push_str(&format!(
                     "#EXTINF:{},{title}\n",
                     format_extinf(seg.duration)
@@ -417,10 +416,8 @@ impl MediaPlaylist {
         for report in &self.rendition_reports {
             validate_uri(&report.uri, "EXT-X-RENDITION-REPORT URI")?;
         }
-        if let Some(ll) = &self.low_latency
-            && let Some(uri) = &ll.preload_hint_part
-        {
-            validate_uri(uri, "EXT-X-PRELOAD-HINT URI")?;
+        for hint in self.low_latency.iter().flat_map(|ll| ll.preload_hints()) {
+            validate_uri(&hint.uri, "EXT-X-PRELOAD-HINT URI")?;
         }
 
         // The in-progress (open) segment at the live edge — its parts are
@@ -496,22 +493,21 @@ impl MediaPlaylist {
             }
         }
 
-        // LL-HLS preload hint for the next not-yet-available part or map
+        // LL-HLS preload hints for the next not-yet-available part and map
         // (RFC 8216bis §4.4.5.3) — after the segment list, before ENDLIST.
-        if let Some(ll) = &self.low_latency
-            && let Some(uri) = &ll.preload_hint_part
-        {
+        for hint in self.low_latency.iter().flat_map(|ll| ll.preload_hints()) {
             s.push_str(&format!(
-                "#EXT-X-PRELOAD-HINT:TYPE={},URI=\"{uri}\"",
-                ll.preload_hint_type.name(),
+                "#EXT-X-PRELOAD-HINT:TYPE={},URI=\"{}\"",
+                hint.hint_type.name(),
+                hint.uri,
             ));
-            if let Some(start) = ll.preload_hint_byte_range_start {
+            if let Some(start) = hint.byte_range_start {
                 s.push_str(&format!(",BYTERANGE-START={start}"));
             }
-            if let Some(len) = ll.preload_hint_byte_range_length {
+            if let Some(len) = hint.byte_range_length {
                 s.push_str(&format!(",BYTERANGE-LENGTH={len}"));
             }
-            render_attribute_list(&mut s, &ll.ph_extra_attrs);
+            render_attribute_list(&mut s, &hint.extra_attrs);
             s.push('\n');
         }
 
@@ -592,6 +588,8 @@ impl MediaPlaylist {
         let mut extra_tags: Vec<String> = Vec::new();
         let mut segments: Vec<MediaSegment> = Vec::new();
         let mut rendition_reports: Vec<RenditionReport> = Vec::new();
+        // The reports without LAST-MSN, which state this playlist's own.
+        let mut reports_at_own_edge: Vec<usize> = Vec::new();
         let mut skip: Option<SkipInfo> = None;
         let mut saw_extm3u = false;
         // §4.4.2/§4.4.3.5 accumulators (issue #872).
@@ -611,14 +609,10 @@ impl MediaPlaylist {
         // support Blocking Playlist Reload — default false, not the
         // `LowLatencyConfig::default()` convenience value of true.
         let mut can_block_reload = false;
-        let mut preload_hint_part: Option<String> = None;
-        let mut preload_hint_type = PreloadHintType::Part;
-        let mut preload_hint_byte_range_start: Option<u64> = None;
-        let mut preload_hint_byte_range_length: Option<u64> = None;
+        let mut preload_hints: Vec<PreloadHint> = Vec::new();
         let mut saw_ll_tag = false;
         let mut sc_extra_attrs: Vec<(String, AttrValue)> = Vec::new();
         let mut pi_extra_attrs: Vec<(String, AttrValue)> = Vec::new();
-        let mut ph_extra_attrs: Vec<(String, AttrValue)> = Vec::new();
 
         // Per-segment pending state, reset each time a bare URI line closes
         // a segment.
@@ -840,69 +834,47 @@ impl MediaPlaylist {
                 });
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PRELOAD-HINT:") {
-                let (attrs, quoted) = attributes_strict(rest)?;
-                preload_hint_type = match attrs.get("TYPE").map(String::as_str) {
-                    Some("MAP") => PreloadHintType::Map,
-                    _ => PreloadHintType::Part,
-                };
-                preload_hint_part = Some(require_attr(
-                    &attrs,
-                    "URI",
-                    line_no,
-                    line,
-                    "EXT-X-PRELOAD-HINT",
-                )?);
-                if let Some(v) = attrs.get("BYTERANGE-START") {
-                    preload_hint_byte_range_start =
-                        Some(parse_decimal_int(v, line_no, line, "BYTERANGE-START")?);
+                match parse_preload_hint(rest, line_no, line) {
+                    Ok(Some(hint)) => {
+                        preload_hints.push(hint);
+                        saw_ll_tag = true;
+                    }
+                    Ok(None) => extra_tags.push(line.to_string()),
+                    Err(_) => {
+                        extra_tags.push(line.to_string());
+                        diagnostics.push(ParseDiagnostic {
+                            kind: ParseDiagnosticKind::InvalidPreloadHint,
+                            line_no,
+                            line: line.to_string(),
+                        });
+                    }
                 }
-                if let Some(v) = attrs.get("BYTERANGE-LENGTH") {
-                    preload_hint_byte_range_length =
-                        Some(parse_decimal_int(v, line_no, line, "BYTERANGE-LENGTH")?);
-                }
-                merge_extra_attrs(
-                    &mut ph_extra_attrs,
-                    filter_extra_attrs(
-                        &attrs,
-                        &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
-                        &quoted,
-                    )?,
-                );
-                saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-RENDITION-REPORT:") {
-                let (attrs, quoted) = attributes_strict(rest)?;
-                let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-RENDITION-REPORT")?;
-                // Audit BH-W2 (issue #1111): LAST-MSN is REQUIRED
-                // (RFC 8216bis §4.4.5.3); defaulting it to 0 fabricated a
-                // report that sends clients to a long-gone segment.
-                let last_msn_str =
-                    require_attr(&attrs, "LAST-MSN", line_no, line, "EXT-X-RENDITION-REPORT")?;
-                let last_msn = MediaSequence::new(parse_decimal_int(
-                    &last_msn_str,
-                    line_no,
-                    line,
-                    "LAST-MSN",
-                )?);
-                let last_part = attrs
-                    .get("LAST-PART")
-                    .map(|v| parse_decimal_int(v, line_no, line, "LAST-PART").map(PartIndex::new))
-                    .transpose()?;
-                let extra_attrs =
-                    filter_extra_attrs(&attrs, &["URI", "LAST-MSN", "LAST-PART"], &quoted)?;
-                rendition_reports.push(RenditionReport {
-                    uri,
-                    last_msn,
-                    last_part,
-                    extra_attrs,
-                });
+                match parse_rendition_report(rest, line_no, line) {
+                    Ok((report, states_last_msn)) => {
+                        if !states_last_msn {
+                            reports_at_own_edge.push(rendition_reports.len());
+                        }
+                        rendition_reports.push(report);
+                    }
+                    Err(_) => {
+                        extra_tags.push(line.to_string());
+                        diagnostics.push(ParseDiagnostic {
+                            kind: ParseDiagnosticKind::InvalidRenditionReport,
+                            line_no,
+                            line: line.to_string(),
+                        });
+                    }
+                }
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SKIP:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
                 let skipped_segments_str =
                     require_attr(&attrs, "SKIPPED-SEGMENTS", line_no, line, "EXT-X-SKIP")?;
                 let skipped_segments =
                     parse_decimal_int(&skipped_segments_str, line_no, line, "SKIPPED-SEGMENTS")?;
-                let recently_removed_daterange_ids = attrs
-                    .get("RECENTLY-REMOVED-DATERANGES")
+                let removed = attrs.get("RECENTLY-REMOVED-DATERANGES");
+                let states_removed_dateranges = removed.is_some();
+                let recently_removed_daterange_ids = removed
                     .map(|v| {
                         v.split('\t')
                             .filter(|s| !s.is_empty())
@@ -918,6 +890,7 @@ impl MediaPlaylist {
                 skip = Some(SkipInfo {
                     skipped_segments,
                     recently_removed_daterange_ids,
+                    states_removed_dateranges,
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
@@ -1052,7 +1025,37 @@ impl MediaPlaylist {
 
         diagnostics.sort_by_key(|diagnostic| diagnostic.line_no);
 
+        if !reports_at_own_edge.is_empty() {
+            let listed = skip
+                .as_ref()
+                .map_or(0, |skip| skip.skipped_segments)
+                .saturating_add(segments.len() as u64);
+            let open_has_parts = open_segment
+                .as_ref()
+                .is_some_and(|open| !open.parts.is_empty());
+            let behind_first = if open_has_parts {
+                listed
+            } else {
+                listed.saturating_sub(1)
+            };
+            let own_edge = MediaSequence::new(msn.value().saturating_add(behind_first));
+            for index in reports_at_own_edge {
+                rendition_reports[index].last_msn = own_edge;
+            }
+        }
+
         let low_latency = if saw_ll_tag {
+            let first = preload_hints
+                .iter()
+                .position(|hint| hint.hint_type == PreloadHintType::Part)
+                .unwrap_or_default();
+            let hint = (!preload_hints.is_empty()).then(|| preload_hints.remove(first));
+            let (preload_hint_byte_range_start, preload_hint_byte_range_length) = hint
+                .as_ref()
+                .map_or((None, None), |h| (h.byte_range_start, h.byte_range_length));
+            let preload_hint_type = hint.as_ref().map(|h| h.hint_type).unwrap_or_default();
+            let (preload_hint_part, ph_extra_attrs) =
+                hint.map_or((None, Vec::new()), |h| (Some(h.uri), h.extra_attrs));
             let mut config = LowLatencyConfig {
                 part_target,
                 part_hold_back,
@@ -1060,6 +1063,7 @@ impl MediaPlaylist {
                 preload_hint_type,
                 preload_hint_byte_range_start,
                 preload_hint_byte_range_length,
+                other_preload_hints: preload_hints,
                 can_skip_until,
                 can_block_reload,
                 sc_extra_attrs,
@@ -1068,8 +1072,8 @@ impl MediaPlaylist {
                 hold_back,
                 can_skip_dateranges,
             };
-            // A stated value is raised to the floor a render would write; an
-            // absent one stays absent.
+            // A stated value becomes the one a render would write; an absent
+            // one stays absent.
             if config.part_hold_back.is_some() {
                 config.part_hold_back = config.effective_part_hold_back();
             }
@@ -1109,6 +1113,62 @@ fn push_pre_tag(line: &str, tags: &mut Vec<String>, parts_len: usize, trailing: 
             parts_before: parts_len,
         });
     }
+}
+
+/// `None` for a `TYPE` this crate does not know, which a client ignores
+/// (RFC 8216bis §6.3.8).
+fn parse_preload_hint(rest: &str, line_no: usize, line: &str) -> Result<Option<PreloadHint>> {
+    let (attrs, quoted) = attributes_strict(rest)?;
+    let hint_type = match attrs.get("TYPE").map(String::as_str) {
+        Some("PART") | None => PreloadHintType::Part,
+        Some("MAP") => PreloadHintType::Map,
+        Some(_) => return Ok(None),
+    };
+    let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-PRELOAD-HINT")?;
+    let number = |name: &'static str| {
+        attrs
+            .get(name)
+            .map(|v| parse_decimal_int(v, line_no, line, name))
+            .transpose()
+    };
+    Ok(Some(PreloadHint {
+        hint_type,
+        uri,
+        byte_range_start: number("BYTERANGE-START")?,
+        byte_range_length: number("BYTERANGE-LENGTH")?,
+        extra_attrs: filter_extra_attrs(
+            &attrs,
+            &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
+            &quoted,
+        )?,
+    }))
+}
+
+/// The report, and whether it states its `LAST-MSN`: a server may leave out an
+/// attribute whose value is that of the playlist the report is in (RFC 8216bis
+/// §4.4.5.4).
+fn parse_rendition_report(
+    rest: &str,
+    line_no: usize,
+    line: &str,
+) -> Result<(RenditionReport, bool)> {
+    let (attrs, quoted) = attributes_strict(rest)?;
+    let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-RENDITION-REPORT")?;
+    let last_msn = attrs
+        .get("LAST-MSN")
+        .map(|v| parse_decimal_int(v, line_no, line, "LAST-MSN").map(MediaSequence::new))
+        .transpose()?;
+    let last_part = attrs
+        .get("LAST-PART")
+        .map(|v| parse_decimal_int(v, line_no, line, "LAST-PART").map(PartIndex::new))
+        .transpose()?;
+    let report = RenditionReport {
+        uri,
+        last_msn: last_msn.unwrap_or_default(),
+        last_part,
+        extra_attrs: filter_extra_attrs(&attrs, &["URI", "LAST-MSN", "LAST-PART"], &quoted)?,
+    };
+    Ok((report, last_msn.is_some()))
 }
 
 fn attr_yes(attrs: &alloc::collections::BTreeMap<String, String>, key: &str) -> bool {
