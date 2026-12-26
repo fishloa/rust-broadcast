@@ -38,7 +38,7 @@ mod stream;
 use limits::*;
 pub(crate) use stream::*;
 mod emit;
-use drive::{drive_forward, drive_seekable};
+use drive::{drive_forward, drive_seekable, drive_seekable_until};
 mod error;
 #[cfg(feature = "cenc")]
 use args::redact_key_spec;
@@ -53,6 +53,7 @@ use broadcast_core::ids::TrackId;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -926,6 +927,14 @@ fn is_track_event(event: &DemuxEvent) -> bool {
 
 /// Read the announced track set, the movie timescale and where each track
 /// starts from a seekable input.
+///
+/// The read ends as soon as every track the container declares has been
+/// announced and has given its first decode time, for the containers whose
+/// declared set is final once read (MP4, Matroska: [`Mp4Demux::declared_tracks`],
+/// [`MatroskaDemux::declared_tracks`]); no later event can then change a spec
+/// or a first time, since a track's first time is the first one seen. TS, PS
+/// and FLV can announce, change or re-time a track at any point (a PMT or
+/// sequence header can change mid-stream), so they are read to the end.
 fn discover_seekable<R: Read + Seek>(
     reader: &mut R,
     container: Container,
@@ -933,15 +942,22 @@ fn discover_seekable<R: Read + Seek>(
     opts: &Opts,
 ) -> CliResult<(Vec<TrackSpec>, Timescale, TrackStarts)> {
     let mut collector = SpecCollector::default();
-    drive_seekable(
+    drive_seekable_until(
         reader,
         container,
         total_len,
         opts.damaged_units,
-        &mut |event, movie| {
+        &mut |event, movie, declared| {
             collector.movie(movie);
             collector.event(&event);
-            Ok(())
+            let known = declared.is_some_and(|declared| {
+                collector.specs.len() >= declared && collector.starts.covers(&collector.specs)
+            });
+            Ok(if known {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            })
         },
     )?;
     let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
@@ -1335,6 +1351,9 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
             .into());
         }
         rewind(&mut file)?;
+        let window =
+            core::num::NonZeroUsize::new(READ_CHUNK_BYTES).unwrap_or(core::num::NonZeroUsize::MIN);
+        let mut file = isobmff::driver::WindowReader::new(file, window);
         run_seekable_keyed(&mut file, container, len, &opts, &mut *emit, keys)?;
     }
     Ok((container, format))

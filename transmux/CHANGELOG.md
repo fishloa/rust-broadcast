@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
+- The `transmux` binary reads a file input through `isobmff::driver::WindowReader` (256 KiB), a seek and a read per sample no longer being a system call each: a 32 MB fMP4 to CMAF run takes 0.32 s to 0.14 s (#5219).
+- The CLI's discovery pass over an MP4 or Matroska file ends once every declared track has been announced and has given its first decode time; TS, PS and FLV, whose tracks can change mid-stream, are still read to the end (#5219).
 - `RtpStreamLimits::source` and `with_source` (`rtp_packet::SourceLimits`): when a source of another SSRC takes over a track and how much is held until then. The presets use RFC 3550 §A.1's `MIN_SEQUENTIAL` (2) packets and give up a silent source after 128 packets of others (#5153).
 - `RtpLossEvent::SourcePacketsDiscarded`: packets of a source the track did not follow, counted by SSRC (#5153).
 - H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
