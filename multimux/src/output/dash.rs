@@ -24,10 +24,18 @@
 //! edge point at segments that do not exist once the window slides (issue
 //! #1058).
 //!
-//! # Single-rendition model
+//! # One `AdaptationSet` per track
 //!
-//! Exactly one `Representation` is described, from one of the program's
-//! recorded [`transmux::TrackSpec`]s — with its `track_id` forced to
+//! The segments of a program with audio and video carry both, for HLS. A
+//! `Representation` holds one track (DASH-IF IOP 4.3 3.2.1), and a browser
+//! refuses a segment with a track its `Representation` does not name, so each
+//! audio and video track of such a program is an `AdaptationSet` of its own,
+//! whose resources (`track-{id}-init-1-….mp4`, `track-{id}-seg-1-<N>.m4s`) are
+//! that one track of the shared segments (`crate::origin::track`).
+//!
+//! A program whose segments hold one track is served as it is: one
+//! `Representation`, from the program's recorded
+//! [`transmux::TrackSpec`]s, with its `track_id` forced to
 //! `dash_runtime::server::DEFAULT_REPRESENTATION_TRACK` so the DASH client's
 //! `$RepresentationID$` substitution produces the same
 //! `init-1-….mp4`/`seg-1-<N>.m4s` filenames the shared resource route
@@ -199,6 +207,7 @@ fn render_mpd_at_with_flavour(
         retained: serving.retained_servings(),
     };
     let window = serving.dash_window_segments();
+    serving.estimate_rates();
     dash_runtime::server::render_mpd_at(
         route.name(),
         serving.dash_state(),
@@ -247,6 +256,10 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
 
     fn current_init_generation(&self) -> media_plane::ids::Generation {
         self.serving.ll_hls().current_init_generation()
+    }
+
+    fn serves_tracks(&self) -> bool {
+        true
     }
 }
 
@@ -329,6 +342,16 @@ mod tests {
         let close = at + " publishTime=\"".len();
         let end = close + mpd[close..].find('"').expect("closing quote") + 1;
         format!("{}{}", &mpd[..at], &mpd[end..])
+    }
+
+    /// Main wrote `bandwidth="1"` whatever the stream (#5276); the rate stated
+    /// since is folded back to it, for the same comparisons.
+    fn without_bandwidth(mpd: &str) -> String {
+        let key = "bandwidth=\"";
+        let at = mpd.find(key).expect("bandwidth present") + key.len();
+        let end = at + mpd[at..].find('"').expect("closing quote");
+        assert_ne!(&mpd[at..end], "1", "the rate is stated");
+        format!("{}1{}", &mpd[..at], &mpd[end..])
     }
 
     /// Folds the per-init-generation `initialization` template (issue #2441)
@@ -597,7 +620,7 @@ mod tests {
             "main's frac golden must carry the raw f64 depth: {main}"
         );
         assert_eq!(
-            without_init_generation(&without_publish_time(&ours)).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
                 "timeShiftBufferDepth=\"PT0.3S\"",
                 "timeShiftBufferDepth=\"PT0.30000000000000004S\""
             ),
@@ -659,7 +682,7 @@ mod tests {
         );
         // Exactly the one intended substitution: PT60S -> PT1M.
         assert_eq!(
-            without_init_generation(&without_publish_time(&ours)).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
                 "timeShiftBufferDepth=\"PT1M\"",
                 "timeShiftBufferDepth=\"PT60S\""
             ),
@@ -715,7 +738,7 @@ mod tests {
             "main's golden must carry PT3600S: {main}"
         );
         assert_eq!(
-            without_init_generation(&without_publish_time(&ours)).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
                 "timeShiftBufferDepth=\"PT1H\"",
                 "timeShiftBufferDepth=\"PT3600S\""
             ),

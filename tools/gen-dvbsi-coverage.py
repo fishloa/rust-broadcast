@@ -330,28 +330,28 @@ def load_tables() -> list[Impl]:
 # Keyed by module file (relative to dvb-si/src); the generator fails if a key
 # no longer exists, so a rename cannot silently drop a note.
 PARTIAL = {
-    "descriptors/linkage.rs": "linkage_type 0x09/0x0A (SSU), 0x0B/0x0C (IP/MAC) and 0x20 (TTML fonts) kept as bytes in `LinkageData::Other`; not typed yet (#5273). User-defined blocks are bytes by design",
-    "descriptors/data_broadcast.rs": "selector_byte kept as bytes (its meaning depends on data_broadcast_id); not typed yet (#5273)",
-    "descriptors/data_broadcast_id.rs": "id_selector typed for SSU (`data_broadcast_id` 0x000A); other ids kept as `IdSelector::Raw`",
-    "descriptors/extension/ac4.rs": "`ac4_toc()` kept opaque (its syntax is in ETSI TS 103 190-2; issue #102)",
-    "descriptors/iod.rs": "`InitialObjectDescriptor()` kept as bytes; not typed yet (#5273)",
-    "descriptors/muxcode.rs": "`MuxCodeTableEntry()` records kept as bytes; not typed yet (#5273)",
-    "descriptors/fmx_buffer_size.rs": "`FlexMuxBufferDescriptor()` records kept as bytes; not typed yet (#5273)",
+    "descriptors/iod.rs": "`InitialObjectDescriptor()` kept as bytes (ISO/IEC 14496-1 §7.2.6.4, typed in `isobmff` for the `iods` box)",
     "descriptors/avs2_audio.rs": "`anc_data_block()` kept in `trailing` (defined in a standard that is not held)",
     "descriptors/mpeg4_text.rs": "`textConfig()` kept opaque (ISO/IEC 14496-17, not held)",
-    "descriptors/mpeg4_audio_extension.rs": "`audioSpecificConfig()` kept as bytes; not typed yet (#5273)",
+}
+
+# Descriptors typed in full whose content depends on a code: which codes have a layout.
+NOTES = {
+    "descriptors/linkage.rs": "linkage_type 0x09/0x0A (SSU), 0x0B/0x0C (IP/MAC), 0x20 (TTML fonts) and 0x21 (Native IP) typed by `typed_data()` (`LinkageData::Other` is deprecated); user-defined types are bytes",
+    "descriptors/data_broadcast.rs": "`typed_selector()` types data_broadcast_id 0x0005-0x0007, 0x0009, 0x00F2 and 0x0123; ids without a defined selector are bytes",
+    "descriptors/data_broadcast_id.rs": "`typed_selector()` types data_broadcast_id 0x000A, 0x000B, 0x00F0 and 0x00F1; ids without a defined selector are bytes",
 }
 
 # Sections whose payload is deliberately kept as bytes (status Partial, note shown).
 TABLE_PARTIAL = {
-    "tables/iso14496_section.rs": "payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) kept as bytes; not typed yet (#5273)",
+    "tables/iso14496_section.rs": "payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) kept as bytes by design: the header layout is in the `SLConfigDescriptor` of the stream",
     "tables/metadata_section.rs": "`metadata_byte`s (the metadata Access Unit) kept opaque",
     "tables/green_access_unit_section.rs": "`Green_AU()` kept opaque (its loops are bounded by the out-of-band Green extension descriptor)",
 }
 
 # Opaque MPEG-2 extension bodies whose payload is defined elsewhere (default: ISO/IEC 23008-3).
 OPAQUE_EXT_NOTES = {
-    "OdUpdate": "`ObjectDescriptorUpdate()` kept as bytes (ISO/IEC 14496-1 §7.2.5.5.2); not typed yet (#5273)",
+    "OdUpdate": "`ObjectDescriptorUpdate()` kept as bytes (ISO/IEC 14496-1 §7.2.5.5.2): object descriptors, typed in `isobmff`",
     "TimedMetadataExtension": "body kept as bytes (ISO/IEC 23001-13 clause 8.2.3, not held)",
 }
 
@@ -522,6 +522,10 @@ def load_extra() -> list[Impl]:
 
 def apply_partial(impls: list[Impl]) -> None:
     by_file = {rel(i.module).removeprefix("src/"): i for i in impls}
+    for key, note in NOTES.items():
+        if key not in by_file:
+            raise GenError(f"note for src/{key}, which is not a descriptor module")
+        by_file[key].note = note
     for key, note in PARTIAL.items():
         if not (SRC / key).exists():
             raise GenError(f"PARTIAL note for missing module src/{key} — update the generator")
@@ -640,7 +644,7 @@ SPEC_DIRS = {
     "gy_t_422": "GY/T 422-2025 — China multi-audio (audio preselection profile)",
     "iso_13818_1": "Rec. ITU-T H.222.0 \\| ISO/IEC 13818-1 — MPEG-2 Systems",
     "iso_13818_6": "ISO/IEC 13818-6 — DSM-CC (hand transcription, provenance-documented)",
-    "iso_14496_1": "ISO/IEC 14496-1 — MPEG-4 Systems (FlexMux buffer descriptors)",
+    "iso_14496_1": "ISO/IEC 14496-1 — MPEG-4 Systems (M4Mux configuration structures)",
     "nordig": "NorDig Unified Requirements v3.2.2 — logical channel descriptors",
     "t_ai_109_6": "T/AI 109.6-2022 — AVS3 intelligent media format",
     "t_ai_109_7": "T/AI 109.7-2024 — AVS3 audio encapsulation",
@@ -654,8 +658,10 @@ SPEC_DIRS = {
     "ts_102_366": "ETSI TS 102 366 — AC-3 / E-AC-3",
     "ts_102_727": "ETSI TS 102 727 — DVB-MHP (descriptor subset)",
     "ts_102_772": "ETSI TS 102 772 — MPE-IFEC",
+    "ts_102_796": "ETSI TS 102 796 — HbbTV (`data_broadcast_id` 0x0123)",
     "ts_102_809": "ETSI TS 102 809 — application signalling (AIT)",
     "ts_102_825": "ETSI TS 102 825 — CPCM",
+    "ts_103_876": "ETSI TS 103 876 — DVB Native IP (linkage_type 0x21)",
 }
 SPEC_KINDS = [
     ("tables", "Table / section syntax"),
@@ -678,12 +684,12 @@ PRIVATE_ALIAS = {("tables", "en_300_743"): "private/specs-verified/dvb/dvb-subti
 SPEC_INDEX = {
     "tables": [
         "en_300_468", "en_300_706", "en_300_743", "en_301_192", "iso_13818_1", "ts_101_154",
-        "ts_102_006", "ts_102_323", "ts_102_366", "ts_102_772", "ts_102_809",
+        "ts_102_006", "ts_102_323", "ts_102_366", "ts_102_772", "ts_102_796", "ts_102_809",
     ],
     "descriptors": [
         "en_300_468", "en_301_192", "en_303_560", "gy_t_270", "gy_t_420", "gy_t_422", "iso_13818_1",
         "iso_13818_6", "iso_14496_1", "nordig", "t_ai_109_6", "t_ai_109_7", "t_uwa_012_2",
-        "ts_102_006", "ts_102_323", "ts_102_727", "ts_102_772", "ts_102_809", "ts_102_825",
+        "ts_102_006", "ts_102_323", "ts_102_727", "ts_102_772", "ts_102_809", "ts_102_825", "ts_103_876",
     ],
     "enums": [
         "en_300_468", "en_301_192", "en_303_560", "iso_13818_1", "iso_13818_6", "ts_101_154",
@@ -741,21 +747,21 @@ STANDARDS = [
         "id": "ETSI EN 301 192",
         "title": "DVB data broadcasting",
         "edition": "V1.7.1",
-        "scope": "MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; DII carousel descriptors",
+        "scope": "MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; linkage types 0x0B, 0x0C; data_broadcast selectors 0x0005-0x0007, 0x0009, 0x000B; DII carousel descriptors",
         "match": ["ETSI EN 301 192"],
     },
     {
         "id": "ETSI TS 102 006",
         "title": "DVB System Software Update (SSU)",
         "edition": "V1.4.1",
-        "scope": "UNT section, compatibilityDescriptor, SSU data_broadcast_id selector",
+        "scope": "UNT section, compatibilityDescriptor, SSU data_broadcast_id selector, linkage types 0x09, 0x0A",
         "match": ["ETSI TS 102 006"],
     },
     {
         "id": "ETSI TS 102 809",
         "title": "Application signalling (HbbTV AIT)",
         "edition": "V1.3.1",
-        "scope": "AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, protection message section + descriptor",
+        "scope": "AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, data_broadcast selectors 0x00F0-0x00F2, protection message section + descriptor",
         "match": ["ETSI TS 102 809"],
     },
     {
@@ -783,7 +789,7 @@ STANDARDS = [
         "id": "ETSI EN 303 560",
         "title": "DVB TTML subtitling",
         "edition": "V1.1.1",
-        "scope": "TTML_subtitling descriptor, downloadable font info section (DFIS)",
+        "scope": "TTML_subtitling descriptor, downloadable font info section (DFIS), linkage type 0x20",
         "match": ["ETSI EN 303 560"],
     },
     {

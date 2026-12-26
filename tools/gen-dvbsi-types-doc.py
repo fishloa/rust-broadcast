@@ -81,8 +81,12 @@ def fields_cell(it: Item) -> str:
     return _fields_cell(it, url_of)
 
 
+# `Vec<u8>` fields that are lists of one-byte codes, not an uninterpreted run.
+CODE_LISTS = {"audio_profile_level_indications"}
+
+
 def opaque_fields(it: Item) -> list[str]:
-    return [f.name for f in it.fields if f.opaque and not ROUND_TRIP.match(f.name)]
+    return [f.name for f in it.fields if f.opaque and not f.deprecated and f.name not in CODE_LISTS and not ROUND_TRIP.match(f.name)]
 
 
 def rw(it: Item) -> str:

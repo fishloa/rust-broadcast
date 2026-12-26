@@ -2,7 +2,8 @@
 //! ISO/IEC 13818-1:2023, `extension_descriptor_tag`:
 //!
 //! * 0x02 `ODUpdate_descriptor` — §2.6.92 (Table 2-109 selects
-//!   `ObjectDescriptorUpdate()` of ISO/IEC 14496-1 §7.2.5.5.2, held; kept as bytes, not typed yet, #5273).
+//!   `ObjectDescriptorUpdate()` of ISO/IEC 14496-1:2010 §7.2.5.5.2: a run of
+//!   object descriptors, which `isobmff` types and this crate keeps as bytes).
 //! * 0x04 `af_extensions_descriptor()` — §2.6.99, Table 2-116 (empty syntax).
 //! * 0x07 `Green_extension_descriptor()` — §2.6.104, Table 2-120.
 //! * 0x0F `Quality_extension_descriptor()` — §2.6.119, Table 2-128.
@@ -87,7 +88,7 @@ const JXS_BUFFER_MODEL_TYPE: u8 = 2;
 #[non_exhaustive]
 pub struct OdUpdate {
     /// The `ObjectDescriptorUpdate()` command bytes, ISO/IEC 14496-1 §7.2.5.5.2
-    /// (held; kept as bytes, not typed yet, #5273).
+    /// (kept as bytes, see the module documentation).
     pub object_descriptor_update: Vec<u8>,
 }
 

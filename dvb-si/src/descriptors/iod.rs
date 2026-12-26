@@ -1,7 +1,9 @@
 //! IOD Descriptor — ISO/IEC 13818-1 §2.6.40, Table 2-75 (tag 0x1D).
 //!
-//! Carries an InitialObjectDescriptor() from ISO/IEC 14496-1 §8.6.3.1 as
-//! opaque bytes after the Scope_of_IOD_label and IOD_label fields.
+//! Carries an `InitialObjectDescriptor()` (ISO/IEC 14496-1:2010 §7.2.6.4) as
+//! bytes after the Scope_of_IOD_label and IOD_label fields. The structure is
+//! typed in the `isobmff` crate, which carries it in the `iods` box; this crate
+//! does not depend on the box layer and keeps no second copy (#5273).
 
 use super::descriptor_body;
 use crate::error::{Error, Result};

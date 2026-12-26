@@ -568,6 +568,7 @@ fn adaptation_set(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<AdaptationSe
         segment_alignment: conditional("segmentAlignment", e)?,
         subsegment_alignment: conditional("subsegmentAlignment", e)?,
         subsegment_starts_with_sap: sap_type(e, "subsegmentStartsWithSAP")?,
+        selection_priority: opt_u32(e, "selectionPriority")?,
         start_with_sap,
         bitstream_switching: opt_bool(e, "bitstreamSwitching")?,
         common: common(e)?,

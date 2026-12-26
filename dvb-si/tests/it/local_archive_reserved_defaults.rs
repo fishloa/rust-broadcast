@@ -91,7 +91,7 @@ fn ssu_selector_reserved_runs_are_preserved_from_a_real_pmt() {
                 let bytes = &sec[i..i + 2 + len];
                 if let Ok(d) = DataBroadcastIdDescriptor::parse(bytes)
                     && d.data_broadcast_id == DATA_BROADCAST_ID_SSU
-                    && let Ok(IdSelector::Ssu(sel)) = d.id_selector_decoded()
+                    && let IdSelector::Ssu(sel) = d.typed_selector()
                     && !sel.oui_entries.is_empty()
                 {
                     ssu_seen += 1;
@@ -101,7 +101,7 @@ fn ssu_selector_reserved_runs_are_preserved_from_a_real_pmt() {
                     // Typed selector view re-emits the reserved runs verbatim.
                     let mut sel_bytes = vec![0u8; sel.serialized_len()];
                     sel.serialize_into(&mut sel_bytes).unwrap();
-                    assert_eq!(sel_bytes, d.id_selector);
+                    assert_eq!(sel_bytes, out[4..]);
                     for e in &sel.oui_entries {
                         if e.reserved_4.get() == 0 && e.reserved_2.get() == 0 {
                             zero_runs += 1;

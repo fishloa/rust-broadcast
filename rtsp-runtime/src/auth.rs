@@ -31,6 +31,14 @@ pub(crate) struct RetryPlan {
     pub(crate) retry: bool,
 }
 
+/// Whether a `401` refuses the credentials the request was sent again with and
+/// asks for no others: some servers (gortsplib) answer a wrong password without
+/// a `WWW-Authenticate`. The caller is told of the `401` then; nothing is wrong
+/// with the connection.
+pub(crate) fn refuses_for_good(response: &Response<Body>, already: u8) -> bool {
+    already > 0 && response.header(&headers::WWW_AUTHENTICATE).is_none()
+}
+
 /// Decides whether the request behind a `401` is retried, shared by every RTSP client.
 ///
 /// `already` is how many times this logical request was already retried.

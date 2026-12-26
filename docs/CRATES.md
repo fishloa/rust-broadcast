@@ -54,10 +54,10 @@ compare the table above with the in-tree versions below.
 | [`mpeg-pes`](#mpeg-pes) | PES depacketization and 33-bit PTS/DTS, with a per-PID PES assembler. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/mpeg-pes.svg)](https://crates.io/crates/mpeg-pes) | yes | 3 | on crates.io |
 | [`dvb-stream`](#dvb-stream) | Async/tokio stream adapters: SI sections and T2-MI events from files, TCP or UDP multicast. | 0.13.1 | [![crates.io](https://img.shields.io/crates/v/dvb-stream.svg)](https://crates.io/crates/dvb-stream) | no | 4 | on crates.io |
 | [`mpeg-ps`](#mpeg-ps) | MPEG-2 Program Stream: pack header (42-bit SCR), system header, program stream map. | 0.12.2 | [![crates.io](https://img.shields.io/crates/v/mpeg-ps.svg)](https://crates.io/crates/mpeg-ps) | yes | 4 | on crates.io |
-| [`dvb-bbframe`](#dvb-bbframe) | DVB-S2 / S2X / T2 BBFRAME headers and user-packet extraction (NM and HEM). | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-bbframe.svg)](https://crates.io/crates/dvb-bbframe) | yes | 2 | on crates.io |
-| [`dvb-si`](#dvb-si) | DVB Service Information + MPEG-2 PSI: every table and descriptor, DSM-CC carousel, Annex A text, SiDemux. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-si.svg)](https://crates.io/crates/dvb-si) | yes | 3 | on crates.io |
-| [`dvb-t2mi`](#dvb-t2mi) | DVB-T2 Modulator Interface (T2-MI): all packet types and a feed-and-iterate pump. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-t2mi.svg)](https://crates.io/crates/dvb-t2mi) | yes | 3 | on crates.io |
-| [`dvb-conformance`](#dvb-conformance) | ETSI TR 101 290 transport-stream conformance monitor (priority 1, 2 and 3 indicators). | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-conformance.svg)](https://crates.io/crates/dvb-conformance) | yes | 4 | on crates.io |
+| [`dvb-bbframe`](#dvb-bbframe) | DVB-S2 / S2X / T2 BBFRAME headers and user-packet extraction (NM and HEM). | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-bbframe.svg)](https://crates.io/crates/dvb-bbframe) | yes | 2 | on crates.io |
+| [`dvb-si`](#dvb-si) | DVB Service Information + MPEG-2 PSI: every table and descriptor, DSM-CC carousel, Annex A text, SiDemux. | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-si.svg)](https://crates.io/crates/dvb-si) | yes | 3 | on crates.io |
+| [`dvb-t2mi`](#dvb-t2mi) | DVB-T2 Modulator Interface (T2-MI): all packet types and a feed-and-iterate pump. | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-t2mi.svg)](https://crates.io/crates/dvb-t2mi) | yes | 3 | on crates.io |
+| [`dvb-conformance`](#dvb-conformance) | ETSI TR 101 290 transport-stream conformance monitor (priority 1, 2 and 3 indicators). | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-conformance.svg)](https://crates.io/crates/dvb-conformance) | yes | 4 | on crates.io |
 | [`dvb-simulcrypt`](#dvb-simulcrypt) | DVB SimulCrypt head-end message framing: generic TLV message plus ECMG<->SCS and EMMG/PDG<->MUX registries. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-simulcrypt.svg)](https://crates.io/crates/dvb-simulcrypt) | yes | 1 | on crates.io |
 | [`dvb-csa`](#dvb-csa) | DVB Common Scrambling Algorithm (CSA2) block + stream cipher, with a bitsliced batch path. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-csa.svg)](https://crates.io/crates/dvb-csa) | yes | 3 | on crates.io |
 | [`dvb-ci`](#dvb-ci) | DVB Common Interface (EN 50221) APDUs, session/transport PDUs, CI Plus extensions, CA_PMT builder. | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci) | yes | 4 | on crates.io |
@@ -96,7 +96,7 @@ compare the table above with the in-tree versions below.
 | [`smooth-runtime`](#smooth-runtime) | Sans-IO Smooth Streaming client engine: manifest refresh, stream selection, chunk plans, track discovery, retry, live join and discontinuity. | 0.6.2 | [![crates.io](https://img.shields.io/crates/v/smooth-runtime.svg)](https://crates.io/crates/smooth-runtime) | no | 7 | on crates.io |
 | [`broadcast-client`](#broadcast-client) | One sans-IO client session that plays HLS, DASH, Smooth, RTSP, RTMP, SRT, and MPEG-TS over HTTP, UDP or RTP. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-client.svg)](https://crates.io/crates/broadcast-client) | no | 8 | on crates.io |
 | [`ssai-runtime`](#ssai-runtime) | Sans-IO SCTE 35 server-side ad insertion core with HLS Interstitials rendering. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
-| [`dvb-tools`](#dvb-tools) | DVB stream analyzer CLI: dump / services / epg / pids / t2mi. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
+| [`dvb-tools`](#dvb-tools) | DVB stream analyzer CLI: dump / services / epg / pids / t2mi. | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
 | [`playout-runtime`](#playout-runtime) | Sans-IO linear channel playout: schedule model, transition planning, SCTE 35 splice_insert emission points. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
 | [`ts-remux`](#ts-remux) | MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot. | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/ts-remux.svg)](https://crates.io/crates/ts-remux) | yes | 4 | on crates.io |
 | [`ts-fix`](#ts-fix) | MPEG-2 TS repair/remux engine and CLI: continuity, PID filter, PAT/PMT regen, stuffing, PCR restamp. | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
@@ -166,7 +166,7 @@ The codec-bitstream layer, so a project that only splits, classifies or describe
 - **Cargo description:** Codec bitstream parsers for rust-broadcast: the exp-Golomb/RBSP bit reader, NAL classification, SPS/slice/interlace facts, HDR metadata, AAC AudioSpecificConfig and ADTS, AC-3/E-AC-3, AC-4, DTS core, MHAS framing, the MPEG-2 video sequence header and the MPEG-1/2/2.5 audio frame header, plus the AFD and bar data the video codecs carry, AV1 OBU and frame headers and VP9 frame headers and superframes. Parses facts only; holds no decoder. no_std + alloc.
 - **Version (in-tree):** 0.2.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`dvb-conformance`](#dvb-conformance), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`dvb-conformance`](#dvb-conformance), [`dvb-si`](#dvb-si), [`dvb-tools`](#dvb-tools), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
 - **Links:** [README](../broadcast-bitstream/README.md) · [CHANGELOG](../broadcast-bitstream/CHANGELOG.md) · [docs + spec pointer](../broadcast-bitstream/docs/) · [crates.io](https://crates.io/crates/broadcast-bitstream) · [docs.rs](https://docs.rs/broadcast-bitstream)
 
 #### broadcast-net
@@ -249,7 +249,7 @@ The 10-byte BBHEADER (MATYPE/UPL/DFL/SYNC/SYNCD) with CRC-8, user-packet extract
 
 - **Standards:** ETSI EN 302 307-1 / -2 (DVB-S2 / S2X); EN 302 755 V1.4.1 (DVB-T2, Annex C ISSY)
 - **Cargo description:** ETSI DVB-S2 / S2X / T2 BBFrame parser + builder.
-- **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
+- **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`dvb-t2mi`](#dvb-t2mi)
 - **Links:** [README](../dvb-bbframe/README.md) · [CHANGELOG](../dvb-bbframe/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-bbframe) · [docs.rs](https://docs.rs/dvb-bbframe)
@@ -260,8 +260,8 @@ The largest crate: parse and build every allocated EN 300 468 table and descript
 
 - **Standards:** ETSI EN 300 468 V1.20.1 (baseline V1.19.1); ISO/IEC 13818-1 PSI; ISO/IEC 13818-6 + TR 101 202 (carousel); TS 102 006 (SSU); TS 102 809 (AIT); TS 102 323; EN 301 192; NorDig LCN; Chinese AVS2/AVS3/caption descriptors
 - **Cargo description:** ETSI EN 300 468 DVB Service Information parser + builder. MPEG-2 PSI included.
-- **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
+- **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
+- **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`broadcast-subtitle`](#broadcast-subtitle), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux), [`ts-fix`](#ts-fix), [`ts-remux`](#ts-remux)
 - **Links:** [README](../dvb-si/README.md) · [CHANGELOG](../dvb-si/CHANGELOG.md) · [docs + spec pointer](../dvb-si/docs/) · [crates.io](https://crates.io/crates/dvb-si) · [docs.rs](https://docs.rs/dvb-si)
 
@@ -271,7 +271,7 @@ Parses and builds T2-MI packets (BBFrame, L1-current/future, FEF, timestamp, ind
 
 - **Standards:** ETSI TS 102 773 V1.4.1; EN 302 755 V1.4.1 (L1 signalling)
 - **Cargo description:** ETSI TS 102 773 DVB-T2 Modulator Interface parser + builder.
-- **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
+- **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-bbframe`](#dvb-bbframe), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools)
 - **Links:** [README](../dvb-t2mi/README.md) · [CHANGELOG](../dvb-t2mi/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-t2mi) · [docs.rs](https://docs.rs/dvb-t2mi)
@@ -282,7 +282,7 @@ Feeds TS packets through the TR 101 290 indicator set on a caller-supplied clock
 
 - **Standards:** ETSI TR 101 290 V1.4.1 (2020-06) Tables 5.0a/b/c; partial ISO/IEC 13818-1 T-STD buffer model
 - **Cargo description:** ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines), with an H.222.0 T-STD buffer model.
-- **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-pes`](#mpeg-pes), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`compliance-probe`](#compliance-probe), [`media-doctor`](#media-doctor), [`ts-fix`](#ts-fix)
 - **Links:** [README](../dvb-conformance/README.md) · [CHANGELOG](../dvb-conformance/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-conformance) · [docs.rs](https://docs.rs/dvb-conformance)
@@ -735,8 +735,8 @@ Command-line analyzer over the DVB crates: dump changed SI sections (optionally 
 
 - **Standards:** see dvb-si, dvb-t2mi
 - **Cargo description:** Command-line DVB stream analyzer (dump / services / epg / pids / t2mi) over the rust-broadcast crates.
-- **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 4
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-t2mi`](#dvb-t2mi), [`mpeg-ts`](#mpeg-ts)
+- **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 4
+- **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-t2mi`](#dvb-t2mi), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
 - **Links:** [README](../dvb-tools/README.md) · [CHANGELOG](../dvb-tools/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-tools)
 
@@ -1155,11 +1155,11 @@ flowchart BT
   dvb_bbframe --> broadcast_common
   dvb_ci --> dvb_si
   dvb_ci_runtime --> dvb_ci
-  dvb_conformance --> broadcast_bitstream
   dvb_conformance --> dvb_si
   dvb_conformance --> mpeg_pes
   dvb_csa --> mpeg_ts
   dvb_mabr --> broadcast_common
+  dvb_si --> broadcast_bitstream
   dvb_si --> mpeg_ts
   dvb_simulcrypt --> broadcast_core
   dvb_stream --> broadcast_net

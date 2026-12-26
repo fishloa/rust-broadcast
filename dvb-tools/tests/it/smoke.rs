@@ -50,6 +50,27 @@ fn dump_m6_single() {
 }
 
 #[test]
+fn dump_shows_the_typed_content_of_descriptors() {
+    let Some(path) = test_fixtures::require("suites/tsduck/input/test-016.ts", "dvb-tools dump")
+    else {
+        return;
+    };
+    let (ok, stdout, stderr) = run(&["dump", &path.display().to_string()]);
+    assert!(ok, "{stderr}");
+    let text = String::from_utf8(stdout).unwrap();
+    for line in [
+        "IP/MAC notification service -> tsid 0xEB8C onid 0x007E service 0x00B7",
+        "platform_id 0x000004",
+        "platform_name [ENG] CANALETTO",
+        "data_broadcast_id 0x0005 Multiprotocol Encapsulation (MPE) component_tag 0x03 [ENG] PUSH",
+        "MAC address bytes 6, 5, 4, 3, 2, 1, IP to MAC mapping true, alignment 8 bits, 1 sections",
+        "platform_id 0x000004 IP/MAC Stream Location version 6",
+    ] {
+        assert!(text.contains(line), "missing `{line}` in:\n{text}");
+    }
+}
+
+#[test]
 fn dump_tnt_isi6() {
     let path = fixture("/ts/tnt-5w-12732v-isi6-10s.ts");
     let (ok, stdout, stderr) = run(&["dump", &path]);

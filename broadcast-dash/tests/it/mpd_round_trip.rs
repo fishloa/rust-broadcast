@@ -210,6 +210,7 @@ fn a_model_with_every_field_set_round_trips() {
     aset.max_frame_rate = Some("50".to_string());
     aset.subsegment_alignment = true;
     aset.subsegment_starts_with_sap = Some(1);
+    aset.selection_priority = Some(3);
     aset.segment_alignment = true;
     aset.start_with_sap = Some(1);
     aset.bitstream_switching = Some(true);

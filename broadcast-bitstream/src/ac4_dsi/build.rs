@@ -231,7 +231,8 @@ impl Ac4DsiV1 {
     /// Every field follows the Annex E element-description table it is named
     /// after (Table E.6 for the header, E.11 for the presentation, E.15 for
     /// the substream groups, E.7 for the bit rates, E.12/E.13 for the frame
-    /// rate info). `Ac4Toc` already refuses a `bitstream_version <= 1` frame.
+    /// rate info). The presentations of a `bitstream_version` 0 or 1 TOC have
+    /// no record here: the DSI of such a TOC lists none.
     #[must_use]
     pub fn from_toc(toc: &Ac4Toc) -> Ac4DsiBuild {
         let header = toc.header();
@@ -296,7 +297,8 @@ impl PresentationHelpers {
             pres_top_channel_pairs: 0,
             has_obj_or_ajoc: false,
         };
-        for &gi in pres.sgi_group_indices() {
+        let counted = usize::from(pres.n_substream_groups());
+        for &gi in pres.sgi_group_indices().iter().take(counted) {
             let Ok(idx) = usize::try_from(gi) else {
                 continue;
             };

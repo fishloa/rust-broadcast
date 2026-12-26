@@ -64,6 +64,7 @@
 //! - [`sample_entries`] — visual sample entries and `btrt`.
 //! - [`subtitle_entries`] — `stpp` and `wvtt` subtitle entries.
 //! - [`track_reference`] — `tref` track-reference entries.
+//! - [`track_select`] — one track taken out of a multiplexed fragmented movie.
 //! - [`movie_fragment`] — `moof`, `mfhd`, `traf`, `tfhd`, `tfdt`, `trun`, `rsot`.
 //! - [`timing`] — `stts`, `ctts`, `cslg`, `elst`, `sidx`, `tfra`, `mfra`, `mfro`.
 //! - [`visual_ext`] — `pasp`, `clap`, `colr`, `amve`, `cclv`.
@@ -335,6 +336,7 @@ pub mod timed_text;
 pub mod timing;
 pub mod track_desc;
 pub mod track_reference;
+pub mod track_select;
 pub mod transform;
 pub mod truehd;
 pub mod uncv;
