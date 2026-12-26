@@ -3,7 +3,7 @@
 //! `private/specs-verified/dvb/dvb-si/descriptors/iso_13818_1/2d-2e-mpeg-4-text-and-audio-extension-descriptors.md`.
 //!
 //! The whole body is `textConfig()`, the `TextConfig()` of ISO/IEC 14496-17
-//! (not vendored): it is carried as one opaque byte run, by design.
+//! (not held): it is carried as one opaque byte run, by design.
 
 use super::{descriptor_body, write_descriptor_header};
 use crate::error::{Error, Result};
@@ -21,7 +21,7 @@ const HEADER_LEN: usize = 2;
 #[non_exhaustive]
 pub struct Mpeg4TextDescriptor<'a> {
     /// `textConfig()` — the ISO/IEC 14496-17 `TextConfig()` of the associated
-    /// text stream (opaque: that standard is not vendored).
+    /// text stream (opaque: that standard is not held).
     pub text_config: &'a [u8],
 }
 
