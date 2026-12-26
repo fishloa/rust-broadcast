@@ -869,8 +869,9 @@ impl LlHlsSegmenter {
     /// written, so a player has no hole in the track, as after a loss in a
     /// source whose sample durations are the distances between its samples.
     /// Once that sample is published, the track's next fragment starts later
-    /// (`tfdt`). A gap in the anchor counts towards the part and segment
-    /// durations.
+    /// (`tfdt`). A gap in the anchor counts towards the durations of the next
+    /// part and of the segment; a segment that closes at the gap with all its
+    /// samples already in parts lasts longer than those parts.
     ///
     /// # Errors
     /// [`Error::UnannouncedTrack`] when `track_id` is not one of the

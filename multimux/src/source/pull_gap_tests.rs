@@ -495,7 +495,7 @@ async fn a_playlist_over_a_gap_in_one_track_has_no_findings() {
             let findings: Vec<_> = report
                 .findings()
                 .iter()
-                .filter(|f| !LONG_PART.contains(&f.rule_id))
+                .filter(|f| !LONG_PART.contains(&f.rule_id.as_str()))
                 .collect();
             assert!(findings.is_empty(), "{findings:?}\n{text}");
             let Ok(root) = std::env::var("GAP_DUMP") else {
@@ -504,12 +504,15 @@ async fn a_playlist_over_a_gap_in_one_track_has_no_findings() {
             let dir = std::path::Path::new(&root).join(format!("{container:?}-{video}-{audio}"));
             std::fs::create_dir_all(&dir).expect("dir");
             for line in text.lines() {
-                let quoted = line.split_once("URI=\"").and_then(|(_, r)| r.split('"').next());
+                let quoted = line
+                    .split_once("URI=\"")
+                    .and_then(|(_, r)| r.split('"').next());
                 let plain = (!line.starts_with('#') && !line.is_empty()).then_some(line);
                 let Some(uri) = quoted.or(plain).filter(|_| !line.contains("PRELOAD-HINT")) else {
                     continue;
                 };
-                let (status, bytes) = crate::testutil::get_bytes(&app, &format!("/cam/{uri}")).await;
+                let (status, bytes) =
+                    crate::testutil::get_bytes(&app, &format!("/cam/{uri}")).await;
                 if status == StatusCode::OK {
                     std::fs::write(dir.join(uri), bytes).expect("write");
                 }

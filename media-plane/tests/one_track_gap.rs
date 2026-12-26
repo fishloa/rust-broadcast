@@ -699,3 +699,28 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Audio beside video that is gone for longer than a segmenter may hold it: some of the audio is
+/// lost, and what comes after is in its place.
+#[test]
+fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
+    let media = source(260.0);
+    let (gapped, _) = with_gaps(&media, [200.0, 0.0]);
+    for output in [Output::Fmp4, Output::SplitAudio, Output::Ts] {
+        let served = serve(output, &gapped, LIVE);
+        let moved = [VIDEO, AUDIO].map(|index| {
+            let track = &gapped.tracks[index];
+            let at = |n: usize| shown(&track.samples[n], &track.spec);
+            let out = &served.out[index];
+            let last = out.last().expect("media") - at(track.samples.len() - 1);
+            last - (out[0] - at(0))
+        });
+        let apart = moved[1] - moved[0];
+        assert!(apart.abs() < IN_SYNC_S, "{output:?}: {apart:+.3} s");
+        let held = gapped.tracks[AUDIO].samples.len();
+        assert!(
+            served.out[AUDIO].len() < held,
+            "{output:?}: the hold is bounded"
+        );
+    }
+}
