@@ -1003,6 +1003,14 @@ pub async fn run_dashif_ingest(
     }
 }
 
+/// The answer to an object over a limit: DASH-IF Live Media Ingest v1.3 §5.3
+/// item 5e has a receiver answer 400 to whatever the items before it do not
+/// name, so the log says why.
+fn too_large(path: &str, limit: usize) -> StatusCode {
+    tracing::warn!(path, limit, "dashif-ingest: object too large, refused");
+    StatusCode::BAD_REQUEST
+}
+
 /// What the method, prefix and declared-length checks make of one request.
 enum Admission {
     /// Serve it: its method, and its path inside the publishing point.
@@ -1065,7 +1073,7 @@ fn admit(
     };
 
     if content_length.is_some_and(|n| n > state.max_object_bytes as u64) {
-        return Admission::Refuse(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+        return Admission::Refuse(too_large(path, state.max_object_bytes).into_response());
     }
 
     let relative = if relative == "/" {
@@ -1204,7 +1212,7 @@ async fn dashif_handler(
             };
             if let Ok(data) = frame.into_data() {
                 if total.saturating_add(data.len()) > max {
-                    read_result = Err(StatusCode::PAYLOAD_TOO_LARGE);
+                    read_result = Err(too_large(&relative, max));
                     break;
                 }
                 total += data.len();
@@ -1298,7 +1306,7 @@ async fn dashif_handler(
             match res {
                 Ok(held) => held,
                 Err(ReadBodyError::TooLarge) => {
-                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                    return too_large(&relative, max).into_response();
                 }
                 Err(ReadBodyError::OverBudget) => {
                     return (
