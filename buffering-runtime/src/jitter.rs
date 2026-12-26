@@ -21,7 +21,6 @@ use crate::error::Error;
 use crate::histogram::ForgettingHistogram;
 use crate::stall_memory::{MaxHold, StallMemorySnapshot};
 use crate::time::{instant_micros, micros_as_duration, window_micros};
-use crate::tracks::breaks_timeline;
 use crate::window::MinWindow;
 use broadcast_common::clock33::pcr_signed_distance;
 use broadcast_core::stage::Instant;
@@ -89,9 +88,9 @@ pub struct DeliveryJitter {
     hold: MaxHold,
     interval_us: u64,
     outlier_us: u64,
-    discontinuity: Duration,
+    discontinuity_us: u64,
     origin: Option<Origin>,
-    prev_raw: Option<Clock27>,
+    prev_raw: Option<u64>,
     unrolled_ticks: i128,
     last_arrival: Option<Instant>,
     istart: Option<u64>,
@@ -131,7 +130,7 @@ impl DeliveryJitter {
             hold: MaxHold::new(window_micros(cfg.hold), window_micros(cfg.decay)),
             interval_us,
             outlier_us: window_micros(cfg.outlier),
-            discontinuity: cfg.discontinuity,
+            discontinuity_us: window_micros(cfg.discontinuity),
             origin: None,
             prev_raw: None,
             unrolled_ticks: 0,
@@ -147,20 +146,6 @@ impl DeliveryJitter {
         })
     }
 
-    /// Would this sample be a [`SampleOutcome::Discontinuity`]?
-    pub(crate) fn is_jump(&self, arrival: Instant, media: Clock27) -> bool {
-        let (Some(prev), Some(last)) = (self.prev_raw, self.last_arrival) else {
-            return false;
-        };
-        breaks_timeline(
-            prev,
-            media,
-            arrival.saturating_duration_since(last),
-            self.discontinuity,
-            self.discontinuity,
-        )
-    }
-
     /// Feed one media-time-carrying chunk. `media` is the raw (wrapped)
     /// 27 MHz media time (the PCR; or the media end in PCR-less mode), unrolled
     /// here with `clock33::pcr_signed_distance`. `_bytes` is reserved (the
@@ -170,24 +155,30 @@ impl DeliveryJitter {
         if self.last_arrival.is_some_and(|l| arrival < l) {
             return SampleOutcome::NonMonotonicArrival;
         }
-        if self.prev_raw == Some(media) {
+        if self.prev_raw == Some(media.ticks()) {
             return SampleOutcome::Duplicate;
         }
         self.hold.anchor(arrival);
         let mut outcome = SampleOutcome::Accepted;
-        if self.is_jump(arrival, media) {
-            self.reset_baseline();
-            outcome = SampleOutcome::Discontinuity;
+        if let (Some(prev), Some(last)) = (self.prev_raw, self.last_arrival) {
+            let media_delta =
+                i128::from(pcr_signed_distance(prev, media.ticks())) / i128::from(TICKS_PER_US);
+            let arrival_delta = i128::from(arrival_us.saturating_sub(last.as_micros()));
+            let disc = i128::from(self.discontinuity_us);
+            if media_delta < -disc || media_delta - arrival_delta > disc {
+                self.reset_baseline();
+                outcome = SampleOutcome::Discontinuity;
+            }
         }
         match self.prev_raw {
             Some(prev) => {
-                self.unrolled_ticks += i128::from(pcr_signed_distance(prev.ticks(), media.ticks()));
+                self.unrolled_ticks += i128::from(pcr_signed_distance(prev, media.ticks()));
             }
             None => self.unrolled_ticks = 0,
         }
         let media_us = self.unrolled_ticks.div_euclid(i128::from(TICKS_PER_US));
         let origin = *self.origin.get_or_insert(Origin { arrival, media_us });
-        self.prev_raw = Some(media);
+        self.prev_raw = Some(media.ticks());
         self.last_arrival = Some(arrival);
 
         let rel_arrival = arrival_us - origin.arrival.as_micros();

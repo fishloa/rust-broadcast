@@ -61,19 +61,11 @@
 //! delivering for a bounded wait), so a start/resume is never granted before the
 //! floor could have been learnt.
 //!
-//! **Runs.** A track's reports form a *run* as long as each one continues the
-//! last: no further back than `discontinuity`, and no further ahead than the
-//! arrival time since that report plus an allowance. A report that breaks the
-//! run is only *held*: it moves neither the end nor the origin. If the next
-//! delivery (one corrupt PES can be many reports) continues the held one, the track has jumped and the held run takes
-//! over; if it continues the old run, the held report was a stray and is
-//! forgotten. The allowance ahead is `granularity_hold` (a longer step cannot
-//! be a delivery cadence, its memory would lapse before the next one), or
-//! `discontinuity` where the caller has other evidence of a new timeline: a
-//! PCR jump awaiting its confirmation, or a first report after a rebaseline
-//! that continues the end the track had before it. After a jump the fill
-//! origin is the earliest run start over the non-excluded tracks, and a track
-//! that has not delivered since the jump is waited for like a registered one.
+//! **Origin.** The fill is measured from the earliest first report. A first
+//! report further than `granularity_hold` from the PCR of the moment is a
+//! straggler of an older timeline or corrupt: the start of its track moves to
+//! the first report that is near the PCR. A track that never is keeps its
+//! first report, and without a PCR every report counts as near.
 //!
 //! **Slots.** At the cap a new track takes the slot of the track that has been
 //! silent longest, if that one was never registered and has been silent for the
@@ -109,69 +101,8 @@ fn before(a: Clock27, b: Clock27) -> bool {
     pcr_signed_distance(a.ticks(), b.ticks()) > 0
 }
 
-/// Does going from `from` to `to`, `elapsed` later, leave the timeline: more
-/// than `back` backwards, or more than `elapsed + ahead` forwards?
-pub(crate) fn breaks_timeline(
-    from: Clock27,
-    to: Clock27,
-    elapsed: Duration,
-    back: Duration,
-    ahead: Duration,
-) -> bool {
-    let step = i128::from(pcr_signed_distance(from.ticks(), to.ticks())) / i128::from(TICKS_PER_US);
-    let us = |d: Duration| i128::from(window_micros(d));
-    step < -us(back) || step - us(elapsed) > us(ahead)
-}
-
-/// Do two reports belong to one delivery: the same chunk, or, for a caller
-/// without chunk calls, less than [`COALESCE`] apart?
-pub(crate) fn same_delivery(a: (u64, Instant), b: (u64, Instant)) -> bool {
-    a.0 == b.0 && (a.0 > 0 || b.1.saturating_duration_since(a.1) < COALESCE)
-}
-
-/// Consecutive reports of one track that continue each other.
-#[derive(Clone, Copy, Debug)]
-struct Run {
-    start: Clock27,
-    end: Clock27,
-    first_at: Instant,
-    last_at: Instant,
-    /// Chunk counter of the first report.
-    epoch: u64,
-}
-
-impl Run {
-    fn new(end: Clock27, now: Instant, epoch: u64) -> Self {
-        Self {
-            start: end,
-            end,
-            first_at: now,
-            last_at: now,
-            epoch,
-        }
-    }
-
-    fn broken_by(&self, end: Clock27, now: Instant, back: Duration, ahead: Duration) -> bool {
-        let elapsed = now.saturating_duration_since(self.last_at);
-        breaks_timeline(self.end, end, elapsed, back, ahead)
-    }
-
-    fn extend(&mut self, end: Clock27, now: Instant) {
-        self.end = end;
-        self.last_at = self.last_at.max(now);
-    }
-
-    fn spans(&self, position: Clock27) -> bool {
-        !before(position, self.start) && !before(self.end, position)
-    }
-}
-
-/// What one report did to its track's run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Advance {
-    Continued,
-    Held,
-    Jumped { since: Instant },
+fn distance(a: Clock27, b: Clock27) -> Duration {
+    micros_as_duration(pcr_signed_distance(a.ticks(), b.ticks()).unsigned_abs() / TICKS_PER_US)
 }
 
 /// Delivery-instant bookkeeping for the granularity measurement.
@@ -201,29 +132,22 @@ pub(crate) struct StepRules {
     /// Number of `on_chunk` calls so far: the delivery-window counter. 0 means
     /// the caller does not use chunk calls (time-based coalescing applies).
     pub(crate) epoch: u64,
-    /// A step back beyond this breaks a track's run, and so does a step ahead
-    /// beyond it when a new timeline is suspected.
-    pub(crate) discontinuity: Duration,
-    /// The estimator has seen a clock jump that is not confirmed yet.
-    pub(crate) jump_suspected: bool,
+    /// The latest PCR of the current timeline.
+    pub(crate) pcr: Option<Clock27>,
 }
 
 #[derive(Clone, Debug)]
 struct Track {
     id: u32,
     registered: bool,
-    run: Option<Run>,
-    /// A report that broke `run`, awaiting the next one.
-    held: Option<Run>,
-    /// The first report continued the end from before a rebaseline: until this
-    /// instant a step ahead is judged as a possible new timeline.
-    suspect_until: Option<Instant>,
-    /// Chunk counter of the last report.
-    epoch: u64,
-    /// Arrival time of the last delivery, or of the registration while none.
-    seen_at: Instant,
+    end: Option<Clock27>,
+    /// First end, or the first one near the PCR.
+    start: Option<Clock27>,
+    start_is_near: bool,
     /// Longest interval between two deliveries so far.
     longest_wait: Option<Duration>,
+    /// Arrival time of the last delivery, or of the registration while none.
+    seen_at: Instant,
     step: Option<Step>,
     /// Arrival time of the first delivery since the slot was (re)started.
     first_at: Instant,
@@ -242,65 +166,6 @@ pub(crate) struct Effective {
 }
 
 impl Track {
-    fn end(&self) -> Option<Clock27> {
-        self.run.map(|r| r.end)
-    }
-
-    /// Judge one report against the run. `was_silent`: the track had left the
-    /// reduction, so it rejoins wherever it now is.
-    fn advance(
-        &mut self,
-        now: Instant,
-        end: Clock27,
-        rules: StepRules,
-        loose: Duration,
-        was_silent: bool,
-    ) -> Advance {
-        let back = rules.discontinuity;
-        let suspected = rules.jump_suspected || self.suspect_until.is_some_and(|u| now < u);
-        let ahead = if suspected && (self.epoch != rules.epoch || self.held.is_some()) {
-            back
-        } else {
-            loose.max(back)
-        };
-        self.epoch = rules.epoch;
-        let held = self.held.take();
-        let Some(run) = self.run.as_mut() else {
-            self.run = Some(Run::new(end, now, rules.epoch));
-            return Advance::Continued;
-        };
-        if !run.broken_by(end, now, back, ahead) {
-            run.extend(end, now);
-            return Advance::Continued;
-        }
-        let mut next = match held {
-            Some(mut h) if !h.broken_by(end, now, back, ahead) => {
-                if same_delivery((h.epoch, h.first_at), (rules.epoch, now)) {
-                    h.extend(end, now);
-                    self.held = Some(h);
-                    return Advance::Held;
-                }
-                h
-            }
-            _ if was_silent => Run::new(end, now, rules.epoch),
-            _ => {
-                self.held = Some(Run::new(end, now, rules.epoch));
-                return Advance::Held;
-            }
-        };
-        next.extend(end, now);
-        self.step = None;
-        if run.spans(next.start) {
-            next.start = run.start;
-            *run = next;
-            return Advance::Continued;
-        }
-        *run = next;
-        Advance::Jumped {
-            since: next.first_at,
-        }
-    }
-
     /// Close the open delivery window (if any) and fold its step into the
     /// granularity memory: `end after the last call - end before the first`.
     fn commit_window(&mut self, rules: StepRules) {
@@ -333,10 +198,10 @@ impl Track {
     /// Fold one delivery into its delivery window; a call that does not belong
     /// to the open window closes it first.
     fn observe_step(&mut self, now: Instant, end: Clock27, rules: StepRules) {
-        let same_window = self
-            .step
-            .as_ref()
-            .is_some_and(|s| same_delivery((s.cur_epoch, s.cur_at), (rules.epoch, now)));
+        let same_window = self.step.as_ref().is_some_and(|s| {
+            s.cur_epoch == rules.epoch
+                && (rules.epoch > 0 || now.saturating_duration_since(s.cur_at) < COALESCE)
+        });
         if !same_window {
             self.commit_window(rules);
         }
@@ -378,12 +243,8 @@ pub(crate) struct TrackSet {
     first_delivery: Option<Instant>,
     /// Arrival time of the most recent report, kept or refused.
     last_report: Option<Instant>,
-    /// When a track last jumped during the current fill.
-    jumped_at: Option<Instant>,
-    /// Ends from before the last rebaseline, and until when a first report is
-    /// compared with them.
-    previous: Vec<(u32, Run)>,
-    previous_until: Option<Instant>,
+    /// A track's start moved since the last (re)start.
+    moved: bool,
 }
 
 impl TrackSet {
@@ -396,9 +257,7 @@ impl TrackSet {
             last_delivery: None,
             first_delivery: None,
             last_report: None,
-            jumped_at: None,
-            previous: Vec::new(),
-            previous_until: None,
+            moved: false,
         }
     }
 
@@ -411,9 +270,7 @@ impl TrackSet {
         self.last_delivery = None;
         self.first_delivery = None;
         self.last_report = None;
-        self.jumped_at = None;
-        self.previous.clear();
-        self.previous_until = None;
+        self.moved = false;
     }
 
     /// At the cap, free the slot an unknown `id` needs (see the module docs).
@@ -453,12 +310,11 @@ impl TrackSet {
                 self.v.push(Track {
                     id,
                     registered: false,
-                    run: None,
-                    held: None,
-                    suspect_until: None,
-                    epoch: 0,
-                    seen_at: now,
+                    end: None,
+                    start: None,
+                    start_is_near: false,
                     longest_wait: None,
+                    seen_at: now,
                     step: None,
                     first_at: now,
                     windows: 0,
@@ -494,36 +350,27 @@ impl TrackSet {
         rules: StepRules,
     ) -> Option<bool> {
         self.last_report = Some(self.last_report.map_or(now, |l| l.max(now)));
-        let loose = self.gran_hold;
-        let was_silent = self
-            .v
-            .iter()
-            .any(|t| t.id == id && self.is_silent(t, &rules.max_interval, self.last_delivery));
-        let suspect_until = self.previous_until.filter(|_| {
-            self.previous.iter().any(|(p, run)| {
-                *p == id && !run.broken_by(end, now, rules.discontinuity, rules.discontinuity)
-            })
-        });
+        let near = rules.pcr.is_none_or(|p| distance(p, end) <= self.gran_hold);
         let t = self.slot(id, now)?;
-        let first = t.run.is_none();
+        let first = t.end.is_none();
+        t.end = Some(end);
+        let wait = now.saturating_duration_since(t.seen_at);
+        if !first && !wait.is_zero() {
+            t.longest_wait = Some(t.longest_wait.map_or(wait, |w| w.max(wait)));
+        }
+        let moves = !first && near && !t.start_is_near;
+        if first || moves {
+            t.start = Some(end);
+            t.start_is_near = near;
+        }
+        t.seen_at = t.seen_at.max(now);
         if first {
             t.seen_at = now;
             t.step = None;
             t.first_at = now;
-            t.suspect_until = suspect_until;
         }
-        let wait = now.saturating_duration_since(t.seen_at);
-        if !wait.is_zero() {
-            t.longest_wait = Some(t.longest_wait.map_or(wait, |w| w.max(wait)));
-        }
-        t.seen_at = t.seen_at.max(now);
-        let advance = t.advance(now, end, rules, loose, was_silent);
-        if advance != Advance::Held {
-            t.observe_step(now, end, rules);
-        }
-        if let Advance::Jumped { since } = advance {
-            self.jumped_at = Some(self.jumped_at.map_or(since, |j| j.max(since)));
-        }
+        t.observe_step(now, end, rules);
+        self.moved |= moves;
         self.last_delivery = Some(self.last_delivery.map_or(now, |l| l.max(now)));
         self.first_delivery.get_or_insert(now);
         Some(first)
@@ -554,7 +401,7 @@ impl TrackSet {
     fn is_silent(&self, t: &Track, silence: &Duration, clock: Option<Instant>) -> bool {
         // a track that never delivered has been waited for since the first
         // delivery on any track at the earliest, whenever it was registered
-        let since = match (t.end(), self.first_delivery) {
+        let since = match (t.end, self.first_delivery) {
             (None, Some(f)) => t.seen_at.max(f),
             _ => t.seen_at,
         };
@@ -593,76 +440,42 @@ impl TrackSet {
         let clock = self.silence_clock(now);
         self.v
             .iter()
-            .filter(|t| t.end().is_some() && !self.is_silent(t, &silence, clock))
+            .filter(|t| t.end.is_some() && !self.is_silent(t, &silence, clock))
             .all(|t| {
                 t.windows > LEARN_STEPS || now.saturating_duration_since(t.first_at) >= max_wait
             })
     }
 
     /// Forget every end (a discontinuity); registrations survive and wait
-    /// again from `now`. Reports received since `keep_from` already belong to
-    /// the new timeline and stay. `stragglers_until`: until then a first report
-    /// that continues its track's old end is taken as a possible straggler.
-    pub(crate) fn rebaseline(
-        &mut self,
-        now: Instant,
-        keep_from: Option<Instant>,
-        stragglers_until: Option<Instant>,
-    ) {
-        self.previous.clear();
-        self.previous_until = stragglers_until;
-        if stragglers_until.is_some() {
-            self.previous
-                .extend(self.v.iter().filter_map(|t| t.run.map(|r| (t.id, r))));
-        }
-        self.jumped_at = None;
+    /// again from `now`.
+    pub(crate) fn rebaseline(&mut self, now: Instant) {
+        self.v.retain(|t| t.registered);
         self.last_delivery = None;
         self.first_delivery = None;
+        self.moved = false;
         for t in &mut self.v {
-            let kept = [t.held.take(), t.run]
-                .into_iter()
-                .flatten()
-                .find(|r| keep_from.is_some_and(|k| r.first_at >= k));
-            t.run = kept;
-            t.suspect_until = None;
+            t.end = None;
+            t.start = None;
             t.step = None;
-            t.seen_at = kept.map_or(now, |r| r.last_at);
-            if let Some(r) = kept {
-                t.first_at = r.first_at;
-                self.first_delivery = Some(
-                    self.first_delivery
-                        .map_or(r.first_at, |f| f.min(r.first_at)),
-                );
-                self.last_delivery =
-                    Some(self.last_delivery.map_or(r.last_at, |l| l.max(r.last_at)));
-            }
-        }
-        self.v.retain(|t| t.registered || t.run.is_some());
-    }
-
-    /// Playback holds at `position`: nothing before it is wanted any more, and
-    /// jumps up to here are settled.
-    pub(crate) fn hold_at(&mut self, position: Clock27) {
-        self.jumped_at = None;
-        for run in self.v.iter_mut().filter_map(|t| t.run.as_mut()) {
-            if before(run.start, position) {
-                run.start = position;
-            }
+            t.seen_at = now;
         }
     }
 
-    /// Has a track jumped to another timeline during the current fill?
-    pub(crate) fn has_jumped(&self) -> bool {
-        self.jumped_at.is_some()
+    /// The last reported end of `id`.
+    pub(crate) fn end_of(&self, id: u32) -> Option<Clock27> {
+        self.v.iter().find(|t| t.id == id)?.end
     }
 
-    /// Earliest run start over the non-excluded tracks.
-    pub(crate) fn earliest_start(&self, now: Instant, silence: Duration) -> Option<Clock27> {
+    /// The earliest start over the non-excluded tracks, if one moved.
+    pub(crate) fn moved_origin(&self, now: Instant, silence: Duration) -> Option<Clock27> {
+        if !self.moved {
+            return None;
+        }
         let clock = self.silence_clock(now);
         self.v
             .iter()
             .filter(|t| !self.is_silent(t, &silence, clock))
-            .filter_map(|t| t.run.map(|r| r.start))
+            .filter_map(|t| t.start.filter(|_| t.end.is_some()))
             .reduce(|a, b| if before(b, a) { b } else { a })
     }
 
@@ -670,8 +483,7 @@ impl TrackSet {
     /// relative-silence rule). With `pending_blocks`, `None` while a
     /// non-excluded track has no end; without it such a track is skipped (the
     /// registered-but-silent rule gates only a start or resume, never the
-    /// starvation check while playing), and so does a track that has not
-    /// delivered since another one jumped.
+    /// starvation check while playing).
     pub(crate) fn effective(
         &self,
         now: Instant,
@@ -685,10 +497,7 @@ impl TrackSet {
             .iter()
             .filter(|t| !self.is_silent(t, &silence, clock))
         {
-            if pending_blocks && self.jumped_at.is_some_and(|j| t.seen_at < j) {
-                return None;
-            }
-            let Some(end) = t.end() else {
+            let Some(end) = t.end else {
                 if pending_blocks {
                     return None;
                 }
@@ -728,8 +537,7 @@ mod tests {
             max_excess,
             gap_end_at: gap.map(Instant::after_epoch),
             epoch,
-            discontinuity: Duration::from_secs(1),
-            jump_suspected: false,
+            pcr: None,
         }
     }
 
