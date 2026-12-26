@@ -39,6 +39,7 @@ spec.loader.exec_module(G)
 ROOT = G.ROOT
 SRC = G.SRC
 TARGET = ARGS.target_root
+BLOB = "https://github.com/" + "fishloa/rust-broadcast/blob/main/"
 SCRIPT = "tools/gen-dvbsi-types-doc.py"
 DOCS_RS = "https://docs.rs/dvb-si/latest/dvb_si"
 
@@ -204,7 +205,6 @@ def main():
         return n
 
     outs: dict[str, str] = {}
-    root_link = "https://github.com/fishloa/rust-broadcast/blob/main"
 
     # index
     b = ["## Totals", ""]
@@ -236,7 +236,7 @@ def main():
              "A field marked *(bytes)* is kept as bytes, either because the standard leaves its content to another specification or because its meaning depends on a "
              "private value the caller supplies. Descriptor and section loops are typed separately and are walked with the descriptor parsers.")
     b.append("- An allocated tag the crate does not parse is not in these pages; it surfaces as an `Unknown` variant with its bytes kept. "
-             "[`dvb-si`'s coverage reference](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) states what each standard allocates.")
+             "[`dvb-si`'s coverage reference](" + BLOB + "dvb-si/README.md) states what each standard allocates.")
     b.append("- *Read/write*: `Parse` and `Serialize` (or `ParseWith` for a type the caller's limits bound).")
     b.append("- Names and clauses come from each module's own documentation; field names are those of the Rust types.")
     b.append("- Rust type links go to docs.rs at the latest published `dvb-si`; a type added since the last release is not there yet.")
@@ -298,7 +298,7 @@ def main():
 
     outs = {"docs/" + k: v for k, v in outs.items()}
     blurb = (f"Every table, descriptor, carousel message and coded value this crate types, with its Rust type, fields and standard: "
-             f"[DVB-SI-TYPES.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/DVB-SI-TYPES.md) "
+             f"[DVB-SI-TYPES.md](" + BLOB + "docs/DVB-SI-TYPES.md) "
              f"({len(tables)} tables and {n_all_desc} descriptor types, generated from the source).")
     rp = TARGET / "dvb-si" / "README.md"
     outs["dvb-si/README.md"] = splice_block(rp.read_text(encoding="utf-8"), "dvb-si-types-readme", blurb)

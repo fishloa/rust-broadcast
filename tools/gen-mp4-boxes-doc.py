@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "isobmff" / "src"
 DOCS = ROOT / "docs"
 DOCS_RS = "https://docs.rs/isobmff/latest/isobmff"
-GH = "https://github.com/fishloa/rust-broadcast/blob/main"
+BLOB = "https://github.com/" + "fishloa/rust-broadcast/blob/main/"
 SCRIPT = "tools/gen-mp4-boxes-doc.py"
 
 P = argparse.ArgumentParser()
@@ -633,7 +633,7 @@ def main():
     counts = m["counts"]
     total = sum(c[0] for c in counts.values())
     blurb = (f"Every box, sample entry, item property, sample group and codec configuration record this crate types, with its Rust type, fields and standard: "
-             f"[MP4-BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/MP4-BOXES.md) ({total} codes typed, generated from the source).")
+             f"[MP4-BOXES.md](" + BLOB + f"docs/MP4-BOXES.md) ({total} codes typed, generated from the source).")
     rp = TARGET / "isobmff" / "README.md"
     outs["isobmff/README.md"] = splice_block(rp.read_text(encoding="utf-8"), "mp4-boxes-readme", blurb)
     stale = []
