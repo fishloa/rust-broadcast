@@ -665,6 +665,16 @@ impl AnySegmenter {
     /// for fMP4, `StreamingTsHlsSegmenter::finish` for classic TS (same job,
     /// different name: see that method's own doc for why it is not named
     /// `flush` there).
+    /// The number of the segment being filled.
+    fn open_segment(&self) -> u32 {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.next_sequence_numbers().1,
+            AnySegmenter::Ts(seg) => u32::try_from(seg.open_sequence())
+                .unwrap_or(u32::MAX)
+                .saturating_add(1),
+        }
+    }
+
     fn part_target(&self) -> Option<Duration> {
         match self {
             AnySegmenter::Fmp4(seg) => Some(seg.part_target()),
@@ -987,6 +997,10 @@ pub struct ProgramSegmenter {
     pub(crate) timeline: transmux::JumpDetector,
     /// The segments with time that the leading track had no media for.
     without_media: BTreeMap<u32, Duration>,
+    /// The segments after which the source's clock is this much earlier than
+    /// [`Self::anchor`] says, 90 kHz: the anchor was taken after a gap that has
+    /// been left out since.
+    anchor_moves: BTreeMap<u32, i64>,
     /// Keeps the tracks in step across a gap that not all of them have.
     gaps: track_gaps::TrackGaps,
     /// Wall-clock origin for delivery times passed to the detector.
@@ -1586,6 +1600,7 @@ impl ProgramSegmenter {
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
             without_media: BTreeMap::new(),
+            anchor_moves: BTreeMap::new(),
             gaps: track_gaps::TrackGaps::default(),
             ingest_origin: now,
         };
@@ -1870,6 +1885,18 @@ impl ProgramSegmenter {
                 follower.serve_at(declared(gap.level), declared(dts))
             }
             None => {
+                if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
+                    let moved = rescale_i64(
+                        gap.past_anchor,
+                        lead.timescale,
+                        PTS_TIMESCALE,
+                        Rounding::Nearest,
+                    );
+                    *self
+                        .anchor_moves
+                        .entry(self.seg.open_segment())
+                        .or_default() += moved;
+                }
                 let ticks = u64::try_from(declared(gap.ticks)).unwrap_or(0);
                 self.pass_time(track_id, ticks)
             }
@@ -1878,13 +1905,11 @@ impl ProgramSegmenter {
 
     /// The track has no media for `ticks` of its declared timescale.
     fn pass_time(&mut self, track_id: TrackId, ticks: u64) -> transmux::Result<()> {
-        if let AnySegmenter::Fmp4(seg) = &self.seg
-            && let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id)
-        {
+        if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let moved = self.timescale_moves.get(&track_id);
             let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
             let nanos = rescale_u64(ticks, scale, Timescale::NANOS, Rounding::Nearest);
-            let (_, open) = seg.next_sequence_numbers();
+            let open = self.seg.open_segment();
             *self.without_media.entry(open).or_default() += Duration::from_nanos(nanos);
         }
         self.seg.leave_gap(track_id, ticks)
@@ -1936,6 +1961,7 @@ impl ProgramSegmenter {
             };
             self.timeline.record(track_id, &sample, None, now_us);
             if re_anchor {
+                self.gaps.anchored(track_id);
                 let fresh = MediaAnchor {
                     source_90k: rescale_to_90k(pts, timescale),
                     timeline_ns: self.next_timeline_ns,
@@ -2484,6 +2510,13 @@ impl ProgramSegmenter {
                 .next_timeline_ns
                 .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
             self.anchor = Some(pending);
+        }
+        if let Some(moved) = self.anchor_moves.remove(&segment.segment_seq.value())
+            && let Some(anchor) = &mut self.anchor
+        {
+            anchor.source_90k = anchor
+                .source_90k
+                .saturating_add_signed(moved.saturating_neg());
         }
         self.next_timeline_ns = self
             .next_timeline_ns

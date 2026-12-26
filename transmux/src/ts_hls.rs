@@ -706,6 +706,14 @@ impl StreamingTsHlsSegmenter {
         self.idr_fallback_active
     }
 
+    /// The sequence number of the segment being filled, as its
+    /// [`SegmentSummary::sequence`](crate::mux_stage::SegmentSummary::sequence)
+    /// will state it.
+    #[must_use]
+    pub fn open_sequence(&self) -> u64 {
+        self.total_segments
+    }
+
     /// The configured [`SegmentCutPolicy`].
     pub fn cut_policy(&self) -> SegmentCutPolicy {
         self.cut_policy

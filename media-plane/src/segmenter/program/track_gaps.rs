@@ -31,6 +31,9 @@ pub(super) struct Gap {
     pub(super) ticks: i64,
     /// How far the track is then served behind the source.
     pub(super) level: i64,
+    /// How much further behind that is than when the media clock was last
+    /// taken from the track ([`TrackGaps::anchored`]).
+    pub(super) past_anchor: i64,
 }
 
 struct Track {
@@ -44,6 +47,8 @@ struct Track {
     since: i64,
     /// How far the track is served behind the source (below zero: ahead of it).
     level: i64,
+    /// `level` when the media clock was last taken from the track.
+    anchored: i64,
     /// How much further behind than `level` says it is: a segmenter puts the
     /// first samples of its tracks together, wherever the source has them.
     off_us: i128,
@@ -64,6 +69,7 @@ impl Track {
             measured: false,
             since: 0,
             level: 0,
+            anchored: 0,
             off_us: 0,
             ahead_us: i128::MIN,
             unsure: false,
@@ -131,6 +137,13 @@ impl TrackGaps {
         }
     }
 
+    /// The media clock is taken anew from the last sample of `id`.
+    pub(super) fn anchored(&mut self, id: TrackId) {
+        if let Some(track) = self.tracks.get_mut(&id) {
+            track.anchored = track.level;
+        }
+    }
+
     /// The time that `id` has to leave out before `sample`.
     pub(super) fn before(&mut self, id: TrackId, sample: &Sample, follows: bool) -> Option<Gap> {
         let beside = self.beside(id).map(|t| (t.level_us(), t.end_us()));
@@ -141,6 +154,7 @@ impl TrackGaps {
         match track.end {
             None => {
                 track.level = beside.map_or(0, |(level, _)| track.ticks(level));
+                track.anchored = track.level;
                 let starts = self.starts.get_or_insert(track.us(at));
                 let own = if follows {
                     None
@@ -176,7 +190,9 @@ impl TrackGaps {
             gap = Some(Gap {
                 ticks,
                 level: track.level,
+                past_anchor: track.level.saturating_sub(track.anchored),
             });
+            track.anchored = track.level;
         }
         self.settle();
         gap
@@ -770,6 +786,7 @@ mod tests {
         let gap = Gap {
             ticks: 180_000,
             level: 0,
+            past_anchor: 0,
         };
         let left = segmenter.leave_gap(TWO_TRACKS[0], gap, &tenth(0, true));
         left.expect("a gap");
