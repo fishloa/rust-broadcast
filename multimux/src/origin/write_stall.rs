@@ -37,7 +37,9 @@ use super::limit::{ConnectionShutdown, StreamGuard};
 /// any link that can play media. A client whose receive buffer is full reports
 /// progress in steps of up to about 400 kB and nothing in between, so with the
 /// default timeout a reader of a long body under about 15 kB/s can be cut
-/// although it is above this rate.
+/// although it is above this rate. Linux has no signal for it either: until the
+/// next step the client answers each window probe with a window of zero, and
+/// every field of `TCP_INFO` moves as it does for a client that never reads.
 pub const MIN_WRITE_BYTES_PER_SEC: u32 = 1024;
 
 /// How much of an HTTP/2 body is handed over at a time: the HTTP/2 default

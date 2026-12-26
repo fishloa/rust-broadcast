@@ -1961,3 +1961,143 @@ fn padding_stream_pes_between_real_units_is_dropped_and_leaves_them_unchanged() 
         "each report arrives with the padding PES's last packet and names its bytes"
     );
 }
+
+const STRAY_CADENCE: i64 = 2_090;
+const STRAY_LEAD: i64 = 45_000;
+const STRAY_HOUR: i64 = 3_600 * 90_000;
+
+/// Fifty steady access units, then one for each `(stamp, PCR)` offset from the
+/// steady clock; `None` is a PES without a stamp, whose time is derived from
+/// the last one with. Returns the DTS of the
+/// samples after the steady ones as offsets from the steady clock, in 90 kHz
+/// ticks, and how many breaks and repairs were reported.
+fn after_steady_audio(tail: &[(Option<i64>, i64)]) -> (Vec<i64>, usize, usize) {
+    let au = aac_44100_access_unit();
+    let mut anchor = AudioAnchor::default();
+    let mut events: VecDeque<DemuxEvent> = VecDeque::new();
+    let steady = core::iter::repeat_n(&(Some(0), 0), 50);
+    let mut last_stamp = 0;
+    for (n, (stamp, pcr)) in (0i64..).zip(steady.chain(tail)) {
+        let clock = STRAY_HOUR * 2 + n * STRAY_CADENCE;
+        last_stamp = stamp.unwrap_or(last_stamp);
+        let dts = clock + last_stamp;
+        anchor.clock_lead = stamp.map(|_| dts - (clock + pcr - STRAY_LEAD));
+        emit_audio_au(
+            &AudioKind::Aac,
+            timescale(44_100),
+            &mut anchor,
+            &bytes::Bytes::copy_from_slice(&au),
+            dts.into(),
+            dts.into(),
+            TrackId::new(1),
+            EventProvenance::default(),
+            &mut events,
+        )
+        .expect("valid timing");
+    }
+    let offsets = events
+        .iter()
+        .filter_map(|e| match e {
+            DemuxEvent::Sample { sample, .. } => sample.timing.and_then(|t| t.dts()),
+            _ => None,
+        })
+        .zip(0i64..)
+        .skip(50)
+        .map(|(dts, n)| {
+            let off = dts * 90_000 / 44_100 - (STRAY_HOUR * 2 + n * STRAY_CADENCE);
+            (off + 500).div_euclid(1_000) * 1_000
+        })
+        .collect();
+    let breaks = events
+        .iter()
+        .filter(|e| matches!(e, DemuxEvent::Discontinuity { .. }))
+        .count();
+    let repairs = events
+        .iter()
+        .filter(|e| matches!(e, DemuxEvent::Damage(damage) if damage.kind() == DamageKind::TimelineRepaired))
+        .count();
+    (offsets, breaks, repairs)
+}
+
+#[test]
+fn a_stray_audio_stamp_leaves_the_timeline_alone() {
+    for off in [90_000, -90_000, 180_000, STRAY_HOUR, -STRAY_HOUR] {
+        let tail = [(Some(off), 0), (Some(0), 0), (Some(0), 0)];
+        assert_eq!(after_steady_audio(&tail), (vec![0, 0, 0], 0, 1), "{off}");
+        let two = [(Some(off), 0), (Some(2 * off), 0), (Some(0), 0)];
+        assert_eq!(after_steady_audio(&two), (vec![0, 0, 0], 0, 2), "{off}");
+        let unstamped = [(Some(off), 0), (None, 0), (Some(0), 0)];
+        assert_eq!(
+            after_steady_audio(&unstamped),
+            (vec![0, 0, 0], 0, 1),
+            "{off}"
+        );
+    }
+}
+
+#[test]
+fn an_audio_jump_the_program_clock_shares_is_taken_at_once() {
+    for off in [90_000, -90_000, 180_000, STRAY_HOUR, -STRAY_HOUR] {
+        let tail = [(Some(off), off), (Some(off), off)];
+        assert_eq!(after_steady_audio(&tail), (vec![off, off], 1, 1), "{off}");
+    }
+}
+
+#[test]
+fn an_audio_jump_without_the_program_clock_is_taken_at_the_second_stamp() {
+    for off in [90_000, -90_000, 180_000, STRAY_HOUR, -STRAY_HOUR] {
+        let tail = [(Some(off), 0), (Some(off), 0), (Some(off), 0)];
+        assert_eq!(
+            after_steady_audio(&tail),
+            (vec![0, off, off], 1, 2),
+            "{off}"
+        );
+    }
+}
+
+#[test]
+fn an_old_access_unit_after_the_new_pcr_does_not_hide_the_jump() {
+    for off in [90_000, -90_000, 270_000, -270_000, STRAY_HOUR, -STRAY_HOUR] {
+        for old in [1, 3] {
+            let mut tail = vec![(Some(0), off); old];
+            tail.extend([(Some(off), off); 2]);
+            let mut want = vec![0; old];
+            want.extend([off; 2]);
+            assert_eq!(after_steady_audio(&tail), (want, 1, 1), "{off} {old}");
+        }
+    }
+}
+
+#[test]
+fn an_audio_step_under_a_second_is_taken_at_once() {
+    for off in [45_000, -45_000] {
+        let tail = [(Some(off), 0), (Some(off), 0)];
+        assert_eq!(after_steady_audio(&tail), (vec![off, off], 1, 1), "{off}");
+    }
+}
+
+#[test]
+fn the_same_stray_stamp_twice_with_a_good_one_between_is_no_jump() {
+    for off in [180_000, -180_000] {
+        let tail = [(Some(off), 0), (Some(0), 0), (Some(off), 0), (Some(0), 0)];
+        assert_eq!(after_steady_audio(&tail), (vec![0; 4], 0, 2), "{off}");
+    }
+}
+
+#[test]
+fn a_stray_stamp_after_an_unstamped_access_unit_or_a_jump_is_left_out() {
+    let unstamped = [(None, 0), (Some(180_000), 0), (Some(0), 0)];
+    assert_eq!(after_steady_audio(&unstamped), (vec![0; 3], 0, 1));
+    for stray in [180_000, -180_000] {
+        let jumped = STRAY_HOUR;
+        let tail = [
+            (Some(jumped), 0),
+            (Some(jumped), 0),
+            (Some(jumped), 0),
+            (Some(jumped + stray), 0),
+            (Some(jumped), 0),
+        ];
+        let want = vec![0, jumped, jumped, jumped, jumped];
+        assert_eq!(after_steady_audio(&tail), (want, 1, 3), "{stray}");
+    }
+}
