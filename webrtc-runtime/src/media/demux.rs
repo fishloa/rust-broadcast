@@ -24,7 +24,7 @@
 //! at most that many addresses, further ones are dropped, never evicting a
 //! working mapping.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::Hash;
 use std::net::SocketAddr;
@@ -42,6 +42,10 @@ use super::transport::DEMUX_STUN_MAX;
 /// ufrag in a connectivity check's `USERNAME`.
 const USERNAME_SEPARATOR: char = ':';
 
+/// ICE generations a session is routed by: the current one, and the one before
+/// it for the checks still on the way when a restart is answered.
+const GENERATIONS: usize = 2;
+
 /// Routes inbound datagrams of one shared UDP socket to the session that owns
 /// them. `K` names a session (a connection id, say).
 ///
@@ -50,6 +54,8 @@ pub struct SocketDemux<K> {
     /// Each registered local ufrag with its owning session and the ice-pwd
     /// that authenticates a check naming it.
     by_ufrag: HashMap<String, (K, String)>,
+    /// Each session's ufrags, oldest first, at most [`GENERATIONS`].
+    ufrags_of: HashMap<K, VecDeque<String>>,
     by_tuple: HashMap<SocketAddr, K>,
     tuples_of: HashMap<K, HashSet<SocketAddr>>,
     max_tuples_per_session: usize,
@@ -75,6 +81,7 @@ impl<K: Clone + Eq + Hash> SocketDemux<K> {
     pub fn new(max_tuples_per_session: usize) -> Self {
         Self {
             by_ufrag: HashMap::new(),
+            ufrags_of: HashMap::new(),
             by_tuple: HashMap::new(),
             tuples_of: HashMap::new(),
             max_tuples_per_session,
@@ -92,6 +99,8 @@ impl<K: Clone + Eq + Hash> SocketDemux<K> {
     /// source address only when `pwd` — the local `ice-pwd` signalled with
     /// that ufrag — keys its `MESSAGE-INTEGRITY`. `false` when another session
     /// already owns that ufrag, which is left unchanged.
+    ///
+    /// A session keeps its latest two ufrags: an older one is forgotten.
     pub fn register(&mut self, ufrag: &str, pwd: &str, session: K) -> bool {
         if self
             .by_ufrag
@@ -102,13 +111,23 @@ impl<K: Clone + Eq + Hash> SocketDemux<K> {
         }
         self.by_ufrag
             .insert(ufrag.to_string(), (session.clone(), pwd.to_string()));
+        let ufrags = self.ufrags_of.entry(session.clone()).or_default();
+        ufrags.retain(|known| known != ufrag);
+        ufrags.push_back(ufrag.to_string());
+        if ufrags.len() > GENERATIONS
+            && let Some(oldest) = ufrags.pop_front()
+        {
+            self.by_ufrag.remove(&oldest);
+        }
         self.tuples_of.entry(session).or_default();
         true
     }
 
     /// Forget `session`: its ufrags and every address it mapped.
     pub fn unregister(&mut self, session: &K) {
-        self.by_ufrag.retain(|_, (owner, _)| owner != session);
+        for ufrag in self.ufrags_of.remove(session).into_iter().flatten() {
+            self.by_ufrag.remove(&ufrag);
+        }
         if let Some(tuples) = self.tuples_of.remove(session) {
             for tuple in tuples {
                 self.by_tuple.remove(&tuple);
@@ -458,5 +477,35 @@ mod tests {
         assert!(rendered.contains("bbbbbbbb"), "{rendered}");
         assert!(!rendered.contains(PWD_A), "{rendered}");
         assert!(!rendered.contains(PWD_B), "{rendered}");
+    }
+
+    /// #5184: a session that restarts ICE again and again holds its latest two
+    /// ufrags, and the addresses it mapped stay its own.
+    #[test]
+    fn a_session_keeps_only_its_latest_two_ufrags() {
+        let mut demux = demux();
+        assert_eq!(
+            demux.classify(&authenticated_check("aaaaaaaa:p", PWD_A), addr(1)),
+            Some(1)
+        );
+        for restart in 0..1000 {
+            assert!(demux.register(&format!("r{restart}"), PWD_A, 1));
+        }
+        assert_eq!(
+            demux.by_ufrag.len(),
+            3,
+            "two of session 1, one of session 2"
+        );
+        for (ufrag, owner) in [("r999", Some(1)), ("r998", Some(1)), ("r997", None)] {
+            assert_eq!(
+                demux.classify(&authenticated_check(&format!("{ufrag}:p"), PWD_A), addr(2)),
+                owner,
+                "{ufrag}"
+            );
+        }
+        assert_eq!(demux.classify(&DTLS_RECORD, addr(1)), Some(1));
+        demux.unregister(&1);
+        assert_eq!(demux.by_ufrag.len(), 1);
+        assert_eq!(demux.ufrags_of.len(), 1);
     }
 }

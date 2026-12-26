@@ -93,7 +93,8 @@ mod config_tests {
         );
         let parsed: Config = serde_json::from_str(
             r#"{"routes": [], "signalling_max_pending_requests": 3,
-                "signalling_max_body_bytes": 99, "signalling_read_timeout_secs": 2}"#,
+                "signalling_max_body_bytes": 99, "signalling_read_timeout_secs": 2,
+                "signalling_establish_timeout_secs": 7}"#,
         )
         .unwrap();
         assert_eq!(
@@ -102,8 +103,23 @@ mod config_tests {
                 max_pending_requests: 3,
                 max_body_bytes: 99,
                 read_timeout: Duration::from_secs(2),
+                establish_timeout: Duration::from_secs(7),
             }
         );
+        assert_eq!(
+            Config::default().signalling_establish_timeout,
+            Duration::from_secs(15)
+        );
+        let mut zero = config_with_input(
+            r#"{ "type": "rtsp", "url": "rtsp://127.0.0.1:554/s" }"#,
+            false,
+        );
+        zero.signalling_establish_timeout = Duration::ZERO;
+        assert!(matches!(
+            zero.validate(),
+            Err(MultimuxError::ConfigInvalid { field, .. })
+                if field == ConfigField::SignallingEstablishTimeoutSecs
+        ));
         assert!(
             serde_json::from_str::<Config>(r#"{"routes": [], "signalling_max_body_bytes": 0}"#)
                 .is_err()

@@ -913,6 +913,35 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
+    /// #5184: an offer answered before the driver waits for one is still driven. The driver starts
+    /// only after the `201`, the order a busy driver loses the wake in.
+    #[tokio::test]
+    async fn an_offer_answered_before_the_driver_waits_is_admitted() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let route = WhipRoute::with_listener("cam", listener, 4);
+        let infra = route.ensure_infra().await.unwrap();
+        let resp = exchange(addr, &post_offer_request(OFFER)).await;
+        assert!(resp.starts_with("HTTP/1.1 201"), "{resp}");
+
+        let shared = WhipRouteShared {
+            infra: Arc::clone(&infra),
+        };
+        let handle = Arc::new(RouteHandle::new(crate::route::RouteConfig::default()));
+        let driver = tokio::spawn(async move {
+            run_whip(
+                &route,
+                crate::source::base_trunk_config(),
+                handshake_policy(NEVER_DUE_BUDGET),
+                &handle,
+            )
+            .await
+        });
+        let admitted = shared.wait_for_admissions(1, Duration::from_secs(5)).await;
+        driver.abort();
+        assert_eq!(admitted, 1, "a session answered 201 that nothing drives");
+    }
+
     /// The configured signalling body cap is the one the router enforces: a
     /// body one byte over it is `413`, a body at it is not.
     #[tokio::test]
@@ -1079,6 +1108,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             idle_media(),
             SessionControl::new(),
             test_shared(),
+            Duration::from_secs(600),
             read_timeout,
             tx.clone(),
         ))

@@ -3257,6 +3257,16 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub signalling_read_timeout: Duration,
+    /// How long a WHIP or WHEP session may take from its `201` to a completed
+    /// DTLS handshake, in seconds, before it ends and frees its session slot.
+    /// Defaults to 15 s; must be positive. See
+    /// [`SignallingLimits::establish_timeout`].
+    #[serde(
+        default = "default_signalling_establish_timeout_secs",
+        rename = "signalling_establish_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub signalling_establish_timeout: Duration,
     /// How long a request may wait for a concurrency permit before the origin
     /// sheds it with `503 Service Unavailable` (and `Retry-After`) — see
     /// [`crate::origin::HttpLimits::queue_timeout`] and
@@ -3591,6 +3601,9 @@ pub struct SignallingLimits {
     /// Bounds an entire signalling request (headers + body): a peer that stops
     /// sending mid-request is closed rather than held open indefinitely.
     pub read_timeout: std::time::Duration,
+    /// Bounds an answered session until its DTLS handshake completes: an offer
+    /// nobody follows up frees its session slot after this.
+    pub establish_timeout: std::time::Duration,
 }
 
 /// Embedded: 16 concurrent signalling requests, a few publishers at once. No run-time cost: a timing or retry count.
@@ -3605,6 +3618,11 @@ const SIGNALLING_MAX_PENDING_REQUESTS_HEADEND: usize = 1024;
 const SIGNALLING_MAX_BODY_BYTES: usize = 64 * 1024;
 /// Every profile: 10 s for a whole signalling request, so a stalled peer is closed.
 const SIGNALLING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Every profile: 15 s from the `201` to a completed DTLS handshake. A slow
+/// mobile network meets it: ICE checks go out every 200 ms, and a DTLS flight
+/// lost three times in a row costs 1 + 2 + 4 s (RFC 6347 §4.2.4.1), which
+/// leaves 8 s for the checks and the round trips.
+const SIGNALLING_ESTABLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl SignallingLimits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
@@ -3620,6 +3638,7 @@ impl SignallingLimits {
             ),
             max_body_bytes: SIGNALLING_MAX_BODY_BYTES,
             read_timeout: SIGNALLING_READ_TIMEOUT,
+            establish_timeout: SIGNALLING_ESTABLISH_TIMEOUT,
         }
     }
 
@@ -3643,6 +3662,13 @@ impl SignallingLimits {
         self.read_timeout = read_timeout;
         self
     }
+
+    /// Replace [`Self::establish_timeout`].
+    #[must_use]
+    pub const fn with_establish_timeout(mut self, establish_timeout: std::time::Duration) -> Self {
+        self.establish_timeout = establish_timeout;
+        self
+    }
 }
 
 fn default_signalling_max_pending_requests() -> std::num::NonZeroUsize {
@@ -3655,6 +3681,10 @@ fn default_signalling_max_body_bytes() -> std::num::NonZeroUsize {
 
 fn default_signalling_read_timeout_secs() -> Duration {
     SignallingLimits::for_profile(broadcast_core::Profile::Server).read_timeout
+}
+
+fn default_signalling_establish_timeout_secs() -> Duration {
+    SignallingLimits::for_profile(broadcast_core::Profile::Server).establish_timeout
 }
 
 fn default_live_event_queue_bytes() -> std::num::NonZeroUsize {
@@ -3670,6 +3700,7 @@ impl Config {
             max_pending_requests: self.signalling_max_pending_requests.get(),
             max_body_bytes: self.signalling_max_body_bytes.get(),
             read_timeout: self.signalling_read_timeout,
+            establish_timeout: self.signalling_establish_timeout,
         }
     }
 
@@ -3712,6 +3743,7 @@ impl Default for Config {
             signalling_max_pending_requests: default_signalling_max_pending_requests(),
             signalling_max_body_bytes: default_signalling_max_body_bytes(),
             signalling_read_timeout: default_signalling_read_timeout_secs(),
+            signalling_establish_timeout: default_signalling_establish_timeout_secs(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
             idle_write_timeout: crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT,
             h2_idle_timeout: crate::origin::DEFAULT_H2_IDLE_TIMEOUT,
@@ -4284,6 +4316,10 @@ impl Config {
         validate_timeout(
             ConfigField::SignallingReadTimeoutSecs,
             self.signalling_read_timeout,
+        )?;
+        validate_timeout(
+            ConfigField::SignallingEstablishTimeoutSecs,
+            self.signalling_establish_timeout,
         )?;
         Ok(())
     }

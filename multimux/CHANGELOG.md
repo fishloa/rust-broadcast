@@ -10,12 +10,17 @@
 
 ### Added
 
+- `signalling_establish_timeout_secs` (config, default 15 s; `SignallingLimits::establish_timeout`, `with_establish_timeout`): how long a WHIP or WHEP session may take from its `201` to a completed DTLS handshake before it ends (#5184). Offers nobody followed up held every slot for 30 s: 64 small requests filled a WHEP output, 16 a WHIP input. The default leaves room for a slow mobile network, three lost DTLS flights in a row included.
 - An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.
 - `origin::MIN_WRITE_BYTES_PER_SEC`: the slowest client the origin keeps writing to (1 KiB/s averaged over `idle_write_timeout_secs`), which bounds a client that reads a byte at a time (#5186).
 ### Fixed
 
 - An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
 - An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.
+- WHEP sends media to the candidate pair ICE selected, and follows the viewer to another one it nominates (a phone that changes network), instead of to the source of the last datagram (#5184). One 76-byte check with valid credentials from a second socket drew the whole stream there.
+- WHIP and WHEP end a session at once when the peer closes its DTLS association (`close_notify`), with one log line (#5184). A viewer who left held its slot for 30 s and caused a warning for each RTP packet, about 8000.
+- WHIP: a session answered `201` while the route's driver was busy could stay undriven until another session ended (21 of 300 bursts of eight offers); the wake is now kept (#5184).
+- WHIP and WHEP: the cost of an offer grows with its size and no faster, the STUN checks a peer can have sent to addresses it only names are bounded for the whole session (100 addresses, 20 ports of one IP address), and a WHEP session keeps two ICE ufrags however often it restarts (#5184, in `webrtc-runtime`).
 - DASH-IF ingest (Interface 1): an upload is released however its request ends. A PUT cancelled after `Begin` was queued but before the reply was read (an HTTP/2 `RST_STREAM`), or whose `Begin` reply timed out, left the representation answering 409 for good (stuck after 12 to 32 cancels); the abort is now armed before `Begin` is queued, is not lost when the job queue is full, and carries the id of its upload, so it never releases a newer upload of the same representation (#5185).
 - An SRT listener route no longer loses the last 120 ms (one latency) of a stream whose Caller closes cleanly, and what SRT gave up on is counted and logged as the route's damage; it was kept in memory and never read (#5187).
 - A long pull whose source renumbers its programmes keeps getting the new ones (#5188). Beyond 64 programmes, the one that has been without tracks longest leaves the route: its last samples are segmented, its recorder is finished, and its Media Sequence Numbers go on if it returns. A programme that loses its tracks for a moment stays on its route.
