@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `HdrStaticMetadata` reads the alternative transfer characteristics SEI message (payloadType 147, ITU-T H.264 D.1.32 / H.265 D.2.38) from H.264 (`absorb_avc_sei_nal`) and H.265 NAL units: `preferred_transfer()`, `with_preferred_transfer`, and `effective_transfer(vui)`, the `transferCharacteristics` of H.265 D.3.38 (the preferred value replaces the VUI one). `to_hevc_declarative_sei_nal` writes it back (#5283).
 - `hevc_vps_id` and `hevc_pps_id`: the `vps_video_parameter_set_id` of an H.265 VPS and the `pps_pic_parameter_set_id` of a PPS, base layer only. `avc_sps_id` no longer needs the `h264` feature.
 
 
