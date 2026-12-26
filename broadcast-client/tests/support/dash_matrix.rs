@@ -176,9 +176,12 @@ impl F {
             // to report against: the presentation never started.
             (_, Mpd, _, _) => Some(Expected::None),
             // An MPD body that is served, and a challenge, are not failures.
-            (F::MpdAstChanged | F::MpdTypeFlip | F::MpdRepVanishes, _, _, _) => {
-                Some(Expected::None)
-            }
+            (
+                F::MpdAstChanged | F::MpdTypeFlip | F::MpdRepVanishes | F::PeriodDuplicated,
+                _,
+                _,
+                _,
+            ) => Some(Expected::None),
             // A served-but-frozen MPD, a Period set that stops advancing and a
             // clock the client cannot trust starve the window instead: they
             // cost segments only once the run is long enough for some to

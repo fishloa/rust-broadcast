@@ -16,6 +16,10 @@
 //!
 //! The `dac3`/`dec3` boxes themselves live in `isobmff::ac3`.
 
+use crate::ac3_levels::{
+    CentreMixLevel, DolbySurroundMode, Downmix, DownmixLevel, DownmixMode, SurroundMixLevel,
+    dialnorm_db,
+};
 use crate::bitreader::read_bits_checked as read_bits;
 use crate::error::{Error, Result};
 use crate::findings::{Findings, ParseFinding};
@@ -125,6 +129,15 @@ const NUM_IND_SUB_BITS: usize = 3;
 /// Width of `data_rate`.
 #[cfg(feature = "isobmff")]
 const DATA_RATE_BITS: usize = 13;
+/// `copyrightb` and `origbs`, one bit each, between `bsmod` and `dsurmod` of
+/// the `infomdate` block (§E.1.2.2).
+const COPYRIGHTB_ORIGBS_BITS: usize = 2;
+/// `bsid` of the alternate bit stream syntax (Annex D.1.1).
+const AC3_ALTERNATE_SYNTAX_BSID: u8 = 6;
+/// `langcod` and `langcod2` are `u(8)` (§4.4.2.12).
+const LANGCOD_BITS: usize = 8;
+/// `mixlevel` (5) and `roomtyp` (2) (§4.4.2.14, §4.4.2.15).
+const MIXLEVEL_ROOMTYP_BITS: usize = 7;
 /// Width of `dialnorm`.
 const DIALNORM_BITS: usize = 5;
 /// Width of `compr`.
@@ -279,9 +292,59 @@ pub struct Ac3SyncframeInfo {
     acmod: u8,
     lfeon: bool,
     sample_rate: u32,
+    levels: Ac3Levels,
+}
+
+/// The level fields after `lfeon` and the mix codes before it, each `None`
+/// when the frame ends before the field or the audio coding mode has none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Ac3Levels {
+    cmixlev: Option<u8>,
+    surmixlev: Option<u8>,
+    dsurmod: Option<u8>,
+    dialnorm: Option<u8>,
+    compr: Option<u8>,
+    downmix: Downmix,
 }
 
 impl Ac3SyncframeInfo {
+    /// The Annex D downmix levels, carried only when `bsid` is 6 (Annex D.1.1)
+    /// and meaningful only for the audio coding modes D.1.3.2 to D.1.3.6 name.
+    pub fn downmix(&self) -> &Downmix {
+        &self.levels.downmix
+    }
+
+    /// `dialnorm` as coded (§4.4.2.8): 0 is reserved.
+    pub fn dialnorm(&self) -> Option<u8> {
+        self.levels.dialnorm
+    }
+
+    /// `dialnorm` in dB as a decoder applies it: -1 to -31, and the reserved 0
+    /// as -31 (§4.4.2.8).
+    pub fn dialnorm_db(&self) -> Option<i8> {
+        self.levels.dialnorm.map(dialnorm_db)
+    }
+
+    /// `compr`, the compression gain word, when `compre` is 1 (§4.4.2.10).
+    pub fn compr(&self) -> Option<u8> {
+        self.levels.compr
+    }
+
+    /// `cmixlev` when the mode has three front channels (Table 4.4).
+    pub fn centre_mix_level(&self) -> Option<CentreMixLevel> {
+        self.levels.cmixlev.map(CentreMixLevel::from_wire)
+    }
+
+    /// `surmixlev` when the mode has a surround channel (Table 4.5).
+    pub fn surround_mix_level(&self) -> Option<SurroundMixLevel> {
+        self.levels.surmixlev.map(SurroundMixLevel::from_wire)
+    }
+
+    /// `dsurmod` in the 2/0 mode (Table 4.6).
+    pub fn dolby_surround_mode(&self) -> Option<DolbySurroundMode> {
+        self.levels.dsurmod.map(DolbySurroundMode::from_wire)
+    }
+
     /// `fscod` — sample-rate code (Table 4.1).
     pub fn fscod(&self) -> u8 {
         self.fscod
@@ -349,20 +412,20 @@ impl Ac3SyncframeInfo {
         let bsmod = read_bits(es, &mut bit_pos, BSMOD_BITS, "bsmod")? as u8;
         // acmod: 3 bits
         let acmod = read_bits(es, &mut bit_pos, ACMOD_BITS, "acmod")? as u8;
-        // cmixlev(2) if acmod has 3 front channels
+        let mut levels = Ac3Levels::default();
         if (acmod & ACMOD_CENTRE_BIT) != 0 && acmod != ACMOD_CENTRE_BIT {
-            bit_pos += CMIXLEV_BITS; // cmixlev
+            levels.cmixlev = Some(read_bits(es, &mut bit_pos, CMIXLEV_BITS, "cmixlev")? as u8);
         }
-        // surmixlev(2) if surround channel exists
         if (acmod & ACMOD_SURROUND_BIT) != 0 {
-            bit_pos += SURMIXLEV_BITS; // surmixlev
+            levels.surmixlev =
+                Some(read_bits(es, &mut bit_pos, SURMIXLEV_BITS, "surmixlev")? as u8);
         }
-        // dsurmod(2) if 2/0 mode
         if acmod == ACMOD_2_0 {
-            bit_pos += DSURMOD_BITS; // dsurmod
+            levels.dsurmod = Some(read_bits(es, &mut bit_pos, DSURMOD_BITS, "dsurmod")? as u8);
         }
         // lfeon: 1 bit
         let lfeon = read_bits(es, &mut bit_pos, 1, "lfeon")? != 0;
+        let _ = read_ac3_dynamics(es, &mut bit_pos, bsid, acmod, &mut levels);
 
         let sample_rate = ac3_sample_rate(fscod);
 
@@ -374,6 +437,7 @@ impl Ac3SyncframeInfo {
             acmod,
             lfeon,
             sample_rate,
+            levels,
         })
     }
 
@@ -514,9 +578,45 @@ pub struct Ec3SyncframeInfo {
     sample_rate_khz: u32,
     chanmap: Option<u16>,
     bsmod: u8,
+    levels: Ec3Levels,
+}
+
+/// The level and downmix fields of an E-AC-3 `bsi()`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Ec3Levels {
+    dialnorm: Option<u8>,
+    compr: Option<u8>,
+    downmix: Downmix,
+    dsurmod: Option<u8>,
 }
 
 impl Ec3SyncframeInfo {
+    /// `dialnorm` as coded (§E.1.3.1.x, semantics of §4.4.2.8): 0 is reserved.
+    pub fn dialnorm(&self) -> Option<u8> {
+        self.levels.dialnorm
+    }
+
+    /// `dialnorm` in dB as a decoder applies it (-1 to -31; the reserved 0 as -31).
+    pub fn dialnorm_db(&self) -> Option<i8> {
+        self.levels.dialnorm.map(dialnorm_db)
+    }
+
+    /// `compr`, when `compre` is 1.
+    pub fn compr(&self) -> Option<u8> {
+        self.levels.compr
+    }
+
+    /// The `mixmdate` downmix levels (Annex D.1.3.2 to D.1.3.6); every field
+    /// is `None` when the frame carries none.
+    pub fn downmix(&self) -> &Downmix {
+        &self.levels.downmix
+    }
+
+    /// `dsurmod` of the `infomdate` block, in the 2/0 mode (Table 4.6).
+    pub fn dolby_surround_mode(&self) -> Option<DolbySurroundMode> {
+        self.levels.dsurmod.map(DolbySurroundMode::from_wire)
+    }
+
     /// `strmtyp` — substream type (§E.1.3.1.4).
     pub fn strmtyp(&self) -> u8 {
         self.strmtyp
@@ -614,7 +714,13 @@ impl Ec3SyncframeInfo {
             sample_rate_khz,
             chanmap,
             bsmod,
+            levels: Ec3Levels::default(),
         }
+    }
+
+    fn with_levels(mut self, levels: Ec3Levels) -> Self {
+        self.levels = levels;
+        self
     }
 
     /// Parse the first E-AC-3 syncframe from an elementary stream buffer.
@@ -695,7 +801,7 @@ impl Ec3SyncframeInfo {
         // The rest of `bsi()` (§E.1.2.2): skip to the fields that feed dec3 —
         // a dependent substream's custom channel map (`chanmap`, E.1.3.1.7/.8)
         // and the informational-metadata `bsmod` (E.1.3.1.x).
-        let (chanmap, bsmod) =
+        let (chanmap, bsmod, levels) =
             parse_eac3_bsi_tail(es, &mut bit_pos, strmtyp, acmod, lfeon, numblks)?;
         let bsmod_present = bsmod.is_some();
         let bsmod = bsmod.unwrap_or(0);
@@ -714,7 +820,8 @@ impl Ec3SyncframeInfo {
                 sample_rate_khz,
                 chanmap,
                 bsmod,
-            ),
+            )
+            .with_levels(levels),
             bsmod_present,
         ))
     }
@@ -758,7 +865,13 @@ impl Ec3SyncframeInfo {
             ac3_sample_rate_khz(ac3.fscod),
             None,
             ac3.bsmod,
-        ))
+        )
+        .with_levels(Ec3Levels {
+            dialnorm: ac3.levels.dialnorm,
+            compr: ac3.levels.compr,
+            downmix: ac3.levels.downmix,
+            dsurmod: ac3.levels.dsurmod,
+        }))
     }
 
     /// Parse the syncframes of the **first access unit** in an E-AC-3
@@ -1115,14 +1228,15 @@ fn parse_eac3_bsi_tail(
     acmod: u8,
     lfeon: bool,
     numblks: u8,
-) -> Result<(Option<u16>, Option<u8>)> {
+) -> Result<(Option<u16>, Option<u8>, Ec3Levels)> {
+    let mut levels = Ec3Levels::default();
     let dependent = strmtyp == EAC3_STRMTYP_DEPENDENT;
 
     // dialnorm(5), compre(1) + optional compr(8)
-    let _dialnorm = read_bits(es, bit_pos, DIALNORM_BITS, "dialnorm")?;
+    levels.dialnorm = Some(read_bits(es, bit_pos, DIALNORM_BITS, "dialnorm")? as u8);
     let compre = read_bits(es, bit_pos, 1, "compre")? != 0;
     if compre {
-        let _compr = read_bits(es, bit_pos, COMPR_BITS, "compr")?;
+        levels.compr = Some(read_bits(es, bit_pos, COMPR_BITS, "compr")? as u8);
     }
     if acmod == ACMOD_DUAL_MONO {
         // 1+1 mode carries a second value for several fields.
@@ -1144,15 +1258,20 @@ fn parse_eac3_bsi_tail(
     let mixmdate = read_bits(es, bit_pos, 1, "mixmdate")? != 0;
     if mixmdate {
         if acmod > ACMOD_2_0 {
-            let _dmixmod = read_bits(es, bit_pos, DMIXMOD_BITS, "dmixmod")?;
+            let dmixmod = read_bits(es, bit_pos, DMIXMOD_BITS, "dmixmod")? as u8;
+            levels.downmix.mode = Some(DownmixMode::from_wire(dmixmod));
         }
         if (acmod & ACMOD_CENTRE_BIT) != 0 && acmod > ACMOD_2_0 {
-            let _ltrtcmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtcmixlev")?;
-            let _lorocmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorocmixlev")?;
+            let ltrt = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtcmixlev")? as u8;
+            let loro = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorocmixlev")? as u8;
+            levels.downmix.lt_rt_centre = Some(DownmixLevel::centre_from_wire(ltrt));
+            levels.downmix.lo_ro_centre = Some(DownmixLevel::centre_from_wire(loro));
         }
         if (acmod & ACMOD_SURROUND_BIT) != 0 {
-            let _ltrtsurmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtsurmixlev")?;
-            let _lorosurmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorosurmixlev")?;
+            let ltrt = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtsurmixlev")? as u8;
+            let loro = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorosurmixlev")? as u8;
+            levels.downmix.lt_rt_surround = Some(DownmixLevel::surround_from_wire(ltrt));
+            levels.downmix.lo_ro_surround = Some(DownmixLevel::surround_from_wire(loro));
         }
         if lfeon {
             let lfemixlevcode = read_bits(es, bit_pos, 1, "lfemixlevcode")? != 0;
@@ -1267,7 +1386,80 @@ fn parse_eac3_bsi_tail(
     } else {
         None
     };
-    Ok((chanmap, bsmod))
+    if infomdate && acmod == ACMOD_2_0 {
+        let mut dsurmod_pos = *bit_pos + COPYRIGHTB_ORIGBS_BITS;
+        levels.dsurmod = read_bits(es, &mut dsurmod_pos, DSURMOD_BITS, "dsurmod")
+            .ok()
+            .map(|v| v as u8);
+    }
+    Ok((chanmap, bsmod, levels))
+}
+
+/// The rest of the AC-3 `bsi()` as far as the level fields go: `dialnorm`,
+/// `compre`, `compr` (§4.4.2.8 to §4.4.2.10), and, when `bsid` is 6, the
+/// `xbsi1e` downmix levels of Annex D.1.2. A frame that ends inside them keeps
+/// the fields read before the end.
+fn read_ac3_dynamics(
+    es: &[u8],
+    bit_pos: &mut usize,
+    bsid: u8,
+    acmod: u8,
+    levels: &mut Ac3Levels,
+) -> Result<()> {
+    levels.dialnorm = Some(read_bits(es, bit_pos, DIALNORM_BITS, "dialnorm")? as u8);
+    if read_bits(es, bit_pos, 1, "compre")? != 0 {
+        levels.compr = Some(read_bits(es, bit_pos, COMPR_BITS, "compr")? as u8);
+    }
+    if read_bits(es, bit_pos, 1, "langcode")? != 0 {
+        skip_eac3_bits(es, bit_pos, LANGCOD_BITS)?;
+    }
+    if read_bits(es, bit_pos, 1, "audprodie")? != 0 {
+        skip_eac3_bits(es, bit_pos, MIXLEVEL_ROOMTYP_BITS)?;
+    }
+    if acmod == ACMOD_DUAL_MONO {
+        skip_eac3_bits(es, bit_pos, DIALNORM_BITS)?;
+        if read_bits(es, bit_pos, 1, "compr2e")? != 0 {
+            skip_eac3_bits(es, bit_pos, COMPR_BITS)?;
+        }
+        if read_bits(es, bit_pos, 1, "langcod2e")? != 0 {
+            skip_eac3_bits(es, bit_pos, LANGCOD_BITS)?;
+        }
+        if read_bits(es, bit_pos, 1, "audprodi2e")? != 0 {
+            skip_eac3_bits(es, bit_pos, MIXLEVEL_ROOMTYP_BITS)?;
+        }
+    }
+    skip_eac3_bits(es, bit_pos, COPYRIGHTB_ORIGBS_BITS)?;
+    if bsid == AC3_ALTERNATE_SYNTAX_BSID && read_bits(es, bit_pos, 1, "xbsi1e")? != 0 {
+        read_alternate_downmix(es, bit_pos, acmod, &mut levels.downmix)?;
+    }
+    Ok(())
+}
+
+/// `dmixmod` and the four mix levels of `xbsi1e` (Annex D.1.2), each kept only
+/// for the audio coding modes whose meaning D.1.3.2 to D.1.3.6 define.
+fn read_alternate_downmix(
+    es: &[u8],
+    bit_pos: &mut usize,
+    acmod: u8,
+    downmix: &mut Downmix,
+) -> Result<()> {
+    let dmixmod = read_bits(es, bit_pos, DMIXMOD_BITS, "dmixmod")? as u8;
+    let ltrtcmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtcmixlev")? as u8;
+    let ltrtsurmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtsurmixlev")? as u8;
+    let lorocmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorocmixlev")? as u8;
+    let lorosurmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorosurmixlev")? as u8;
+    if acmod > ACMOD_2_0 {
+        downmix.mode = Some(DownmixMode::from_wire(dmixmod));
+    }
+    if (acmod & ACMOD_CENTRE_BIT) != 0 && acmod > ACMOD_2_0 {
+        downmix.lt_rt_centre = Some(DownmixLevel::centre_from_wire(ltrtcmixlev));
+        downmix.lo_ro_centre = Some(DownmixLevel::centre_from_wire(lorocmixlev));
+    }
+    if (acmod & ACMOD_SURROUND_BIT) != 0 {
+        downmix.lt_rt_surround = Some(DownmixLevel::surround_from_wire(ltrtsurmixlev));
+        downmix.lo_ro_surround = Some(DownmixLevel::surround_from_wire(lorosurmixlev));
+    }
+    Ok(())
 }
 
 /// Skip the fixed-width `mixdata2e` sub-block of §E.1.2.2 (mixdef 0x3).
@@ -1747,6 +1939,166 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn ac3_bsi(bsid: u64, acmod: u64) -> BitWriter {
+        let mut w = BitWriter::new();
+        w.u(16, AC3_SYNCWORD as u64);
+        w.u(16, 0xFFFF);
+        w.u(2, 0);
+        w.u(6, 30);
+        w.u(5, bsid);
+        w.u(3, 0);
+        w.u(3, acmod);
+        w
+    }
+
+    /// Built from §4.3.2 and Annex D.1.2: every level field of a 3/2 frame
+    /// with `bsid` 6, in the order the syntax gives them.
+    #[test]
+    fn ac3_levels_and_alternate_downmix_come_back_as_written() {
+        let mut w = ac3_bsi(6, 7);
+        w.u(2, 1); // cmixlev
+        w.u(2, 2); // surmixlev
+        w.u(1, 1); // lfeon
+        w.u(5, 27); // dialnorm
+        w.u(1, 1); // compre
+        w.u(8, 0xA5); // compr
+        w.u(1, 1); // langcode
+        w.u(8, 0);
+        w.u(1, 1); // audprodie
+        w.u(7, 0);
+        w.u(1, 0); // copyrightb
+        w.u(1, 0); // origbs
+        w.u(1, 1); // xbsi1e
+        w.u(2, 2); // dmixmod: Lo/Ro
+        w.u(3, 4); // ltrtcmixlev -3.0
+        w.u(3, 6); // ltrtsurmixlev -6.0
+        w.u(3, 2); // lorocmixlev 0.0
+        w.u(3, 1); // lorosurmixlev: reserved
+        w.u(8, 0);
+        let info = Ac3SyncframeInfo::parse_at(&w.finish(), 0).unwrap();
+        assert_eq!(info.dialnorm(), Some(27));
+        assert_eq!(info.dialnorm_db(), Some(-27));
+        assert_eq!(info.compr(), Some(0xA5));
+        assert_eq!(info.centre_mix_level(), Some(CentreMixLevel::Minus4_5Db));
+        assert_eq!(info.surround_mix_level(), Some(SurroundMixLevel::Off));
+        assert_eq!(info.dolby_surround_mode(), None);
+        let d = info.downmix();
+        assert_eq!(d.mode(), Some(DownmixMode::LoRo));
+        assert_eq!(d.lt_rt_centre(), Some(DownmixLevel::Minus3Db));
+        assert_eq!(d.lt_rt_surround(), Some(DownmixLevel::Minus6Db));
+        assert_eq!(d.lo_ro_centre(), Some(DownmixLevel::ZeroDb));
+        assert_eq!(d.lo_ro_surround(), Some(DownmixLevel::Reserved(1)));
+    }
+
+    /// `bsid` 8 reads those 14 bits as `timecod` words: no downmix fields; and
+    /// a 2/0 frame states `dsurmod` while a reserved `dialnorm` 0 reads as -31 dB.
+    #[test]
+    fn ac3_plain_syntax_has_no_downmix_and_dialnorm_zero_is_minus_31_db() {
+        let mut w = ac3_bsi(8, 2);
+        w.u(2, 2); // dsurmod
+        w.u(1, 0); // lfeon
+        w.u(5, 0); // dialnorm
+        w.u(1, 0); // compre
+        w.u(1, 0); // langcode
+        w.u(1, 0); // audprodie
+        w.u(2, 0); // copyrightb, origbs
+        w.u(1, 1); // timecod1e
+        w.u(14, 0x3FFF);
+        w.u(16, 0);
+        let info = Ac3SyncframeInfo::parse_at(&w.finish(), 0).unwrap();
+        assert_eq!(info.dolby_surround_mode(), Some(DolbySurroundMode::Encoded));
+        assert_eq!(info.dialnorm(), Some(0));
+        assert_eq!(info.dialnorm_db(), Some(-31));
+        assert_eq!(info.compr(), None);
+        assert_eq!(info.downmix(), &Downmix::default());
+    }
+
+    /// A frame that ends inside the level fields keeps the ones before the end
+    /// and never panics.
+    #[test]
+    fn ac3_truncated_inside_the_levels_keeps_what_was_read() {
+        let mut w = ac3_bsi(6, 7);
+        w.u(2, 0);
+        w.u(2, 0);
+        w.u(1, 1);
+        w.u(5, 9); // dialnorm, then nothing
+        let bytes = w.finish();
+        let info = Ac3SyncframeInfo::parse_at(&bytes, 0).unwrap();
+        assert_eq!(info.dialnorm(), Some(9));
+        assert_eq!(info.compr(), None);
+        for cut in 0..bytes.len() {
+            let _ = Ac3SyncframeInfo::parse_at(&bytes[..cut], 0);
+        }
+    }
+
+    /// Built from §E.1.2.2: `mixmdate` levels, `compr` and the `infomdate`
+    /// `dsurmod` of a 2/0 frame.
+    #[test]
+    fn eac3_levels_downmix_and_dolby_surround_mode() {
+        let mut w = BitWriter::new();
+        w.u(16, AC3_SYNCWORD as u64);
+        w.u(2, 0);
+        w.u(3, 0);
+        w.u(11, 64);
+        w.u(2, 0);
+        w.u(2, 3);
+        w.u(3, 7); // acmod 3/2
+        w.u(1, 0);
+        w.u(5, 16);
+        w.u(5, 12); // dialnorm
+        w.u(1, 1); // compre
+        w.u(8, 0x42);
+        w.u(1, 1); // mixmdate
+        w.u(2, 1); // dmixmod Lt/Rt
+        w.u(3, 3); // ltrtcmixlev
+        w.u(3, 5); // lorocmixlev
+        w.u(3, 7); // ltrtsurmixlev off
+        w.u(3, 0); // lorosurmixlev reserved
+        w.u(1, 0); // pgmscle
+        w.u(1, 0); // extpgmscle
+        w.u(2, 0); // mixdef
+        w.u(1, 0); // frmmixcfginfoe
+        w.u(1, 0); // infomdate
+        w.u(16, 0);
+        let info = Ec3SyncframeInfo::from_es(&w.finish()).unwrap();
+        assert_eq!((info.dialnorm(), info.compr()), (Some(12), Some(0x42)));
+        let d = info.downmix();
+        assert_eq!(d.mode(), Some(DownmixMode::LtRt));
+        assert_eq!(d.lt_rt_centre(), Some(DownmixLevel::Minus1_5Db));
+        assert_eq!(d.lo_ro_centre(), Some(DownmixLevel::Minus4_5Db));
+        assert_eq!(d.lt_rt_surround(), Some(DownmixLevel::Off));
+        assert_eq!(d.lo_ro_surround(), Some(DownmixLevel::Reserved(0)));
+        assert_eq!(info.dolby_surround_mode(), None);
+    }
+
+    #[test]
+    fn eac3_infomdate_dsurmod_in_the_two_channel_mode() {
+        let mut w = BitWriter::new();
+        w.u(16, AC3_SYNCWORD as u64);
+        w.u(2, 0);
+        w.u(3, 0);
+        w.u(11, 64);
+        w.u(2, 0);
+        w.u(2, 3);
+        w.u(3, 2); // acmod 2/0
+        w.u(1, 0);
+        w.u(5, 16);
+        w.u(5, 31);
+        w.u(1, 0); // compre
+        w.u(1, 0); // mixmdate
+        w.u(1, 1); // infomdate
+        w.u(3, 0); // bsmod
+        w.u(2, 0); // copyrightb, origbs
+        w.u(2, 1); // dsurmod
+        w.u(16, 0);
+        let info = Ec3SyncframeInfo::from_es(&w.finish()).unwrap();
+        assert_eq!(
+            info.dolby_surround_mode(),
+            Some(DolbySurroundMode::NotEncoded)
+        );
+        assert_eq!(info.downmix(), &Downmix::default());
     }
 
     // Oracle bytes from dolby-oracle.md (ffmpeg-generated)

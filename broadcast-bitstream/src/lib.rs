@@ -221,6 +221,8 @@ struct ReadmeDoctests;
 #[cfg(feature = "aac")]
 pub mod aac_asc;
 #[cfg(feature = "ac3")]
+pub mod ac3_levels;
+#[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
 pub mod ac4_dsi;
@@ -257,6 +259,8 @@ pub mod hdr10plus;
 #[cfg(feature = "hevc")]
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
+pub mod hrd;
+#[cfg(any(feature = "h264", feature = "hevc"))]
 mod id_table;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;
@@ -274,6 +278,8 @@ pub mod rfc6381;
 #[cfg(feature = "h264")]
 pub mod slice_header;
 pub mod sps;
+#[cfg(feature = "hevc")]
+pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
 pub mod vp9;

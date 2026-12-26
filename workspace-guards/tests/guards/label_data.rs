@@ -205,6 +205,10 @@ pub const TABLE: &[Crate] = &[
             "Ac4ObjectAssignment",
             "Ac4TrimConfig",
             "Ac4DownmixGain",
+            // Data-carrying ADT: one AV1 `OBU_METADATA` payload as the
+            // CLL, MDCV or ITU-T T.35 body it carries (AV1 §5.8.1), not a
+            // spec label.
+            "MetadataObu",
         ],
         expected: Some(&[
             "Ac4BitRateMode",
@@ -236,6 +240,17 @@ pub const TABLE: &[Crate] = &[
             "TransferCharacteristics",
             "VideoFormat",
             "VideoScan",
+            "CentreMixLevel",
+            "ChromaFormat",
+            "CountingType",
+            "DolbySurroundMode",
+            "DownmixLevel",
+            "DownmixMode",
+            "Mpeg2Level",
+            "Mpeg2Profile",
+            "PictureCodingType",
+            "PictureStructure",
+            "SurroundMixLevel",
         ]),
         min_enums: Some(25),
     },
