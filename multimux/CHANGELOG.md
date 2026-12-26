@@ -2177,7 +2177,7 @@ switching between sources, a rebased shared timeline, and SCTE-35 ad-break
 signalling. **That was cancelled during implementation** and its code reverted
 rather than left half-finished; the complexity was not earning its keep. Only
 the file-input capability above shipped. See
-`docs/superpowers/specs/2026-08-11-linear-playout-design.md`, marked
+`docs/history/specs/2026-08-11-linear-playout-design.md`, marked
 `SUPERSEDED`, for what was dropped and why.
 
 (An earlier draft of this entry claimed the cancelled controller's dependency on
@@ -3514,7 +3514,7 @@ its own merits; the claim does not.)
 
 ### Added
 - **Shared output auth** (issue #663 "shared output auth",
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`): one
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`): one
   Basic/Digest/Bearer credential can now gate **every** media output route
   (`/{stream}/…` — manifests and init/segment/part bytes alike, across every
   configured route, e.g. 40 cameras under `/camN/index.m3u8`) via a new
@@ -3585,7 +3585,7 @@ its own merits; the claim does not.)
     `TsHttpSource`'s streaming GET only ever makes one request per
     `connect()`, so there was nothing further to cache there.
 - **DASH output alongside LL-HLS, from the same shared CMAF segments**
-  (issue #663 P4 — `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`,
+  (issue #663 P4 — `docs/history/specs/2026-07-18-multimux-hub-design.md`,
   "DASH output"): one ingested stream can now serve LL-HLS *and* MPEG-DASH
   simultaneously, both reading the exact same `MediaStore`-produced
   init/segment bytes (ingest-once, many-outputs — no per-output re-mux).
@@ -3637,7 +3637,7 @@ its own merits; the claim does not.)
     list. `multimux-cli` gained `--outputs llhls,dash` (and the `--dash`
     shorthand for "both") on the single-route quick start.
 - **LL-DASH output (low-latency DASH signalling)** (issue #663 P4.2 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "LL-DASH"): a
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "LL-DASH"): a
   new `output::ll_dash::LlDashOutput`/`OutputKind::LlDash` (`"ll_dash"`)
   renders `manifest-ll.mpd`, an LL-DASH-**signalled** MPD carrying
   `availabilityTimeOffset`, `<ServiceDescription><Latency target="…"/></ServiceDescription>`
@@ -3677,7 +3677,7 @@ its own merits; the claim does not.)
     `Config::validate`/serde behave the same as any other `OutputKind`
     (unknown tokens rejected, empty `outputs` rejected).
 - **Generalized input model + UDP-family ingest** (issue #663 P3a —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "Input
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "Input
   adapters"): a route's ingest transport is now a tagged `config::InputSpec`
   (`Rtsp { url }` / `Rtp { addr, sdp, multicast_group }` / `TsUdp { addr,
   multicast_group }`, `#[serde(tag = "type", rename_all = "snake_case")]`),
@@ -3717,7 +3717,7 @@ its own merits; the claim does not.)
     non-empty/parseable) in addition to the existing duplicate-name/timing
     checks.
 - **HTTP-based ingest: TS-over-HTTP + HLS-pull** (issue #663 P3c / #717 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "Input
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "Input
   adapters" / "Shared auth layer"): two new `InputSpec` variants,
   `TsHttp { url }` and `HlsPull { url }`, both `http(s)://` URLs that may
   carry `user:pass@` userinfo (redacted in `Debug`, validated for scheme by
@@ -3812,7 +3812,7 @@ its own merits; the claim does not.)
 ### Changed
 - **LL-HLS origin engine moved to `ll-hls-runtime::server`** (issue
   #663/#717 Stage 2 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
   — client + server in one crate"): `multimux` is now a thin tokio+axum
   adapter over the sans-IO engine, mirroring how it already wraps
   `rtsp-runtime` on the input side. Behaviour-preserving — every existing

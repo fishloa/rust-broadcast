@@ -801,3 +801,19 @@ fn progressive_file_output_is_byte_identical_to_the_in_memory_output() {
     };
     assert!(written == in_memory, "the file sink wrote different bytes");
 }
+
+/// `transmux ... -o - | head` closes the output on purpose: the run ends
+/// quietly with success.
+#[test]
+fn a_closed_output_pipe_ends_quietly() {
+    let out = test_fixtures::process::output_with_closed_stdout(
+        Command::new(bin())
+            .arg(fixtures().join("mp4/progressive/av-prog.mp4"))
+            .args(["-o", "-", "-f", "cmaf"]),
+    )
+    .expect("spawn transmux");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{:?}: {stderr}", out.status.code());
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!stderr.contains("Broken pipe"), "{stderr}");
+}

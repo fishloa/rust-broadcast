@@ -5,6 +5,10 @@
 
 - A forwarded packet keeps its `transport_priority` bit; the rewritten header wrote it as 0 (#5284).
 
+### Fixed
+
+- A closed output pipe (`ts-remux ... | head`) ends the tool quietly with success instead of panicking in `println!`, through `broadcast_common::cli_pipe::quiet_on_closed_pipe` (#5277).
+
 ## [0.2.2] - 2026-12-19
 ### Changed
 
