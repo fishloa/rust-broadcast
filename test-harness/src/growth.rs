@@ -42,7 +42,9 @@ fn best<S>(
 
 /// Passes once one measurement pair at sizes `SIZE_RATIO` apart grows by less than
 /// `RATIO_LIMIT`; linear work gives about 16 and quadratic about 256. Only `work` is timed, in CPU
-/// time of the calling thread, so the work must run on that thread.
+/// time of the calling thread, so the work must run on that thread. Work that stays under
+/// `MIN_SMALL_TIME` at the largest small size is taken as that long: a ratio of two times too
+/// short to measure says nothing about growth.
 pub fn assert_linear<S>(
     what: &str,
     small: usize,
@@ -59,8 +61,8 @@ pub fn assert_linear<S>(
     let large = small.saturating_mul(SIZE_RATIO);
     let mut ratios = Vec::new();
     for _ in 0..ATTEMPTS {
-        let t_small = best(small, SMALL_SAMPLES, Duration::ZERO, &mut setup, &mut work)
-            .max(Duration::from_nanos(1));
+        let t_small =
+            best(small, SMALL_SAMPLES, Duration::ZERO, &mut setup, &mut work).max(MIN_SMALL_TIME);
         let t_large = best(
             large,
             LARGE_SAMPLES,
@@ -109,6 +111,29 @@ mod tests {
             v.sort_unstable();
             black_box(v);
         });
+    }
+
+    /// Work that does not depend on its size, over an input that is freed inside the measurement:
+    /// freeing 16 times the memory took 56 times as long on a CI machine.
+    #[test]
+    fn work_too_short_to_measure_passes() {
+        let calls = core::cell::Cell::new(0u32);
+        assert_linear(
+            "refused at once",
+            1250,
+            |n| n,
+            |n| {
+                calls.set(calls.get() + 1);
+                let started = thread_cpu_time();
+                let spin = Duration::from_nanos(if n > 1250 << MAX_DOUBLINGS {
+                    900_000
+                } else {
+                    10_000
+                });
+                while thread_cpu_time().saturating_sub(started) < spin {}
+            },
+        );
+        assert!(calls.get() > MAX_DOUBLINGS);
     }
 
     #[test]
