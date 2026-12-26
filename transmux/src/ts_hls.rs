@@ -1362,6 +1362,43 @@ mod tests {
         out
     }
 
+    /// The samples before a break and those after it are never in one segment,
+    /// and the mark is on the first segment of the new timeline.
+    #[test]
+    fn a_discontinuity_closes_the_open_segment() {
+        const SCALE: u32 = 1000;
+        let track = TrackId::new(1);
+        let mut seg = StreamingTsHlsSegmenter::new(
+            vec![aac_track(track, SCALE)],
+            Duration::from_secs(10),
+            4,
+            crate::segmenter::test_pending_limits(),
+            test_timings(),
+        )
+        .expect("segmenter")
+        .with_cut_policy(SegmentCutPolicy::AnyRap);
+        let sample =
+            |dts| Sample::new(vec![0; 8], Some(dts), Some(dts), Some(SCALE), true).expect("timing");
+        for dts in [50_000, 51_000] {
+            feed_sample(&mut seg, track, sample(dts));
+        }
+        Stage::feed(
+            &mut seg,
+            MuxInput::Discontinuity { track: None },
+            Instant::ZERO,
+        )
+        .expect("discontinuity");
+        for dts in [0, 1_000, 2_000] {
+            feed_sample(&mut seg, track, sample(dts));
+        }
+        Stage::finish(&mut seg).expect("finish");
+        let cut: Vec<(u64, bool)> = drain_segments(&mut seg)
+            .iter()
+            .map(|s| (s.summary.duration, s.summary.discontinuous))
+            .collect();
+        assert_eq!(cut, [(2_000, false), (3_000, true)]);
+    }
+
     #[test]
     fn a_zero_target_duration_is_refused_and_a_fraction_of_a_second_is_kept() {
         const AUDIO_ID: u32 = 1;

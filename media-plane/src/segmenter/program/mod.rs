@@ -1557,10 +1557,7 @@ impl ProgramSegmenter {
             published_tracks,
             reported_break: false,
             opened_by_break: BTreeSet::new(),
-            realign: Realign::new(
-                config.timeline_jump,
-                config.limits.pending.max_samples.get(),
-            ),
+            realign: Realign::new(config.timeline_jump, config.limits.pending),
             long_sample: None,
             usual_ticks: None,
             gate_video_only: false,

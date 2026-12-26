@@ -16,6 +16,8 @@
 - `origin::MIN_WRITE_BYTES_PER_SEC`: the slowest client the origin keeps writing to (1 KiB/s averaged over `idle_write_timeout_secs`), which bounds a client that reads a byte at a time (#5186).
 ### Fixed
 
+- A jump of a pulled source's timeline that the client reports is marked once in every output of the route (#5239): `EXT-X-DISCONTINUITY` in LL-HLS, TS-HLS, a separate audio playlist and catch-up, a new `Period` in DASH and LL-DASH. A DASH pull never marked one, and any pull missed one that took about as long as it was far. A new connection or a DASH Period whose timeline goes on, and a shorter gap, are not marked. The push outputs get the same report.
+- A pulled TS or TS-segment HLS source that jumps forward no longer gives a segment, and a target duration, as long as the jump (#5239).
 - An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
 - A `ts_udp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session (#5208), as `rtp` does. Its start timeout was the preset's 15 s and is now the configured one, 10 s by default; its stall notice was 5 s and is now half the read timeout, 15 s by default (the stall reconnect is 30 s, as before). Every other pull input (`ts_http`, `srt` caller, `rtsp`, `hls_pull`, `dash_pull`, `smooth_pull`) already applied the route's timeouts; `rtmp` takes no client session.
 - An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.

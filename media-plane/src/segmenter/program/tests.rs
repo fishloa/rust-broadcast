@@ -118,7 +118,7 @@ pub(crate) mod segmenter_tests {
             published_tracks: trunk.tracks(),
             reported_break: false,
             opened_by_break: BTreeSet::new(),
-            realign: Realign::new(Some(test_timeline_jump()), 1),
+            realign: Realign::new(Some(test_timeline_jump()), test_harness::pending_limits()),
             long_sample: None,
             usual_ticks: None,
             gate_video_only: false,
@@ -1595,6 +1595,139 @@ pub(crate) mod segmenter_tests {
         let (segmenter, _) = ProgramSegmenter::try_new(&trunk, fmp4_config(), fixed);
         let segmenter = segmenter.expect("a segmenter");
         assert_eq!(segmenter.ingest_origin, fixed);
+    }
+
+    /// Feeds one group of pictures per entry of `starts` (in frames), a break
+    /// reported before each entry that says so, all read by one `pump` at
+    /// `now`.
+    fn marks_after(starts: &[(i64, bool)], now: stage::Instant) -> Vec<bool> {
+        let trunk = Trunk::new(TrunkConfig::for_test().with_segment_capacity(nz(16)));
+        let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![track_spec(TrackId::new(1))]);
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        let mut cursor = trunk.subscribe_segments();
+        for (index, (start, reported)) in starts.iter().enumerate() {
+            if *reported {
+                writer.mark_discontinuity();
+            }
+            for frame in 0..GOP {
+                let mut sample = sample_at(frame, frame == 0);
+                if let Some(timing) = sample.timing.as_mut() {
+                    timing.shift(start * i64::from(FRAME_DUR));
+                }
+                writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
+            }
+            let first = index == 0;
+            if first || index + 1 == starts.len() {
+                segmenter.pump(
+                    ProgramId::new(0),
+                    &trunk,
+                    &mut Vec::new(),
+                    &NO_SIBLINGS,
+                    if first { stage::Instant::ZERO } else { now },
+                );
+            }
+        }
+        segmenter.flush(now);
+        std::iter::from_fn(|| cursor.poll())
+            .filter_map(|item| match item {
+                crate::trunk::SegmentCursorItem::Segment(entry) => Some(entry.discontinuous),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 8 s pass while the timeline moves 8 s: only a report tells that from
+    /// lost media. The report and the detector agree on one mark.
+    #[test]
+    fn a_reported_break_is_marked_once_whatever_the_clock_says() {
+        let gop = i64::from(GOP);
+        let late = stage::Instant::from_millis(20_000);
+        let far = 1_000 * gop;
+        assert_eq!(
+            marks_after(&[(0, false), (far, false), (far + gop, false)], late),
+            [false, true, false],
+            "a step of 1000 s in 20 s is found from the times"
+        );
+        let near = 9 * gop;
+        assert_eq!(
+            marks_after(&[(0, false), (near, false), (near + gop, false)], late),
+            [false, false, false],
+            "8 s in 20 s looks like lost media"
+        );
+        for start in [near, far, -far] {
+            assert_eq!(
+                marks_after(&[(0, false), (start, true), (start + gop, false)], late),
+                [false, true, false],
+                "reported: {start}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_breaks_read_together_are_two_marks() {
+        let far = 1_000 * i64::from(GOP);
+        assert_eq!(
+            marks_after(&[(0, false), (far, true), (0, true)], stage::Instant::ZERO),
+            [false, true, true]
+        );
+        assert_eq!(
+            marks_after(
+                &[(0, false), (far, false), (0, false)],
+                stage::Instant::ZERO
+            ),
+            [false, true, true]
+        );
+    }
+
+    #[test]
+    fn a_break_before_the_first_sample_marks_nothing() {
+        assert_eq!(
+            marks_after(&[(0, true), (i64::from(GOP), false)], stage::Instant::ZERO),
+            [false, false]
+        );
+    }
+
+    /// The last sample before a jump lasts as long as the jump when a demuxer
+    /// takes durations from the next sample; a picture that is shown that long
+    /// keeps its duration.
+    #[test]
+    fn only_a_duration_that_spans_a_jump_is_corrected() {
+        for (next_start, now_ms, expect_ms) in [(10_000, 0, 1_000), (10_000, 60_000, 10_967)] {
+            let trunk = Trunk::new(TrunkConfig::for_test().with_segment_capacity(nz(16)));
+            let writer = trunk.writer().expect("writer");
+            writer.set_tracks(vec![track_spec(TrackId::new(1))]);
+            let mut segmenter = segmenter_for(&trunk, fmp4_config());
+            let mut cursor = trunk.subscribe_segments();
+            let next = i64::from(GOP - 1) * i64::from(FRAME_DUR) + next_start * 90;
+            for frame in 0..GOP {
+                let mut sample = sample_at(frame, frame == 0);
+                if frame + 1 == GOP {
+                    let ticks = u32::try_from(next_start * 90).expect("fits");
+                    let ticks = std::num::NonZeroU32::new(ticks).expect("non-zero");
+                    sample.timing = sample.timing.map(|t| t.with_duration(ticks));
+                }
+                writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
+            }
+            let pump = |segmenter: &mut ProgramSegmenter, now| {
+                let mut events = Vec::new();
+                segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS, now);
+            };
+            pump(&mut segmenter, stage::Instant::ZERO);
+            let mut sample = sample_at(0, true);
+            sample.timing.as_mut().expect("timed").shift(next);
+            writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
+            pump(&mut segmenter, stage::Instant::from_millis(now_ms));
+            segmenter.flush(stage::Instant::from_millis(now_ms));
+            let Some(crate::trunk::SegmentCursorItem::Segment(first)) = cursor.poll() else {
+                panic!("a segment");
+            };
+            assert_eq!(
+                (first.duration.as_micros() + 500) / 1_000,
+                expect_ms,
+                "after {now_ms} ms"
+            );
+        }
     }
 
     /// The same PTS step is a jump only when the injected clock has not

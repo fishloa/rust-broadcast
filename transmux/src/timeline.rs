@@ -412,6 +412,21 @@ mod tests {
     }
 
     #[test]
+    fn it_watches_the_video_or_without_one_the_first_audio_track() {
+        let f = fixture();
+        let both = detector(&f, test_jump());
+        assert!(both.watches(f.video.track_id));
+        assert!(!both.watches(f.audio.track_id));
+        assert!(!both.watches(TrackId::new(9_999)));
+        let mut second = f.audio.clone();
+        second.track_id = TrackId::new(f.audio.track_id.value() + 1);
+        let mut sound = JumpDetector::new(Some(test_jump()));
+        sound.on_tracks(&[f.audio.clone(), second.clone()]);
+        assert!(sound.watches(f.audio.track_id));
+        assert!(!sound.watches(second.track_id));
+    }
+
+    #[test]
     fn the_backward_threshold_is_exclusive_and_exact() {
         let f = fixture();
         let mut d = detector(&f, test_jump());

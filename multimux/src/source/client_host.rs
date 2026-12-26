@@ -1630,6 +1630,114 @@ mod tests {
         }
     }
 
+    /// What reaches the driver of `(track, seconds)` samples of two programmes, each with a video
+    /// track; `None` is a report. A discontinuity shows as the programme it is for.
+    fn breaks(ingest: &mut EventIngest, input: &[Option<(u32, i64)>]) -> Vec<Result<i64, u32>> {
+        let specs = [1u32, 2].map(|n| {
+            media_plane::ts_session::test_support::track_spec(TrackId::new(n)).with_program(
+                transmux::ProgramNumber::new(u16::try_from(n).expect("fits")),
+            )
+        });
+        let mut feed = |event| {
+            ingest.feed(event, stage::Instant::ZERO).expect("feed");
+        };
+        feed(Event::Tracks(specs.to_vec()));
+        for item in input {
+            feed(match *item {
+                None => Event::Discontinuity,
+                Some((track, seconds)) => {
+                    let at = Some(seconds * 90_000);
+                    Event::Sample {
+                        track: TrackId::new(track),
+                        sample: transmux::Sample::new(vec![0], at, at, Some(90_000), true)
+                            .expect("timing"),
+                        join: None,
+                    }
+                }
+            });
+        }
+        events(ingest)
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Discontinuity { program } => Some(Err(program.get())),
+                SessionEvent::Sample { sample, .. } => {
+                    Some(Ok(sample.timing.and_then(|t| t.dts())? / 90_000))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reported_jump_reaches_the_driver_before_its_first_sample_in_each_programme() {
+        let new = || EventIngest::new();
+        for to in [18, 2, 3_610] {
+            assert_eq!(
+                breaks(
+                    &mut new(),
+                    &[
+                        Some((1, 10)),
+                        Some((2, 10)),
+                        None,
+                        Some((1, to)),
+                        Some((2, 11)),
+                        Some((1, to + 1)),
+                        Some((2, to)),
+                    ]
+                ),
+                [
+                    Ok(10),
+                    Ok(10),
+                    Err(0),
+                    Ok(to),
+                    Ok(11),
+                    Ok(to + 1),
+                    Err(1),
+                    Ok(to)
+                ],
+                "to {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_without_a_jump_is_no_discontinuity() {
+        let mut ingest = EventIngest::new();
+        let goes_on = [Some((1, 10)), None, Some((1, 11)), Some((1, 14))];
+        assert_eq!(breaks(&mut ingest, &goes_on), [Ok(10), Ok(11), Ok(14)]);
+        let mut ingest = EventIngest::new();
+        let first = [None, Some((1, 500)), Some((1, 501))];
+        assert_eq!(breaks(&mut ingest, &first), [Ok(500), Ok(501)]);
+    }
+
+    /// A report is spent once the timeline has gone on: media lost much later is lost media.
+    #[test]
+    fn a_report_does_not_wait_for_ever() {
+        let mut ingest = EventIngest::new();
+        let mut input = vec![Some((1, 10)), None];
+        input.extend((11..=17).map(|s| Some((1, s))));
+        input.push(Some((1, 40)));
+        assert!(breaks(&mut ingest, &input).iter().all(Result::is_ok));
+    }
+
+    /// A DASH pull keeps one timeline in the trunk, and still says where the source's own jumped.
+    #[test]
+    fn a_stitched_jump_is_reported_too() {
+        let mut ingest = EventIngest::new().stitching();
+        assert_eq!(
+            breaks(
+                &mut ingest,
+                &[Some((1, 10)), None, Some((1, 2)), Some((1, 3))]
+            ),
+            [Ok(10), Err(0), Ok(11), Ok(12)]
+        );
+        let mut ingest = EventIngest::new().stitching();
+        assert_eq!(
+            breaks(&mut ingest, &[Some((1, 10)), None, Some((1, 11))]),
+            [Ok(10), Ok(11)]
+        );
+    }
+
     #[test]
     fn event_ingest_demands_another_event() {
         let ingest = EventIngest::new();
