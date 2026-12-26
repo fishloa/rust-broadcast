@@ -65,7 +65,7 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 These routes are exercised against tools that share no code with this workspace, and each test skips loudly when its tool is missing (a hard failure under `tools/run-oracles.sh`):
 
 - `rtp` input: ffmpeg's RTP muxer (video and AAC, with its own SDP) served as TS-HLS and read back by ffprobe (`rtp_ffmpeg_route`).
-- `whip` input: ffmpeg's `whip` muxer (FFmpeg 7.1 or later) over ICE and DTLS-SRTP (`whip_ffmpeg`), and a headless browser where Playwright is installed (`whip_ingest`).
+- `whip` input: ffmpeg's `whip` muxer (FFmpeg 7.1 or later) over ICE and DTLS-SRTP (`whip_ffmpeg`), and a headless browser where Playwright is installed (`whip_ingest`). The browser tests (`whip_ingest`, `whep_egress`, `lldash_dashjs`, and `dash_av_dashjs` with dash.js and Shaka Player) run in the CI job `browser tests`; see `docs/README.md`, "CI browser tests".
 - `whep` output: mediamtx's WHEP source over ICE and DTLS-SRTP (`whep_mediamtx`), and a headless browser (`whep_egress`). `webrtc-runtime`'s WHIP client and WHEP player are checked against mediamtx as the server (`webrtc_client_mediamtx`).
 - `rtsp-runtime`'s server session: ffmpeg and mediamtx as RTSP clients (`rtsp_server_ffmpeg`); `rtsp_push` against mediamtx as the server (`push_rtsp`).
 - `srt` input and `srt_push` with encryption: libsrt's `srt-live-transmit` as the caller and as the listener, on a lossy link, with key refresh, a reconnect and a wrong passphrase (`srt_encryption`).

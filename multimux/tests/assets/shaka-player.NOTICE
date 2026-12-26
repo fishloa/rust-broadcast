@@ -1,0 +1,10 @@
+Third-party test dependency: Shaka Player
+
+Project:  Shaka Player (https://github.com/shaka-project/shaka-player)
+Version:  5.4.0, pinned by bun.lock in this directory
+Source:   npm package "shaka-player" (https://registry.npmjs.org/shaka-player/-/shaka-player-5.4.0.tgz),
+          dist/shaka-player.compiled.js
+License:  Apache-2.0 (the package's LICENSE file)
+Purpose:  second DASH player of multimux/src/seam_tests/dash_av_dashjs.rs, beside the
+          vendored dash.js. Installed by `bun install --frozen-lockfile`, never committed
+          and never part of a published crate.

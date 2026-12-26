@@ -27,6 +27,10 @@ pub enum Change {
     SamePeriodId,
     /// The same, with the old Period still listed until its segments leave the window.
     TwoPeriodsOfOneId,
+    /// The Period ends and the next one, of another `@id`, is listed this many segments later.
+    NextPeriod {
+        late: i64,
+    },
 }
 
 /// What is wrong with a malformed list.
@@ -103,7 +107,9 @@ impl GoesBack {
                 segment - segments
             }
             Change::Loop(length) if segment >= self.at => (segment - self.at) % length,
-            Change::SamePeriodId | Change::TwoPeriodsOfOneId if segment >= self.at => {
+            Change::SamePeriodId | Change::TwoPeriodsOfOneId | Change::NextPeriod { .. }
+                if segment >= self.at =>
+            {
                 segment - self.at
             }
             _ => segment,
@@ -150,22 +156,25 @@ impl GoesBack {
     }
 
     fn mpd(&self, complete: i64, published: i64) -> String {
-        let new_period = matches!(
-            self.change,
-            Change::SamePeriodId | Change::TwoPeriodsOfOneId
-        ) && complete > self.at;
-        let start = if new_period {
-            self.at * SEGMENT_US / MICROS
-        } else {
-            0
+        let end = self.at * SEGMENT_US / MICROS;
+        let (ended, new_period, id) = match self.change {
+            Change::SamePeriodId => (false, complete > self.at, "P0"),
+            Change::TwoPeriodsOfOneId => (complete > self.at, complete > self.at, "P0"),
+            Change::NextPeriod { late } => (complete > self.at, complete > self.at + late, "P1"),
+            _ => (false, false, "P0"),
         };
+        let start = if new_period { end } else { 0 };
         let mut periods = String::new();
         let first = (complete - self.window).max(0);
-        if new_period && self.change == Change::TwoPeriodsOfOneId && first < self.at {
-            periods += &self.period(first..self.at, 0, &format!(r#" duration="PT{start}S""#));
+        if ended && (first < self.at || !new_period) {
+            let duration = format!(r#" duration="PT{end}S""#);
+            periods += &self.period("P0", first.min(self.at)..self.at, 0, &duration);
         }
-        for _ in 0..1 + usize::from(self.period_twice) {
-            periods += &self.period(self.listed(complete), start, "");
+        if new_period || !ended {
+            let id = if new_period { id } else { "P0" };
+            for _ in 0..1 + usize::from(self.period_twice) {
+                periods += &self.period(id, self.listed(complete), start, "");
+            }
         }
         format!(
             r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}" publishTime="{}" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S">{periods}<UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
@@ -175,7 +184,13 @@ impl GoesBack {
         )
     }
 
-    fn period(&self, listed: core::ops::Range<i64>, start: i64, duration: &str) -> String {
+    fn period(
+        &self,
+        id: &str,
+        listed: core::ops::Range<i64>,
+        start: i64,
+        duration: &str,
+    ) -> String {
         let times = self.times(listed);
         let set = |kind: &str, codecs: &str, timescale: i64| {
             let d = SEGMENT_US / MICROS * timescale;
@@ -188,7 +203,7 @@ impl GoesBack {
             )
         };
         format!(
-            r#"<Period id="P0" start="PT{start}S"{duration}>{}{}</Period>"#,
+            r#"<Period id="{id}" start="PT{start}S"{duration}>{}{}</Period>"#,
             set("video", "avc1.4d400d", 90_000),
             set("audio", "mp4a.40.2", 48_000),
         )
