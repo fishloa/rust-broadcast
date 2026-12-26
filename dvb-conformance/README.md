@@ -31,12 +31,20 @@ models only part of the T-STD (see below).
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI TR 101 290, *Measurement guidelines for DVB systems* | V1.4.1 (2020-06) (vendored; verified) | §5.2.1 Table 5.0a (1.1 to 1.6), §5.2.2 Table 5.0b (2.1 to 2.3b, 2.5, 2.6), §5.2.3 Table 5.0c (3.1 to 3.10) | Partial: 27 of 28 indicator variants are emitted | 2.4 `PCR_accuracy_error` is not computable; 3.3/3.9/3.10 are partial (see "T-STD buffer model"). Transcription: `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`. |
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) (vendored; verified) | §2.4.3.3 continuity_counter and legal duplicate packets (shared with `ts-fix` and `media-doctor` via `mpeg_ts::ts_dup`), §2.4.2.2 clocks, §2.4.2.3 byte timing from PCR (equations 2-4, 2-5), §2.4.2.4 T-STD buffers TBn/TBsys and (opt-in) Bsys, Bn, MBn/EBn, §2.4.2.7 buffer management, §2.14.3.1 / §2.17.2 / §2.23.2 H.264/H.265/H.266 extensions | Partial (see "T-STD buffer model") | Transcriptions: `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md`, `private/specs-verified/itu/h222/h222-0-2023-08-2.4.2-tstd.md`. |
-| ETSI TR 101 211 | V1.9.1, vendored (`etsi_tr_101_211_v01.09.01_dvb_si_guidelines`; §4.4 "Minimum repetition rates") | §4.4 section interval per sub-table, the clause Table 5.0c cites for the 25 ms minimum gap | Used for `SiMinGapError` keying | |
-| ETSI EN 300 468 | via `dvb-si` (V1.19.1 / V1.20.1 vendored) | Table-id sets on the well-known SI PIDs; PAT/PMT/EIT section parsing | Used, not owned | Section parsing is delegated to `dvb-si`. |
+All rows are monitors: you feed packets and read the findings (`check`). Transcription: `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`. The per-indicator tables further down say how each one was proved.
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TR 101 290 V1.4.1 (2020-06) §5.2.1 Table 5.0a | Priority 1: TS sync loss 1.1, sync byte error 1.2, PAT error 1.3.a, continuity count error 1.4, PMT error 1.5.a, PID error 1.6; by design without the older PAT_error 1.3 and PMT_error 1.5, which the text says to replace by 1.3.a and 1.5.a | check | none known (not compared with the text) |
+| ETSI TR 101 290 V1.4.1 §5.2.2 Table 5.0b | Priority 2: transport error 2.1, CRC error 2.2, PCR repetition 2.3a, PCR discontinuity 2.3b, PTS error 2.5, CAT error 2.6 | check | none known (not compared with the text) |
+| ETSI TR 101 290 V1.4.1 §5.2.2 Table 5.0b | PCR accuracy error 2.4 | check | Not emitted: it needs timing of the packets on the wire to +/-500 ns, which a stream of packets does not carry; the `PcrAccuracyError` variant exists and never fires |
+| ETSI TR 101 290 V1.4.1 §5.2.3 Table 5.0c | Priority 3 table checks: NIT error 3.1 (3.1.a, 3.1.b), SI repetition error 3.2, unreferenced PID 3.4, SDT error 3.5 (3.5.b), EIT error 3.6 (3.6.b, 3.6.c), RST error 3.7, TDT error 3.8 | check | 3.2 uses one common limit for tables that `RepetitionTable` does not name; 3.1.b and 3.5.b are proved on hand-built streams only |
+| ETSI TR 101 290 V1.4.1 §5.2.3 Table 5.0c | Priority 3 buffer checks: buffer error 3.3, empty buffer error 3.9, data delay error 3.10, from a model of the buffers of the transport system target decoder | check | 3.3 by default covers overflow of the system buffer TBsys only; the main buffers of one program (video, audio, PSI) are modelled only with `Config::with_tstd_reporting`. Through the monitor 3.9 never fires (it applies to MPEG-2 video, whose buffer the monitor cannot size; it is reachable through the `Tstd` API). 3.10 uses the H.222.0 limit of 10 s for H.264, H.265, H.266 and ISO/IEC 14496 data, where TR 101 290 says 1 s. Buffer sizes by codec level are the caller's (`Config::with_tstd_levels`) |
+| ETSI TR 101 290 V1.4.1 (indicator 3.2 and the shared `SiMinGapError`), ETSI TR 101 211 V1.9.1 §4.4 | Minimum gap between two sections of the same sub-table (25 ms) and the maximum repetition intervals | check | none known (not compared with the text) |
+| ITU-T H.222.0 (08/2023) §2.4.3.3 | Continuity counter rules including the one legal duplicate packet (shared with `ts-fix` and `media-doctor` through `mpeg_ts::ts_dup`) | check | none known (not compared with the text) |
+| ITU-T H.222.0 (08/2023) §2.4.2 | Transport system target decoder: byte timing from the PCR (equations 2-4, 2-5), buffers TBn and TBsys, and with `Config::with_tstd_reporting` Bsys, Bn, MBn, EBn for one program, with the H.264, H.265 and H.266 extensions (§2.14.3.1, §2.17.2, §2.23.2) | check | Only one program is modelled; the stream's level and NAL HRD `cpb_size` are not read, so level limits come from the caller |
+
+By design: no I/O and no repair of streams (see `ts-fix`). Section parsing is done by `dvb-si` (ETSI EN 300 468).
 
 ## Feature flags
 

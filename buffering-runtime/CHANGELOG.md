@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - A source whose PCRs are more than `jitter.discontinuity` apart plays when it arrives in bursts (#5245): a step of at most twice the smaller of the last two is the spacing of the clock and not a jump. Before, each segment threw the fill away and playout never started. The documentation of `BufferController::on_chunk` now asks for every PCR of a chunk, not only the last.

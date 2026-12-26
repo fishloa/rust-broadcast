@@ -2,25 +2,73 @@
 
 [broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md)
 
-Editions are read from the module documentation of each parser. A row says which clauses the module cites, not that the whole standard is covered; each module parses the structures listed in [MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md) and no more. Status words are those of the [documentation standard](https://github.com/fishloa/rust-broadcast/blob/main/docs/DOC-STANDARD.md).
+What you can use of each standard, whether you can read or write it, and what is still missing. "nothing" means every field of the part named in the row has a type. The types are in [MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md).
 
-| Module | Standard | Edition as cited | Clauses cited | Status |
-|---|---|---|---|---|
-| `aac_asc` | ISO/IEC 14496-3 | 2001, subpart 1 | §1.5.1.1, §1.6.2.1 Table 1.8, §1.6.3.3-4 | Partial: the decoder-config record and ADTS header |
-| `ac3_syncframe` | ETSI TS 102 366 | as cited in module (version not stated) | §4.3, Annex E | Partial: syncframe information, splitters, CRC |
-| `ac4_syncframe`, `ac4_toc`, `ac4_dsi` | ETSI TS 103 190-1; TS 103 190-2 | V1.4.1; V1.3.1 | Annex G, §4.2.3 (`ac4_toc()`), Annex E (Table E.1, E.4); §6.2.1 (`ac4_toc()`), Annex E.6-E.11 | Partial: sync frame, table of contents, timing and DSI fields; no substream content |
-| `dts_core` | ETSI TS 102 114 | as cited in module | §5.3, §5.4, Tables 5-1 to 5-7 | Partial: core frame header |
-| `mhas` | ISO/IEC 23008-3; ETSI TS 101 154 | Clause 14; V2.10.1 §6.8.3 | MHAS packet framing | Partial: packet walk and `mpegh3daConfig()` location |
-| `mpeg_audio` | ISO/IEC 11172-3; ISO/IEC 13818-3 | as cited in module | §2.4.1.3, §2.4.2.3, §2.4.3.1 | Partial: frame header |
-| `h262`, `mpeg2` | ITU-T H.262 / ISO/IEC 13818-2 | as cited in module | §6.2.2.1, §6.2.2.3, §6.3.3 | Partial: sequence header, extensions, user-data walk |
-| `nal`, `rbsp`, `bitreader`, `au`, `annexb` | ITU-T H.264, H.265, H.266 | as cited in module | NAL unit syntax §7.3.1, RBSP §7.4.1 / §7.4.2, access units §7.4.1.2 / §7.4.2.4.4 / §7.4.2.4.3, Exp-Golomb §9.1 / §9.2.2 | Partial |
-| `sps` | ITU-T H.264, H.265, H.266 | as cited in module | SPS §7.3.2.1.1, VUI Annex E | Partial: the SPS fields listed in MODULES.md |
-| `slice_header` | ITU-T H.264 | V15 (08/2024) | §7.3.3, §7.3.2.2, §7.4.1.2.4 | Partial |
-| `hevc_slice_header` | ITU-T H.265 | V11 (01/2026) | §7.3.6.1-3, §7.3.2.3.1 | Partial: one layer, no screen-content coding |
-| `interlace` | ITU-T H.264, H.265 | as cited in module | H.264 §7.3.2.1.1, §D.1.3, Annex E; H.265 §D.2.3, Annex E | Partial |
-| `hdr` | ITU-T H.265 | as cited in module | D.2.28, D.2.35 | Partial: mastering display and content light level SEI |
-| `hdr10plus` | SMPTE ST 2094-40; CTA-861-H Annex S | 2020; not vendored (paywalled) | Application #4 | Partial: wire syntax follows the T.35 carriage notes |
-| `user_data` | ETSI TS 101 154; SMPTE ST 2016-1 | as cited in module | Annex B | Partial: AFD and bar data |
-| `rfc6381` | RFC 6381; ISO/IEC 14496-15:2017 | Annex E.3 | codec strings | Partial; the VVC string is evidence-grounded |
-| `av1` | AOMedia AV1 Bitstream & Decoding Process | 1.0.0 with Errata 1 | §3 onward, OBU, sequence and frame headers | Partial |
-| `vp9` | VP9 Bitstream & Decoding Process | v0.6 (de facto) | §6.2, Annex B | Partial |
+By design, for every row: no decoding of pictures or sound. The crate reads headers, parameter sets and metadata.
+
+## Video
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.264 (08/2024), H.265 (01/2026), H.266 (01/2026) | Byte streams: Annex B and length-prefixed forms, emulation prevention bytes, Exp-Golomb numbers | both | none known (not compared with the text) |
+| ITU-T H.264 (08/2024), H.265 (01/2026), H.266 (01/2026) | NAL units: the type, whether it is a key frame or a random access point | read | names for the H.266 types; the layer and temporal identifiers of the H.265 and H.266 header |
+| ITU-T H.264 (08/2024), H.265 (01/2026), H.266 (01/2026) | Access units: cut a byte stream into pictures as it arrives | read | H.266 streams without access unit delimiters, parameter sets or SEI between pictures |
+| ITU-T H.264 (08/2024) | Sequence parameter set: profile, level, constraint flags, chroma format, bit depth, size and cropping, frame number and picture order widths, interlace flags | read | number of reference frames, picture order offsets, scaling lists |
+| ITU-T H.264 (08/2024) | Video usability information: aspect ratio, overscan, colour, frame rate, reorder and buffer depth, bit rate and buffer size of each buffer (HRD) | read | chroma sample location, motion vector limits |
+| ITU-T H.264 (08/2024) | Picture parameter set: identifiers, entropy coding mode, slice groups, default reference counts, weighted prediction, deblocking control | read | initial QP, chroma QP offsets, 8x8 transform, scaling lists |
+| ITU-T H.264 (08/2024) | Slice header: every field from the first macroblock to the redundant picture count | read | the fields after it (reference lists, weights, QP) are not reported; the length of the whole header is |
+| ITU-T H.265 (01/2026) | Video parameter set: identifier and frame rate | read | layers, sub-layer buffer sizes, extensions |
+| ITU-T H.265 (01/2026) | Sequence parameter set: general profile, tier and level, chroma format, bit depth, size and conformance window, reorder depth, reference picture set counts, SAO and temporal prediction flags, temporal layers (`isobmff`) | read | levels of the sub-layers, coding block sizes, the other tool flags, range and screen content extensions |
+| ITU-T H.265 (01/2026) | Video usability information: aspect ratio, overscan, colour, default display window, frame rate, field flags, bit rate and buffer size of each buffer (HRD, highest sub-layer) | read | chroma sample location, bitstream restrictions |
+| ITU-T H.265 (01/2026) | Picture parameter set: identifiers, tiles and wavefront flags, weighted prediction, default reference counts, deblocking flags, and the flags that shape the slice header | read | QP and chroma offsets, tile sizes, scaling lists; multilayer, 3D and screen content extensions (refused) |
+| ITU-T H.265 (01/2026) | Slice segment header: its length and its picture parameter set | read | slice type, picture order count |
+| ITU-T H.266 (01/2026) | Profile, tier and level, sub-layer levels and sub-profiles, constraint flags as one bit string | read | a name for each constraint flag |
+| ITU-T H.266 (01/2026) | Sequence parameter set: chroma format, bit depth, size and conformance window, sub-layer count, field flag, colour with the full range flag, progressive and interlaced flags, time scale and picture rate, the aspect ratio code and its extended form | read | the ratio behind the other aspect ratio codes (their table is in H.274, text not held), bit rates and buffer sizes, coding tool flags |
+| ITU-T H.264 (08/2024) | SEI messages: picture structure (picture timing), recovery point | read | clock timestamps, buffering period |
+| ITU-T H.264 (08/2024) | SEI messages: mastering display and content light level (HDR10), preferred transfer characteristics (HLG) (`isobmff`) | read | writing them into an H.264 SEI unit |
+| ITU-T H.265 (01/2026) | SEI messages: picture structure and scan type (picture timing) | read | recovery point, buffering period, active parameter sets |
+| ITU-T H.265 (01/2026) | SEI messages: time code, every clock timestamp of the message | read | writing it |
+| ITU-T H.265 (01/2026) | SEI messages: mastering display colour volume and content light level (HDR10), preferred transfer characteristics (HLG) (`isobmff`) | both | none known (not compared with the text) |
+| ITU-T H.264 (08/2024), H.265 (01/2026) | Any other SEI message: its type and its payload as bytes | read | typed fields of those messages |
+| SMPTE ST 2094-40:2020, HDR10+ (Application 4) | Dynamic metadata from an H.265 SEI message or an AV1 metadata OBU, written as an H.265 SEI message | both | writing it into AV1 |
+| ETSI TS 101 154 V2.10.1 Annex B, SMPTE ST 2016-1:2009 | Active format description and bar data, from H.264 and H.265 SEI messages and MPEG-2 user data | read | writing them, pan-scan |
+| ATSC A/53 Part 4:2009 | CEA-608/708 caption data, as bytes, from H.264 and H.265 SEI messages and MPEG-2 user data (crate `cc-data` reads the captions) | read | none known (not compared with the text) |
+| ITU-T H.262 (07/1995), MPEG-2 video | Sequence header and extensions: size, aspect ratio, frame rate with its extension, profile and level, progressive flag, chroma format, display size, colour | read | bit rate, buffer size, low delay flag |
+| ITU-T H.262 (07/1995), MPEG-2 video | Picture header and coding extension: temporal reference, picture type, frame or field, top field first, repeat first field, progressive frame; user data of a picture | read | motion vector ranges, precision and the other coding flags |
+| ITU-T H.262 (07/1995), MPEG-2 video | Group of pictures header: time code, closed and broken link flags | read | writing it |
+| AV1 bitstream specification 1.0.0 with Errata 1 | OBU headers and `leb128` numbers | both | none known (not compared with the text) |
+| AV1 1.0.0 with Errata 1 | Cutting low-overhead and Annex B streams into OBUs | read | writing an Annex B stream |
+| AV1 1.0.0 with Errata 1 | Sequence header: profile, levels and tiers, size, colour, bit depth, timing, decoder model lengths, most tool flags | read | decoder buffer delays per operating point, three tool flags (filter intra, dual filter, joint compound) |
+| AV1 1.0.0 with Errata 1 | Frame header: type, visibility, size, references, order hint, tiles, base QP, global motion, tool flags | read | film grain, loop filter, CDEF, restoration and segmentation values (not reported) |
+| AV1 1.0.0 with Errata 1 | Tiles: number of columns and rows, and the bytes of each tile in a tile group | read | tile widths and heights when they are not uniform |
+| AV1 1.0.0 with Errata 1 | Metadata OBUs: content light level, mastering display, T.35 (country code and payload as bytes); the name of the other kinds | read | scalability and time code |
+| VP9 bitstream specification v0.6 (no final edition exists) | Frame header (uncompressed header) | read | writing it; by design: the compressed header, which is decoder data |
+| VP9 v0.6 Annex B | Superframe index | both | none known (not compared with the text) |
+
+Not there at all: H.266 video and picture parameter sets, picture and slice headers.
+
+HDR10+: the text of CTA-861-H Annex S, which defines the bit layout, is not held; the layout follows FFmpeg, hdr10plus_tool and a real stream.
+
+## Audio
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ISO/IEC 14496-3:2001 (the 2009 edition is held, not compared field by field), AAC | `AudioSpecificConfig`: object type, sampling rate, channel configuration, HE-AAC (SBR, PS) signalling, frame length; the rest of the record as bytes | both | channel layouts in a program config element, names of object types above 31 |
+| ISO/IEC 13818-7:2004, AAC in ADTS | Frame header: profile, rate, channels, frame length, buffer fullness, number of blocks, CRC present | both | checking the CRC, writing a header with CRC, MPEG version, private and copyright bits |
+| ETSI TS 102 366 V1.4.1, AC-3 | Frame header: rate, frame size, stream identification and mode, channel mode, LFE, dialogue level, compression, downmix levels, Dolby Surround mode; frame CRC; cutting into frames | read | time codes, language and room type, second programme of dual mono |
+| ETSI TS 102 366 V1.4.1 Annex E, E-AC-3 | Frame header: substream type and number, rate, blocks, channel mode, LFE, channel map, stream mode, dialogue level, compression, downmix levels, Dolby Surround mode; frame CRC; cutting into frames and access units | read | Atmos (JOC) extension, programme mixing metadata, second programme of dual mono |
+| ETSI TS 103 190-1 V1.4.1 Annex G, AC-4 | Sync frame and its CRC | both | writing the CRC |
+| ETSI TS 103 190-2 V1.3.1, AC-4 | Table of contents (`ac4_toc`) of bitstream versions 0, 1 and 2: presentations, substream groups, channel and object layouts, languages, bit rates; versions 0 and 1 are not checked against a real stream | both | none known (not compared with the text) |
+| ETSI TS 103 190-2 V1.3.1 Annex E, AC-4 | Decoder specific information (`dac4`), version 1 presentations | both | presentations of version 0 (kept as bytes) |
+| ETSI TS 102 114 V1.6.1, DTS | Core frame header: blocks, frame size, channel layout, rate, bit rate, LFE; cutting into frames | read | extension substreams (DTS-HD), user-defined channel layouts, the other flags of the header |
+| ISO/IEC 23008-3, MPEG-H (text not held; packet framing from ETSI TS 101 154 V2.10.1 and real streams) | MHAS packets: type, and payload as bytes; finding the configuration packet | read | the fields of the configuration, packet labels |
+| ISO/IEC 11172-3:1993, ISO/IEC 13818-3:1997, MPEG-1/2/2.5 audio | Frame header: version, layer, rate, bit rate, channel count, frame length | read | joint stereo mode, CRC, copyright and emphasis flags |
+| LAME tag (de facto) | Encoder name, encoder delay and padding, for gapless playback | read | frame count and seek table of the Xing header |
+
+## Codec strings and configuration boxes
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| RFC 6381, ISO/IEC 14496-15:2017 Annex E | Codec strings `avc1`, `hvc1`, `mp4a.40` | write | reading a string; by design: `av01`, `vp09` and `ac-4` strings, which crate `isobmff` writes |
+| ISO/IEC 14496-15:2022 (text not held; from FFmpeg and GPAC files) | Codec string `vvc1` | write | none known (not compared with the text) |
+| ISO/IEC 14496-15:2017 | Configuration records from parameter sets (`isobmff`): `avcC`, `hvcC`, `vvcC` | write | the profile record of `vvcC`; by design: the boxes themselves, crate `isobmff` |

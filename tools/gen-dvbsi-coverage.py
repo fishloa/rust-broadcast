@@ -223,6 +223,14 @@ def md_link(path: Path, text: str | None = None) -> str:
 # ──────────────────────── sources of truth ─────────────────────────
 
 
+TYPED = "Every field"
+ONE_PART_BYTES = "One part as bytes"
+BYTES = "Body as bytes"
+OPT_IN = "Opt-in"
+OPT_IN_ONE_PART_BYTES = "Opt-in, one part as bytes"
+KEEPS_BYTES = {ONE_PART_BYTES, BYTES, OPT_IN_ONE_PART_BYTES}
+
+
 @dataclass
 class Impl:
     """One implemented wire structure."""
@@ -233,7 +241,7 @@ class Impl:
     rust_type: str
     module: Path
     dispatched: bool = True
-    status: str = "Full"
+    status: str = TYPED
     note: str = ""
     cite: str = ""
     extra: dict = field(default_factory=dict)
@@ -311,7 +319,7 @@ def load_tables() -> list[Impl]:
                 ty,
                 f,
                 False,
-                status="Full",
+                status=TYPED,
                 note="typed view of the DSM-CC 0x3E range; reach it with `AnyTableSection::parse_as`",
                 cite=citation(module_doc(f)),
             )
@@ -321,7 +329,7 @@ def load_tables() -> list[Impl]:
     for i in out:
         key = rel(i.module).removeprefix("src/")
         if key in TABLE_PARTIAL:
-            i.status = "Partial"
+            i.status = ONE_PART_BYTES
             i.note = TABLE_PARTIAL[key]
     return out
 
@@ -342,7 +350,7 @@ NOTES = {
     "descriptors/data_broadcast_id.rs": "`typed_selector()` types data_broadcast_id 0x000A, 0x000B, 0x00F0 and 0x00F1; ids without a defined selector are bytes",
 }
 
-# Sections whose payload is deliberately kept as bytes (status Partial, note shown).
+# Sections whose payload is deliberately kept as bytes (status ONE_PART_BYTES, note shown).
 TABLE_PARTIAL = {
     "tables/iso14496_section.rs": "payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) kept as bytes by design: the header layout is in the `SLConfigDescriptor` of the stream",
     "tables/metadata_section.rs": "`metadata_byte`s (the metadata Access Unit) kept opaque",
@@ -381,7 +389,7 @@ def load_descriptors() -> tuple[list[Impl], list[Impl]]:
             if key not in consts:
                 raise GenError(f"{rel(f)}: cannot find the TAG const for private descriptor {ty}")
             tag = consts[key]
-        private.append(Impl("private", [(tag, tag)], variant, ty, f, False, status="Opt-in", cite=citation(module_doc(f))))
+        private.append(Impl("private", [(tag, tag)], variant, ty, f, False, status=OPT_IN, cite=citation(module_doc(f))))
     if not public or not private:
         raise GenError("declare_descriptors! yielded an empty dispatched or private list")
     return public, private
@@ -490,7 +498,7 @@ def load_mpeg2_extension() -> list[Impl]:
                 variant,
                 f,
                 True,
-                status="Typed-opaque" if opaque else "Full",
+                status=BYTES if opaque else TYPED,
                 note=OPAQUE_EXT_NOTES.get(variant, "payload kept as bytes (its syntax is defined in ISO/IEC 23008-3)") if opaque else "",
                 cite=citation(module_doc(f)),
             )
@@ -532,7 +540,7 @@ def apply_partial(impls: list[Impl]) -> None:
         i = by_file.get(key)
         if i is None:
             raise GenError(f"PARTIAL note for src/{key}, which is not a descriptor module")
-        i.status = "Opt-in, partial" if i.namespace == "private" else "Partial"
+        i.status = OPT_IN_ONE_PART_BYTES if i.namespace == "private" else ONE_PART_BYTES
         i.note = note
 
 
@@ -720,7 +728,13 @@ def render_docs_index() -> list[str]:
 
 # Standards dvb-si implements, in display order. `match` selects the
 # allocations.tsv rows (by `standard` prefix) whose implemented/total ratio
-# gives the status; standards with no allocation list carry a fixed status.
+# says what is typed; standards with no allocation list carry a fixed
+# (read / write, still missing).
+# What docs/DOC-STANDARD.md wants where nobody compared the structure with the text
+# element by element. The dispatch lists prove that a type exists, not that.
+NOT_COMPARED = "none known (not compared with the text)"
+SCOPED = ("both", NOT_COMPARED)
+
 STANDARDS = [
     {
         "id": "ETSI EN 300 468",
@@ -732,7 +746,7 @@ STANDARDS = [
     {
         "id": "Rec. ITU-T H.222.0 \\| ISO/IEC 13818-1",
         "title": "MPEG-2 Systems — PSI and descriptors",
-        "edition": "08/2023 text (clause numbers in COVERAGE.md); MPEG-H 3D audio descriptors 06/2021",
+        "edition": "08/2023, MPEG-H 3D audio descriptors 06/2021",
         "scope": "PAT, CAT, PMT, TSDT; Table 2-45 descriptors; Table 2-110 extension descriptors",
         "match": ["ITU-T H.222.0"],
     },
@@ -766,7 +780,7 @@ STANDARDS = [
     },
     {
         "id": "ETSI TS 102 727",
-        "title": "DVB-MHP 1.1.3",
+        "title": "DVB-MHP 1.2.2",
         "edition": "V1.1.1 (descriptor subset)",
         "scope": "DVB-J application + location AIT descriptors, XAIT_location, XAIT_PID",
         "match": ["ETSI TS 102 727"],
@@ -803,57 +817,64 @@ STANDARDS = [
         "id": "ETSI TS 101 154",
         "title": "Audio/video coding in DVB",
         "edition": "V2.10.1",
-        "scope": "PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); AVS private_data_specifier rules",
-        "fixed": "Partial",
+        "scope": "names of the PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); the private scope AVS descriptors need",
+        "fixed": ("read", NOT_COMPARED),
     },
     {
         "id": "ETSI TS 101 162",
         "title": "DVB identifiers",
-        "edition": "registry data from TSDuck (see registries/README.md)",
-        "scope": "CA_system_id and private_data_specifier value → name lookups",
-        "fixed": "Partial",
+        "edition": "registry data from TSDuck, no edition",
+        "scope": "names of CA_system_id and private_data_specifier values",
+        "fixed": ("read", "names of the other identifiers (bouquet, network, platform)"),
     },
     {
         "id": "NorDig Unified Requirements",
         "title": "Nordic IRD requirements",
         "edition": "v3.2.2 (2025-11)",
         "scope": "logical channel descriptor v1 (0x83) + v2 (0x87), PDS 0x00000029",
-        "fixed": "Full (scoped)",
+        "fixed": SCOPED,
     },
     {
         "id": "EACEM / D-Book",
         "title": "Logical channel numbering",
-        "edition": "private (PDS 0x00000028); EACEM TR-030 is not held",
-        "scope": "logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the held NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`)",
-        "fixed": "Full (scoped)",
+        "edition": "EACEM TR-030, text not held",
+        "scope": "logical_channel descriptor (0x83, PDS 0x00000028) with its 10-bit channel number, from real captures",
+        "fixed": SCOPED,
     },
     {
         "id": "GY/T 270-2013",
         "title": "China DTV closed captions",
         "edition": "2013",
         "scope": "caption_service_descriptor (0x86), `StreamType::ChinaClosedCaption`",
-        "fixed": "Full (scoped)",
+        "fixed": SCOPED,
     },
     {
         "id": "GY/T 420-2025, GY/T 422-2025",
         "title": "China UHD encapsulation / multi-audio",
         "edition": "2025",
         "scope": "AVS2_video (0x40 under 'AVSV'), AVS3_video; GY/T 422 audio_preselection profile",
-        "fixed": "Full (scoped)",
+        "fixed": SCOPED,
+    },
+    {
+        "id": "T/AI 109.7-2024",
+        "title": "AVS2 audio transport",
+        "edition": "2024",
+        "scope": "AVS2_audio descriptor (0xD3)",
+        "fixed": ("both", "`anc_data_block()`, kept as bytes (defined in a standard that is not held)"),
     },
     {
         "id": "T/AI 109.6-2022, T/AI 109.7-2024",
         "title": "AVS3 media format / audio transport",
         "edition": "2022 / 2024",
-        "scope": "AVS3_video (0xD1), AVS3_audio (0xD2), AVS2_audio (0xD3)",
-        "fixed": "Full (scoped)",
+        "scope": "AVS3_video (0xD1) and AVS3_audio (0xD2) descriptors",
+        "fixed": SCOPED,
     },
     {
         "id": "T/UWA 012.2-2023",
         "title": "UWA UHD TS encapsulation",
         "edition": "2023",
         "scope": "older AVS3 video descriptor (tag 62)",
-        "fixed": "Full (scoped)",
+        "fixed": SCOPED,
     },
 ]
 
@@ -947,18 +968,38 @@ def ids_covered(m: Model) -> int:
     return len(ids)
 
 
-def standard_status(m: Model, s: dict) -> tuple[str, int, int]:
+def standard_rows(m: Model, s: dict) -> list[tuple[str, str, str]]:
+    """(what you can use, read / write, still missing) for one standard."""
     if "fixed" in s:
-        return s["fixed"], 0, 0
+        return [(s["scope"], *s["fixed"])]
     rows = [a for a in m.allocs if any(a.standard.startswith(p) for p in s["match"])]
-    done = sum(1 for a in rows if m.impl_for(a))
     if not rows:
         raise GenError(f"standard {s['id']} matches no allocations.tsv rows")
-    if done == len(rows):
-        return "Full", done, len(rows)
-    if done == 0:
-        return "Not implemented", done, len(rows)
-    return "Partial", done, len(rows)
+    typed, inner, untyped = 0, [], []
+    for a in rows:
+        i = m.impl_for(a)
+        name = f"{re.split(r' [(]', a.name, maxsplit=1)[0]} ({fmt_code(a.lo, a.hi)})"
+        if i is None:
+            untyped.append(name)
+        elif i.status in KEEPS_BYTES:
+            part = "body" if i.status == BYTES else re.split(r" (?:kept|typed)\b", i.note, maxsplit=1)[0]
+            inner.append((name, part))
+        else:
+            typed += 1
+    if not typed:
+        raise GenError(f"standard {s['id']} has no fully typed row")
+    share = "" if typed == len(rows) else f": {typed} of its {len(rows)} codes, all but those of the next rows"
+    out = [(f"{s['scope']}{share}", "both", NOT_COMPARED)]
+    if inner:
+        names = ", ".join(name for name, _ in inner)
+        parts: dict[str, list[str]] = {}
+        for name, part in inner:
+            parts.setdefault(part, []).append(name)
+        missing = "; ".join(f"{part} of {', '.join(names)}" for part, names in parts.items())
+        out.append((f"{names}: the other fields, and one part as bytes", "both", f"typed fields for: {missing}"))
+    if untyped:
+        out.append((f"{', '.join(untyped)}: the body, as bytes", "both", "typed fields"))
+    return out
 
 
 def counts(m: Model) -> dict:
@@ -1010,13 +1051,12 @@ def at_a_glance_rows(c: dict) -> list[tuple[str, str]]:
 
 def standards_table(m: Model, link_prefix: str) -> list[str]:
     out = [
-        "| Standard | Title | Edition implemented | Scope covered | Status |",
-        "|---|---|---|---|---|",
+        "| Standard and edition | What you can use | Read / write | Still missing |",
+        "|---|---|---|---|",
     ]
     for s in STANDARDS:
-        st, done, total = standard_status(m, s)
-        tally = f" ({done}/{total} allocated codes)" if total else ""
-        out.append(f"| {s['id']} | {s['title']} | {s['edition']} | {s['scope']} | {st}{tally} |")
+        for row in standard_rows(m, s):
+            out.append(f"| {s['id']}, {s['title']}; {s['edition']} | {' | '.join(row)} |")
     return out
 
 
@@ -1031,12 +1071,12 @@ def glance_block(m: Model, link_prefix: str) -> list[str]:
     out += standards_table(m, link_prefix)
     out += [
         "",
-        "Status: **Full** = every code the edition allocates is typed; **Partial** = some are"
-        " (the tally counts allocated codes, so a single untyped one shows); **Full (scoped)** ="
-        " typed, but only decoded inside the private_data_specifier / registration scope the standard"
-        " requires (opt in via `DescriptorRegistry`); **Not implemented** = bytes are preserved"
-        " but not typed. Every count above is generated by `tools/gen-dvbsi-coverage.py` from the"
-        " crate's dispatch lists and CI fails if it goes stale.",
+        "Where a part is kept as bytes nothing is lost: it is written back as it was read."
+        " The GY/T, T/AI, T/UWA, NorDig and EACEM descriptors are read only inside their private scope,"
+        " enabled on a `DescriptorRegistry`."
+        " By design: no decoding of the pictures, sound or applications the tables describe."
+        " Generated by `tools/gen-dvbsi-coverage.py` from the crate's dispatch lists; CI fails if it goes"
+        " stale.",
     ]
     return out
 
@@ -1225,9 +1265,9 @@ def render_coverage(m: Model) -> str:
         "text; **Source cites** is what the module's own doc comment says (see the",
         "[citation cross-check](#citation-cross-check) for disagreements). Status legend:",
         "",
-        "- **Full** — typed struct, symmetric `Parse`/`Serialize`, round-trip tested, auto-dispatched.",
-        "- **Partial** — typed, but a nested sub-structure is deliberately kept as bytes (reason given).",
-        "- **Typed-opaque** — dispatched to its own type, whose payload is a byte run defined by another standard.",
+        "- **Every field** — typed struct, symmetric `Parse`/`Serialize`, round-trip tested, auto-dispatched.",
+        "- **One part as bytes** — typed, but a nested sub-structure is kept as bytes (the row names it).",
+        "- **Body as bytes** — dispatched to its own type, whose payload is a byte run defined by another standard.",
         "- **Opt-in** — typed, but only decoded inside the private_data_specifier / registration scope",
         "  its standard requires; enable it on a `DescriptorRegistry`.",
         "- **Not implemented** — the bytes are preserved (round-trip stays lossless) but not typed.",

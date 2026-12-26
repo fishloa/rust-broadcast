@@ -33,12 +33,14 @@ Typical users: SDI-over-IP monitors, capture analysers, and test tooling for con
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| SMPTE ST 2022-6 "Transport of High Bit Rate Media Signals over IP Networks (HBRMT)" | 2012 (vendored) | §6.4 High Bit Rate Media Payload Header (fixed 4 bytes, video source format, video timestamp, extension). §6.2/§6.3/§6.5 are transcribed in `docs/` but are RTP framing and opaque media payload | Full for the payload header | Reserved-bit and defined-code policy is documented on `PayloadHeader::validate` |
-| SMPTE ST 2022-7 "Seamless Protection Switching of RTP Datagrams" | 2019 (vendored) | §4 definitions, §6 datagram copies, §7 receiver classes (Table 1) and startup `PT`; Annex A's (informative) timestamp correlation is not used, copies are matched by their identity (§6) | Reception (`seamless`), every Table 1 class at any packet rate and frame size | The selection method is the implementer's (§7 Note): first copy wins, a hole waits `max_skew`. Tested on two paths derived from a real ffmpeg RTP stream (with skew to the exact Table 1 edge, reordering and both wraps), a real ffmpeg ST 2110-20 stream, every preset at its packet rate, and synthetic streams checked against the source index each datagram carries: windows wider than half and than the whole sequence space, frames of up to 80 000 packets, an 8K stream at the class A edge, paths lagging by whole wraps, timestamp jumps in both directions, pauses, sender restarts, stray SSRCs and RTCP; no public ST 2022-7 capture exists. Spec grounding in `private/specs-verified/smpte/st2022/st2022-7-hitless.md` |
-| SMPTE ST 2022-5 (FEC) | n/a | Referenced by ST 2022-6 §7.1 for interoperability limits only | Not implemented | |
-| IETF RFC 3550 (RTP) | RFC 3550 | RTP fixed header | Not implemented here | Read through `rtp-packet` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE ST 2022-6:2012 (HBRMT) | The High Bit Rate Media Payload Header: extension length, frame count, video source id, timestamp reference, scrambling, FEC use, clock frequency, video source format (map, frame, frame rate, sample), video timestamp, and the header extension as a tag, length, value chain (§6.4); the SDI payload stays opaque bytes | both | none known (not compared with the text) |
+| SMPTE ST 2022-7:2019 (seamless protection switching) | Receive and merge two or more copies of an RTP stream: copies are matched by identity (§6), a lost datagram waits `max_skew` of its receiver class (§7, Table 1), a startup window, every run of lost packets reported | merge | The informative timestamp correlation of Annex A is not used; the choice among copies is the implementer's (§7 note): first copy wins |
+
+Tested on two paths derived from a real ffmpeg RTP stream (skew to the exact Table 1 edge, reordering, both wraps), a real ffmpeg ST 2110-20 stream, every preset at its packet rate, and synthetic streams checked against the source index each datagram carries. No public ST 2022-7 capture exists. Spec grounding: `private/specs-verified/smpte/st2022/st2022-7-hitless.md`.
+
+Not there at all: ST 2022-5 FEC (named in ST 2022-6 §7.1 for interoperability limits only). By design: the RTP fixed header is read through `rtp-packet`; the SDI payload (video, embedded audio, VANC, HANC) is not interpreted; the merged output is not paced.
 
 ## Features
 

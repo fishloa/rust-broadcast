@@ -62,7 +62,13 @@ Layers, damage semantics and design notes: [docs/COVERAGE.md](https://github.com
 
 ## Standards
 
-Architecture crate with no wire format. It touches ISO/IEC 13818-1 (90 kHz time base, Reference), SCTE 35, DASH `emsg` and HLS `EXT-X-DATERANGE` as `timed-metadata` events, and SMPTE ST 2022-7 through `st2022`. The table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md).
+Architecture crate with no wire format of its own; the table is the standards it touches (the detail is in [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md)).
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ISO/IEC 13818-1 (edition not recorded) | The 90 kHz time base of the event log, with 33-bit PTS wrap-unroll through `timed-metadata` | convert | no container parsing (`transmux`) |
+| ANSI/SCTE 35, DASH `emsg`, HLS `EXT-X-DATERANGE` | Timed events stored as `timed_metadata::TimedEvent`, anchored by media time or segment, never given an invented time | both | the conversions are `timed-metadata`'s |
+| SMPTE ST 2022-7:2019 | `MergePolicy::Hitless2022_7` hands each message to `st2022`'s `SeamlessMerger`; `ByteMerge::take_damage` reports lost packets | merge | the merging is `st2022`'s; this crate maps sources to paths and bounds the queue |
 
 ## Feature flags
 

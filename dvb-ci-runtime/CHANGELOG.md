@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - A closed output pipe (`ci-probe ... | head`) ends the tool quietly with success instead of panicking in `println!`, through `broadcast_common::cli_pipe::quiet_on_closed_pipe` (#5277).

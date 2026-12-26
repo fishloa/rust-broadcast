@@ -37,11 +37,11 @@ It does **not**:
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|----------|---------|-----------------|--------|-------|
-| SMPTE ST 12-1 - Time and Control Code | 2014 (vendored spec verified; revision of 12M-1:2008) | Sections 8.1-8.5 (numeric code, drop/color frame flags, binary group flags, Table 1 binary-group usage), section 9.2 (LTC codeword, Tables 2-4 bit positions, Table 3 rate-dependent flag bits, sync word `0xFCBF`) | Partial (LTC codeword only) | Section 9.3 biphase waveform, section 10 VITC, section 11 and 12 not implemented |
-| SMPTE ST 12-2 - Transmission of Time Code in the Ancillary Data Space | 2014 (vendored) | none | Not implemented | Transport of timecode inside ANC; see `st291` for the ANC packet container |
-| SMPTE ST 12-3 - Time Code for High Frame Rate Signals | 2016 (vendored) | none | Not implemented | |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE ST 12-1:2014 | The 80-bit LTC codeword: BCD time address, drop frame and colour frame flags, the four rate-dependent flag bits (resolved against a caller-supplied `FrameRate`), eight binary groups and their usage, the sync word `0xFCBF` (§8.1 to §8.5, §9.2, Tables 1 to 4) | both | none known (not compared with the text) |
+
+Not there at all: the biphase waveform (§9.3), VITC (§10), the LTC and VITC relationship (§11), SMPTE ST 12-2:2014 (time code in ANC packets; see `st291` for the ANC container) and ST 12-3:2016 (high frame rate time code). The codeword carries no frame rate, so the crate cannot detect one.
 
 ## Features
 

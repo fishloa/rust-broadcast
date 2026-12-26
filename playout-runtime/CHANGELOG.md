@@ -8,6 +8,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 - `Schedule::with_timescale` and `Schedule::timescale`: a schedule can declare the unit of its `planned_start` values. `next_transition` then converts the `Playhead` into it (rounding down: an entry is active from exactly its start), so the same instant gives the same answer on any timescale. A schedule without a declared timescale reads the playhead's ticks as before (#5216).
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `Schedule`'s `Deserialize` runs `push`, so an out-of-order or equal `planned_start` is refused with the constructor's `OutOfOrder` error instead of silently skipping entries; the JSON form of a valid schedule is unchanged (#5216).

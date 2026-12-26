@@ -32,21 +32,19 @@ cross-reload playlist rules are in [`HlsReloadState`].
 
 CMAF checks: `ContainerCodecChecker` reads CMAF tracks as ISOBMFF (and, under `test-support`, the `check_container_codec` convenience); the segment-level CMAF rules live in `transmux::validate` (accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; constraints from DASH-IF IOP v4.3 and CTA-5001-E, no ISO/IEC 23000-19 clause claimed).
 
-Editions are the ones cited in the module docs; the ISO/IEC 23009-1:2026
-transcriptions live under `private/specs-verified/dash/23009-1/` (the standard
-itself is not vendored, so the edition is marked unverified); ISO/IEC
-14496-12:2026 and 14496-15:2017 are in the private repo and verified.
+What you can use of each standard, what is still missing from that part, and
+what the crate does with it. Editions are the ones cited in the module docs.
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) (vendored; verified) | §2.4.3.2 sync byte; §2.4.3.3 continuity_counter and legal duplicates (`mpeg_ts::ts_dup`); §2.4.3.5 PCR; §2.4.3.7 PTS/DTS and the forbidden `PTS_DTS_flags == 01`; §2.4.4 PAT/PMT versioning; Table 2-34 stream_type | Full for the listed checks | `SyncByteCheck`, `CcAnomalyCheck`, `PcrCheck`, `PtsCheck`, `PatPmtVersionCheck`. |
-| ETSI TR 101 290 | V1.4.1 (vendored; verified) | PCR discontinuity (2.3b) from the PCR value stream; full indicator set in `watch` via `dvb-conformance` | Partial | 2.3a is not emitted in file mode (every forward step over 100 ms without the indicator is already 2.3b); 2.4 `PCR_accuracy_error` is not computable (see `dvb-conformance`). |
-| ANSI/SCTE 35 | 2023r1 (vendored; verified) | `splice_insert` out/in pairing, duplicate open "out"s (`Scte35Check`) | Partial: `splice_insert` | |
-| ITU-T H.264 / H.265 | vendored (editions per `private/specs-md/INDEX.md`) | §7.4 / §E.2.1 SPS decode via `transmux`: stream_type vs actual codec, VUI frame rate, parameter sets before IDR/IRAP, interlace (`frame_mbs_only_flag`) | Partial: the fields named | Codec bitstreams are never decoded beyond headers. |
-| ISO/IEC 14496-12:2026 / 14496-15:2017 | 14496-12:2026 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`); 14496-15:2017 (vendored; §4.3.2-4.3.3, 5.3.3, 5.4.1-5.4.3, 8.3.3, 8.4.1-8.4.3 transcribed from the page images under `private/specs-verified/mpeg/isobmff/`) | `avcC`/`hvcC` profile/level/chroma/bit-depth vs in-band SPS; sample-entry dims vs SPS dims; no Annex B start codes in samples (`check_container_codec`) | Partial | |
-| RFC 8216bis (HLS) | draft-pantos-hls-rfc8216bis-22 (vendored: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`, 1 May 2026) | Structured parse via `broadcast_hls::MediaPlaylist` plus 8 media rules, and a tolerant `broadcast_hls::MasterPlaylist` read with media-doctor-owned alternate-rendition rules (§4.4.6.1, §4.4.6.1.1, §4.4.6.2, §4.4.6.3) | Partial | See below and "Deferred manifest rules". |
-| ISO/IEC 23009-1 (DASH MPD) | ISO/IEC 23009-1:2026 (transcribed under `private/specs-verified/dash/23009-1/`; the standard itself is not vendored, edition unverified) | Structured parse via `broadcast_dash::Mpd` plus 6 rules | Partial | The ISO/IEC 23009-1 §8 interoperability points are not vendored, so no rule is written for them. |
-| ETSI TS 103 285 (DVB-DASH) | V1.4.1 (vendored: `private/specs/etsi_ts_103_285_v01.04.01_dvb_mpeg_dash_profile.pdf`) | 24 clause 4 rules (`DvbDashRule`) on an MPD whose `@profiles` names `urn:dvb:dash:profile:dvb-dash:2014` or `2017` | Partial | Clauses 4.1, 4.2.2, 4.2.4, 4.2.5, 4.2.7, 4.2.8, 4.2.9, 4.4, 4.5 and 4.7.2; the rest is under "Deferred manifest rules". |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Checks on a TS file: sync byte, continuity counter and legal duplicates, PCR, PTS and DTS including the forbidden `PTS_DTS_flags == 01`, PAT and PMT versioning, `stream_type` (§2.4.3.2, §2.4.3.3, §2.4.3.5, §2.4.3.7, §2.4.4, Table 2-34): `SyncByteCheck`, `CcAnomalyCheck`, `PcrCheck`, `PtsCheck`, `PatPmtVersionCheck` | check | T-STD buffer model |
+| ETSI TR 101 290 V1.4.1 | PCR discontinuity (indicator 2.3b) from the PCR values; the whole indicator set in `watch` through `dvb-conformance` | check | In file mode: 2.3a is not emitted (a forward step over 100 ms without the indicator is already 2.3b); 2.4 `PCR_accuracy_error` cannot be computed |
+| ANSI/SCTE 35 2023r1 | `splice_insert` out and in pairing and duplicate open "out" cues (`Scte35Check`) | check | Rules for the other splice commands |
+| ITU-T H.264, H.265 (editions per `private/specs-md/INDEX.md`) | Stream type against the real codec, VUI frame rate, parameter sets before an IDR or IRAP picture, interlace flag (§7.4, §E.2.1), read through `transmux` | check | Anything beyond these fields; bitstreams are never decoded past the headers |
+| ISO/IEC 14496-12:2026, ISO/IEC 14496-15:2017 | `avcC` and `hvcC` profile, level, chroma and bit depth against the in-band SPS; sample entry size against the SPS size; no Annex B start codes in samples (`check_container_codec`) | check | Other codec configuration boxes |
+| IETF draft-pantos-hls-rfc8216bis-22 (1 May 2026) | Media playlist rules (over `broadcast_hls::MediaPlaylist`) and alternate rendition rules of a master playlist (§4.4.6.1 to §4.4.6.3) | check | The rules listed under "Deferred manifest rules" below, which need fetched segments |
+| ISO/IEC 23009-1:2026 (text not held; rules follow the transcription under `private/specs-verified/dash/23009-1/`) | MPD rules (over `broadcast_dash::Mpd`) | check | The §8 interoperability points (text not held); the deferred rules below |
+| ETSI TS 103 285 V1.4.1 | The 24 rules of clause 4 (`DvbDashRule`) on an MPD whose `@profiles` names `urn:dvb:dash:profile:dvb-dash:2014` or `2017` | check | Clauses 4.1, 4.2.2, 4.2.4, 4.2.5, 4.2.7, 4.2.8, 4.2.9, 4.4, 4.5 and 4.7.2 are covered; the rest is under "Deferred manifest rules" |
 
 ## Feature flags
 

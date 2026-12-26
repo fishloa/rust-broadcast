@@ -41,6 +41,7 @@ All notable changes to dash-runtime will be documented in this file.
 ### Changed
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ## [0.9.2] - 2026-12-19
 

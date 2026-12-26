@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SmoothClientConfig::{max_streams, max_chunks, max_inflight_fragments}` (and `SmoothTuning`, each with a `with_*` setter) bound the streams played (8/16/32/64 by profile), the chunks all plans hold (100 000/200 000/800 000/3 200 000) and the fragment fetches outstanding (4/8/16/32; a stream whose first fragment is missing goes first) (#5193). Over a limit the first video and the first audio stream with a playable codec are kept, then the others in manifest order; the rest are left out and reported as one `Damage` (`TrackDropped`, cause `LimitExceeded`). A 291 KB manifest of 1000 streams took 2 GB and started 1000 fetches at once; it takes 17 MiB and 8 streams.
 - `SmoothClientConfig::max_copy_lag` (and `SmoothTuning`, `with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live manifest may be behind (#5193).
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - A live source that goes back onto times already listed (an encoder set back by 8 s) is marked with one `Output::Discontinuity`, before the first chunk played of the new timeline (#5254). It is still waited out like an old copy, so playback never goes back; it is told from one by its list, which begins with one chunk and grows from there, while a copy is as long as the lists before it. Going back by one chunk only, or an origin that slides its whole list back, still looks like a copy and is not marked.

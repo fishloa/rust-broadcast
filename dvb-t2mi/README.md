@@ -33,11 +33,15 @@ are skipped, never mis-decoded).
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI TS 102 773, *DVB-T2 Modulator Interface (T2-MI)* | V1.4.1 (vendored; verified) | §5.1 packet header; §5.2.1 to §5.2.12 all 12 packet types (BBFrame 0x00, aux I/Q 0x01, arbitrary cells 0x02, L1-current 0x10, L1-future 0x11, P2 bias 0x12, timestamp 0x20, individual addressing 0x21, FEF null 0x30, FEF I/Q 0x31, FEF composite 0x32, FEF sub-part 0x33); Annex A CRC-32 | Full | Unknown/reserved `packet_type` values fall through to `AnyPayload::Unknown` with bytes preserved. |
-| ETSI TS 101 191, *DVB mega-frame for SFN synchronization* | V1.4.1 (vendored; verified) | §6.1 individual addressing functions 0x00-0x06 (time offset, frequency offset, power, private data, cell id, enable, bandwidth), the function bodies TS 102 773 §5.2.8.1 defers to | Full (Tables 7-13); the MIP/mega-frame parts are out of scope | `function_length` counts the whole `function()` incl. its 2-byte header (TS 102 773 §5.2.8.2.0, confirmed on a real capture); `ch_bandwidth` is 7 bits per Table 13 despite "8-bit" prose. |
-| ETSI EN 302 755, *DVB-T2 frame structure, channel coding and modulation* | V1.4.1 (vendored; verified) | §7.2 L1-pre and L1-post signalling structures and their coded-value enums | Full for L1-pre/L1-post parsing | Used by `L1CurrentPayload`/`L1FuturePayload::l1_pre()` / `l1_post()`. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TS 102 773 V1.4.1 | The 6-byte T2-MI packet header and the Annex A CRC-32 (§5.1) | both | none known (not compared with the text) |
+| ETSI TS 102 773 V1.4.1 | All 12 packet types of §5.2 as typed payloads: baseband frame, auxiliary stream I/Q, arbitrary cells, L1-current, L1-future, P2 bias balancing cells, DVB-T2 timestamp, individual addressing, FEF null, FEF I/Q, FEF composite, FEF sub-part | both | The data they carry stays bytes: baseband frame, auxiliary I/Q samples, arbitrary cell data, FEF I/Q and sub-part data. An unknown `packet_type` is `AnyPayload::Unknown` with its bytes kept |
+| ETSI TS 102 773 V1.4.1 §6.1.1 | Finding T2-MI in a Transport Stream: PID-filtered reassembly of packets with CRC check, and recovery of the inner Transport Stream through `dvb-bbframe` (feature `ts`) | read | Frames with null-packet deletion set are skipped, never decoded |
+| ETSI TS 101 191 V1.4.1 §6.1 (Tables 7 to 13) | The individual addressing functions: time offset, frequency offset, power, private data, cell id, enable, bandwidth; by design without the mega-frame initialisation packet (MIP) and the rest of the SFN synchronisation | both | none known (not compared with the text) |
+| ETSI EN 302 755 V1.4.1 §7.2 | L1-pre and L1-post signalling carried in the L1-current and L1-future packets: every configurable and dynamic field, with coded values as enums | both | The extension blocks of L1-post keep their content as bytes |
+
+By design: no modulation and no decoding of the inner stream's SI (see `dvb-si`). `function_length` counts the whole `function()` including its 2-byte header (TS 102 773 §5.2.8.2.0, confirmed on a real capture); `ch_bandwidth` is 7 bits per Table 13 although the prose says 8.
 
 ## Feature flags
 

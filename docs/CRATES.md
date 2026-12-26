@@ -279,9 +279,9 @@ Parses and builds T2-MI packets (BBFrame, L1-current/future, FEF, timestamp, ind
 
 #### dvb-conformance
 
-Feeds TS packets through the TR 101 290 indicator set on a caller-supplied clock: priority 1 (1.1-1.6), priority 2 (2.1-2.3b, 2.5-2.6) and priority 3 (3.1-3.10, with a partial T-STD buffer model for 3.3/3.9/3.10). Indicator 2.4 (PCR accuracy) is not emitted.
+Feeds TS packets through the TR 101 290 indicator set on a caller-supplied clock: priority 1 (1.1-1.6), priority 2 (2.1-2.3b, 2.5-2.6) and priority 3 (3.1-3.10, with a one-program T-STD buffer model for 3.3/3.9/3.10). Indicator 2.4 (PCR accuracy) is not emitted.
 
-- **Standards:** ETSI TR 101 290 V1.4.1 (2020-06) Tables 5.0a/b/c; partial ISO/IEC 13818-1 T-STD buffer model
+- **Standards:** ETSI TR 101 290 V1.4.1 (2020-06) Tables 5.0a/b/c; ISO/IEC 13818-1 T-STD buffer model of one program
 - **Cargo description:** ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines), with an H.222.0 T-STD buffer model.
 - **Version (in-tree):** 17.5.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-pes`](#mpeg-pes), [`mpeg-ts`](#mpeg-ts)

@@ -5,6 +5,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - Digest: a server offering `qop="auth,auth-int"` is answered with `auth`, whatever the request body (#5152). `http-auth` 0.1 took `auth-int` over `auth` whenever it was given a body, which `RequestContext::new` always did (`Some(&[])`), and then hashed the body itself where RFC 7616 §3.4.3 puts `H(entity-body)` into `H(A2)`; the response never verified. When only `auth-int` is offered it is now computed correctly (MD5, SHA-256, SHA-512-256; an absent body is empty).

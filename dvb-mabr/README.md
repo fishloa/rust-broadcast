@@ -40,16 +40,16 @@ are head-end/gateway software that generates or consumes that configuration.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI TS 103 769, DVB; Content Delivery Protocols; Multicast ABR | V1.2.1 (`etsi_ts_103_769_v01.02.01_dvb_mabr`, listed in `private/specs-md/INDEX.md`) | Clause 10.2.1 document roots `MulticastServerConfiguration` and `MulticastGatewayConfiguration` | Full | Namespaces for the 2019 and 2024 schemas are accepted |
-| | | Clause 10.2.2 `MulticastSession`, `PresentationManifestLocator` | Full | |
-| | | Clause 10.2.3 `MulticastTransportSession`: endpoints, bit rate, transmission mode, security, FEC parameters, unicast repair, in-band object carousel | Full | |
-| | | Clause 10.2.4 service component identifiers (DASH, HLS, generic) | Full | |
-| | | Clause 10.2.5 `MulticastGatewayConfigurationTransportSession` and configuration macros | Partial | The `ReferencingObjectCarouselType` vs base `ObjectCarouselType` cardinality rule is not enforced by the types |
-| | | Clause 10.2.1.0 / 10.2.2.3 reporting-destination declarations | Full | |
-| | | Annex A.1 extension points (`xs:any`) | Not implemented | Recognised and skipped on parse, not stored |
-| | | Clause 11 reporting JSON; Annex F transport profiles | Not implemented | Reporting body documented in `private/specs-verified/dvb/dvb-mabr/mabr-reporting.md` only |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TS 103 769 V1.2.1 clause 10.2.1 | The document roots `MulticastServerConfiguration` and `MulticastGatewayConfiguration`; the namespaces of the 2019 and 2024 schemas are accepted | both | none known (not compared with the text) |
+| ETSI TS 103 769 V1.2.1 clauses 10.2.1.0, 10.2.2 | `MulticastSession`, `PresentationManifestLocator`, the reporting destination declarations (also 10.2.2.3) | both | none known (not compared with the text) |
+| ETSI TS 103 769 V1.2.1 clause 10.2.3 | `MulticastTransportSession`: endpoints, bit rate, transmission mode, security, FEC parameters, unicast repair, in-band object carousel | both | none known (not compared with the text) |
+| ETSI TS 103 769 V1.2.1 clause 10.2.4 | Service component identifiers (DASH, HLS, generic) | both | none known (not compared with the text) |
+| ETSI TS 103 769 V1.2.1 clause 10.2.5 | `MulticastGatewayConfigurationTransportSession` and the configuration macros | both | The rule that tells `ReferencingObjectCarouselType` from the base `ObjectCarouselType` is not enforced by the types |
+| ETSI TS 103 769 V1.2.1 Annex A.1 | Extension points (`xs:any`) | read | They are recognised and skipped when reading, not stored, so they are not written back |
+
+Not there at all: clause 11 (the reporting JSON; the body is described in `private/specs-verified/dvb/dvb-mabr/mabr-reporting.md` only) and the transport profiles of Annex F.
 
 ## Feature flags
 

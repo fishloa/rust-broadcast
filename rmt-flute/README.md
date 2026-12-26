@@ -30,13 +30,15 @@ Use it to parse or build LCT/ALC packets, FLUTE extension headers and NORM messa
 
 ## Standards supported
 
-| Standard | Edition | Scope covered | Status | Notes |
-|----------|---------|---------------|--------|-------|
-| RFC 5651 — Layered Coding Transport (LCT) Building Block | October 2009 | §5 LCT header (flag-driven CCI/TSI/TOI widths, HDR_LEN, Codepoint), §5.2 header-extension chain, EXT_NOP / EXT_AUTH / EXT_TIME | Full | EXT_AUTH body opaque; EXT_TIME carries SCT/ERT/SLC with reserved Use bits and trailing bytes preserved for byte-exact round-trip. |
-| RFC 5775 — Asynchronous Layered Coding (ALC) Protocol Instantiation | April 2010 | §3 ALC packet (LCT header + FEC Payload ID + payload), EXT_FTI (HET 64), PSI SPI bit | Partial | FEC Payload ID and FTI body are scheme-dependent and opaque; `FecPayloadId128` provided as one layout. |
-| RFC 6726 — FLUTE: File Delivery over Unidirectional Transport | November 2012 | EXT_FDT (HET 192), EXT_CENC (HET 193), TOI 0 FDT-Instance convention, FLUTE version and Instance-ID limit | Partial | The FDT Instance XML itself is not parsed. |
-| RFC 5740 — NACK-Oriented Reliable Multicast (NORM) Protocol | November 2009 | §4 common header, NORM_INFO, NORM_DATA, NORM_CMD (typed per sub-type), NORM_NACK / NORM_ACK feedback, sender-word, header extensions (EXT_AUTH, EXT_CC, EXT_RATE, EXT_FTI) | Partial | NORM_REPORT has no defined wire format in the RFC (§4.4.1) and is exposed as opaque content. FEC Payload IDs opaque. |
-| RFC 5052 — Forward Error Correction (FEC) Building Block | Revision referenced by the code (`fec.rs` cites §9.1) | §9.1 Block Partitioning Algorithm only | Partial | Edition not vendored under `private/specs-verified/`: unverified. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF RFC 5651 (October 2009), LCT | LCT header with flag-driven CCI, TSI and TOI widths, `HDR_LEN` and codepoint (§5); the header extension chain, EXT_NOP, EXT_TIME with SCT, ERT and SLC (§5.2) | both | The congestion control information is kept as bytes; the body of EXT_AUTH is kept as bytes |
+| IETF RFC 5775 (April 2010), ALC | ALC packet: LCT header, FEC Payload ID and payload; EXT_FTI (HET 64); the PSI SPI bit (§3) | both | The FEC Payload ID and the FTI body depend on the FEC scheme and are kept as bytes; `FecPayloadId128` is one layout |
+| IETF RFC 6726 (November 2012), FLUTE | EXT_FDT (HET 192) with version and instance id, EXT_CENC (HET 193), the TOI 0 convention for FDT instances | both | The FDT Instance XML is not read; use an XML parser on the payload |
+| IETF RFC 5740 (November 2009), NORM | Common header, NORM_INFO, NORM_DATA, NORM_CMD typed per sub-type, NORM_NACK and NORM_ACK feedback, sender word, header extensions EXT_AUTH, EXT_CC, EXT_RATE, EXT_FTI (§4) | both | NORM_REPORT has no wire format in the text (§4.4.1) and is kept as bytes; FEC Payload IDs are bytes |
+| IETF RFC 5052 (edition not recorded, not held) | The block partitioning algorithm (§9.1) | convert | The FEC Payload ID and OTI layouts of the schemes; no FEC encoding or decoding |
+
+By design: wire formats only, with no sessions, congestion control, NORM state machines or `EXT_AUTH` signature checking.
 
 ## Feature flags
 

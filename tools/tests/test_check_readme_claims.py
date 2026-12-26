@@ -90,15 +90,18 @@ def test_wrong_crate_count_is_reported(ws):
     assert any("crate count 12" in p for p in claims.check(ws))
 
 
-_ROW = "| {} | Title | Edition | {} | {} | — | Notes |\n"
+_ROW = "| {}, title | {} | The part | both | {} |\n"
 
 
 def _matrix(ws, *rows, boxes="all 3 ISO/IEC 14496-12:2026 types"):
     (ws / "dvb-si" / "docs").mkdir(parents=True)
     (ws / "dvb-si" / "docs" / "STANDARDS.md").write_text(
-        "### Standards supported\n\n| Standard | Title | Edition | Scope | Status |\n|---|---|---|---|---|\n"
-        "| ETSI EN 301 192 | t | e | s | Full (29/29 allocated codes) |\n"
-        "| GY/T 420-2025, GY/T 422-2025 | t | e | s | Full (scoped) |\n"
+        "### Standards supported\n\n"
+        f"| {_HEADINGS} |\n|---|---|---|---|\n"
+        "| ETSI EN 301 192, t; V1 | u | both | nothing |\n"
+        "| ETSI TS 102 727, t; V1 | u | both | nothing |\n"
+        "| ETSI TS 102 727, t; V1 | v | both | typed fields |\n"
+        "| GY/T 420-2025, GY/T 422-2025, t; 2025 | u | both | nothing; in its scope |\n"
         "<!-- END GENERATED: x -->\n"
     )
     (ws / "isobmff" / "docs").mkdir(parents=True)
@@ -107,11 +110,13 @@ def _matrix(ws, *rows, boxes="all 3 ISO/IEC 14496-12:2026 types"):
     return claims.check_standards_matrix(ws)
 
 
+_HEADINGS = "Standard and edition | What you can use | Read / write | Still missing"
 _AGREEING = (
-    ("ETSI EN 301 192", "`dvb-si`", "Full (every allocated code)"),
-    ("GY/T 420", "`dvb-si`, `transmux`", "Partial"),
-    ("GY/T 422", "`dvb-si`", "Full (one descriptor)"),
-    ("ISO/IEC 14496-12:2026", "`isobmff`, `transmux`", "Full (boxes)"),
+    ("ETSI EN 301 192", "`dvb-si`", "nothing"),
+    ("ETSI TS 102 727", "`dvb-si`", "one descriptor"),
+    ("GY/T 420", "`dvb-si`, `transmux`", "the boxes"),
+    ("GY/T 422", "`dvb-si`", "nothing"),
+    ("ISO/IEC 14496-12:2026", "`isobmff`, `transmux`", "nothing"),
 )
 
 
@@ -122,10 +127,11 @@ def test_an_agreeing_matrix_passes(ws):
 @pytest.mark.parametrize(
     ("index", "row", "expected"),
     [
-        (0, ("ETSI EN 301 192", "`dvb-si`", "Partial"), "ETSI EN 301 192 is `Partial`"),
-        (2, ("GY/T 422", "`transmux`", "Full"), "no row with `dvb-si` for GY/T 422"),
-        (3, ("ISO/IEC 14496-12:2026", "`isobmff`", "Partial"), "ISO/IEC 14496-12:2026 is `Partial`"),
-        (3, ("ISO/IEC 14496-12:2026", "`transmux`", "Full"), "no row with `isobmff`"),
+        (0, ("ETSI EN 301 192", "`dvb-si`", "a table"), "ETSI EN 301 192 misses something"),
+        (1, ("ETSI TS 102 727", "`dvb-si`", "nothing"), "ETSI TS 102 727 misses nothing"),
+        (3, ("GY/T 422", "`transmux`", "nothing"), "no row with `dvb-si` for GY/T 422"),
+        (4, ("ISO/IEC 14496-12:2026", "`isobmff`", "boxes"), "ISO/IEC 14496-12:2026 misses something"),
+        (4, ("ISO/IEC 14496-12:2026", "`transmux`", "nothing"), "no row with `isobmff`"),
     ],
 )
 def test_a_matrix_that_disagrees_is_reported(ws, index, row, expected):
@@ -134,9 +140,55 @@ def test_a_matrix_that_disagrees_is_reported(ws, index, row, expected):
     assert len(problems) == 1 and expected in problems[0], problems
 
 
-def test_full_needs_every_registered_box(ws):
+def test_nothing_missing_needs_every_registered_box(ws):
     problems = _matrix(ws, *_AGREEING, boxes="2 ISO/IEC 14496-12:2026 types")
     assert len(problems) == 1 and "does not say" in problems[0], problems
+
+
+def _standards_table(ws, *rows, headings=_HEADINGS):
+    (ws / "demo" / "README.md").write_text(
+        f"| {headings} |\n|---|---|---|---|\n"
+        + "".join(f"| S | {row} |\n" for row in rows)
+        + "\n| Other | table |\n|---|---|\n| partial | |\n"
+    )
+    return claims.check(ws)
+
+
+def test_a_standards_table_in_the_agreed_form_passes(ws):
+    assert _standards_table(ws, "The header | read | nothing", "Full-datagram mode | both | partial frames",
+        "The trailer | both | none known (not compared with the text)") == []
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ("The header | read | ", "empty cell"),
+        ("Partial | read | nothing", "`Partial` does not say"),
+        ("**Full** (scoped) | both | nothing", "`**Full** (scoped)` does not say"),
+        ("The header | read | none known", "write `nothing`, or exactly"),
+        ("The header | read | as listed", "`as listed` does not say"),
+    ],
+)
+def test_a_row_that_says_nothing_fails(ws, row, expected):
+    problems = _standards_table(ws, "The header | read | nothing", row)
+    assert len(problems) == 1 and "demo/README.md:4: " in problems[0] and expected in problems[0], problems
+
+
+def test_other_headings_fail(ws):
+    problems = _standards_table(ws, "a | b | c", headings="Standard | Edition | Status | Notes")
+    assert len(problems) == 1 and "ends with the columns" in problems[0], problems
+
+
+@pytest.mark.parametrize("page", ["demo/README.md", "demo/docs/PAGE.md", "docs/PAGE.md"])
+@pytest.mark.parametrize("word", ["Partial", "**Full** (packets)", "Partial: the header"])
+def test_a_status_column_does_not_come_back(ws, page, word):
+    (ws / page).parent.mkdir(exist_ok=True)
+    (ws / page).write_text(
+        "| Module | Standard | Status |\n|---|---|---|\n| `a` | S 1 | Live |\n"
+        f"| `b` | S 2 | {word} |\n"
+    )
+    problems = claims.check(ws)
+    assert len(problems) == 1 and f"{page}:4: `{word}` as a status" in problems[0], problems
 
 
 def _protocols(ws, overview, details):

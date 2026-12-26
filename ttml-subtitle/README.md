@@ -39,16 +39,16 @@ packagers, QC tools and converters that need the model rather than a rendering.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| W3C TTML2, Timed Text Markup Language 2 | W3C Recommendation 08 Nov 2018 (`private/specs-verified/w3c/specs/w3c_ttml2.html`) | Document structure: `tt`, `head`, `styling`, `layout`, `body`, `div`, `p`, `span`, `br`, `region`, `style`, `set`, §9 resource elements (`image`, `audio`, `font`, `data`, `chunk`, `source`, `resources`) | Partial | Typed element tree; unmodelled elements and foreign attributes are preserved as `UnknownElement` / `ForeignAttribute` |
-| | | Style attributes (`tts:*`) | Partial | Held in `StyleAttributes`; no inheritance or computation |
-| | | `<time-expression>` grammar (clock-time, offset-time, wallclock-time) with frame/tick/SMPTE constraints | Full | `time::parse_time_expression`, `no_std` |
-| | | Animation, metadata vocabulary, content profiles/features (`ttp:profile`, `ttp:contentProfiles`) | Typed-opaque | Metadata and unknown children kept, not interpreted |
-| W3C IMSC 1.1, TTML Profiles for Internet Media Subtitles and Captions 1.1 | W3C Recommendation 08 Nov 2018, edited 27 Apr 2020 (`private/specs-verified/w3c/specs/w3c_imsc1.1.html`) | Text Profile and Image Profile validation: §7.9 profile claim, §7.12.1.3 region count, §7.12.4/5 aspect-ratio exclusion, §7.12.7 frameRate with frame terms, §8.4.11 textShadow count, §9.4.1 Image Profile `div`, §12.3.1 time-expression syntax | Partial | The full 159-row feature disposition table is transcribed in `private/specs-verified/w3c/ttml-subtitle/imsc11-profiles.md` but not enforced (#1108) |
-| | | Region overlap/extent, `<region>` constraints, Image Profile `<image>` and `smpte:backgroundImage` checks, `<span>`-level timing | Not implemented | Stated explicitly in the `validation` module docs |
-| W3C IMSC 1.0 / 1.0.1 | `ImscVersion::V1_0` selector | Same checker with the IMSC 1.1-only frame-rate rule disabled | Partial | IMSC 1.2 is not implemented |
-| XML 1.0 | declaration rules §2.8, §4.3.3 | XML declaration version/encoding/standalone validated at parse | Full | Input is UTF-8 text |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| W3C TTML2 (Recommendation 08 Nov 2018) | Document structure as a typed tree: `tt`, `head`, `styling`, `layout`, `body`, `div`, `p`, `span`, `br`, `region`, `style`, `set`, and the resource elements of §9 (`image`, `audio`, `font`, `data`, `chunk`, `source`, `resources`); unmodelled elements and foreign attributes are kept as `UnknownElement` and `ForeignAttribute` | both | Animation and the metadata vocabulary are kept as elements, not interpreted; a `<div>` nested in a `<div>` is held as an unmodelled subtree |
+| W3C TTML2 | The `tts:*` style attributes as typed fields of `StyleAttributes` | both | Inheritance and computed values (see `flatten` for the resolved text case) |
+| W3C TTML2 §10.1, §12, §8.1.5 to §8.1.7 | `flatten`: every paragraph with absolute begin and end times (nested `par` and `seq`, `begin`, `end`, `dur`, frame and tick units), its region, text alignment and styled runs | read | What a plain-text caption cannot carry is reported as a `Finding`; the relative order of a nested `<div>`'s paragraphs inside `seq` is not kept |
+| W3C TTML2 | The `<time-expression>` grammar: clock time, offset time, wallclock time, with frame, tick and SMPTE constraints (`time::parse_time_expression`, `no_std`) | read | none known (not compared with the text) |
+| W3C TTML2 | Content profiles and features (`ttp:profile`, `ttp:contentProfiles`) | both | Held as attributes, not interpreted |
+| W3C IMSC 1.1 (Recommendation 08 Nov 2018, edited 27 Apr 2020) | Text and Image Profile checks: profile claim (§7.9), at most 4 regions (§7.12.1.3), aspect ratio exclusion (§7.12.4, §7.12.5), `frameRate` when frame terms are used (§7.12.7), at most 4 `textShadow` values (§8.4.11), no `<p>` in an Image Profile `<div>` (§9.4.1), well-formed time expressions (§12.3.1) | check | Region overlap and extent (§7.12.1.2), extent of the root container (§7.12.6), constraints on `<region>`, the Image Profile `<image>` and `smpte:backgroundImage` checks (§9.4.4, §9.4.5), timing of `<span>`; the 159-row feature table is transcribed in `private/specs-verified/w3c/ttml-subtitle/imsc11-profiles.md` and not enforced (#1108). `valid: true` means these checks passed, not that the document conforms |
+| W3C IMSC 1.0 and 1.0.1 (`ImscVersion::V1_0`) | The same checks with the rule that exists only in IMSC 1.1 (frame rate) switched off | check | IMSC 1.2 |
+| XML 1.0 §2.8, §4.3.3 | The XML declaration: version, encoding and standalone, checked when reading and kept in `Document::xml_declaration` | both | Comments and processing instructions are dropped; input must be UTF-8 text |
 
 ## Feature flags
 
@@ -140,7 +140,7 @@ ways (each verified against the crate's `quick-xml`-based reader, not assumed):
 
 | Category | Status | Reason |
 |---|---|---|
-| XML declaration | **Lost** (parser) | `quick-xml` reports the XML declaration as a `Decl` event and the parser ignores it; the serializer always emits `<?xml version="1.0" encoding="UTF-8"?>` |
+| XML declaration | **Preserved** (version, encoding, standalone) | Read into `Document::xml_declaration` and written back; a UTF-8 spelling of the encoding is kept, any other is written as `UTF-8`; a hand-built document gets `<?xml version="1.0" encoding="UTF-8"?>` |
 | Comments | **Lost** (parser) | `quick-xml` *does* report comments (`Event::Comment`), but the parser does not store them |
 | Processing instructions | **Lost** (parser) | `quick-xml` *does* report PIs (`Event::PI`), but the parser does not store them |
 | Foreign attributes (attributes in namespaces this crate does not model, e.g. vendor or `ebuttm:` extensions) | **Preserved** (TT-W1) | Kept as `ForeignAttribute` triples `(namespace URI, local name, value)` with the `xmlns:` prefix holding the value was resolved through |

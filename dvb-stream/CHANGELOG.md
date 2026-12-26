@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `SectionStream`, `T2miEventStream` and their UDP forms yield to the runtime after 16 384 frames taken from the source in one poll and wake themselves, so a reader that is always ready (and takes no tokio budget) no longer keeps the task until it ends and a timeout around the stream can fire (#5216). Throughput on a TS file is unchanged.
