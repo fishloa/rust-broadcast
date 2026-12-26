@@ -570,6 +570,16 @@ impl ServerSession {
         Ok((out, events))
     }
 
+    /// Payload bytes of audio, video, data and aggregate messages on the published stream the
+    /// peer has sent so far, complete or still being reassembled; nothing before `publish` is
+    /// accepted, and media this session would drop (Data AMF3, another message stream) does not
+    /// count. Only grows, so a caller that compares it with its last value learns whether media
+    /// bytes arrived, which a received byte count cannot tell it.
+    #[must_use]
+    pub fn media_bytes_received(&self) -> u64 {
+        self.assembler.media_bytes_received()
+    }
+
     /// Bytes buffered from the peer that have not yet formed a complete
     /// message — a non-zero value at end of input means the stream was cut
     /// mid-handshake or mid-message, which the session reports as
@@ -1073,6 +1083,8 @@ impl ServerSession {
 
         self.state = State::Publishing;
         self.publish_stream_id = Some(stream_id);
+        self.assembler
+            .set_media_stream(Some(MessageStreamId::new(stream_id)));
         events.push(ServerEvent::Publish {
             app,
             stream_key,
