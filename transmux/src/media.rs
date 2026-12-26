@@ -1026,7 +1026,8 @@ fn unprotected_by_default() -> isobmff::cenc::TrackEncryptionBox {
 }
 
 /// Overlay container-level display geometry (a `pasp` / `colr nclx` box found
-/// in an AVC/HEVC sample entry) onto an SPS-derived [`DisplayGeometry`].
+/// in an AVC, HEVC or AV1 sample entry) onto the bitstream-derived
+/// [`DisplayGeometry`].
 ///
 /// ISO/IEC 14496-12:2026 §12.1.4.1 (`pasp`) / §12.1.5.1 (`colr`)
 /// (private/specs-verified/mpeg/isobmff/sample-entry-ext.md): both boxes
@@ -1155,9 +1156,9 @@ pub(crate) fn overlay_sample_entry_geometry(
     Some(display)
 }
 
-/// Overlay container-level display geometry from a `pasp` / `colr nclx` box
-/// found in an AVC/HEVC sample entry onto the SPS-derived
-/// [`TrackSpec::display`].
+/// Overlay container-level display geometry and the `mdcv` / `clli` HDR boxes
+/// from an AVC, HEVC or AV1 sample entry onto the bitstream-derived
+/// [`TrackSpec::display`] and [`TrackSpec::hdr`].
 fn overlay_sample_entry_display(
     mut spec: TrackSpec,
     extra_boxes: &[isobmff::box_support::OpaqueBox],
