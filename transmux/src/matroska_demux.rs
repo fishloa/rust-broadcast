@@ -749,6 +749,15 @@ impl MatroskaDemux {
         self
     }
 
+    /// How many tracks the `Tracks` element declares, once it has been read,
+    /// and `None` before. The reader hands the element out once, so no later
+    /// event adds a track; a declared track that is abandoned is never
+    /// announced.
+    #[must_use]
+    pub fn declared_tracks(&self) -> Option<usize> {
+        (!self.tracks.is_empty()).then_some(self.tracks.len())
+    }
+
     /// Every mapped track's spec, available as soon as the `Tracks` element
     /// has been read (no `finish`).
     pub fn init_tracks(&self) -> impl Iterator<Item = &TrackSpec> + '_ {
