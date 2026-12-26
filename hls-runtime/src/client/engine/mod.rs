@@ -1061,11 +1061,19 @@ struct Front {
 }
 
 /// What a Part or Segment was asked for by, and what decrypts the answer.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Asked {
     url: Url,
     byte_range: Option<ByteRange>,
     key: Option<(Url, [u8; BLOCK_LEN])>,
+}
+
+impl core::fmt::Debug for Asked {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Asked")
+            .field("byte_range", &self.byte_range)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a Part/Segment was given up on, as the report of its loss names it.
