@@ -161,6 +161,14 @@ pub struct TimelineBoundary {
     pub ticks: u64,
 }
 
+/// The `S@t` at which a timeline went back, in `@timescale` ticks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Restart {
+    /// Where the segments before it end.
+    pub(crate) end: u64,
+    pub(crate) start: u64,
+}
+
 /// The cycles of one timeline.
 #[derive(Debug, Clone, Default)]
 struct Cycles(Vec<Cycle>);
@@ -171,6 +179,9 @@ pub struct TimelineIndex {
     runs: Vec<Run>,
     cycles: Cycles,
     total: u64,
+    restart: Option<Restart>,
+    /// Segments listed before `restart`, which are not in this index.
+    dropped: u64,
 }
 
 /// Tolerance, in `@timescale` ticks, applied to a declared `@t` that falls
@@ -382,6 +393,11 @@ impl Cycles {
         Ok(Some(run))
     }
 
+    fn last_start(&self, run: &Run) -> Option<u64> {
+        let last = self.seq_in_run(run, run.count.checked_sub(1)?)?;
+        run.time.checked_add(last.start)
+    }
+
     fn run_end(&self, run: &Run) -> Result<u64, AddressError> {
         let last = self
             .seq_in_run(run, run.count - 1)
@@ -407,6 +423,35 @@ impl TimelineIndex {
         period_end_ticks: Option<u64>,
         max_segments: u64,
     ) -> Result<Self, AddressError> {
+        Self::build_from(
+            timeline,
+            start_number,
+            period_end_ticks,
+            max_segments,
+            false,
+        )
+    }
+
+    /// [`Self::build`] of a live timeline. A packager that goes on listing
+    /// segments after its media time went back states an `@t` no later than
+    /// the start of the segment listed last: the timeline is what follows
+    /// that `@t`. A smaller overlap is refused as in [`Self::build`].
+    pub(crate) fn build_live(
+        timeline: &SegmentTimeline,
+        start_number: u64,
+        period_end_ticks: Option<u64>,
+        max_segments: u64,
+    ) -> Result<Self, AddressError> {
+        Self::build_from(timeline, start_number, period_end_ticks, max_segments, true)
+    }
+
+    fn build_from(
+        timeline: &SegmentTimeline,
+        start_number: u64,
+        period_end_ticks: Option<u64>,
+        max_segments: u64,
+        may_restart: bool,
+    ) -> Result<Self, AddressError> {
         let entries = &timeline.entries;
         let mut builder = Builder {
             patterns: &timeline.patterns,
@@ -418,12 +463,27 @@ impl TimelineIndex {
         let mut number = start_number;
         let mut partial_number = start_number;
         let mut total: u64 = 0;
+        let mut restart = None;
+        let mut dropped: u64 = 0;
         for (i, s) in entries.iter().enumerate() {
             let next_t = entries.get(i + 1).and_then(|n| n.t);
             let (cycle, entry) = Self::cycle_of(&mut builder, s)?;
             if let Some(t) = s.t {
                 if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
-                    return Err(AddressError::TimelineNotIncreasing { t, floor: time });
+                    let went_back = runs
+                        .last()
+                        .and_then(|run| builder.cycles.last_start(run))
+                        .is_some_and(|last| t <= last);
+                    if !(may_restart && went_back) {
+                        return Err(AddressError::TimelineNotIncreasing { t, floor: time });
+                    }
+                    restart = Some(Restart {
+                        end: time,
+                        start: t,
+                    });
+                    dropped = add(dropped, total)?;
+                    total = 0;
+                    runs.clear();
                 }
                 time = t;
             }
@@ -465,6 +525,8 @@ impl TimelineIndex {
             runs,
             cycles: builder.cycles,
             total,
+            restart,
+            dropped,
         })
     }
 
@@ -486,6 +548,14 @@ impl TimelineIndex {
             return Err(AddressError::PatternEntryOutOfRange { entry, len });
         }
         Ok((cycle, entry))
+    }
+
+    pub(crate) fn restart(&self) -> Option<Restart> {
+        self.restart
+    }
+
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// Every gap between two runs, in plan order: media DASH declares but no

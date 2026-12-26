@@ -19,7 +19,9 @@ use isobmff::timing::SegmentIndexBox;
 use super::AddressError;
 use super::base_index::{self, IndexedSegment};
 use super::list;
-use super::timeline::{TimelineIndex, partial_offset, partials_starting_before, sequence_k};
+use super::timeline::{
+    Restart, TimelineIndex, partial_offset, partials_starting_before, sequence_k,
+};
 use crate::timing::availability::{
     init_available_from, segment_available_from_ticks, segment_available_until_ticks,
     ticks_to_micros,
@@ -137,6 +139,8 @@ pub struct PlanInput<'a> {
     pub index: Option<(&'a SegmentIndexBox, u64)>,
     /// The caller's bound on a `SegmentTimeline`'s expanded segment count.
     pub max_timeline_segments: u64,
+    /// Read a `SegmentTimeline` that steps back from its last step on.
+    pub(crate) after_restart: bool,
 }
 
 impl<'a> PlanInput<'a> {
@@ -157,6 +161,7 @@ impl<'a> PlanInput<'a> {
             dynamic: None,
             index: None,
             max_timeline_segments,
+            after_restart: false,
         }
     }
 }
@@ -280,6 +285,7 @@ pub struct SegmentPlan {
     end_number_len: Option<u64>,
     sequence_k: u64,
     has_timeline: bool,
+    restart: Option<Restart>,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
@@ -388,7 +394,7 @@ impl SegmentPlan {
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
         let (kind, end_number_len) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
-            let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
+            let idx = Self::timeline(input, tl, m.start_number, end)?;
             let cap = m.end_number.map(|en| {
                 if used.sub_number {
                     idx.count_up_to_number(en)
@@ -415,6 +421,10 @@ impl SegmentPlan {
         };
         Ok(Self {
             has_timeline: matches!(kind, Kind::Timeline(_)),
+            restart: match &kind {
+                Kind::Timeline(index) => index.restart(),
+                _ => None,
+            },
             kind,
             timescale: ts,
             pto: m.presentation_time_offset,
@@ -499,6 +509,20 @@ impl SegmentPlan {
         ))
     }
 
+    fn timeline(
+        input: &PlanInput<'_>,
+        timeline: &broadcast_dash::SegmentTimeline,
+        start_number: u64,
+        end: Option<u64>,
+    ) -> Result<TimelineIndex, AddressError> {
+        let build = if input.after_restart {
+            TimelineIndex::build_live
+        } else {
+            TimelineIndex::build
+        };
+        build(timeline, start_number, end, input.max_timeline_segments)
+    }
+
     fn from_list(input: &PlanInput<'_>, l: &ListInfo) -> Result<Self, AddressError> {
         let m = &l.multi;
         let ts = m.timescale;
@@ -506,12 +530,7 @@ impl SegmentPlan {
         let timeline = match &m.timeline {
             Some(tl) => {
                 let end = period_end_media_ticks(m, input, pd_ticks);
-                Some(TimelineIndex::build(
-                    tl,
-                    m.start_number,
-                    end,
-                    input.max_timeline_segments,
-                )?)
+                Some(Self::timeline(input, tl, m.start_number, end)?)
             }
             None => None,
         };
@@ -544,6 +563,7 @@ impl SegmentPlan {
             end_number_len: None,
             sequence_k: 1,
             has_timeline: timeline.is_some(),
+            restart: timeline.as_ref().and_then(TimelineIndex::restart),
             uses_sub_number: false,
         })
     }
@@ -586,6 +606,7 @@ impl SegmentPlan {
                 end_number_len: None,
                 sequence_k: 1,
                 has_timeline: false,
+                restart: None,
                 uses_sub_number: false,
             });
         }
@@ -610,6 +631,7 @@ impl SegmentPlan {
             end_number_len: None,
             sequence_k: 1,
             has_timeline: false,
+            restart: None,
             uses_sub_number: false,
         })
     }
@@ -957,6 +979,12 @@ impl SegmentPlan {
             Kind::Timeline(idx) => idx.boundaries(),
             _ => Vec::new(),
         }
+    }
+
+    /// Where the media time went back within the list this plan is of the
+    /// last part of.
+    pub(crate) fn restart(&self) -> Option<Restart> {
+        self.restart
     }
 
     /// Availability start of the segment at `index`.
