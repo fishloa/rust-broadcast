@@ -328,6 +328,7 @@ mod timeline_oracle;
 #[cfg(feature = "matroska")]
 mod track_id_baseline;
 mod track_provenance;
+mod track_select;
 mod track_updated_causes;
 #[cfg(feature = "codec")]
 mod transcode;
