@@ -23,7 +23,6 @@ use rtc_ice::mdns::MulticastDnsMode;
 use rtc_shared::error::Error as SharedError;
 use rtc_shared::{EcnCodepoint, TaggedBytesMut, TransportContext, TransportProtocol};
 use rtc_srtp::context::Context as SrtpContext;
-use rtc_srtp::option::{srtcp_replay_protection, srtp_replay_protection};
 use rtc_srtp::protection_profile::ProtectionProfile;
 use rtc_stun::attributes::{ATTR_USE_CANDIDATE, ATTR_USERNAME};
 use rtc_stun::integrity::MessageIntegrity;
@@ -37,6 +36,8 @@ use crate::Error;
 use crate::error::MediaError;
 use crate::ice_fragment::MAX_ICE_CREDENTIAL_CHARS;
 use crate::media::gather::StunGather;
+use crate::media::peer_cert::{longest_message_in_datagram, unsupported_curve_in_datagram};
+use crate::media::srtp_reader::{ReadKeys, Refusal, SrtpReader};
 
 // ---------------------------------------------------------------------------
 // Demux constants — see the `media` module doc for the RFC 5764 §5.1.2 /
@@ -412,6 +413,41 @@ const TRANSPORT_MAX_BAD_DTLS_RECORDS_SERVER: usize = 16;
 /// Headend: the widest spoof tolerance.
 const TRANSPORT_MAX_BAD_DTLS_RECORDS_HEADEND: usize = 32;
 
+/// Embedded: one video with a retransmission stream and FEC, audio and the peer's own receiver
+/// reports are five sources; twice that while all of them change SSRC, and room beyond.
+const TRANSPORT_MAX_SSRCS_EMBEDDED: usize = 16;
+/// Device: three simulcast layers with a retransmission stream each, FEC, audio and the peer's own
+/// receiver reports are nine sources; twice that while all of them change SSRC, and room beyond.
+const TRANSPORT_MAX_SSRCS_DEVICE: usize = 32;
+/// Server: the same for three such senders on one connection.
+const TRANSPORT_MAX_SSRCS_SERVER: usize = 64;
+/// Headend: the same; the number is what a peer sends, not what the host can hold.
+const TRANSPORT_MAX_SSRCS_HEADEND: usize = TRANSPORT_MAX_SSRCS_SERVER;
+
+/// Embedded: a chain of four certificates with RSA-2048 keys, about 1 KiB each, twice over.
+const TRANSPORT_MAX_DTLS_MESSAGE_EMBEDDED: usize = 8 << 10;
+/// Device: the same with RSA-4096 keys, about 2 KiB each. A browser's one certificate is under 1 KiB.
+const TRANSPORT_MAX_DTLS_MESSAGE_DEVICE: usize = 16 << 10;
+/// Server: the same; every message of an unfinished handshake is read again for each datagram, so
+/// a larger one costs time.
+const TRANSPORT_MAX_DTLS_MESSAGE_SERVER: usize = TRANSPORT_MAX_DTLS_MESSAGE_DEVICE;
+/// Headend: the same; the number is what a peer sends, not what the host can hold.
+const TRANSPORT_MAX_DTLS_MESSAGE_HEADEND: usize = TRANSPORT_MAX_DTLS_MESSAGE_DEVICE;
+
+/// Embedded: a client's three flights are under ten datagrams with one certificate; ten sendings.
+const TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_EMBEDDED: usize = 128;
+/// Device: the three flights with a 16 KiB certificate chain are about 25; ten sendings.
+const TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_DEVICE: usize = 256;
+/// Server: the same over a path that loses half of what is sent.
+const TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_SERVER: usize = 512;
+/// Headend: the same; the number is what a peer sends, not what the host can hold.
+const TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_HEADEND: usize =
+    TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_SERVER;
+
+/// The part of the SSRC places [`MediaTransport::announce_ssrcs`] may keep is one in this many: the
+/// rest is for sources no SDP names, such as simulcast layers sent with a `rid`.
+const ANNOUNCED_SSRC_SHARE: usize = 2;
+
 /// What a [`MediaTransport`] is built against, both chosen by the caller: the clock origin its
 /// [`stage::Instant`]s count from, and the cap on remote ICE candidates
 /// [`MediaTransport::add_remote_candidate`] admits before it rejects further ones (RFC 8445
@@ -445,6 +481,20 @@ pub struct MediaTransportBounds {
     /// ([`MediaEvent::DtlsRecordDiscarded`]; RFC 6347 §4.1.2.7), since a spoofed datagram on the
     /// 5-tuple could otherwise end a live session; any record that decodes resets the count.
     pub max_consecutive_bad_dtls_records: usize,
+    /// The longest DTLS handshake message read from the peer, in bytes. A datagram with a fragment
+    /// of a longer one is discarded like a record that does not decode. The longest a genuine peer
+    /// sends is its certificate chain.
+    pub max_dtls_handshake_message: usize,
+    /// How many DTLS datagrams are read from the peer before its handshake completes; further ones
+    /// are discarded like records that do not decode. With
+    /// [`Self::max_dtls_handshake_message`] it bounds the work of a handshake that never ends:
+    /// each datagram may have the messages so far read again.
+    pub max_dtls_handshake_datagrams: usize,
+    /// The SSRCs whose SRTP state is held at a time. At the limit a new one takes the place of
+    /// the longest silent, if that has sent nothing for 25 seconds (RFC 3550 §6.3.5) and was not
+    /// announced ([`MediaTransport::announce_ssrcs`]); otherwise its packets are dropped
+    /// ([`MediaEvent::SsrcRefused`]). A source in use never loses its place.
+    pub max_ssrcs: usize,
 }
 
 impl MediaTransportBounds {
@@ -484,6 +534,24 @@ impl MediaTransportBounds {
                 TRANSPORT_MAX_BAD_DTLS_RECORDS_DEVICE,
                 TRANSPORT_MAX_BAD_DTLS_RECORDS_SERVER,
                 TRANSPORT_MAX_BAD_DTLS_RECORDS_HEADEND,
+            ),
+            max_dtls_handshake_message: profile.select(
+                TRANSPORT_MAX_DTLS_MESSAGE_EMBEDDED,
+                TRANSPORT_MAX_DTLS_MESSAGE_DEVICE,
+                TRANSPORT_MAX_DTLS_MESSAGE_SERVER,
+                TRANSPORT_MAX_DTLS_MESSAGE_HEADEND,
+            ),
+            max_dtls_handshake_datagrams: profile.select(
+                TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_EMBEDDED,
+                TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_DEVICE,
+                TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_SERVER,
+                TRANSPORT_MAX_DTLS_HANDSHAKE_DATAGRAMS_HEADEND,
+            ),
+            max_ssrcs: profile.select(
+                TRANSPORT_MAX_SSRCS_EMBEDDED,
+                TRANSPORT_MAX_SSRCS_DEVICE,
+                TRANSPORT_MAX_SSRCS_SERVER,
+                TRANSPORT_MAX_SSRCS_HEADEND,
             ),
         }
     }
@@ -536,10 +604,38 @@ impl MediaTransportBounds {
         self
     }
 
+    /// Replace [`Self::max_dtls_handshake_message`].
+    #[must_use]
+    pub const fn with_max_dtls_handshake_message(
+        mut self,
+        max_dtls_handshake_message: usize,
+    ) -> Self {
+        self.max_dtls_handshake_message = max_dtls_handshake_message;
+        self
+    }
+
+    /// Replace [`Self::max_dtls_handshake_datagrams`].
+    #[must_use]
+    pub const fn with_max_dtls_handshake_datagrams(
+        mut self,
+        max_dtls_handshake_datagrams: usize,
+    ) -> Self {
+        self.max_dtls_handshake_datagrams = max_dtls_handshake_datagrams;
+        self
+    }
+
+    /// Replace [`Self::max_ssrcs`].
+    #[must_use]
+    pub const fn with_max_ssrcs(mut self, max_ssrcs: usize) -> Self {
+        self.max_ssrcs = max_ssrcs;
+        self
+    }
+
     /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
-    /// [`MediaTransport::on_deadline`] spinning a core, and a zero `max_remote_candidates`
+    /// [`MediaTransport::on_deadline`] spinning a core, a zero `max_remote_candidates`
     /// or `max_remote_candidates_per_ip` drops every datagram from every peer so ICE can never
-    /// complete.
+    /// complete, a zero `max_dtls_handshake_message` or `max_dtls_handshake_datagrams` does the
+    /// same to DTLS, and a zero `max_ssrcs` drops all media.
     ///
     /// # Errors
     ///
@@ -562,6 +658,24 @@ impl MediaTransportBounds {
                 field: "max_remote_candidates_per_ip",
                 rule: "must be at least 1",
             });
+        }
+        for (field, value) in [
+            (
+                "max_dtls_handshake_message",
+                self.max_dtls_handshake_message,
+            ),
+            (
+                "max_dtls_handshake_datagrams",
+                self.max_dtls_handshake_datagrams,
+            ),
+            ("max_ssrcs", self.max_ssrcs),
+        ] {
+            if value == 0 {
+                return Err(MediaError::InvalidBounds {
+                    field,
+                    rule: "must be at least 1",
+                });
+            }
         }
         if self.replay_window < MIN_REPLAY_WINDOW {
             return Err(MediaError::InvalidBounds {
@@ -880,6 +994,13 @@ pub enum MediaEvent {
         /// The decode failure.
         reason: MediaError,
     },
+    /// A packet with a new SSRC was dropped because
+    /// [`MediaTransportBounds::max_ssrcs`] sources have a place and none of them can lose it.
+    /// Reported for the first such packet of the session only.
+    SsrcRefused {
+        /// The SSRC that found no place.
+        ssrc: u32,
+    },
     /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
     /// drive returned an error (audit run-09 W20). Before this event
     /// existed these were silently discarded (`let _ =`), so a failed DTLS
@@ -922,7 +1043,7 @@ pub struct MediaTransport {
     /// address — see [`Self::handle_dtls_datagram`]. `None` until ICE
     /// selects a pair, which means all DTLS datagrams are dropped.
     selected_pair_addr: Option<SocketAddr>,
-    srtp_read: Option<SrtpContext>,
+    srtp_read: Option<SrtpReader>,
     srtp_write: Option<SrtpContext>,
     /// RFC 3711 §9.2 packet counters for the *current* `srtp_write`/
     /// `srtp_read` key epoch — see [`MAXIMUM_LIFETIME_PACKETS`] and
@@ -936,7 +1057,12 @@ pub struct MediaTransport {
     /// plus [`RETIRED_KEY_RETENTION`]) so a reordered packet keyed under
     /// it can still be decrypted in the meantime. Purged by
     /// [`Self::purge_expired_retired_key`].
-    retired_srtp_read: Option<(SrtpContext, Instant)>,
+    retired_srtp_read: Option<(SrtpReader, Instant)>,
+    /// [`MediaTransportBounds::max_ssrcs`], for each of the two read contexts.
+    max_ssrcs: usize,
+    /// The SSRCs [`Self::announce_ssrcs`] keeps a place for.
+    announced_ssrcs: HashSet<u32>,
+    ssrc_refusal_reported: bool,
     gather: Option<StunGather>,
     /// The crypto provider (`rtc-crypto` 0.21 takes it explicitly everywhere:
     /// ICE agent, DTLS config/certificate, SRTP contexts), resolved once from
@@ -969,6 +1095,15 @@ pub struct MediaTransport {
     max_consecutive_bad_dtls_records: usize,
     /// DTLS records in a row that failed to decode; reset by one that decodes.
     consecutive_bad_dtls_records: usize,
+    /// [`MediaTransportBounds::max_dtls_handshake_message`].
+    max_dtls_handshake_message: usize,
+    /// [`MediaTransportBounds::max_dtls_handshake_datagrams`].
+    max_dtls_handshake_datagrams: usize,
+    /// DTLS datagrams read while no association was established. Only
+    /// [`Self::rekey`], this side's own doing, starts it over.
+    dtls_handshake_datagrams: usize,
+    /// Whether the DTLS association finished its handshake.
+    dtls_established: bool,
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
@@ -1314,6 +1449,9 @@ impl MediaTransport {
             read_rtp_count: 0,
             read_rtcp_count: 0,
             retired_srtp_read: None,
+            max_ssrcs: bounds.max_ssrcs,
+            announced_ssrcs: HashSet::new(),
+            ssrc_refusal_reported: false,
             gather,
             crypto_provider,
             check_targets: 0,
@@ -1327,6 +1465,10 @@ impl MediaTransport {
             replay_window: bounds.replay_window,
             max_consecutive_bad_dtls_records: bounds.max_consecutive_bad_dtls_records,
             consecutive_bad_dtls_records: 0,
+            max_dtls_handshake_message: bounds.max_dtls_handshake_message,
+            max_dtls_handshake_datagrams: bounds.max_dtls_handshake_datagrams,
+            dtls_handshake_datagrams: 0,
+            dtls_established: false,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1410,6 +1552,21 @@ impl MediaTransport {
             }
         }
         Ok(())
+    }
+
+    /// Keep a place for the SSRCs the peer's SDP names (`a=ssrc`, RFC 5576 §4.1; see
+    /// [`ParsedOffer::announced_ssrcs`](crate::offer::ParsedOffer::announced_ssrcs)): they are
+    /// never dropped for [`MediaTransportBounds::max_ssrcs`], nor lose their state when silent.
+    /// The first half of that many are kept, over the whole session; the others are treated like
+    /// SSRCs nobody named.
+    pub fn announce_ssrcs(&mut self, ssrcs: impl IntoIterator<Item = u32>) {
+        let kept = self.max_ssrcs.div_ceil(ANNOUNCED_SSRC_SHARE);
+        for ssrc in ssrcs {
+            if self.announced_ssrcs.len() >= kept {
+                return;
+            }
+            self.announced_ssrcs.insert(ssrc);
+        }
     }
 
     fn host_has_room(&self, addr: SocketAddr) -> bool {
@@ -1992,11 +2149,56 @@ impl MediaTransport {
     pub fn close(&mut self, now: stage::Instant) {
         let now = instant_at(self.epoch, now);
         if let Some(peer) = self.selected_pair_addr {
-            self.dtls.stop(now, self.dtls_association_key(peer));
+            self.stop_dtls(now, self.dtls_association_key(peer));
         }
         self.srtp_read = None;
         self.srtp_write = None;
         self.retired_srtp_read = None;
+    }
+
+    fn stop_dtls(&mut self, now: Instant, peer: SocketAddr) {
+        self.dtls.stop(now, peer);
+        self.dtls_established = false;
+    }
+
+    /// Counts a DTLS datagram that was not used, and gives the association up
+    /// after too many in a row.
+    fn discard_dtls(
+        &mut self,
+        now: Instant,
+        association: SocketAddr,
+        reason: MediaError,
+        events: &mut Vec<MediaEvent>,
+    ) -> Result<(), Error> {
+        self.consecutive_bad_dtls_records += 1;
+        if self.consecutive_bad_dtls_records > self.max_consecutive_bad_dtls_records {
+            self.stop_dtls(now, association);
+            return Err(Error::Media(reason));
+        }
+        events.push(MediaEvent::DtlsRecordDiscarded {
+            consecutive: self.consecutive_bad_dtls_records,
+            reason,
+        });
+        Ok(())
+    }
+
+    /// Why a datagram of an unfinished handshake is not given to `rtc-dtls`,
+    /// which reads every message it holds again for each one it is given.
+    fn handshake_datagram_over_limit(&mut self, data: &[u8]) -> Option<MediaError> {
+        if self.dtls_handshake_datagrams >= self.max_dtls_handshake_datagrams {
+            return Some(MediaError::Dtls(format!(
+                "handshake not complete after {} datagrams",
+                self.max_dtls_handshake_datagrams
+            )));
+        }
+        self.dtls_handshake_datagrams += 1;
+        let longest = longest_message_in_datagram(data);
+        (longest > self.max_dtls_handshake_message).then(|| {
+            MediaError::Dtls(format!(
+                "handshake message of {longest} bytes, over the limit of {}",
+                self.max_dtls_handshake_message
+            ))
+        })
     }
 
     fn handle_dtls_datagram(
@@ -2016,15 +2218,21 @@ impl MediaTransport {
         if self.selected_pair_addr != Some(peer) {
             return Ok(());
         }
-        if self.srtp_write.is_none()
-            && let Some(curve) = super::peer_cert::unsupported_curve_in_datagram(data)
+        let association = self.dtls_association_key(peer);
+        if !self.dtls_established
+            && let Some(reason) = self.handshake_datagram_over_limit(data)
         {
-            self.dtls.stop(now, peer);
+            return self.discard_dtls(now, association, reason, events);
+        }
+        if self.srtp_write.is_none()
+            && let Some(curve) = unsupported_curve_in_datagram(data)
+        {
+            self.stop_dtls(now, peer);
             return Err(Error::Media(MediaError::UnsupportedCertificateCurve {
                 curve,
             }));
         }
-        let peer = self.dtls_association_key(peer);
+        let peer = association;
         let dtls_events =
             match self
                 .dtls
@@ -2035,19 +2243,12 @@ impl MediaTransport {
                     events
                 }
                 Err(e) => {
-                    self.consecutive_bad_dtls_records += 1;
-                    let association_alive = self.dtls.get_connection_state(peer).is_some();
-                    if !association_alive
-                        || self.consecutive_bad_dtls_records > self.max_consecutive_bad_dtls_records
-                    {
-                        self.dtls.stop(now, peer);
-                        return Err(Error::Media(MediaError::Other(format!("dtls read: {e}"))));
+                    let reason = MediaError::Other(format!("dtls read: {e}"));
+                    if self.dtls.get_connection_state(peer).is_none() {
+                        self.stop_dtls(now, peer);
+                        return Err(Error::Media(reason));
                     }
-                    events.push(MediaEvent::DtlsRecordDiscarded {
-                        consecutive: self.consecutive_bad_dtls_records,
-                        reason: MediaError::Other(e.to_string()),
-                    });
-                    return Ok(());
+                    return self.discard_dtls(now, peer, reason, events);
                 }
             };
         for ev in dtls_events {
@@ -2065,6 +2266,7 @@ impl MediaTransport {
                     self.srtp_write = None;
                     self.retired_srtp_read = None;
                     self.selected_pair_addr = None;
+                    self.dtls_established = false;
                     events.push(MediaEvent::DtlsClosed);
                 }
                 // `EndpointEvent` is `#[non_exhaustive]` in rtc-dtls 0.21. An
@@ -2106,24 +2308,22 @@ impl MediaTransport {
         match self
             .srtp_read
             .as_mut()
-            .map(|ctx| decrypt_srtp(ctx, is_rtcp, data))
+            .map(|reader| reader.decrypt(now, &self.announced_ssrcs, is_rtcp, data))
         {
-            Some(Ok(event)) => {
+            Some(Ok(plaintext)) => {
                 if is_rtcp {
                     self.read_rtcp_count += 1;
                 } else {
                     self.read_rtp_count += 1;
                 }
-                events.push(event);
+                events.push(media_event(is_rtcp, &plaintext));
             }
             Some(Err(current_err)) => {
                 // The current context rejected the packet — exactly what
                 // §5.2 says to expect from a packet reordered across a
                 // rekey, still keyed under the master key `Self::rekey`
                 // just retired. Try that before giving up.
-                if let Some((ctx, _deadline)) = self.retired_srtp_read.as_mut()
-                    && let Ok(event) = decrypt_srtp(ctx, is_rtcp, data)
-                {
+                if let Some(event) = self.read_with_retired_key(now, is_rtcp, data) {
                     events.push(event);
                     return;
                 }
@@ -2134,10 +2334,16 @@ impl MediaTransport {
                 // EXPECTED outcome for spoofed/garbage traffic, not an
                 // exceptional one: surface it as an event (audit run-09
                 // W20), not `Err`.
-                events.push(MediaEvent::AuthFailure {
-                    is_rtcp,
-                    reason: MediaError::Other(current_err.to_string()),
-                });
+                match current_err {
+                    Refusal::Packet(reason) => {
+                        events.push(MediaEvent::AuthFailure { is_rtcp, reason });
+                    }
+                    Refusal::Full { ssrc } if !self.ssrc_refusal_reported => {
+                        self.ssrc_refusal_reported = true;
+                        events.push(MediaEvent::SsrcRefused { ssrc });
+                    }
+                    Refusal::Full { .. } => {}
+                }
             }
             None => {
                 // No current context at all (no handshake yet, or
@@ -2145,13 +2351,22 @@ impl MediaTransport {
                 // drop the packet silently, the same tolerance this
                 // method always had for "SRTP arrived before the DTLS
                 // handshake finished".
-                if let Some((ctx, _deadline)) = self.retired_srtp_read.as_mut()
-                    && let Ok(event) = decrypt_srtp(ctx, is_rtcp, data)
-                {
-                    events.push(event);
-                }
+                events.extend(self.read_with_retired_key(now, is_rtcp, data));
             }
         }
+    }
+
+    fn read_with_retired_key(
+        &mut self,
+        now: Instant,
+        is_rtcp: bool,
+        data: &[u8],
+    ) -> Option<MediaEvent> {
+        let (reader, _deadline) = self.retired_srtp_read.as_mut()?;
+        let plaintext = reader
+            .decrypt(now, &self.announced_ssrcs, is_rtcp, data)
+            .ok()?;
+        Some(media_event(is_rtcp, &plaintext))
     }
 
     /// Install the SRTP keys of a just-completed DTLS association, after
@@ -2225,19 +2440,17 @@ impl MediaTransport {
             (server_key, server_salt),
         );
 
-        let read_ctx = SrtpContext::new(
-            read_key,
-            read_salt,
-            srtp_profile,
-            Some(srtp_replay_protection(self.replay_window)),
-            Some(srtcp_replay_protection(self.replay_window)),
-            self.crypto_provider.crypto(),
+        let read_ctx = SrtpReader::new(
+            ReadKeys {
+                key: read_key.to_vec(),
+                salt: read_salt.to_vec(),
+                profile: srtp_profile,
+                crypto: self.crypto_provider.clone(),
+            },
+            self.replay_window,
+            self.max_ssrcs,
         )
-        .map_err(|e| {
-            Error::Media(MediaError::Other(format!(
-                "build srtp decrypt context: {e}"
-            )))
-        })?;
+        .map_err(Error::Media)?;
         let write_ctx = SrtpContext::new(
             write_key,
             write_salt,
@@ -2253,6 +2466,7 @@ impl MediaTransport {
         })?;
         self.srtp_read = Some(read_ctx);
         self.srtp_write = Some(write_ctx);
+        self.dtls_established = true;
         Ok(())
     }
 
@@ -2398,8 +2612,9 @@ impl MediaTransport {
         self.write_rtcp_count = 0;
         self.read_rtp_count = 0;
         self.read_rtcp_count = 0;
+        self.dtls_handshake_datagrams = 0;
 
-        let _ = self.dtls.stop(now, peer);
+        self.stop_dtls(now, peer);
         self.maybe_start_active_dtls(now, peer)?;
         Ok(())
     }
@@ -2450,33 +2665,21 @@ pub fn certificate_fingerprint(certificate: &Certificate) -> String {
     sha256_fingerprint(certificate.certificate[0].as_ref())
 }
 
-/// Decrypt one SRTP or SRTCP datagram with `ctx` and parse the result into
-/// the corresponding [`MediaEvent`]. Pulled out of
-/// [`MediaTransport::handle_srtp_datagram`] as a free function so that
-/// method can try it against the current context and, on failure, the
-/// retired one, without duplicating the decrypt-then-parse logic (RFC 3711
-/// / RFC 5764 §5.2 — see the `media` module doc's demux/rekey sections).
-fn decrypt_srtp(ctx: &mut SrtpContext, is_rtcp: bool, data: &[u8]) -> Result<MediaEvent, Error> {
+/// The [`MediaEvent`] of an authenticated SRTP or SRTCP plaintext.
+///
+/// `rtp_packet::rtcp::CompoundPacket` decodes RFC 4585/3611 feedback (and RFC
+/// 5506 Reduced-Size RTCP) via `RtcpPacket::Unknown`, so an RTCP parse failure
+/// means the plaintext genuinely isn't a well-formed RTCP compound packet, not
+/// a forged or corrupt datagram — see [`MediaEvent::RtcpUnsupported`].
+fn media_event(is_rtcp: bool, plaintext: &[u8]) -> MediaEvent {
     if is_rtcp {
-        let plaintext = ctx
-            .decrypt_rtcp(data)
-            .map_err(|e| Error::Media(MediaError::Other(format!("srtcp decrypt: {e}"))))?;
-        // Authentication already passed above. `rtp_packet::rtcp::CompoundPacket`
-        // now decodes RFC 4585/3611 feedback (and RFC 5506 Reduced-Size RTCP)
-        // via `RtcpPacket::Unknown`, so a parse failure from here on means the
-        // plaintext genuinely isn't a well-formed RTCP compound packet, not a
-        // forged or corrupt datagram — see [`MediaEvent::RtcpUnsupported`].
-        Ok(match rtp_packet::rtcp::CompoundPacket::parse(&plaintext) {
+        return match rtp_packet::rtcp::CompoundPacket::parse(plaintext) {
             Ok(compound) => MediaEvent::Rtcp(compound),
             Err(e) => MediaEvent::RtcpUnsupported(e),
-        })
-    } else {
-        let plaintext = ctx
-            .decrypt_rtp(data)
-            .map_err(|e| Error::Media(MediaError::Other(format!("srtp decrypt: {e}"))))?;
-        let pkt = rtp_packet::RtpPacket::parse(&plaintext)
-            .map_err(|e| Error::Media(MediaError::Other(format!("rtp parse: {e}"))))?;
-        Ok(MediaEvent::Rtp(DecryptedRtp {
+        };
+    }
+    match rtp_packet::RtpPacket::parse(plaintext) {
+        Ok(pkt) => MediaEvent::Rtp(DecryptedRtp {
             marker: pkt.marker,
             payload_type: pkt.payload_type,
             sequence_number: pkt.sequence_number.get(),
@@ -2488,7 +2691,11 @@ fn decrypt_srtp(ctx: &mut SrtpContext, is_rtcp: bool, data: &[u8]) -> Result<Med
                 data: Bytes::copy_from_slice(ext.data),
             }),
             payload: Bytes::copy_from_slice(pkt.payload),
-        }))
+        }),
+        Err(e) => MediaEvent::AuthFailure {
+            is_rtcp,
+            reason: MediaError::Other(format!("rtp parse: {e}")),
+        },
     }
 }
 
