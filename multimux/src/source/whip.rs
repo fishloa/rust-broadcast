@@ -985,8 +985,13 @@ async fn whip_post(
     axum::extract::State(state): axum::extract::State<Arc<WhipServeState>>,
     ext: axum::extract::Extension<Option<crate::origin::LocalAddr>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    if let Err(e) = webrtc_runtime::whip::check_offer_content_type(&headers) {
+        tracing::warn!(error = %e, "whip: offer rejected");
+        return axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
     let local = ext.0.map(crate::origin::LocalAddr::get);
     match whip_post_inner(state, peer, local, &body).await {
         Ok(resp) => resp,

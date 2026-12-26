@@ -705,8 +705,13 @@ async fn whep_post(
     axum::extract::State(state): axum::extract::State<Arc<WhepServeState>>,
     ext: axum::extract::Extension<Option<crate::origin::LocalAddr>>,
     peer: axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    if let Err(e) = webrtc_runtime::whep::check_offer_content_type(&headers) {
+        tracing::warn!(error = %e, "whep: offer rejected");
+        return axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
     let local = ext.0.map(crate::origin::LocalAddr::get);
     match whep_post_inner(state, peer.0, local, &body).await {
         Ok(resp) => resp,

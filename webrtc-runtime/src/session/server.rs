@@ -101,7 +101,24 @@ impl<P: Profile> Session<P> {
         &self.session_url
     }
 
-    /// Process an incoming POST (SDP offer).
+    /// [`Self::on_post`] for a request whose headers the host has: the body
+    /// must be stated as `application/sdp`
+    /// ([`check_offer_content_type`](crate::whip::check_offer_content_type)).
+    ///
+    /// # Errors
+    /// [`Error::UnsupportedMediaType`] for another content type, answered with
+    /// a `415`; [`Error::WrongState`] like [`Self::on_post`].
+    pub fn on_post_with_headers(
+        &mut self,
+        sdp_offer: Vec<u8>,
+        headers: &HeaderMap,
+    ) -> Result<Event, Error> {
+        http_util::check_offer_content_type(headers)?;
+        self.on_post(sdp_offer)
+    }
+
+    /// Process an incoming POST (SDP offer). The caller has checked its
+    /// `Content-Type`; [`Self::on_post_with_headers`] does it here.
     pub fn on_post(&mut self, sdp_offer: Vec<u8>) -> Result<Event, Error> {
         if self.state != State::AwaitingOffer {
             return Err(Error::WrongState {

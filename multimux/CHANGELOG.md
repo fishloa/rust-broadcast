@@ -12,6 +12,7 @@
 
 ### Changed
 
+- Behaviour change: the WHIP and WHEP endpoints answer `415` to a `POST` that states a content type other than `application/sdp` (RFC 9725 §4.2); it was accepted. `charset` and other parameters, letter case and a request without a `Content-Type` are accepted as before. A browser page that posts the offer without setting the type sends `text/plain` and must set it (#5286).
 - Breaking: `InputSpec::Rtsp` and `OutputKind::RtspPush` have a new field `tls: RtspTlsSpec` (#5254); `tls: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
 - **For operators: a configuration with one of these no longer loads** (#5243): a key multimux does not know, in any object; an SRT passphrase, which was never used; an `rtmp_push` output to an `rtmps://` target; `username`/`password` together with `bearer_token` in one `auth`; a key beside a plug-in's `params`. The message names the key and its place. Check a file before the upgrade, or keep the old version at hand.
 - A `damage_policy` disposition is written `"report"` or `"fail"`, as the documentation always said; only `"Report"` and `"Fail"` were accepted, and they still are (#5243). `DispositionConfig::name` and its `Display` give the lowercase form.
