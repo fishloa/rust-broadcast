@@ -139,8 +139,31 @@ fn a_size_mismatch_restarts_and_a_timestamp_change_drops_a_partial_au() {
 fn the_fmtp_value_carries_the_rfc_3640_aac_hbr_parameters() {
     assert_eq!(
         rtp_packet::payload::aac::fmtp(97, "1210"),
-        "97 streamtype=5; profile-level-id=1; mode=AAC-hbr; config=1210; sizeLength=13; indexLength=3; indexDeltaLength=3"
+        "97 streamtype=5; profile-level-id=41; mode=AAC-hbr; config=1210; sizeLength=13; indexLength=3; indexDeltaLength=3"
     );
+}
+
+#[test]
+fn the_profile_level_id_is_the_one_of_the_stream() {
+    for (config, value) in [
+        ("1310", 40),
+        ("1190", 41),
+        ("11B0", 42),
+        ("1010", 43),
+        ("2B118800", 44),
+        ("29908800", 45),
+        ("EB098800", 48),
+        ("1200", 254),
+        ("0A10", 254),
+        ("", 254),
+        ("zz", 254),
+    ] {
+        let fmtp = rtp_packet::payload::aac::fmtp(97, config);
+        assert!(
+            fmtp.contains(&format!("; profile-level-id={value};")),
+            "{config}: {fmtp}"
+        );
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
+use broadcast_core::bits::BitReader;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::wire::Reader;
 
@@ -31,11 +32,89 @@ pub const SINGLE_AU_SECTION_LEN: usize = AU_HEADERS_LENGTH_LEN + AU_HEADER_LEN;
 /// The SDP `a=fmtp` value of an `AAC-hbr` stream (RFC 3640 §4.1): the payload
 /// type, then `streamtype`, `profile-level-id`, `mode`, `config` (the hex
 /// AudioSpecificConfig) and the three field widths, `; `-joined.
+///
+/// `profile-level-id` is the lowest level of the AAC, HE-AAC or HE-AAC v2
+/// Profile whose channel count and sampling rate hold `config_hex` (ISO/IEC
+/// 14496-3:2009 Tables 1.10 to 1.12 and 1.14), and 254 ("no audio profile
+/// specified") where none of them does.
 #[must_use]
 pub fn fmtp(payload_type: u8, config_hex: &str) -> String {
+    let profile_level_id = profile_level_id(config_hex).unwrap_or(NO_AUDIO_PROFILE_SPECIFIED);
     format!(
-        "{payload_type} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config_hex}; sizeLength={SIZE_LENGTH}; indexLength={INDEX_LENGTH}; indexDeltaLength={INDEX_DELTA_LENGTH}"
+        "{payload_type} streamtype=5; profile-level-id={profile_level_id}; mode=AAC-hbr; config={config_hex}; sizeLength={SIZE_LENGTH}; indexLength={INDEX_LENGTH}; indexDeltaLength={INDEX_DELTA_LENGTH}"
     )
+}
+
+const AUDIO_OBJECT_TYPE_BITS: u32 = 5;
+const SAMPLING_FREQUENCY_INDEX_BITS: u32 = 4;
+const SAMPLING_FREQUENCY_BITS: u32 = 24;
+const CHANNEL_CONFIGURATION_BITS: u32 = 4;
+const SAMPLING_FREQUENCY_INDEX_EXPLICIT: u64 = 0xF;
+/// ISO/IEC 14496-3:2009 Table 1.18.
+const SAMPLING_FREQUENCIES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
+const AOT_AAC_LC: u64 = 2;
+const AOT_SBR: u64 = 5;
+const AOT_PS: u64 = 29;
+const MAX_STEREO_CHANNEL_CONFIGURATION: u64 = 2;
+/// Channel configuration 6: five main channels and an LFE.
+const MAX_FIVE_CHANNEL_CONFIGURATION: u64 = 6;
+const RATE_24_KHZ: u32 = 24_000;
+const RATE_48_KHZ: u32 = 48_000;
+const RATE_96_KHZ: u32 = 96_000;
+const NO_AUDIO_PROFILE_SPECIFIED: u8 = 0xFE;
+
+/// One profile's `audioProfileLevelIndication` values: for one or two
+/// channels, then for up to five, each the highest core sampling rate and the
+/// value, lowest level first.
+struct ProfileLevels {
+    stereo: &'static [(u32, u8)],
+    five_channel: &'static [(u32, u8)],
+}
+
+const AAC_PROFILE: ProfileLevels = ProfileLevels {
+    stereo: &[
+        (RATE_24_KHZ, 0x28),
+        (RATE_48_KHZ, 0x29),
+        (RATE_96_KHZ, 0x2B),
+    ],
+    five_channel: &[(RATE_48_KHZ, 0x2A), (RATE_96_KHZ, 0x2B)],
+};
+const HE_AAC_PROFILE: ProfileLevels = ProfileLevels {
+    stereo: &[(RATE_24_KHZ, 0x2C), (RATE_48_KHZ, 0x2D)],
+    five_channel: &[(RATE_24_KHZ, 0x2E), (RATE_48_KHZ, 0x2F)],
+};
+const HE_AAC_V2_PROFILE: ProfileLevels = ProfileLevels {
+    stereo: &[(RATE_24_KHZ, 0x30), (RATE_48_KHZ, 0x32)],
+    five_channel: &[(RATE_24_KHZ, 0x32), (RATE_48_KHZ, 0x33)],
+};
+
+fn profile_level_id(config_hex: &str) -> Option<u8> {
+    let config = broadcast_common::hex::hex_decode(config_hex)?;
+    let mut r = BitReader::new(&config);
+    let mut read = |bits| r.read_bits(bits, "AudioSpecificConfig").ok();
+    let profile = match read(AUDIO_OBJECT_TYPE_BITS)? {
+        AOT_AAC_LC => AAC_PROFILE,
+        AOT_SBR => HE_AAC_PROFILE,
+        AOT_PS => HE_AAC_V2_PROFILE,
+        _ => return None,
+    };
+    let rate = match read(SAMPLING_FREQUENCY_INDEX_BITS)? {
+        SAMPLING_FREQUENCY_INDEX_EXPLICIT => read(SAMPLING_FREQUENCY_BITS)? as u32,
+        index => *SAMPLING_FREQUENCIES.get(index as usize)?,
+    };
+    let levels = match read(CHANNEL_CONFIGURATION_BITS)? {
+        0 => return None,
+        ..=MAX_STEREO_CHANNEL_CONFIGURATION => profile.stereo,
+        ..=MAX_FIVE_CHANNEL_CONFIGURATION => profile.five_channel,
+        _ => return None,
+    };
+    levels
+        .iter()
+        .find(|(max_rate, _)| rate <= *max_rate)
+        .map(|&(_, value)| value)
 }
 
 /// The split of an access unit of `au_len` bytes into fragments of at most

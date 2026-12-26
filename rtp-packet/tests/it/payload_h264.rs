@@ -120,14 +120,33 @@ fn fu_a_splits_to_the_budget_with_start_and_end_bits() {
 }
 
 #[test]
-fn a_lone_nal_header_is_one_start_and_end_fragment() {
-    let fragments = fu_a(&[0x65], 10).expect("fragment");
-    assert_eq!(fragments.len(), 1);
-    assert_eq!(
-        fragments[0].header,
-        FU_START_MASK | FU_END_MASK | NAL_TYPE_IDR
-    );
-    assert!(fragments[0].range.is_empty());
+fn no_fragment_carries_both_the_start_and_the_end_bit() {
+    for len in 1..=11 {
+        let nal: Vec<u8> = (0..len)
+            .map(|i| if i == 0 { 0x65 } else { 0x80 | i })
+            .collect();
+        let fragments = fu_a(&nal, 10).expect("fragment");
+        assert_eq!(fragments.len(), 2, "{len} bytes");
+        assert_eq!(fragments[0].header, FU_START_MASK | NAL_TYPE_IDR);
+        assert_eq!(fragments[1].header, FU_END_MASK | NAL_TYPE_IDR);
+        assert!(!fragments[0].last && fragments[1].last);
+        if len == 1 {
+            continue;
+        }
+
+        let packets: Vec<Vec<u8>> = fragments
+            .iter()
+            .enumerate()
+            .map(|(n, f)| {
+                let mut payload = vec![f.indicator, f.header];
+                payload.extend_from_slice(&nal[f.range.clone()]);
+                rtp(n as u16, 1, f.last, &payload)
+            })
+            .collect();
+        let units = reassemble(&packets).expect("reassemble");
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].nals, [nal]);
+    }
 }
 
 #[test]
