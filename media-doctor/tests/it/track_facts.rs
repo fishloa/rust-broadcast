@@ -229,3 +229,42 @@ fn a_stream_that_states_none_of_these_reports_none() {
     let rules: Vec<&str> = found.iter().map(|(r, _)| r.as_str()).collect();
     assert_eq!(rules, ["video-profile-level"], "{found:?}");
 }
+
+/// An AV1 MP4 (SVT-AV1; `ffprobe -show_frames -show_entries
+/// frame=side_data_list fixtures/video/av1-hdr10/svtav1-hdr10-64x64.mp4`
+/// reads red 44564/65536, green 17367/65536, blue 9830/65536, white point
+/// 20493/65536, max luminance 256000/256, min 2/16384, max_content 1000 and
+/// max_average 400, i.e. in `mdcv` units G(13250,34500) B(7500,3000)
+/// R(34000,16000) WP(15635,16450) L(10000000,1) and 1000/400) states the
+/// same HDR10 metadata through the MP4 check.
+#[test]
+fn an_av1_mp4_states_the_ffprobe_hdr10_metadata() {
+    let Some(path) =
+        test_fixtures::require("video/av1-hdr10/svtav1-hdr10-64x64.mp4", "track_facts")
+    else {
+        return;
+    };
+    let mut file = std::fs::File::open(&path).expect("open fixture");
+    let len = file.metadata().expect("metadata").len();
+    let mut report = Report::with_cap(1_000);
+    media_doctor::check_mp4_file(
+        &mut file,
+        len,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    )
+    .expect("check");
+    assert!(
+        report.findings().iter().any(|f| {
+            f.severity == Severity::Info
+                && f.rule_id == "hdr10-static-metadata"
+                && f.message.contains(
+                    "mastering display G(13250,34500) B(7500,3000) R(34000,16000) WP(15635,16450) L(10000000,1)"
+                )
+                && f.message.contains("content light level maxCLL 1000 maxFALL 400")
+        }),
+        "{:?}",
+        report.findings()
+    );
+}
