@@ -2113,7 +2113,14 @@ fn spawn_push_outputs(
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let spec = spec.clone();
                     async move {
-                        crate::push::cmaf::run_cmaf_push(&spec, trunk, target, cancel).await;
+                        crate::push::cmaf::run_cmaf_push(
+                            &spec,
+                            trunk,
+                            target,
+                            crate::config::default_push_reconnect(),
+                            cancel,
+                        )
+                        .await;
                     }
                 }));
             }
@@ -2131,6 +2138,7 @@ fn spawn_push_outputs(
                             &spec,
                             trunk,
                             init,
+                            crate::config::default_push_reconnect(),
                             cancel,
                             crate::push::dashif::DamageLogging {
                                 route: &route,

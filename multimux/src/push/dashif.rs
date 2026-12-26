@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::DashifPushSpec;
+use crate::push::{RefusalBackoff, RefusalStep};
 use crate::defaults::TRUNK_WAKE_CAP;
 use crate::source::damage_log::DamageLog;
 
@@ -98,11 +99,12 @@ pub(crate) struct DamageLogging<'a> {
 }
 
 /// Run one `dashif_push` output over `trunk`, its init segment read from
-/// `init`, until `cancel` fires or an authentication failure stops it.
+/// `init`, until `cancel` fires or `reconnect` gives up on a receiver that keeps refusing the credentials.
 pub(crate) async fn run_dashif_push<I>(
     spec: &DashifPushSpec,
     trunk: Arc<Trunk>,
     init: I,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
     damage_log: DamageLogging<'_>,
 ) where
@@ -137,7 +139,7 @@ pub(crate) async fn run_dashif_push<I>(
             return;
         }
     };
-    drive_dashif_push(&client, trunk, init, config, cancel, damage_log).await;
+    drive_dashif_push(&client, trunk, init, config, reconnect, cancel, damage_log).await;
 }
 
 /// Drive one Interface-2 push session.
@@ -146,6 +148,7 @@ pub(crate) async fn drive_dashif_push<I>(
     trunk: Arc<Trunk>,
     init: I,
     config: SenderConfig,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
     damage_logging: DamageLogging<'_>,
 ) where
@@ -160,9 +163,24 @@ pub(crate) async fn drive_dashif_push<I>(
     );
     let mut sender = Sender::new(config);
     let mut cursor = trunk.subscribe_segments();
+    let mut refusals = RefusalBackoff::new(reconnect);
     loop {
         if sender.is_stopped() {
-            return;
+            log_events(&mut sender);
+            if cancel.is_cancelled() {
+                return;
+            }
+            match refusals.on_stopped() {
+                RefusalStep::GiveUp => {
+                    tracing::warn!(
+                        attempts = refusals.attempts(),
+                        "dashif push gives up: the receiver kept refusing the credentials"
+                    );
+                    return;
+                }
+                RefusalStep::Resume => sender.restart(),
+                RefusalStep::Wait(_) => {}
+            }
         }
         if cancel.is_cancelled() {
             finish(client, &mut sender, &now).await;
@@ -327,7 +345,7 @@ fn log_event(event: &SenderEvent) {
             tracing::warn!(event = "ManifestUnrenderable", "dashif push");
         }
         SenderEvent::Stopped { status } => {
-            tracing::error!(%status, "dashif push stopped: the receiver refused the credentials");
+            tracing::warn!(%status, "dashif push stopped: the receiver refused the credentials; trying again after a backoff");
         }
         _ => tracing::warn!(event = "other", "dashif push"),
     }
