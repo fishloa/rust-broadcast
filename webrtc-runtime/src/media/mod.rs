@@ -65,8 +65,8 @@
 //! RFC 3711 §8.2/§9.2 bounds how many packets one SRTP/SRTCP master key may
 //! protect (2^31, the binding figure once RTP and RTCP share a key, per
 //! §9.2's own "minimum of the two quantities" rule — see `transport.rs`'s
-//! `MAXIMUM_LIFETIME_PACKETS`) before "the key management MUST be called
-//! to provide new master key(s) ... or the session MUST be terminated."
+//! `MAXIMUM_LIFETIME_PACKETS`), at which point key management must be
+//! invoked for fresh master keys or the session ended.
 //! [`MediaTransport::needs_rekey`] reports that threshold;
 //! [`MediaTransport::rekey`] acts on it, tearing down the current DTLS
 //! association and (for [`SetupRole::Active`]) redialling a fresh one. RFC

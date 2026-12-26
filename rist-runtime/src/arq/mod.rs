@@ -119,9 +119,9 @@ use core::time::Duration;
 ///
 /// TR-06-1 §5.3.4 (Burst Control, informative) calls this out explicitly: a
 /// single Range-Based request field can nominally set `Additional = 0xFFFF`
-/// and demand 65536 retransmissions from one 32-bit field, and "an
-/// implementation must be prepared to throttle/reject this rather than
-/// attempt it literally." This is that throttle — **implementation
+/// and demand 65536 retransmissions from one 32-bit field, and requires an
+/// implementation to be ready to throttle or reject this rather than carry it
+/// out literally. This is that throttle — **implementation
 /// policy** for the concrete cap value (`2^16`, matching
 /// `srt-runtime`'s per-NAK sequence-number cap, which examines a range against
 /// its send buffer rather than expanding it),
@@ -181,8 +181,8 @@ impl ArqConfig {
     /// The Appendix B *fallback* interval between successive retransmission
     /// requests, used only until a [`Receiver`] has measured its first real
     /// RTT sample (see the module Attribution section) — *derived*, not
-    /// independently stated by TR-06-1: "the receiver buffer minus the
-    /// reorder section divided by the number of retransmission requests."
+    /// stated by TR-06-1 itself: the receiver buffer less its reorder
+    /// section, over the number of retransmission requests.
     /// For the Appendix B defaults that is `(1000 ms - 70 ms) / 7 ≈
     /// 132.86 ms`, which Appendix B states rounded as "132 ms".
     pub fn fallback_retransmission_interval(&self) -> Duration {

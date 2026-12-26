@@ -464,11 +464,11 @@ cares about shape listens to `DisplayChanged` alone.
 
 ### 6.3 Precedence when several sources disagree
 
-1. ISO BMFF `colr` (`nclx`) over the VUI colour description:
-   "this box takes precedence, and over-rides the information in the
-   bitstream" (ISO/IEC 14496-12:2026 §12.1.5.1, SN §6). `source = SampleEntry`.
-2. `pasp` over the VUI SAR: "`pasp` and `clap`, if present, over-ride the
-   declarations, if any, in structures specific to the video codec"
+1. ISO BMFF `colr` (`nclx`) over the VUI colour description: this box wins
+   over the bitstream's own information (ISO/IEC 14496-12:2026 §12.1.5.1,
+   SN §6). `source = SampleEntry`.
+2. `pasp` over the VUI SAR: where present, `pasp` and `clap` replace what
+   structures specific to the video codec declare
    (ISO/IEC 14496-12:2026 §12.1.4.1; gap G3 and question Q7 closed by that
    text, issue #1909). The demux overlay (`overlay_sample_entry_geometry`)
    replaces the VUI sample aspect ratio with `pasp`'s, specified or not.
@@ -490,8 +490,8 @@ cares about shape listens to `DisplayChanged` alone.
    `fixtures/mp4/clap-vs-crop.mp4`, where the SPS crop (1920x1080) and `clap`
    (1904x1072) disagree.
 3. AFD never overrides geometry: it is interpreted *against* it (TS 101 154
-   §B.3.0 "The AFD itself does not describe the aspect ratio of the coded
-   frame"). `DisplayInfo` carries both; the player composes them.
+   §B.3.0 notes that the AFD itself says nothing about the coded frame's
+   aspect ratio). `DisplayInfo` carries both; the player composes them.
 4. EN 300 468 component descriptor: never merged (out of scope, §3).
 
 ### 6.4 AFD state machine (R6)
@@ -516,18 +516,18 @@ cares about shape listens to `DisplayChanged` alone.
   into one sample (issue #1161) an AFD on the second field applies from that
   merged sample on (the sample is the AU unit transmux exposes).
 - **Persistence.**
-  MPEG-2 (spec, SN §5): in effect "until the next sequence_header() or until a
-  new AFD is introduced"; after a sequence_header() with no AFD the area of
-  interest reverts to the coded frame => `afd = None` from that picture.
+  MPEG-2 (spec, SN §5): stays in effect to the next sequence_header() or the
+  next new AFD; after a sequence_header() with no AFD the area of interest
+  reverts to the coded frame => `afd = None` from that picture.
   H.264/H.265 - **two systems, two answers (sources: `private/specs-verified/mpeg/transmux/codec/afd-bar-data.md` §4b and Gaps):**
   *DVB* (ETSI TS 101 154 §B.7/§B.8a): carriage only, **no persistence rule**.
   *ATSC / SCTE* (ANSI/SCTE 128-1 §8.2.4, which ATSC A/72 Part 1 §7.4.2 and A/341 §6.4.2 defer to, printed p. 21):
-  "After introduction, an AFD shall remain in effect until the next SRAP or until another AFD value is introduced.
-  Receivers should interpret the absence of AFD in a sequence start to mean the active format is the same as the coded
-  frame, corresponding to AFD value '1000'"; bar data likewise "At an SRAP, unless AFD data is present specifying
-  otherwise, the absence of bar data shall indicate that the rectangular picture area ... extends to the full height
-  and width of the coded frame" (§8.2.3). An SRAP picture is "an I- or IDR-picture that is part of an SRAP Access Unit"
-  (§5.2; SRAP composition is in SCTE 128 Part 2, not held).
+  an AFD stays in effect up to the next SRAP or another AFD value; a receiver
+  reading a sequence start with no AFD takes the active format to be the
+  coded frame (AFD '1000'), and under §8.2.3 bar data absent at an SRAP
+  means the picture area reaches the coded frame's full height and width
+  unless AFD data says otherwise. An SRAP picture is an I- or IDR-picture in
+  an SRAP Access Unit (§5.2; SRAP composition is in SCTE 128 Part 2, not held).
   **Resolution (supersedes the earlier "sticky, no reset at IDR" proposal and closes owner question Q5):** the demuxer
   takes an `AfdPersistence` policy, because the two systems disagree and a stream does not say which one it is:
   `UntilReplaced` (**default**; DVB, where nothing is specified; also what the consuming player asked for, so the

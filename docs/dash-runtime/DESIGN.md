@@ -300,7 +300,7 @@ no refresh and no availability gating (A.2: "static is a subset of the same beha
   oldest/newest: with `n = floor((utc_now - AST - PS + ATO) / d)` complete segments, newest = `startNumber + n - 1`; oldest = `max(startNumber, startNumber + ceil((utc_now - AST - PS - TSB)/d) - 2)` from `avail_end >= utc_now`.
 - The delivered burst up to `D` of media is what the BC-5 live playout gate then measures (lead based, `min(3 x max segment duration, live_start_lead_us)`), so start-up latency is the parallel fetch time, not `D`.
 - Cursor semantics: after the join, each Representation advances by segment identity (its place on the Period's timeline, section 5.2), never by the clock. The clock decides only (a) the join, (b) `avail_start` gating, (c) `Expired` detection.
-  Request time of segment `k`: `avail_start(k) [- ATO if enabled] + availability_margin_us` (default 0; IOP 4.7.3 "must not request a segment before its availability start measured by any chosen method"); already-available backlog is
+  Request time of segment `k`: `avail_start(k) [- ATO if enabled] + availability_margin_us` (default 0; IOP 4.7.3 forbids requesting a segment before its availability start, however that is measured); already-available backlog is
   emitted at once and the adapter's in-flight window caps it. `next_deadline()` is the earliest unmet `avail_start`.
 - Static MPD: start at the first segment of the first Period; no seek in 0.1.0 (the `#t=` fragment of Annex C.4 and IOP 4.3.3.5 is not interpreted).
 

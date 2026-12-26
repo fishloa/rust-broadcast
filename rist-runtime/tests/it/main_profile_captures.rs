@@ -261,8 +261,8 @@ mod psk {
 type Numbered = Vec<(u16, Vec<u8>)>;
 
 /// The two paths of a multi-path run fed, alternately, to the one ARQ
-/// receive buffer (TR-06-1 §5.4: "re-aggregate the packets into one buffer,
-/// as described in section 5.3"). Returns what it delivered, in order, and
+/// receive buffer (TR-06-1 §5.4 has the receiver gather them again into one
+/// buffer, as described in section 5.3). Returns what it delivered, in order, and
 /// how many arrivals were copies of a packet already delivered.
 fn merged(prefix: &str) -> Option<(Numbered, usize)> {
     let a = media(&format!("{prefix}-pathA"), |p| p.body.to_vec())?;

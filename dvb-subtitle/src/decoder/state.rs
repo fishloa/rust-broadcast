@@ -66,8 +66,8 @@ const PROGRESSIVE_FILTER_NONE: u8 = 0;
 #[cfg(feature = "std")]
 const PROGRESSIVE_READ_BUF: usize = 1024;
 
-/// Screen resolution assumed when a display set has no DDS (§5.1.3: "the
-/// decoder shall assume a screen resolution of 720 by 576 pixels").
+/// Screen resolution assumed when a display set has no DDS (§5.1.3: a decoder
+/// assumes 720 by 576 pixels).
 const NO_DDS_DISPLAY_WIDTH: u16 = 720;
 const NO_DDS_DISPLAY_HEIGHT: u16 = 576;
 

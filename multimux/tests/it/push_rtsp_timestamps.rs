@@ -1,8 +1,8 @@
 //! Issue #5020: RTSP push stamps each RTP packet with its transmission time.
 //!
 //! The push used to set the RTP timestamp once at RECORD, so every pushed
-//! packet carried the same value. For MP2T the RTP timestamp is the target
-//! transmission time of the first byte of the packet's payload on the 90 kHz
+//! packet carried the same value. For MP2T the RTP timestamp is the instant the
+//! first byte of the packet's payload is meant to be sent, on the 90 kHz
 //! clock (RFC 2250 §2; ETSI TS 102 034 Annex A), not a presentation time.
 //! Here a committed real capture (H.264 with B-frames + AAC) is pushed
 //! through the real `PushTransportEgress<RtspTransport>` to a loopback RTSP
