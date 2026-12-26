@@ -29,6 +29,8 @@ def test_markdown_only_skips_rust(paths):
         ["dvb-si/src/lib.rs"],
         ["dvb-si/README.md"],
         ["README.md"],
+        ["docs/GETTING-STARTED.md"],
+        ["docs/guides/build-a-player.md"],
         ["docs/RELEASE-AUDIT.md", "dvb-si/src/lib.rs"],
         ["docs/enums/dvb/table_id.toml"],
         [".github/workflows/ci.yml"],

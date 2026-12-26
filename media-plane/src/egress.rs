@@ -225,9 +225,8 @@ use crate::trunk::{SampleCursorItem, SegmentCursorItem};
 /// re-fetched for liveness, while a produced init/segment/part byte range
 /// never changes once produced. Mirrors
 /// `hls_runtime::server::CachePolicy` in spirit (this crate cannot depend
-/// on that crate — the dependency runs the other way, per the migration
-/// order in `docs/superpowers/plans/2026-07-26-media-plane-implementation.md`
-/// Step 4) so it is redefined here rather than borrowed.
+/// on that crate — the dependency runs the other way) so it is redefined here
+/// rather than borrowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CachePolicy {
