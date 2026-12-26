@@ -7,6 +7,11 @@
 //! a program with sound describes only its video while the segments carry both:
 //! Chromium refuses such a segment. Here a file runs through the whole server.
 //!
+//! One player runs at a time, each on a route of its own whose file has only
+//! just started: a player starved of CPU otherwise outlives the file, the route
+//! starts it again in a new Period, the player's choice of language is reset
+//! and the measurement hears the first tone.
+//!
 //! Skips (printing why) without a launchable Chromium, as `lldash_dashjs.rs` does, and
 //! fails instead under `REQUIRE_BROWSER_TESTS=1`.
 
@@ -21,8 +26,8 @@ use crate::support::listener::bind_tcp;
 /// The Shaka Player build the lock file pins (Apache-2.0), run in place of the vendored dash.js.
 const SHAKA_SCRIPT: &str = "node_modules/shaka-player/dist/shaka-player.compiled.js";
 const PLAY_SECS: &str = "3";
-const PLAYER_TIMEOUT_MS: u64 = 40_000;
-const HARNESS_TIMEOUT: Duration = Duration::from_secs(90);
+const PLAYER_TIMEOUT_MS: u64 = 60_000;
+const HARNESS_TIMEOUT: Duration = Duration::from_secs(120);
 /// RMS of the fixtures' sound is about 0.09; silence is 0.
 const AUDIBLE: f64 = 0.03;
 const FIRST_TONE_HZ: f64 = 440.0;
@@ -31,6 +36,9 @@ const PITCH_TOLERANCE_HZ: f64 = 50.0;
 /// Two of the three seconds played, at 25 frames and 40 kbit/s.
 const ENOUGH_FRAMES: u32 = 50;
 const ENOUGH_AUDIO_BYTES: u64 = 10_000;
+/// Where `check_dash_av.mjs` appends one JSON line as each player's result is
+/// in, so a failing player is reported beside the others that did run.
+const RESULTS_ENV: &str = "DASH_AV_RESULTS";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +50,8 @@ struct Played {
     pitch: f64,
     audio_tracks: u32,
     video_tracks: u32,
+    waited: Option<f64>,
+    tone: Option<bool>,
     errors: Vec<String>,
 }
 
@@ -59,13 +69,15 @@ enum Player {
     Shaka,
 }
 
-fn play(url: &str, audio_track: Option<usize>, player: Player) -> Played {
+fn play(url: &str, audio_track: Option<usize>, player: Player, results: &str) -> Played {
     let mut command = Command::new("node");
     command
-        .arg("check_dash_av.mjs")
-        .args([url, PLAY_SECS, &PLAYER_TIMEOUT_MS.to_string()])
+        .arg(assets().join("check_dash_av.mjs"))
+        .arg(url)
+        .args([PLAY_SECS, &PLAYER_TIMEOUT_MS.to_string()])
         .arg(audio_track.map_or("-".to_string(), |i| i.to_string()))
-        .current_dir(assets());
+        .current_dir(assets())
+        .env(RESULTS_ENV, results);
     if let Player::Shaka = player {
         command.arg(assets().join(SHAKA_SCRIPT));
     }
@@ -88,11 +100,20 @@ struct Case {
     audio_tracks: u32,
 }
 
-/// Every player joins the same live route at once, before the file starts over.
-async fn plays(case: Case) {
-    if !player_ready() {
-        return;
+/// One route of a newly started server, serving `cam` with its media, until
+/// dropped.
+struct Started {
+    bind: std::net::SocketAddr,
+    server: tokio::task::JoinHandle<crate::Result<()>>,
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        self.server.abort();
     }
+}
+
+async fn start(case: &Case) -> Started {
     let (bind, listener) = bind_tcp();
     let config = serde_json::json!({
         "bind": bind.to_string(),
@@ -106,52 +127,87 @@ async fn plays(case: Case) {
     let config = serde_json::from_value(config).expect("config");
     let request = crate::ServeRequest::new(config).with_prebound_media(listener);
     let server = tokio::spawn(crate::Server::new(request).serve());
+    wait_for_media(&format!("http://{bind}/cam/manifest.mpd"), case.target_secs).await;
+    Started { bind, server }
+}
 
-    let base = format!("http://{bind}/cam");
-    wait_for_media(&format!("{base}/manifest.mpd"), case.target_secs).await;
+/// Every player, one at a time, each on a route whose file starts as the
+/// player is told the route is ready. Every result is collected before any is
+/// asserted, so a failing player is not joined by errors of a server already
+/// shut down.
+async fn plays(case: Case) {
+    if !player_ready() {
+        return;
+    }
     let mut choices = vec![("manifest.mpd", None), ("manifest-ll.mpd", None)];
     if case.audio_tracks > 1 {
         choices.push(("manifest.mpd", Some(1)));
     }
-    let mut players = Vec::new();
+    let results = test_fixtures::process::scratch_file("dash-av-results", "results.jsonl");
+    let mut runs = Vec::new();
     for player in [Player::DashJs, Player::Shaka] {
         for &(manifest, choice) in &choices {
-            let url = format!("{base}/{manifest}");
-            players.push((
-                player,
-                choice,
-                tokio::task::spawn_blocking(move || play(&url, choice, player)),
-            ));
+            let route = start(&case).await;
+            let url = format!("http://{}/cam/{manifest}", route.bind);
+            let results = results.to_string_lossy().into_owned();
+            let played =
+                tokio::task::spawn_blocking(move || play(&url, choice, player, &results))
+                    .await
+                    .expect("player");
+            drop(route);
+            runs.push((player, manifest, choice, played));
         }
     }
-    for (_, choice, handle) in players {
-        let played = handle.await.expect("player");
-        assert_decoded(&case, choice, &played);
+    let mut failures = Vec::new();
+    for (player, manifest, choice, played) in &runs {
+        if let Err(why) = decoded(&case, *choice, played) {
+            failures.push(format!("{player:?} {manifest} audio {choice:?}: {why}"));
+        }
     }
-    server.abort();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn assert_decoded(case: &Case, choice: Option<usize>, played: &Played) {
-    assert!(played.errors.is_empty(), "{played:?}");
-    assert!(played.played >= 3.0, "{played:?}");
-    assert_eq!(played.video_tracks, u32::from(case.video), "{played:?}");
-    assert_eq!(played.audio_tracks, case.audio_tracks, "{played:?}");
+fn decoded(case: &Case, choice: Option<usize>, played: &Played) -> Result<(), String> {
+    if !played.errors.is_empty() {
+        return Err(format!("errors {:?}", played.errors));
+    }
+    if played.played < 3.0 {
+        return Err(format!("played {} s", played.played));
+    }
+    if played.video_tracks != u32::from(case.video) {
+        return Err(format!("{} video tracks", played.video_tracks));
+    }
+    if played.audio_tracks != case.audio_tracks {
+        return Err(format!("{} audio tracks", played.audio_tracks));
+    }
     if case.video {
-        assert!(played.video_frames >= ENOUGH_FRAMES, "{played:?}");
-    } else {
-        assert_eq!(played.video_frames, 0, "{played:?}");
+        if played.video_frames < ENOUGH_FRAMES {
+            return Err(format!("{} video frames", played.video_frames));
+        }
+    } else if played.video_frames != 0 {
+        return Err(format!("{} video frames", played.video_frames));
     }
     if case.audio_tracks > 0 {
-        assert!(played.audio_bytes >= ENOUGH_AUDIO_BYTES, "{played:?}");
-        assert!(played.level > AUDIBLE, "{played:?}");
+        if played.audio_bytes < ENOUGH_AUDIO_BYTES {
+            return Err(format!("{} audio bytes", played.audio_bytes));
+        }
+        if played.level <= AUDIBLE {
+            return Err(format!("level {} is silence", played.level));
+        }
         let tone = choice.map_or(FIRST_TONE_HZ, |_| SECOND_TONE_HZ);
-        assert!(
-            (played.pitch - tone).abs() < PITCH_TOLERANCE_HZ,
-            "{played:?}"
-        );
-    } else {
-        assert_eq!(played.audio_bytes, 0, "{played:?}");
+        if (played.pitch - tone).abs() >= PITCH_TOLERANCE_HZ {
+            return Err(format!("pitch {} Hz, not {tone} Hz", played.pitch));
+        }
+        if choice.is_some() && played.tone != Some(true) {
+            return Err(format!(
+                "the audio track chosen never took effect: waited {:?} ms",
+                played.waited
+            ));
+        }
+    } else if played.audio_bytes != 0 {
+        return Err(format!("{} audio bytes", played.audio_bytes));
     }
+    Ok(())
 }
 
 /// Until the live window has a few segments, so the player joins a stream and
