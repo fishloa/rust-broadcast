@@ -29,6 +29,7 @@ use crate::timing::period::duration_micros;
 use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
+use crate::address::plan::SegmentRef;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
 use broadcast_net::url_ref;
@@ -82,6 +83,30 @@ pub(super) struct Reach {
     finishing_since: Option<Instant>,
 }
 
+/// A `SegmentTimeline` that lists nothing the lanes can go on with.
+#[derive(Clone, Copy)]
+pub(super) struct Astray {
+    since: Instant,
+    /// Earliest availability start of the last segment listed, microseconds.
+    listed: i128,
+}
+
+/// When the last segment of a timeline is available by the availability start
+/// in force, microseconds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Listed {
+    from: i128,
+    until: Option<i128>,
+}
+
+/// How far a timeline runs behind the clock that `@availabilityStartTime`
+/// puts it on.
+#[derive(Clone, Copy)]
+struct Lag {
+    stated: jiff::Timestamp,
+    by_us: i128,
+}
+
 pub(super) struct Live {
     pub(super) ready: bool,
     sampler: Option<UtcSampler>,
@@ -95,6 +120,16 @@ pub(super) struct Live {
     mpd_exchange: Exchange,
     fetch_utc_us: Option<i128>,
     pub(super) reach: Reach,
+    pub(super) astray: Option<Astray>,
+    lag: Option<Lag>,
+}
+
+impl Lag {
+    fn start(self) -> Option<jiff::Timestamp> {
+        timestamp_from_micros_i128(
+            i128_from_i64(self.stated.as_microsecond()).saturating_add(self.by_us),
+        )
+    }
 }
 
 impl Live {
@@ -116,6 +151,8 @@ impl Live {
             mpd_exchange: Exchange::new(now, now),
             fetch_utc_us: None,
             reach: Reach::default(),
+            astray: None,
+            lag: None,
         }
     }
 }
@@ -1042,9 +1079,15 @@ impl DashClient {
         let latest = edge.saturating_add(duration_micros(bound));
         ends.retain(|(_, _, end)| *end > join && *end <= latest);
         let at = ends.iter().map(|(_, _, end)| *end).min().unwrap_or(join);
-        let Some(index) = self.period_holding(at) else {
-            return;
-        };
+        if let Some(index) = self.period_holding(at) {
+            self.start_again(index, &ends);
+        }
+    }
+
+    /// Drop every request and start Period `index` again with the
+    /// Representations playing, each lane after its counterpart in `ends`,
+    /// else at the live edge.
+    fn start_again(&mut self, index: usize, ends: &[(SetClass, Option<u64>, i128)]) {
         let kept = self.periods.get(self.issue).map(|run| Kept {
             index: run.index,
             video: run
@@ -1059,10 +1102,114 @@ impl DashClient {
         if let Some(run) = self.periods.last_mut() {
             let start_us = run.start_us;
             for lane in &mut run.lanes {
-                lane.resume_us = counterpart_end(&ends, lane.kind, lane.set_id)
+                lane.resume_us = counterpart_end(ends, lane.kind, lane.set_id)
                     .map(|end| end.saturating_sub(start_us).max(0));
             }
         }
+    }
+
+    /// Start again on a `SegmentTimeline` that went back: one whose segments
+    /// all lie before the last one requested, or have left the time-shift
+    /// buffer by the clock.
+    ///
+    /// An older copy of the MPD looks the same, so the client waits first, as
+    /// long as a copy can take to list the next segment: while the time-shift
+    /// buffer keeps that segment ([`Self::dispute_ends`]), or
+    /// [`DashConfig::max_doubt`] when the times listed were played before.
+    /// Any MPD with a segment to go on with ends the wait, and a list that
+    /// did not grow is never followed.
+    fn follow_timeline(&mut self, now: Instant, doubted_since: Instant) {
+        let pi = self.issue;
+        if self.alt.playing.is_some() || pi >= self.periods.len() || !self.period_open(pi, now) {
+            return;
+        }
+        let Some(utc) = self.utc_now(now) else {
+            return;
+        };
+        let latest = utc.saturating_add(span_micros(self.longest_wait()));
+        let Some(live) = self.live.as_mut().filter(|l| l.ready) else {
+            return;
+        };
+        let mut listed: Option<Listed> = None;
+        for lane in &self.periods[pi].lanes {
+            let Some((rep, plan)) = lane.current().and_then(|r| Some((r, r.plan.as_ref()?))) else {
+                continue;
+            };
+            let at = |index| plan.get(index).ok().flatten();
+            let Some(tail) = plan.len().and_then(|n| at(n.checked_sub(1)?)) else {
+                continue;
+            };
+            if rep
+                .last
+                .is_some_and(|last| last.same_in(plan) == Some(tail.index))
+            {
+                continue;
+            }
+            let Some(from) = available_from(&tail) else {
+                continue;
+            };
+            let until = tail
+                .available_until
+                .map(|u| i128_from_i64(u.as_microsecond()));
+            let gone = until.is_some_and(|u| u < utc);
+            let next = at(rep.last.map_or(0, |last| last.next_in(plan)));
+            if let Some(next) = next.as_ref().filter(|_| !gone) {
+                if available_from(next).is_none_or(|f| f <= latest) {
+                    live.astray = None;
+                    return;
+                }
+                if live.lag.is_none() {
+                    continue;
+                }
+            }
+            listed = listed.max(Some(Listed { from, until }));
+        }
+        let Some(listed) = listed else {
+            return;
+        };
+        let astray = live.astray.get_or_insert(Astray {
+            since: doubted_since,
+            listed: listed.from,
+        });
+        astray.listed = astray.listed.min(listed.from);
+        let astray = *astray;
+        let behind = utc.saturating_sub(listed.from).saturating_abs();
+        let due = if behind > span_micros(self.dash.max_doubt) {
+            self.dispute_ends(astray.since)
+        } else {
+            astray.since.checked_add(self.dash.max_doubt)
+        };
+        if listed.from > astray.listed && due.is_some_and(|due| now >= due) {
+            self.start_on_timeline(utc, latest, listed);
+        }
+    }
+
+    /// Start the Period again on its timeline. When the last segment listed is
+    /// not one to play now by the availability start stated, the timeline is
+    /// taken to have reached the present with that segment.
+    fn start_on_timeline(&mut self, utc: i128, latest: i128, listed: Listed) {
+        let held = self.live.as_ref().and_then(|l| l.lag);
+        let Some(start) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
+            return;
+        };
+        let stated = held.map_or(start, |l| l.stated);
+        let held_us = held.map_or(0, |l| l.by_us);
+        let from = listed.from.saturating_sub(held_us);
+        let kept = listed
+            .until
+            .is_none_or(|u| u.saturating_sub(held_us) >= utc);
+        let lag = (from > latest || !kept).then(|| Lag {
+            stated,
+            by_us: utc.saturating_sub(from),
+        });
+        if let Some(live) = self.live.as_mut() {
+            live.lag = lag;
+        }
+        if let Some(mpd) = self.mpd.as_mut() {
+            mpd.availability_start_time = lag.map_or(Some(stated), Lag::start);
+        }
+        let index = self.periods[self.issue].index;
+        self.start_again(index, &[]);
     }
 
     fn choose_join_period(&self, utc: i128) -> Option<usize> {
@@ -1602,12 +1749,14 @@ impl DashClient {
         if same {
             return;
         }
+        let mut doubted_since = now;
         if let Some(l) = self.live.as_mut() {
             l.refresh.body = bytes.to_vec();
-            l.refresh.stale_since = None;
+            doubted_since = l.refresh.stale_since.take().unwrap_or(now);
             l.refresh.publish_time = new.publish_time.or(l.refresh.publish_time);
         }
         self.apply_mpd(now, new);
+        self.follow_timeline(now, doubted_since);
         self.refresh_schedule_after_apply(now);
     }
 
@@ -1615,13 +1764,21 @@ impl DashClient {
         self.schedule_refresh(now);
     }
 
-    fn apply_mpd(&mut self, now: Instant, new: Mpd) {
+    fn apply_mpd(&mut self, now: Instant, mut new: Mpd) {
         if new.periods.is_empty() {
             return;
         }
         let dynamic = new.kind == PresentationType::Dynamic;
         if dynamic && new.availability_start_time.is_none() {
             return;
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.lag = live
+                .lag
+                .filter(|l| new.availability_start_time == Some(l.stated));
+            if let Some(lag) = live.lag {
+                new.availability_start_time = lag.start();
+            }
         }
         let patch_location = new.has_patch_location();
         let event_streams = new.has_event_streams();
@@ -1914,6 +2071,12 @@ impl DashClient {
         self.clear_requests();
         self.on_clock_ready(now);
     }
+}
+
+fn available_from(segment: &SegmentRef) -> Option<i128> {
+    segment
+        .available_from
+        .map(|t| i128_from_i64(t.as_microsecond()))
 }
 
 fn push_marker(lane: &mut Lane) {

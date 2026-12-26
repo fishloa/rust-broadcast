@@ -1555,6 +1555,7 @@ impl DashClient {
             live.early.clear();
             live.missing_seen.clear();
             live.reach = live::Reach::default();
+            live.astray = None;
         }
     }
 
