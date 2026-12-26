@@ -1019,12 +1019,19 @@ impl StreamingTsHlsSegmenter {
             .min_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
     }
 
-    /// Take note of where the source's clock has the track.
+    /// Take note of where the source's clock has the track. One that joins is on
+    /// the timeline of the others for as long as they are.
     fn note_source(&mut self, idx: usize, sample: &Sample) {
         let Some(at) = source_secs(sample, self.tracks[idx].spec.timescale) else {
             return;
         };
-        let since = self.since(idx, at);
+        let mut since = self.since(idx, at);
+        if self.tracks[idx].joins
+            && let Some((other, _)) = self.beside(idx, at)
+            && let Some((others_since, _)) = self.tracks[other].source
+        {
+            since = since.min(others_since);
+        }
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let track = &mut self.tracks[idx];
         track.source = Some((since, at + track.secs(u64::from(lasts))));

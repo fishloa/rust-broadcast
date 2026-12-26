@@ -642,6 +642,31 @@ fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
     }
 }
 
+/// The audio of the new set is ahead of its video by more than the video waits
+/// for its key frame, and what lies between is lost.
+#[test]
+fn video_is_in_step_with_audio_that_comes_early() {
+    let (v1, a1) = main_sources();
+    let v2 = renamed(&v1, NEW_VIDEO);
+    let a2 = Source::new(&capture("ts/dolby/ac3.ts"), false, NEW_AUDIO);
+    let early = 2_000;
+    let mut events = v1.play(0, 5_300);
+    events.extend(a1.play(0, 5_300));
+    for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
+        events.push(Event::Remove(5_300, old));
+        events.push(Event::Add(5_300, Box::new(new.spec.clone())));
+    }
+    events.extend(v2.play(5_300, 14_000));
+    let ahead = a2.play(5_300 + early, 14_000);
+    events.extend(late(ahead, -early));
+    let specs = vec![v1.spec.clone(), a1.spec.clone()];
+    let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+    let source = sorted([v2.play(6_000, 14_000), a2.play(5_300 + early, 14_000)].concat_events());
+    let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], 6_000);
+    let audio = assert_in_step(&all(&out, false), &source, [NEW_AUDIO; 2], 5_300 + early);
+    assert!((audio - video).abs() <= 60, "{audio} {video}");
+}
+
 /// A new clock and new ids: the output goes on where it was, not at the new
 /// time.
 #[test]
