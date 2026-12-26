@@ -32,8 +32,9 @@ INFO route{route=cam1}: media_plane::segmenter::program: start gate opened on fi
 ...
 ```
 
-The camera must send H.264 video; look for "codec" or "encoding" in its settings if
-it is set to H.265 (H.265 is served to fMP4 outputs, not to `ts_hls`). `--bind 127.0.0.1:8080` keeps the server on your own
+The camera can send H.264 or H.265 video and AAC audio; look for "codec" or "encoding" in its
+settings. A browser plays H.264 here; H.265 plays only in browsers that support HEVC (Safari on
+Apple devices) and not on `ts_hls`, which refuses it. `--bind 127.0.0.1:8080` keeps the server on your own
 machine for now. Without it, everyone in your network can watch.
 
 **Without a camera**, let `ffmpeg` make a test picture with a tone. It publishes

@@ -13,35 +13,38 @@ RTMP, SRT listener, WHIP, DASH-IF ingest). Every failure of a pulled source is r
 the delays set by `reconnect_first_wait_secs`, `reconnect_max_wait_secs` and `reconnect_growth`.
 A received source waits for its publisher. One route serves one publisher: the first one wins.
 
-## Common keys
+## What several inputs share
 
-Each input object has a `type`. The keys below work on more than one type.
+Each input object has a `type`. A few keys are the same on several types and are explained
+once here:
 
-| Key | Meaning |
-|---|---|
-| `type` | The transport: one of the names on this page. |
-| `url` | (`rtsp`, `ts_http`, `hls_pull`, `dash_pull`, `smooth_pull`) The address to pull. `rtsp://` or `rtsps://` for RTSP; `http://` or `https://` for the pull inputs. May carry `user:password@`. |
-| `auth` | (`rtsp`, `ts_http`, `hls_pull`, `dash_pull`, `smooth_pull`) Login for the source: `{"username": ..., "password": ...}` (Basic or Digest, whichever the server asks for) or `{"bearer_token": ...}`. Wins over `user:password@` in the URL. The two login forms: |
-| `username` | In an input's `auth`: the account name (`rtsp`, `ts_http`, `hls_pull`, `dash_pull`, `smooth_pull`). |
-| `password` | In an input's `auth`: its password. |
-| `bearer_token` | In an input's `auth`: a token (RFC 6750), the only way to give one; a bearer token has no URL form. |
-| `token` | In a bearer `auth`: the token. |
-| `ca_certificate_pem_file` | (`rtsp`) For `rtsps://`: a PEM file of the CA certificates to trust instead of the system's trust store. |
-| `client_certificate` | (`rtsp`) For `rtsps://`: the client certificate to present: `{"certificate_pem_file": ..., "private_key_pem_file": ...}`. |
-| `addr` | (`rtp`, `ts_udp`) `host:port` the UDP socket binds. |
-| `multicast_group` | (`rtp`, `ts_udp`) The multicast group to join, when the stream is multicast. |
-| `multicast_interface` | (`rtp`, `ts_udp`, `srt`) The local interface to join the group on. Refused for `srt`. |
-| `recv_buffer_bytes` | (`rtp`, `ts_udp`, `srt`) Requested `SO_RCVBUF` in bytes. The kernel may grant less; the log names the granted size. |
-| `reuse_address` | (`rtp`, `ts_udp`, `srt`) `SO_REUSEADDR` on the socket. |
-| `reuse_port` | (`rtp`, `ts_udp`, `srt`) `SO_REUSEPORT` on the socket. |
-| `send_ttl` | (`rtp`, `ts_udp`, `srt`) Requested outgoing TTL. |
-| `send_interface` | (`rtp`, `ts_udp`, `srt`) Requested outgoing interface: an IPv4 address or an IPv6 interface index. |
-| `listen` | (`rtmp`, `srt`, `whip`, `dashif_ingest`, `dashif_interface2`) `host:port` the listener binds. |
-| `publishing_point` | (`dashif_ingest`, `dashif_interface2`) The path prefix objects are sent under. Default `"/"`. Must start with `/`, with no `?` or `//`. |
-| `max_object_bytes` | (`dashif_ingest`, `dashif_interface2`) Largest object accepted, in bytes. Default 64 MiB, at most 1 GiB. |
-| `body_timeout_secs` | (`dashif_ingest`, `dashif_interface2`) Deadline to receive one object's body. Default 30 s. |
-| `type_tag` | (`custom`) The name of the plug-in factory, from `SchemeRegistry`. |
-| `params` | (`custom`) Passed to the plug-in unchanged. |
+- **`auth`**: the login of a source. Three keys: `username` and `password` (answered as Basic
+  or Digest, whichever the server asks for), or `bearer_token` (RFC 6750; a bearer token has no
+  URL form). It wins over `user:password@` in the URL. A push output (`dashif_push`,
+  `dashif_cmaf_push`) takes the same `auth` for its receiver.
+- **UDP socket options**: `recv_buffer_bytes`, `reuse_address`, `reuse_port`, `send_ttl`,
+  `send_interface` and `multicast_interface`. Any of them left out keeps the system's value.
+
+### `login`
+
+The keys of an `auth` (a source's, or a push output's):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `username` | — | The account name. |
+| `password` | — | Its password. |
+| `bearer_token` | — | A bearer token; the only way to give one. |
+
+### `udp socket options`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `recv_buffer_bytes` | system value | Requested `SO_RCVBUF` in bytes. The kernel may grant less; the log names the granted size. A live link at broadcast bitrates needs this sized for the longest burst the process can be late reading. |
+| `reuse_address` | `false` | `SO_REUSEADDR` on the socket. |
+| `reuse_port` | `false` | `SO_REUSEPORT` on the socket. |
+| `send_ttl` | system value | Requested outgoing TTL. |
+| `send_interface` | system value | Requested outgoing interface: an IPv4 address or an IPv6 interface index. |
+| `multicast_interface` | system value | The local interface to join a group on. Refused for `srt`: SRT does not join a group. |
 
 ## `rtsp`
 
@@ -58,18 +61,20 @@ Pull an RTSP camera or media server: RTSP 1.0, media over the control connection
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | required | `rtsp://` or `rtsps://` address. |
-| `auth` | from the URL | Login, as under Common keys. |
+| `auth` | from the URL | Login: see `login`. |
 | `ca_certificate_pem_file` | system trust store | CA certificates for `rtsps://`. |
-| `client_certificate` | none | Client certificate for `rtsps://`. |
-| `certificate_pem_file` | — | In `client_certificate`: the client certificate file. |
-| `private_key_pem_file` | — | In `client_certificate`: its private key file. |
+| `client_certificate` | none | Client certificate for `rtsps://`: an object with `certificate_pem_file` and `private_key_pem_file`. |
 
 For `rtsps://` the server's certificate and name are always verified; a refused certificate ends
 the attempt. The certificate files are read when the configuration is checked and again for each
 connection, so a renewed certificate is used at the next one. They are confined by
 `admin.allowed_roots`, and refused on an `rtsp://` address.
 
-The camera must send H.264 or H.265 video and AAC audio. A refusing camera shows in the log as
+The camera must send H.264 or H.265 video and AAC audio. What a browser can play of it: H.264 in
+every browser (HLS and DASH); H.265 only in browsers that support HEVC (Safari on Apple
+devices), and not on `ts_hls`, which refuses HEVC. An H.265 camera that signals
+`sprop-max-don-diff` above 0 or a `tx-mode` other than `SRST` is refused by name. A refusing
+camera shows in the log as
 `failed to connect` with the cause:
 
 ```text
@@ -107,12 +112,12 @@ per packet. The codec and the parameter sets come from an SDP, because raw RTP h
 | `addr` | required | `host:port` to bind. |
 | `sdp` | required | Inline SDP text, or `@path` to a file with the SDP (read again on each attempt). |
 | `multicast_group` | none | Multicast group to join; a multicast address of the address's family. |
-| `multicast_interface` | none | The local interface to join the group on. |
-| `recv_buffer_bytes` | none | Requested `SO_RCVBUF` in bytes. |
-| `reuse_address` | `false` | `SO_REUSEADDR` on the socket. |
-| `reuse_port` | `false` | `SO_REUSEPORT` on the socket. |
-| `send_ttl` | none | Requested outgoing TTL. |
-| `send_interface` | none | Requested outgoing interface. |
+| `multicast_interface` | none | See `udp socket options`. |
+| `recv_buffer_bytes` | none | See `udp socket options`. |
+| `reuse_address` | `false` | See `udp socket options`. |
+| `reuse_port` | `false` | See `udp socket options`. |
+| `send_ttl` | none | See `udp socket options`. |
+| `send_interface` | none | See `udp socket options`. |
 
 Packets must arrive in order; a reordered or lost packet drops the picture it belongs to. If no
 picture arrives, check that the sender targets the address and port in `addr` and that the SDP
@@ -135,12 +140,12 @@ stream's own PMT, so no SDP is needed.
 |---|---|---|
 | `addr` | required | `host:port` to bind. |
 | `multicast_group` | none | Multicast group to join. `239.10.0.5` produces nothing if the host has not joined the group on the right interface (IGMP). |
-| `multicast_interface` | none | The local interface to join the group on. |
-| `recv_buffer_bytes` | none | Requested `SO_RCVBUF` in bytes. |
-| `reuse_address` | `false` | `SO_REUSEADDR` on the socket. |
-| `reuse_port` | `false` | `SO_REUSEPORT` on the socket. |
-| `send_ttl` | none | Requested outgoing TTL. |
-| `send_interface` | none | Requested outgoing interface. |
+| `multicast_interface` | none | See `udp socket options`. |
+| `recv_buffer_bytes` | none | See `udp socket options`. |
+| `reuse_address` | `false` | See `udp socket options`. |
+| `reuse_port` | `false` | See `udp socket options`. |
+| `send_ttl` | none | See `udp socket options`. |
+| `send_interface` | none | See `udp socket options`. |
 
 A multicast group that is not joined gives no error: the route stays empty. Check the interface
 with `multicast_interface` and the host's firewall.
@@ -160,7 +165,7 @@ Pull an MPEG-2 Transport Stream from a streaming HTTP GET.
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | required | `http://` or `https://` address. |
-| `auth` | from the URL | Login for the source. |
+| `auth` | from the URL | Login: see `login`. |
 
 The response must stay open; a finite response is read to its end and the source is opened again.
 A server that answers in `gzip` is refused with `the server answered with Content-Encoding gzip`:
@@ -181,7 +186,7 @@ Pull a remote HLS or Low-Latency HLS media playlist.
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | required | The media playlist (or master playlist) address. |
-| `auth` | from the URL | Login for the source. |
+| `auth` | from the URL | Login: see `login`. |
 
 Segments encrypted with `METHOD=AES-128` are decrypted. Other key methods fail with a typed error.
 `fMP4` segments are read; a playlist of `ts` segments is read as MPEG-TS.
@@ -205,7 +210,7 @@ Pull a remote MPEG-DASH presentation, every Period, static or dynamic.
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | required | The MPD address. |
-| `auth` | from the URL | Login for the source. |
+| `auth` | from the URL | Login: see `login`. |
 | `allow_cross_origin` | `false` | Let the MPD name URLs on another origin (a CDN). |
 
 By default every URL the MPD names must stay on the MPD's own origin (scheme, host and port); a
@@ -221,7 +226,7 @@ Pull a remote Microsoft Smooth Streaming client Manifest.
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | required | The client Manifest address. |
-| `auth` | from the URL | Login for the source. |
+| `auth` | from the URL | Login: see `login`. |
 
 Protected (PlayReady) streams are refused rather than misplayed. Text streams are not played.
 
@@ -278,14 +283,14 @@ caller (multimux dials out). Exactly one of `listen` and `remote` is set.
 | `remote` | none | `host:port` to dial. Mutually exclusive with `listen`. |
 | `stream_id` | none | Stream id to advertise to a caller-mode server. |
 | `latency` | handshake default | TSBPD latency in whole milliseconds. |
-| `multicast_interface` | none | Refused for `srt`: SRT does not join a group. |
+| `multicast_interface` | none | See `udp socket options`. |
 | `passphrase` | none | 10 to 79 bytes. Encrypts the link; the other end needs the same one. |
 | `pbkeylen` | 16 | AES key length in bytes: 16, 24 or 32. A listener takes the caller's. |
-| `recv_buffer_bytes` | none | Requested `SO_RCVBUF` in bytes. |
-| `reuse_address` | `false` | `SO_REUSEADDR` on the socket. |
-| `reuse_port` | `false` | `SO_REUSEPORT` on the socket. |
-| `send_ttl` | none | Requested outgoing TTL. |
-| `send_interface` | none | Requested outgoing interface. |
+| `recv_buffer_bytes` | none | See `udp socket options`. |
+| `reuse_address` | `false` | See `udp socket options`. |
+| `reuse_port` | `false` | See `udp socket options`. |
+| `send_ttl` | none | See `udp socket options`. |
+| `send_interface` | none | See `udp socket options`. |
 
 With a `passphrase` there is no fallback: a peer with another passphrase or none is refused, and
 the log names the reason once and then every 10 s (`the caller has another passphrase`,

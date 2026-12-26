@@ -41,38 +41,47 @@ $ curl -s -u viewer:s3cret -o /dev/null -w "%{http_code}\n" http://127.0.0.1:180
 200
 ```
 
-### The schemes
-
-| `scheme` | Keys | How the caller authenticates |
-|---|---|---|
-| `"basic"` | `username`, `password` | HTTP Basic (RFC 7617). |
-| `"digest"` | `username`, `password` | HTTP Digest (RFC 7616), MD5 `qop=auth`. A fresh nonce on every challenge; an expired nonce is answered `stale=true`, and a compliant client retries without asking again. |
-| `"bearer"` | `token` | `Authorization: Bearer <token>` (RFC 6750). |
-| `"forwarded"` | `user_header`, `forwarded_for_header`, `trusted_proxies` | A reverse proxy has authenticated the caller; see below. |
-| `"signed_url"` | `keys`: a list of `kid` and `secret` (at least 32 bytes each) | The URL carries a token in its query string; no header. Key rotation: more than one key stays valid at once. |
-| `"custom"` | `type_tag`, `params` | A scheme from a `SchemeRegistry` plug-in. |
-
-`output_auth` and `admin.auth` take the same keys (the tables below repeat them because the two
-places are separate). Never use the same credential for both: the admin API can add and remove
-routes, a viewer can only read.
-
 ### `output_auth`
 
-| Key | Meaning |
+`output_auth` (and `admin.auth`) hold one credential, chosen by `scheme`: a string. The keys of
+each scheme are in the table below, with the scheme in the first column. Use a different
+credential for `output_auth` and `admin.auth`: the admin API can add and remove routes, a viewer
+can only read.
+
+| Scheme | Key | Default | Meaning |
+|---|---|---|---|
+| `basic` | `username` | required | The account name. |
+| `basic` | `password` | required | The password. |
+| `digest` | `username` | required | The account name. |
+| `digest` | `password` | required | The password. |
+| `bearer` | `token` | required | The token; the caller sends `Authorization: Bearer <token>` (RFC 6750). |
+| `forwarded` | `user_header` | `X-Forwarded-User` | The header naming the user the proxy authenticated. |
+| `forwarded` | `forwarded_for_header` | `X-Forwarded-For` | The header the proxy sets with the client address; `null` reads it not at all. Never used for a trust decision. |
+| `forwarded` | `trusted_proxies` | loopback only | Addresses and CIDR blocks of the proxies allowed to set `user_header`; a list must not be empty. |
+| `signed_url` | `keys` | required | The signing keys, at least one: see `keys`. |
+| `custom` | `type_tag` | required | The registered scheme, from a `SchemeRegistry` plug-in. |
+| `custom` | `params` | `{}` | Passed to the scheme unchanged. |
+
+What each scheme does:
+
+| `scheme` | How the caller authenticates |
 |---|---|
-| `scheme` | `basic`, `digest`, `bearer`, `forwarded`, `signed_url` or `custom`. Also `admin.auth`. |
-| `username` | The account name, for `basic` and `digest`. Also `admin.auth`. |
-| `password` | The password, for `basic` and `digest`. Also `admin.auth`. |
-| `token` | The token, for `bearer`. Also `admin.auth`. |
-| `bearer_token` | In a push output's `auth`: the token, as for a pull input's `auth`. |
-| `user_header` | For `forwarded`: the header naming the authenticated user. Default `X-Forwarded-User`. Also `admin.auth`. |
-| `forwarded_for_header` | For `forwarded`: the header the proxy sets with the client address; `null` reads it not at all. Never used for a trust decision. Default `X-Forwarded-For`. Also `admin.auth`. |
-| `trusted_proxies` | For `forwarded`: addresses and CIDR blocks of the proxies allowed to set `user_header`. Omitted means loopback only (`127.0.0.0/8`, `::1`). A list must not be empty. Also `admin.auth`. |
-| `keys` | For `signed_url`: the signing keys; at least one. Also `admin.auth`. |
-| `kid` | In a `keys` entry: the key id, carried as `kid=` in the URL. |
-| `secret` | In a `keys` entry: the HMAC secret, at least 32 bytes; checked when the configuration loads. |
-| `type_tag` | For `custom`: the registered scheme. Also `admin.auth`. |
-| `params` | For `custom`: passed to the scheme unchanged. Also `admin.auth`. |
+| `"basic"` | HTTP Basic (RFC 7617). |
+| `"digest"` | HTTP Digest (RFC 7616), MD5 `qop=auth`. A fresh nonce on every challenge; an expired nonce is answered `stale=true`, and a compliant client retries without asking again. |
+| `"bearer"` | `Authorization: Bearer <token>` (RFC 6750). |
+| `"forwarded"` | A reverse proxy has authenticated the caller; see below. |
+| `"signed_url"` | The URL carries a token in its query string; no header. Key rotation: more than one key stays valid at once. |
+| `"custom"` | A scheme from a `SchemeRegistry` plug-in. |
+
+### `keys`
+
+The signing keys of `signed_url`; more than one stays valid at once, so keys rotate without
+invalidating URLs already handed out.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `kid` | required | The key id, carried as `kid=` in the URL. |
+| `secret` | required | The HMAC secret, at least 32 bytes; checked when the configuration loads. |
 
 ## Tokens and signed URLs
 
@@ -161,10 +170,6 @@ forwarding. multimux does not remove them and trusts a listed proxy completely.
   proxy every viewer has the proxy's address, so the limit caps them all together.
 - The DASH-IF ingest listeners (`dashif_ingest`, `dashif_interface2`) speak plain HTTP; put a proxy
   with TLS in front where TLS is needed.
-- A proxy that answers `gzip` to the pull inputs is refused for `ts_http`: multimux asks for
-  `Accept-Encoding: identity`.
-- Enable WebSocket or gRPC-style forwarding as for any HTTP/1.1 traffic; HTTP/2 is served on the
-  same port.
 
 ## Open ingest
 
@@ -223,7 +228,7 @@ API.
 - A client that stops taking its response loses its connection after `idle_write_timeout_secs`
   (30 s). The rule counts bytes at the socket while the origin has bytes to write; a steady
   reader gets the whole segment, and a client reading a byte at a time is bounded by a minimum
-  rate of `MIN_WRITE_BYTES_PER_SEC` (1 KiB/s) over each timeout. A slower link needs a higher
+  rate: 1 KiB/s averaged over each timeout, 30 KiB in 30 s. A slower link needs a higher
   timeout. On HTTP/2 each stream must also take 16 KiB in each timeout.
 - An idle HTTP/1.1 connection ends at the header-read deadline (10 s); an idle HTTP/2 connection
   ends `h2_idle_timeout_secs` (60 s) after its last stream.

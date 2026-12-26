@@ -23,6 +23,8 @@ never the media port, and requires a login of its own:
 }
 ```
 
+### `admin`
+
 The keys of the `admin` object:
 
 | Key | Default | Meaning |

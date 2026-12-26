@@ -24,6 +24,10 @@ one retention limit. To serve the recording, name the `catchup` output too.
 }
 ```
 
+### `dvr`
+
+The keys of a route's `dvr` object:
+
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Record this route to disk. |

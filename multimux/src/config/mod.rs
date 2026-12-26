@@ -7,8 +7,7 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
-#[doc(hidden)]
-pub mod keys;
+pub(crate) mod keys;
 mod srt;
 
 use crate::dvr::DvrConfig;

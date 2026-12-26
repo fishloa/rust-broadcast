@@ -39,7 +39,9 @@ error: failed to parse config file "broken.json": unknown key `routes[0].input.a
 What a plug-in scheme reads goes inside its `params` key, which is passed to the plug-in
 unchanged.
 
-### Server
+### config
+
+One object in the file is the server: the `config` object.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -82,7 +84,9 @@ unchanged.
 | `signalling_read_timeout_secs` | `10.0` | How long one WHIP or WHEP request may take (`408` after). |
 | `signalling_establish_timeout_secs` | `15.0` | How long a WHIP or WHEP session may take from `201` to a finished DTLS handshake. |
 
-### Route
+### route
+
+Each entry of `routes` is a `route` object.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -131,24 +135,67 @@ the declaration the init segment and `CODECS` say AAC-LC (`mp4a.40.2`); with it 
 | `name` | `NAME` in the playlist; empty keeps the `INSTREAM-ID`. |
 | `language` | `LANGUAGE` in the playlist; empty leaves it out. |
 
-### `audio_rendition_sources`, `audio_profiles`, `audio_profiles[].track`
+### `audio_profiles`
+
+An HE-AAC declaration for one ADTS audio track: `"audio_profile": "he-aac"` (SBR) or
+`"he-aac-v2"` (SBR and parametric stereo). ADTS carries only the AAC-LC core, so without the
+declaration the init segment and `CODECS` say AAC-LC (`mp4a.40.2`); with it they say
+`mp4a.40.5` or `mp4a.40.29`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `track` | required | The audio track: see `audio track`. |
+| `audio_profile` | required | `"he-aac"` or `"he-aac-v2"`. |
+
+### `audio track`
+
+The audio track an `audio_profiles` entry names, or the source of an `audio_renditions`
+playlist (`audio_rendition_sources`): one `audio track` per entry, in the same order as
+`audio_renditions`.
 
 | Key | Meaning |
 |---|---|
 | `index` | Zero-based position among the route's audio tracks. |
 | `track_id` | The source track id. |
-| `track` | In an `audio_profiles` entry: the audio track, given as `{ "index": N }` or `{ "track_id": N }`. |
-| `audio_profile` | In an `audio_profiles` entry: `"he-aac"` (SBR) or `"he-aac-v2"` (SBR and parametric stereo). |
+
+```json fragment
+{
+  "name": "cam1",
+  "input": { "type": "file", "path": "fixtures/ts/h264-aac.ts" },
+  "outputs": ["llhls"],
+  "audio_profiles": [{ "track": { "index": 0 }, "audio_profile": "he-aac" }]
+}
+```
 
 ### `damage_policy`
+
+What each damage report of the route's input means. See
+[Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md)
+for the reports and their severities.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `informational` | `"report"` | What an informational report means: `"report"` or `"fail"`. |
 | `degraded` | `"report"` | What a degraded report means: `"report"` or `"fail"`. |
-| `kinds` | none | Per-kind overrides, applied after the severities: a list of two-element lists, `["<Kind>", "report" or "fail"]`, with the kind spelled `MediaUnitDropped`, `MediaUnitDamaged`, `MetadataSkipped`, `MetadataUninterpreted`, `Resynchronised`, `InputTruncated`, `TimelineRepaired`, `TrackDropped` or `LimitReached`. |
+| `kinds` | none | Per-kind overrides, applied after the severities: a list of pairs, each a two-element list `["<Kind>", "report" or "fail"]`. |
+
+The kind is spelled `MediaUnitDropped`, `MediaUnitDamaged`, `MetadataSkipped`,
+`MetadataUninterpreted`, `Resynchronised`, `InputTruncated`, `TimelineRepaired`, `TrackDropped`
+or `LimitReached`:
+
+```json fragment
+{
+  "name": "cam1",
+  "input": { "type": "hls_pull", "url": "https://origin.example/live/media.m3u8" },
+  "outputs": ["llhls"],
+  "damage_policy": { "degraded": "fail", "kinds": [["MediaUnitDropped", "fail"]] }
+}
+```
 
 ### `ts_hls_idr_fallback`
+
+What a `ts_hls` output does when the stream carries no IDR picture: `"auto"` (after 3 target
+durations, at least 6 s), `"never"`, or `{"targets": N}` for N target durations.
 
 | Key | Meaning |
 |---|---|
@@ -156,38 +203,12 @@ the declaration the init segment and `CODECS` say AAC-LC (`mp4a.40.2`); with it 
 | `never` | `"never"`: wait for an IDR picture forever. |
 | `targets` | `{"targets": N}`: fall back after N target durations. |
 
-### `output_auth`
+### `output_auth` and `admin`
 
-Both `output_auth` and `admin.auth` hold one credential, selected by `scheme`: `"basic"`, `"digest"`,
-`"bearer"`, `"forwarded"`, `"signed_url"` or `"custom"`. See
-[Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) for what each
-one does.
-
-| Key | Meaning |
-|---|---|
-| `scheme` | The login scheme: `basic`, `digest`, `bearer`, `forwarded`, `signed_url` or `custom`. |
-| `username` | The account name, for `basic` and `digest`. |
-| `password` | The password, for `basic` and `digest`. |
-| `token` | The token, for `bearer`. |
-| `user_header` | For `forwarded`: the header naming the user the proxy authenticated. Default `X-Forwarded-User`. |
-| `forwarded_for_header` | For `forwarded`: the header the proxy sets with the client address; `null` leaves it unread. Default `X-Forwarded-For`. |
-| `trusted_proxies` | For `forwarded`: addresses and CIDR blocks of the proxies trusted to set `user_header`. Omitted is loopback only. |
-| `keys` | For `signed_url`: the signing keys. |
-| `kid` | In a `keys` entry: the key id, the `kid` of the query string. |
-| `secret` | In a `keys` entry: the signing secret, at least 32 bytes. |
-| `type_tag` | For `custom`: the name of the registered scheme. |
-| `params` | For `custom`: what the scheme reads. |
-
-### `admin`
-
-| Key | Default | Meaning |
-|---|---|---|
-| `bind` | none, required | `host:port` of the admin listener. Must differ from the media `bind`. |
-| `auth` | none, required | The admin credential. A key of its own: never share it with `output_auth`. |
-| `allowed_roots` | `[]` | Directories within which the paths of every route must lie (file inputs, SDP files, DVR archives, certificates). Empty allows any path and logs a warning. |
-
-The `admin` object is also documented in
-[Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md).
+Both hold one credential, chosen by `scheme`. The keys of each scheme are in
+[Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md#output_auth);
+the keys of `admin` are in
+[Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md#admin).
 
 ## Reload
 

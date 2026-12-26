@@ -138,48 +138,81 @@ A push output relays the route to another server. It reconnects with its own bac
 are dropped until the first video sync sample after a reconnect, so the receiver never starts
 mid-GOP. Only `"format": "ts"` is implemented; `"mp4"` and `"mkv"` are refused at load time.
 
-| Key | In | Default | Meaning |
-|---|---|---|---|
-| `url` | `srt_push`, `rtmp_push`, `rtsp_push`, `udp_push` | required | The destination. |
-| `format` | the four above | `"ts"` | The container pushed. |
-| `reconnect` | the four above | 1 s doubling to 30 s, for ever | The backoff: `{"backoff": {"steps": [...], "cap": ...}, "max_attempts": null}`. |
-| `max_attempts` | `reconnect` | `null` | `null` retries for ever; a number gives up after that many attempts (`given_up`). |
-| `backoff` | `reconnect` | — | `steps` and `cap`: each is a duration `{"secs": N, "nanos": N}`; each step is how long the next retry waits, and every attempt past the list waits `cap`. |
-| `steps` | `backoff` | — | The list of wait durations. |
-| `cap` | `backoff` | — | The longest wait. |
-| `secs` | `steps[]`, `cap` | — | Whole seconds of a duration. |
-| `nanos` | `steps[]`, `cap` | — | Nanoseconds of a duration. |
-| `auth` | `dashif_push`, `dashif_cmaf_push` | none | Login for the receiver: `username`/`password` or `bearer_token`. |
-| `username`, `password`, `bearer_token` | a push's `auth` | — | The login keys, as on an input's `auth`. |
-| `client_certificate` | `rtmp_push`, `rtsp_push`, `dashif_push`, `dashif_cmaf_push` | none | `{"certificate_pem_file": …, "private_key_pem_file": …}`. |
-| `ca_certificate_pem_file` | `rtmp_push`, `rtsp_push` | system trust store | CA certificates for an `rtmps://` or `rtsps://` destination. |
-| `certificate_pem_file` | a push's `client_certificate` | — | The client certificate file. |
-| `private_key_pem_file` | a push's `client_certificate` | — | Its private key file. |
-| `recv_buffer_bytes` | `srt_push`, `udp_push` | off | Requested `SO_RCVBUF` in bytes. |
-| `reuse_address` | `srt_push`, `udp_push` | off | `SO_REUSEADDR` on the socket. |
-| `reuse_port` | `srt_push`, `udp_push` | off | `SO_REUSEPORT` on the socket. |
-| `multicast_interface` | `srt_push`, `udp_push` | off | The local interface of a multicast send. |
-| `send_ttl` | `srt_push`, `udp_push` | off | Requested outgoing TTL. |
-| `send_interface` | `srt_push`, `udp_push` | off | Requested outgoing interface. |
-| `passphrase` | `srt_push` | none | 10 to 79 bytes; encrypts the link. |
-| `pbkeylen` | `srt_push` | 16 | AES key length in bytes: 16, 24 or 32. |
-| `datagram_packets` | `udp_push` | 7 | Whole 188-byte TS packets per datagram, 1 to 7 (RFC 2250 §2). |
-| `pacer` | `rtsp_push`, `udp_push` | live edge | Overrides of the PCR pacer: see the `pacer` table below. |
-| `max_anchor_offset_secs` | in `pacer` | preset | How far the anchor may be offset. |
-| `drift_rebase_interval_secs` | in `pacer` | preset | How often the clock anchor is rebased. |
-| `drift_rebase_tolerance_secs` | in `pacer` | preset | How far a rebase may move the anchor. |
-| `pcr_step_max_secs` | in `pacer` | preset | The largest PCR step followed as one time base. |
-| `behind_threshold_secs` | in `pacer` | preset | How far behind the live edge the pacer may fall before catching up. |
-| `offset_settle_secs` | in `pacer` | preset | How long the anchor settles before it is used. |
-| `latency_budget_secs` | in `pacer` | preset | The latency budget; zero is the live edge. |
-| `latency_decay_windows` | in `pacer` | preset | Windows over which the budget decays. |
-| `max_slew_rate_secs` | in `pacer` | preset | The largest slew rate of the clock. |
+A push output takes `url` (the destination), `format` (the container pushed; `"ts"`, the only
+one implemented), `reconnect` (see below), and the keys of its own section. The UDP socket
+options and `passphrase`/`pbkeylen` are the same as on a UDP or SRT input: see
+[Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md).
+
+### `reconnect`
+
+The backoff of a push output, and how many attempts it makes:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `backoff` | 1 s doubling to 30 s | `steps` and `cap`. |
+| `max_attempts` | `null` | `null` retries for ever; a number gives up after that many attempts (`given_up`). |
+
+### `backoff`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `steps` | none | The list of wait durations, one `duration` each: the next retry waits the first entry, then the second, and so on. |
+| `cap` | none | The longest wait, a `duration`: every attempt past the list waits this. |
+
+### `duration`
+
+A length of time, written as an object of seconds and nanoseconds:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `secs` | `0` | Whole seconds. |
+| `nanos` | `0` | Nanoseconds. |
+
+### `pacer`
+
+Overrides of the PCR pacer of `rtsp_push` and `udp_push`; anything left out keeps the live-edge
+preset.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_anchor_offset_secs` | preset | How far the anchor may be offset. |
+| `drift_rebase_interval_secs` | preset | How often the clock anchor is rebased. |
+| `drift_rebase_tolerance_secs` | preset | How far a rebase may move the anchor. |
+| `pcr_step_max_secs` | preset | The largest PCR step followed as one time base. |
+| `behind_threshold_secs` | preset | How far behind the live edge the pacer may fall before catching up. |
+| `offset_settle_secs` | preset | How long the anchor settles before it is used. |
+| `latency_budget_secs` | preset | The latency budget; zero is the live edge. |
+| `latency_decay_windows` | preset | Windows over which the budget decays. |
+| `max_slew_rate_secs` | preset | The largest slew rate of the clock. |
+
+### `client_certificate`
+
+Presented to an `rtmps://` or `rtsps://` server that asks for one:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `certificate_pem_file` | required | The client certificate file. |
+| `private_key_pem_file` | required | Its private key file. |
 
 ### `srt_push`
 
 Push to an SRT listener, as caller. `passphrase` and `pbkeylen` encrypt it; without them it is in
 clear. A listener refuses a caller with another passphrase (`REJ_BADSECRET` in the log and in the
 admin API's `push_outputs[].last_error`).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | required | The SRT listener: `srt://host:port`. |
+| `format` | `"ts"` | The container pushed. |
+| `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
+| `passphrase` | none | 10 to 79 bytes; encrypts the link. |
+| `pbkeylen` | `16` | AES key length in bytes: 16, 24 or 32. |
+| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `reuse_address` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `reuse_port` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `multicast_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `send_ttl` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `send_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
 
 ```json fragment
 {
@@ -196,6 +229,14 @@ address names none) with the server's certificate verified against the system tr
 `ca_certificate_pem_file`, and presents `client_certificate` if set. It never falls back to plain
 TCP. A server error status (`NetStream.Publish.BadName`, ...) ends the connection at once.
 
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | required | The RTMP server: `rtmp://host/app/stream` or `rtmps://...`. |
+| `format` | `"ts"` | The container pushed. |
+| `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
+| `ca_certificate_pem_file` | system trust store | CA certificates for an `rtmps://` destination. |
+| `client_certificate` | none | Present this certificate to the server (`client_certificate`). |
+
 ```json fragment
 {
   "name": "cam1",
@@ -210,12 +251,35 @@ Push to an RTSP server: `ANNOUNCE` and `RECORD`. `rtsps://` runs over TLS (port 
 address names none), verified as for `rtmp_push`. PCR-paced; the `pacer` keys override its
 defaults.
 
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | required | The RTSP server: `rtsp://host/path` or `rtsps://...`. |
+| `format` | `"ts"` | The container pushed. |
+| `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
+| `pacer` | live edge | Overrides of the PCR pacer: see `pacer`. |
+| `ca_certificate_pem_file` | system trust store | CA certificates for an `rtsps://` destination. |
+| `client_certificate` | none | Present this certificate to the server (`client_certificate`). |
+
 ### `udp_push`
 
 Push MPEG-2 TS in UDP datagrams (`udp://host:port`) or RFC 2250 RTP (`rtp://host:port`, payload
 type 33, 90 kHz). For `rtp://` the RTP data goes to `port` and RTCP sender reports to `port + 1`
 (RFC 3550 §11: no RTCP-mux, so port 65535 is refused). `send_ttl` (1 to 255) is the multicast
 hop limit; `send_interface` is an IPv4 address or a v6 interface index.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | required | `udp://host:port` (raw TS) or `rtp://host:port` (RTP). |
+| `format` | `"ts"` | The container pushed. |
+| `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
+| `datagram_packets` | `7` | Whole 188-byte TS packets per datagram, 1 to 7 (RFC 2250 §2). |
+| `pacer` | live edge | Overrides of the PCR pacer: see `pacer`. |
+| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `reuse_address` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `reuse_port` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `multicast_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `send_ttl` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `send_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
 
 ### `dashif_cmaf_push`
 
@@ -226,7 +290,7 @@ receiver: a CMAF header per track, then segments or chunks as `$Number$`.
 |---|---|---|
 | `url` | required | The receiver's publishing point. |
 | `naming` | `"streams"` | `"streams"`: no manifest, each track's objects at `Streams(<id>.<ext>)`. `"manifest"`: a manifest whose one template pair is the same for every track. |
-| `auth` | none | Login for the receiver. |
+| `auth` | none | Login for the receiver: see `login` on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#login). |
 | `client_certificate` | none | Client certificate for the receiver. |
 
 Video starts on a key frame; lost video up to 10 s is filled with the last picture, labelled
@@ -248,7 +312,7 @@ output: it backs off under its `reconnect` policy.
 | `manifest` | `"hls"` | `"hls"` (a playlist) or `"dash"` (an MPD). |
 | `playlist_name` | `"media.m3u8"` | The playlist's name. |
 | `delete_after_secs` | none | Ask the receiver to delete a period this long after it ends. |
-| `auth` | none | Login for the receiver. |
+| `auth` | none | Login for the receiver: see `login` on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#login). |
 | `client_certificate` | none | Client certificate for the receiver. |
 
 ### `whep`

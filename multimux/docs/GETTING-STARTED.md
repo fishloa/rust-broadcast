@@ -32,8 +32,10 @@ $ multimux --rtsp rtsp://user:password@192.168.1.20/stream1 --name cam1 --bind 1
 2026-12-26T19:47:23.454929Z  INFO route{route=cam1}: media_plane::segmenter::program: start gate opened on first video sync sample program=0 dropped=19 video_dropped=7
 ```
 
-The camera must send H.264 video. `--bind 127.0.0.1:8080` keeps the server on this machine only;
-without it, everyone who can reach the machine can watch.
+The camera must send H.264 or H.265 video and AAC audio. A browser plays H.264 in HLS and DASH
+here; H.265 plays in browsers that support HEVC (Safari on Apple devices), not in `ts_hls`
+(HEVC is refused there). `--bind 127.0.0.1:8080` keeps the server on this machine only; without
+it, everyone who can reach the machine can watch.
 
 ## Open it
 
