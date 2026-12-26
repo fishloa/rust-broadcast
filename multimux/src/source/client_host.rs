@@ -836,6 +836,11 @@ impl SessionStep {
                     reason: format!("non-success status {status}"),
                 },
             },
+            AttemptFailure::ConnectionEnded {
+                kind: broadcast_client::ErrorKind::SrtRejected { reason },
+            } => MultimuxError::Connect {
+                reason: format!("{what}: the peer refused the handshake: {reason}"),
+            },
             AttemptFailure::ConnectionEnded { kind } => MultimuxError::Connect {
                 reason: format!("{what}: {}", kind.name()),
             },
