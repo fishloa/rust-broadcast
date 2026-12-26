@@ -170,7 +170,7 @@ impl TrackGaps {
                     track.unsure = true;
                     track.since = at;
                     let before = if track.wrong { 0 } else { track.lost };
-                    track.lost = before.saturating_add(step).max(0);
+                    track.lost = before.saturating_add(step);
                     track.wrong = false;
                     if step < 0 {
                         track.owes = 0;
@@ -415,15 +415,15 @@ mod tests {
         }
     }
 
-    /// The audio's times are 3 s ahead from one sample on, and later it loses 5 s: what is between
-    /// the tracks is 8 s then, but only 5 s of it are lost.
+    /// The audio's times are 3 s ahead from one sample on, and later it loses 5 s in two pieces: what
+    /// is between the tracks is 8 s then, but only 5 s of it are lost.
     #[test]
     fn a_wrong_time_is_not_left_out_with_a_later_gap() {
         let mut rig = Rig::playing();
         let mut left = 0;
         for at in 100..600 {
             assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
-            if !(300..350).contains(&at) {
+            if !(300..330).contains(&at) && !(340..360).contains(&at) {
                 let stamp = if at < 150 { at } else { at + 30 };
                 left += rig.at(AUDIO, f64::from(stamp), true);
             }
