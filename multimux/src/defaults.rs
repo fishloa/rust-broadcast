@@ -79,6 +79,11 @@ pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// and the rest of an interval as one line with a count for each kind.
 pub(crate) const DAMAGE_LOG_INTERVAL: Duration = Duration::from_secs(10);
 
+/// How often the callers an SRT listener refused over encryption are
+/// summarised in the log, after the first of each reason. A refused caller
+/// tries again at once, for as long as it runs.
+pub(crate) const REFUSED_CALLER_LOG_INTERVAL: Duration = Duration::from_secs(10);
+
 /// Whole 188-byte TS packets one `udp_push` datagram carries by default:
 /// seven, the RFC 2250 §2 maximum.
 pub(crate) const PUSH_DATAGRAM_PACKETS: u8 = 7;

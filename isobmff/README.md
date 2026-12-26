@@ -1,12 +1,19 @@
 # isobmff
 
-ISO/IEC 14496-12:2026 ISO Base Media File Format box syntax. `no_std` + `alloc`,
-depends on `broadcast-core` and `thiserror` (optional `serde`), and sits below
-the `transmux` container hub: box headers, sample tables, fragments, CENC
-protection, DASH `emsg`, still images and QuickTime atoms, never a media IR or
-codec bitstream.
+[![crates.io](https://img.shields.io/crates/v/isobmff.svg)](https://crates.io/crates/isobmff)
+[![docs.rs](https://img.shields.io/docsrs/isobmff)](https://docs.rs/isobmff)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
+[![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](#msrv)
 
-## Quickstart
+Reads and writes the boxes of MP4, fragmented MP4 (CMAF), HEIF/AVIF still images and QuickTime files (ISO/IEC 14496-12:2026, the ISO Base Media File Format), and reads sample data from them through a reader that does no I/O of its own.
+
+```toml
+[dependencies]
+isobmff = "0.2"
+broadcast-core = "0.1"
+```
+
+## Quick start
 
 Build an `ftyp` box, write it, parse it back and walk top-level boxes:
 
@@ -29,6 +36,38 @@ for item in BoxIter::new(&bytes) {
 # Ok::<(), Error>(())
 ```
 
+## What is typed
+
+<!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
+**700** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **399** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
+
+| Area | Codes | Fields, types, standards |
+|---|---|---|
+| Movie, tracks and media information | 70 | [boxes/movie-and-tracks.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/movie-and-tracks.md) |
+| Sample tables and sample groups | 26 | [boxes/sample-tables.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-tables.md) |
+| Movie fragments and event messages | 8 | [boxes/fragments.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/fragments.md) |
+| Protection and encryption | 33 | [boxes/encryption.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/encryption.md) |
+| Metadata and user data | 32 | [boxes/metadata.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/metadata.md) |
+| Metadata tracks and timed events | 13 | [boxes/metadata-tracks.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/metadata-tracks.md) |
+| Still images and items | 172 | [boxes/still-images.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/still-images.md) |
+| QuickTime | 13 | [boxes/quicktime.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/quicktime.md) |
+| Hint tracks, file delivery and streaming formats | 49 | [boxes/hint-and-delivery.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/hint-and-delivery.md) |
+| Other boxes | 38 | [boxes/other-boxes.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/other-boxes.md) |
+| Sample entries | 189 | [boxes/sample-entries.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-entries.md) |
+| Codec configuration records and sample-entry children | 83 | [boxes/codec-config.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/codec-config.md) |
+| Sample groups | 60 | [boxes/sample-groups.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/sample-groups.md) |
+| Identifiers typed as enums | 313 | [boxes/identifiers.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/identifiers.md) |
+<!-- END GENERATED: mp4-boxes-readme -->
+
+## What it does
+
+- Box syntax: headers (64-bit sizes, `uuid` types), the sample-table and timing boxes, movie fragments, codec configuration records (`avcC`, `hvcC`, `vvcC`, `av1C`, `esds`, `dac3`, `dec3`, `dac4`, `dOps` and others), every visual, audio and subtitle sample entry, CENC box syntax, DASH `emsg`, typed `udta` and `meta`, and QuickTime atoms.
+- Still images: the item layer (`iloc`, `iinf`, `iref`, `iprp`) and image properties, read by `item_reader::ItemReader` and written by `item_writer::ItemWriter`.
+- `reader::Reader` is a sans-IO state machine (`step` and `supply`); `driver` (feature `std`) answers it over `Read + Seek` and `Read`; `plan` indexes samples; `writer::Writer` writes fragmented, progressive and hybrid files.
+- Best effort by default: what the reader skips is reported as `Damage`, and `Mode::Strict` is the validator's opt-in.
+- `registry::BoxRegistry` lets an outside crate type its own box without editing this one.
+- Every type implements `Parse` and `Serialize`, and parse then serialize is byte-identical.
+
 ## How do I...
 
 - Walk top-level boxes: `BoxIter`; `examples/parse_boxes.rs`.
@@ -47,19 +86,40 @@ for item in BoxIter::new(&bytes) {
 - Register a private box: `registry::BoxRegistry`; no example yet.
 - Read a file's samples with blocking drivers: `driver::FileReader`; `examples/list_samples.rs`.
 
-Every type implements the workspace `Parse` / `Serialize` pair, so a parse →
-serialize round-trip is byte-identical.
 
-## Coverage and evidence
+## What it does not do
 
-Typed-box registry, MP4RA partitions, tier evidence and unregistered codes:
-[isobmff/docs/COVERAGE.md](docs/COVERAGE.md). Codes marked *spec-only* are typed from a
-held final specification alone, with no real file available to verify them against.
+- It knows box syntax only: no media IR and no codec bitstream. Samples are opaque bytes. Codec parsing is `broadcast-bitstream`; the media model and muxing are `transmux`.
+- It does not decrypt. The CENC box syntax and the sample-offset resolver are here; the cipher is in `transmux`.
+- Some box codes are typed from a final specification alone, with no real file to check them against; they are marked *spec-only* in [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/COVERAGE.md).
 
-## Spec citations
+## Standards
 
-- Box / FullBox: ISO/IEC 14496-12:2026 §4.2; box order §7.3.4.
-- CENC: ISO/IEC 23001-7 and ISO/IEC 23001-7:2016/Amd 1:2019 for multi-key `senc`.
-- `emsg`: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
-- Item layer: ISO/IEC 14496-12:2026 §8.11/§8.15; ISO/IEC 23008-12:2025 clauses 6, 7, 8, 10 and 11 with Amendment 1; AVIF v1.2.0.
+| Standard | Edition | Scope | Status |
+|---|---|---|---|
+| ISO/IEC 14496-12:2026 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
+| ISO/IEC 23001-7 (CENC) | with Amd 1:2019 for multi-key `senc` | Box syntax | Typed-opaque: no cipher |
+| ISO/IEC 23009-1 | as cited in the module | §5.10.3.3 `emsg` | Partial: the `emsg` box only |
+| ISO/IEC 23008-12 with Amd 1, AVIF | 2025; v1.2.0 | Item layer and properties | Partial |
 
+Registry counts, MP4RA partitions and evidence tables: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/COVERAGE.md).
+
+## Feature flags
+
+| Feature | Default | Enables | Needs `std` |
+|---|---|---|---|
+| `std` | yes | The blocking `driver` and `std` on dependencies; without it the crate is `no_std` + `alloc` | yes |
+| `serde` | no | `serde::Serialize` on the box types | no |
+| `scan-counters` | no | Test instrumentation: a per-thread counter of `frag_offsets::mdat_ranges` calls | implies `std` |
+
+## Related crates
+
+Depends on `broadcast-core` and `thiserror`. Used by `transmux`, `broadcast-bitstream` (its `isobmff` flag) and `isobmff-tokio` (async driver). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+
+## MSRV
+
+Rust 1.95.0. In the CI bare-metal (`no_std`) build list.
+
+## Licence
+
+MIT OR Apache-2.0, at your option.

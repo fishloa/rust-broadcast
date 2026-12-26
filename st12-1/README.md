@@ -8,6 +8,13 @@ codeword (BCD time address, drop/color flags, binary groups, sync word),
 `no_std`. The [crate-root guide](https://docs.rs/st12-1) has the quickstart and
 the `How do I...` task index.
 
+## Install
+
+```toml
+[dependencies]
+st12-1 = "0.9"
+```
+
 ## What it does / what it does not
 
 LTC is the timecode professional video and audio equipment exchanges as an
@@ -111,3 +118,7 @@ top of `st291`.
 ## Licence
 
 MIT OR Apache-2.0
+
+## MSRV
+
+Rust 1.95.0, shared by the workspace.

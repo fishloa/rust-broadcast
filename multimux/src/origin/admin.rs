@@ -1111,7 +1111,9 @@ pub struct RouteStatus {
     /// `"dash_pull"`, `"smooth_pull"`, `"rtmp"`, or `"custom"`) — never the
     /// input's own fields (which may carry a credential).
     pub input_kind: &'static str,
-    /// This route's configured outputs.
+    /// This route's configured outputs. Serialized without a secret: a push
+    /// URL as `scheme://host[:port]/<redacted>`, a passphrase, a login and a
+    /// plug-in's `params` as `***`.
     pub outputs: Vec<OutputKind>,
     /// This route's current [`crate::route::HealthState`], as its
     /// [`crate::route::RouteHandle::health`] label
@@ -2395,6 +2397,7 @@ mod tests {
         let registry = RouteRegistry::new(ctx_for_tests(), None);
         let mut route = rtsp_route("pushy", "rtsp://host/pushy");
         route.outputs.push(OutputKind::RtmpPush {
+            tls: Default::default(),
             url: "rtmp://127.0.0.1:1/live/x".to_string(),
             format: None,
             reconnect: None,

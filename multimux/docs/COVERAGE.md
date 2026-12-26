@@ -29,7 +29,7 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 
 ## Security defaults
 
-- `Config::allow_open_ingest` is `false`: `Config::validate` refuses an ingest listener that admits a publisher with no authentication (an RTMP route without `stream_key`, a WHIP route, a listener-mode SRT route) on a non-loopback address unless the config sets `"allow_open_ingest": true`. Loopback listeners, RTMP routes with a `stream_key` and caller-mode SRT are unaffected.
+- `Config::allow_open_ingest` is `false`: `Config::validate` refuses an ingest listener that admits a publisher with no authentication (an RTMP route without `stream_key`, a WHIP route, a listener-mode SRT route without `passphrase`) on a non-loopback address unless the config sets `"allow_open_ingest": true`. Loopback listeners, RTMP routes with a `stream_key`, SRT routes with a `passphrase` and caller-mode SRT are unaffected.
 - Pull credentials are origin-scoped: HLS, DASH and Smooth pull and TS-over-HTTP credentials are bound to the (scheme, host, port) of the configured source URL; a request to any other origin (an absolute URL on another host, a redirect target) goes without `Authorization`, and a Digest challenge from a redirect target is not answered.
 - The admin API is opt-in, binds a listener that must differ from the media listener, and requires its own auth (see below).
 - ICE credentials, WHIP/WHEP session ids, `ETag` tokens and RTP SSRCs come from the OS CSPRNG; `Debug` never prints a secret.
@@ -52,7 +52,7 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 | Microsoft MS-SSTR Smooth Streaming | Vendored | Smooth output and pull | Partial | H.264 and AAC only |
 | IETF RFC 2326 RTSP 1.0 | RFC 2326 (vendored) | RTSP pull (`rtsp`, `rtsps://`) and RTSP push (ANNOUNCE/RECORD; `rtsp`, `rtsps://`) | Partial | Via `rtsp-runtime` |
 | Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
-| SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | No payload encryption in the adapter |
+| SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | Encryption with a passphrase, AES-128/192/256 (§6); no rendezvous, no bonding |
 | IETF RFC 9725 WHIP, `draft-ietf-wish-whep` | RFC 9725; WHEP draft -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart | Partial | RFC 8445/5764/3711 via `webrtc-runtime` |
 | DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver (`dashif_ingest`) and sender (`dashif_cmaf_push` output); no TLS on the listener (terminate at a proxy), no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
 | DASH-IF Live Media Ingest 1.3 (Interface-2, DASH and HLS ingest) | 1 Sep 2026 (transcribed) | `dashif_interface2` input: PUT/POST/DELETE of manifests and media objects held and served back as received, Table 6 extensions and media types, §5.3 status codes, §7.3.4 order report; `dashif_push` output: the route's fMP4 segments uploaded as an HLS presentation in the §7.3.4 order with the §7.1.3 retry rules | Partial | No TLS on the listener; see [Interface-2](#dash-if-interface-2) |
@@ -68,6 +68,7 @@ These routes are exercised against tools that share no code with this workspace,
 - `whip` input: ffmpeg's `whip` muxer (FFmpeg 7.1 or later) over ICE and DTLS-SRTP (`whip_ffmpeg`), and a headless browser where Playwright is installed (`whip_ingest`).
 - `whep` output: mediamtx's WHEP source over ICE and DTLS-SRTP (`whep_mediamtx`), and a headless browser (`whep_egress`). `webrtc-runtime`'s WHIP client and WHEP player are checked against mediamtx as the server (`webrtc_client_mediamtx`).
 - `rtsp-runtime`'s server session: ffmpeg and mediamtx as RTSP clients (`rtsp_server_ffmpeg`); `rtsp_push` against mediamtx as the server (`push_rtsp`).
+- `srt` input and `srt_push` with encryption: libsrt's `srt-live-transmit` as the caller and as the listener, on a lossy link, with key refresh, a reconnect and a wrong passphrase (`srt_encryption`).
 
 ## Inputs x outputs
 
@@ -110,7 +111,7 @@ Ready-made configs are under `examples/` on GitHub: a 40-camera fleet, a reverse
 
 | Feature | Default | Description |
 |---|---|---|
-| `tls` | yes | `rtsps://` sources and push targets (rustls through `rtsp-runtime`). |
+| `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets (rustls through `rtsp-runtime`). |
 | `whip` | no | WHIP ingest over HTTP plus ICE and DTLS-SRTP through `webrtc-runtime`'s `media` feature (pulls the ICE/DTLS dependency tree). |
 | `whep` | no | WHEP viewer egress (implies `webrtc-runtime/media`, `rtp-packet`). Independent of `whip`. |
 
@@ -218,7 +219,7 @@ Each route names one ingest transport (`InputSpec`):
 | `ts_udp` | MPEG-2 TS over UDP (uni/multicast) | track set comes from the in-band PMT — no SDP needed |
 | `ts_http` | MPEG-2 TS over a streaming HTTP GET (chunked/progressive) | optional `auth` |
 | `hls_pull` | Pull a remote (LL-)HLS Media Playlist, via `hls-runtime`'s client | optional `auth` |
-| `srt` | MPEG-2 TS over SRT, caller (dial out) or listener (bind + accept), via `srt-runtime` | track set from the in-band PMT; not encrypted, and no key turns encryption on: a `passphrase` is refused |
+| `srt` | MPEG-2 TS over SRT, caller (dial out) or listener (bind + accept), via `srt-runtime` | track set from the in-band PMT; optional `passphrase` and `pbkeylen`, see [SRT encryption](#srt-encryption) |
 | `dash_pull` | Pull a remote DASH MPD and its segments (every Period; static and dynamic MPDs), via `dash-runtime`'s client | optional `auth`; `allow_cross_origin` (default `false`) |
 | `smooth_pull` | Pull a remote Smooth Streaming manifest and its fragments | optional `auth` |
 | `rtmp` | **Push** ingest: binds a listen port and accepts RTMP publishers (FLV), via `rtmp-runtime` | `app`/`stream_key` filters; concurrent publishers |
@@ -231,7 +232,8 @@ are always verified, against the operating system's trust store unless
 `ca_certificate_pem_file` names a PEM file of the CA certificates to trust for
 that server instead (a private CA, or the server's own self-signed
 certificate). `client_certificate` is presented to a server that asks for one.
-An `rtsp_push` output takes the same two keys:
+An `rtsp_push` output takes the same two keys, and so does an `rtmp_push` output
+to an `rtmps://` server:
 
 ```json
 { "name": "cam", "input": {
@@ -244,7 +246,37 @@ An `rtsp_push` output takes the same two keys:
 The files are read when the configuration is checked, where one that cannot be
 used is an error, and again for each connection, so a renewed certificate is
 taken up at the next one. They are confined by `admin.allowed_roots`, and the
-keys are refused on an `rtsp://` URL.
+keys are refused on an `rtsp://` or `rtmp://` URL.
+
+#### SRT encryption
+
+`passphrase` (10 to 79 bytes) on an `srt` input, listener or caller, or on an
+`srt_push` output encrypts the link; the other end needs the same one.
+`pbkeylen` is the AES key length in bytes: 16 (the default, as in libsrt), 24
+or 32. The caller chooses the key of a connection, so a listener proposes its
+`pbkeylen` and takes the length the caller comes with.
+
+```json
+{ "name": "contribution",
+  "input": { "type": "srt", "listen": "0.0.0.0:9000",
+             "passphrase": "at least ten bytes", "pbkeylen": 32 },
+  "outputs": ["llhls", { "srt_push": { "url": "srt://relay.example:9000",
+                                       "passphrase": "another passphrase" } }] }
+```
+
+There is no fallback in either direction. With a passphrase, a listener refuses
+a caller that does not encrypt or has another passphrase, and a caller or push
+sends no media to such a listener and takes none from it; without one, a peer
+that encrypts is refused. A listener logs who it refused and why, the first at
+once and then one line every 10 seconds. A refused caller or push logs the
+peer's answer: `REJ_BADSECRET` is another passphrase, `REJ_UNSECURE` is a
+passphrase on one side only. For a push the admin API shows it too, in
+`push_outputs[].last_error`. Keys are refreshed during a connection by the
+sender, and a peer's refresh is followed.
+
+The passphrase is not read from a URL, where one is refused, and does not appear
+in the log, in an error, in the metrics or in an answer of the admin API, which
+shows `***`.
 
 The push (listener-mode) inputs
 are `rtmp`, `whip` and `dashif_ingest`; each binds and accepts, and one stalled
@@ -297,8 +329,8 @@ unaffected):
 | `"smooth"` | Microsoft Smooth Streaming (MS-SSTR), fMP4/CMAF | `Manifest` |
 | `"ts_hls"` | Classic HLS, whole MPEG-2 TS media segments (RFC 8216 §3, no `#EXT-X-MAP`, no low-latency parts) | `master.m3u8` + `media.m3u8` (or the configured `playlist_name`) |
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
-| `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; not encrypted: a `passphrase`, as a key or in the URL, is refused | `url` required |
-| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
+| `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; optional `passphrase` and `pbkeylen`, see [SRT encryption](#srt-encryption) | `url` required |
+| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmps://` runs over TLS (default port 443) with the certificate verified against the OS trust store or `ca_certificate_pem_file`, presents `client_certificate` if set, and never falls back to plain TCP | `url` required |
 | `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store or `ca_certificate_pem_file`, presents `client_certificate` if set, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`); an address that cannot be bound is tried again (`reconnect_*` keys) and reported in `output_error`, `multimux_whep_listening` and `/readyz` | see [WHIP / WHEP](#whip--whep-session-resources) |
@@ -575,6 +607,12 @@ admin listener is ever bound, no admin route ever exists.
   admin caller's filesystem access unrestricted, so treat the admin
   credential as equivalent to shell access on the box; the origin logs a
   warning at startup.
+
+- **No answer holds a secret.** A push URL is shown as
+  `scheme://host[:port]/<redacted>` when it has a path, query or login, and a
+  `passphrase`, a push's `auth` and a plug-in's `params` as `***`; of an input
+  only the kind is shown. A route that is sent back with such a placeholder is
+  refused with `400`, so read a route here and keep its secrets elsewhere.
 
 ### Endpoints
 

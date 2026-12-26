@@ -177,7 +177,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParseP
 - **Version (in-tree):** 0.1.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** 68 workspace crates
-- **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-core) · [docs.rs](https://docs.rs/broadcast-core)
+- **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md) · [docs + spec pointer](../broadcast-core/docs/) · [crates.io](https://crates.io/crates/broadcast-core) · [docs.rs](https://docs.rs/broadcast-core)
 
 #### broadcast-codec
 
@@ -188,7 +188,7 @@ The vocabulary an outside codec library exchanges with the workspace: `CodecId`/
 - **Version (in-tree):** 0.1.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`transmux`](#transmux)
-- **Links:** [README](../broadcast-codec/README.md) · [CHANGELOG](../broadcast-codec/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-codec) · [docs.rs](https://docs.rs/broadcast-codec)
+- **Links:** [README](../broadcast-codec/README.md) · [CHANGELOG](../broadcast-codec/CHANGELOG.md) · [docs + spec pointer](../broadcast-codec/docs/) · [crates.io](https://crates.io/crates/broadcast-codec) · [docs.rs](https://docs.rs/broadcast-codec)
 
 #### broadcast-common
 
@@ -210,7 +210,7 @@ The codec-bitstream layer, so a project that only splits, classifies or describe
 - **Version (in-tree):** 0.2.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`dvb-conformance`](#dvb-conformance), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
-- **Links:** [README](../broadcast-bitstream/README.md) · [CHANGELOG](../broadcast-bitstream/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-bitstream) · [docs.rs](https://docs.rs/broadcast-bitstream)
+- **Links:** [README](../broadcast-bitstream/README.md) · [CHANGELOG](../broadcast-bitstream/CHANGELOG.md) · [docs + spec pointer](../broadcast-bitstream/docs/) · [crates.io](https://crates.io/crates/broadcast-bitstream) · [docs.rs](https://docs.rs/broadcast-bitstream)
 
 #### broadcast-net
 
@@ -221,7 +221,7 @@ The policy and network vocabulary that the sans-IO runtimes, clients and the ori
 - **Version (in-tree):** 0.2.1 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash)
 - **Used by (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`dvb-stream`](#dvb-stream), [`dvr-runtime`](#dvr-runtime), [`hls-runtime`](#hls-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`rtmp-runtime`](#rtmp-runtime), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`test-harness`](#test-harness), [`webrtc-runtime`](#webrtc-runtime)
-- **Links:** [README](../broadcast-net/README.md) · [CHANGELOG](../broadcast-net/CHANGELOG.md)
+- **Links:** [README](../broadcast-net/README.md) · [CHANGELOG](../broadcast-net/CHANGELOG.md) · [docs + spec pointer](../broadcast-net/docs/)
 
 #### broadcast-auth
 
@@ -306,7 +306,7 @@ The largest crate: parse and build every allocated EN 300 468 table and descript
 - **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`broadcast-subtitle`](#broadcast-subtitle), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux), [`ts-fix`](#ts-fix), [`ts-remux`](#ts-remux)
-- **Links:** [README](../dvb-si/README.md) · [CHANGELOG](../dvb-si/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-si) · [docs.rs](https://docs.rs/dvb-si)
+- **Links:** [README](../dvb-si/README.md) · [CHANGELOG](../dvb-si/CHANGELOG.md) · [docs + spec pointer](../dvb-si/docs/) · [crates.io](https://crates.io/crates/dvb-si) · [docs.rs](https://docs.rs/dvb-si)
 
 #### dvb-t2mi
 
@@ -601,7 +601,7 @@ The one CPIX document crate: a typed model of the `CPIX` root and its six lists 
 - **Version (in-tree):** 0.1.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`transmux`](#transmux)
-- **Links:** [README](../broadcast-cpix/README.md) · [CHANGELOG](../broadcast-cpix/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-cpix) · [docs.rs](https://docs.rs/broadcast-cpix)
+- **Links:** [README](../broadcast-cpix/README.md) · [CHANGELOG](../broadcast-cpix/CHANGELOG.md) · [docs + spec pointer](../broadcast-cpix/docs/) · [crates.io](https://crates.io/crates/broadcast-cpix) · [docs.rs](https://docs.rs/broadcast-cpix)
 
 #### broadcast-dash
 
@@ -722,7 +722,7 @@ The one owner of the DVR on-disk format. A period is a media file (`pN.m4s`/`pN.
 - **Version (in-tree):** 0.3.2 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`dvb-si`](#dvb-si), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`multimux`](#multimux)
-- **Links:** [README](../dvr-runtime/README.md) · [CHANGELOG](../dvr-runtime/CHANGELOG.md)
+- **Links:** [README](../dvr-runtime/README.md) · [CHANGELOG](../dvr-runtime/CHANGELOG.md) · [docs + spec pointer](../dvr-runtime/docs/)
 
 #### hls-runtime
 
@@ -744,7 +744,7 @@ The one Smooth pull client that `broadcast-client` and `multimux` both adapt: `S
 - **Version (in-tree):** 0.6.2 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net), [`broadcast-smooth`](#broadcast-smooth), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`transmux`](#transmux)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness)
-- **Links:** [README](../smooth-runtime/README.md) · [CHANGELOG](../smooth-runtime/CHANGELOG.md)
+- **Links:** [README](../smooth-runtime/README.md) · [CHANGELOG](../smooth-runtime/CHANGELOG.md) · [docs + spec pointer](../smooth-runtime/docs/)
 
 #### broadcast-client
 
@@ -803,7 +803,7 @@ A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one 
 - **Version (in-tree):** 0.2.2 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
-- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md)
+- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md) · [docs + spec pointer](../ts-remux/docs/)
 
 #### ts-fix
 

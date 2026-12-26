@@ -40,7 +40,7 @@ RFC 8216bis §4.4.3.8 requires `PART-HOLD-BACK >= 2×` the part target and recom
 |---|---|---|
 | `studio-a` | RTSP | plain |
 | `studio-b` | RTSP over TLS | `rtsps://` |
-| `contribution-srt` | SRT listener | `listen: 0.0.0.0:9000` — caller dials in. Use `remote` instead to dial out |
+| `contribution-srt` | SRT listener, encrypted | `listen: 0.0.0.0:9000` — caller dials in with the same `passphrase`. Use `remote` instead to dial out |
 | `encoder-rtmp` | RTMP listener | `listen: 0.0.0.0:1935`, `app: live` — encoder publishes in |
 | `satellite-mux` | MPEG-TS over UDP multicast | `addr` is the local bind, `multicast_group` the group to join |
 | `partner-feed` | MPEG-TS over HTTP | |
@@ -48,10 +48,9 @@ RFC 8216bis §4.4.3.8 requires `PART-HOLD-BACK >= 2×` the part target and recom
 | `upstream-dash` | DASH pull | |
 
 **Ingest authentication.** A listener that admits a publisher with no authentication is refused
-on a non-loopback address unless the config says `"allow_open_ingest": true`. This example sets it
-because the SRT listener has no passphrase support (a `passphrase` key is refused); the RTMP listener is protected by
-`stream_key`. Drop the flag (and bind SRT to a loopback address or put it behind a trusted
-network) for anything exposed to the internet.
+on a non-loopback address unless the config says `"allow_open_ingest": true`. This example does
+not need it: the SRT listener takes only a caller with its `passphrase` (10 to 79 bytes; change
+it, and give the encoder the same one), and the RTMP listener is protected by `stream_key`.
 
 **Note the direction difference.** RTSP, TS-HTTP, HLS-pull and DASH-pull *dial out*; SRT and
 RTMP *listen*. The listening ones bind ports on this host — check they do not collide with each

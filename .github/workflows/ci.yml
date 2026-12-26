@@ -606,7 +606,7 @@ jobs:
       # is protected by #[rustfmt::skip]; everything else is rustfmt-clean.
       - name: rustfmt
         run: cargo fmt --all --check
-      # docs/CRATES.md and the README crate table are generated from the
+      # The crate tables of docs/CRATES.md are generated from the
       # manifests, the no-std list below and docs/crates-index.toml. Fails if
       # they are stale or a workspace member is not in crates-index.toml.
       # Pure Python (tomllib, 3.11+); no cargo, no network.
@@ -651,12 +651,23 @@ jobs:
       # no_std statements, crate counts and the statements corrected in #4797.
       - name: README claims are consistent
         run: python3 tools/check-readme-claims.py
+      # isobmff/docs/BOXES.md and dvb-si/docs/TYPES.md (their pages and src/pages.rs) are
+      # generated from the isobmff and dvb-si source; fails if a type, field
+      # or code was added without regenerating. Pure Python, no cargo.
+      - name: typed-coverage pages are current
+        run: |
+          python3 tools/gen-mp4-boxes-doc.py --check
+          python3 tools/gen-dvbsi-types-doc.py --check
       # Docs are warning-clean: bit-range notation is backticked (`[7:4]`)
       # so it can't be mistaken for intra-doc links. Keep it that way.
       - name: cargo doc
         run: cargo doc --workspace --all-features --no-deps --locked
         env:
           RUSTDOCFLAGS: "-D warnings"
+      # The same checker as in the clippy job, now also against the pages just
+      # built: a docs.rs URL of a workspace crate must name an item that exists.
+      - name: links into docs.rs name built items
+        run: python3 tools/check-doc-links.py --rustdoc target/doc
 
   # True no_std proof: build each library crate for a bare-metal target with
   # its default `std` feature off. This is per-crate (no workspace feature

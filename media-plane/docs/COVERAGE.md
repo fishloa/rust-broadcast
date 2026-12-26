@@ -1,5 +1,7 @@
 # media-plane
 
+[media-plane README](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/README.md) · [docs.rs](https://docs.rs/media-plane)
+
 [![Crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane)
 [![docs.rs](https://img.shields.io/docsrs/media-plane)](https://docs.rs/media-plane)
 
@@ -35,7 +37,7 @@ media-plane implements an architecture, not a wire standard, so there is no spec
 |---|---|---|---|---|
 | ISO/IEC 13818-1 (MPEG-2 Systems) | n/a | 90 kHz timestamp clock for the event log; 33-bit PTS wrap-unroll via `timed-metadata` | Time base only | Container parsing lives in `transmux` |
 | ANSI/SCTE 35, DASH `emsg`, HLS `EXT-X-DATERANGE` | n/a | Timed events stored as `timed_metadata::TimedEvent`, anchored by media time or segment, never given a fabricated time | Typed (via `timed-metadata`) | |
-| SMPTE ST 2022-7 | 2019 (vendored) | Not implemented | Not implemented | The `byte_merge` module documents why it is absent rather than stubbed |
+| SMPTE ST 2022-7 | 2019 (vendored) | `MergePolicy::Hitless2022_7` hands each message to `st2022`'s `SeamlessMerger`; `ByteMerge::take_damage` reports lost packets | Partial: merging is `st2022`'s; this crate maps sources to paths and bounds the queue | |
 
 ## Features
 
@@ -43,7 +45,7 @@ media-plane implements an architecture, not a wire standard, so there is no spec
 |---|---|---|
 | `std` | yes | `Trunk`, `ingress`, `egress`, `retention` and their re-exports, plus the `transmux`, `timed-metadata`, `event-listener` and `parking_lot` dependencies. Without it only the byte layer exists. |
 | `test-support` | no | Implies `std` and compiles `ts_session::test_support`: real `TsMuxStage`-muxed TS bytes, `TrunkConfig` and `HandshakePolicy` builders for a host crate's tests of a TS transport. Meant for `[dev-dependencies]`, not for production builds. |
-| `serde` | no | Implements `Deserialize` for `segmenter::program::TsHlsIdrFallback` for hosts that read segmenter configuration from a file. |
+| `serde` | no | A no-op, kept so enabling `--features serde` stays possible; this crate implements no serde trait. |
 
 **`no_std` note:** only the byte layer (`byte_stage`, `byte_tap`, `byte_merge`, `ids`) is `no_std` + `alloc`. `Trunk` and everything above it need `std`. `cargo build --no-default-features` builds the byte layer alone.
 

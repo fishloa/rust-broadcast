@@ -1,8 +1,8 @@
 //! The key table against serde, both ways, and the messages it gives.
 
 use super::super::{
-    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, RtspTlsSpec, UdpSocketSpec,
-    default_push_reconnect,
+    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, SrtEncryptionSpec, TlsClientSpec,
+    UdpSocketSpec, default_push_reconnect,
 };
 use super::*;
 use crate::output::OutputKind;
@@ -152,6 +152,8 @@ fn the_table_has_exactly_the_keys_serde_accepts() {
         "routes[0].input.client_certificate ",
         "routes[0].outputs[0].dashif_cmaf_push.auth ",
         "routes[0].outputs[0].dashif_push.auth ",
+        "routes[0].outputs[0].rtmp_push ",
+        "routes[0].outputs[0].rtmp_push.client_certificate ",
         "routes[0].outputs[0].rtmp_push.reconnect ",
         "routes[0].outputs[0].rtmp_push.reconnect.backoff ",
         "routes[0].outputs[0].rtsp_push ",
@@ -238,30 +240,40 @@ fn the_objects_serde_lists_no_keys_for() {
         table("routes[0].input", "ts_udp"),
         with_socket(&["addr", "multicast_group"])
     );
+    let encryption = serialized_keys(
+        SrtEncryptionSpec::default()
+            .with_passphrase("p")
+            .with_pbkeylen(16),
+    );
     let InputSpec::Srt {
         listen: _,
         remote: _,
         stream_id: _,
         latency: _,
         socket: _,
+        encryption: _,
     } = read_input(json!({"type": "srt"}))
     else {
         panic!("not srt")
     };
     assert_eq!(
         table("routes[0].input", "srt"),
-        with_socket(&["listen", "remote", "stream_id", "latency"])
+        &with_socket(&["listen", "remote", "stream_id", "latency"]) | &encryption
     );
 
     let certificate = ClientCertificateSpec::new("c", "k");
-    for path in ["routes[0].input", "routes[0].outputs[0].rtsp_push"] {
+    for path in [
+        "routes[0].input",
+        "routes[0].outputs[0].rtsp_push",
+        "routes[0].outputs[0].rtmp_push",
+    ] {
         assert_eq!(
             table(&format!("{path}.client_certificate"), ""),
             serialized_keys(&certificate)
         );
     }
     let tls = serialized_keys(
-        RtspTlsSpec::default()
+        TlsClientSpec::default()
             .with_ca_certificate_pem_file("ca")
             .with_client_certificate(certificate),
     );
@@ -284,13 +296,27 @@ fn the_objects_serde_lists_no_keys_for() {
         format: _,
         reconnect: _,
         socket: _,
+        encryption: _,
     } = read_output(json!({"srt_push": {"url": "u"}}))
     else {
         panic!("not srt_push")
     };
     assert_eq!(
         table("routes[0].outputs[0].srt_push", ""),
-        with_socket(&["url", "format", "reconnect"])
+        &with_socket(&["url", "format", "reconnect"]) | &encryption
+    );
+    let OutputKind::RtmpPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        tls: _,
+    } = read_output(json!({"rtmp_push": {"url": "u"}}))
+    else {
+        panic!("not rtmp_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].rtmp_push", ""),
+        &set(&["url", "format", "reconnect"]) | &tls
     );
     let OutputKind::RtspPush {
         url: _,
@@ -385,8 +411,12 @@ fn no_object_of_the_configuration_ignores_an_unknown_key() {
                     serde_json::from_value::<UdpSocketSpec>(json!({key.name: value}))
                         .expect_err("a plain value")
                         .to_string()
+                } else if SRT_ENCRYPTION.iter().any(|srt| srt.name == key.name) {
+                    serde_json::from_value::<SrtEncryptionSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
                 } else if key.name == "ca_certificate_pem_file" {
-                    serde_json::from_value::<RtspTlsSpec>(json!({key.name: value}))
+                    serde_json::from_value::<TlsClientSpec>(json!({key.name: value}))
                         .expect_err("a plain value")
                         .to_string()
                 } else if site.path.ends_with("client_certificate") {
@@ -457,26 +487,143 @@ fn output(output: Value) -> String {
     }]}))
 }
 
-#[test]
-fn an_srt_passphrase_is_refused_with_the_fact_that_srt_is_not_encrypted() {
-    for (message, place) in [
-        (
-            input(
-                json!({"type": "srt", "listen": "127.0.0.1:9000", "passphrase": "S3CRET-S3CRET"}),
-            ),
-            "routes[0].input.passphrase",
-        ),
-        (
-            output(json!({"srt_push": {"url": "srt://h:9000", "passphrase": "S3CRET-S3CRET"}})),
-            "routes[0].outputs[1].srt_push.passphrase",
-        ),
-        (
-            output(json!({"srt_push": {"url": "srt://h:9000", "pass_phrase": "S3CRET-S3CRET"}})),
-            "routes[0].outputs[1].srt_push.pass_phrase",
-        ),
-    ] {
-        assert_eq!(message, format!("unknown key `{place}`: {SRT_IS_CLEAR}"));
+fn srt_input(keys: &str) -> String {
+    format!(r#"{{"name": "a", "input": {{"type": "srt", {keys}}}, "outputs": ["llhls"]}}"#)
+}
+
+fn srt_push(keys: &str) -> String {
+    format!(
+        r#"{{"name": "a", "input": {{"type": "file", "path": "x.ts"}},
+            "outputs": ["llhls", {{"srt_push": {{{keys}}}}}]}}"#
+    )
+}
+
+fn load(route: &str) -> Result<Config, String> {
+    let config = read_config(format!(r#"{{"routes": [{route}]}}"#).as_bytes())?;
+    match config.validate() {
+        Ok(()) => Ok(config),
+        Err(crate::MultimuxError::ConfigInvalid { field, reason }) => {
+            Err(format!("{field}: {reason}"))
+        }
+        Err(e) => Err(e.to_string()),
     }
+}
+
+#[test]
+fn srt_encryption_keys_are_read_beside_the_others_and_checked() {
+    let longest = "x".repeat(79);
+    let too_long = "x".repeat(80);
+    type Endpoint = (fn(&str) -> String, &'static str, &'static str);
+    let endpoints: [Endpoint; 3] = [
+        (srt_input, r#""listen": "0.0.0.0:9000""#, "routes.input"),
+        (srt_input, r#""remote": "h:9000""#, "routes.input"),
+        (srt_push, r#""url": "srt://h:9000""#, "routes.outputs[]"),
+    ];
+    for (route, endpoint, place) in endpoints {
+        let with = |keys: &str| load(&route(&format!("{endpoint}, {keys}")));
+        for good in [
+            r#""passphrase": "ten bytes.""#.to_string(),
+            format!(r#""passphrase": "{longest}", "pbkeylen": 16"#),
+            r#""passphrase": "S3CRET-S3CRET", "pbkeylen": 24"#.to_string(),
+            r#""passphrase": "S3CRET-S3CRET", "pbkeylen": 32, "recv_buffer_bytes": 9"#.to_string(),
+        ] {
+            let config = with(&good).unwrap_or_else(|e| panic!("{good}: {e}"));
+            let shown = format!("{config:?}");
+            assert!(shown.contains("***"), "{shown}");
+            assert!(
+                !shown.contains("S3CRET") && !shown.contains("ten bytes.") && !shown.contains("xx"),
+                "{shown}"
+            );
+        }
+        for (bad, field, reason) in [
+            (
+                r#""passphrase": "S3CRET-S3""#,
+                "passphrase",
+                "10 to 79 bytes",
+            ),
+            (r#""passphrase": """#, "passphrase", "10 to 79 bytes"),
+            (
+                &format!(r#""passphrase": "{too_long}""#),
+                "passphrase",
+                "10 to 79 bytes",
+            ),
+            (
+                r#""passphrase": "S3CRET-S3CRET", "pbkeylen": 20"#,
+                "pbkeylen",
+                "16, 24 or 32",
+            ),
+            (
+                r#""passphrase": "S3CRET-S3CRET", "pbkeylen": 0"#,
+                "pbkeylen",
+                "16, 24 or 32",
+            ),
+            (r#""pbkeylen": 32"#, "pbkeylen", "without a passphrase"),
+        ] {
+            let message = with(bad).expect_err(bad);
+            assert!(message.contains(&format!("{place}.{field}")), "{message}");
+            assert!(message.contains(reason), "{message}");
+            assert!(
+                !message.contains("S3CRET") && !message.contains("xx"),
+                "{message}"
+            );
+        }
+        let message = with(r#""passphrase": null"#).expect_err("no passphrase, not no encryption");
+        assert!(message.contains("`passphrase` is null"), "{message}");
+        let message = with(r#""pass_phrase": "S3CRET-S3CRET""#).expect_err("a misspelling");
+        assert!(message.ends_with("did you mean `passphrase`?"), "{message}");
+    }
+}
+
+/// A passphrase in an address is refused, with the key it belongs in and
+/// without its value; so is a key length that would not be used.
+#[test]
+fn srt_encryption_is_not_read_from_an_address() {
+    for (route, key) in [
+        (
+            srt_push(r#""url": "srt://h:9000?passphrase=S3CRET-S3CRET""#),
+            "`passphrase`",
+        ),
+        (
+            srt_push(r#""url": "h:9000?%70assphrase=S3CRET-S3CRET""#),
+            "`passphrase`",
+        ),
+        (
+            srt_push(
+                r#""url": "srt://h:9000?passphrase=S3CRET-S3CRET", "passphrase": "S3CRET-S3CRET""#,
+            ),
+            "`passphrase`",
+        ),
+        (
+            srt_push(r#""url": "srt://h:9000?pbkeylen=32", "passphrase": "S3CRET-S3CRET""#),
+            "`pbkeylen`",
+        ),
+        (
+            srt_input(r#""remote": "h:9000?passphrase=S3CRET-S3CRET""#),
+            "`passphrase`",
+        ),
+        (
+            srt_input(r#""listen": "127.0.0.1:9000?passphrase=S3CRET-S3CRET""#),
+            "h:9000",
+        ),
+        (srt_input(r#""remote": "u:S3CRET@h:9000""#), "<redacted>"),
+    ] {
+        let message = load(&route).expect_err(&route);
+        assert!(message.contains(key) || key == "h:9000", "{message}");
+        assert!(!message.contains("S3CRET"), "{message}");
+    }
+    load(&srt_push(r#""url": "srt://h:9000?pbkeylen=32""#)).expect("ignored, as before");
+}
+
+/// A listener that has a passphrase is not open to every publisher.
+#[test]
+fn an_srt_listener_on_every_address_needs_a_passphrase_or_the_opt_in() {
+    const LISTEN: &str = r#""listen": "0.0.0.0:9000""#;
+    let message = load(&srt_input(LISTEN)).expect_err("open to all");
+    assert!(message.contains("passphrase"), "{message}");
+    load(&srt_input(&format!(
+        r#"{LISTEN}, "passphrase": "S3CRET-S3CRET""#
+    )))
+    .expect("guarded");
 }
 
 #[test]
@@ -626,31 +773,21 @@ fn the_configurations_in_the_documents_have_no_unknown_key() {
     assert!(read >= 12, "only {read} configurations were read");
 }
 
-/// An `rtmps://` push had no TLS client and retried for ever.
 #[test]
-fn an_rtmps_push_is_refused_when_the_configuration_is_validated() {
-    let route = |url: &str| -> Route {
-        serde_json::from_value(json!({
+#[cfg(feature = "tls")]
+fn an_rtmps_push_is_a_valid_target_with_and_without_a_port() {
+    for url in [
+        "rtmps://h.example/live/S3CRET",
+        "RTMPS://h.example:8443/live",
+    ] {
+        let route = serde_json::from_value::<Route>(json!({
             "name": "a",
             "input": {"type": "file", "path": "x.ts"},
             "outputs": [{"rtmp_push": {"url": url}}],
         }))
-        .expect("a route")
-    };
-    for url in ["rtmps://h.example/live/S3CRET", "RTMPS://h.example:8443"] {
-        let message = route(url)
-            .validate_standalone("media.m3u8")
-            .expect_err("no TLS")
-            .to_string();
-        assert!(
-            message.contains("an rtmp_push output has no TLS and cannot push to rtmps://h.example"),
-            "{message}"
-        );
-        assert!(!message.contains("S3CRET"), "{message}");
+        .expect("a route");
+        route.validate_standalone("media.m3u8").expect(url);
     }
-    route("rtmp://h.example/live/key")
-        .validate_standalone("media.m3u8")
-        .expect("a plain target");
 }
 
 /// A secret of the wrong type is named with the type it must have, and not
@@ -682,6 +819,7 @@ fn a_secret_of_the_wrong_type_is_named_and_not_printed() {
     });
     let secrets = [
         "bearer_token",
+        "passphrase",
         "password",
         "secret",
         "stream_id",
@@ -780,6 +918,12 @@ fn routes_with_a_path(inside: &str, outside: &str) -> Vec<(String, Value)> {
             }}),
         ),
         (
+            "outputs[0].rtmp_push.ca_certificate_pem_file".to_string(),
+            json!({"input": input, "outputs": [
+                {"rtmp_push": {"url": "rtmps://h", "ca_certificate_pem_file": outside}},
+            ]}),
+        ),
+        (
             "outputs[0].rtsp_push.ca_certificate_pem_file".to_string(),
             json!({"input": input, "outputs": [
                 {"rtsp_push": {"url": "rtsps://h", "ca_certificate_pem_file": outside}},
@@ -796,7 +940,7 @@ fn routes_with_a_path(inside: &str, outside: &str) -> Vec<(String, Value)> {
                 "type": "rtsp", "url": "rtsps://h", "client_certificate": client,
             }}),
         ));
-        for push in ["rtsp_push", "dashif_push", "dashif_cmaf_push"] {
+        for push in ["rtsp_push", "rtmp_push", "dashif_push", "dashif_cmaf_push"] {
             routes.push((
                 format!("outputs[0].{push}.client_certificate.{key}"),
                 json!({"input": input, "outputs": [
@@ -888,6 +1032,7 @@ fn every_path_of_a_route_is_confined() {
         "offset_settle_secs",
         "on_full",
         "overrun",
+        "pbkeylen",
         "pcr_step_max_secs",
         "period_duration_secs",
         "playlist_name",

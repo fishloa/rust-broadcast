@@ -243,7 +243,9 @@ impl Reader {
     /// truncation is the typed error. The `moov` and its track state, the
     /// `trex` defaults and the running decode time are kept, and the top-level
     /// walk resumes at `unit_end`, so the next segment is read from its first
-    /// byte. A unit that ended on a box boundary produces no step.
+    /// byte. A unit that ended on a box boundary produces no step. The `mdat`
+    /// boxes [`Self::plan`] lists for a rewrite are, for a fragmented movie,
+    /// those of the units not yet ended.
     pub fn end_of_unit(&mut self, unit_end: u64) -> Result<()> {
         let ends_past = |range: &ByteRange| range.end().is_none_or(|end| end > unit_end);
         let overrun = self.open_box.as_ref().is_some_and(ends_past);
@@ -315,6 +317,9 @@ impl Reader {
         self.between.clear();
         self.last_mdat = None;
         self.earlier_mdats.clear();
+        if self.is_fragmented() == Some(true) {
+            self.mdats.clear();
+        }
         self.pending = None;
         self.pos = unit_end;
         self.highest_requested = unit_end;

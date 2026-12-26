@@ -115,6 +115,7 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
             vec![
                 OutputKind::LlHls,
                 OutputKind::RtmpPush {
+                    tls: Default::default(),
                     url: format!("rtmp://{rtmp_addr}/app/key"),
                     format: None,
                     reconnect: None,
@@ -172,6 +173,7 @@ async fn assert_publish_key(url_path: &str, expected_app: &str, expected_key: &s
         config(
             bind_addr,
             vec![OutputKind::RtmpPush {
+                tls: Default::default(),
                 url: format!("rtmp://{rtmp_addr}/{url_path}"),
                 format: None,
                 reconnect: None,
@@ -219,6 +221,7 @@ async fn an_unparseable_rtmp_push_url_dials_nothing() {
         config(
             bind_addr,
             vec![OutputKind::RtmpPush {
+                tls: Default::default(),
                 url: format!("rtmp://{rtmp_addr}/app/%FF"),
                 format: None,
                 reconnect: None,

@@ -13,6 +13,13 @@ that decoder, and returns whole page states. The
 [crate-root guide](https://docs.rs/broadcast-subtitle) has the quickstart, the
 event types and the spec citations.
 
+## Install
+
+```toml
+[dependencies]
+broadcast-subtitle = "0.1"
+```
+
 ## What it does / what it does not
 
 **Does.** Takes the PES data field and its 90 kHz PTS (the bytes
