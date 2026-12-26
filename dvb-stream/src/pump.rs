@@ -5,6 +5,12 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use futures_core::Stream;
 
+/// Frames taken from the source in one `poll_next` before the pump yields, so a source with
+/// no tokio budget of its own cannot starve the runtime. About 3 MB of TS: a yield costs
+/// a scheduler turn, and at tokio's own task budget of 128 frames those turns cost a
+/// current-thread runtime two thirds of its throughput on a file.
+const FRAMES_PER_POLL: usize = 16_384;
+
 pub(crate) trait PacketSink {
     type Event;
     type Stats;
@@ -59,12 +65,17 @@ impl<S: Stream<Item = std::io::Result<Bytes>> + Unpin, P: PacketSink> PacketPump
     }
 
     pub(crate) fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<P::Event>> {
+        let mut frames_taken = 0usize;
         loop {
             if let Some(ev) = self.queue.pop_front() {
                 return Poll::Ready(Some(ev));
             }
             if self.done {
                 return Poll::Ready(None);
+            }
+            if frames_taken >= FRAMES_PER_POLL {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
             }
             match Pin::new(&mut self.frames).poll_next(cx) {
                 Poll::Pending => return Poll::Pending,
@@ -73,7 +84,10 @@ impl<S: Stream<Item = std::io::Result<Bytes>> + Unpin, P: PacketSink> PacketPump
                     self.io_error = Some(e);
                     self.done = true;
                 }
-                Poll::Ready(Some(Ok(pkt))) => self.sink.feed_packet(&pkt, &mut self.queue),
+                Poll::Ready(Some(Ok(pkt))) => {
+                    frames_taken += 1;
+                    self.sink.feed_packet(&pkt, &mut self.queue);
+                }
             }
         }
     }

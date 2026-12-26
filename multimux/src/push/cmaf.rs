@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::{CmafPushNaming, DashifCmafPushSpec};
 use crate::defaults::{CMAF_PUSH_MAX_FILL, TRUNK_WAKE_CAP};
+use crate::push::{RefusalBackoff, RefusalStep};
 
 /// The `User-Agent` every request carries (§5.1).
 const USER_AGENT: &str = concat!("multimux/", env!("CARGO_PKG_VERSION"));
@@ -64,6 +65,7 @@ pub(crate) async fn run_cmaf_push(
     spec: &DashifCmafPushSpec,
     trunk: Arc<Trunk>,
     target: Duration,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
 ) {
     let config = match sender_config(spec) {
@@ -98,7 +100,7 @@ pub(crate) async fn run_cmaf_push(
             return;
         }
     };
-    drive_cmaf_push(&client, trunk, target, config, cancel).await;
+    drive_cmaf_push(&client, trunk, target, config, reconnect, cancel).await;
 }
 
 /// Drive one Interface-1 push session: the Trunk's samples, losses and
@@ -108,6 +110,7 @@ pub(crate) async fn drive_cmaf_push(
     trunk: Arc<Trunk>,
     target: Duration,
     config: CmafSenderConfig,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
 ) {
     let clock = SystemHostClock::new();
@@ -142,9 +145,24 @@ pub(crate) async fn drive_cmaf_push(
     );
     let mut in_flight = tokio::task::JoinSet::new();
     let mut closing: Option<broadcast_core::stage::Instant> = None;
+    let mut refusals = RefusalBackoff::new(reconnect);
     loop {
         if source.sender().is_stopped() {
-            return;
+            log_events(&mut source);
+            if closing.is_some() || cancel.is_cancelled() {
+                return;
+            }
+            match refusals.on_stopped() {
+                RefusalStep::GiveUp => {
+                    tracing::warn!(
+                        attempts = refusals.attempts(),
+                        "dashif cmaf push gives up: the receiver kept refusing the credentials"
+                    );
+                    return;
+                }
+                RefusalStep::Resume => source.sender().restart(),
+                RefusalStep::Wait(_) => {}
+            }
         }
         if closing.is_none() && cancel.is_cancelled() {
             source.finish(now());
@@ -303,7 +321,7 @@ fn log_event(event: &CmafSenderEvent) {
             tracing::warn!(event = "ManifestUnrenderable", "dashif cmaf push");
         }
         CmafSenderEvent::Stopped { status } => {
-            tracing::error!(%status, "dashif cmaf push stopped: the receiver refused the credentials");
+            tracing::warn!(%status, "dashif cmaf push stopped: the receiver refused the credentials; trying again after a backoff");
         }
         CmafSenderEvent::TrackFailed { track, status } => {
             tracing::error!(

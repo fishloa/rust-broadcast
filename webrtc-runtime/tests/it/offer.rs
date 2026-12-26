@@ -47,6 +47,22 @@ fn an_offer_yields_the_values_both_routes_answer_from() {
 }
 
 #[test]
+fn an_offer_names_the_ssrcs_of_its_sender() {
+    let named = |offer: &str| -> Vec<u32> {
+        ParsedOffer::parse(offer)
+            .expect("parse")
+            .announced_ssrcs()
+            .collect()
+    };
+    assert!(named(OFFER).is_empty());
+    let offer = format!(
+        "{OFFER}a=ssrc-group:FID 11 4294967295\r\na=ssrc:11 cname:x\r\n\
+         a=ssrc:4294967295 cname:x\r\na=ssrc:4294967296 cname:x\r\na=ssrc:\r\n"
+    );
+    assert_eq!(named(&offer), [11, u32::MAX]);
+}
+
+#[test]
 fn ice_credentials_fall_back_to_the_session_and_a_media_pair_wins() {
     let session_level = OFFER
         .replace(

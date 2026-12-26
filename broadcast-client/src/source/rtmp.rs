@@ -87,6 +87,8 @@ pub(crate) struct RtmpSource {
     conn: Option<ConnId>,
     next_conn: u32,
     recorded: bool,
+    media_mark: u64,
+    demux_fed: bool,
     tracks: BTreeMap<TrackId, TrackSpec>,
     tracks_dirty: bool,
     seen_first_sample: bool,
@@ -127,6 +129,8 @@ impl RtmpSource {
             conn: None,
             next_conn: FIRST_CONN_ID,
             recorded: false,
+            media_mark: 0,
+            demux_fed: false,
             tracks: BTreeMap::new(),
             tracks_dirty: false,
             seen_first_sample: false,
@@ -164,9 +168,10 @@ impl RtmpSource {
         self.now_us = now_us;
         let demux = &mut self.demux;
         let mut finish_error = None;
+        let fed = self.demux_fed;
         self.policy
             .on_deadline_with(Instant::from_micros(now_us), |events| {
-                if let Err(error) = demux.finish() {
+                if fed && let Err(error) = demux.finish() {
                     finish_error = Some(error.to_string());
                 }
                 let mut sampled = false;
@@ -223,6 +228,7 @@ impl RtmpSource {
             match event {
                 ClientEvent::Playing { recorded } => self.recorded = recorded,
                 ClientEvent::Media { flv } => {
+                    self.demux_fed = true;
                     if self.demux.feed(&flv).is_err() {
                         self.lose_connection(true, now_us);
                         return;
@@ -241,8 +247,16 @@ impl RtmpSource {
                 _ => {}
             }
         }
-        self.policy
-            .on_bytes(bytes.len(), Instant::from_micros(now_us), sampled);
+        let media_bytes = self
+            .client
+            .as_ref()
+            .map_or(self.media_mark, ClientSession::media_bytes_received);
+        let progressed = media_bytes > self.media_mark;
+        self.media_mark = media_bytes;
+        if progressed || sampled {
+            self.policy
+                .on_bytes(bytes.len(), Instant::from_micros(now_us), sampled);
+        }
         self.pump_policy(now_us);
     }
 
@@ -338,7 +352,9 @@ impl RtmpSource {
     }
 
     fn flush_demux(&mut self, now_us: u64) {
-        if let Err(error) = self.demux.finish() {
+        if self.demux_fed
+            && let Err(error) = self.demux.finish()
+        {
             self.events.push_back(Event::Status(Status::DemuxError {
                 reason: error.to_string(),
             }));
@@ -430,6 +446,7 @@ impl RtmpSource {
             crate::tshttp::Action::Open { .. } => {
                 self.drop_connection();
                 self.demux = StreamingFlvDemux::new(self.play.flv.with_amf0(self.play.limits.amf0));
+                self.demux_fed = false;
                 self.recorded = false;
                 self.client = None;
                 let conn = self.alloc_conn();
