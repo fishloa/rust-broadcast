@@ -6,15 +6,19 @@
 //! whole. The `moov` box (a bounded unit) is kept so the `hvc1`/`hev1`
 //! sample-entry warnings can be checked.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom};
 
+use broadcast_core::ids::TrackId;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
+use transmux::{DemuxEvent, TrackSpec};
 
 use broadcast_bitstream::vp9::Vp9Limits;
 
 use crate::container_codec::ContainerCodecChecker;
-use crate::report::Report;
+use crate::diagnostics::track_facts::{emit_sample_facts, emit_spec_facts};
+use crate::report::{Location, Report};
 
 /// Run the container checks over `file` (of `len` bytes), appending findings.
 pub fn check_mp4_file(
@@ -31,6 +35,8 @@ pub fn check_mp4_file(
     let mut demux = Mp4Demux::seekable(config);
     let mut checker = ContainerCodecChecker::new(vp9_limits);
     let mut moov: Option<Vec<u8>> = None;
+    let mut specs: Vec<TrackSpec> = Vec::new();
+    let mut first_sample_seen: BTreeSet<TrackId> = BTreeSet::new();
     let verdict = transmux::mp4_demux::drive(
         &mut demux,
         |offset, want| {
@@ -42,6 +48,22 @@ pub fn check_mp4_file(
         },
         |_, event| {
             checker.event(&event, report);
+            match event {
+                DemuxEvent::TrackAdded(spec) => {
+                    emit_spec_facts(&spec, Location::at_track(0, spec.track_id), report);
+                    specs.push(spec);
+                }
+                DemuxEvent::Sample {
+                    track_id, sample, ..
+                } => {
+                    if first_sample_seen.insert(track_id)
+                        && let Some(spec) = specs.iter().find(|s| s.track_id == track_id)
+                    {
+                        emit_sample_facts(spec, &sample, Location::at_track(0, track_id), report);
+                    }
+                }
+                _ => {}
+            }
             Ok(())
         },
     )?;

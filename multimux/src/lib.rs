@@ -62,6 +62,14 @@
 //! - [`prometheus`]: metrics facade and exposition handlers.
 //! - [`redact`]: credential-safe rendering of URLs and headers in logs.
 //!
+//! # Pages
+//!
+//! The operator documentation, the same files as `multimux/docs/` in the
+//! repository, is in [`pages`]: [`pages::getting_started`],
+//! [`pages::configuration`], [`pages::inputs`], [`pages::outputs`],
+//! [`pages::security`], [`pages::admin_api`], [`pages::recording`],
+//! [`pages::production`] and [`pages::standards`].
+//!
 //! # Feature flags
 //!
 //! All four are on by default, so `cargo install multimux` gives the whole
@@ -99,6 +107,7 @@ mod http;
 mod ingest_golden;
 pub mod origin;
 pub mod output;
+pub mod pages;
 pub mod prometheus;
 pub mod push;
 pub mod redact;

@@ -898,8 +898,8 @@ impl SessionDataFormat {
 broadcast_core::impl_spec_display!(SessionDataFormat);
 
 /// The mutually-exclusive `VALUE`/`URI` content of `#EXT-X-SESSION-DATA`
-/// (RFC 8216bis §4.4.6.4: "Each ... tag MUST contain either a VALUE or URI
-/// attribute, but not both").
+/// (RFC 8216bis §4.4.6.4 allows a `VALUE` attribute or a `URI` attribute,
+/// never both).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SessionDataContent {
@@ -1399,9 +1399,9 @@ pub struct LowLatencyConfig {
     /// `#EXT-X-PART-INF` and `#EXT-X-SERVER-CONTROL` tags.
     pub hold_back: Option<DecimalSeconds>,
     /// `CAN-SKIP-DATERANGES` attribute of `#EXT-X-SERVER-CONTROL`
-    /// (RFC 8216bis §4.4.3.8) — enumerated-string `YES` if the server can
-    /// produce Playlist Delta Updates (§6.2.5.1) that skip older
-    /// `#EXT-X-DATERANGE` tags in addition to Media Segments. REQUIRES the
+    /// (RFC 8216bis §4.4.3.8) — `YES` when the server's Playlist Delta
+    /// Updates (§6.2.5.1) also leave out older `#EXT-X-DATERANGE` tags, not
+    /// only Media Segments. REQUIRES the
     /// presence of [`Self::can_skip_until`]; the renderer suppresses this
     /// attribute when that field is `None` regardless of this value.
     pub can_skip_dateranges: bool,

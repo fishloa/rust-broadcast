@@ -615,9 +615,9 @@ fn extinf_three_decimals() {
     assert!(out.contains("#EXTINF:9.009,\n"), "{out}");
 }
 
-/// RFC 8216bis §8 row 3: "A Media Playlist MUST indicate an
-/// EXT-X-VERSION of 3 or higher if it contains: Floating-point EXTINF
-/// duration values." The requirement is about what the playlist
+/// RFC 8216bis §8 row 3: a Media Playlist holding floating-point EXTINF
+/// duration values must state an EXT-X-VERSION of 3 or higher. The
+/// requirement is about what the playlist
 /// **contains**, so a whole number of seconds must render as an integer
 /// — otherwise `to_m3u8` emitted `#EXTINF:9.000,` (a floating-point
 /// value) while `computed_version` reported `None`, telling a v1/v2

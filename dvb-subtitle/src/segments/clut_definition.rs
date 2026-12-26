@@ -325,7 +325,7 @@ pub struct ClutDefinitionSegment {
 }
 
 /// `what` of the rule that each CLUT entry flags one of the 2/4/8-bit entry
-/// CLUTs (Table 16: "Only one N-bit/entry_CLUT_flag shall be set to 1").
+/// CLUTs (Table 16 permits only one of the 2/4/8-bit entry CLUT flags to be 1).
 const CDS_ENTRY_FLAG_RULE: &str =
     "clut_definition: CLUT entry shall set exactly one of the 2/4/8-bit flags (Table 16)";
 /// `what` of the rule that each entry also sets one of the 2/4/8-bit entry

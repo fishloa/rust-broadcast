@@ -383,6 +383,43 @@ fn a_metadata_frame_carries_color_info() {
     assert_eq!(empty, ColorInfo::default());
 }
 
+/// A `Metadata` frame of a non-default video track: the `Multitrack`
+/// `OneTrack` form with the `Metadata` packet type inside it, which the
+/// encoder must write (a second video track's `colorInfo` goes this way).
+#[test]
+fn a_metadata_frame_of_a_second_video_track_is_multitrack() {
+    let mut body = Vec::new();
+    let values = vec![
+        Amf0Value::String(COLOR_INFO.to_string()),
+        Amf0Value::Object(vec![(
+            "colorConfig".to_string(),
+            Amf0Value::Object(vec![("bitDepth".to_string(), Amf0Value::Number(10.0))]),
+        )]),
+    ];
+    for value in &values {
+        body.extend_from_slice(&value.try_to_bytes().unwrap());
+    }
+    let track = ExVideoTrack::new(VideoFourCc::Av1, &body).with_track_id(ExTrackId::new(1));
+    let tag = ExVideoTag::new(
+        FrameType::Keyframe,
+        VideoPacketType::Metadata,
+        ExVideoBody::Tracks(ExTracks::Multitrack {
+            multitrack_type: AvMultitrackType::OneTrack,
+            tracks: vec![track],
+        }),
+    );
+    let bytes = tag.try_to_bytes().expect("multitrack Metadata encodes");
+    let back = round_trip_video(&bytes);
+    assert_eq!(back.packet_type, VideoPacketType::Metadata);
+    let parsed = back
+        .tracks()
+        .next()
+        .expect("the metadata track")
+        .metadata(LIMITS)
+        .expect("AMF0");
+    assert_eq!(parsed, values);
+}
+
 /// `ModEx` in both size forms, and the `TimestampOffsetNano` it carries.
 #[test]
 fn mod_ex_signals_precede_the_packet_type_in_both_size_forms() {

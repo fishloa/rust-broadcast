@@ -12,8 +12,8 @@
 //!
 //! - Per track, the IR timescale is the RTP `clock_rate` (video: 90 kHz;
 //!   AAC: the sample rate).
-//! - A sample's `duration` is the RTP-timestamp delta to the *next* access
-//!   unit's timestamp — so a sample can only be emitted once the following
+//! - A sample's `duration` is how far the RTP timestamp advances to the
+//!   *next* access unit — so a sample can only be emitted once the following
 //!   AU's timestamp is known (one-AU emission latency). `flush`
 //!   emits the final pending AU using the last-computed duration (there is
 //!   no "next" AU to measure against).
@@ -541,14 +541,14 @@ impl RtpStreamTrack {
 ///
 /// 1. **[`SeqValidity`]** — a faithful transcription of §A.1's `update_seq`,
 ///    including `init_seq`, `probation`/`MIN_SEQUENTIAL`, `MAX_DROPOUT`,
-///    `MAX_MISORDER`, `bad_seq` and `cycles`. It classifies each arriving
-///    sequence number as in-order-with-tolerable-gap, duplicate/misordered, a
-///    wild jump needing confirmation, or a confirmed restart, using only the
-///    wrapping arithmetic §A.1 prescribes.
-/// 2. **The reorder buffer** (`held`/`expected`) — §A.1 never reorders,
-///    because RTCP loss accounting does not need packets *delivered* in order.
-///    FU-A reassembly does (RFC 6184 §5.8: fragment order *is* the data), so
-///    an accepted packet ahead of the hole is held briefly and replayed in
+///    `MAX_MISORDER`, `bad_seq` and `cycles`. It sorts each arriving
+///    sequence number into: in order with a gap it accepts, duplicate or
+///    out of order, far jump awaiting confirmation, or confirmed restart,
+///    using only the wrapping arithmetic §A.1 prescribes.
+/// 2. **The reorder buffer** (`held`/`expected`) — §A.1 keeps no order,
+///    because RTCP loss accounting has no use for packets delivered in order.
+///    FU-A reassembly does (RFC 6184 §5.8: fragment order is the data), so
+///    a packet accepted beyond the hole is kept briefly and replayed in
 ///    order once the hole fills or the bound is reached (a declared gap).
 struct SeqState {
     /// Which SSRC is followed, and which others are on probation (RFC 3550

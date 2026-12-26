@@ -265,8 +265,7 @@ fn the_events_that_do_not_change_the_state() {
     }
 }
 
-/// Tables 9 and 10 "Needs Redirect", and App. B.4: "a response code of 3rr will result in that the
-/// session being ended".
+/// Tables 9 and 10 "Needs Redirect", and App. B.4: a 3xx response code ends the session.
 #[test]
 fn a_redirection_ends_the_session_and_makes_none() {
     let redirect = || {
@@ -369,8 +368,8 @@ fn a_455_of_the_host_has_the_methods_of_the_state() {
     }
 }
 
-/// §13.3: "If a SETUP request on a session fails for any reason, the session state, as well as
-/// transport and other parameters for associated streams, MUST remain unchanged".
+/// §13.3: a SETUP request on a session that fails for any reason must leave the session state
+/// and the transport and other parameters of its streams unchanged.
 #[test]
 fn a_setup_that_fails_changes_nothing() {
     let mut bench = Bench::connected();

@@ -38,8 +38,8 @@ const PCR_TICKS_PER_MILLISECOND: u64 = PCR_HZ / 1000;
 
 /// Indicator 1.2 — a packet's first byte is not [`SYNC_BYTE`].
 ///
-/// ISO/IEC 13818-1 §2.4.3.3: "The sync_byte is a fixed 8-bit field whose value
-/// is '0100 0111' (0x47)". Decidable from the packet's own first byte; the
+/// ISO/IEC 13818-1 §2.4.3.3 defines an 8-bit `sync_byte` with the fixed
+/// code `0x47`. Decidable from the packet's own first byte; the
 /// sync-loss hysteresis around it (1.1) is the caller's.
 #[must_use]
 pub fn sync_byte_error(packet: &[u8]) -> bool {

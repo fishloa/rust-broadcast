@@ -31,8 +31,8 @@
 //!   **AVCVIDEOPACKET** (§E.4.3.2): `AVCPacketType` UI8 (0 = sequence header /
 //!   `avcC`, 1 = NALU, 2 = end of sequence) + `CompositionTime` SI24 +
 //!   payload. Tag `Instant` is the **DTS**; `PTS = DTS + CompositionTime`.
-//! - **Audio tag** (§E.4.2): `AudioTagHeader` = `SoundFormat` (`UB[4]`) +
-//!   `SoundRate` (`UB[2]`) + `SoundSize` (`UB[1]`) + `SoundType` (`UB[1]`). For
+//! - **Audio tag** (§E.4.2): `AudioTagHeader` packs `SoundFormat` (4 bits) +
+//!   `SoundRate` (2 bits) + `SoundSize` (1 bit) + `SoundType` (1 bit). For
 //!   `SoundFormat == 10` (AAC) the body is **AACAUDIODATA** (§E.4.2.2):
 //!   `AACPacketType` UI8 (0 = `AudioSpecificConfig`, 1 = raw AAC frame) +
 //!   payload.

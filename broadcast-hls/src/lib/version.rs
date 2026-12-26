@@ -77,9 +77,9 @@ pub(super) fn bump_version(v: &mut Option<u8>, n: u8) {
 ///
 /// Deliberately defined as "does [`format_extinf`] emit a decimal point",
 /// not as a numeric property of `duration`, because §8 row 3 constrains what
-/// the *playlist contains* — "A Media Playlist MUST indicate an
-/// EXT-X-VERSION of 3 or higher if it contains: Floating-point EXTINF
-/// duration values" — not what the in-memory type happens to be. Deriving
+/// the *playlist contains* — a Media Playlist with floating-point EXTINF
+/// values must declare EXT-X-VERSION 3 or higher — not what the in-memory
+/// type happens to be. Deriving
 /// the predicate from the renderer makes the two impossible to diverge.
 ///
 /// They previously did, in both directions, and both were spec violations:

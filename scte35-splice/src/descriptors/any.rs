@@ -271,18 +271,58 @@ mod tests {
 
     /// SC-W3 (#1129): `AnySpliceDescriptor::Unknown`'s `descriptor_length`
     /// used to be written with `body.len() as u8`, wrapping for a body of
-    /// 256 bytes or more.
+    /// 256 bytes or more. An unknown descriptor is opaque: what was read must
+    /// be written back byte for byte, including a length of 255 that the
+    /// standard's typed descriptors never write (§10.2.1, Table 17).
     #[test]
-    fn unknown_descriptor_over_255_body_bytes_rejected_not_wrapped() {
+    fn unknown_descriptor_writes_up_to_255_and_256_is_refused() {
+        for len in [253usize, 254, 255] {
+            let body = vec![0x5Au8; len];
+            let d = AnySpliceDescriptor::Unknown {
+                tag: 0xEE,
+                body: &body,
+            };
+            let mut buf = vec![0u8; d.serialized_len()];
+            d.serialize_into(&mut buf).unwrap();
+            assert_eq!(buf[1] as usize, len, "descriptor_length for body {len}");
+            assert_eq!(&buf[2..], &body[..]);
+            let wire = buf.clone();
+            let item = parse_loop(&wire).next().unwrap().unwrap();
+            let mut back = vec![0u8; item.serialized_len()];
+            item.serialize_into(&mut back).unwrap();
+            assert_eq!(back, wire, "byte-exact at body {len}");
+        }
+        let body = vec![0u8; 256];
         let d = AnySpliceDescriptor::Unknown {
             tag: 0xEE,
-            body: &[0u8; 256],
+            body: &body,
         };
         let mut buf = vec![0u8; d.serialized_len()];
         assert!(matches!(
-            &(d.serialize_into(&mut buf)),
+            d.serialize_into(&mut buf),
             Err(crate::error::Error::FieldOverflow(_))
         ));
+    }
+
+    /// Reading an unknown descriptor with `descriptor_length` 255 writes it
+    /// back byte-exactly.
+    #[test]
+    fn unknown_descriptor_of_length_255_round_trips() {
+        let mut wire = vec![0xEEu8, 255];
+        wire.extend_from_slice(&[0x5Au8; 255]);
+        let mut it = parse_loop(&wire);
+        let item = it.next().unwrap().unwrap();
+        assert!(it.next().is_none());
+        match &item {
+            AnySpliceDescriptor::Unknown { tag: 0xEE, body } => {
+                assert_eq!(body.len(), 255);
+                assert_eq!(*body, &[0x5Au8; 255][..]);
+            }
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+        let mut buf = vec![0u8; item.serialized_len()];
+        item.serialize_into(&mut buf).unwrap();
+        assert_eq!(buf, wire);
     }
 
     #[test]

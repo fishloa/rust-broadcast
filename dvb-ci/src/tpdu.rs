@@ -1,9 +1,9 @@
 //! Transport Protocol Data Unit (TPDU) framing — ETSI EN 50221 Annex A §A.4.1,
 //! Tables A.1-A.16 (PDF pp. 63-70).
 //!
-//! The transport layer is a command-response protocol: the host sends a Command
-//! TPDU (C_TPDU), the module replies with a Response TPDU (R_TPDU) that always
-//! ends in a Status Byte. The `length_field` uses the Table 1 coding (see
+//! The transport layer works by command and response: the host sends a Command
+//! TPDU (C_TPDU) and the module answers with a Response TPDU (R_TPDU) closed
+//! by a Status Byte. The `length_field` uses the Table 1 coding (see
 //! [`crate::length`]). This module covers the wire framing only — the PC-Card
 //! hardware transport itself is out of scope.
 

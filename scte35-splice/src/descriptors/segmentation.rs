@@ -4,15 +4,28 @@
 //! restriction flags, an optional 40-bit `segmentation_duration`, a
 //! type/length-prefixed `segmentation_upid()`, the
 //! [`SegmentationTypeId`], and an optional `sub_segment_num` /
-//! `sub_segments_expected` appendix that §10.3.3.1 defines for the eight
-//! Table 23 `Start` types ([`SegmentationTypeId::has_sub_segments`]) and that
-//! `descriptor_length` announces on the wire.
+//! `sub_segments_expected` appendix that `descriptor_length` announces on the
+//! wire.
 //!
-//! The tail after `segments_expected` is carried, never guessed away: parse
-//! reads the appendix only for a type that carries one and keeps every other
-//! byte inside `descriptor_length` in [`SegmentationDescriptor::trailing`], so
-//! an over-long descriptor re-serializes byte-exactly instead of losing a
-//! third byte to a skipped position.
+//! Which types carry that appendix: the standard's two tables disagree for
+//! types `0x3C` and `0x3E`. Table 20's syntax conditional (§10.3.3) lists
+//! `0x30`, `0x32`, `0x34`, `0x36`, `0x38`, `0x3A`, `0x44`, `0x46` only; Table 23
+//! (§10.3.3.1) marks `0x3C` and `0x3E` as `sub_segment_num` /
+//! `sub_segments_expected` "0 or Non-zero" as well
+//! (`private/specs-verified/scte/scte35-splice/descriptors/scte_35/segmentation-descriptor-1033-table-20-pdf-pp-68-79.md`).
+//! Writing follows the syntax table: [`SegmentationTypeId::has_sub_segments`]
+//! is true for Table 20's eight types, so a `sub_segments` on `0x3C` / `0x3E` is
+//! refused by [`SegmentationDescriptor::serialize_into`] (threefive
+//! 2026.11.25 behaves alike and drops such a pair on re-encode). Reading
+//! accepts both forms and never loses a byte: parse reads the appendix where
+//! `has_sub_segments` is true, and every other byte inside `descriptor_length`
+//! — including the pair on `0x3C` / `0x3E` — is kept verbatim in
+//! [`SegmentationDescriptor::trailing`], so the descriptor re-serializes
+//! byte-exactly whichever table a sender followed.
+//!
+//! The tail after `segments_expected` is carried, never guessed away: an
+//! over-long descriptor re-serializes byte-exactly instead of losing a third
+//! byte to a skipped position.
 //!
 //! Component Segmentation Mode (`program_segmentation_flag == 0`) is deprecated
 //! but parsed/serialized losslessly via [`SegmentationDescriptor::components`].
@@ -49,7 +62,6 @@ const MPU_FORMAT_IDENTIFIER_LEN: usize = 4; // 32 bits / 8
 const MID_ENTRY_HEADER_LEN: usize = 2;
 
 /// Byte length of the CUEI `identifier` preceding a descriptor body.
-const CUEI_LEN: usize = core::mem::size_of::<u32>();
 const SEGMENTATION_EVENT_ID_LEN: usize = core::mem::size_of::<u32>();
 const CANCEL_AND_COMPLIANCE_LEN: usize = 1;
 /// `segmentation_event_id` + the cancel/compliance flags byte.
@@ -247,8 +259,9 @@ pub struct SegmentationDescriptor<'a> {
     /// `segments_expected`.
     pub segments_expected: u8,
     /// `(sub_segment_num, sub_segments_expected)` — the optional appendix
-    /// §10.3.3.1 defines only for the eight Table 23 `Start` types
-    /// ([`SegmentationTypeId::has_sub_segments`]).
+    /// ([`SegmentationTypeId::has_sub_segments`] lists the eight types Table 20
+    /// gives it to; Table 23's rows also mark `0x3C` and `0x3E`, and see the
+    /// module doc for the decision taken).
     ///
     /// The struct form is exact: `None` writes no appendix (for any type) and
     /// `Some(..)` writes it and requires the type to carry it. Wire input is
@@ -585,15 +598,6 @@ impl Serialize for SegmentationDescriptor<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "SegmentationDescriptor")?;
         let body_len = self.body_len();
-        if body_len + CUEI_LEN > u8::MAX as usize {
-            return Err(Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow::new(
-                    "segmentation_descriptor.descriptor_length",
-                    (body_len + CUEI_LEN) as u64,
-                    u64::from(u8::MAX),
-                ),
-            ));
-        }
         header::write_header(buf, TAG, self.identifier, body_len)?;
         let mut pos = HEADER_LEN;
 
@@ -819,6 +823,97 @@ mod tests {
         let parsed = SegmentationDescriptor::parse(&over).unwrap();
         assert_eq!(parsed.trailing, &[0xAB]);
         tail_is_byte_exact(&over);
+    }
+
+    /// Types 0x3C and 0x3E: Table 20's syntax conditional leaves them out,
+    /// Table 23's rows mark them as carrying the sub-segment pair. Reading
+    /// accepts both wire forms without losing a byte; writing follows the
+    /// syntax table (Table 20) and refuses a `sub_segments` on them.
+    #[test]
+    fn promo_types_0x3c_and_0x3e_read_both_forms_and_write_table_20() {
+        for type_id in [
+            SegmentationTypeId::ProviderPromoStart,
+            SegmentationTypeId::DistributorPromoStart,
+        ] {
+            assert_eq!(
+                type_id.to_u8(),
+                match type_id {
+                    SegmentationTypeId::ProviderPromoStart => 0x3C,
+                    _ => 0x3E,
+                }
+            );
+            assert!(!type_id.has_sub_segments(), "{type_id:?}");
+
+            // Without the pair: the plain wire form, byte-exact round trip.
+            let base = descriptor(type_id);
+            let parsed = SegmentationDescriptor::parse(&base).unwrap();
+            assert_eq!(parsed.sub_segments, None);
+            assert!(parsed.trailing.is_empty());
+            tail_is_byte_exact(&base);
+
+            // With the pair on the wire (Table 23's reading): the two bytes
+            // follow `segments_expected` inside `descriptor_length`, parse keeps
+            // them in `trailing`, and the re-serialize is byte-exact.
+            let with_pair = with_extra_trailing(&with_extra_trailing(&base));
+            assert_eq!(with_pair[1], base[1] + 2);
+            let parsed = SegmentationDescriptor::parse(&with_pair).unwrap();
+            assert_eq!(parsed.sub_segments, None, "{type_id:?}");
+            assert_eq!(parsed.trailing, &[0xAB, 0xAB], "{type_id:?}");
+            tail_is_byte_exact(&with_pair);
+            // ...and a third byte stays carried too.
+            let over = with_extra_trailing(&with_pair);
+            let parsed = SegmentationDescriptor::parse(&over).unwrap();
+            assert_eq!(parsed.trailing.len(), 3);
+            tail_is_byte_exact(&over);
+
+            // The struct form is refused: Table 20 is the syntax table.
+            let d = SegmentationDescriptor {
+                segmentation_event_id: 1,
+                segmentation_type_id: type_id,
+                segment_num: 1,
+                segments_expected: 1,
+                sub_segments: Some(SubSegments {
+                    sub_segment_num: 1,
+                    sub_segments_expected: 1,
+                }),
+                ..Default::default()
+            };
+            assert_eq!(
+                d.try_to_bytes().err(),
+                Some(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "segmentation_descriptor.sub_segments",
+                        u64::from(type_id.to_u8()),
+                        "segmentation_type_id is not one that carries sub_segment_num and sub_segments_expected (Table 23)",
+                    )
+                )),
+                "{type_id:?}"
+            );
+        }
+        // The eight Table 20 types still write the pair.
+        for type_id in [
+            SegmentationTypeId::ProviderAdvertisementStart,
+            SegmentationTypeId::DistributorAdvertisementStart,
+            SegmentationTypeId::ProviderPlacementOpportunityStart,
+            SegmentationTypeId::DistributorPlacementOpportunityStart,
+            SegmentationTypeId::ProviderOverlayPlacementOpportunityStart,
+            SegmentationTypeId::DistributorOverlayPlacementOpportunityStart,
+            SegmentationTypeId::ProviderAdBlockStart,
+            SegmentationTypeId::DistributorAdBlockStart,
+        ] {
+            let d = SegmentationDescriptor {
+                segmentation_event_id: 1,
+                segmentation_type_id: type_id,
+                segment_num: 1,
+                segments_expected: 1,
+                sub_segments: Some(SubSegments {
+                    sub_segment_num: 1,
+                    sub_segments_expected: 2,
+                }),
+                ..Default::default()
+            };
+            rt(&d);
+        }
     }
 
     /// The struct form is exact: an appendix on a type that does not carry one

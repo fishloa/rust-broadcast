@@ -41,8 +41,9 @@ pub struct TrackSpec {
     /// [`DisplayGeometry::sample_aspect_ratio`].
     pub display: Option<DisplayGeometry>,
     /// HDR10 static metadata (mastering display colour volume, content light
-    /// level) of an HEVC track: derived by [`TrackSpec::new`] from prefix SEI
-    /// NAL units carried in the `hvcC` record, or read from the `mdcv` /
+    /// level) of an HEVC or AV1 track: for HEVC derived by [`TrackSpec::new`]
+    /// from prefix SEI NAL units carried in the `hvcC` record, for AV1 from the
+    /// metadata OBUs of the `av1C` record's `configOBUs`, or from the `mdcv` /
     /// `clli` boxes of an fMP4 sample entry. `None` when the stream carries
     /// neither message.
     pub hdr: Option<HdrStaticMetadata>,
@@ -127,6 +128,14 @@ impl TrackSpec {
                 &config.config,
                 &mut broadcast_bitstream::Findings::new(),
             ),
+            CodecConfig::Av1 { config, .. } => {
+                let mut hdr = HdrStaticMetadata::default();
+                hdr.absorb_av1_obus(
+                    &config.config_obus,
+                    &mut broadcast_bitstream::Findings::new(),
+                );
+                (!hdr.is_empty()).then_some(hdr)
+            }
             _ => None,
         };
         Self {

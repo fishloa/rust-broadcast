@@ -690,8 +690,8 @@ Upgrade if you use the tokio adapter (`io::SrtSocket` / `io::SrtListener`).
   (`crypto::derive_kek`), wraps its SEK (`crypto::wrap_sek`), and sends it as
   a `packet::KeyMaterial` `SRT_CMD_KMREQ` extension on its CONCLUSION;
   `ListenerHandshake` unwraps it (`crypto::unwrap_sek`) and echoes the same
-  Key Material back as `SRT_CMD_KMRSP` to confirm (§6.1.5, "the responder
-  echoes the same KM message back to prove it derived the same SEK"); the
+  Key Material back as `SRT_CMD_KMRSP` to confirm (§6.1.5: the responder
+  sends the same KM message back as proof it derived the same SEK); the
   Caller verifies the echo before trusting it. The negotiated SEK/Salt are
   exposed via new `handshake_sm::NegotiatedParams::sek`/`salt` fields. A
   mismatched passphrase fails the RFC 3394 wrap-integrity check and rejects

@@ -69,7 +69,7 @@ fn another_version_is_505_and_the_connection_goes_on() {
                 .as_bytes(),
         );
         let got = bench.responses(1);
-        // App. H: "MUST NOT respond to an RTSP 1.0 request with an RTSP 2.0 response".
+        // App. H: an RTSP 1.0 request must not be answered in RTSP 2.0.
         assert_eq!((got[0].status, got[0].version), (505, answered_in));
         assert_eq!(got[0].cseq(), 7);
         // §17.5.6: "SHOULD contain a message body describing why".
@@ -280,8 +280,8 @@ fn a_header_that_may_be_there_once_is_refused_twice() {
 
 // --- What every response has ------------------------------------------------
 
-/// §18.45: "this URI MUST be the same as used in the SETUP request for this media stream", relative to the
-/// request URI or not, and "if the server is in another state, no values are included".
+/// §18.45: the URI must equal the one used in the SETUP request for this media stream, relative
+/// to the request URI or not, and no values are included when the server is in another state.
 #[test]
 fn an_rtp_info_is_about_the_streams_of_the_session() {
     let mut bench = Bench::connected();
@@ -490,7 +490,7 @@ fn options_about_the_server_and_about_a_resource() {
     let got = bench.ask(1, "OPTIONS rtsp://example.com/other RTSP/2.0\nCSeq: 1");
     assert_eq!(got.status, 404);
 
-    // §13.1: Allow "unless the set of methods completely matches the set in the Public header".
+    // §13.1: an Allow header is omitted when its method set matches the Public header exactly.
     use Method::{Describe, GetParameter, Options, Pause, Play, SetParameter, Setup, Teardown};
     let all = [
         Teardown,
@@ -1090,7 +1090,7 @@ fn a_play_answer_may_change_the_properties() {
     assert!(stale.is_err(), "it is live now");
 }
 
-/// §13.4.1: "the format used in any previous PLAY request within the session SHOULD be used".
+/// §13.4.1: the format of an earlier PLAY request in the session should be reused.
 #[test]
 fn the_format_of_the_last_play_goes_on() {
     let mut bench = Bench::connected();

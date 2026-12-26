@@ -15,8 +15,8 @@ use media_doctor::metrics_server::{self, MetricsPublisher, MetricsServerConfig};
 use media_doctor::{
     CcAnomalyCheck, CodecSignallingCheck, Diagnostic, DiagnosticRunner, FpsCadenceCheck,
     InterlaceCheck, ParamSetsCheck, PatPmtVersionCheck, PcrCheck, PmtStreamCollector, PtsCheck,
-    Report, Scte35Check, SyncByteCheck, WatchState, check_dash_mpd, check_hls_playlist,
-    check_mp4_file, looks_like_isobmff,
+    Report, Scte35Check, SyncByteCheck, TrackFactsCheck, WatchState, check_dash_mpd,
+    check_hls_playlist, check_mp4_file, looks_like_isobmff,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -304,6 +304,7 @@ fn run_ts_stream(
         &FpsCadenceCheck::new(CLI_TS_DEMUX_LIMITS),
         &ParamSetsCheck,
         &InterlaceCheck,
+        &TrackFactsCheck::new(CLI_TS_DEMUX_LIMITS),
     ];
     let mut runner = DiagnosticRunner::new(diagnostics, &pmt, report.cap());
     let mut emit = |sample: media_doctor::payload::DecodedSample<'_>| emit_decoded(sample, json);

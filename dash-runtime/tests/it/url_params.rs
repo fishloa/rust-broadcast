@@ -221,9 +221,9 @@ fn a_redirect_keeping_the_query_does_not_absorb_the_mpd_parameters() {
 
 #[test]
 fn urlparam_2014_descriptors_concatenate_representation_first() {
-    // I.2.3.3: "a concatenation of Representation-level query string with
-    // AdaptationSet-level string, Period-level query string and, lastly,
-    // MPD-level query string (in this order)".
+    // I.2.3.3 joins the Representation query string with the
+    // AdaptationSet string, then the Period query string, and the MPD query
+    // string last.
     let level = |q: &str| {
         format!(
             r#"<SupplementalProperty schemeIdUri="urn:mpeg:dash:urlparam:2014"><up:UrlQueryInfo queryString="{q}" queryTemplate="$querypart$"/></SupplementalProperty>"#

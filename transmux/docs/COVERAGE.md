@@ -1,5 +1,7 @@
 # transmux coverage
 
+[transmux: standards, containers and codecs](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md) · [transmux README](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md) · [docs.rs](https://docs.rs/transmux) · Other pages: [transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) · [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md)
+
 ## Standards supported
 
 Editions: where a spec is vendored in `private/specs/` the edition is verified against `private/specs-md/INDEX.md`; otherwise it is the edition the source module cites, marked "as cited". Codec bitstreams are parsed by `broadcast-bitstream`; here only the container carriage is described.

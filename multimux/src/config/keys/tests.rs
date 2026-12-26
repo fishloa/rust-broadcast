@@ -1,4 +1,6 @@
-//! The key table against serde, both ways, and the messages it gives.
+//! The key table against serde, both ways, and the messages it gives; the
+//! option tables of the pages against the key table; and the configurations
+//! the documents print.
 
 use super::super::{
     AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, SrtEncryptionSpec, TlsClientSpec,
@@ -7,7 +9,7 @@ use super::super::{
 use super::*;
 use crate::output::OutputKind;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PROBE: &str = "__probe__";
 
@@ -735,16 +737,30 @@ fn the_configurations_in_the_documents_have_no_unknown_key() {
     let mut read = 0;
     for file in [
         "README.md",
-        "docs/COVERAGE.md",
+        "docs/ADMIN-API.md",
+        "docs/CONFIGURATION.md",
+        "docs/GETTING-STARTED.md",
+        "docs/INPUTS.md",
+        "docs/OUTPUTS.md",
+        "docs/PRODUCTION.md",
+        "docs/RECORDING.md",
+        "docs/SECURITY.md",
+        "docs/STANDARDS.md",
         "examples/broadcast-origin.md",
         "skills/multimux-basics/SKILL.md",
-        "docs/PROGRAM.md",
     ] {
         let text = std::fs::read_to_string(root.join(file)).expect("a document");
-        for block in text.split("```json").skip(1) {
-            let block = block.split("```").next().expect("a block");
+        for (info, body) in text.split("```json").skip(1).map(|rest| {
+            let block = rest.split("```").next().expect("a block");
+            let (info, body) = block.split_once('\n').unwrap_or(("", block));
+            (info.trim().to_string(), body)
+        }) {
+            if info.split_whitespace().any(|word| word == "response") {
+                continue;
+            }
+            let block = body;
             let mut json = String::new();
-            let mut rest = block;
+            let mut rest = body;
             while let Some((before, comment)) = rest.split_once("/*") {
                 json.push_str(before);
                 rest = comment.split_once("*/").expect("a closed comment").1;
@@ -1081,4 +1097,342 @@ fn every_path_of_a_route_is_confined() {
         assert!(check(route.clone()).is_err(), "{key} is not confined");
     }
     assert_eq!(paths, routes.into_iter().map(|(key, _)| key).collect());
+}
+
+/// The keys of the table, by the place each stands in: the name of the
+/// section of the pages that describes them. `config` and `route` are the
+/// two top objects; `input rtsp`, `output srt_push` and `auth basic` are the
+/// variants of a tagged object; any other object is named by its key (`dvr`,
+/// `reconnect`, `client_certificate`, `pacer`, ...), and a shape shared by
+/// several keys keeps one name (`login`, `audio track`, `duration`,
+/// `socket options`).
+fn places() -> BTreeMap<String, BTreeSet<String>> {
+    let mut out = BTreeMap::new();
+    let Shape::Object(keys) = &CONFIG else {
+        unreachable!("the configuration is an object");
+    };
+    walk_object(keys, "config", &mut out);
+    out
+}
+
+type Places = BTreeMap<String, BTreeSet<String>>;
+
+fn names_of(keys: Keys) -> BTreeSet<String> {
+    keys.iter()
+        .copied()
+        .flatten()
+        .map(|key| key.name.to_string())
+        .collect()
+}
+
+fn place_names(place: &str, names: impl IntoIterator<Item = String>, out: &mut Places) {
+    out.entry(place.to_string()).or_default().extend(names);
+}
+
+fn walk_object(keys: Keys, place: &str, out: &mut Places) {
+    place_names(place, names_of(keys), out);
+    for key in keys.iter().copied().flatten() {
+        walk_key(key, out);
+    }
+}
+
+fn walk_key(key: &Key, out: &mut Places) {
+    let place = place_of(key);
+    if key.name == "routes"
+        && let Shape::List(item) = &key.shape
+    {
+        walk_shape(item, "route", key, out);
+        return;
+    }
+    match &key.shape {
+        Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin => {}
+        Shape::Object(keys) => walk_object(keys, &place, out),
+        Shape::List(item) => walk_shape(item, &place, key, out),
+        Shape::Tagged { variants, .. } => walk_tagged(&place, key.name, variants, out),
+        Shape::Named(keys) => walk_named(&place, key.name, keys, out),
+        Shape::Forms(forms) => {
+            for keys in *forms {
+                place_names(&place, names_of(keys), out);
+            }
+        }
+    }
+}
+
+fn walk_shape(shape: &Shape, place: &str, key: &Key, out: &mut Places) {
+    match shape {
+        Shape::Object(keys) => walk_object(keys, place, out),
+        Shape::List(item) => walk_shape(item, place, key, out),
+        Shape::Tagged { variants, .. } => walk_tagged(place, key.name, variants, out),
+        Shape::Named(keys) => walk_named(place, key.name, keys, out),
+        Shape::Forms(forms) => {
+            for keys in *forms {
+                place_names(place, names_of(keys), out);
+            }
+        }
+        Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin => {}
+    }
+}
+
+fn walk_tagged(
+    place: &str,
+    key: &str,
+    variants: &'static [(&'static str, Keys)],
+    out: &mut Places,
+) {
+    let prefix = match key {
+        "outputs" => "output",
+        "input" => "input",
+        "output_auth" | "auth" => "auth",
+        _ => place,
+    };
+    for (variant, keys) in variants {
+        walk_object(keys, &format!("{prefix} {variant}"), out);
+    }
+}
+
+fn walk_named(place: &str, key: &str, keys: Keys, out: &mut Places) {
+    if key == "outputs" {
+        for group in keys.iter() {
+            for inner in group.iter() {
+                let place = format!("output {}", inner.name);
+                match &inner.shape {
+                    Shape::Object(keys) => walk_object(keys, &place, out),
+                    _ => {
+                        out.entry(place).or_default();
+                    }
+                }
+            }
+        }
+        return;
+    }
+    place_names(place, names_of(keys), out);
+}
+
+/// The place of an object a key leads to: the key's name, except the shapes
+/// several keys share, which keep one name of their own.
+fn place_of(key: &Key) -> String {
+    match (key.name, &key.shape) {
+        ("auth", Shape::Forms(_)) => "login".to_string(),
+        ("steps" | "cap", _) => "duration".to_string(),
+        ("track", Shape::Named(_)) | ("audio_rendition_sources", Shape::List(_)) => {
+            "audio track".to_string()
+        }
+        (name, _) => name.to_string(),
+    }
+}
+
+/// One row of a Markdown table on the pages.
+struct Table {
+    page: String,
+    heading: String,
+    columns: Vec<String>,
+    rows: Vec<Vec<String>>,
+}
+
+impl Table {
+    fn column(&self, name: &str) -> Option<usize> {
+        self.columns
+            .iter()
+            .position(|c| c.trim_matches('*').eq_ignore_ascii_case(name))
+    }
+
+    fn key_column(&self) -> Option<usize> {
+        self.column("key")
+    }
+
+    fn scheme_column(&self) -> Option<usize> {
+        self.column("scheme")
+    }
+}
+
+fn cells(line: &str) -> Vec<String> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|c| c.trim().to_string())
+        .collect()
+}
+
+fn backticked_names(cell: &str) -> Vec<String> {
+    cell.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(|name| name.trim().to_string())
+        .collect()
+}
+
+/// The tables of the pages under `docs/`: those with a column headed `Key`.
+fn page_tables() -> Vec<Table> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    let mut pages: Vec<_> = std::fs::read_dir(&root)
+        .expect("the docs directory")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "md"))
+        .collect();
+    pages.sort();
+    let mut tables = Vec::new();
+    for path in pages {
+        let page = path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let text = std::fs::read_to_string(&path).expect("a page");
+        let mut heading = String::new();
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut columns: Vec<String> = Vec::new();
+        let mut in_table = false;
+        for line in text.lines().chain(std::iter::once("")) {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                heading = trimmed.trim_start_matches('#').trim().to_string();
+                rows.clear();
+                in_table = false;
+                continue;
+            }
+            if !trimmed.starts_with('|') {
+                if in_table {
+                    if columns
+                        .iter()
+                        .any(|c| c.trim_matches('*').eq_ignore_ascii_case("key"))
+                    {
+                        tables.push(Table {
+                            page: page.clone(),
+                            heading: heading.clone(),
+                            columns: std::mem::take(&mut columns),
+                            rows: std::mem::take(&mut rows),
+                        });
+                    }
+                    columns.clear();
+                    rows.clear();
+                    in_table = false;
+                }
+                continue;
+            }
+            if !in_table {
+                in_table = true;
+                columns = cells(trimmed);
+                continue;
+            }
+            let row = cells(trimmed);
+            if row
+                .iter()
+                .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+            {
+                continue;
+            }
+            rows.push(row);
+        }
+    }
+    tables
+}
+
+/// The heading name of a place: `input rtsp` is the section `rtsp` on
+/// INPUTS, `output srt_push` the section `srt_push` on OUTPUTS, `auth basic`
+/// a row of the scheme table in SECURITY; every other place is the heading
+/// of that name on any page.
+fn page_keys(place: &str, tables: &[Table], page: &mut Option<String>) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    match place.split_once(' ') {
+        Some(("input", kind)) => {
+            *page = Some("INPUTS".to_string());
+            for table in tables {
+                if table.page == "INPUTS" && table.heading.trim_matches('`') == kind {
+                    let Some(column) = table.key_column() else {
+                        continue;
+                    };
+                    for row in &table.rows {
+                        if let Some(cell) = row.get(column) {
+                            keys.extend(backticked_names(cell));
+                        }
+                    }
+                }
+            }
+        }
+        Some(("output", kind)) => {
+            *page = Some("OUTPUTS".to_string());
+            for table in tables {
+                if table.page == "OUTPUTS" && table.heading.trim_matches('`') == kind {
+                    let Some(column) = table.key_column() else {
+                        continue;
+                    };
+                    for row in &table.rows {
+                        if let Some(cell) = row.get(column) {
+                            keys.extend(backticked_names(cell));
+                        }
+                    }
+                }
+            }
+        }
+        Some(("auth", scheme)) => {
+            *page = Some("SECURITY".to_string());
+            for table in tables {
+                if table.page != "SECURITY" || table.heading.trim_matches('`') != "output_auth" {
+                    continue;
+                }
+                let (Some(key_column), Some(scheme_column)) =
+                    (table.key_column(), table.scheme_column())
+                else {
+                    continue;
+                };
+                for row in &table.rows {
+                    let named = row
+                        .get(scheme_column)
+                        .map(|cell| backticked_names(cell))
+                        .unwrap_or_default();
+                    if named.iter().any(|name| name == scheme)
+                        && let Some(cell) = row.get(key_column)
+                    {
+                        keys.extend(backticked_names(cell));
+                    }
+                }
+            }
+        }
+        _ => {
+            for table in tables {
+                if table.heading.trim_matches('`') == place {
+                    if page.is_none() {
+                        *page = Some(format!("{} (heading {})", table.page, table.heading));
+                    }
+                    let Some(column) = table.key_column() else {
+                        continue;
+                    };
+                    for row in &table.rows {
+                        if let Some(cell) = row.get(column) {
+                            keys.extend(backticked_names(cell));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Every place of the key table has an option table on the pages with
+/// exactly the keys of the table, and no other key: a key added to the table
+/// must be on the page, and a key the page names must be in the table.
+#[test]
+fn every_key_is_in_the_option_table_of_its_place_on_the_pages() {
+    let tables = page_tables();
+    let places = places();
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for (place, keys) in &places {
+        if keys.is_empty() {
+            continue;
+        }
+        let mut page = None;
+        let on_page = page_keys(place, &tables, &mut page);
+        let page = page.unwrap_or_else(|| "(no section found)".to_string());
+        // The selected pages share one place name: `input rtsp` on INPUTS.
+        for key in keys.difference(&on_page) {
+            problems.push(format!("`{key}` of `{place}` is missing from {page}"));
+        }
+        for key in on_page.difference(keys) {
+            problems.push(format!("`{key}` of {page} is not a key of `{place}`"));
+        }
+        checked += 1;
+    }
+    assert!(checked > 30, "only {checked} places were compared");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

@@ -86,9 +86,9 @@ impl Serialize for PixelAspectRatioBox {
 /// Clean Aperture Box (`clap`) — ISO/IEC 14496-12:2026 §12.1.4.2.
 ///
 /// The clean aperture width, height and centre offsets as fractions N/D; all
-/// eight fields are `signed int(32)`. For `horizOff` and `vertOff` D shall be
-/// strictly positive and N may be negative; for the width and height both N and
-/// D shall be strictly positive. Parsing keeps whatever is on the wire (it
+/// eight fields are `signed int(32)`. For `horizOff` and `vertOff`, D is
+/// positive and N may be negative; for the width and height, N and
+/// D are both positive. Parsing keeps whatever is on the wire (it
 /// round-trips); [`Self::aperture_within`] is where the constraints apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

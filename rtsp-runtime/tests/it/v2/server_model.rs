@@ -537,7 +537,7 @@ impl Model {
         }
     }
 
-    /// App. B.4: "The server will time out the session after the period of time specified".
+    /// App. B.4: the server times the session out once the specified period has passed.
     pub fn wait(&mut self, seconds: u64) {
         self.clock += seconds;
         let is_over = |session: &Session| {

@@ -6,11 +6,11 @@
 /// RFC 8216bis §3.1.1 / §3.1.2 give the two containers different
 /// `#EXT-X-MAP` obligations:
 ///
-/// - fMP4 (§3.1.2): "Each fMP4 Segment in a Media Playlist MUST have an
-///   `EXT-X-MAP` tag applied to it" — unconditional, so [`Container::Fmp4`]
+/// - fMP4 (§3.1.2): every fMP4 segment of a Media Playlist requires an
+///   `EXT-X-MAP` tag — unconditional, so [`Container::Fmp4`]
 ///   always emits one.
-/// - MPEG-2 TS (§3.1.1): "Each Transport Stream Segment MUST contain a PAT
-///   and a PMT, **or** have an `EXT-X-MAP` tag applied to it" — a
+/// - MPEG-2 TS (§3.1.1): a Transport Stream segment needs a PAT and a PMT, or
+///   else an `EXT-X-MAP` tag — a
 ///   disjunction, not a container restriction. `EXT-X-MAP` is legal for TS;
 ///   it is not required when the segments carry their own PAT/PMT.
 ///
