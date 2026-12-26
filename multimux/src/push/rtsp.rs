@@ -211,9 +211,9 @@ enum WriteStop {
 
 /// The RTSP client of one push connection, over TCP (`rtsp://`) or TLS (`rtsps://`).
 enum PushClient {
-    Plain(rtsp_runtime::AsyncRtspClient<TcpStream>),
+    Plain(Box<rtsp_runtime::AsyncRtspClient<TcpStream>>),
     #[cfg(feature = "tls")]
-    Tls(rtsp_runtime::AsyncRtspClient<rtsp_runtime::tls::TlsClientStream<TcpStream>>),
+    Tls(Box<rtsp_runtime::AsyncRtspClient<rtsp_runtime::tls::TlsClientStream<TcpStream>>>),
 }
 
 impl PushClient {
@@ -283,9 +283,9 @@ async fn connect_tls(
         .tls
         .clone()
         .unwrap_or_else(rtsp_runtime::tls::TlsClientConfig::platform_roots);
-    Ok(PushClient::Tls(
+    Ok(PushClient::Tls(Box::new(
         rtsp_runtime::AsyncRtspClient::connect_tls(addr, &server_name, &tls, io).await?,
-    ))
+    )))
 }
 
 #[cfg(not(feature = "tls"))]
@@ -405,11 +405,11 @@ impl PushTransport for RtspTransport {
         let mut client = if parsed.scheme() == RTSPS_SCHEME {
             connect_tls(&parsed, &addr, config, io).await?
         } else {
-            PushClient::Plain(
+            PushClient::Plain(Box::new(
                 rtsp_runtime::AsyncRtspClient::connect(&addr, io)
                     .await
                     .map_err(|e| RtspPushError::Connect(e.into()))?,
-            )
+            ))
         };
 
         match client.options(&clean_url).await {
