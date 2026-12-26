@@ -65,7 +65,7 @@
 //! last: no further back than `discontinuity`, and no further ahead than the
 //! arrival time since that report plus an allowance. A report that breaks the
 //! run is only *held*: it moves neither the end nor the origin. If the next
-//! report continues the held one, the track has jumped and the held run takes
+//! delivery (one corrupt PES can be many reports) continues the held one, the track has jumped and the held run takes
 //! over; if it continues the old run, the held report was a stray and is
 //! forgotten. The allowance ahead is `granularity_hold` (a longer step cannot
 //! be a delivery cadence, its memory would lapse before the next one), or
@@ -123,6 +123,12 @@ pub(crate) fn breaks_timeline(
     step < -us(back) || step - us(elapsed) > us(ahead)
 }
 
+/// Do two reports belong to one delivery: the same chunk, or, for a caller
+/// without chunk calls, less than [`COALESCE`] apart?
+pub(crate) fn same_delivery(a: (u64, Instant), b: (u64, Instant)) -> bool {
+    a.0 == b.0 && (a.0 > 0 || b.1.saturating_duration_since(a.1) < COALESCE)
+}
+
 /// Consecutive reports of one track that continue each other.
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -130,15 +136,18 @@ struct Run {
     end: Clock27,
     first_at: Instant,
     last_at: Instant,
+    /// Chunk counter of the first report.
+    epoch: u64,
 }
 
 impl Run {
-    fn new(end: Clock27, now: Instant) -> Self {
+    fn new(end: Clock27, now: Instant, epoch: u64) -> Self {
         Self {
             start: end,
             end,
             first_at: now,
             last_at: now,
+            epoch,
         }
     }
 
@@ -257,7 +266,7 @@ impl Track {
         self.epoch = rules.epoch;
         let held = self.held.take();
         let Some(run) = self.run.as_mut() else {
-            self.run = Some(Run::new(end, now));
+            self.run = Some(Run::new(end, now, rules.epoch));
             return Advance::Continued;
         };
         if !run.broken_by(end, now, back, ahead) {
@@ -265,10 +274,17 @@ impl Track {
             return Advance::Continued;
         }
         let mut next = match held {
-            Some(h) if !h.broken_by(end, now, back, ahead) => h,
-            _ if was_silent => Run::new(end, now),
+            Some(mut h) if !h.broken_by(end, now, back, ahead) => {
+                if same_delivery((h.epoch, h.first_at), (rules.epoch, now)) {
+                    h.extend(end, now);
+                    self.held = Some(h);
+                    return Advance::Held;
+                }
+                h
+            }
+            _ if was_silent => Run::new(end, now, rules.epoch),
             _ => {
-                self.held = Some(Run::new(end, now));
+                self.held = Some(Run::new(end, now, rules.epoch));
                 return Advance::Held;
             }
         };
@@ -317,10 +333,10 @@ impl Track {
     /// Fold one delivery into its delivery window; a call that does not belong
     /// to the open window closes it first.
     fn observe_step(&mut self, now: Instant, end: Clock27, rules: StepRules) {
-        let same_window = self.step.as_ref().is_some_and(|s| {
-            s.cur_epoch == rules.epoch
-                && (rules.epoch > 0 || now.saturating_duration_since(s.cur_at) < COALESCE)
-        });
+        let same_window = self
+            .step
+            .as_ref()
+            .is_some_and(|s| same_delivery((s.cur_epoch, s.cur_at), (rules.epoch, now)));
         if !same_window {
             self.commit_window(rules);
         }

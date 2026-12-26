@@ -195,6 +195,52 @@ fn one_corrupt_end_during_the_fill_or_while_playing_changes_nothing() {
 }
 
 #[test]
+fn every_sample_of_one_corrupt_pes_is_one_stray() {
+    const FRAMES: i64 = 12;
+    const PES: u64 = 280;
+    let cases = [
+        (0, HOUR),
+        (0, -HOUR),
+        (840, HOUR),
+        (840, -HOUR),
+        (840, -10_000),
+        (20_160, HOUR),
+        (20_160, -HOUR),
+        (20_160, -10_000),
+    ];
+    for (when, by) in cases {
+        for chunks in [true, false] {
+            let mut p = Player::new();
+            for t in steps(0, 60_000) {
+                if chunks {
+                    p.chunk(t, Some(BASE + t as i64));
+                }
+                if t % PES == 0 {
+                    let off = if t == when { by } else { 0 };
+                    for frame in 0..FRAMES {
+                        let end = BASE + t as i64 + AHEAD + frame * PES as i64 / FRAMES;
+                        p.media(t, AUDIO, end + off);
+                    }
+                }
+                p.tick(t);
+            }
+            let case = format!("{when} by {by}, chunks {chunks}");
+            assert!(p.pauses.is_empty(), "{case}: {:?}", p.pauses);
+            assert_eq!(p.c.state(), State::Playing, "{case}");
+            if chunks || when > 0 {
+                assert!(
+                    p.starts[0].0 <= START_FILL + 2 * PES,
+                    "{case}: {:?}",
+                    p.starts
+                );
+            }
+            assert!(p.starts[0].1 >= BASE + AHEAD, "{case}: {:?}", p.starts);
+            assert!(p.starts[0].1 < BASE + 60_000, "{case}: {:?}", p.starts);
+        }
+    }
+}
+
+#[test]
 fn a_jump_of_the_media_alone_while_starved_does_not_hold_playout() {
     for by in [-HOUR, HOUR] {
         let mut p = Player::new();

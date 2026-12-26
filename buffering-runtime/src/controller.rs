@@ -42,7 +42,9 @@ use crate::jitter::{DeliveryJitter, SampleOutcome};
 use crate::policy::Policy;
 use crate::stall_memory::StallMemorySnapshot;
 use crate::time::{instant_micros, micros_as_duration, window_micros};
-use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet, breaks_timeline};
+use crate::tracks::{
+    DEFAULT_TRACK, Effective, StepRules, TrackSet, breaks_timeline, same_delivery,
+};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 
@@ -71,6 +73,8 @@ struct ClockSample {
     arrival: Instant,
     media: Clock27,
     bytes: u32,
+    /// Chunk counter at the sample.
+    epoch: u64,
 }
 
 /// The decision engine. Sans-IO: the caller passes every clock reading.
@@ -406,6 +410,7 @@ impl BufferController {
             arrival,
             media,
             bytes,
+            epoch: self.chunks,
         };
         let suspect = self.suspect.take();
         if !self.jitter.is_jump(arrival, media) {
@@ -414,7 +419,12 @@ impl BufferController {
         }
         let limit = self.cfg.jitter.discontinuity;
         match suspect {
-            Some(s) if s.media == media => self.suspect = suspect,
+            Some(s)
+                if s.media == media
+                    || same_delivery((s.epoch, s.arrival), (sample.epoch, arrival)) =>
+            {
+                self.suspect = suspect;
+            }
             Some(s)
                 if !breaks_timeline(
                     s.media,
