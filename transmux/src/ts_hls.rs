@@ -993,16 +993,27 @@ impl StreamingTsHlsSegmenter {
 
     /// The other track whose end is nearest to `at` in the source, and how much
     /// later `at` is. Only a track on the same timeline counts: one whose media
-    /// meets that of this track, however late one of the two is delivered.
+    /// meets that of this track, however late one of the two is delivered. A
+    /// track is not late but on another timeline when it starts before the end
+    /// of one of its kind that is gone: that time was played already.
     fn beside(&self, idx: usize, at: f64) -> Option<(usize, f64)> {
         let hold = self.timings.catch_up_hold.as_secs_f64();
+        let gap = self.target.as_secs_f64().max(hold);
         let own_since = self.since(idx, at);
+        let is_video = |t: &StreamTrackState| t.spec.config.is_video();
+        let own_kind = is_video(&self.tracks[idx]);
+        let gone = self.tracks.iter().filter(|t| t.gone && t.is_media());
+        let left = gone
+            .filter(|t| is_video(t) == own_kind)
+            .filter_map(|t| t.source.map(|(_, end)| end - hold))
+            .filter(|left| at < *left)
+            .fold(f64::INFINITY, f64::min);
         let others = self.tracks.iter().enumerate();
         others
             .filter(|(other, t)| *other != idx && t.started && t.is_media())
             .filter_map(|(other, t)| {
                 let (since, end) = t.source?;
-                let meets = own_since <= end + hold && at >= since - hold;
+                let meets = own_since <= end + gap && at >= since - hold && end < left;
                 meets.then_some((other, at - end))
             })
             .min_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
@@ -1050,7 +1061,7 @@ impl StreamingTsHlsSegmenter {
     /// the timeline of what comes, so a time among it is not late.
     pub fn leave_timeline(&mut self) {
         for track in &mut self.tracks {
-            track.source = track.source.map(|(_, end)| (end, end));
+            track.source = None;
         }
     }
 

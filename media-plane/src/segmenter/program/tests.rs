@@ -144,6 +144,7 @@ pub(crate) mod segmenter_tests {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
+            led_by: None,
             starts: None,
             played: None,
             ingest_origin: broadcast_core::stage::Instant::ZERO,
@@ -3665,7 +3666,7 @@ pub(crate) mod segmenter_tests {
     #[test]
     fn note_leader_segments_remembers_recent_durations_and_bounds_history() {
         let (_trunk, _writer, _audio, _siblings, mut segmenter) = audio_follower_segmenter();
-        let segments: Vec<ReadySegment> = (1..=513u32)
+        let mut segments: Vec<ReadySegment> = (1..=513u32)
             .map(|seq| ReadySegment {
                 bytes: vec![0u8; 4].into(),
                 segment_seq: SegmentSeq::new(seq),
@@ -3673,7 +3674,7 @@ pub(crate) mod segmenter_tests {
                 discontinuous: false,
             })
             .collect();
-        segmenter.note_leader_segments(&segments);
+        segmenter.note_leader_segments(&mut segments);
         assert_eq!(
             segmenter.leader_durations.len(),
             TEST_LEADER_DURATION_HISTORY

@@ -1025,6 +1025,10 @@ pub struct ProgramSegmenter {
     /// [`SegmenterEvent::Damage`] (the break itself is recorded where the
     /// manifest mark is, which has no event channel).
     timeline_reanchor_pending: bool,
+    /// How much earlier than its video a rebuilt fMP4 segmenter's first segment
+    /// starts, with the number of that segment, which is stated to last that
+    /// much longer than its video.
+    led_by: Option<(SegmentSeq, Duration)>,
     /// How long the start gate has dropped IDR-less video while an `idr_only`
     /// classic-TS route waits for its first IDR.
     pub(crate) idr_wait: transmux::IdrWait,
@@ -1592,6 +1596,7 @@ impl ProgramSegmenter {
             start_gate_video_dropped: 0,
             start_gate_opened_logged: false,
             timeline_reanchor_pending: false,
+            led_by: None,
             idr_wait: transmux::IdrWait::new(config.ts_idr_fallback.bound(target_duration)),
             idr_fallback_active: false,
             idr_hold: VecDeque::new(),
@@ -1963,7 +1968,10 @@ impl ProgramSegmenter {
         if let Err(e) = seg.set_start_decode_time(track_id, ticks) {
             tracing::warn!(error = %e, %track_id, "a track of the rebuilt segmenter has already started");
         }
+        let first = SegmentSeq::new(seg.next_sequence_numbers().1);
         if self.leads(track_id) {
+            let from = Duration::from_nanos(self.next_timeline_ns);
+            self.led_by = Some((first, start.saturating_sub(from)));
             self.start_renditions(start);
         }
     }
@@ -2197,7 +2205,7 @@ impl ProgramSegmenter {
                     // latter can publish a later segment's opening part
                     // ahead of an earlier segment's own close.
                     let parts = old_seg.take_ready_parts();
-                    let segments: Vec<ReadySegment> = old_seg
+                    let mut segments: Vec<ReadySegment> = old_seg
                         .take_ready_segments()
                         .into_iter()
                         .map(Into::into)
@@ -2207,7 +2215,7 @@ impl ProgramSegmenter {
                         current_seg = current_seg.max(gap.resume_segment.value());
                     }
                     let part_cuts = old_seg.take_ready_part_cuts();
-                    self.note_leader_segments(&segments);
+                    self.note_leader_segments(&mut segments);
                     let leader_parts = self.leader_parts(&part_cuts, &parts);
                     let last_flushed = segments.iter().map(|s| s.segment_seq.value()).max();
                     self.publish_in_stream_order(parts, segments);
@@ -2441,16 +2449,22 @@ impl ProgramSegmenter {
     pub(crate) fn publish_ready(&mut self, now: stage::Instant) -> (usize, usize) {
         self.drain_pending(now);
         let parts = self.seg.take_ready_parts();
-        let segments = self.seg.take_ready_segments();
+        let mut segments = self.seg.take_ready_segments();
         let part_cuts = self.seg.take_ready_part_cuts();
-        self.note_leader_segments(&segments);
+        self.note_leader_segments(&mut segments);
         let leader_parts = self.leader_parts(&part_cuts, &parts);
         let counts = self.publish_in_stream_order(parts, segments);
         self.feed_followers(part_cuts, &leader_parts);
         counts
     }
 
-    fn note_leader_segments(&mut self, segments: &[ReadySegment]) {
+    fn note_leader_segments(&mut self, segments: &mut [ReadySegment]) {
+        if let Some((first, led_by)) = self.led_by
+            && let Some(first) = segments.iter_mut().find(|s| s.segment_seq == first)
+        {
+            first.duration = first.duration.saturating_add(led_by);
+            self.led_by = None;
+        }
         if self.followers.is_empty() && self.subtitle_followers.is_empty() {
             return;
         }
