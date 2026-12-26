@@ -328,3 +328,65 @@ fn a_second_track_of_a_kind_opens_as_multitrack() {
     assert!(entry.contains(&("samplerate".into(), Amf0Value::Number(48_000.0))));
     assert!(entry.contains(&("channels".into(), Amf0Value::Number(2.0))));
 }
+
+/// A `colorInfo` frame of the second video track goes out as a one-track
+/// `Multitrack` `Metadata` message of that track (with a frame type that is
+/// not `VideoInfo`, which would read as a video command); the first video
+/// track's is the single-track form.
+#[test]
+fn a_second_video_tracks_color_info_is_a_multitrack_metadata_frame() {
+    use crate::flv::{
+        AvMultitrackType, ColorInfo, ExTrackId, ExTracks, ExVideoBody, FrameType, VideoFourCc,
+        VideoPacketType, VideoTag, publish_open_with_color,
+    };
+    use broadcast_core::Parse;
+    let av1c: &[u8] = &[0x81, 0x00, 0x0c, 0x00];
+    let tracks = alloc::vec![
+        PublishTrack::EnhancedVideo {
+            fourcc: VideoFourCc::Av1,
+            width: 64,
+            height: 64,
+            config: Vec::from(av1c),
+        },
+        PublishTrack::EnhancedVideo {
+            fourcc: VideoFourCc::Av1,
+            width: 64,
+            height: 64,
+            config: Vec::from(av1c),
+        },
+    ];
+    let info = ColorInfo {
+        color_primaries: Some(9.0),
+        ..ColorInfo::default()
+    };
+    let colors = alloc::vec![Some(info.clone()), Some(info)];
+    let plan = publish_open_with_color(&tracks, &colors).expect("the plan builds");
+    let metadata: Vec<&Vec<u8>> = plan
+        .iter()
+        .filter_map(|m| match m {
+            PublishMessage::SequenceHeader {
+                message_type_id: MessageTypeId::Video,
+                body,
+            } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        metadata.len(),
+        4,
+        "two sequence starts and two colorInfo frames"
+    );
+    let second = metadata.last().expect("the second track's colorInfo");
+    let tag = VideoTag::parse(second).expect("a video tag");
+    let VideoTag::Enhanced(tag) = tag else {
+        panic!("an E-RTMP video tag");
+    };
+    assert_eq!(tag.packet_type, VideoPacketType::Metadata);
+    assert_ne!(tag.frame_type, FrameType::VideoInfo);
+    let ExVideoBody::Tracks(ExTracks::Multitrack { tracks, .. }) = &tag.body else {
+        panic!("a multitrack metadata frame");
+    };
+    assert_eq!(tracks[0].track_id, ExTrackId::new(1));
+    assert_eq!(tracks[0].fourcc, VideoFourCc::Av1);
+    let _ = AvMultitrackType::OneTrack;
+}
