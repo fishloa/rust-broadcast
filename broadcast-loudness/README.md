@@ -10,6 +10,13 @@ true-peak (dBTP), plus the Chinese NRTA loudness target profiles. The
 [crate-root guide](https://docs.rs/broadcast-loudness) has the quickstart, the
 `How do I...` task index and the module map.
 
+## Install
+
+```toml
+[dependencies]
+broadcast-loudness = "0.11"
+```
+
 ## What it does / what it does not
 
 **Does.** Measures audio the way broadcast loudness standards define it: feed it

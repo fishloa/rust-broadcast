@@ -68,6 +68,59 @@ it, and how do I call it.
     claims `no_std` without a crate-root attribute, or states a crate count
     that disagrees with `docs/crates-index.toml`.
 
+## Where a page lives and how it links
+
+A reader arrives on GitHub, crates.io or docs.rs. From each of them every page
+of a crate must be reachable, and no link may be dead.
+
+**Place: a fact lives with its owner, once.** Everything else links to it.
+
+- One crate (what it does, types, supports, how it is configured): that crate's
+  README (short), `<crate>/docs/*.md` (one subject each) and crate-root docs.
+- Several crates (protocols, what to use, architecture, guides): `docs/`.
+- Developing this repository: contributor pages, never linked as if they were for
+  users. Under `<crate>/docs/` such a page carries
+  `<!-- audience: contributors -->`.
+- A second copy is allowed only if a generator writes it and checks it.
+
+**Links.** What works depends on where the text is shown:
+
+| Text | Shown on | Links to files | Links to Rust items |
+|---|---|---|---|
+| Page under `docs/`, root README | GitHub | relative | docs.rs URL |
+| Crate README | GitHub, crates.io | full GitHub URL | docs.rs URL |
+| `//!` and `///` | docs.rs | full GitHub URL | intra-doc links |
+| Page under `<crate>/docs/` | GitHub, and docs.rs when included | full GitHub URL | docs.rs URL |
+
+- A full GitHub URL names the `main` branch, a docs.rs URL names `latest`:
+
+  ```markdown
+  [all crates](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md)
+  [`Parse`](https://docs.rs/broadcast-core/latest/broadcast_core/traits/trait.Parse.html)
+  ```
+- docs.rs shows only rustdoc. A page that users of the API need is therefore also
+  a documentation-only module, listed on the crate root:
+
+  ```rust,ignore
+  #[cfg(doc)]
+  #[doc = include_str!("../docs/<page>.md")]
+  pub mod <page> {}
+  ```
+
+  The file must be in the package: no `exclude` that covers it, and no path that
+  leaves the crate. `cargo package --list` shows it.
+- An anchor is a link too. GitHub and rustdoc build anchors differently for
+  letters outside ASCII; if they differ, link the page.
+- Each page under `<crate>/docs/` starts with one line that leads back to the
+  README and docs.rs and across to its sibling pages.
+- `docs.rs/.../latest` shows the last release. A link to an item that is new on
+  `main` is dead there until the next release; that is accepted.
+
+`python3 tools/check-doc-links.py` checks all of this except the navigation line;
+`--crate <crate>` limits it to one crate, and `--rustdoc target/doc` after
+`cargo doc` adds the docs.rs items. CI runs both forms. Crates that do not comply
+yet are listed in `DEBT` in that file; take yours out when it is clean.
+
 ## Status vocabulary
 
 Use exactly these words in the standards table (they match
@@ -157,7 +210,7 @@ says it may be deleted.
 |---|---|---|---|---|
 | <ETSI EN 300 468 — DVB Service Information> | <V1.20.1> | <§5 tables, §6 descriptors, Annex A> | <Full / Partial / Typed-opaque / Label-only / Reference> | <what is and is not covered> |
 
-Spec notes and the pointer to the private transcriptions: [`docs/`](README.md).
+<If the crate has pages under `docs/`: one line per page with its full GitHub URL.>
 
 ## Feature flags
 
