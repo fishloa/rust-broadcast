@@ -1012,6 +1012,11 @@ impl Link {
             return;
         };
         let dropped = self.sender.drop_too_late(cutoff, self.first_unsent());
+        while let Some(data) = self.outbound_late.front()
+            && self.sender.submitted_at(data.seq).is_none()
+        {
+            self.outbound_late.pop_front();
+        }
         self.counts.send_dropped = self
             .counts
             .send_dropped
