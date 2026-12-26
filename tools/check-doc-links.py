@@ -245,7 +245,6 @@ DEBT: frozenset[str] = frozenset({
     "broadcast-client",
     "dash-runtime",
     "dvb-si",
-    "isobmff",
     "multimux",
     "transmux",
 })
