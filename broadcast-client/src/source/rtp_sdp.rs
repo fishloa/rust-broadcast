@@ -422,6 +422,13 @@ impl SdpRtp {
         self.announced = false;
     }
 
+    /// Whether the events not taken yet hold a sample.
+    pub(crate) fn has_sample(&self) -> bool {
+        self.events
+            .iter()
+            .any(|e| matches!(e, Event::Sample { .. }))
+    }
+
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
         core::mem::take(&mut self.events)
     }

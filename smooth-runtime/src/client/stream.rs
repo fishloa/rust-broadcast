@@ -1,14 +1,17 @@
 //! Per-stream state: the chunk plan, the fetch cursor and the synthesized init.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
+use broadcast_core::units::MICROS_PER_SEC;
 use broadcast_smooth::{QualityLevel, SmoothManifest, StreamIndex};
 use isobmff::smooth::fragment_tfxd;
 use transmux::{Sample, TrackSpec};
 
 use super::action::RequestId;
+use super::timeline::{Listed, Timeline};
 use crate::demux::SegmentDemux;
 
 pub(crate) type Chunk = (u64, u64);
@@ -43,6 +46,11 @@ pub(crate) struct Stream {
     pub(crate) failures: broadcast_net::failures::Attempts,
     pub(crate) refresh_misses: u32,
     pub(crate) abandoned: bool,
+    timeline: Timeline,
+    /// What the last refreshed list was to this stream.
+    pub(crate) listed: Listed,
+    /// The restarts of the presentation this stream has followed.
+    pub(crate) restarts: u64,
     /// Damage reports the last fragment's demux published, waiting for the
     /// engine to hand them to the caller's policy.
     pub(crate) damage: Vec<broadcast_core::damage::Damage>,
@@ -67,6 +75,9 @@ impl Stream {
             failures: broadcast_net::failures::Attempts::default(),
             refresh_misses: 0,
             abandoned: false,
+            timeline: Timeline::default(),
+            listed: Listed::Current,
+            restarts: 0,
             damage: Vec::new(),
         }
     }
@@ -76,16 +87,52 @@ impl Stream {
     }
 
     pub(crate) fn plan_from(&mut self, chunks: Vec<Chunk>) {
-        self.known_end = chunks.last().map_or(0, |&(t, d)| t.saturating_add(d));
+        self.known_end = list_end(&chunks).unwrap_or_default();
         self.plan = chunks.into();
+    }
+
+    /// The most a copy may lag, in this stream's ticks.
+    fn ticks(&self, span: Duration) -> u64 {
+        let ticks =
+            span.as_micros() * u128::from(u64::from(self.timescale)) / u128::from(MICROS_PER_SEC);
+        u64::try_from(ticks).unwrap_or(u64::MAX)
+    }
+
+    /// Remember the chunks a list of the timeline being played names.
+    pub(crate) fn record(&mut self, chunks: &[Chunk], max_copy_lag: Duration, max_len: usize) {
+        let reach = self.ticks(max_copy_lag);
+        self.timeline.record(chunks, reach, max_len);
+    }
+
+    /// Judge a refreshed list; the answer stays in [`Self::listed`].
+    pub(crate) fn judge(&mut self, chunks: &[Chunk], max_copy_lag: Duration) -> Listed {
+        let reach = self.ticks(max_copy_lag);
+        self.listed = self.timeline.judge(chunks, self.known_end, reach);
+        self.listed
+    }
+
+    /// Play the restarted timeline from `chunks`; the chunk being fetched is
+    /// given up.
+    pub(crate) fn rejoin(&mut self, chunks: Vec<Chunk>) {
+        self.timeline.restart(self.known_end);
+        self.listed = Listed::Current;
+        self.cursor = Cursor::Idle;
+        self.failures.reset();
+        self.plan_from(chunks);
     }
 
     /// Merge a refreshed manifest's chunks into the plan. Returns true when the
     /// timeline has a gap at the join, or when `max_plan_len` forced the oldest
-    /// chunks out of the plan: either way playback skips.
+    /// chunks out of the plan: either way playback skips. Past the gap, chunks
+    /// of the timeline left at the last restart that were planned then are not
+    /// planned again.
     pub(crate) fn merge_refresh(&mut self, chunks: Vec<Chunk>, max_plan_len: usize) -> bool {
         let gap = chunks.first().is_some_and(|&(t, _)| t > self.known_end) && self.known_end != 0;
-        let from = if gap { 0 } else { self.known_end };
+        let from = if gap {
+            self.timeline.take_left_end().unwrap_or_default()
+        } else {
+            self.known_end
+        };
         for (t, d) in chunks {
             if t >= from {
                 self.known_end = t.saturating_add(d).max(self.known_end);
@@ -156,6 +203,10 @@ impl Stream {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn list_end(chunks: &[Chunk]) -> Option<u64> {
+    chunks.last().map(|&(t, d)| t.saturating_add(d))
 }
 
 pub(crate) fn live_join(

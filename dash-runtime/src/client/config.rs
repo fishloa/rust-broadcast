@@ -123,6 +123,11 @@ pub struct DashConfig {
     /// Fewest time between two forced re-looks at the UTC clock after a
     /// segment error (23009-1 A.7).
     pub forced_resync_min_gap: Duration,
+    /// Longest the client stands still because what it is told may be wrong: a clock that
+    /// reads earlier than segments already served, an MPD older than the one held (a cache
+    /// behind the origin), a segment the origin keeps calling too early. After that it goes
+    /// by what it is told.
+    pub max_doubt: Duration,
 }
 
 /// Embedded: the MPD reader bounds for that deployment class. Measured (#4834): exercised on a real fixture by the Embedded harness.
@@ -283,6 +288,9 @@ const DASH_TIMINGS_MISSING_TAIL_MAX_SERVER: Duration = Duration::from_millis(50)
 /// Headend: the missing-segment tail tolerance for this deployment class.
 const DASH_TIMINGS_MISSING_TAIL_MAX_HEADEND: Duration = Duration::from_millis(50);
 
+/// Every profile: a clock reading or an older MPD is doubted for at most 2 minutes.
+const DASH_TIMINGS_MAX_DOUBT: Duration = Duration::from_secs(120);
+
 /// Embedded: the minimum gap between forced UTC resyncs for this deployment class. No run-time cost: a timing or rate.
 const DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the minimum gap between forced UTC resyncs for this deployment class.
@@ -422,6 +430,8 @@ pub struct DashTimings {
     pub http_ntp_resolution: Duration,
     /// See [`DashConfig::forced_resync_min_gap`].
     pub forced_resync_min_gap: Duration,
+    /// See [`DashConfig::max_doubt`].
+    pub max_doubt: Duration,
 }
 
 impl DashTimings {
@@ -496,6 +506,7 @@ impl DashTimings {
                 DASH_TIMINGS_MISSING_TAIL_MAX_SERVER,
                 DASH_TIMINGS_MISSING_TAIL_MAX_HEADEND,
             ),
+            max_doubt: DASH_TIMINGS_MAX_DOUBT,
             forced_resync_min_gap: profile.select(
                 DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_EMBEDDED,
                 DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_DEVICE,
@@ -585,6 +596,13 @@ impl DashTimings {
     #[must_use]
     pub const fn with_missing_tail_max(mut self, missing_tail_max: Duration) -> Self {
         self.missing_tail_max = missing_tail_max;
+        self
+    }
+
+    /// Replace [`Self::max_doubt`].
+    #[must_use]
+    pub const fn with_max_doubt(mut self, max_doubt: Duration) -> Self {
+        self.max_doubt = max_doubt;
         self
     }
 
@@ -746,6 +764,7 @@ impl DashConfig {
             utc_max_body_bytes: bounds.utc_max_body_bytes,
             http_ntp_resolution: timings.http_ntp_resolution,
             forced_resync_min_gap: timings.forced_resync_min_gap,
+            max_doubt: timings.max_doubt,
         }
     }
 

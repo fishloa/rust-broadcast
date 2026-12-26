@@ -5,6 +5,8 @@ mod engine_fixtures;
 mod engine_lifecycle;
 mod engine_live;
 mod engine_quality;
+mod live_timeline_recovery;
 mod no_clock_guard;
 mod send_sync;
+mod stream_limits;
 mod url_control_chars;
