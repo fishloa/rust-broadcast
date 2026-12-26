@@ -2031,6 +2031,31 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
     }
 
+    /// Only an offer of another stated type is a 415; the others reach the empty trunk, which
+    /// answers 409. A page that names no type sends `text/plain`.
+    #[tokio::test]
+    async fn whep_post_of_another_content_type_is_415() {
+        use axum::http::StatusCode;
+        use tower::ServiceExt as _;
+
+        for (stated, status) in [
+            (Some("application/json"), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            (Some("application/sdp; charset=utf-8"), StatusCode::CONFLICT),
+            (Some("text/plain;charset=UTF-8"), StatusCode::CONFLICT),
+            (None, StatusCode::CONFLICT),
+        ] {
+            let (app, _active, _rx) = test_router(None, None, 64);
+            let mut request = post_offer("/whep");
+            request.headers_mut().remove("content-type");
+            if let Some(stated) = stated {
+                let value = axum::http::HeaderValue::from_static(stated);
+                request.headers_mut().insert("content-type", value);
+            }
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{stated:?}");
+        }
+    }
+
     /// PRE-FIX FAILURE OBSERVED: `run_whep`/`handle_whep_connection` had no
     /// `output_auth` parameter at all — an unauthenticated `POST` reached
     /// the offer parser unconditionally (the same response an authenticated

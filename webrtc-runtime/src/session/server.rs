@@ -335,6 +335,23 @@ fn server_state_name(s: &State) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_post_with_headers_is_checked_before_the_state_moves() {
+        let mut session = WhepSession::new("http://host/session/1".parse().expect("a URL"));
+        let mut headers = HeaderMap::new();
+        let mut stated = |value: &'static str| {
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static(value),
+            );
+            headers.clone()
+        };
+        let refused = session.on_post_with_headers(b"v=0".to_vec(), &stated("application/json"));
+        assert!(matches!(refused, Err(Error::UnsupportedMediaType { .. })));
+        let taken = session.on_post_with_headers(b"v=0".to_vec(), &stated("application/sdp"));
+        assert!(matches!(taken, Ok(Event::SdpOffer(offer)) if offer == b"v=0"));
+    }
+
     /// Audit-22 #3009: `WrongState` reports these names, so each server state
     /// must have its own. Bite test: a constant (the mutant) makes every
     /// error name the same state.

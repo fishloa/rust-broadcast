@@ -73,7 +73,11 @@ async fn whip_post_of_another_content_type_is_415() {
     let (addr, _shared, _token) = crate::source::whip::serve_for_test().await;
     let refused = post_offer_as(addr, "Content-Type: application/json\n").await;
     assert!(refused.starts_with("HTTP/1.1 415"), "{refused}");
-    for accepted in ["", "Content-Type: Application/SDP; charset=utf-8\n"] {
+    for accepted in [
+        "",
+        "Content-Type: Application/SDP; charset=utf-8\n",
+        "Content-Type: text/plain;charset=UTF-8\n",
+    ] {
         let resp = post_offer_as(addr, accepted).await;
         assert!(resp.starts_with("HTTP/1.1 201"), "{accepted}: {resp}");
     }

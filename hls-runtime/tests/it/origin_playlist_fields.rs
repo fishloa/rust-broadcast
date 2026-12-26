@@ -387,6 +387,41 @@ fn v2_lists_a_daterange_as_removed_for_the_skip_boundary_after_it_left() {
     assert_eq!(listed, Vec::from_iter(9..=15));
 }
 
+/// An `ID` is removed once, and only when no segment of the playlist brings it any more; what a
+/// source had before the origin's first segment was never in the playlist.
+#[test]
+fn v2_lists_a_removed_daterange_once_and_only_when_it_is_gone() {
+    const WINDOW: u32 = 8;
+    let removed = |events_at: &[u32], published: core::ops::RangeInclusive<u32>| {
+        let (trunk, writer) = trunk_with(WINDOW as usize);
+        let origin = origin_for(&trunk, WINDOW as usize, true, "media.m3u8");
+        writer.set_time_anchor(TimeAnchor {
+            pts_90k: 0,
+            utc_epoch_ms: UTC_EPOCH_MS,
+        });
+        let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
+        let event = timed_metadata::Timeline::default()
+            .push_scte35(&splice)
+            .expect("a valid SCTE-35 cue");
+        let at = |seq: u32| MediaTime::from_90khz_ticks(u64::from(seq) * 4 * PTS_TICKS_PER_SEC);
+        let media = trunk.writer().expect("trunk writer");
+        for &seq in events_at {
+            writer.note_segment_start(SegmentSeq::new(seq), at(seq));
+            writer.note_segment_start(SegmentSeq::new(seq + 1), at(seq + 1));
+            media.publish_event(event.clone(), EventAnchor::Media(at(seq)));
+        }
+        for seq in published {
+            publish(&writer, seq, 4, false, &[1; 8]);
+        }
+        let body = playlist(&origin, Some(SkipDirective::V2));
+        let at = body.find("RECENTLY-REMOVED-DATERANGES=").expect("stated");
+        body[at..].split('"').nth(1).expect("quoted").to_string()
+    };
+    assert_eq!(removed(&[1, 3], 1..=11), "2002", "two left, one ID");
+    assert_eq!(removed(&[1, 5], 1..=11), "", "segment 5 still brings it");
+    assert_eq!(removed(&[4], 5..=11), "", "never in the playlist");
+}
+
 fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {
     writer.publish_part(media_plane::trunk::PartEntry::new(
         Bytes::from(vec![u8::try_from(idx).unwrap(); 4]),

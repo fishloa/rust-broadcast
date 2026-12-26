@@ -137,6 +137,48 @@ fn a_gap_segment_is_never_requested_and_playback_goes_on_behind_it() {
     }
 }
 
+/// A segment some of whose parts were played and that then closes as a gap has had its
+/// discontinuity already: the next segment does not bring it again.
+#[test]
+fn a_gap_after_a_delivered_part_does_not_repeat_the_discontinuity() {
+    let playlist = |tail: &str| {
+        format!(
+            "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\
+             #EXT-X-PART-INF:PART-TARGET=1\n#EXTINF:4,\ns0.ts\n#EXT-X-DISCONTINUITY\n{tail}"
+        )
+    };
+    let open = playlist("#EXT-X-PART:DURATION=1,URI=\"s1.0.ts\"\n");
+    let closed = playlist("#EXT-X-GAP\n#EXTINF:4,\ns1.ts\n#EXTINF:4,\ns2.ts\n#EXT-X-ENDLIST\n");
+    let mut client = client();
+    let mut urls = Vec::new();
+    for text in [open, closed] {
+        let _ = drain(&mut client);
+        client.on_playlist(text.as_bytes()).expect("parses");
+        loop {
+            let actions = drain(&mut client);
+            if !actions
+                .iter()
+                .any(|a| matches!(a, Action::FetchResource { .. }))
+            {
+                break;
+            }
+            for action in actions {
+                if let Action::FetchResource { id, url, .. } = action {
+                    urls.push(url.path().to_string());
+                    let ts = test_fixtures::read("ts/h264-aac.ts");
+                    client.on_resource(id, &ts).expect("a TS resource");
+                }
+            }
+        }
+    }
+    assert_eq!(urls, ["/s0.ts", "/s1.0.ts", "/s2.ts"]);
+    let discontinuities = outputs(&mut client)
+        .iter()
+        .filter(|o| matches!(o, Output::Discontinuity))
+        .count();
+    assert_eq!(discontinuities, 1);
+}
+
 #[test]
 fn a_hinted_part_and_a_hinted_map_are_both_asked_for() {
     let text = "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:4\n\

@@ -234,16 +234,22 @@ pub(crate) fn content_type_is(h: &HeaderMap, expected: &str) -> bool {
             .is_some_and(|m| m.essence_str().eq_ignore_ascii_case(expected))
 }
 
+/// What `fetch` sends for a string body when the page names no type.
+const FETCH_DEFAULT_TYPE: &str = "text/plain";
+
 /// Checks the `Content-Type` of a `POST` that carries an SDP offer (RFC 9725
 /// §4.2). Parameters and letter case do not matter, and a request that states
-/// no type is taken for what the endpoint expects.
+/// no type is taken for what the endpoint expects. `text/plain` states none
+/// either: a browser's `fetch` puts it on every string body whose page sets no
+/// header.
 ///
 /// # Errors
 /// [`Error::UnsupportedMediaType`] when the request states another type.
 pub fn check_offer_content_type(headers: &HeaderMap) -> Result<(), Error> {
     let stated = content_type_text(headers);
     let essence = stated.split(';').next().unwrap_or_default().trim();
-    if essence.is_empty() || essence.eq_ignore_ascii_case(crate::session::content_type::SDP) {
+    let not_stated = essence.is_empty() || essence.eq_ignore_ascii_case(FETCH_DEFAULT_TYPE);
+    if not_stated || essence.eq_ignore_ascii_case(crate::session::content_type::SDP) {
         Ok(())
     } else {
         Err(Error::unsupported_media_type(stated))
@@ -377,14 +383,12 @@ mod tests {
             Some("application/sdp; charset=utf-8"),
             Some("application/sdp;"),
             Some("Application/SDP"),
+            Some("text/plain;charset=UTF-8"),
+            Some("Text/Plain"),
         ] {
             assert_eq!(check(accepted), Ok(()), "{accepted:?}");
         }
-        for refused in [
-            "text/plain;charset=UTF-8",
-            "application/json",
-            "application/sdpx",
-        ] {
+        for refused in ["text/html", "application/json", "application/sdpx"] {
             assert_eq!(
                 check(Some(refused)),
                 Err(Error::unsupported_media_type(refused.into()))
