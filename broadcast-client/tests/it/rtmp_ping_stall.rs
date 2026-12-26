@@ -73,7 +73,6 @@ fn play_warm_up(h: &mut RtmpHost) -> (u32, Vec<u8>) {
 
 fn play_warm_up_taking(h: &mut RtmpHost, at_least: usize, at_most: usize) -> (u32, Vec<u8>) {
     let tags = fixture_tags();
-    h.now = 0;
     for (kind, ts, body) in &tags[..WARM_TAGS] {
         let bytes = h
             .peer
@@ -310,28 +309,14 @@ fn a_reconnected_session_counts_its_media_from_zero() {
     h.advance_to(STALL_RECONNECT);
     assert_eq!(h.connects.len(), 2);
     assert!(h.peer.as_ref().is_some_and(|p| p.is_playing()));
-    let tags = fixture_tags();
+    let first_connection_bytes: usize = fixture_tags().iter().map(|t| t.2.len()).sum();
     let from = h.events.len();
     let base = h.now;
-    for (kind, ts, body) in &tags[..WARM_TAGS] {
-        let bytes = h
-            .peer
-            .as_mut()
-            .unwrap()
-            .media((*kind).into(), *ts, body)
-            .unwrap();
-        h.now = base;
-        h.send_to_session(&bytes);
-    }
-    for (i, (kind, ts, body)) in tags[WARM_TAGS..WARM_TAGS + 8].iter().enumerate() {
-        h.now = base + (i as u64 + 1) * 4 * SEC;
-        let bytes = h
-            .peer
-            .as_mut()
-            .unwrap()
-            .media((*kind).into(), *ts, body)
-            .unwrap();
-        h.send_to_session(&bytes);
+    let (_, wire) = play_warm_up(&mut h);
+    assert!(wire.len() < first_connection_bytes);
+    for (i, part) in pieces(&wire).iter().enumerate() {
+        h.now = base + (i as u64 + 1) * PIECE_PERIOD;
+        h.send_to_session(part);
     }
     let stalled_again = h.events[from..].iter().any(|e| {
         matches!(

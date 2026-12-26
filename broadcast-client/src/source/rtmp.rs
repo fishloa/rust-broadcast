@@ -194,7 +194,6 @@ impl RtmpSource {
         }
         self.now_us = now_us;
         let mut client = ClientSession::new(self.client_config());
-        self.media_mark = 0;
         let hello = client.start();
         self.client = Some(client);
         self.actions.push_back(Action::Send { conn, bytes: hello });
