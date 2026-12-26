@@ -93,7 +93,7 @@ impl Track {
     /// Whether the two tracks have media beside each other without a step for [`SURE_US`].
     fn goes_on_beside(&self, other: &Self) -> bool {
         let from_us = self.us(self.since).max(other.us(other.since));
-        other.end.is_some() && self.end_us().min(other.end_us()) >= from_us + SURE_US
+        self.end_us().min(other.end_us()) >= from_us + SURE_US
     }
 }
 
@@ -131,10 +131,9 @@ impl TrackGaps {
         let track = self.tracks.get_mut(&id)?;
         let at = sample.timing.and_then(|t| t.dts())?;
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let measured = lasts > 0;
         match track.end {
             None => track.level = beside.map_or(0, |(level, _)| track.ticks(level)),
-            Some(end) if track.measured && measured => {
+            Some(end) if track.measured => {
                 let step = at.saturating_sub(end);
                 track.level = track.level.saturating_sub(step);
                 if track.us(step).abs() > STEP_US {
@@ -147,7 +146,7 @@ impl TrackGaps {
             }
             Some(_) => {}
         }
-        track.measured = measured;
+        track.measured = lasts > 0;
         track.end = Some(at.saturating_add(i64::from(lasts)));
         if let Some((level_us, end_us)) = beside
             && (track.level_us() - level_us).abs() <= STEP_US
@@ -250,7 +249,7 @@ mod tests {
         /// A sample of a tenth of a second at `at` tenths: the time left out before it, in
         /// milliseconds.
         fn at(&mut self, id: u32, at: f64, sync: bool) -> i64 {
-            let scale = f64::from(self.specs[usize::from(id == AUDIO)].timescale.get());
+            let scale = f64::from(self.track(id).timescale.get());
             let dts = (at * scale / 10.0) as i64;
             let lasts = Some((scale / 10.0) as u32);
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, sync);
@@ -454,6 +453,69 @@ mod tests {
             assert_eq!(rig.at(VIDEO, f64::from(at), false), 0);
         }
         assert_eq!(rig.at(VIDEO, 150.0, true), 0);
+    }
+
+    #[test]
+    fn a_second_gap_before_a_key_frame_is_added() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..400);
+        for at in (200..230).chain(280..310) {
+            assert_eq!(rig.at(VIDEO, f64::from(at), false), 0);
+        }
+        assert_eq!(rig.at(VIDEO, 310.0, true), 15_000);
+    }
+
+    #[test]
+    fn a_track_that_slips_after_a_gap_is_left_as_it_is() {
+        let mut rig = Rig::playing();
+        rig.one(VIDEO, 100..500);
+        assert_eq!(rig.one(AUDIO, 200..230), [(220, 10_000)]);
+        for n in 0..20 {
+            let at = 230.0 + f64::from(n) * 1.5;
+            assert_eq!(rig.at(AUDIO, at, true), 0, "{at}");
+        }
+    }
+
+    /// The tracks come in turns of five seconds, and the video loses one in the middle of its turn.
+    #[test]
+    fn a_track_delivered_ahead_is_not_wrong() {
+        let mut rig = Rig::new();
+        for from in [0, 50] {
+            rig.one(VIDEO, from..from + 50);
+            rig.one(AUDIO, from..from + 50);
+        }
+        assert!(rig.one(VIDEO, 100..105).is_empty());
+        assert!(rig.one(VIDEO, 115..150).is_empty());
+        assert!(rig.one(AUDIO, 100..135).is_empty());
+        assert_eq!(rig.one(VIDEO, 150..151), [(150, 1_000)]);
+    }
+
+    /// The first track's times are wrong from one sample on.
+    #[test]
+    fn a_track_is_compared_with_the_video() {
+        const FIRST: u32 = 0;
+        const SECOND: u32 = 3;
+        let mut rig = Rig::new();
+        rig.gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(FIRST)),
+            aac_track_spec(TrackId::new(AUDIO)),
+            aac_track_spec(TrackId::new(SECOND)),
+        ]);
+        let mut left = Vec::new();
+        for at in 0..300 {
+            let wrong = if at < 50 { at } else { at + 300 };
+            assert_eq!(rig.at(FIRST, f64::from(wrong), true), 0);
+            assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+            if !(100..200).contains(&at) {
+                left.extend(rig.one(AUDIO, at..at + 1));
+            }
+            if at >= 80 {
+                assert!(rig.one(SECOND, at..at + 1).is_empty());
+            }
+        }
+        assert_eq!(left, [(220, 10_000)]);
+        assert_eq!(rig.track(SECOND).level_us(), rig.track(VIDEO).level_us());
     }
 
     #[test]
