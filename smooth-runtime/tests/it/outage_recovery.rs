@@ -56,8 +56,8 @@ struct Origin {
     live_until: u64,
     /// From this second on, the chunks are numbered from this one.
     restart: Option<(u64, u64)>,
-    /// The stream the manifest leaves out, and when.
-    missing: Option<(usize, Range<u64>)>,
+    /// The streams the manifest leaves out, and when.
+    missing: Vec<(usize, Range<u64>)>,
 }
 
 impl Origin {
@@ -70,7 +70,7 @@ impl Origin {
             lists: Box::new(|_, _, held, _| held),
             live_until: u64::MAX,
             restart: None,
-            missing: None,
+            missing: Vec::new(),
         }
     }
 
@@ -124,10 +124,11 @@ enum Reply {
 
 /// The manifest `body` without the `StreamIndex` of `stream`.
 fn without(body: Vec<u8>, stream: usize) -> Vec<u8> {
+    let kind = ["Type=\"video\"", "Type=\"audio\""][stream];
     let text = String::from_utf8(body).expect("utf8");
-    let parts = text.split_inclusive("</StreamIndex>").enumerate();
-    let kept = parts.map(|(i, part)| {
-        if i == stream {
+    let parts = text.split_inclusive("</StreamIndex>");
+    let kept = parts.map(|part| {
+        if part.contains(kind) {
             &part[..part.find("<StreamIndex").expect("a stream")]
         } else {
             part
@@ -184,10 +185,10 @@ impl Sim {
                 });
                 let live = second < self.origin.live_until;
                 let mut body = smooth_live::manifest(&lists, self.origin.chunk_s, live);
-                if let Some((stream, when)) = &self.origin.missing
-                    && when.contains(&second)
-                {
-                    body = without(body, *stream);
+                for (stream, when) in &self.origin.missing {
+                    if when.contains(&second) {
+                        body = without(body, *stream);
+                    }
                 }
                 let (wait, ok) = match answer {
                     Answer::Ok => (0, true),
@@ -553,7 +554,7 @@ fn a_manifest_that_shrinks_for_a_refresh_and_grows_again_costs_nothing() {
             let label = format!("{keep} chunks from manifest {first}");
             let origin = Origin::new(8).lists(shrinks(first..first + 1, keep));
             Sim::new(origin).run(60).assert_nothing_lost(&label);
-            if keep == 1 || first >= 25 {
+            if keep == 1 || first > 25 {
                 continue;
             }
             let outage = if keep == 0 { 6 } else { 8 };
@@ -849,12 +850,12 @@ fn a_restart_in_an_outage_asks_only_for_what_is_listed() {
 /// no faster on a slow link than one after each round of fetches.
 #[test]
 fn a_stream_missing_for_a_while_on_a_slow_link_is_kept() {
-    for (from, glitch) in (30..34).flat_map(|from| [(from, false), (from, true)]) {
+    for (from, glitch) in (30..40).flat_map(|from| [(from, 0), (from, 10), (from, 11)]) {
         let mut origin = Origin::new(8).fragments(move |_, second| match second {
-            10 if glitch => Answer::Status(503),
+            second if second == glitch => Answer::Status(503),
             _ => Answer::Slow(SECOND),
         });
-        origin.missing = Some((AUDIO, from..from + 8));
+        origin.missing = vec![(AUDIO, from..from + 8)];
         let sim = Sim::new(origin).run(100);
         sim.assert_nothing_lost(&format!("from {from}, glitch {glitch}"));
     }
@@ -871,7 +872,7 @@ fn a_stream_missing_while_another_fails_is_kept() {
                 Answer::Ok
             }
         });
-        origin.missing = Some((AUDIO, DOWN + 2..DOWN + 14));
+        origin.missing = vec![(AUDIO, DOWN + 2..DOWN + 14)];
         origin
     };
     Sim::new(origin_with(true)).run(100).assert_nothing_lost("");
@@ -1039,4 +1040,12 @@ fn a_stream_that_catches_up_does_not_hold_back_the_other() {
         let longest = played.windows(2).map(|w| w[1] - w[0]).max();
         assert!(longest <= Some(16), "until {end}: {video:?}");
     }
+}
+
+#[test]
+fn a_live_client_with_no_stream_left_still_asks_for_the_manifest() {
+    let mut origin = Origin::new(8);
+    origin.missing = vec![(VIDEO, 20..200), (AUDIO, 20..200)];
+    let sim = Sim::new(origin).run(60);
+    assert!(sim.now > 50 * SECOND);
 }

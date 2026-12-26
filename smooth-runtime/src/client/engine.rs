@@ -364,7 +364,6 @@ impl SmoothClient {
                         self.issue_fragment(si, chunk);
                     } else {
                         waiting.put_back(chunk);
-                        self.skip_lost(Vec::new());
                     }
                 }
             }
@@ -1170,8 +1169,7 @@ impl SmoothClient {
     }
 
     fn refresh_wait_us(&self) -> u64 {
-        let mut playing = self.streams.iter().filter(|s| !s.abandoned);
-        let last = playing.find_map(|s| {
+        let last = self.streams.iter().find(|s| !s.abandoned).and_then(|s| {
             s.index
                 .enumerate_chunks(self.config.manifest.max_chunk_run)
                 .ok()?
