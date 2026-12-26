@@ -288,7 +288,7 @@ fn audio_goes_on_while_the_video_is_away() {
 
     let mut events = v1.play(0, 5_300);
     events.push(Event::Remove(5_300, VIDEO));
-    events.push(Event::Add(11_000, v2.spec.clone()));
+    events.push(Event::Add(11_000, Box::new(v2.spec.clone())));
     events.extend(v2.play(11_000, 16_000));
     events.extend(a1.play(0, 16_000));
     let back = segment(specs(), SegmentCutPolicy::IdrOnly, events);
@@ -319,7 +319,7 @@ fn a_replaced_audio_track_leaves_the_video_alone() {
         let mut events = v1.play(0, 14_000);
         events.extend(a1.play(0, 5_300));
         events.push(Event::Remove(5_300, AUDIO));
-        events.push(Event::Add(5_300, a2.spec.clone()));
+        events.push(Event::Add(5_300, Box::new(a2.spec.clone())));
         events.extend(a2.play(5_300, 14_000));
         let specs = vec![v1.spec.clone(), a1.spec.clone()];
         let out = segment(specs, SegmentCutPolicy::AnyRap, events);
@@ -366,7 +366,7 @@ fn a_restarted_source_is_one_discontinuity() {
         events.extend(a1.play(0, 5_300));
         for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
             events.push(Event::Remove(5_300, old));
-            events.push(Event::Add(5_300, new.spec.clone()));
+            events.push(Event::Add(5_300, Box::new(new.spec.clone())));
             for event in new.play(5_300, 14_000) {
                 let Event::Sample(at, id, mut sample) = event else {
                     unreachable!("play gives samples");
@@ -438,7 +438,7 @@ fn an_added_audio_track_starts_beside_the_video() {
     let mut source = v1.play(0, 14_000);
     source.extend(a1.play(7_300, 14_000));
     let mut events = v1.play(0, 14_000);
-    events.push(Event::Add(7_300, a1.spec.clone()));
+    events.push(Event::Add(7_300, Box::new(a1.spec.clone())));
     events.extend(a1.play(7_300, 14_000));
     let out = segment(vec![v1.spec.clone()], SegmentCutPolicy::AnyRap, events);
     let times = times(&out);
