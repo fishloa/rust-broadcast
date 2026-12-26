@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- `dashif_push` and `dashif_cmaf_push` no longer stop for good after one 401 or 403 (#5223). The output backs off under the push reconnect policy the RTSP, RTMP and SRT pushes use (1 s doubling to 30 s, for ever), then starts the session again with the init or CMAF headers, the manifest and current media, not the backlog; a 401 or 403 that keeps coming never makes it faster than that. The Interface-1 output logged nothing when it stopped. The stop is one `WARN` line with the status; if a policy limit is spent it gives up with one `WARN` line. Neither line carries a URL or credential.
 ### Changed
 
 - An RTMP ingest route hands its own timeouts to the server it binds (#5217); it built it with the defaults whatever the route was configured with. With the default configuration nothing changes (`ingest_read_timeout_secs` 30 s, handshake 10 s and write 10 s are the defaults it used; `connect` is not used by a server). An operator with a configured `ingest_read_timeout_secs` will notice: it now applies to a publishing session and is restarted only by media bytes (a frame still arriving included), so a publisher that sends only pings or unsupported messages (Data AMF3, shared objects, unknown types) after its media loses its session slot after that time instead of after 30 s or never, and **a publisher paused for longer than `ingest_read_timeout_secs` with its connection still open is dropped and has to reconnect**. A value above 30 s is now honoured; it was cut at 30 s.
