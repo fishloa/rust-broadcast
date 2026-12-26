@@ -152,19 +152,18 @@ fn ffprobe_reads_the_mdcv_and_clli_of_the_mp4_the_muxer_writes() {
     let dir = test_fixtures::process::scratch_dir("av1-hdr10-mp4");
     let file = dir.join("out.mp4");
     std::fs::write(&file, out).unwrap();
-    let cmd = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_frames",
-            "-select_streams",
-            "v",
-            "-show_entries",
-            "frame=side_data_list",
-        ])
-        .arg(&file)
-        .output();
-    let Ok(out) = cmd else {
+    let mut cmd = std::process::Command::new(test_fixtures::process::tool("ffprobe"));
+    cmd.args([
+        "-v",
+        "error",
+        "-show_frames",
+        "-select_streams",
+        "v",
+        "-show_entries",
+        "frame=side_data_list",
+    ])
+    .arg(&file);
+    let Ok(out) = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE) else {
         eprintln!("SKIP ffprobe_reads_the_mdcv_and_clli: ffprobe not usable");
         return;
     };

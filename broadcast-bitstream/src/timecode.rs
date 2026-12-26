@@ -433,8 +433,9 @@ pub fn parse_avc_picture_timing(
 /// `time_offset_length` (§E.2.2; not coded in the message).
 #[cfg(feature = "h264")]
 fn read_avc_clock_timestamp(r: &mut BitReader, time_offset_length: u8) -> Result<ClockTimestamp> {
-    let ct_type =
-        CtType::from_wire(u8::try_from(r.read_bits(CT_TYPE_BITS, "ct_type")?).unwrap_or(3));
+    let ct_type = u8::try_from(r.read_bits(CT_TYPE_BITS, "ct_type")?)
+        .map(CtType::from_wire)
+        .unwrap_or(CtType::Reserved);
     let units_field_based = r.read_flag("nuit_field_based_flag")?;
     let counting_type = r.read_bits(COUNTING_TYPE_BITS, "counting_type")?;
     let full_timestamp = r.read_flag("full_timestamp_flag")?;

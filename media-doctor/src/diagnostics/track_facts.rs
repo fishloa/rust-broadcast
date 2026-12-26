@@ -37,6 +37,13 @@ use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
 /// D.3.38; ETSI TS 101 154 V2.10.1 §5.14.4.4.2.1).
 const HLG_TRANSFER_CODE: u8 = 18;
 
+/// Index of the green primary in `mdcv` `display_primaries` (H.265 D.2.28).
+const GREEN_PRIMARY: usize = 0;
+/// Index of the blue primary in `mdcv` `display_primaries` (H.265 D.2.28).
+const BLUE_PRIMARY: usize = 1;
+/// Index of the red primary in `mdcv` `display_primaries` (H.265 D.2.28).
+const RED_PRIMARY: usize = 2;
+
 /// One fact a track states, with its rule id and message.
 struct Fact {
     rule_id: &'static str,
@@ -149,12 +156,12 @@ fn hdr10_text(
     if let Some(m) = mastering {
         parts.push(format!(
             "mastering display G({},{}) B({},{}) R({},{}) WP({},{}) L({},{})",
-            m.display_primaries[0].x,
-            m.display_primaries[0].y,
-            m.display_primaries[1].x,
-            m.display_primaries[1].y,
-            m.display_primaries[2].x,
-            m.display_primaries[2].y,
+            m.display_primaries[GREEN_PRIMARY].x,
+            m.display_primaries[GREEN_PRIMARY].y,
+            m.display_primaries[BLUE_PRIMARY].x,
+            m.display_primaries[BLUE_PRIMARY].y,
+            m.display_primaries[RED_PRIMARY].x,
+            m.display_primaries[RED_PRIMARY].y,
             m.white_point.x,
             m.white_point.y,
             m.max_display_mastering_luminance,
@@ -297,7 +304,9 @@ fn sample_facts(spec: &TrackSpec, sample: &Sample) -> Vec<Fact> {
                     usize::from(config.config.length_size_minus_one) + 1,
                 );
                 for nal in nals {
-                    if nal_unit_type(NalCodec::Avc, nal) != Some(6) {
+                    if nal_unit_type(NalCodec::Avc, nal)
+                        != Some(broadcast_bitstream::nal::AVC_NAL_SEI)
+                    {
                         continue;
                     }
                     let mut findings = Findings::new();

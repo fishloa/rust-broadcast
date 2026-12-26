@@ -243,6 +243,7 @@ pub const TABLE: &[Crate] = &[
             "CentreMixLevel",
             "ChromaFormat",
             "CountingType",
+            "CtType",
             "DolbySurroundMode",
             "DownmixLevel",
             "DownmixMode",
