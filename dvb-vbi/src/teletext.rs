@@ -1359,10 +1359,10 @@ fn apply_attribute(state: &mut CellStyle, code: u8, attribute: SpacingAttribute)
 }
 
 /// Rows (0-based indices) whose transmitted characters are ignored because
-/// the row above carries a double-height character (Table 26, 0/D: the row
-/// beneath double-height characters shows only that row's local background
-/// colour, with no foreground, and Level 1 characters or attributes sent for
-/// that lower row are ignored).
+/// the row above carries a double-height character (Table 26, 0/D: the lower
+/// row of such a row shows the row's local background colour and no
+/// foreground data, and Level 1 characters or attributes sent for that lower
+/// row are ignored).
 fn double_height_suppressed_rows(rows: &[Option<RowCodes>; DISPLAY_ROWS]) -> [bool; DISPLAY_ROWS] {
     let mut suppressed = [false; DISPLAY_ROWS];
     for (index, codes) in rows.iter().enumerate() {
@@ -1443,10 +1443,10 @@ fn column_of(col: usize) -> u8 {
 /// The displayed cells of one row in column order, with Table 26 applied.
 ///
 /// A spacing attribute's action (Set-At or Set-After) applies to the whole
-/// row, including the parts outside a box: on a boxed page a Start Box opens an
-/// area moved into the normal video picture, whose characters outside it are
-/// not shown while display changes such as mode, colour or height still
-/// affect the boxed area (Table 26, 0/B).
+/// row, including the parts outside a box: on a boxed page a Start Box marks
+/// where an area begins that is boxed into the normal video picture;
+/// characters outside that area are not shown, while display changes such as
+/// mode, colour or height still affect the boxed area (Table 26, 0/B).
 /// Only which cells are displayed depends on the box. The Start Box itself
 /// opens the box (Set-After: its own cell is outside it) and the End Box closes
 /// it (Set-After: its own cell is the last inside it).

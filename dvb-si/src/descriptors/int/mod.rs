@@ -5,8 +5,8 @@
 //! descriptors in the MPEG range 0x00-0x3F are not available to the INT, and
 //! those tags share one name space with the UNT descriptors. So
 //! INT tag 0x06 is `target_smartcard_descriptor`, never SI/MPEG
-//! `data_stream_alignment_descriptor` (issue #1285). Tags `0x40..=0xFF` carry
-//! their usual EN 300 468 meanings (telephone
+//! `data_stream_alignment_descriptor` (issue #1285). Tags `0x40..=0xFF` keep
+//! their standard ETSI EN 300 468 meanings (telephone
 //! 0x57, private_data_specifier 0x5F, user private) and are dispatched through
 //! [`AnyIntDescriptor::Si`].
 //!

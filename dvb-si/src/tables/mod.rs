@@ -33,7 +33,7 @@
 //!
 //! * the bit after `section_syntax_indicator` is **`private_indicator`** in
 //!   ITU-T H.222.0 (all nine editions: a 1-bit user definable flag that
-//!   ITU-T | ISO/IEC will not specify later) and `reserved_future_use`
+//!   ITU-T | ISO/IEC is not to define further) and `reserved_future_use`
 //!   (=`1`) in EN 300 468. It is modelled as [`SectionBits::private_indicator`];
 //!   PSI sections ([`SectionBits::psi`]) default to `0` (the H.222.0 literal),
 //!   EN 300 468 tables ([`SectionBits::dvb`]) to `1`;
