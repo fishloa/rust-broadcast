@@ -145,6 +145,11 @@ struct Peer {
 
 impl Peer {
     async fn connect(addr: SocketAddr, path: &str) -> Peer {
+        Self::connect_naming(addr, path, &[]).await
+    }
+
+    /// The offer names `ssrcs` as its sender's (`a=ssrc`).
+    async fn connect_naming(addr: SocketAddr, path: &str, ssrcs: &[u32]) -> Peer {
         let provider = default_provider().unwrap();
         let certificate =
             Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
@@ -152,16 +157,19 @@ impl Peer {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let local = socket.local_addr().unwrap();
         let (ufrag, pwd) = ("peer0000", "peer-ice-password-0000000");
-        let candidate = format!(
+        let mut lines = format!(
             "a=candidate:1 1 udp 2130706431 127.0.0.1 {} typ host\r\n",
             local.port()
         );
+        for ssrc in ssrcs {
+            lines.push_str(&format!("a=ssrc:{ssrc} cname:peer\r\n"));
+        }
         let response = http(
             addr,
             "POST",
             path,
             &[("Content-Type", "application/sdp")],
-            &offer(ufrag, pwd, &fingerprint, &candidate),
+            &offer(ufrag, pwd, &fingerprint, &lines),
         )
         .await;
         assert_eq!(response.status, 201, "{}", response.body);
@@ -234,6 +242,23 @@ impl Peer {
         events
             .iter()
             .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete))
+    }
+
+    async fn send_rtp(&mut self, ssrc: u32) {
+        let packet = rtp_packet::RtpPacket {
+            marker: false,
+            payload_type: 96,
+            sequence_number: rtp_packet::SeqNo::new(1),
+            timestamp: 0,
+            ssrc: rtp_packet::Ssrc::new(ssrc),
+            csrc: Vec::new(),
+            extension: None,
+            padding: None,
+            payload: &[0x65; 8],
+        };
+        let sealed = self.media.encrypt_rtp(&packet).unwrap();
+        self.socket.send_to(&sealed, self.server).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
     async fn close(&mut self) {
@@ -457,4 +482,53 @@ async fn an_established_session_outlives_the_establish_timeout() {
     assert_eq!(whip.active_sessions(), 1);
     rig.cancel.cancel();
     token.cancel();
+}
+
+/// The SSRCs an offer names keep their place on both routes: of the 64, two named ones leave 62 to
+/// others, and find theirs free when all of those are taken.
+#[tokio::test]
+async fn the_ssrcs_an_offer_names_keep_their_place() {
+    const NAMED: [u32; 2] = [11, 12];
+    const OTHERS: u32 = 63;
+    let warnings = Lines::default();
+    let writer = warnings.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let warned = || warnings.0.load(Ordering::Relaxed);
+
+    let (whip_addr, route, token) = serve_for_test_with_read_load().await;
+    let mut publisher = Peer::connect_naming(whip_addr, "/whip", &NAMED).await;
+    let before = warned();
+    for ssrc in 0..OTHERS {
+        publisher.send_rtp(1_000 + ssrc).await;
+    }
+    wait_for("the 63rd unnamed SSRC has a WHIP place", || {
+        warned() > before
+    })
+    .await;
+    assert_eq!(route.rtp_packets(), 62);
+    for ssrc in NAMED {
+        publisher.send_rtp(ssrc).await;
+    }
+    wait_for("a named SSRC has no WHIP place", || {
+        route.rtp_packets() == 64
+    })
+    .await;
+    token.cancel();
+
+    let rig = WhepRig::new(1, server_limits()).await;
+    let mut viewer = Peer::connect_naming(rig.addr, "/whep", &NAMED).await;
+    let before = warned();
+    for ssrc in 0..OTHERS {
+        viewer.send_rtp(1_000 + ssrc).await;
+    }
+    wait_for("the 63rd unnamed SSRC has a WHEP place", || {
+        warned() > before
+    })
+    .await;
+    rig.cancel.cancel();
 }
