@@ -24,10 +24,10 @@
 
 use std::path::PathBuf;
 
+use crate::config::{Config, InputSpec, Route};
+use crate::output::OutputKind;
+use crate::{ConfigField, MultimuxError, Result};
 use clap::Parser;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::output::OutputKind;
-use multimux::{ConfigField, MultimuxError, Result};
 
 #[derive(Parser)]
 #[command(
@@ -134,7 +134,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     for url in &cli.srt_push {
         out.push(OutputKind::SrtPush {
             encryption: Default::default(),
-            socket: multimux::config::UdpSocketSpec::default(),
+            socket: crate::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
             reconnect: None,
@@ -159,7 +159,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     }
     for url in &cli.udp_push {
         out.push(OutputKind::UdpPush {
-            socket: multimux::config::UdpSocketSpec::default(),
+            socket: crate::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
             reconnect: None,
@@ -236,8 +236,9 @@ fn init_tracing() {
         .init();
 }
 
+/// The program: parses the command line, runs the origin until it is told to stop.
 #[tokio::main]
-async fn main() {
+pub async fn main() {
     broadcast_common::cli_pipe::quiet_on_closed_pipe();
     init_tracing();
     if let Err(e) = run().await {
@@ -254,10 +255,10 @@ async fn run() -> Result<()> {
     // `POST /admin/reload` needs that path to re-read the file. The
     // quick-start (`--rtsp`/`--name`) path never has a file to remember.
     let request = match cli.config.clone() {
-        Some(path) => multimux::ServeRequest::from_json_file(path)?,
-        None => multimux::ServeRequest::new(build_config(cli)?),
+        Some(path) => crate::ServeRequest::from_json_file(path)?,
+        None => crate::ServeRequest::new(build_config(cli)?),
     };
-    multimux::Server::new(request).serve().await
+    crate::Server::new(request).serve().await
 }
 
 #[cfg(test)]
@@ -452,7 +453,7 @@ mod tests {
     /// keeps working: each field takes the value the library used to choose.
     #[test]
     fn a_config_file_without_the_recorder_policy_fields_keeps_the_former_values() {
-        let path_scratch = test_fixtures::process::scratch_dir("multimux-cli-dvr-defaults");
+        let path_scratch = test_fixtures::process::scratch_dir("multimux-program-dvr-defaults");
         let path = path_scratch.join("file.json");
         std::fs::write(
             &path,

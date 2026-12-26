@@ -70,7 +70,7 @@ missing.
 | Program | Does | Install |
 |---|---|---|
 | `dvb-tools` | Prints the tables, services, programme guide and bit rates of a transport stream; unpacks T2-MI | `cargo install dvb-tools` |
-| `multimux` | The live server | `cargo install multimux-cli` |
+| `multimux` | The live server | `cargo install multimux` |
 | `transmux` | Converts and packages files | `cargo install transmux --features cli` |
 | `media-doctor` | Checks files and playlists | `cargo install media-doctor --features cli` |
 | `ts-fix` | Repairs a transport stream | `cargo install ts-fix` |

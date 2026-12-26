@@ -41,7 +41,7 @@ LCN    8  onid=0x20FA tsid=0x0006 service=0x0609  H.264/AVC HD digital televisio
 ```
 
 ```console
-$ cargo install multimux-cli
+$ cargo install multimux
 $ curl -LO https://raw.githubusercontent.com/fishloa/rust-broadcast/main/fixtures/ts/h264-aac-40s.ts
 $ multimux --config demo.json
 ```

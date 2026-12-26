@@ -564,6 +564,9 @@ jobs:
       - name: Smooth fragments (MP4Box, mp4dump) and TS-HLS (ffprobe, ffmpeg)
         timeout-minutes: 30
         run: "cargo test -p multimux --all-features --locked --test it -- smooth_oracle:: smooth_output:: ts_hls_oracle:: cold_playlist_hold::"
+      - name: The installed program takes a WHIP publisher and answers WHEP
+        timeout-minutes: 10
+        run: "cargo test -p multimux --all-features --locked --test cli_webrtc"
       - name: A real ffmpeg publishes H.264 + AAC over RTMP
         timeout-minutes: 10
         run: "cargo test -p rtmp-runtime --all-features --locked --test it -- ffmpeg_publish::"
@@ -709,7 +712,7 @@ jobs:
       # listed here so neither can quietly become a lie again.
       #
       # Deliberately NOT here (they genuinely require `std`, verified):
-      # `dvb-ci-runtime`, `multimux`, `multimux-cli`, `dvb-tools`,
+      # `dvb-ci-runtime`, `multimux`, `dvb-tools`,
       # `dvb-stream`.
       # `webrtc-runtime` left the list at W1 (SP2.2): its WHIP/WHEP core is `std` (`http`/`headers`).
       - name: Build each library crate for bare-metal (no_std)

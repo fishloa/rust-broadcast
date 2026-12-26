@@ -121,7 +121,6 @@ pub const TABLE: &[Crate] = &[
         type_allow: &[],
         facade: &[],
     },
-    plain!("multimux-cli"),
     plain!("scte35-splice"),
     Crate {
         name: "dvb-stream",

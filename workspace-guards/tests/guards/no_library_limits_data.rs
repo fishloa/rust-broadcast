@@ -13,10 +13,6 @@ pub const EXEMPT: &[Exemption] = &[
         "application crate (HTTP origin): holds the documented numbers the library crates take from it, and deliberately sizes its trunks, segmenters and followers with Profile::Server",
     ),
     (
-        "multimux-cli",
-        "application crate (the multimux binary): holds the numbers it passes to the libraries",
-    ),
-    (
         "dvb-tools",
         "application crate (analyzer CLI): holds the numbers it passes to the libraries",
     ),

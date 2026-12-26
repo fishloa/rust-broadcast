@@ -13,7 +13,7 @@ You need Rust 1.95.0 or later, and a camera or `ffmpeg`.
 ## 1. Install
 
 ```console
-$ cargo install multimux-cli
+$ cargo install multimux
 $ multimux --version
 ```
 

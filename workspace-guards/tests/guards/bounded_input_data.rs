@@ -37,7 +37,6 @@ pub const TABLE: &[Crate] = &[
     plain("dvb-tools"),
     plain("media-doctor"),
     plain("multimux"),
-    plain("multimux-cli"),
     plain("scte35-splice"),
     plain("dvb-stream"),
     plain("mpeg-pes"),

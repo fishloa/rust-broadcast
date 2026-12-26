@@ -202,6 +202,7 @@ suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
   ts_hls_oracle cold_playlist_hold rtp_ffmpeg_route whip_ffmpeg whep_mediamtx \
   webrtc_client_mediamtx rtsp_server_ffmpeg
+suite multimux-program -p multimux "${common[@]}" --test cli_webrtc -- "${nocap[@]}"
 # The DASH-IF Interface-2 live oracles are lib tests (`seam_tests`): ffmpeg
 # pushes DASH and HLS to the receiver route and ffprobe reads them back; the
 # DASH read-back needs an ffprobe with the dash demuxer (RUST_BROADCAST_FFPROBE_DASH

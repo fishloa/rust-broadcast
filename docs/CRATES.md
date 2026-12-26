@@ -38,7 +38,7 @@ compare the table above with the in-tree versions below.
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**77 workspace members.** 72 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**76 workspace members.** 71 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -104,7 +104,6 @@ compare the table above with the in-tree versions below.
 | [`media-plane`](#media-plane) | The live-origin spine: dialers/listeners, byte stages, ingest sessions and the Trunk ring hub with DVR retention. | 0.16.2 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
 | [`compliance-probe`](#compliance-probe) | Live TR 101 290 + PCR-drift + SCTE 35 cue-sanity probe over a media-plane Trunk, exported as metrics. | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
 | [`multimux`](#multimux) | Multi-input, multi-output just-in-time repackaging HTTP origin (tokio + axum). | 0.25.0 | [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux) | no | 9 | on crates.io |
-| [`multimux-cli`](#multimux-cli) | The multimux command-line binary: JSON multi-route config or a single-route RTSP quick start. | 0.23.0 | [![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli) | no | 10 | on crates.io |
 | [`rdd29`](#rdd29) | SMPTE RDD 29 Dolby Atmos bitstream: frame/element framing plus bed/object metadata. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/rdd29.svg)](https://crates.io/crates/rdd29) | yes | 1 | on crates.io |
 | [`st337`](#st337) | SMPTE ST 337 non-PCM audio/data burst framing over AES3. | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st337.svg)](https://crates.io/crates/st337) | yes | 1 | on crates.io |
 | [`st12-1`](#st12-1) | SMPTE ST 12-1 Linear Timecode: the 80-bit LTC codeword. | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st12-1.svg)](https://crates.io/crates/st12-1) | yes | 2 | on crates.io |
@@ -156,7 +155,7 @@ Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, wrap-safe modular counters, SDP media sections and the bounded XML reader. no_std + alloc.
 - **Version (in-tree):** 15.3.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 50 workspace crates
+- **Used by (workspace):** 49 workspace crates
 - **Links:** [README](../broadcast-common/README.md) · [CHANGELOG](../broadcast-common/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-common) · [docs.rs](https://docs.rs/broadcast-common)
 
 #### broadcast-bitstream
@@ -809,25 +808,14 @@ Runs beside a live stream and exports `dvb-conformance` indicators, a PCR drift/
 
 #### multimux
 
-Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Requires `std`.
+Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Also the `multimux` program (feature `cli`; `cargo install multimux`, with TLS, WHIP and WHEP on by default). Requires `std`.
 
 - **Standards:** Composes the live and container crates (RTSP, RTP, SRT, RTMP, HLS, DASH, Smooth, WHIP/WHEP)
 - **Cargo description:** Multi-input (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file), multi-output (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin (library: tokio + axum), with shared output auth and an external scheme plugin registry.
 - **Version (in-tree):** 0.25.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 9
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-client`](#broadcast-client), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-matroska`](#broadcast-matroska), [`broadcast-net`](#broadcast-net), [`broadcast-smooth`](#broadcast-smooth), [`buffering-runtime`](#buffering-runtime), [`container-probe`](#container-probe), [`dash-runtime`](#dash-runtime), [`dvb-si`](#dvb-si), [`dvr-runtime`](#dvr-runtime), [`hls-runtime`](#hls-runtime), [`isobmff`](#isobmff), [`isobmff-tokio`](#isobmff-tokio), [`media-plane`](#media-plane), [`mpeg-ps`](#mpeg-ps), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`timed-metadata`](#timed-metadata), [`transmux`](#transmux), [`webrtc-runtime`](#webrtc-runtime)
-- **Used by (workspace):** [`multimux-cli`](#multimux-cli)
-- **Links:** [README](../multimux/README.md) · [CHANGELOG](../multimux/CHANGELOG.md) · [docs + spec pointer](../multimux/docs/) · [crates.io](https://crates.io/crates/multimux) · [docs.rs](https://docs.rs/multimux)
-
-#### multimux-cli
-
-Runs a `multimux` origin. The quick-start flags accept RTSP input and LL-HLS/DASH output (plus shorthands for the push outputs); every other input and output kind is reachable through `--config`.
-
-- **Standards:** see multimux
-- **Cargo description:** CLI for multimux — a config-driven, multi-input/multi-output (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file -> LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin.
-- **Version (in-tree):** 0.23.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 10
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`multimux`](#multimux)
 - **Used by (workspace):** none
-- **Links:** [README](../multimux-cli/README.md) · [CHANGELOG](../multimux-cli/CHANGELOG.md) · [crates.io](https://crates.io/crates/multimux-cli)
+- **Links:** [README](../multimux/README.md) · [CHANGELOG](../multimux/CHANGELOG.md) · [docs + spec pointer](../multimux/docs/) · [crates.io](https://crates.io/crates/multimux) · [docs.rs](https://docs.rs/multimux)
 
 ### Professional media (SMPTE / AES / Dolby)
 
@@ -1036,7 +1024,6 @@ layer 6: media-doctor, media-plane
 layer 7: compliance-probe, dash-runtime, dvr-runtime, hls-runtime, smooth-runtime
 layer 8: broadcast-client
 layer 9: multimux, test-harness
-layer 10: multimux-cli
 ```
 
 The same graph as a diagram (transitive edges removed, so an arrow means "depends on directly, and not already through another arrow"; the internal test helpers are omitted):
@@ -1134,9 +1121,6 @@ flowchart BT
   subgraph L9["layer 9"]
     multimux["multimux"]
   end
-  subgraph L10["layer 10"]
-    multimux_cli["multimux-cli"]
-  end
   atsc3_route --> rmt_flute
   broadcast_auth --> broadcast_net
   broadcast_bitstream --> isobmff
@@ -1206,7 +1190,6 @@ flowchart BT
   multimux --> dvr_runtime
   multimux --> isobmff_tokio
   multimux --> webrtc_runtime
-  multimux_cli --> multimux
   playout_runtime --> scte35_splice
   playout_runtime --> ssai_runtime
   rdd29 --> broadcast_core

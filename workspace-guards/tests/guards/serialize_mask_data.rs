@@ -402,11 +402,6 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
-        name: "multimux-cli",
-        min_files: 1,
-        allow: &[],
-    },
-    Crate {
         name: "playout-runtime",
         min_files: 1,
         allow: &[],

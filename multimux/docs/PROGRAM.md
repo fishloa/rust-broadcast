@@ -1,6 +1,4 @@
-# multimux-cli
-
-[![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli)
+# The `multimux` program
 
 The `multimux` command: a just-in-time repackaging HTTP origin. It pulls live inputs (RTSP from flags; RTP, SRT, TS over UDP or HTTP, HLS, DASH or Smooth pulls, RTMP and local files from a config file) and serves each one as LL-HLS, DASH and the other outputs the `multimux` library supports, optionally relaying it to SRT, RTMP or RTSP servers at the same time. The binary is a thin front end: it parses flags or a JSON config into a `multimux::config::Config` and runs the origin until Ctrl-C or `SIGTERM`, which drains in-flight requests and every route's ingest. The engine, the config schema and the standards table live in the [`multimux`](https://docs.rs/multimux) crate.
 
@@ -9,7 +7,7 @@ Two forms: a single-route quick start from flags (one RTSP camera, LL-HLS and op
 ## Quick start
 
 ```bash
-cargo install multimux-cli      # installs the `multimux` binary
+cargo install multimux
 multimux --rtsp rtsp://cam.local/stream --name cam1
 curl http://localhost:8080/cam1/master.m3u8
 ```
@@ -104,11 +102,12 @@ More ready-made configs live in [`multimux/examples/`](https://github.com/fishlo
 
 | Feature | Default | Adds |
 |---|---|---|
+| `cli` | yes | the program itself |
 | `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets |
 | `whip` | yes | the `whip` input (WHIP, RFC 9725) |
 | `whep` | yes | the `whep` output (WHEP) |
 
-Each passes on to the `multimux` feature of the same name. `--no-default-features` gives a smaller program without WebRTC and TLS; a configuration that needs a missing feature is refused at start with a message that names it. Nothing listens for WebRTC unless a route configures a `whip` input or a `whep` output. A `whip` input has no login check and is refused on an address that is not loopback unless the configuration sets `allow_open_ingest`.
+They are the features of the `multimux` crate. `--no-default-features` gives a smaller program without WebRTC and TLS; a configuration that needs a missing feature is refused at start with a message that names it. Nothing listens for WebRTC unless a route configures a `whip` input or a `whep` output. A `whip` input has no login check and is refused on an address that is not loopback unless the configuration sets `allow_open_ingest`.
 
 ## Spec citations
 

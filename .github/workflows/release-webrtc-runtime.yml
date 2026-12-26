@@ -12,9 +12,8 @@ name: Release webrtc-runtime
 # `rtc-*`/`sansio` crates (not workspace members). Downstream, `multimux` depends on webrtc-runtime (>= 0.1,
 # optional, under its `whip`/`whep` features) and also on hls-runtime — the
 # audit's forced publish order for that wave is:
-#   webrtc-runtime -> hls-runtime -> multimux -> multimux-cli
-# webrtc-runtime and hls-runtime must both be live before multimux is tagged;
-# multimux-cli depends on multimux and must come last.
+#   webrtc-runtime -> hls-runtime -> multimux
+# webrtc-runtime and hls-runtime must both be live before multimux is tagged.
 #
 # MSRV NOTE: `media` used to require rustc >= 1.88 (rtc-dtls's `rcgen` dep)
 # while the workspace MSRV was 1.86, so it was excluded from `--all-features`

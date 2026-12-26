@@ -26,6 +26,8 @@ ABSORBED: dict[str, str] = {
     "tshttp-runtime": "broadcast-client",
     "mp4-emsg": "isobmff",
 }
+# Removed crates: planned in earlier waves, no lane any more.
+REMOVED: set[str] = {"multimux-cli"}
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
 UNRELEASED: set[str] = {"broadcast-cpix", "broadcast-subtitle"}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
@@ -128,7 +130,7 @@ def _all_pairs():
 
 
 def _pairs():
-    return [(c, v) for c, v in _all_pairs() if c not in ABSORBED]
+    return [(c, v) for c, v in _all_pairs() if c not in ABSORBED and c not in REMOVED]
 
 
 def _planned():
@@ -136,11 +138,11 @@ def _planned():
     out = set()
     for f in sorted((REPO / "docs").glob("release-plan-*.pairs")):
         out |= {t.split("=", 1)[0] for t in f.read_text().split()}
-    return out
+    return out - REMOVED
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 67, [p.name for p in LANES]
+    assert len(LANES) == 66, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"
@@ -250,7 +252,7 @@ def test_every_planned_tag_matches_exactly_one_lane_glob():
         capture_output=True, text=True, check=True,
     ).stdout.split()
     globs = [_glob(p) for p in LANES] + [_glob(WF / "release.yml")]
-    assert len(tags) == 48
+    assert len(tags) == 47
     for t in tags:
         hits = [g for g in globs if fnmatch.fnmatchcase(t, g)]
         assert len(hits) == 1, f"tag {t} matches {hits}"
