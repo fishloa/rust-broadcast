@@ -11,6 +11,13 @@ real boundaries, and per-session HLS Interstitial playlist rendering. The
 [crate-root guide](https://docs.rs/ssai-runtime) has the quickstart, the
 `How do I...` task index, the module map and feature flags.
 
+## Install
+
+```toml
+[dependencies]
+ssai-runtime = "0.10"
+```
+
 ## What it does / what it does not
 
 **Does.** Decides *where* an ad break splices (aligning a SCTE-35 cue's nominal

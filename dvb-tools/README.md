@@ -10,6 +10,12 @@ docs.rs API page: this README carries the quickstart, the `How do I...` task
 index and the full command-line reference, kept in step with the crate-root
 docs of `src/main.rs`.
 
+## Install
+
+```bash
+cargo install dvb-tools
+```
+
 ## What it does / what it does not
 
 `dvb-tools` is a std-only **binary crate** (no library API). Point it at a

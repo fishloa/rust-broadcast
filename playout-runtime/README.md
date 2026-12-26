@@ -11,6 +11,13 @@ sources, and the SCTE-35 `splice_insert()` emission points a transition implies.
 The [crate-root guide](https://docs.rs/playout-runtime) has the quickstart, the
 `How do I...` task index, the module map and feature flags.
 
+## Install
+
+```toml
+[dependencies]
+playout-runtime = "0.10"
+```
+
 ## What it does / what it does not
 
 **Does.** Models a linear channel as an ordered schedule of entries, finds the

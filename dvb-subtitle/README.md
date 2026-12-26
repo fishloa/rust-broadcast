@@ -10,6 +10,13 @@ Depends only on `broadcast-core`; fed from `mpeg-ts` and `mpeg-pes`. The
 [crate-root guide](https://docs.rs/dvb-subtitle) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-subtitle = "0.11"
+```
+
 ## What it does / what it does not
 
 **Does.** Takes the reassembled PES data field of a DVB subtitle stream (the

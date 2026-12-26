@@ -21,6 +21,13 @@ Built on `broadcast-core`, `broadcast-common`, `dvb-si` and `mpeg-ts`; used by
 [crate-root guide](https://docs.rs/dvb-ci) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-ci = "0.16"
+```
+
 ## What it does / what it does not
 
 **Does.** Turns bytes into typed objects and back, losslessly: every TPDU, SPDU

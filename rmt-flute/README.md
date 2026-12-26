@@ -7,6 +7,13 @@ The binary wire formats of IETF Reliable Multicast Transport (RMT): ALC, LCT, FL
 
 The [crate-root guide](https://docs.rs/rmt-flute) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+rmt-flute = "0.12"
+```
+
 ## What it does / what it does not
 
 Every format here is **IETF RMT** (RFC 5651, 5775, 6726, 5740); no broadcast-specific standard is implemented by this crate. Delivery systems that sit on top of RMT consume it rather than own it: DVB-IPTV and DVB-MABR (ETSI TS 103 769; the `dvb-mabr` crate parses its session XML and does not depend on this crate), 3GPP MBMS/eMBMS download delivery, and ATSC 3.0 ROUTE (A/331 Annex A, see `atsc3-route`).
