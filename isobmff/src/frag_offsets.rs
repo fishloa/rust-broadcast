@@ -20,15 +20,14 @@
 //!    the enclosing `moof`;
 //! 3. otherwise, the first byte of the enclosing `moof` for the **first** track
 //!    fragment, and the end of the previous fragment's data for each later one
-//!    ("Fragments 'inheriting' their offset in this way must all use the same
-//!    data-reference").
+//!    (fragments that inherit their offset this way must share one
+//!    data-reference).
 //!
 //! A `trun`'s `data_offset`, when present, is **relative to that traf base**
-//! ("it is relative to the base-data-offset established in the track fragment
-//! header") — never to the previous run's end. When absent, "the data for this
-//! run starts immediately after the data of the previous run, or at the
-//! base-data-offset defined by the track fragment header if this is the first
-//! run in a track fragment".
+//! (measured from the base-data-offset the track fragment header sets) —
+//! never to the previous run's end. When absent, the run's data begins right
+//! after the previous run's data, or at the base-data-offset the track
+//! fragment header gives when it is the first run of the track fragment.
 //!
 //! # Bounds
 //!
