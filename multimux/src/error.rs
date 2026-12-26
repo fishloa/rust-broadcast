@@ -646,6 +646,21 @@ impl From<&str> for SdpError {
 /// multimux result alias.
 pub type Result<T> = core::result::Result<T, MultimuxError>;
 
+/// `error` and each of its causes that its text does not already carry, for a log line.
+pub(crate) fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let next = error.to_string();
+        if !text.contains(&next) {
+            text.push_str(": ");
+            text.push_str(&next);
+        }
+        cause = error.source();
+    }
+    text
+}
+
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod phase_tests {
     use super::*;
@@ -654,6 +669,21 @@ mod phase_tests {
     fn sdp_error_accessor_and_conversions() {
         assert_eq!(SdpError::new("rejected".into()).get(), "rejected");
         assert_eq!(SdpError::from("rejected").get(), "rejected");
+    }
+
+    #[test]
+    fn a_cause_is_named_once() {
+        #[derive(Debug, Error)]
+        #[error("connect failed: {0}")]
+        struct Outer(#[source] Inner);
+        #[derive(Debug, Error)]
+        #[error("handshake")]
+        struct Inner(#[source] std::io::Error);
+        let error = Outer(Inner(std::io::Error::other("bad certificate")));
+        assert_eq!(
+            with_causes(&error),
+            "connect failed: handshake: bad certificate"
+        );
     }
 
     #[test]
