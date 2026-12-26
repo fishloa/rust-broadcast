@@ -324,6 +324,24 @@ fn record_reconnect(name: &str) {
         .increment(1);
 }
 
+fn record_source_failure(name: &str, error: &MultimuxError) {
+    let cause = if is_auth_failure(error) {
+        "login_refused"
+    } else if is_permanent_describe_not_found(error) {
+        "not_found"
+    } else if is_invalid_config(error) {
+        "config"
+    } else {
+        "other"
+    };
+    metrics::counter!(
+        crate::prometheus::SOURCE_FAILURES_TOTAL,
+        "route" => name.to_string(),
+        "cause" => cause,
+    )
+    .increment(1);
+}
+
 /// The retries of the DVR archives a route cannot record into.
 struct ArchiveRepair {
     route: Arc<RouteHandle>,
@@ -491,6 +509,8 @@ pub async fn supervise_driver<F, Fut>(
             Err(e) if reached_live => tracing::warn!(error = %e, "pipeline stopped"),
             Err(e) => {
                 attempt_no += 1;
+                route_handle.fail_source(e);
+                record_source_failure(&name, e);
                 tracing::warn!(error = %e, attempt = attempt_no, "failed to connect");
             }
         }

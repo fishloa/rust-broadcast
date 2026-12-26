@@ -679,14 +679,21 @@ impl RouteRegistry {
     }
 
     fn report(&self, status: RouteStatus) -> RouteReport {
-        let recording_error = self
+        let (recording_error, source_error) = self
             .inner
             .read()
             .get(&status.name)
-            .and_then(|runtime| runtime.store.recording_error());
+            .map(|runtime| {
+                (
+                    runtime.store.recording_error(),
+                    runtime.store.source_error(),
+                )
+            })
+            .unwrap_or_default();
         RouteReport {
             status,
             recording_error,
+            source_error,
         }
     }
 
@@ -1157,8 +1164,8 @@ impl RouteStatus {
     }
 }
 
-/// The response body for one route: its [`RouteStatus`] and why it is not
-/// recorded.
+/// The response body for one route: its [`RouteStatus`], why it is not
+/// recorded and why its source does not deliver.
 #[derive(serde::Serialize)]
 struct RouteReport {
     #[serde(flatten)]
@@ -1166,6 +1173,8 @@ struct RouteReport {
     /// [`RouteHandle::recording_error`]; `null` for a route that records
     /// every program or has no DVR.
     recording_error: Option<String>,
+    /// [`RouteHandle::source_error`]; `null` while the source delivers.
+    source_error: Option<String>,
 }
 
 /// The admin JSON token of an input kind — also the damage metric's `source`

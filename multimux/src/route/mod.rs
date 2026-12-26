@@ -2138,6 +2138,7 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
+    source_error: Mutex<Option<String>>,
     /// Why each WHEP output that cannot listen now cannot, by its address.
     deaf_outputs: Mutex<BTreeMap<String, String>>,
     /// The archives that cannot be recorded into (see
@@ -2303,6 +2304,7 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
+            source_error: Mutex::new(None),
             deaf_outputs: Mutex::new(BTreeMap::new()),
             archive_faults: Arc::default(),
             created_at: jiff::Timestamp::now(),
@@ -2579,6 +2581,17 @@ impl RouteHandle {
         let deaf = self.deaf_outputs.lock();
         let all: Vec<String> = failed.into_iter().chain(deaf.values().cloned()).collect();
         (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    /// Why the source is not delivering: the error the last attempt to open it
+    /// ended with (a refused login, a wrong path, no answer), until the route
+    /// serves again. Never holds the credentials.
+    pub fn source_error(&self) -> Option<String> {
+        self.source_error.lock().clone()
+    }
+
+    pub(crate) fn fail_source(&self, error: &crate::MultimuxError) {
+        *self.source_error.lock() = Some(error.to_string());
     }
 
     pub(crate) fn has_deaf_output(&self) -> bool {
@@ -3771,6 +3784,9 @@ impl RouteHandle {
     /// transition and the gauge never read `1` (issue #1083).
     pub fn set_health(&self, state: HealthState) {
         *self.health.lock() = state;
+        if state.is_serving() {
+            self.source_error.lock().take();
+        }
         let up = if state.is_serving() { 1.0 } else { 0.0 };
         metrics::gauge!(crate::prometheus::ROUTE_UP, "route" => self.name.clone()).set(up);
     }

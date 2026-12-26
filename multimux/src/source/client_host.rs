@@ -947,7 +947,7 @@ impl SessionStep {
     fn failure_error(&self, class: AttemptFailure<'_>) -> MultimuxError {
         let what = self.labels.what;
         let auth = |detail: String| {
-            MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
+            MultimuxError::Auth(broadcast_auth::Error::LoginRefused(
                 broadcast_auth::HttpAuthError::new(format!("{what}: {detail}")),
             ))
         };
@@ -986,7 +986,7 @@ impl SessionStep {
 
     fn http_error(&self, status: http::StatusCode) -> MultimuxError {
         if status == http::StatusCode::UNAUTHORIZED {
-            MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
+            MultimuxError::Auth(broadcast_auth::Error::LoginRefused(
                 broadcast_auth::HttpAuthError::new(format!("{}: {status}", self.labels.what)),
             ))
         } else {

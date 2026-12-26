@@ -460,6 +460,99 @@ mod tests {
         let _ = server.await;
     }
 
+    /// #5276: a wrong password. mediamtx (gortsplib) asks for a login, then
+    /// refuses the one it gets with a bare `401`; that was reported as "no media
+    /// within 10s". The route says so in its status and metric, without the
+    /// password.
+    #[tokio::test]
+    async fn a_refused_login_is_named_in_the_status_and_the_metric() {
+        const PASSWORD: &str = "sEcretWrong";
+        let metrics = crate::prometheus::install();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let mut describes = 0;
+                serve_requests(sock, |method, cseq| {
+                    if method != "DESCRIBE" {
+                        return Some(rtsp_response(cseq, "200 OK", PUBLIC_ALL, ""));
+                    }
+                    describes += 1;
+                    let challenge = match describes {
+                        1 => "WWW-Authenticate: Basic realm=\"ipcam\"\r\n",
+                        _ => "",
+                    };
+                    Some(rtsp_response(cseq, "401 Unauthorized", challenge, ""))
+                })
+                .await;
+            }
+        });
+
+        let route = std::sync::Arc::new(
+            RtspRoute::new("refused", format!("rtsp://cam:{PASSWORD}@{addr}/stream"))
+                .with_timeouts(
+                    crate::source::default_timeouts()
+                        .with_connect(Duration::from_secs(5))
+                        .with_read_idle(Duration::from_secs(5)),
+                ),
+        );
+        let handle = std::sync::Arc::new(crate::route::RouteHandle::new(RouteConfig::default()));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let attempt = {
+            let cancel = cancel.clone();
+            move |handle: std::sync::Arc<crate::route::RouteHandle>| {
+                let (route, cancel) = (std::sync::Arc::clone(&route), cancel.clone());
+                Box::pin(async move {
+                    let error =
+                        run_rtsp(&route, trunk_config(), handshake(), &handle, cancel.clone())
+                            .await;
+                    cancel.cancel();
+                    Err(error)
+                })
+                    as std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send>>
+            }
+        };
+        let backoff = crate::origin::supervisor::Backoff::new(
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            1.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        );
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::origin::supervisor::supervise_driver(
+                attempt,
+                std::sync::Arc::clone(&handle),
+                backoff,
+                "refused".to_string(),
+                cancel,
+            ),
+        )
+        .await
+        .expect("the attempt ends at the refusal");
+        server.abort();
+
+        let error = handle.source_error().expect("the status names the failure");
+        assert!(error.contains("401"), "{error}");
+        assert!(error.contains("refused the login"), "{error}");
+        assert!(!error.contains(PASSWORD), "{error}");
+        let line = metrics
+            .render()
+            .lines()
+            .find(|l| {
+                l.starts_with(crate::prometheus::SOURCE_FAILURES_TOTAL) && l.contains("refused\"")
+            })
+            .map(str::to_owned)
+            .expect("the failure is counted");
+        assert!(line.contains("cause=\"login_refused\""), "{line}");
+        assert!(line.contains("route=\"refused\""), "{line}");
+
+        handle.set_health(crate::route::HealthState::Live);
+        assert_eq!(handle.source_error(), None);
+    }
+
     /// A non-success DESCRIBE answer other than 401/403/404 is reported as the protocol error
     /// naming the method and the status the server sent, promptly, so an operator sees the
     /// server's answer instead of a media timeout.

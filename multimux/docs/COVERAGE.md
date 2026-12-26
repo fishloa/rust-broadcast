@@ -165,6 +165,10 @@ Use an OpenSSL-built peer.
 
 ## Damage reports
 
+Why a source does not deliver (a refused login, a wrong path, no answer) is
+`source_error` in the admin route status, in the log, and counted as
+`multimux_source_failures_total{route,cause}`.
+
 Every input's reports are counted as `multimux_source_damage_total`, labelled
 `route`, `source` (the input kind, e.g. `hls_pull`, `rtmp`), `kind` and
 `severity`. The log is rate limited: the first report of each kind on a route

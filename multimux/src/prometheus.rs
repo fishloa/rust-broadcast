@@ -12,6 +12,10 @@
 //!   counter, labels `route`: bumped once each time a route's supervisor loop
 //!   re-enters `Reconnecting` (a lost connection or ended attempt about to be
 //!   retried).
+//! - `multimux_source_failures_total` (`SOURCE_FAILURES_TOTAL`) — counter,
+//!   labels `route`, `cause`: attempts to open the source that failed before
+//!   it delivered media. `cause` is `login_refused`, `not_found`, `config` or
+//!   `other`; the text is in the log and in the admin API's `source_error`.
 //! - `multimux_source_media_stalls_total` (`SOURCE_MEDIA_STALLS_TOTAL`) —
 //!   counter, labels `route`: bumped once each time an HLS, DASH or Smooth
 //!   pull has given no new media for longer than its read timeout while its
@@ -113,6 +117,11 @@ pub(crate) const ROUTE_UP: &str = "multimux_route_up";
 /// Counter: incremented once each time a route's supervisor loop re-enters
 /// `Reconnecting`. Labels: `route`.
 pub(crate) const SOURCE_RECONNECTS_TOTAL: &str = "multimux_source_reconnects_total";
+
+/// Counter: attempts to open a route's source that failed before it delivered
+/// media. Labels: `route`, `cause` ([`crate::MultimuxError`]'s source cause:
+/// `login_refused`, `not_found`, `config`, `other`).
+pub(crate) const SOURCE_FAILURES_TOTAL: &str = "multimux_source_failures_total";
 
 /// Counter: incremented once each time a segmented pull has given no new media
 /// for longer than its read timeout. Labels: `route`.
