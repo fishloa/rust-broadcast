@@ -273,8 +273,8 @@ pub const CONFIG_REQUEST_LEN: usize = 12;
 pub struct ConfigResponse {
     /// `AS_index` — 1 byte. Index provided by the PAMS (0-255), §8.2.1.
     pub as_index: u8,
-    /// `permanent_connection_requested` — 1 byte. Non-zero: a permanent
-    /// TCP/IP link has been provisioned on the PAMS side.
+    /// `permanent_connection_requested` — 1 byte. Non-zero when the PAMS side
+    /// has provisioned a permanent TCP/IP connection.
     pub permanent_connection_requested: u8,
 }
 
@@ -295,7 +295,7 @@ pub struct FaultRequest {
     /// `injector_socket_number` — 2 bytes. Zero if not using TCP/IP.
     pub injector_socket_number: u16,
     /// `injector_service_name` — 32-byte NUL-terminated string field. Must
-    /// match the `service_name` sent by the PAMS in `provisioning_request_data()`.
+    /// equal the `service_name` the PAMS sent in `provisioning_request_data()`.
     pub injector_service_name: [u8; SERVICE_NAME_LEN],
     /// `DPI_PID_index` — 2 bytes. May be zero if the Injector is otherwise
     /// unambiguously identified.
