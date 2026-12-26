@@ -1,5 +1,5 @@
 use super::*;
-use broadcast_common::xml_chars::XmlLimits;
+use broadcast_common::xml_chars::{XmlLimits, is_xml_char};
 use quick_xml::events::Event;
 
 // ─── Namespace constants ───────────────────────────────────────────
@@ -37,7 +37,7 @@ pub const NS_SMPTE: &str = "http://www.smpte-ra.org/schemas/2052-1/2010/smpte-tt
 /// XML namespace: `http://www.w3.org/XML/1998/namespace`
 pub const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
 /// The XML namespace-declaration prefix URI (XML Names 1.0). Reserving a
-/// prefix or URI here in `add_scoped` is defensive: the XML reader never reports
+/// prefix or URI in the writer is defensive: the XML reader never reports
 /// `xmlns` itself as a namespace, but a struct-built `ForeignAttribute`
 /// naming it must not corrupt the `<tt>` declarations (#1110/TT-W1).
 pub const NS_XMLNS: &str = "http://www.w3.org/2000/xmlns/";
@@ -177,16 +177,17 @@ impl Document {
         }
     }
 
-    /// Serialize this document to an XML string. Takes `&mut self` because
-    /// the namespace collection pass normalizes preserved foreign bindings
-    /// (an inner-scope `xmlns:` override moves to `<tt>`, and preserved items
-    /// in its old scope are re-pointed at the winning URI) so the output
-    /// re-parses with exactly the namespaces the original resolved to
-    /// (#1110/TT-W1). The document remains parseable/serializable afterwards.
+    /// Serialize this document to an XML string. Every namespace declaration is
+    /// written on `<tt>`, one URI to a prefix, so what the document bound a
+    /// prefix to in different places is written under different prefixes; the
+    /// output reads back with the namespaces the document has (#5233).
     ///
     /// # Errors
-    /// [`WriteRefusal`] if the writer refuses an event: an attribute value
-    /// that is not valid UTF-8 (a tree built through the struct API).
+    /// [`WriteRefusal`] for a tree built through the struct API that no XML
+    /// document can carry: a preserved element or attribute whose local name is
+    /// not a name or whose namespace is [`NS_XMLNS`], two attributes of one name
+    /// on an element ([`WriteRefusal::Write`]), or a character outside the XML
+    /// 1.0 `Char` production ([`WriteRefusal::InvalidChar`]).
     pub fn to_xml(&mut self) -> core::result::Result<String, WriteRefusal> {
         let mut w = W::new();
         let default_decl = XmlDeclaration::default();
@@ -212,9 +213,12 @@ impl Document {
             Event::Decl(BytesDecl::new(version, encoding, standalone)),
         )?;
         put_nl(&mut w)?;
-        let mut ns = collect_namespaces(&mut self.tt);
+        let mut ns = collect_namespaces(&self.tt);
         serialize_tt_element(&self.tt, &mut w, 0, &mut ns)?;
         let mut buf = String::from_utf8_lossy(&w.into_inner()).into_owned();
+        if !buf.chars().all(is_xml_char) {
+            return Err(WriteRefusal::InvalidChar);
+        }
         // Ensure trailing newline
         if !buf.ends_with('\n') {
             buf.push('\n');
@@ -831,7 +835,7 @@ pub struct MetadataElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -921,7 +925,7 @@ pub struct TtmTextElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -952,7 +956,7 @@ pub struct TtmAgentElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -983,7 +987,7 @@ pub struct TtmNameElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -1016,7 +1020,7 @@ pub struct TtmItemElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -1035,7 +1039,7 @@ pub struct EbuttmElement {
     /// TTML2 §7.2/§7.3,
     /// #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -1049,7 +1053,7 @@ pub struct EbuttmTextElement {
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Text content.
     pub text: String,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
@@ -1076,7 +1080,7 @@ pub struct IttmAltTextElement {
     pub unknown_children: Vec<UnknownElement>,
     /// Text content.
     pub text: String,
-    /// `xmlns:` declarations scoped to this element; re-emitted on `<tt>`
+    /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
