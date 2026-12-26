@@ -84,24 +84,8 @@ fn assets_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets"))
 }
 
-fn node_available() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-fn harness_ready() -> bool {
-    assets_dir().join("node_modules/playwright").is_dir()
-}
-
-macro_rules! skip_unless {
-    ($cond:expr, $why:expr) => {
-        if !$cond {
-            eprintln!("SKIP whep_egress: {}", $why);
-            return;
-        }
-    };
+fn browser_ready() -> bool {
+    test_fixtures::process::browser::ready("whep_egress", &assets_dir(), &[])
 }
 
 /// The measured result `tests/assets/whep_playback.mjs` prints as JSON.
@@ -158,16 +142,15 @@ fn run_whep_playback_check(whip_url: &str, whep_url: &str) -> WhepPlaybackResult
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_browser_whep_playback_decodes_real_video() {
-    skip_unless!(
-        std::env::var_os("RUST_BROADCAST_SOAK").is_some_and(|v| v == "1"),
-        "long real-browser run is opt-in: set RUST_BROADCAST_SOAK=1"
-    );
-    skip_unless!(node_available(), "node not on PATH");
-    skip_unless!(
-        harness_ready(),
-        "tests/assets/node_modules/playwright missing -- run `bun install` (or `npm install`) \
-         in multimux/tests/assets/ first"
-    );
+    if !test_fixtures::process::browser::long_runs_enabled() {
+        eprintln!(
+            "SKIP whep_egress: long real-browser run is opt-in: set RUST_BROADCAST_SOAK=1 or REQUIRE_BROWSER_TESTS=1"
+        );
+        return;
+    }
+    if !browser_ready() {
+        return;
+    }
 
     let (bind_addr, bind_listener) = bind_tcp();
     // Bind both the WHIP ingest and the WHEP egress listen addresses ourselves

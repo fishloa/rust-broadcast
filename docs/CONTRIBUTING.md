@@ -84,3 +84,17 @@ the job times out. Fork PRs cannot reach the runner: the job's `if` permits only
 pushes and same-repository PRs. The job sets `REQUIRE_MSV=1`, so a missing tool
 fails instead of skipping, and restores private fixtures with
 `REQUIRE_PRIVATE_FIXTURES=1` so the `hls/spec` calibration case runs too.
+
+## CI browser tests
+
+The `browser tests` job of `.github/workflows/ci.yml` opens a real Chromium through Playwright for the `multimux` tests that need one: `seam_tests::dash_av_dashjs` (dash.js 5.2.0, vendored, and Shaka Player 5.4.0 play the DASH of a route with sound and read back level, pitch and frames), `lldash_dashjs` (low-latency DASH), `whip_ingest` and `whep_egress` (WebRTC). It sets `REQUIRE_BROWSER_TESTS=1`, so a missing `node`, Playwright package, Chromium or harness file fails a test instead of skipping it (`test_fixtures::process::browser::ready`, the one gate); the same variable lifts the `RUST_BROADCAST_SOAK` opt-in of `whep_egress`. Playwright and Shaka Player are pinned by `multimux/tests/assets/bun.lock`, installed with `bun install --frozen-lockfile`; Chromium is cached under that lock file's hash. The fixtures are public, so a fork pull request runs the same tests. The job runs on every change that is not markdown only.
+
+Run it locally:
+
+```bash
+(cd multimux/tests/assets && bun install --frozen-lockfile && bunx playwright install chromium)
+REQUIRE_BROWSER_TESTS=1 cargo nextest run -p multimux --all-features --locked --profile ci \
+  -E 'test(/real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)'
+```
+
+Without `REQUIRE_BROWSER_TESTS=1` each test prints `SKIP <test>: <why>` and passes. Making the job a required status check is a repository setting.
