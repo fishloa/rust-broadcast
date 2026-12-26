@@ -168,11 +168,12 @@ impl TrackGaps {
 
     /// The track to compare `id` with: the video, or without one the first that has media.
     fn beside(&self, id: TrackId) -> Option<&Track> {
-        self.tracks
-            .iter()
-            .filter(|(other, t)| **other != id && t.end.is_some())
-            .map(|(_, t)| t)
-            .min_by_key(|t| !t.is_video)
+        self.others(id).min_by_key(|t| !t.is_video)
+    }
+
+    fn others(&self, id: TrackId) -> impl Iterator<Item = &Track> {
+        let others = move |(other, t): &(&TrackId, &Track)| **other != id && t.end.is_some();
+        self.tracks.iter().filter(others).map(|(_, t)| t)
     }
 
     fn settle(&mut self) {
@@ -182,12 +183,11 @@ impl TrackGaps {
             let Some(track) = self.tracks.get(&id) else {
                 continue;
             };
-            let over = self
-                .tracks
-                .iter()
-                .filter(|(other, t)| **other != id && track.goes_on_beside(t))
-                .map(|(_, t)| t)
-                .min_by_key(|t| !t.is_video);
+            let over = if track.is_video {
+                self.others(id).find(|t| track.goes_on_beside(t))
+            } else {
+                self.beside(id).filter(|t| track.goes_on_beside(t))
+            };
             let Some(over) = over else {
                 continue;
             };
@@ -516,6 +516,45 @@ mod tests {
         }
         assert_eq!(left, [(220, 10_000)]);
         assert_eq!(rig.track(SECOND).level_us(), rig.track(VIDEO).level_us());
+    }
+
+    /// The video comes late, so the two audio tracks are beside each other first.
+    #[test]
+    fn two_audio_tracks_that_lost_the_same_are_both_put_back() {
+        const SECOND: u32 = 3;
+        let mut rig = Rig::new();
+        rig.gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+            aac_track_spec(TrackId::new(SECOND)),
+        ]);
+        let mut left = [0; 2];
+        for at in 0..300 {
+            for (id, left) in [AUDIO, SECOND].into_iter().zip(&mut left) {
+                if !(100..200).contains(&at) {
+                    *left += rig.at(id, f64::from(at), true);
+                }
+            }
+            if at >= 10 {
+                assert_eq!(rig.at(VIDEO, f64::from(at - 10), true), 0);
+            }
+        }
+        assert_eq!(left, [10_000; 2]);
+    }
+
+    #[test]
+    fn the_video_is_compared_with_an_audio_track_that_still_plays() {
+        const SECOND: u32 = 3;
+        let mut rig = Rig::new();
+        rig.gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+            aac_track_spec(TrackId::new(SECOND)),
+        ]);
+        rig.one(VIDEO, 0..100);
+        rig.one(AUDIO, 0..50);
+        rig.one(SECOND, 0..300);
+        assert_eq!(rig.one(VIDEO, 200..300), [(220, 10_000)]);
     }
 
     /// Nothing says how far it is ahead before the other one starts.
