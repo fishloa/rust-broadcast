@@ -278,7 +278,7 @@ pub mod rfc6381;
 #[cfg(feature = "h264")]
 pub mod slice_header;
 pub mod sps;
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
