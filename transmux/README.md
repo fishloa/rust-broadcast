@@ -254,6 +254,7 @@ $ transmux in.ts -o out.cmaf                                  # TS to CMAF, form
 $ transmux in.mp4 -o out.m3u8 -f hls --segment-duration 4     # MP4 to CMAF-HLS, 4 s segments
 $ transmux in.ps -o out.mpd -f dash --ll                      # PS to low-latency DASH
 $ transmux enc.mp4 -o dec.mp4 -f progressive --decrypt --key <KID>:<KEY>
+$ transmux in.mp4 -o enc.mpd -f dash --encrypt cbcs --key-env CONTENT_KEY   # CONTENT_KEY=<KID>:<KEY>
 $ cat in.ts | transmux - -o out.cmaf -f cmaf             # a forward-only stdin source streams
 ```
 
@@ -274,7 +275,10 @@ Usage: transmux [OPTIONS] --output <PATH> [IN]
       --tracks <IDS>          Restrict to these track IDs (comma-separated)
       --data-identity <TRACK=SPEC>  Map a data track's identity (ts:<type>[:<desc-hex>], mp4:<handler>:<entry-hex>, matroska:<id>[:<private-hex>]); repeatable
       --decrypt               Decrypt CENC input (requires the cenc feature)
-      --key <KID>:<KEY>       16-byte KID and key as 32 hex digits each, repeatable, only with --decrypt
+      --encrypt <SCHEME>      Encrypt with cenc or cbcs (cmaf, hls, ll-hls, dash outputs only), one key
+      --key <KID>:<KEY>       16-byte KID and key as 32 hex digits each, repeatable, with --decrypt or --encrypt
+      --key-file <PATH>       File of keys, one <KID>:<KEY> per line (blank and # lines skipped), repeatable
+      --key-env <VAR>         Environment variable holding <KID>:<KEY>[,<KID>:<KEY>...], repeatable
       --damaged-units <POLICY>  TS units that lost packets or ended short: drop (default) or deliver-flagged
 ```
 

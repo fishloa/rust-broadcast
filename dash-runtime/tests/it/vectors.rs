@@ -820,20 +820,15 @@ fn period_ids(ids: &[&str]) -> Result<Mpd, broadcast_dash::error::MpdError> {
 }
 
 #[test]
-fn two_periods_may_not_share_an_id() {
-    use broadcast_dash::error::MpdError;
-
-    assert!(period_ids(&["a", "b", "c"]).is_ok());
-    let err = period_ids(&["a", "b", "a"]).unwrap_err();
-    assert!(
-        matches!(&err, MpdError::Invalid { what: "Period@id", detail, .. } if detail.contains('a')),
-        "{err}"
-    );
+fn two_periods_that_share_an_id_are_read_and_reported() {
+    let repeated = |mpd: Result<Mpd, _>| mpd.expect("an MPD").has_repeated_period_id();
+    assert!(!repeated(period_ids(&["a", "b", "c"])));
+    let shared = period_ids(&["a", "b", "a"]).expect("an MPD");
+    assert_eq!(shared.periods.len(), 3);
+    assert!(shared.has_repeated_period_id());
     let no_id = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}"><Period/><Period/></MPD>"#);
-    assert!(
-        Mpd::parse_with(no_id.as_bytes(), &test_harness::limits::dash()).is_ok(),
-        "Periods without an id never collide"
-    );
+    let no_id = Mpd::parse_with(no_id.as_bytes(), &test_harness::limits::dash());
+    assert!(!repeated(no_id), "Periods without an id never collide");
 }
 
 #[test]

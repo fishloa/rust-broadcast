@@ -7,9 +7,11 @@ use std::process::Command;
 /// release's pair file must be added to this list while it is in flight.
 const ALLOWED_ROOT_FILES: &[&str] = &[
     "API-CONVENTIONS.md",
+    "ARCHITECTURE.md",
     "AUDIT-LEDGER.md",
     "CLI-STANDARD.md",
     "CRATE-ACCEPTANCE.md",
+    "CONTRIBUTING.md",
     "crates-index.toml",
     "CRATES.md",
     "demux-damage-matrix.md",
@@ -17,16 +19,16 @@ const ALLOWED_ROOT_FILES: &[&str] = &[
     "DOC-STANDARD.md",
     "extending.md",
     "FIXTURES.md",
+    "GETTING-STARTED.md",
     "HLS-SUPPORT.md",
-    "IDEAS.md",
-    "migration-notes-downstream.md",
-    "MIGRATION-UNRELEASED.md",
+    "PROTOCOLS.md",
     "README.md",
     "RELEASE-AUDIT.md",
     "RELEASE-DOCS.md",
     "release-plan-2026-12-04.pairs",
     "release-plan-2026-12-04b.pairs",
     "STANDARDS.md",
+    "WHAT-TO-USE.md",
 ];
 
 /// Tracked files directly under `docs/`; untracked scratch such as

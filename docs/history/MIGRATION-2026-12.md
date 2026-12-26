@@ -1,16 +1,15 @@
-# Migrating from the 2026-11-23 releases (draft)
+# Migrating from the 2026-11-23 releases to those of December 2026
 
-This is the draft migration guide for the next release of the workspace. It
-describes what a caller of the crates as released on 2026-11-23 meets when it
-moves to the current `main`, grouped by theme and then by crate. It claims no
-version numbers: the numbers are chosen when the release is called. Each
-crate's `CHANGELOG.md` under `[Unreleased]` is the complete list; this page
-shows the shape of each change with a before and after.
+For a caller whose crates are from 2026-11-23 or earlier and who moves to a
+release of 2026-12-04 to 2026-12-08 or later. Each change is shown with a before
+and after, grouped by theme and then by crate. The numbers of the versions, and
+everything not listed here, are in the `CHANGELOG.md` of each crate and in the
+[release notes](../release-notes/).
 
-Crates that have never been published (`broadcast-core`, `broadcast-codec`,
-`broadcast-bitstream`, `broadcast-matroska`, `broadcast-net`, `isobmff`,
-`isobmff-tokio`, `ts-remux`) have no earlier release to migrate from. What
-moved into them from published crates is listed under "Types moved" below.
+`broadcast-core`, `broadcast-codec`, `broadcast-bitstream`, `broadcast-matroska`,
+`broadcast-net`, `isobmff`, `isobmff-tokio` and `ts-remux` were first published
+in this period, so there is nothing to migrate from. What moved into them from
+other crates is in section 7.
 
 ## 1. Every limit is supplied by the caller
 

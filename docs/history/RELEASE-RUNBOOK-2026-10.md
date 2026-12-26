@@ -414,7 +414,7 @@ Then:
 
 * notify the downstream consumers: **zenith**, **zenith-tv** and **axis-origin**
   (`fishloa/axis-origin`, the extracted multimux ACAP packager). Point each at
-  [`migration-notes-downstream.md`](../migration-notes-downstream.md) (per-crate migration
+  [`migration-notes-downstream.md`](migration-notes-downstream.md) (per-crate migration
   steps for the breaking epochs) and
   [`release-notes/2026-10-wave-overview.md`](../release-notes/2026-10-wave-overview.md);
 * update the CLAUDE.md "Unpublished" markers the audit flagged (owner edit), and the

@@ -263,6 +263,7 @@ struct Tally {
 }
 
 fn main() {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);

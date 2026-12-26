@@ -32,7 +32,7 @@ loop {
 
 ## Breaking changes and migration
 
-No published `isobmff` exists, so there is no earlier version to break. The entries below are the pre-publication decisions a caller meets when moving code out of `transmux` or off an earlier tree; sections 1, 2, 4, 7, 8 and 9 of `docs/MIGRATION-UNRELEASED.md` cover the shared parts.
+No published `isobmff` exists, so there is no earlier version to break. The entries below are the pre-publication decisions a caller meets when moving code out of `transmux` or off an earlier tree; sections 1, 2, 4, 7, 8 and 9 of `docs/history/MIGRATION-2026-12.md` cover the shared parts.
 
 ### Limits, parsing and bounded input
 

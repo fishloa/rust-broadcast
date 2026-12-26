@@ -2,7 +2,7 @@
 
 Status: SHIPPED (2026-10-17). The 54 versions below were released in the 2026-10 wave: the lockstep five
 at `v12.0.0`, `broadcast-common` at `broadcast-common-v10.0.0`, `mpeg-ts-v0.6.0` and `transmux-v0.27.0`
-among the independent lanes. [`history/release-plan-2026-10.md`](history/release-plan-2026-10.md) is the
+among the independent lanes. [`history/release-plan-2026-10.md`](release-plan-2026-10.md) is the
 pre-release plan; the versions below are the published ones. Derived from the real API diffs between the
 last tags and `main`, and from grepping the three downstream trees (read-only) for the symbols that
 change: `zenith` (`backend/`), `zenith-tv` (`ZenithMedia/rust`, `tools/stream-cut`) and `axis-origin`
@@ -82,7 +82,7 @@ Code sites (`ZenithMedia/rust/src/demux.rs`, `src/lib.rs`, `tools/stream-cut/src
 
 ## axis-origin (`src/`)
 
-Pins today: `multimux = "0.11"`, `transmux = "0.25"`, optional `broadcast-common = "9.4"`, `media-plane = "0.5"`. That is **two epochs behind the tree for multimux (0.12 is live) and one for transmux/media-plane**, so this migration is cumulative: move to `multimux = "0.13"`, `transmux = "0.27"`, `media-plane = "0.7"`, `broadcast-common = "10"` in one step. (The 2026-10-13 wave only forced epochs here: see [`multimux-0.12.0.md`](release-notes/multimux-0.12.0.md), [`transmux-0.26.0.md`](release-notes/transmux-0.26.0.md), [`media-plane-0.6.0.md`](release-notes/media-plane-0.6.0.md).)
+Pins today: `multimux = "0.11"`, `transmux = "0.25"`, optional `broadcast-common = "9.4"`, `media-plane = "0.5"`. That is **two epochs behind the tree for multimux (0.12 is live) and one for transmux/media-plane**, so this migration is cumulative: move to `multimux = "0.13"`, `transmux = "0.27"`, `media-plane = "0.7"`, `broadcast-common = "10"` in one step. (The 2026-10-13 wave only forced epochs here: see [`multimux-0.12.0.md`](../release-notes/multimux-0.12.0.md), [`transmux-0.26.0.md`](../release-notes/transmux-0.26.0.md), [`media-plane-0.6.0.md`](../release-notes/media-plane-0.6.0.md).)
 
 Code sites:
 
