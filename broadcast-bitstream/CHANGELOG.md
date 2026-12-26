@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- The exp-Golomb reader (`BitReader::read_bits`, `read_ue`, `read_se`) reads whole bytes and finds the leading zeros of a `ue(v)` by counting them, instead of one reader per bit: CENC slice-header location 18 % faster on real H.264, 44 % on access units of many NAL units. Same values, cursor and errors, pinned by a differential test against the bit-by-bit definition (#5220).
+
 ### Fixed
 
 - `avc_access_unit_parameter_sets` keeps one SPS per `seq_parameter_set_id` (0..=31) and one PPS per `pic_parameter_set_id` (0..=255), a later one replacing an earlier one of its id, and ignores a set whose id does not decode; the lists were unbounded.
