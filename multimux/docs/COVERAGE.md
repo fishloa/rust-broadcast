@@ -204,10 +204,11 @@ certificate). `client_certificate` is presented to a server that asks for one.
 An `rtsp_push` output takes the same two keys:
 
 ```json
-{ "type": "rtsp", "url": "rtsps://cam.example/stream",
-  "ca_certificate_pem_file": "/etc/multimux/ca.pem",
-  "client_certificate": { "certificate_pem_file": "/etc/multimux/client.pem",
-                          "private_key_pem_file": "/etc/multimux/client.key" } }
+{ "name": "cam", "input": {
+    "type": "rtsp", "url": "rtsps://cam.example/stream",
+    "ca_certificate_pem_file": "/etc/multimux/ca.pem",
+    "client_certificate": { "certificate_pem_file": "/etc/multimux/client.pem",
+                            "private_key_pem_file": "/etc/multimux/client.key" } } }
 ```
 
 The files are read when the configuration is checked, where one that cannot be

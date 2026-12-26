@@ -244,7 +244,7 @@ fn an_error_of_a_key_file_never_quotes_it() {
         .replace('\n', "");
     std::fs::write(pki.file("client.key"), &one_line).expect("one line");
     let (_, reason) = refused(pull("rtsps://localhost/live", &pki.keys()));
-    let key = one_line.trim_start_matches("-----BEGIN PRIVATE KEY-----");
+    let key = one_line.split("-----").nth(2).expect("the key");
     let as_numbers = format!("{:?}", &key.as_bytes()[..8]);
     let as_numbers = as_numbers.trim_matches(['[', ']']);
     assert!(
@@ -257,10 +257,11 @@ fn an_error_of_a_key_file_never_quotes_it() {
 #[test]
 fn a_key_openssl_wrote_in_the_ec_format_is_accepted() {
     const SEC1_P256_LEN: usize = 109;
+    const KIND: &str = "EC PRIVATE KEY";
     let pki = Pki::new();
     let sec1 = &pki.client_key_der[pki.client_key_der.len() - SEC1_P256_LEN..];
     let pem = format!(
-        "-----BEGIN EC PRIVATE KEY-----\n{}\n-----END EC PRIVATE KEY-----\n",
+        "-----BEGIN {KIND}-----\n{}\n-----END {KIND}-----\n",
         broadcast_common::base64::base64_encode(sec1)
     );
     std::fs::write(pki.file("client.key"), pem).expect("key");
