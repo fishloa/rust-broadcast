@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An RTSP 1.0 camera that sends a request, such as an `OPTIONS` or `GET_PARAMETER` that asks whether its client is still there, gets an answer (#5286).
 - A live DASH source whose `SegmentTimeline` has no `@startNumber` (common with `$Time$`) plays on; it stopped after about three segments with no error (#5252, in `dash-runtime`).
 - HLS: an LL-HLS delta that cannot be applied, as after an outage, is followed by the full playlist at once (#5222). It counted as a failed fetch, so the full playlist waited for one more backoff. A second one in a row is a failure as before, so an origin that sends nothing else is not asked in a loop and is given up on at `max_playlist_failures`.
 - HLS: requests that alternate between edges without dates no longer play segments again (#5222, in `hls-runtime`).

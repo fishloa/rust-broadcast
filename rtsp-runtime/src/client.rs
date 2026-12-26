@@ -28,7 +28,7 @@ use std::time::Duration;
 use crate::{Method, StatusCode};
 use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
-use rtsp_types::{Message, Request, Version, headers};
+use rtsp_types::{Message, Request, Response, Version, headers};
 
 use crate::error::{Error, Result};
 use crate::inlet::{Inflow, Inlet};
@@ -42,6 +42,9 @@ type Body = Vec<u8>;
 
 /// RFC 2326 §12.37: the `Session` timeout when the server declares none.
 const DEFAULT_SESSION_TIMEOUT_SECS: u64 = 60;
+
+/// The `Public` value of the answer to a server's `OPTIONS`.
+const ANSWERED_METHODS: &str = "OPTIONS, GET_PARAMETER, SET_PARAMETER";
 
 /// The keepalive is sent at `timeout / KEEPALIVE_FRACTION_DEN` after the last
 /// activity, so one lost keepalive still leaves time for a retry.
@@ -159,6 +162,19 @@ pub enum ClientEvent {
         cseq: u32,
         /// The serialized retried request bytes to send.
         request: RequestBytes,
+    },
+    /// The server sent a request (RFC 2326 §10 Table 2 has `OPTIONS`,
+    /// `GET_PARAMETER`, `SET_PARAMETER`, `ANNOUNCE` and `REDIRECT` in that
+    /// direction), such as a camera's `OPTIONS` or `GET_PARAMETER` that asks
+    /// whether the client is still there. The caller MUST write `response` to
+    /// the socket. A redirection is told, never followed.
+    ServerRequest {
+        /// The method of the request.
+        method: Method,
+        /// The status of the answer.
+        status: StatusCode,
+        /// The serialized answer to send.
+        response: Vec<u8>,
     },
     /// Interleaved binary media data (RFC 2326 §10.12).
     MediaData {
@@ -902,12 +918,45 @@ impl ClientSession {
                 });
                 Ok(())
             }
-            Message::Request(_) => {
-                // Server-initiated requests (e.g. S->C OPTIONS, REDIRECT,
-                // ANNOUNCE) are out of scope for this round; ignore.
+            Message::Request(request) => {
+                events.push(self.answer(&request)?);
                 Ok(())
             }
         }
+    }
+
+    /// The answer to a request of the server: `OPTIONS` and a ping (§10.8) are
+    /// a `200`, a parameter this client has none of is a `451` and any other
+    /// method a `501`.
+    fn answer(&self, request: &Request<Body>) -> Result<ClientEvent> {
+        let method = Method::from_wire(request.method());
+        let cseq =
+            header_value(request.header(&headers::CSEQ)).and_then(|s| s.trim().parse::<u32>().ok());
+        let status = match method {
+            _ if cseq.is_none() => StatusCode::BadRequest,
+            Method::Options => StatusCode::Ok,
+            Method::GetParameter | Method::SetParameter if request.body().is_empty() => {
+                StatusCode::Ok
+            }
+            Method::GetParameter | Method::SetParameter => StatusCode::ParameterNotUnderstood,
+            _ => StatusCode::NotImplemented,
+        };
+        let mut builder = Response::builder(Version::V1_0, status.to_wire())
+            .header(headers::USER_AGENT, self.user_agent.clone());
+        if let Some(cseq) = cseq {
+            builder = builder.header(headers::CSEQ, cseq.to_string());
+        }
+        if let Some(session) = header_value(request.header(&headers::SESSION)) {
+            builder = builder.header(headers::SESSION, session);
+        }
+        if status == StatusCode::Ok && method == Method::Options {
+            builder = builder.header(headers::PUBLIC, ANSWERED_METHODS);
+        }
+        Ok(ClientEvent::ServerRequest {
+            method,
+            status,
+            response: serialize(&Message::from(builder.build(Vec::new())))?,
+        })
     }
 
     /// On a 401, build/refresh the authenticator from `WWW-Authenticate` and
@@ -1011,6 +1060,57 @@ mod tests {
         let b = c.describe("rtsp://h/s").unwrap();
         assert!(String::from_utf8_lossy(&a).contains("CSeq: 1"));
         assert!(String::from_utf8_lossy(&b).contains("CSeq: 2"));
+    }
+
+    fn answer_to(request: &str) -> (Method, StatusCode, String) {
+        let mut c = crate::test_support::session();
+        let events = c.handle_data(request.as_bytes()).into_result().unwrap();
+        let [
+            ClientEvent::ServerRequest {
+                method,
+                status,
+                response,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("expected one ServerRequest, got {events:?}");
+        };
+        assert_eq!(c.state(), SessionState::Init);
+        let text = String::from_utf8(response.clone()).unwrap();
+        assert!(text.ends_with("\r\n\r\n"), "{text}");
+        (method.clone(), *status, text)
+    }
+
+    #[test]
+    fn a_ping_of_the_server_is_answered() {
+        let (method, status, text) =
+            answer_to("OPTIONS rtsp://client/ RTSP/1.0\r\nCSeq: 7\r\nSession: 12345678\r\n\r\n");
+        assert_eq!((method, status), (Method::Options, StatusCode::Ok));
+        assert!(text.starts_with("RTSP/1.0 200 OK\r\n"), "{text}");
+        for header in [
+            "CSeq: 7\r\n",
+            "Session: 12345678\r\n",
+            "Public: OPTIONS, GET_PARAMETER, SET_PARAMETER\r\n",
+        ] {
+            assert!(text.contains(header), "{header} in {text}");
+        }
+        let (method, status, text) = answer_to("GET_PARAMETER * RTSP/1.0\r\nCSeq: 431\r\n\r\n");
+        assert_eq!((method, status), (Method::GetParameter, StatusCode::Ok));
+        assert!(text.contains("CSeq: 431\r\n"), "{text}");
+        assert!(!text.contains("Session"), "{text}");
+    }
+
+    #[test]
+    fn a_request_the_client_cannot_serve_is_refused_not_dropped() {
+        let parameters = "GET_PARAMETER rtsp://a/b RTSP/1.0\r\nCSeq: 1\r\n\
+             Content-Type: text/parameters\r\nContent-Length: 6\r\n\r\njitter";
+        assert_eq!(answer_to(parameters).1, StatusCode::ParameterNotUnderstood);
+        let redirect = "REDIRECT rtsp://a/b RTSP/1.0\r\nCSeq: 2\r\nLocation: rtsp://c:8001\r\n\r\n";
+        assert_eq!(answer_to(redirect).1, StatusCode::NotImplemented);
+        assert_eq!(
+            answer_to("OPTIONS * RTSP/1.0\r\n\r\n").1,
+            StatusCode::BadRequest
+        );
     }
 
     #[test]

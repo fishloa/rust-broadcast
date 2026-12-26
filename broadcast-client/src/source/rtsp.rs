@@ -717,6 +717,14 @@ impl RtspSource {
                     });
                 }
             }
+            ClientEvent::ServerRequest { response, .. } => {
+                if let Some(conn) = self.conn {
+                    self.actions.push_back(Action::Send {
+                        conn,
+                        bytes: response,
+                    });
+                }
+            }
             ClientEvent::Response {
                 method,
                 status,
@@ -1834,6 +1842,29 @@ mod tests {
             e,
             Event::AuthRejected { status } if *status == http::StatusCode::UNAUTHORIZED
         )));
+    }
+
+    #[test]
+    fn a_ping_of_the_camera_is_answered() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source(&url);
+        source.conn = Some(ConnId::new(1));
+        source.phase = Phase::Playing;
+        source.take_actions();
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
+        let ping = b"GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\n\r\n";
+        for event in source.client.handle_data(ping).events {
+            source.on_client_event(event, Instant::ZERO, &mut auth);
+        }
+        let actions = Vec::from(source.take_actions());
+        let [Action::Send { bytes, .. }] = actions.as_slice() else {
+            panic!("expected one answer, got {actions:?}");
+        };
+        assert!(bytes.starts_with(b"RTSP/1.0 200 OK\r\n"));
     }
 
     #[test]
