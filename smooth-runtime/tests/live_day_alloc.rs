@@ -4,6 +4,8 @@
 //! One `#[test]` in this binary: [`ProcessPeak`] is process-global, so a sibling test would
 //! pollute the measurement.
 
+use std::time::Duration;
+
 use broadcast_core::stage::Instant;
 use smooth_runtime::{Action, Output, SmoothClient, SmoothClientConfig, SmoothTuning};
 use test_harness::smooth_live::{self, AUDIO, TICKS_PER_SECOND};
@@ -12,7 +14,7 @@ use test_harness::smooth_live::{self, AUDIO, TICKS_PER_SECOND};
 static ALLOC: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
 const SECOND: u64 = 1_000_000;
-const CHUNK_S: u64 = 10;
+const CHUNK_S: u64 = 40;
 const WINDOW: u64 = 4;
 const FIRST_EDGE: u64 = 100;
 const HOUR_S: u64 = 3_600;
@@ -26,11 +28,14 @@ struct Player {
 
 impl Player {
     fn new() -> Self {
-        let profile = broadcast_core::Profile::Embedded;
+        let profile = broadcast_core::Profile::Server;
+        let refresh = Duration::from_secs(CHUNK_S);
         let config = SmoothClientConfig::new(
             "http://origin.test/Manifest",
             isobmff::Limits::for_profile(profile),
-            SmoothTuning::for_profile(profile),
+            SmoothTuning::for_profile(profile)
+                .with_refresh_min(refresh)
+                .with_refresh_max(refresh),
         );
         Self {
             client: SmoothClient::new(config),
