@@ -70,12 +70,12 @@ the attempt. The certificate files are read when the configuration is checked an
 connection, so a renewed certificate is used at the next one. They are confined by
 `admin.allowed_roots`, and refused on an `rtsp://` address.
 
-The camera must send H.264 or H.265 video and AAC audio. What a browser can play of it: H.264 in
+The camera must send H.264 or H.265 video. AAC sound is passed on; a camera without sound works, and sound in
+another codec (many cameras send G.711) is left out with a warning in the log. What a browser can play: H.264 in
 every browser (HLS and DASH); H.265 only in browsers that support HEVC (Safari on Apple
 devices), and not on `ts_hls`, which refuses HEVC. An H.265 camera that signals
 `sprop-max-don-diff` above 0 or a `tx-mode` other than `SRST` is refused by name. A refusing
-camera shows in the log as
-`failed to connect` with the cause:
+camera shows in the log as `failed to connect` with the cause:
 
 ```text
 failed to connect error=connect failed: rtsp stream read: connect 127.0.0.1:8554: Connection refused (os error 61) attempt=1
