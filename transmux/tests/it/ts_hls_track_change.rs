@@ -582,7 +582,7 @@ impl<const N: usize> Concat for [Vec<Event>; N] {
 fn a_video_track_that_joins_late_audio_is_in_step() {
     let (v1, a1) = main_sources();
     let v2 = renamed(&v1, NEW_VIDEO);
-    for behind in [500, 1_800] {
+    for behind in [500, 2_500] {
         let mut events = v1.play(0, 5_300);
         events.push(Event::Remove(5_300, VIDEO));
         events.push(Event::Add(9_100, Box::new(v2.spec.clone())));
@@ -603,7 +603,7 @@ fn a_video_track_that_joins_late_audio_is_in_step() {
 fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
     let (v1, a1) = main_sources();
     let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
-    for (change, key) in [(4_300, 7_000), (6_300, 9_000)] {
+    for (change, key, closed) in [(4_300, 7_000, 3), (6_300, 9_000, 4)] {
         for behind in [0, 1_300, 2_500] {
             let mut events = v1.play(0, change);
             events.extend(late(a1.play(0, change - behind), behind));
@@ -631,6 +631,8 @@ fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
             let case = format!("{change} {behind}");
             assert!((audio - video).abs() <= 60, "{case}: {audio} {video}");
             assert_eq!(marks(&out).len(), 1, "{case}");
+            // The segment that was open waits for the key frame.
+            assert!(behind > 0 || marks(&out) == [closed], "{case}");
         }
     }
 }
