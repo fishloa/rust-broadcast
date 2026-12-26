@@ -118,9 +118,6 @@ pub(crate) mod segmenter_tests {
             published_tracks: trunk.tracks(),
             reported_break: false,
             opened_by_break: BTreeSet::new(),
-            realign: Realign::new(Some(test_timeline_jump()), test_harness::pending_limits()),
-            long_sample: None,
-            usual_ticks: None,
             gate_video_only: false,
             pending: VecDeque::new(),
             now: stage::Instant::ZERO,
@@ -1724,48 +1721,6 @@ pub(crate) mod segmenter_tests {
             marks_after(&[(0, true), (i64::from(GOP), false)], stage::Instant::ZERO),
             [false, false]
         );
-    }
-
-    /// The last sample before a jump lasts as long as the jump when a demuxer
-    /// takes durations from the next sample; a picture that is shown that long
-    /// keeps its duration.
-    #[test]
-    fn only_a_duration_that_spans_a_jump_is_corrected() {
-        for (next_start, now_ms, expect_ms) in [(10_000, 0, 1_000), (10_000, 60_000, 10_967)] {
-            let trunk = Trunk::new(TrunkConfig::for_test().with_segment_capacity(nz(16)));
-            let writer = trunk.writer().expect("writer");
-            writer.set_tracks(vec![track_spec(TrackId::new(1))]);
-            let mut segmenter = segmenter_for(&trunk, fmp4_config());
-            let mut cursor = trunk.subscribe_segments();
-            let next = i64::from(GOP - 1) * i64::from(FRAME_DUR) + next_start * 90;
-            for frame in 0..GOP {
-                let mut sample = sample_at(frame, frame == 0);
-                if frame + 1 == GOP {
-                    let ticks = u32::try_from(next_start * 90).expect("fits");
-                    let ticks = std::num::NonZeroU32::new(ticks).expect("non-zero");
-                    sample.timing = sample.timing.map(|t| t.with_duration(ticks));
-                }
-                writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
-            }
-            let pump = |segmenter: &mut ProgramSegmenter, now| {
-                let mut events = Vec::new();
-                segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS, now);
-            };
-            pump(&mut segmenter, stage::Instant::ZERO);
-            let mut sample = sample_at(0, true);
-            sample.timing.as_mut().expect("timed").shift(next);
-            writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
-            pump(&mut segmenter, stage::Instant::from_millis(now_ms));
-            segmenter.flush(stage::Instant::from_millis(now_ms));
-            let Some(crate::trunk::SegmentCursorItem::Segment(first)) = cursor.poll() else {
-                panic!("a segment");
-            };
-            assert_eq!(
-                (first.duration.as_micros() + 500) / 1_000,
-                expect_ms,
-                "after {now_ms} ms"
-            );
-        }
     }
 
     /// The same PTS step is a jump only when the injected clock has not

@@ -79,10 +79,6 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-mod realign;
-
-use realign::Realign;
-
 use broadcast_core::stage;
 
 use broadcast_common::clock33::PTS_TIMESCALE;
@@ -937,19 +933,11 @@ pub struct ProgramSegmenter {
     /// [`SampleCursorItem::TracksChanged`]. Never read from the trunk, which
     /// may already be ahead of the cursor.
     pub published_tracks: Arc<[TrackSpec]>,
-    /// The source said that its timeline breaks: the next sample of the watched
+    /// The source said that its timeline breaks: the next sample of the leading
     /// track opens the new one, whatever its time.
     reported_break: bool,
     /// The segments that breaks opened, each until its first part is queued.
     opened_by_break: BTreeSet<u32>,
-    realign: Realign,
-    /// A sample of the watched track that lasts longer than a jump, until the
-    /// next one shows whether it does or the source's timeline jumped (a
-    /// demuxer that takes a duration from the next sample's time gives the last
-    /// sample before a jump the length of the jump).
-    long_sample: Option<(TrackId, Sample)>,
-    /// The duration of the watched track's last ordinary sample.
-    usual_ticks: Option<std::num::NonZeroU32>,
     /// Set when an fMP4 rebuild re-armed [`Self::start_gate_open`] mid-stream:
     /// the gate then holds back only video, so audio that is not part of the
     /// change keeps flowing.
@@ -1221,7 +1209,6 @@ impl ProgramSegmenter {
         now: stage::Instant,
     ) {
         if generation > self.track_generation {
-            self.push_waiting();
             let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
             let previous_moves = self.timescale_moves.clone();
             match self.apply_track_change(trunk, events, siblings, generation, now) {
@@ -1557,9 +1544,6 @@ impl ProgramSegmenter {
             published_tracks,
             reported_break: false,
             opened_by_break: BTreeSet::new(),
-            realign: Realign::new(config.timeline_jump, config.limits.pending),
-            long_sample: None,
-            usual_ticks: None,
             gate_video_only: false,
             pending: VecDeque::new(),
             now,
@@ -1716,12 +1700,16 @@ impl ProgramSegmenter {
                 if self.gap.is_some() {
                     continue;
                 }
-                if self
+                let mut matched = false;
+                for follower in self
                     .subtitle_followers
-                    .iter()
-                    .any(|f| f.source_track_id == track_id)
+                    .iter_mut()
+                    .filter(|f| f.source_track_id == track_id)
                 {
-                    self.ingest_sample(track_id, sample);
+                    follower.push(&sample);
+                    matched = true;
+                }
+                if matched {
                     continue;
                 }
                 let findings = self.observe_captions(
@@ -1834,33 +1822,67 @@ impl ProgramSegmenter {
         findings
     }
 
-    /// Place `sample` on the programme's timeline and hand it to the segmenter
-    /// or the rendition its track belongs to.
+    /// Anchor the media timeline on `sample` and push it through the
+    /// segmenter.
     fn ingest_sample(&mut self, track_id: TrackId, sample: Sample) {
-        let timescale = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id)
-            .map(|t| t.timescale);
-        let Some(timescale) = timescale else {
-            self.push_placed(track_id, sample);
+        if let Some(follower) = self
+            .followers
+            .iter_mut()
+            .find(|f| f.source_track_id == track_id)
+        {
+            let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
+            follower.push(sample, &self.leader_durations);
             return;
-        };
-        if self.leads(track_id) {
-            self.ingest_watched(track_id, sample, timescale);
-        } else {
-            if self.anchor.is_none()
-                && !self.is_followed(track_id)
-                && let Some(pts) = sample.timing.and_then(|t| t.pts())
-            {
-                self.anchor = Some(self.anchor_at(pts, timescale));
-            }
-            if let Some(sample) = self.realign.other(track_id, sample, timescale) {
-                self.push_placed(track_id, sample);
+        }
+        // Keep the internal-timeline -> source-90kHz mapping anchored
+        // (issue #1083, E): anchor on the first timed sample, and
+        // re-anchor on a genuine source-clock discontinuity so a jump
+        // in the source PTS is not smeared across every later segment
+        // boundary. This is what makes `note_segment_start` (below)
+        // report the source clock the SCTE-35 events are on, not the
+        // segmenter's own restart-from-zero timeline.
+        if let Some(pts) = sample.timing.and_then(|t| t.pts())
+            && let Some(timescale) = self
+                .published_tracks
+                .iter()
+                .find(|t| t.track_id == track_id)
+                .map(|t| t.timescale)
+            && timescale.get() > 0
+        {
+            let elapsed = self.now.saturating_duration_since(self.ingest_origin);
+            let now_us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+            let leads = self.leads(track_id);
+            let reported = leads && std::mem::take(&mut self.reported_break);
+            let re_anchor = match self.anchor {
+                None => true,
+                Some(_) => {
+                    leads && (reported || self.timeline.is_jump(track_id, &sample, None, now_us))
+                }
+            };
+            self.timeline.record(track_id, &sample, None, now_us);
+            if re_anchor {
+                let fresh = MediaAnchor {
+                    source_90k: rescale_to_90k(pts, timescale),
+                    timeline_ns: self.next_timeline_ns,
+                };
+                if self.anchor.is_none() {
+                    // No anchor at all yet: this IS the first
+                    // segment's clock, so it applies immediately.
+                    self.anchor = Some(fresh);
+                } else {
+                    // A discontinuity mid-stream. The segment being
+                    // filled right now must keep the OLD anchor (its
+                    // start really was before the jump); the new one
+                    // takes effect at the next segment boundary
+                    // (item 5).
+                    self.record_break();
+                    self.pending_anchor = Some(fresh);
+                }
             }
         }
-        for (track, sample) in self.realign.settled() {
-            self.push_placed(track, sample);
+        let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
+        if let Err(e) = self.seg.push(track_id, sample) {
+            tracing::warn!(error = %e, "driver-backed segmenter push failed");
         }
     }
 
@@ -1872,107 +1894,6 @@ impl ProgramSegmenter {
             .iter()
             .find(|t| self.timeline.watches(t.track_id))
             .is_some_and(|t| t.track_id == track_id)
-    }
-
-    /// Keep the internal-timeline to source-90kHz mapping anchored (issue
-    /// #1083, E) on the first sample of the watched track, and again on the
-    /// first one of a new timeline, so that `note_segment_start` reports the
-    /// clock the SCTE-35 events are on. The segment being filled keeps the old
-    /// anchor: its start was before the jump.
-    fn ingest_watched(&mut self, track_id: TrackId, mut sample: Sample, timescale: Timescale) {
-        if let Some(pts) = sample.timing.and_then(|t| t.pts()) {
-            let elapsed = self.now.saturating_duration_since(self.ingest_origin);
-            let now_us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
-            let reported = std::mem::take(&mut self.reported_break);
-            let jump = self.realign.has_seen(track_id)
-                && (reported || self.timeline.is_jump(track_id, &sample, None, now_us));
-            self.timeline.record(track_id, &sample, None, now_us);
-            self.push_long_sample(jump);
-            if jump {
-                self.record_break();
-                self.pending_anchor = Some(self.anchor_at(pts, timescale));
-            } else if self.anchor.is_none() {
-                self.anchor = Some(self.anchor_at(pts, timescale));
-            }
-            self.realign.watched(track_id, &mut sample, timescale, jump);
-        }
-        let ticks = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        if self.outlasts_a_jump(ticks, timescale) {
-            self.long_sample = Some((track_id, sample));
-            return;
-        }
-        self.usual_ticks = std::num::NonZeroU32::new(ticks).or(self.usual_ticks);
-        self.push_placed(track_id, sample);
-    }
-
-    fn anchor_at(&self, pts: i64, timescale: Timescale) -> MediaAnchor {
-        MediaAnchor {
-            source_90k: rescale_to_90k(pts, timescale),
-            timeline_ns: self.next_timeline_ns,
-        }
-    }
-
-    /// Whether a rendition of its own carries `track_id`.
-    fn is_followed(&self, track_id: TrackId) -> bool {
-        self.followers.iter().any(|f| f.source_track_id == track_id)
-            || self
-                .subtitle_followers
-                .iter()
-                .any(|f| f.source_track_id == track_id)
-    }
-
-    fn outlasts_a_jump(&self, ticks: u32, timescale: Timescale) -> bool {
-        self.config.timeline_jump.is_some_and(|jump| {
-            duration_from_ticks(u64::from(ticks), timescale.get()) > jump.forward_slack
-        })
-    }
-
-    /// Hand over the sample that waited for its successor, with the usual
-    /// duration when `jumped`: its own then spans the jump.
-    fn push_long_sample(&mut self, jumped: bool) {
-        let Some((track_id, mut sample)) = self.long_sample.take() else {
-            return;
-        };
-        if jumped && let (Some(timing), Some(ticks)) = (sample.timing.as_mut(), self.usual_ticks) {
-            *timing = timing.with_duration(ticks);
-        }
-        self.push_placed(track_id, sample);
-    }
-
-    /// Hand over every sample that still waits, because nothing more comes to
-    /// decide about it.
-    fn push_waiting(&mut self) {
-        self.push_long_sample(false);
-        for (track, sample) in self.realign.release() {
-            self.push_placed(track, sample);
-        }
-    }
-
-    fn push_placed(&mut self, track_id: TrackId, sample: Sample) {
-        let mut subtitles = false;
-        for follower in self
-            .subtitle_followers
-            .iter_mut()
-            .filter(|f| f.source_track_id == track_id)
-        {
-            follower.push(&sample);
-            subtitles = true;
-        }
-        if subtitles {
-            return;
-        }
-        let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
-        if let Some(follower) = self
-            .followers
-            .iter_mut()
-            .find(|f| f.source_track_id == track_id)
-        {
-            follower.push(sample, &self.leader_durations);
-            return;
-        }
-        if let Err(e) = self.seg.push(track_id, sample) {
-            tracing::warn!(error = %e, "driver-backed segmenter push failed");
-        }
     }
 
     /// Record a source-clock break: close the open segment and mark the next
@@ -2344,7 +2265,6 @@ impl ProgramSegmenter {
     /// Returns `(parts_published, segments_published)` from this call.
     pub fn flush(&mut self, now: stage::Instant) -> (usize, usize) {
         self.now = now;
-        self.push_waiting();
         if let Err(e) = self.seg.finish() {
             tracing::warn!(error = %e, "driver-backed segmenter flush failed");
         }
@@ -2387,12 +2307,8 @@ impl ProgramSegmenter {
         if self.followers.is_empty() && self.subtitle_followers.is_empty() {
             return;
         }
-        for (index, segment) in segments.iter().enumerate() {
-            let seq = segment.segment_seq.value();
-            self.remember_leader_duration(seq, segment.duration);
-            if index == 0 && self.mark_next_discontinuous {
-                self.mark_renditions(seq);
-            }
+        for segment in segments {
+            self.remember_leader_duration(segment.segment_seq.value(), segment.duration);
         }
     }
 

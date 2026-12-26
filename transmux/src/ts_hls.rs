@@ -241,6 +241,9 @@ struct DeferredCut {
     /// The boundary: where the next segment starts, in seconds from the
     /// anchor's first sample.
     next_start_secs: f64,
+    /// The boundary is a break in the timeline: the next segment opens a new
+    /// one.
+    breaks: bool,
 }
 
 /// The two times a [`StreamingTsHlsSegmenter`] is given: the caller owns both
@@ -379,6 +382,9 @@ pub struct StreamingTsHlsSegmenter {
     /// Explicit discontinuity: when `true` the *next* cut is marked
     /// discontinuous. Reset to `false` after each cut.
     pending_discontinuity: bool,
+    /// The timeline breaks before the anchor's next sample, which closes the
+    /// open segment and opens the discontinuous one.
+    break_at_next: bool,
     /// Which anchor pictures may open a segment ([`SegmentCutPolicy`]).
     cut_policy: SegmentCutPolicy,
     /// [`SegmentCutPolicy::IdrOnly`] only: no IDR has been seen since the
@@ -568,6 +574,7 @@ impl StreamingTsHlsSegmenter {
             anchor_clock: MediaClock::new(),
             origin_secs: None,
             pending_discontinuity: false,
+            break_at_next: false,
             cut_policy: SegmentCutPolicy::AnyRap,
             awaiting_idr: false,
             discontinuity_at_resync: false,
@@ -782,12 +789,13 @@ impl StreamingTsHlsSegmenter {
         }
 
         if idx == self.anchor
-            && is_cut_point(
-                !self.tracks[self.anchor].pending.is_empty(),
-                self.opens_segment(&sample),
-                self.anchor_pending_dur,
-                self.target_ticks,
-            )
+            && (self.break_at_next
+                || is_cut_point(
+                    !self.tracks[self.anchor].pending.is_empty(),
+                    self.opens_segment(&sample),
+                    self.anchor_pending_dur,
+                    self.target_ticks,
+                ))
         {
             self.cut_or_defer()?;
         }
@@ -819,7 +827,9 @@ impl StreamingTsHlsSegmenter {
     /// Cut now, or hold the cut while an audio track still lags the boundary
     /// ([`DeferredCut`]).
     fn cut_or_defer(&mut self) -> Result<()> {
+        let breaks = core::mem::take(&mut self.break_at_next);
         self.complete_deferred()?;
+        self.break_at_next = breaks;
         let anchor = self.anchor;
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let next_start_ticks = self.tracks[anchor].base_decode + self.anchor_pending_dur;
@@ -831,6 +841,7 @@ impl StreamingTsHlsSegmenter {
             anchor_split: self.tracks[anchor].pending.len(),
             closed_anchor_dur: self.anchor_pending_dur,
             next_start_secs,
+            breaks: core::mem::take(&mut self.break_at_next),
         });
         self.anchor_pending_dur = 0;
         Ok(())
@@ -1183,7 +1194,10 @@ impl StreamingTsHlsSegmenter {
         }
 
         let discontinuous = self.pending_discontinuity;
-        self.pending_discontinuity = false;
+        self.pending_discontinuity = match deferred {
+            Some(cut) => cut.breaks,
+            None => core::mem::take(&mut self.break_at_next),
+        };
 
         // Drop the flushed prefix of each track's pending buffer and advance
         // its base_decode past it.
@@ -1303,14 +1317,14 @@ impl Stage for StreamingTsHlsSegmenter {
             }
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
-            MuxInput::Discontinuity { .. } => {
-                if self.cut_policy != SegmentCutPolicy::IdrOnly
-                    && !self.pending_discontinuity
-                    && !self.tracks[self.anchor].pending.is_empty()
-                {
-                    self.flush_inner()?;
+            MuxInput::Discontinuity { track } => {
+                let anchor = &self.tracks[self.anchor];
+                let follows_anchor = track.is_some_and(|t| t != anchor.spec.track_id);
+                if self.cut_policy == SegmentCutPolicy::IdrOnly || anchor.pending.is_empty() {
+                    self.mark_discontinuity();
+                } else if !(follows_anchor && self.pending_discontinuity) {
+                    self.break_at_next = true;
                 }
-                self.mark_discontinuity();
                 Ok(())
             }
             MuxInput::Flush => self.flush_inner(),
