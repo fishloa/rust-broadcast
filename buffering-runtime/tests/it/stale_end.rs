@@ -227,7 +227,7 @@ fn every_sample_of_one_corrupt_pes_is_one_stray() {
             let case = format!("{when} by {by}, chunks {chunks}");
             assert!(p.pauses.is_empty(), "{case}: {:?}", p.pauses);
             assert_eq!(p.c.state(), State::Playing, "{case}");
-            if chunks || when > 0 {
+            if chunks {
                 assert!(
                     p.starts[0].0 <= START_FILL + 2 * PES,
                     "{case}: {:?}",

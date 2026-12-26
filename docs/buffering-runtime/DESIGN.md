@@ -76,7 +76,7 @@ There is no separate "Starved" event: a starvation is a `Pause` with reason NoDa
 
 *Slots.* At `max_tracks` a new track takes the slot of the unregistered track silent longest, once that one has been silent for `track_silence_timeout` plus the longest interval it ever showed, or for the whole granularity memory if it only ever delivered once. Silence is measured to the previous report on any track, refused ones included, so a global gap ends nobody.
 
-Known limits: a first end that is too low by less than 30 s, with no PCR jump near it, still starts playout that far before the held media (it cannot be told from a coarse first delivery); a corrupt PCR during a fill restarts that fill. Tests: `buffering-runtime/tests/it/stale_end.rs`, `broadcast-client/tests/it/stale_clock.rs`.
+Known limits: a first end that is too low by less than 30 s, with no PCR jump near it, still starts playout that far before the held media (it cannot be told from a coarse first delivery); a corrupt PCR during a fill, or without PCRs a corrupt end of the feeding track, restarts that fill. Tests: `buffering-runtime/tests/it/stale_end.rs`, `broadcast-client/tests/it/stale_clock.rs`.
 
 *Through `broadcast-client`* (a 40 s capture through a real session, before the change): a restart with a straggler and a corrupt first PTS cost about 1.9 s and 1.2 s, never an unbounded pause, with the timeline-jump detector on or off, because the demuxer reports the jump and the client withholds ends until a join point; 40 audio PIDs in 40 s played through, because the client unregisters; the target stayed at 2.94 s after the PCRs stopped; 20 corrupt PCRs caused 15 pauses. The last two are gone.
 
