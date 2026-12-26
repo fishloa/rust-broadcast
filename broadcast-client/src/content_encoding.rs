@@ -15,7 +15,6 @@ const X_GZIP: &str = "x-gzip";
 const GZIP: &str = "gzip";
 const X_COMPRESS: &str = "x-compress";
 const COMPRESS: &str = "compress";
-const MAX_NAME_CHARS: usize = 32;
 
 /// The first coding of `headers` that is not `identity`, lower-cased, with the `x-` aliases of
 /// RFC 9110 §8.4.1.3 spelled as `gzip` and `compress`; `None` when the body is as the server
@@ -33,7 +32,7 @@ pub(crate) fn refused(headers: &HeaderMap) -> Option<String> {
         .map(|name| match name.as_str() {
             X_GZIP => String::from(GZIP),
             X_COMPRESS => String::from(COMPRESS),
-            _ => name.chars().take(MAX_NAME_CHARS).collect(),
+            _ => name,
         })
 }
 
@@ -94,15 +93,6 @@ mod tests {
         assert_eq!(
             refused(&map(&["deflate, gzip"])).as_deref(),
             Some("deflate")
-        );
-    }
-
-    #[test]
-    fn a_long_name_is_cut() {
-        let long = "a".repeat(200);
-        assert_eq!(
-            refused(&map(&[&long])).map(|n| n.len()),
-            Some(MAX_NAME_CHARS)
         );
     }
 
