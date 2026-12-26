@@ -2830,6 +2830,186 @@ mod program_registry_tests {
         assert!(missed.is_empty(), "reconnects that lost a run: {missed:?}");
     }
 
+    const RETAINED_WINDOW: usize = 4;
+
+    fn reconnecting_route() -> RouteHandle {
+        RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(4))
+                .with_part_target(Duration::from_millis(500))
+                .with_window_segments(RETAINED_WINDOW),
+        )
+    }
+
+    /// One session of `segments` segments that then ends.
+    fn session(route: &RouteHandle, segments: u32) -> std::sync::Weak<Trunk> {
+        let trunk = route.publish_new_program(SPTS_PROGRAM_ID);
+        route.set_init(SPTS_PROGRAM_ID, vec![0xA1; 4]);
+        route.set_track_specs(SPTS_PROGRAM_ID, vec![video_spec(TrackId::new(1))]);
+        for seq in 1..=segments {
+            route
+                .add_segment(SPTS_PROGRAM_ID, seg(seq, Duration::from_secs(4)))
+                .expect("add_segment");
+        }
+        route.release_program(SPTS_PROGRAM_ID, &trunk);
+        Arc::downgrade(&trunk)
+    }
+
+    fn live(trunks: &[std::sync::Weak<Trunk>]) -> usize {
+        trunks.iter().filter(|t| t.strong_count() > 0).count()
+    }
+
+    /// One full window plus one segment of [`reconnecting_route`].
+    const RETENTION: Duration = Duration::from_secs(20);
+
+    /// #5246: a replaced session is served right after the swap and until its time is up, then
+    /// freed and no longer listed, though its successor never publishes and nobody asks.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_successor_does_not_keep_the_replaced_session() {
+        let route = Arc::new(reconnecting_route());
+        let app = crate::testutil::app_with(&route, Arc::new(crate::output::dash::DashOutput));
+        let old = session(&route, 2);
+        let _silent = session(&route, 0);
+        let segment = "/cam/seg-1-2.m4s";
+        let ok = axum::http::StatusCode::OK;
+
+        tokio::time::sleep(RETENTION - Duration::from_millis(100)).await;
+        assert_eq!(crate::testutil::get_bytes(&app, segment).await.0, ok);
+        let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
+        assert_eq!(status, ok);
+        assert_eq!(String::from_utf8_lossy(&mpd).matches("<Period").count(), 2);
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(old.strong_count(), 0, "the replaced session is freed");
+        assert_eq!(
+            crate::testutil::get_bytes(&app, segment).await.0,
+            axum::http::StatusCode::NOT_FOUND
+        );
+        let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
+        assert_eq!(status, ok);
+        assert_eq!(
+            String::from_utf8_lossy(&mpd).matches("<Period").count(),
+            1,
+            "nothing that is no longer served stays listed"
+        );
+    }
+
+    /// #5246: every segment the window lists is served by the session that cut it, over many
+    /// swaps, and the sessions that cut none of them are gone.
+    #[tokio::test]
+    async fn every_listed_segment_is_served_across_many_swaps() {
+        let route = Arc::new(reconnecting_route());
+        let app = crate::testutil::app_with(&route, Arc::new(crate::output::dash::DashOutput));
+        let mut trunks = Vec::new();
+        for _ in 0..50 {
+            trunks.push(session(&route, 1));
+            let serving = route.serving(SPTS_PROGRAM_ID).expect("published");
+            let window = serving.dash_window_segments();
+            assert_eq!(window.len(), trunks.len().min(RETAINED_WINDOW));
+            for segment in &window {
+                let path = format!("/cam/seg-1-{}.m4s", segment.public_seq);
+                let (status, _) = crate::testutil::get_bytes(&app, &path).await;
+                assert_eq!(status, axum::http::StatusCode::OK, "{path}");
+            }
+            assert_eq!(live(&trunks), window.len());
+            let evicted = window[0].public_seq.checked_sub(2);
+            if let Some(evicted) = evicted.filter(|n| *n > 0) {
+                let (status, _) =
+                    crate::testutil::get_bytes(&app, &format!("/cam/seg-1-{evicted}.m4s")).await;
+                assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+            }
+        }
+    }
+
+    /// #5246: a request in flight on a program that is replaced under it still finds the older
+    /// session its window lists, without keeping that session alive itself.
+    #[test]
+    fn a_request_on_a_replaced_program_finds_what_its_successor_retains() {
+        let route = reconnecting_route();
+        let first = session(&route, 1);
+        let _second = session(&route, 1);
+        let in_flight = route.serving(SPTS_PROGRAM_ID).expect("published");
+        let _third = session(&route, 1);
+        assert_eq!(in_flight.retained_servings().len(), 1);
+        assert_eq!(in_flight.dash_window_segments().len(), 2);
+        session(&route, RETAINED_WINDOW as u32);
+        assert_eq!(
+            route
+                .serving(SPTS_PROGRAM_ID)
+                .unwrap()
+                .dash_window_segments()
+                .len(),
+            4
+        );
+        assert_eq!(first.strong_count(), 0);
+        assert_eq!(in_flight.dash_window_segments().len(), 1);
+        assert!(in_flight.retained_servings().is_empty());
+    }
+
+    /// #5246: replacing the route itself, over and over, frees the sessions too, and the
+    /// numbering keeps counting.
+    #[test]
+    fn replaced_routes_free_their_sessions() {
+        let mut route = reconnecting_route();
+        let mut trunks = vec![session(&route, 1)];
+        let mut newest = 1;
+        for _ in 0..50 {
+            let next = reconnecting_route();
+            next.continue_from(&route);
+            trunks.push(session(&next, 1));
+            route.retire();
+            route = next;
+            let first = route.window_segments(SPTS_PROGRAM_ID)[0].public_seq;
+            assert!(first > newest);
+            newest = first;
+        }
+        assert!(live(&trunks) <= RETAINED_WINDOW + 2, "{}", live(&trunks));
+        session(&route, RETAINED_WINDOW as u32);
+        let serving = route.serving(SPTS_PROGRAM_ID).expect("published");
+        assert_eq!(serving.dash_window_segments().len(), RETAINED_WINDOW);
+        assert_eq!(live(&trunks), 0, "a full window later none is left");
+    }
+
+    /// #5246: a program of the replaced route that is never announced again is freed when its
+    /// time is up, and still numbers above what it showed if it does come back.
+    #[tokio::test(start_paused = true)]
+    async fn a_program_that_never_returns_after_a_replace_is_freed() {
+        let old = reconnecting_route();
+        let gone = session(&old, 2);
+        let new = reconnecting_route();
+        new.continue_from(&old);
+        old.retire();
+        drop(old);
+        tokio::time::sleep(RETENTION - Duration::from_millis(100)).await;
+        assert!(gone.strong_count() > 0);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(gone.strong_count(), 0);
+        session(&new, 1);
+        assert_eq!(new.window_segments(SPTS_PROGRAM_ID)[0].public_seq, 4);
+        let serving = new.serving(SPTS_PROGRAM_ID).expect("published");
+        assert_eq!(serving.dash_window_segments().len(), 1);
+    }
+
+    /// #5246: with a recorder, every run is archived across many swaps and no more Trunks stay
+    /// than without one.
+    #[tokio::test]
+    async fn a_recorded_route_frees_its_sessions_and_archives_every_run() {
+        const SESSIONS: u32 = 30;
+        let tmp = dvr_test_dir("swaps");
+        let route = reconnecting_route()
+            .with_name("swaps")
+            .with_dvr(dvr_config(&tmp, None).with_retention_periods(SESSIONS as usize));
+        let mut trunks = Vec::new();
+        for _ in 0..SESSIONS {
+            trunks.push(session(&route, 1));
+            route.drain_dvr().await;
+        }
+        assert!(live(&trunks) <= RETAINED_WINDOW + 2, "{}", live(&trunks));
+        let seqs = archived_seqs(&tmp, "swaps");
+        let expected: Vec<u32> = (0..SESSIONS).map(|n| 2 * n + 1).collect();
+        assert_eq!(seqs, expected, "one segment a run, each open one skipped");
+    }
+
     /// Read a Prometheus counter value by name+route label (0.0 if absent).
     fn dvr_failed_metric(route_label: &str) -> f64 {
         crate::prometheus::install()

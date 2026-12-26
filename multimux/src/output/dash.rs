@@ -193,22 +193,22 @@ fn render_mpd_at_with_flavour(
     flavour: DashFlavour,
 ) -> Option<String> {
     let program = crate::route::SPTS_PROGRAM_ID;
-    let serving = route.serving(program);
-    let window = route.dash_window_segments(program);
-    let state = serving.as_ref()?.dash_state();
-    let context = serving.as_ref().map(|s| RouteDash { serving: s });
+    let serving = route.serving(program)?;
+    let context = RouteDash {
+        serving: &serving,
+        retained: serving.retained_servings(),
+    };
+    let window = serving.dash_window_segments();
     dash_runtime::server::render_mpd_at(
         route.name(),
-        state,
+        serving.dash_state(),
         &window,
         origin,
         route.target_duration(),
         route.part_target(),
         MPD_MIN_BUFFER_TIME,
         flavour,
-        context
-            .as_ref()
-            .map(|c| c as &dyn dash_runtime::server::DashServing),
+        Some(&context),
         &broadcast_client::Config::for_profile(
             broadcast_core::Profile::Server,
             broadcast_client::SourceKind::Auto,
@@ -225,6 +225,8 @@ fn render_mpd_at_with_flavour(
 /// replaced programs and the program's own first Period.
 struct RouteDash<'a> {
     serving: &'a crate::route::ProgramServing,
+    /// Held from before the window is read until the MPD is rendered.
+    retained: Vec<Arc<crate::route::ProgramServing>>,
 }
 
 impl dash_runtime::server::DashServing for RouteDash<'_> {
@@ -233,8 +235,9 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
         instance: u64,
         segment: media_plane::ids::SegmentSeq,
     ) -> Option<Vec<TrackSpec>> {
-        self.serving
-            .retained_serving(instance)
+        self.retained
+            .iter()
+            .find(|retained| retained.ll_hls().instance() == instance)
             .map(|retained| retained.track_specs_at(segment))
     }
 
