@@ -9,7 +9,7 @@
 //!
 //! # Reference pages
 //!
-//! - [`pages::coverage`]: media-plane
+//! - [`pages::coverage`]: layers, damage semantics, standards and design notes
 //!
 //! # Quickstart
 //!

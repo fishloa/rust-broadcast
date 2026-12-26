@@ -1,6 +1,6 @@
 # tshttp-runtime (deprecated)
 
-`tshttp-runtime` moved to `broadcast-client` as the TS-over-HTTP source of [`broadcast_client::Session`](https://docs.rs/broadcast-client/latest/broadcast_client/struct.Session.html). The crate was absorbed in the same wave; its crates.io page gave no hint of the move, so this 0.2.0 release is a tombstone with documentation only and no dependencies or code.
+`tshttp-runtime` moved to `broadcast-client` as the TS-over-HTTP source of [`broadcast_client::Session`](https://docs.rs/broadcast-client/latest/broadcast_client/session/struct.Session.html). The crate was absorbed in the same wave; its crates.io page gave no hint of the move, so this 0.2.0 release is a tombstone with documentation only and no dependencies or code.
 
 Migrate by configuring `broadcast-client` with `SourceKind::TsHttp`:
 
