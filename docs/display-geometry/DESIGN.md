@@ -522,12 +522,13 @@ cares about shape listens to `DisplayChanged` alone.
   H.264/H.265 - **two systems, two answers (sources: `private/specs-verified/mpeg/transmux/codec/afd-bar-data.md` §4b and Gaps):**
   *DVB* (ETSI TS 101 154 §B.7/§B.8a): carriage only, **no persistence rule**.
   *ATSC / SCTE* (ANSI/SCTE 128-1 §8.2.4, which ATSC A/72 Part 1 §7.4.2 and A/341 §6.4.2 defer to, printed p. 21):
-  an AFD stays in effect up to the next SRAP or another AFD value; a receiver
-  reading a sequence start with no AFD takes the active format to be the
-  coded frame (AFD '1000'), and under §8.2.3 bar data absent at an SRAP
-  means the picture area reaches the coded frame's full height and width
-  unless AFD data says otherwise. An SRAP picture is an I- or IDR-picture in
-  an SRAP Access Unit (§5.2; SRAP composition is in SCTE 128 Part 2, not held).
+  an AFD stays in effect until the next SRAP or another AFD value, and a
+  receiver is to read a sequence start with no AFD as the active format being
+  the coded frame (AFD '1000'). Under §8.2.3, bar data absent at an SRAP
+  means, unless AFD data says otherwise, that the picture area reaches the
+  coded frame's full height and width. An SRAP picture is an I- or
+  IDR-picture in an SRAP Access Unit (§5.2; SRAP composition is in SCTE 128
+  Part 2, not held).
   **Resolution (supersedes the earlier "sticky, no reset at IDR" proposal and closes owner question Q5):** the demuxer
   takes an `AfdPersistence` policy, because the two systems disagree and a stream does not say which one it is:
   `UntilReplaced` (**default**; DVB, where nothing is specified; also what the consuming player asked for, so the

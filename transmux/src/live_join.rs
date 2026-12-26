@@ -18,8 +18,8 @@
 //! - **H.264 recovery point** ([`RapKind::RecoveryPoint`]) is the open-GOP
 //!   random access point broadcast streams use instead; decoding from it may
 //!   need pictures that are not in the decoded picture buffer, and output is
-//!   only correct, or approximately so, from the
-//!   recovery point in output order — so it is **not necessarily
+//!   correct or approximately correct only from the recovery point in
+//!   output order — so it is **not necessarily
 //!   self-contained**. An SPS plus an I slice without either signal is the
 //!   pragmatic fallback ([`RapKind::SpsIntra`]).
 //! - **H.265 BLA / CRA** ([`RapKind::Bla`], [`RapKind::Cra`]): the first

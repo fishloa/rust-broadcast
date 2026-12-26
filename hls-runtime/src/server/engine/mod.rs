@@ -156,8 +156,9 @@ const FUTURE_PART_SEGMENT_BOUND: u32 = 2;
 /// Target Duration when that is under one second, and 3 otherwise. Expressed against the part target in milliseconds.
 const ADVANCE_PART_LIMIT_NUMERATOR: u64 = 3;
 
-/// RFC 8216bis §6.2.5.2 (SHOULD): a `_HLS_msn` beyond the last Media
-/// Sequence Number in the current Playlist plus two should be rejected rather than always blocking to the caller's
+/// RFC 8216bis §6.2.5.2 (SHOULD): a `_HLS_msn` in excess of the last Media
+/// Segment's Media Sequence Number in the current Playlist plus two should be
+/// rejected rather than always blocking to the caller's
 /// timeout — a legitimate client only ever asks for the segment/part right
 /// after the one it already has, so anything more than two segments beyond
 /// the current last closed segment is either a malfunctioning client or abuse.

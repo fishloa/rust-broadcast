@@ -390,8 +390,8 @@ pub fn ac3_decrypt_frame(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], frame: &[u8]
 ///
 /// The reset is what the independent oracle shows
 /// (`../fixtures/crypto/sample-aes-eac3/`): ffmpeg decodes the reset reference 9/9
-/// audio frames the same as clear, but passes the carried-IV variant only once
-/// (1/9), and
+/// audio frames the same as clear, but decrypts only 1 of the 9 carried-IV
+/// frames, and
 /// Bento4's `mp4hls` output matches the reset reference byte for byte. See that
 /// fixture's `PROVENANCE.md` / `bento4/proof.log`.
 ///

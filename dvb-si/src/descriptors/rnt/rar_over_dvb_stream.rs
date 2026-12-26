@@ -3,8 +3,8 @@
 //!
 //! Encapsulates a RAR (resolution authority record) for a CRID authority whose
 //! data is found on a DVB stream. Permitted in the CRID authority descriptor
-//! loop of an RNT section (Table 4); tag 0x40 here takes the meaning given to
-//! it by EN 300 468 out of use when the tag appears inside an RNT
+//! loop of an RNT section (Table 4); tag 0x40 here replaces the definition
+//! EN 300 468 gives that tag when the tag appears inside an RNT
 //! (`network_name_descriptor` in SI).
 
 use crate::descriptors::mjd_time::{MJD_BCD_LEN, MjdBcdTime};

@@ -2,8 +2,8 @@
 //!
 //! The Resolution provider Notification Table (ETSI TS 102 323 V1.4.1 §5.2)
 //! reuses the SI tag space except for three tags: Table 4 (clause 5.3.3.1)
-//! NOTE 2 — the tag values 0x40 to 0x42 inclusive in the table take over the
-//! EN 300 468 meaning of those descriptor tags, but only inside the RNT
+//! NOTE 2 — the tag values 0x40 to 0x42 inclusive in the table replace the
+//! EN 300 468 definition of those descriptor tags, but only inside the RNT
 //! table. So RNT tag 0x40
 //! is `RAR_over_DVB_stream_descriptor` (not `network_name`), 0x41
 //! `RAR_over_IP_descriptor` (not `service_list`) and 0x42 `RNT_scan_descriptor`

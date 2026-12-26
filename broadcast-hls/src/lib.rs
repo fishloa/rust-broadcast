@@ -1334,7 +1334,7 @@ pub struct LowLatencyConfig {
     pub hold_back: Option<DecimalSeconds>,
     /// `CAN-SKIP-DATERANGES` attribute of `#EXT-X-SERVER-CONTROL`
     /// (RFC 8216bis §4.4.3.8) — `YES` when the server's Playlist Delta
-    /// Updates (§6.2.5.1) also drop superseded `#EXT-X-DATERANGE` tags, not
+    /// Updates (§6.2.5.1) also leave out older `#EXT-X-DATERANGE` tags, not
     /// only Media Segments. REQUIRES the
     /// presence of [`Self::can_skip_until`]; the renderer suppresses this
     /// attribute when that field is `None` regardless of this value.
