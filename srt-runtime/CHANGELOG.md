@@ -12,14 +12,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SocketStats::send_dropped` and `LinkCounts::send_dropped`: sent packets the sender gave up on (#5286).
 - `ListenerLimits::{key_failures_per_peer, key_failure_window}` with their `with_*` setters, and `SrtListener::key_requests_refused` (#5187).
 
 ### Changed
 
+- Behaviour change for senders: a retransmission goes out before queued new data (draft §4.8.2), where it used to wait behind it. With `max_bw` 20 % above the stream's rate and 10 % loss a receiver got 41 % of the packets; it now gets 99.98 %. A retransmission older than 1.25 times the latency, which can no longer be played, lets new data pass when Too-Late Packet Drop is negotiated, so a stream is back one latency after an outage; it took up to several seconds. The retransmission timeout no longer resends packets that are still waiting for their first transmission (#5286).
+- Behaviour change for senders: with Too-Late Packet Drop negotiated, a sent packet that is not acknowledged after 1.25 times the latency, and at least one second, is dropped when newer data comes or the send window is full (draft §4.6). It used to stay until acknowledged, so a dead path filled the window (8192 packets) and stopped the application's sends. The last packets of a stream are kept and retransmitted as before, and a packet that was never sent is never dropped (#5286).
+- A rendezvous sends the configured Stream ID when this side is the Initiator, as libsrt does, and reports the peer's in `NegotiatedParams::stream_id`; it was ignored. The cookie contest decides which side that is, so configure it on both sides (#5286).
 - Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
 
 ### Fixed
 
+- `HandshakePacket` refuses to serialise extension contents that are not whole 4-byte words (`Error::InvalidField`); it wrote a length one word short, which the peer could not parse (#5286).
 - A clean close lost what the receiver held for its play time, about one latency (120 ms) of the stream, without a report (#5187). A SHUTDOWN now ends sending at once and receiving once every packet that arrived before it has been delivered at its play time; `LinkEnd::PeerShutdown` and the `None` of `SrtSocket::recv` follow the last one. A packet not due one latency after the SHUTDOWN is delivered then, and a gap nothing can fill any more is reported as damage, also without Too-Late Packet Drop. The draft (§4.3, §3.2.7) does not say what becomes of these packets; they are acknowledged, and the sender's `close` returned only because they were.
 - `SocketStats::late_dropped` and `SocketStats::too_late_dropped` count again; they had stayed zero since the link engine took over the counting.
 

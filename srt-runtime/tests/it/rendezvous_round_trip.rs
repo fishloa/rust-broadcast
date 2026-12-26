@@ -82,8 +82,12 @@ fn run_rendezvous(a: &mut RendezvousHandshake, b: &mut RendezvousHandshake) {
 
 #[test]
 fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
-    let config_a = crate::handshake_config().with_latency(Duration::from_millis(180));
-    let config_b = crate::handshake_config().with_latency(Duration::from_millis(250));
+    let config_a = crate::handshake_config()
+        .with_latency(Duration::from_millis(180))
+        .with_stream_id(Some("of the responder".into()));
+    let config_b = crate::handshake_config()
+        .with_latency(Duration::from_millis(250))
+        .with_stream_id(Some("live/camera-1".into()));
 
     let mut a = RendezvousHandshake::new(
         PEER_A_SOCKET_ID,
@@ -128,6 +132,9 @@ fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
     assert_eq!(a_params.latency, Duration::from_millis(250));
     assert_eq!(b_params.latency, Duration::from_millis(250));
     assert_eq!(a_params.latency, b_params.latency);
+
+    assert_eq!(a_params.stream_id.as_deref(), Some("live/camera-1"));
+    assert_eq!(b_params.stream_id.as_deref(), Some("live/camera-1"));
 }
 
 #[test]

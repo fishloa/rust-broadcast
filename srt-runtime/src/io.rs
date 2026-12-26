@@ -662,6 +662,7 @@ struct Counters {
     deliver_dropped: AtomicU64,
     late_dropped: AtomicU64,
     too_late_dropped: AtomicU64,
+    send_dropped: AtomicU64,
     rx_oversize: AtomicU64,
 }
 
@@ -691,6 +692,9 @@ pub struct SocketStats {
     /// play time (§4.6, too-late packet drop). Each one is a delivered
     /// stream's payload that no retransmission can recover.
     pub too_late_dropped: u64,
+    /// Packets this side sent and gave up on: not acknowledged after 1.25 times the latency, and
+    /// at least one second, when newer data came (§4.6). The peer has played on without them.
+    pub send_dropped: u64,
     /// Datagrams larger than [`IoConfig::max_datagram`], dropped rather than
     /// truncated.
     pub rx_oversize: u64,

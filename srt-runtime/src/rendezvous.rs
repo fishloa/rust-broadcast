@@ -65,11 +65,14 @@
 //!   unlike the Caller-Listener flood-protection cookie) — consistent with
 //!   the cookie's role here being mutual identification/contest, not a
 //!   flood-protection echo-token.
-//! - **No Stream ID / Group Membership exchange.** Neither extension is
-//!   mentioned anywhere in §4.3.2; unlike
-//!   [`crate::handshake_sm::NegotiatedParams`] from the Caller-Listener flow,
-//!   this engine never sends them and always reports `stream_id: None`,
-//!   `group: None` — flagged rather than fabricated.
+//! - **Stream ID.** §4.3 lists the Stream ID among the extensions of every
+//!   handshake, requests come from the Initiator, and §4.3.2 says no more. The
+//!   Initiator sends its configured Stream ID with its HSREQ, as libsrt does,
+//!   and the Responder reports it in [`NegotiatedParams::stream_id`]. Which
+//!   side is the Initiator is the cookie contest's choice, so a Stream ID that
+//!   must arrive is configured on both sides: that of the Responder is not sent.
+//! - **No Group Membership exchange.** It is not mentioned in §4.3.2: a
+//!   configured group is not sent and `group` is always `None`.
 //! - **Latency/flags reconciliation.** §4.3.2 does not restate the
 //!   greater-latency / AND-flags rule from §4.3.1.2, but it is a property of
 //!   the Handshake Extension Message itself (§3.2.1.1), not of the flow that
@@ -273,6 +276,15 @@ fn parse_peer_hs_ext(hp: &HandshakePacket<'_>) -> Result<PeerHsExt> {
     Ok(found)
 }
 
+/// The Stream ID sent with an HSREQ; one that cannot be read is no reason to
+/// refuse the connection.
+fn peer_stream_id(hp: &HandshakePacket<'_>) -> Option<alloc::string::String> {
+    hp.extensions
+        .iter()
+        .find(|block| block.ext_type == ExtensionType::Sid)
+        .and_then(|block| block.as_stream_id().ok())
+}
+
 /// A driveable, symmetric SRT Rendezvous handshake
 /// (`draft-sharabayko-srt-01` §4.3.2). See the module docs for the state
 /// machine and the design decisions not explicit in the curated rules.
@@ -289,6 +301,7 @@ pub struct RendezvousHandshake {
     /// The peer's `MTU` and `Maximum Flow Window Size` (§3.2.1), from the
     /// packet that carried its Handshake Extension Message.
     peer_limits: Option<(u32, u32)>,
+    peer_stream_id: Option<alloc::string::String>,
     retransmit: Retransmit,
     clock: WireClock,
     negotiated: Option<NegotiatedParams>,
@@ -339,6 +352,7 @@ impl RendezvousHandshake {
             peer_cookie: 0,
             peer_hs_msg: None,
             peer_limits: None,
+            peer_stream_id: None,
             retransmit: Retransmit::default(),
             clock: WireClock::default(),
             negotiated: None,
@@ -646,6 +660,7 @@ impl RendezvousHandshake {
                 // CONCLUSION+HSRSP.
                 self.peer_hs_msg = Some(msg);
                 self.peer_limits = Some((hp.mtu, hp.max_flow_window_size));
+                self.peer_stream_id = peer_stream_id(hp);
                 #[cfg(feature = "crypto")]
                 if let Some(rejected) = self.accept_peer_crypto(hp) {
                     return Ok(rejected);
@@ -733,6 +748,7 @@ impl RendezvousHandshake {
                     PeerHsExt::HsReq(msg) => {
                         self.peer_hs_msg = Some(msg);
                         self.peer_limits = Some((hp.mtu, hp.max_flow_window_size));
+                        self.peer_stream_id = peer_stream_id(hp);
                         #[cfg(feature = "crypto")]
                         if let Some(rejected) = self.accept_peer_crypto(hp) {
                             return Ok(rejected);
@@ -822,8 +838,7 @@ impl RendezvousHandshake {
     }
 
     /// Builds and sends a CONCLUSION: `ext_type` picks HSREQ/HSRSP, or `None`
-    /// for the extension-less greeting (§4.3.2.2, L2286-2288: no Stream ID /
-    /// Group Membership is ever attached — see module docs).
+    /// for the extension-less greeting (§4.3.2.2, L2286-2288).
     fn send_conclusion(&mut self, ext_type: Option<ExtensionType>) -> Result<Vec<HandshakeOutput>> {
         let ext_contents = match ext_type {
             None => None,
@@ -834,8 +849,13 @@ impl RendezvousHandshake {
                     receiver_tsbpd_delay: self.config.latency,
                     sender_tsbpd_delay: self.config.latency,
                 };
+                let stream_id = self
+                    .config
+                    .stream_id
+                    .as_deref()
+                    .filter(|_| ext_type == Some(ExtensionType::HsReq));
                 Some(handshake_sm::ConclusionExtensionContents::new(
-                    hs_msg, None, None,
+                    hs_msg, stream_id, None,
                 ))
             }
         };
@@ -941,8 +961,10 @@ impl RendezvousHandshake {
             peer_socket_id: self.peer_socket_id,
             mtu: self.config.mtu.min(peer_mtu),
             max_flow_window_size: self.config.max_flow_window_size.min(peer_mfw),
-            // §4.3.2 never mentions a Stream ID / Group Membership exchange.
-            stream_id: None,
+            stream_id: match self.role {
+                Some(RendezvousRole::Initiator) => self.config.stream_id.clone(),
+                _ => self.peer_stream_id.clone(),
+            },
             group: None,
             #[cfg(feature = "crypto")]
             sek: {

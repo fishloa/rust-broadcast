@@ -89,6 +89,8 @@ struct SentPacket {
     /// The timestamp of the first transmission, carried unchanged by every retransmission
     /// (`draft-sharabayko-srt-01` §4.5: it is the packet's origin time).
     timestamp: SrtTimestamp,
+    /// The instant `timestamp` was taken from.
+    submitted_at: Instant,
     /// Resend counter (rule 18): incremented on every retransmission.
     resend_count: u32,
     /// This packet's retransmission is already in the driver's outbound
@@ -297,6 +299,7 @@ impl Sender {
             payload: payload.to_vec(),
             key_flag,
             timestamp,
+            submitted_at: now,
             resend_count: 0,
             queued_retransmit: false,
             last_retransmit_at: None,
@@ -362,12 +365,26 @@ impl Sender {
     /// Once the retransmission timeout has expired (see the module doc), every
     /// still-unacknowledged packet joins the pending set first.
     pub fn tick(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
+        self.tick_sent(now, None)
+    }
+
+    /// [`Self::tick`] for a caller whose first transmissions wait in a queue: the packets from
+    /// `first_unsent` on have not left it, so the timeout does not retransmit them.
+    pub(crate) fn tick_sent(
+        &mut self,
+        now: Instant,
+        first_unsent: Option<u32>,
+    ) -> Vec<(u32, Vec<u8>)> {
         if self.ack_progress_at.is_none() && !self.buffer.is_empty() {
             self.restart_retransmit_timer(Some(now));
         }
         if self.next_deadline().is_some_and(|at| now >= at) {
-            self.pending_retransmit
-                .extend(self.buffer.iter().map(|sent| sent.seq));
+            self.pending_retransmit.extend(
+                self.buffer
+                    .iter()
+                    .map(|sent| sent.seq)
+                    .take_while(|&seq| first_unsent.is_none_or(|unsent| seq::seq_lt(seq, unsent))),
+            );
             self.rexmit_count = self.rexmit_count.saturating_add(1);
         }
         let mut seqs: Vec<u32> = core::mem::take(&mut self.pending_retransmit)
@@ -418,6 +435,28 @@ impl Sender {
         }
         self.pending_retransmit = still_pending;
         out
+    }
+
+    /// When `seq` was submitted, if it is still in the send buffer: neither acknowledged nor
+    /// dropped.
+    pub(crate) fn submitted_at(&mut self, seq: u32) -> Option<Instant> {
+        self.index_of(seq).map(|idx| self.buffer[idx].submitted_at)
+    }
+
+    /// Drop the packets submitted before `cutoff` that have been sent, oldest first (Too-Late
+    /// Packet Drop, §4.6), and take them out of the loss list (§4.8.2). Returns how many.
+    /// `first_unsent` is the oldest packet still waiting for its first transmission.
+    pub(crate) fn drop_too_late(&mut self, cutoff: Instant, first_unsent: Option<u32>) -> usize {
+        let mut dropped = 0;
+        while let Some(front) = self.buffer.front()
+            && front.submitted_at < cutoff
+            && first_unsent.is_none_or(|unsent| seq::seq_lt(front.seq, unsent))
+        {
+            self.pending_retransmit.remove(&front.seq);
+            self.buffer.pop_front();
+            dropped += 1;
+        }
+        dropped
     }
 
     /// The retransmission of `seq` left the caller's outbound queue: it may

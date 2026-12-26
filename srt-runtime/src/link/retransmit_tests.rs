@@ -6,15 +6,19 @@ use crate::handshake_sm::NegotiatedParams;
 use crate::packet::{HandshakeExtensionMessageFlags, SrtPacket, SrtTimestamp};
 use crate::test_support::at;
 
-const LATENCY: Duration = Duration::from_millis(120);
-const SENDER_ID: u32 = 2;
-const RECEIVER_ID: u32 = 1;
+pub(super) const LATENCY: Duration = Duration::from_millis(120);
+pub(super) const SENDER_ID: u32 = 2;
+pub(super) const RECEIVER_ID: u32 = 1;
 const LOST_SEQ: u32 = 1;
 
-fn link(own: u32, peer: u32) -> Link {
+pub(super) fn link(own: u32, peer: u32) -> Link {
+    link_with_flags(own, peer, crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP)
+}
+
+fn link_with_flags(own: u32, peer: u32, flags: u32) -> Link {
     let params = NegotiatedParams {
         version: 5,
-        flags: HandshakeExtensionMessageFlags::new(crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP),
+        flags: HandshakeExtensionMessageFlags::new(flags),
         latency: LATENCY,
         own_socket_id: own,
         peer_socket_id: peer,
@@ -41,7 +45,7 @@ fn link(own: u32, peer: u32) -> Link {
     Link::new(Instant::ZERO, &LinkSetup::new(params, 0, 0), &caller)
 }
 
-fn flushed(link: &mut Link, now: Instant) -> Vec<Vec<u8>> {
+pub(super) fn flushed(link: &mut Link, now: Instant) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     link.flush(now, &mut out);
     out
@@ -153,4 +157,70 @@ fn a_lost_tail_no_later_packet_reveals_is_retransmitted_and_delivered() {
         "the packets after the last one the receiver saw must be recovered"
     );
     assert_eq!(sender.buffered_count(), 0);
+}
+
+fn data_packets(datagrams: &[Vec<u8>]) -> Vec<(u32, bool)> {
+    datagrams
+        .iter()
+        .filter_map(|datagram| match SrtPacket::parse(datagram) {
+            Ok(SrtPacket::Data(dp)) => Some((dp.seq_number, dp.retransmitted)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn nak(seq: u32) -> Vec<u8> {
+    let pkt = ControlPacket::Nak(crate::packet::NakPacket {
+        timestamp: SrtTimestamp::ZERO,
+        dest_socket_id: SocketId::from_wire(SENDER_ID),
+        entries: alloc::vec![crate::packet::LossListEntry::Single(
+            crate::packet::SeqNo::from_wire_masked(seq)
+        )],
+    });
+    let mut out = alloc::vec![0u8; pkt.serialized_len()];
+    pkt.serialize_into(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn a_retransmission_goes_out_before_queued_new_data() {
+    let mut sender = link(SENDER_ID, RECEIVER_ID);
+    sender.send(&[0], at(0));
+    assert_eq!(data_packets(&flushed(&mut sender, at(0))), [(0, false)]);
+    sender.send(&[1], at(1_000));
+    sender.send(&[2], at(1_000));
+    let _ = sender.on_datagram(&nak(0), at(1_000));
+    let _ = sender.poll(at(1_000));
+    assert_eq!(
+        data_packets(&sender.take_sent()),
+        [(0, true), (1, false), (2, false)]
+    );
+}
+
+#[test]
+fn a_sent_packet_is_dropped_once_a_newer_one_comes_after_its_threshold() {
+    const THRESHOLD_US: u64 = 1_000_000;
+    let mut sender = link(SENDER_ID, RECEIVER_ID);
+    sender.send(&[0], at(0));
+    let _ = flushed(&mut sender, at(0));
+    let _ = sender.poll(at(3 * THRESHOLD_US));
+    assert_eq!(sender.buffered_count(), 1, "the last packet stays");
+
+    sender.send(&[1], at(THRESHOLD_US));
+    assert_eq!(sender.buffered_count(), 2, "not older than the threshold");
+    sender.send(&[2], at(THRESHOLD_US + 1));
+    assert_eq!(sender.buffered_count(), 2);
+    assert_eq!(sender.counts().send_dropped, 1);
+    let sent = data_packets(&sender.take_sent());
+    assert_eq!(sent, [(1, false), (2, false)], "nor retransmitted");
+}
+
+#[test]
+fn a_sender_without_too_late_packet_drop_keeps_every_packet() {
+    let mut sender = link_with_flags(SENDER_ID, RECEIVER_ID, 0);
+    sender.send(&[0], at(0));
+    let _ = flushed(&mut sender, at(0));
+    sender.send(&[1], at(60_000_000));
+    assert_eq!(sender.buffered_count(), 2);
+    assert_eq!(sender.counts().send_dropped, 0);
 }

@@ -629,6 +629,7 @@ impl SrtSocket {
             damage_coalesced: self.stats.damage_coalesced.load(Ordering::Relaxed),
             late_dropped: self.stats.late_dropped.load(Ordering::Relaxed),
             too_late_dropped: self.stats.too_late_dropped.load(Ordering::Relaxed),
+            send_dropped: self.stats.send_dropped.load(Ordering::Relaxed),
             rx_oversize: self.stats.rx_oversize.load(Ordering::Relaxed),
         }
     }
@@ -996,6 +997,9 @@ impl Driver {
         self.stats
             .too_late_dropped
             .store(counts.lost, Ordering::Relaxed);
+        self.stats
+            .send_dropped
+            .store(counts.send_dropped, Ordering::Relaxed);
         self.flush_held();
         for item in delivered.into_items() {
             match item {
