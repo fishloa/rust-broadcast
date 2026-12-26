@@ -19,6 +19,11 @@
 //! expansions, so any change is a reviewed edit of the pin rather than an
 //! accident. `Display` text is diagnostic and outside that promise.
 //!
+//! # Reference pages
+//!
+//! - [`pages::modules`]: broadcast-core modules
+//! - [`pages::stability`]: broadcast-core stability
+//!
 //! # Quickstart
 //!
 //! Implement the contract for a small wire type with the checked
@@ -236,4 +241,17 @@ macro_rules! impl_spec_display {
             }
         }
     };
+}
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/MODULES.md")]
+    pub mod modules {}
+    #[doc = include_str!("../docs/STABILITY.md")]
+    pub mod stability {}
 }
