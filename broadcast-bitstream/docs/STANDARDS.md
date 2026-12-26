@@ -18,6 +18,7 @@ Editions are read from the module documentation of each parser. A row says which
 | `slice_header` | ITU-T H.264 | V15 (08/2024) | §7.3.3, §7.3.2.2, §7.4.1.2.4 | Partial |
 | `hevc_slice_header` | ITU-T H.265 | V11 (01/2026) | §7.3.6.1-3, §7.3.2.3.1 | Partial: one layer, no screen-content coding |
 | `interlace` | ITU-T H.264, H.265 | as cited in module | H.264 §7.3.2.1.1, §D.1.3, Annex E; H.265 §D.2.3, Annex E | Partial |
+| `timecode` | ITU-T H.264, H.265 | as cited in module | H.264 §D.1.3, §D.2.3, Tables D-1 to D-3, §E.2.2; H.265 §D.2.27, §D.3.27, Table D.11 | Partial: the clock timestamp sets of the H.265 time code and H.264 picture timing messages |
 | `hdr` | ITU-T H.265 | as cited in module | D.2.28, D.2.35 | Partial: mastering display and content light level SEI |
 | `hdr10plus` | SMPTE ST 2094-40; CTA-861-H Annex S | 2020; not vendored (paywalled) | Application #4 | Partial: wire syntax follows the T.35 carriage notes |
 | `user_data` | ETSI TS 101 154; SMPTE ST 2016-1 | as cited in module | Annex B | Partial: AFD and bar data |

@@ -47,6 +47,11 @@ The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/b
 - **Interlace facts** (`interlace`) — the scan mode an SPS declares, the
   `pic_struct`/`source_scan_type` timing facts, and the frame/field structure of
   one access unit.
+- **Time codes** (`timecode`) — the clock timestamps of the H.265 time code SEI
+  message (payloadType 136) and the H.264 picture timing SEI message
+  (payloadType 1), as `TimeCodeSei`/`PictureTimingSei` of `ClockTimestamp`s
+  (`CountingType`, `CtType`; the H.264 delays and `time_offset` width from the
+  parsed SPS).
 - **HDR metadata** — the HDR10+ ST 2094-40 model with its parser and serializer
   (`hdr10plus`, `hevc`), and the HDR10 static metadata with its SEI codec
   (`hdr`, `hevc` + `isobmff`).
