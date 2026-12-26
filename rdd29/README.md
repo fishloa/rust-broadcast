@@ -38,9 +38,14 @@ It does **not**:
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|----------|---------|-----------------|--------|-------|
-| SMPTE RDD 29 - Dolby Atmos Bitstream Specification | 2019 (vendored, 20 pp.; revision of RDD 29:2014) | Sections 2-5: `ATMOSFrame` (4.2), `BedDefinition1` (4.3), `ObjectDefinition1` (4.4), `AudioDataDLC` (4.5), Plex coding (3.4), relative distance coding (3.2), element IDs (Table 1) | Partial | DLC payload opaque; section 3.3 gain coding not implemented; reserved/unknown `ElementID`s round-trip as `AnyElement::Unknown` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE RDD 29:2019 (revision of RDD 29:2014) | The frame header `ATMOSFrame` (version, sample rate, bit depth, frame rate, maximum rendered objects) and the element list with the element ids of Table 1 (§4.2); an unknown element is kept and written back (`AnyElement::Unknown`) | both | none known (not compared with the text) |
+| SMPTE RDD 29:2019 | `BedDefinition1`: the channel ids and the audio data id of each (§4.3) | both | none known (not compared with the text) |
+| SMPTE RDD 29:2019 | `ObjectDefinition1`: position, snap, zone gains, spread, decorrelation, pan sub-blocks, audio description (§4.4); Plex coding (§3.4) and relative distance coding (§3.2) | both | The audio description text is kept as bytes; the amplitude gain coding of §3.3 (`A10`) is transcribed and has no field that uses it |
+| SMPTE RDD 29:2019 | `AudioDataDLC`: the audio data id and the size (§4.5) | both | The DLC coded audio (sample rate, shift bits, predictor and residuals) is kept as bytes |
+
+By design: no rendering or mixing, no speaker layouts beyond the channel id names, no other Dolby Atmos carriage than the RDD 29 cinema bitstream.
 
 ## Features
 

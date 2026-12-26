@@ -52,11 +52,15 @@ struct with every spec field, and serializes back to identical bytes. It builds
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| CENELEC EN 50221 — Common Interface Specification for Conditional Access and other DVB Decoder Applications | February 1997 (the vendored text; verified against the spec header) | Transport (`T_C_*`, C_TPDU/R_TPDU, status byte), session (SPDU), application layer: Resource Manager, Application Information, CA Support (`ca_info`, `ca_pmt`, `ca_pmt_reply`), Host Control, Date-Time, MMI (low-level, display/keypad/subtitle/download, high-level menu/list/enq/answ), Low-Speed Communications; all Table 58 `apdu_tag`s | Full | Wire/protocol layer only; PC-Card physical layer out of scope |
-| ETSI TS 101 699 — Extensions to the Common Interface Specification | V1.1.1 (1999-11) | Resource-scoped objects: Resource Manager v2, Application Information v2, Power Manager, Event Manager, Copy Protection, StreamInput, ServiceGateway, BroadcastServiceGateway, Status Query, Application MMI, Download (incl. DSM-CC U-N messages), CA Pipeline | Full (printed APDU syntax) | Dispatched by resource identifier (`ci_ext::CiExtApdu`) because the tags collide with EN 50221 |
-| ETSI TS 103 205 — Extensions to the CI Plus Specification | V1.4.1 (2019-05) | Multi-stream, Content Control APDUs + SAC datatype model, Multi-stream Host Control (tune), Sample Decryption, CICAM Player (16 APDUs), Auxiliary File System, extended CA Support `ca_pmt`, LSC v4, URI v3, Sample-Mode descriptors | Partial | `FileRequest`/`FileAcknowledge` bodies and `tune_broadcast_req`/`tune_reply`/`ask_release(_reply)` defer to CI Plus V1.3 (not in TS 103 205) and are not encoded; DRM metadata/UUID payloads are opaque; no cryptography |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| CENELEC EN 50221 (February 1997) | Transport layer: `T_C_*` objects, C_TPDU and R_TPDU, the status byte; session layer: SPDUs | both | none known (not compared with the text) |
+| CENELEC EN 50221 (February 1997) | Application layer, every `apdu_tag` of Table 58: Resource Manager, Application Information, CA Support (`ca_info`, `ca_pmt`, `ca_pmt_reply`), Host Control, Date-Time, MMI (low level, display, keypad, subtitle, download; high level menu, list, enquiry, answer), Low-Speed Communications | both | none known (not compared with the text) |
+| ETSI TS 101 699 V1.1.1 (1999-11) | Resource Manager v2, Application Information v2, Power Manager, Event Manager, Copy Protection, StreamInput, ServiceGateway, BroadcastServiceGateway, Status Query, Application MMI, CA Pipeline, Download; dispatched by resource identifier (`ci_ext::CiExtApdu`) because the tags collide with EN 50221 | both | The CA-specific data of the CA Pipeline objects and the DSM-CC U-N messages of Download are bytes |
+| ETSI TS 103 205 V1.4.1 (2019-05) | Multi-stream and Content Control APDUs with the SAC datatype model, Multi-stream Host Control (tune), Sample Decryption, CICAM Player (16 APDUs), Auxiliary File System, extended CA Support `ca_pmt`, Low-Speed Communications v4, URI v3, Sample-Mode descriptors | both | The bodies of `FileRequest`, `FileAcknowledge`, `tune_broadcast_req`, `tune_reply` and `ask_release(_reply)`, which are defined in CI Plus V1.3 and not in TS 103 205; DRM metadata, UUID, licence, PIN code, key and IV payloads, the PMT and service location bodies of the CICAM Player are bytes |
+| CI Plus core specification | The APDU tags it shares with TS 103 205 | both | The core specification is not held; its bodies are not typed |
+
+By design: wire format only (no PC Card physical layer) and no cryptography.
 
 ## Features
 

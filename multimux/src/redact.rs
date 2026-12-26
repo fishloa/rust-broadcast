@@ -209,9 +209,14 @@ fn redact_unparseable_destination(raw: &str) -> String {
 /// `Display` of a transport error that may echo what it was asked to dial):
 /// the whole URL, its userinfo, its path segments and its query keys/values
 /// each become `<redacted>`, as written and percent-decoded. The scheme, host and port are kept. Tokens of
-/// fewer than three bytes are left alone (they cannot be told from prose).
+/// fewer than three bytes are left alone (they cannot be told from prose), and a
+/// path segment that [`is_ordinary_word`] only where it stands in the prose.
 pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
+    let (ordinary, segments): (Vec<String>, Vec<String>) = path_segments(url)
+        .map(str::to_owned)
+        .partition(|segment| is_ordinary_word(segment));
     let mut tokens: Vec<String> = vec![url.to_string()];
+    tokens.extend(segments);
     if let Some(scheme_end) = url.find("://") {
         let after = &url[scheme_end + 3..];
         let authority_end = after.find(['/', '?', '#']).unwrap_or(after.len());
@@ -221,17 +226,13 @@ pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
             tokens.extend(userinfo.split(':').map(str::to_string));
         }
         tokens.push(rest.to_string());
-        for piece in rest.split(['/', '?', '#', '&', '=']) {
-            tokens.push(piece.to_string());
-        }
+        tokens.extend(query_pieces(rest));
     } else {
         // Scheme-less (`host:9000?streamid=..`): everything after the first
         // `?` or `/` is a secret candidate.
         if let Some(at) = url.find(['?', '/']) {
             tokens.push(url[at..].to_string());
-            for piece in url[at..].split(['/', '?', '#', '&', '=']) {
-                tokens.push(piece.to_string());
-            }
+            tokens.extend(query_pieces(&url[at..]));
         }
     }
     let decoded: Vec<String> = tokens
@@ -246,16 +247,199 @@ pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
     // Longest first, so a whole URL goes before the pieces inside it.
     tokens.sort_by_key(|t| std::cmp::Reverse(t.len()));
     tokens.dedup();
-    let mut out = text.to_string();
-    for token in &tokens {
-        out = out.replace(token.as_str(), REDACTED);
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    let (around_host, others): (Vec<String>, Vec<String>) = tokens
+        .into_iter()
+        .partition(|token| host.as_ref().is_some_and(|host| token.contains(host)));
+    let replace = |text: &str, tokens: &[String]| {
+        let text = tokens.iter().fold(text.to_owned(), |text, token| {
+            text.replace(token.as_str(), REDACTED)
+        });
+        ordinary.iter().fold(text, |text, word| {
+            ["/", "=", "\"", "'"].iter().fold(text, |text, before| {
+                text.replace(&format!("{before}{word}"), &format!("{before}{REDACTED}"))
+            })
+        })
+    };
+    let text = replace(text, &around_host);
+    let Some(host) = host else {
+        return replace(&text, &others);
+    };
+    between_words(&text, &host)
+        .into_iter()
+        .map(|piece| replace(piece, &others))
+        .collect::<Vec<_>>()
+        .join(&host)
+}
+
+/// The names and values of the query and the fragment of `rest`, the part of a
+/// URL after its authority.
+fn query_pieces(rest: &str) -> impl Iterator<Item = String> + '_ {
+    rest.split(['?', '#'])
+        .skip(1)
+        .flat_map(|part| part.split(['/', '&', '=']))
+        .map(str::to_owned)
+}
+
+fn path_segments(url: &str) -> impl Iterator<Item = &str> {
+    let after = url.split_once("://").map_or(url, |(_, after)| after);
+    let path = after.split(['?', '#']).next().unwrap_or_default();
+    path.split('/').skip(1)
+}
+
+/// Whether a path segment may as well be a word of the message (`live`,
+/// `stream`, `refused`) or its status code: short and of small letters only, or
+/// three digits. It is then hidden
+/// where it is quoted or part of a path, and the message stays readable.
+fn is_ordinary_word(segment: &str) -> bool {
+    const LONGEST: usize = 7;
+    let status = segment.len() == http::StatusCode::OK.as_str().len()
+        && segment.bytes().all(|b| b.is_ascii_digit());
+    status || segment.len() <= LONGEST && segment.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+/// `text` split at every `word` that no letter or digit touches, so that what
+/// is replaced in the pieces leaves the word whole.
+fn between_words<'a>(text: &'a str, word: &str) -> Vec<&'a str> {
+    let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(word) {
+        let end = at + word.len();
+        if !touches(text[..at].chars().next_back()) && !touches(text[end..].chars().next()) {
+            pieces.push(&text[from..at]);
+            from = end;
+        }
+    }
+    pieces.push(&text[from..]);
+    pieces
+}
+
+/// `text` with every URL in it as [`redact_destination`] shows it: an error may
+/// name an address nobody configured, such as the target of a redirect.
+fn redact_urls_in(text: &str) -> String {
+    const ENDS: [char; 5] = ['"', '\'', '`', '\\', '|'];
+    const AFTER: [char; 6] = [')', ']', ',', ';', '.', ':'];
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_inclusive(|c: char| c.is_whitespace() || ENDS.contains(&c)) {
+        let Some(separator) = word.find("://") else {
+            out.push_str(word);
+            continue;
+        };
+        let scheme = word[..separator]
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c))
+            .map_or(0, |at| at + 1);
+        let end = word
+            .trim_end_matches(|c: char| c.is_whitespace() || ENDS.contains(&c))
+            .trim_end_matches(AFTER)
+            .len()
+            .max(separator + SCHEME_SEPARATOR_LEN);
+        out.push_str(&word[..scheme]);
+        out.push_str(&redact_destination(&word[scheme..end]));
+        out.push_str(&word[end..]);
     }
     out
+}
+
+/// What the text of a source's failure must not show: the login, the path and
+/// the query of its URLs, its keys and its passphrases.
+#[derive(Clone, Default)]
+pub(crate) struct SourceSecrets {
+    urls: Vec<String>,
+    words: Vec<String>,
+}
+
+impl SourceSecrets {
+    pub(crate) fn with_url(mut self, url: &str) -> Self {
+        let host_and_port_only = !url.contains(['/', '?', '@']);
+        if !host_and_port_only {
+            self.urls.push(url.to_owned());
+        }
+        self
+    }
+
+    pub(crate) fn with_words<'a>(mut self, words: impl IntoIterator<Item = &'a String>) -> Self {
+        let words = words
+            .into_iter()
+            .filter(|word| word.len() >= MIN_SECRET_TOKEN_LEN)
+            .cloned();
+        self.words.extend(words);
+        self
+    }
+
+    /// `text` for a log line or an answer of the admin API.
+    pub(crate) fn scrub(&self, text: &str) -> String {
+        let text = redact_urls_in(text);
+        let text = self
+            .urls
+            .iter()
+            .fold(text, |text, url| scrub_destination_secrets(&text, url));
+        self.words
+            .iter()
+            .fold(text, |text, word| text.replace(word.as_str(), REDACTED))
+    }
+}
+
+/// An HTTP client error with its causes, its address as [`redact_destination`]
+/// shows it: `reqwest` writes the whole URL into its text.
+pub(crate) fn http_error(error: reqwest::Error) -> String {
+    let address = error.url().map(|url| redact_destination(url.as_str()));
+    let text = crate::error::with_causes(&error.without_url());
+    match address {
+        Some(address) => format!("{address}: {text}"),
+        None => text,
+    }
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_and_a_status_code_outlive_a_path_that_spells_them() {
+        assert_eq!(
+            scrub_destination_secrets(
+                "connect live.example:1935 refused: 404 for live /live/KEY123",
+                "rtmp://live.example:1935/live/404/refused/KEY123"
+            ),
+            "connect live.example:1935 refused: 404 for live /<redacted>/<redacted>"
+        );
+        assert_eq!(
+            scrub_destination_secrets("live refused by h", "rtmp://live:pw@h/live"),
+            "<redacted> refused by h",
+            "a login is hidden whatever it spells"
+        );
+        assert_eq!(
+            scrub_destination_secrets("h: hunter2 refused", "rtmp://admin:hunter2@h/app"),
+            "h: <redacted> refused"
+        );
+    }
+
+    #[test]
+    fn a_failure_shows_neither_a_configured_nor_an_unknown_address() {
+        let words = ["PASSPHRASE".to_string()];
+        let secrets = SourceSecrets::default()
+            .with_url("https://u:hunter2@cam.example/S3CRET?t=T0KEN")
+            .with_words(&words);
+        for (text, shown) in [
+            (
+                "redirected to (https://cdn.example:8443/K3Y?sig=S1G): refused",
+                "redirected to (https://cdn.example:8443/<redacted>): refused",
+            ),
+            (
+                "url=\"http://u:p@h/K3Y\", then http://x.",
+                "url=\"http://h/<redacted>\", then http://x.",
+            ),
+            (
+                "cam.example: no S3CRET for hunter2, T0KEN, PASSPHRASE",
+                "cam.example: no <redacted> for <redacted>, <redacted>, <redacted>",
+            ),
+        ] {
+            assert_eq!(secrets.scrub(text), shown);
+        }
+    }
 
     #[test]
     fn scrub_removes_a_secret_the_url_spells_percent_encoded() {

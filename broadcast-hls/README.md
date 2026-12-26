@@ -18,12 +18,16 @@ broadcast-hls = "0.11"
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| IETF HLS 2nd edition, `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (private repo: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4 tags (all 32 recognised), §8 protocol version derivation, §9 examples (fixtures), Low-Latency directives | Partial | 30 of 32 tags typed; cross-tag and cross-file MUSTs are not enforced; a draft, not a ratified RFC |
-| IETF RFC 8216 HLS | RFC 8216 (private repo: `private/specs-verified/ietf/specs/ietf_rfc8216_hls.txt`) | §4.2 attribute-list grammar and quoted strings, §4.3 tags including I-frame variants | Full for the syntax | Superseded in intent by the draft above |
-| Apple HLS timed metadata | private repo: `private/specs-verified/hls/apple/apple_hls_timed_metadata.html` | `EXT-X-DATERANGE`: typed `DateRange` (ID/CLASS/START-DATE/END-DATE/DURATION/PLANNED-DURATION/END-ON-NEXT, `X-` client attributes, SCTE-35 `Cue`); a parsed playlist keeps the line verbatim | Partial | `timed-metadata` and `ssai-runtime` build ranges through `DateRange` |
-| ISO/IEC 23001-7 Common Encryption | Edition not in the vendored index | `cenc_ext_x_key`: `cbcs` becomes `METHOD=SAMPLE-AES`, `cenc` becomes `METHOD=SAMPLE-AES-CTR` with no `IV` (draft §4.4.4.4) | Partial | Scheme identity is `broadcast_core::cenc::CencScheme`, shared with `transmux` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF `draft-pantos-hls-rfc8216bis` -22 (1 May 2026), HLS 2nd edition (a draft, not a ratified RFC) | Media and multivariant playlists: 30 of the 32 tags of section 4.4 as typed fields, protocol version derived from the content (section 8), Low-Latency directives | both | Variables (`{$name}`) are not replaced; a rendition report without `LAST-MSN` fails the playlist; `PART-HOLD-BACK` under three part targets is raised to three; one preload hint is kept, not one per type; `SCORE`, `HDCP-LEVEL`, `VIDEO-RANGE`, `PATHWAY-ID` and the other newer variant attributes are text in `extra_attrs`; `EXT-X-KEY` and `EXT-X-DATERANGE` stay tag lines (typed access below); cross-tag and cross-file rules are not checked (see "Round-trip fidelity") |
+| IETF `draft-pantos-hls-rfc8216bis` -22 | The `EXT-X-KEY` in effect for each segment (`segment_keys`) | read | keys in a `KEYFORMAT` other than `identity`: a segment that has only those is an error |
+| IETF RFC 8216 | Attribute-list grammar and quoted strings (section 4.2), the tags of section 4.3 including I-frame variants | both | `HDCP-LEVEL`, and `VIDEO` of an I-frame variant, are text in `extra_attrs`; an `EXT-X-MAP` before the first `EXT-X-KEY` is written after it; a segment title with a double quote is read but not written; the time zone of a date; a repeated `EXT-X-VERSION` and a mix of media and multivariant tags are not refused; `IV` is written in lower case |
+| IETF `draft-pantos-hls-rfc8216bis` -22, section 4.4.5.1 | `EXT-X-DATERANGE`: typed `DateRange` with the standard attributes, `X-` client attributes and SCTE-35 cues | both | `scte35()` gives one cue: the second of a tag with `SCTE35-OUT` and `SCTE35-IN` is in `extra_attrs()` |
+| IETF `draft-pantos-hls-rfc8216bis` -22, Appendix D | Interstitials: the class and the names of the asset, resume, limit, snap and restrict attributes, to set on a `DateRange` | both | typed values and their rules; the skip button, timeline and may-vary attributes have no names; the asset list JSON |
+| IETF `draft-pantos-hls-rfc8216bis` -22, section 4.4.4.4 | `cenc_ext_x_key`: the `EXT-X-KEY` line for Common Encryption `cbcs` (`SAMPLE-AES`) and `cenc` (`SAMPLE-AES-CTR`) | write | an `IV` with `cbcs`; `KEYFORMATVERSIONS` is always 1; `KEYID` is not in the draft. By design: no decryption |
+
+By design: no fetching, no segments, no rules that need more than one file (`media-doctor` checks those).
 
 ## Features
 

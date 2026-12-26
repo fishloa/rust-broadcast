@@ -383,6 +383,28 @@ fn a_session_plays_when_every_list_names_other_uris() {
     }
 }
 
+/// A token in the path that changes every few segments, sooner than a segment arrives: what is
+/// on its way for the same numbers is still wanted, or nothing would ever be played (#5254).
+#[test]
+fn a_session_plays_when_names_change_faster_than_segments_arrive() {
+    for (names_ms, latency_ms) in [(4_200, 5_000), (5_000, 5_000), (5_000, 6_000)] {
+        let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
+            let token = now / 1_000 / names_ms;
+            let list = plain(100 + now / SEC / SEG_S);
+            Answer::Body(list.replace(",\ns", &format!(",\nt{token}/s")))
+        });
+        let played: BTreeSet<u64> = run.delivered.iter().copied().collect();
+        println!(
+            "names {names_ms} ms, latency {latency_ms} ms: {} segments, {} samples, {} requests",
+            played.len(),
+            run.samples,
+            run.media.len()
+        );
+        assert!(played.len() >= 75, "{names_ms} {latency_ms}: {played:?}");
+        assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
+    }
+}
+
 /// A Low-Latency list at `now`: segments of 2 s with parts of 1 s, a window of 20.
 fn low_latency(now: u64, skip: bool) -> String {
     const LISTED: u64 = 20;
@@ -533,6 +555,26 @@ fn a_restart_with_new_keys_fetches_again_what_is_on_its_way() {
             run.samples,
             run.last_sample_s,
             run.media.len()
+        );
+        assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
+        assert_eq!(run.undecrypted, 0);
+        assert!(!run.fatal);
+    }
+}
+
+/// The same when the encoder restarts again and again before a segment has come.
+#[test]
+fn restarts_with_new_keys_in_a_row_never_decrypt_by_the_wrong_one() {
+    for latency_ms in [4_000, 4_500, 4_900] {
+        let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
+            let t = now / SEC;
+            let restarts = (t.clamp(100, 140) - 100) / 5;
+            let encoder = if restarts.is_multiple_of(2) { "s" } else { "n" };
+            Answer::Body(keyed(50 + t / SEG_S, encoder))
+        });
+        println!(
+            "latency {latency_ms} ms: {} samples, last at {} s",
+            run.samples, run.last_sample_s
         );
         assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
         assert_eq!(run.undecrypted, 0);

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ## [17.4.0] - 2026-12-19
 
 ### Changed

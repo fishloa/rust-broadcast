@@ -62,7 +62,7 @@ run() {
 
 each_feature_alone=(broadcast-bitstream broadcast-client multimux rtsp-runtime transmux)
 
-# A binary-only member (dvb-tools, multimux-cli) has no library to check, and
+# A binary-only member (dvb-tools) has no library to check, and
 # its `default` features are the ones it ships with; it is skipped rather than
 # given a `--lib` invocation cargo rejects.
 members=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
