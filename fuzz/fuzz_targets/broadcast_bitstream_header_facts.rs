@@ -9,7 +9,11 @@ use broadcast_bitstream::h262::{
     parse_group_of_pictures_at, parse_picture_at, parse_sequence_at,
 };
 use broadcast_bitstream::sps::{decode_avc_display_facts, decode_hevc_display_facts, decode_vvc_sps};
-use broadcast_bitstream::timecode::{TimeCodeSei, time_codes_from_hevc_sei_nal};
+use broadcast_bitstream::timecode::{
+    TimeCodeSei, parse_avc_picture_timing, picture_timing_from_avc_sei_nal,
+    time_codes_from_hevc_sei_nal,
+};
+use broadcast_bitstream::{AvcPicTimingLayout, NalCodec, iter_annexb_nals, nal_unit_type};
 use libfuzzer_sys::fuzz_target;
 
 // Header facts read past before: the SEI messages of an H.264 or H.265 NAL
@@ -41,5 +45,20 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Some(at) = find_group_of_pictures_header(data, 0) {
         let _ = parse_group_of_pictures_at(data, at);
+    }
+    let _ = parse_avc_picture_timing(data, AvcPicTimingLayout::new(None));
+    let delay = data.len().min(255) as u8;
+    let _ = parse_avc_picture_timing(
+        data,
+        AvcPicTimingLayout::new(Some((delay, delay))),
+    );
+    if let Some(sps) = iter_annexb_nals(data)
+        .find(|nal| nal_unit_type(NalCodec::Avc, nal) == Some(7))
+    {
+        for nal in iter_annexb_nals(data) {
+            if nal_unit_type(NalCodec::Avc, nal) == Some(6) {
+                let _ = picture_timing_from_avc_sei_nal(nal, sps, &mut findings);
+            }
+        }
     }
 });

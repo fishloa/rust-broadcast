@@ -717,6 +717,59 @@ fn an_hdr10plus_flag_survives_the_init_re_derivation() {
     );
 }
 
+/// An AV1 track with the HDR10+ flag gets the `cdm4` brand in
+/// `SUPPLEMENTAL-CODECS`, the form Apple prints for AV1
+/// (`av01.0.05M.10.0.112/cdm4`); its codec string here comes from
+/// `fixtures/video/av1-hdr10/svtav1-hdr10-64x64.mp4`, whose `av1C` carries
+/// profile 0, level 0 and high bit depth (`av01.0.00M.10`), and whose AV1
+/// sequence header states the PQ transfer (the HDR10+ flag is set on the
+/// spec, since no AV1 stream with HDR10+ is held).
+#[test]
+fn an_av1_hdr10plus_track_gets_the_cdm4_brand() {
+    let Some(bytes) =
+        test_fixtures::require_bytes("video/av1-hdr10/svtav1-hdr10-64x64.mp4", "origin_state")
+    else {
+        return;
+    };
+    let media =
+        test_harness::collect::media_from_mp4(&bytes, test_harness::collect::CollectMode::Seekable)
+            .expect("demux");
+    let mut video = media
+        .tracks
+        .into_iter()
+        .map(|t| t.spec)
+        .find(|s| matches!(s.config, transmux::CodecConfig::Av1 { .. }))
+        .expect("an AV1 track");
+    video.hdr10plus = true;
+    let (trunk, _writer) = new_trunk(8);
+    let o = HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
+        .with_declared_bandwidth_bps(1_000_000),
+    )
+    .expect("origin builds");
+    o.set_track_specs(core::slice::from_ref(&video))
+        .expect("known specs");
+    let scale = broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale");
+    let init = transmux::pipeline::build_init_segment(core::slice::from_ref(&video), scale)
+        .expect("init segment");
+    o.set_init(init);
+    let body = master(&o);
+    assert!(
+        body.contains("SUPPLEMENTAL-CODECS=\"av01.0.00M.10/cdm4\""),
+        "the AV1 HDR10+ brand is announced: {body}"
+    );
+}
+
 #[test]
 fn only_the_newest_eight_init_generations_are_remembered() {
     let (trunk, _writer) = new_trunk(8);

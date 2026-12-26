@@ -276,11 +276,17 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                 height: *height,
                 ..VisualSampleEntryFields::default()
             };
+            let mut children = alloc::vec![isobmff::sample_entries::SampleEntryChild::Config];
+            for extra in avc_hevc_display_extra_boxes(t.display.as_ref(), t.hdr.as_ref(), None)? {
+                children.push(isobmff::sample_entries::SampleEntryChild::Other(
+                    extra.try_to_bytes()?,
+                ));
+            }
             let entry = SampleEntryVariant::Av01(Box::new(Av1SampleEntry {
                 codec_type: isobmff::codes::AV01,
                 visual,
                 config: config.clone(),
-                children: alloc::vec![isobmff::sample_entries::SampleEntryChild::Config],
+                children,
             }));
             TrackMedia::video(
                 entry,
