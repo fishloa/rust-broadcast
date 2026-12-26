@@ -366,10 +366,10 @@ impl AudioFollower {
     /// ticks behind the source, unless it is served that late already: a
     /// rendition is put back in its place after a segment without media.
     pub(crate) fn serve_at(&mut self, level: i64, dts: i64) -> transmux::Result<()> {
-        let served = self.seg.follower_offset(self.source_track_id, dts);
-        let late = served.map_or(0, |served| level.saturating_sub(served));
-        match u64::try_from(late) {
-            Ok(ticks) if ticks > 0 => self.seg.leave_gap(self.source_track_id, ticks),
+        let track = self.source_track_id;
+        let served = self.seg.follower_offset(track, dts).unwrap_or(level);
+        match u64::try_from(level.saturating_sub(served)) {
+            Ok(ticks) if ticks > 0 => self.seg.leave_gap(track, ticks),
             _ => Ok(()),
         }
     }

@@ -6,8 +6,9 @@ use broadcast_core::Profile;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
+use broadcast_hls::{MediaSequence, PartIndex};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4, media_from_ts};
-use transmux::ll_hls::LlHlsSegmenter;
+use transmux::ll_hls::{CutPlan, LlHlsSegmenter};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::segmenter::PendingLimits;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
@@ -219,4 +220,93 @@ fn a_track_that_was_not_announced_has_no_gap() {
     let mut seg = fmp4(vec![spec(VIDEO, SCALE)]);
     assert!(seg.leave_gap(unknown, 1).is_err());
     assert!(ts(vec![spec(VIDEO, SCALE)]).leave_gap(unknown, 1).is_err());
+}
+
+/// A rendition that is cut where its leader is, in parts of five samples and segments of 25, loses
+/// `lost` of `0..150`. Each boundary comes `late` samples after the audio has reached it.
+fn follower(first: usize, lost: std::ops::Range<usize>, late: usize, parts: bool) -> Vec<f64> {
+    let scale = Timescale::try_new(SCALE).expect("non-zero");
+    let ticks = |n: usize| i64::from(STEP) * i64::try_from(n).expect("fits");
+    let mut seg = fmp4(vec![spec(AUDIO, SCALE)]);
+    seg.set_timeline_origin(0, scale);
+    let boundary = |seg: &mut LlHlsSegmenter, n: usize| {
+        let msn = u32::try_from(n / 25 + 1).expect("fits");
+        if parts && n.is_multiple_of(5) {
+            let part = PartIndex::new(u32::try_from(n % 25 / 5).expect("fits"));
+            let msn = MediaSequence::new(msn.into());
+            seg.follow_part(msn, part, ticks(n), scale).expect("part");
+        } else if !parts && n.is_multiple_of(25) {
+            let plan = CutPlan::new(msn, ticks(n), SCALE, Vec::new()).expect("plan");
+            seg.follow(plan).expect("segment");
+        }
+    };
+    boundary(&mut seg, 0);
+    for n in 0..150 + late {
+        if n >= first && n < 150 && !lost.contains(&n) {
+            if n == lost.end {
+                let ahead = seg.follower_offset(AUDIO, ticks(n)).expect("a follower");
+                let missing = u64::try_from(-ahead).expect("not late");
+                seg.leave_gap(AUDIO, missing).expect("gap");
+            }
+            let mut sample = sample(true);
+            let timing = sample.timing.expect("timed");
+            let at = Sample::new(
+                vec![0],
+                Some(ticks(n)),
+                Some(ticks(n)),
+                timing.duration(),
+                true,
+            );
+            sample.timing = at.expect("valid timing").timing;
+            seg.push(AUDIO, sample).expect("push");
+            assert_eq!(seg.follower_offset(AUDIO, ticks(n + 1)), Some(0), "{n}");
+        }
+        if n > late && n - late < 150 {
+            boundary(&mut seg, n - late);
+        }
+    }
+    seg.flush().expect("flush");
+    let init = seg.init_segment().expect("init");
+    let out = |bytes: Vec<Vec<u8>>| {
+        let bytes = [&init[..], &bytes.concat()].concat();
+        let media = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+        times(&media, false, SCALE)
+    };
+    let of_parts = out(seg
+        .take_ready_parts()
+        .into_iter()
+        .map(|p| p.bytes)
+        .collect());
+    let segments = seg.take_ready_segments().into_iter();
+    let whole = out(segments.map(|s| s.bytes).collect());
+    assert_eq!(of_parts, whole);
+    whole
+}
+
+#[test]
+fn a_rendition_that_follows_the_video_goes_on_after_a_gap() {
+    for parts in [true, false] {
+        for first in [0, 12] {
+            for late in [0, 3, 40] {
+                for from in 13..65 {
+                    for gap in [1, 7, 60] {
+                        let lost = from..from + gap;
+                        let out = follower(first, lost.clone(), late, parts);
+                        let expected: Vec<f64> = (first..150)
+                            .filter(|n| !lost.contains(n))
+                            .map(|n| n as f64)
+                            .collect();
+                        assert_eq!(out, expected, "{parts} {first} {late} {lost:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_follower_has_an_offset() {
+    let mut seg = fmp4(vec![spec(AUDIO, SCALE)]);
+    seg.set_timeline_origin(0, Timescale::try_new(SCALE).expect("non-zero"));
+    assert_eq!(seg.follower_offset(AUDIO, 0), None);
 }

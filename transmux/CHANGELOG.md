@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later (#5260).
+- `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later; `LlHlsSegmenter::follower_offset`: how far a rendition that follows another segmenter is served from its place (#5260).
 - `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
 - The `transmux` binary reads a file input through `isobmff::driver::WindowReader` (256 KiB), a seek and a read per sample no longer being a system call each: a 32 MB fMP4 to CMAF run takes 0.32 s to 0.14 s (#5219).

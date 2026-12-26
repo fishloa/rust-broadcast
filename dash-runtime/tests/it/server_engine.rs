@@ -957,3 +957,59 @@ fn an_unrepresentable_origin_is_a_missing_mpd_on_the_multi_period_path() {
     );
     assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
 }
+
+/// A segment that lasts longer than its media ends its Period, and what follows starts as much later
+/// (issue #5260).
+#[test]
+fn the_time_without_media_moves_the_periods_after_it() {
+    use dash_runtime::server::PeriodCursor;
+    let state = state(16);
+    let mut at = Duration::ZERO;
+    for seq in 1..=9 {
+        let lost = Duration::from_secs(match seq {
+            3 => 10,
+            4 => 1,
+            7 => 2,
+            _ => 0,
+        });
+        let start = broadcast_core::stage::Instant::from_nanos(at.as_nanos() as u64);
+        let bytes = vec![seq as u8; 8];
+        let entry = SegmentEntry::new(bytes, SegmentSeq::new(seq), TARGET + lost, start, false);
+        let entry = entry.with_time_without_media(lost);
+        drain(&state, vec![SegmentCursorItem::Segment(entry)]);
+        at += TARGET + lost;
+    }
+    state.set_track_specs(vec![video_spec(1)]);
+    let xml = render(&state, DashFlavour::Standard).expect("an MPD");
+    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses");
+    let secs = Duration::from_secs;
+    let periods: Vec<_> = mpd
+        .periods
+        .iter()
+        .map(|p| {
+            let set = &p.adaptation_sets[0].representations[0].segment;
+            let multi = &set.template.as_ref().expect("a template").multi;
+            let offset = multi.base.presentation_time_offset.unwrap_or(0) / u64::from(TIMESCALE);
+            (p.start, p.duration, multi.start_number, offset)
+        })
+        .collect();
+    let expected = [
+        (Some(secs(0)), Some(secs(22)), Some(1), 0),
+        (Some(secs(22)), Some(secs(5)), Some(4), 22),
+        (Some(secs(27)), Some(secs(14)), Some(5), 27),
+        (Some(secs(41)), None, Some(8), 41),
+    ];
+    assert_eq!(periods, expected, "{xml}");
+
+    let mut cursor = PeriodCursor::default();
+    let init = Generation::new(1);
+    cursor.advance(false, init, (1, 0), (1, 0), false);
+    cursor.time_without_media(secs(10));
+    let later = cursor
+        .continued(2)
+        .advance(false, init, (2, 14), (2, 14), false);
+    let later = later.expect("a Period");
+    assert_eq!((later.ordinal, later.connected_to), (1, Some(0)));
+    assert_eq!(later.without_media_ns, 10_000_000_000);
+}

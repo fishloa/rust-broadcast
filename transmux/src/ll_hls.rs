@@ -915,30 +915,29 @@ impl LlHlsSegmenter {
 
     /// How far behind the leader's timeline a sample of the track that decodes
     /// at `dts` would be served if it were pushed now, in ticks of the track:
-    /// zero in its place, below zero ahead of it. `None` while the track is to
-    /// be put in its place anyway (its first segment, and the one after a
-    /// segment without media), and for a segmenter that does not follow one.
+    /// zero in its place, below zero ahead of it. `None` for a segmenter that
+    /// does not follow one.
     #[must_use]
     pub fn follower_offset(&self, track_id: TrackId, dts: i64) -> Option<i64> {
         let (origin, origin_ts) = self.timeline_origin.filter(|_| self.external_cuts)?;
         let t = self.tracks.iter().find(|t| t.spec.track_id == track_id)?;
-        if !t.origin_applied || t.gap_pending {
-            return None;
-        }
         let scale = t.spec.timescale;
+        let origin = rescale_i64(origin, origin_ts, scale, Rounding::Floor);
+        let start = ticks_to_i64(self.start_time_ns);
+        let start = rescale_i64(start, Timescale::NANOS, scale, Rounding::Floor);
+        let place = |dts: i64| dts.saturating_sub(origin).saturating_add(start);
+        let placed = t.origin_applied && !t.gap_pending;
+        let base = if placed {
+            ticks_to_i64(t.seg_base_decode)
+        } else {
+            place(t.pending.first().map_or(dts, follower_dts))
+        };
         let clock = &mut MediaClock::resumed_at(t.seg_clock.last_dts());
-        let gaps: u64 = t.gaps.iter().map(|&(_, ticks)| ticks).sum();
-        let next = t.seg_base_decode + t.span(clock, 0..t.pending.len()) + gaps;
-        let start = rescale_i64(
-            ticks_to_i64(self.start_time_ns),
-            Timescale::NANOS,
-            scale,
-            Rounding::Floor,
-        );
-        let place = dts
-            .saturating_sub(rescale_i64(origin, origin_ts, scale, Rounding::Floor))
-            .saturating_add(start);
-        Some(ticks_to_i64(next).saturating_sub(place))
+        let gaps = t.gaps.iter().filter(|&&(index, _)| placed || index > 0);
+        let gaps: u64 = gaps.map(|&(_, ticks)| ticks).sum();
+        let held = t.span(clock, 0..t.pending.len()).saturating_add(gaps);
+        let next = base.saturating_add(ticks_to_i64(held));
+        Some(next.saturating_sub(place(dts)))
     }
 
     /// Start (or continue) **follower mode**: this segmenter stops cutting on its

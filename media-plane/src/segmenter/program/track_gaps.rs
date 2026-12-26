@@ -691,6 +691,7 @@ mod tests {
         };
         // The segmenter still counts the track in 90 kHz.
         assert_eq!(entry.duration, std::time::Duration::from_millis(1_100));
+        assert_eq!(entry.without_media, std::time::Duration::from_secs(2));
     }
 
     /// The durations of the segments are those of the video, or without one of the audio.
