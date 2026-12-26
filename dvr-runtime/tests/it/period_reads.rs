@@ -293,9 +293,15 @@ fn a_change_that_leaves_the_directory_its_time_is_noticed() {
     for removed in 0..3 {
         let coarse = SystemTime::now();
         set_directory_time(&root, coarse);
-        let before = archive.periods().expect("periods").len();
-        remove(&root, removed);
+        archive.periods().expect("periods");
+        let added = PERIODS + removed;
+        for ext in ["m3u8", "m4s"] {
+            let file = |period: u32| root.join("cam").join(format!("p{period}.{ext}"));
+            std::fs::rename(file(removed), file(added)).expect("rename");
+        }
         set_directory_time(&root, coarse);
-        assert_eq!(archive.periods().expect("periods").len(), before - 1);
+        let listed = archive.periods().expect("periods");
+        assert_eq!(listed.first(), Some(&PeriodNum::new(removed + 1)));
+        assert_eq!(listed.last(), Some(&PeriodNum::new(added)));
     }
 }
