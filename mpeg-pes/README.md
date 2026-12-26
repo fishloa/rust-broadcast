@@ -12,7 +12,7 @@
 Feed it the payload bytes of one PID (split on `payload_unit_start_indicator`)
 and it yields typed PES packets: `stream_id`, the optional PES header (flags,
 PTS/DTS, ESCR, ES rate, DSM trick mode, CRC, PES extension) and the
-elementary-stream payload. Every field of the PES header syntax is kept so a
+elementary-stream payload. Every field of the PES header syntax is kept (the pack header field and the `tref` sub-fields as bytes) so a
 packet re-serializes byte-for-byte. It is used by demuxers, analyzers and
 repair tools, and underlies `mpeg-ps` and `transmux`.
 
@@ -23,11 +23,18 @@ consumer's job), does not do TS framing (see `mpeg-ts`) or network transport
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1, *Systems* | H.222.0 v9 (08/2023), verified against the vendored copy | §2.4.3.6 PES packet, §2.4.3.7 semantics, Table 2-21 (all optional fields, PES extension, P-STD buffer, program packet sequence counter, trick modes), stream_id assignments, PTS/DTS 33-bit @ 90 kHz, ESCR 27 MHz | Full for the PES layer | Unbounded video PES (`PES_packet_length` 0) supported by `PesAssembler`. |
-| ETSI TS 101 154 | V2.10.1 | §4.1.8 AVS3 `stream_id_extension` carriage | Partial: stream-id-extension constants and accessor only | Codec carriage rules themselves are out of scope. |
-| T/AI 109.7 (AVS3 system) | T/AI 109.7-2024, vendored (`private/specs/t_ai_109_7_2024_avs3_audio_encapsulation_transport.pdf`), clause 8.1.2 (extended_stream_id 0xFD, stream_id_extension 0x4F for AVS3 audio) | `stream_id_extension` values for AVS3 video/audio | Partial | |
+What you can use of each standard, what is still missing from that part, and whether it is read or written.
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | The PES packet: stream id, length (including 0 for unbounded video), and the optional header with scrambling, priority, alignment, copyright flags, PTS, DTS, ESCR, ES rate, DSM trick mode, additional copy info, PES CRC (§2.4.3.6, §2.4.3.7, Table 2-21) | both | nothing |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | The PES extension: private data, program packet sequence counter, P-STD buffer, `stream_id_extension` | both | The pack header field and the `tref` sub-fields of the extension are kept as bytes |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | 33-bit PTS and DTS at 90 kHz | both | nothing |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Stream ids: the number, whether it is audio or video, whether a header follows, and names for five of them | both | names for the others (ECM, EMM, DSM-CC, metadata, MPEG-4 streams) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | `PesAssembler`: cut a PES packet out of TS payloads, with a limit set by the caller, gaps reported | read | nothing |
+| ETSI TS 101 154 V2.10.1 §4.1.8, T/AI 109.7-2024 clause 8.1.2 | The `stream_id_extension` values for AVS3 video (0x41) and AVS3 audio (0x4F) and the accessor | read | The AVS3 carriage rules themselves |
+
+By design: no parsing of the elementary stream; MPEG-1 PES is refused.
 
 ## Feature flags
 

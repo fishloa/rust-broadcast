@@ -135,8 +135,8 @@ def cite_of(i) -> str:
 def row(code: str, i, extra_note: str = "", name_override: str | None = None) -> str:
     it = find(i.rust_type, i.module)
     notes = []
-    if i.status not in ("Full", "Opt-in"):
-        notes.append(i.status.lower())
+    if i.status == G.BYTES:
+        notes.append("body as bytes")
     if i.note:
         notes.append(i.note)
     if extra_note:
@@ -236,7 +236,7 @@ def main():
         n = 0
         for i in imps:
             it = find(i.rust_type, i.module)
-            if i.status.startswith("Typed-opaque") or (it and it.fields and all(f.opaque for f in it.fields)):
+            if i.status == G.BYTES or (it and it.fields and all(f.opaque for f in it.fields)):
                 n += 1
         return n
 

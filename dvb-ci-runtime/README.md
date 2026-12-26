@@ -48,11 +48,13 @@ sync and sans-IO at its core: the caller owns the clock and the loop.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| CENELEC EN 50221 — Common Interface Specification for CA and other DVB Decoder Applications | February 1997 (vendored text) | Transport (Annex A TPDU poll loop), session layer, and the host-provided resources: Resource Manager, Application Information, Conditional Access Support, Date-Time, MMI, Host Control | Partial | Low-Speed Communications not served; Host Control surfaced, not acted on |
-| ETSI TS 101 699 — Extensions to the Common Interface Specification | V1.1.1 (1999-11) | None at runtime (wire objects are typed in `dvb-ci`) | Not implemented | Cited by the crate docs for context only |
-| Linux DVB CA API (`linux/dvb/ca.h`, kernel `dvb_ca_en50221`) | n/a (kernel ABI) | `CA_RESET`, `CA_GET_SLOT_INFO`, `[slot, connection_id, ...]` frame read/write, `ciM` TS data plane | Full for the calls used | `linux` feature, Linux only |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| CENELEC EN 50221 (February 1997) Annex A | The transport layer: TPDU poll loop, transport connections, sessions (SPDUs) | host | none known (not compared with the text) |
+| CENELEC EN 50221 (February 1997) §8 | The resources a host serves: Resource Manager, Application Information, Conditional Access Support, Date-Time, MMI | host | Host Control: the module's `tune`, `replace`, `clear_replace` and `ask_release` are decoded and reported as events, and not acted on or answered |
+| Linux DVB CA API (`linux/dvb/ca.h`, kernel `dvb_ca_en50221`; feature `linux`, Linux only) | `CA_RESET`, `CA_GET_SLOT_INFO`, `[slot, connection_id, ...]` frame read and write, the `ciM` Transport Stream data plane; only the calls the crate needs | both | none known (not compared with the text) |
+
+Not there at all: the Low-Speed Communications resource of EN 50221; ETSI TS 101 699 and CI Plus (the wire objects of TS 101 699 are typed in `dvb-ci`; the runtime serves none of its resources).
 
 ## Features
 
