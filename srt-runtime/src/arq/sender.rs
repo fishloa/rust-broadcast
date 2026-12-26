@@ -131,6 +131,10 @@ pub struct Sender {
     /// from. A submitted packet carries its origin time, not the current one, so
     /// the timer is never started from it.
     ack_progress_at: Option<Instant>,
+    /// A NAK named buffered packets since the last tick: the peer is there and
+    /// says what it misses, so the retransmission timeout starts over.
+    #[cfg(feature = "link")]
+    nak_heard: bool,
     /// The highest acknowledged point the receiver has reported.
     acked_to: Option<u32>,
     /// `RexmitCount` (`srt-livecc.md` L3267-3270): consecutive timeouts since
@@ -172,6 +176,8 @@ impl Sender {
             lookup_steps: 0,
             bounds,
             ack_progress_at: None,
+            #[cfg(feature = "link")]
+            nak_heard: false,
             acked_to: None,
             rexmit_count: 1,
         }
@@ -385,6 +391,10 @@ impl Sender {
                 }
             }
         }
+        #[cfg(feature = "link")]
+        {
+            self.nak_heard |= budget < self.bounds.max_nak_seqs_per_packet;
+        }
     }
 
     /// Drain the pending retransmit queue, returning each retransmission's
@@ -434,6 +444,9 @@ impl Sender {
         first_unsent: Option<u32>,
         late_before: Option<Instant>,
     ) -> Vec<(u32, Vec<u8>)> {
+        if core::mem::take(&mut self.nak_heard) {
+            self.restart_retransmit_timer(Some(now));
+        }
         if self.timed_out(now) {
             let sent = |packet: &&SentPacket| {
                 first_unsent.is_none_or(|unsent| seq::seq_lt(packet.seq, unsent))
@@ -453,18 +466,24 @@ impl Sender {
             .rtt
             .rtt()
             .saturating_sub(self.rtt.rtt_var().saturating_mul(RTO_RTT_VAR_WEIGHT));
+        // The peer cannot have missed a copy sent less than a round trip ago, so
+        // that one waits; an ACK mostly comes first.
+        let mut early = BTreeSet::new();
         for seq in core::mem::take(&mut self.pending_retransmit) {
             let Some(idx) = self.index_of(seq) else {
                 continue;
             };
             let sent = &self.buffer[idx];
             let last_sent_at = sent.last_retransmit_at.unwrap_or(sent.submitted_at);
-            // The peer cannot have missed this copy yet: its next periodic NAK tells.
-            if sent.queued_retransmit || now.saturating_duration_since(last_sent_at) >= round_trip {
+            if now.saturating_duration_since(last_sent_at) < round_trip {
+                early.insert(seq);
+            } else {
                 self.pending_retransmit.insert(seq);
             }
         }
-        self.drain_pending(now)
+        let due = self.drain_pending(now);
+        self.pending_retransmit.append(&mut early);
+        due
     }
 
     /// Put a retransmission taken from [`Self::tick_reported`] behind everything else.
