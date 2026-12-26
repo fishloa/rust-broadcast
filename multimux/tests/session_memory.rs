@@ -72,33 +72,70 @@ impl Rig {
     }
 
     fn live(&self) -> usize {
-        self.trunks
-            .iter()
-            .filter(|t| t.strong_count() > 0)
-            .count()
+        self.trunks.iter().filter(|t| t.strong_count() > 0).count()
     }
 }
 
-#[test]
-#[ignore = "measurement"]
-fn measure() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    for (label, segments, count) in [
-        ("4 Mbit/s, a full window per session", 10, 20u32),
-        ("4 Mbit/s, 2 segments per session (every 10 s)", 2, 60),
-        ("4 Mbit/s, no closed segment", 0, 1000),
-    ] {
-        let before = ALLOC.live();
-        let mut rig = Rig::new(8, 2_000_000);
-        for n in 1..=count {
-            rig.session(segments);
-            if n == 1 || n == count / 2 || n == count {
-                eprintln!(
-                    "{label}: {n} sessions, {} Trunks, {} KiB",
-                    rig.live(),
-                    (ALLOC.live() - before) / 1024
-                );
-            }
-        }
+/// Reconnect until `count` sessions ran and report what is left: live Trunks and bytes.
+fn after(
+    rig: &mut Rig,
+    before: usize,
+    sessions: &mut u32,
+    count: u32,
+    segments: u32,
+) -> [usize; 2] {
+    while *sessions < count {
+        rig.session(segments);
+        *sessions += 1;
     }
+    let live = rig.live();
+    rig.trunks.retain(|t| t.strong_count() > 0);
+    rig.trunks.shrink_to_fit();
+    [live, ALLOC.live() - before]
+}
+
+/// The segments of the replaced sessions still in the window, two a session, plus the last
+/// replaced session and the serving one: that many Trunks however often the source reconnects.
+#[test]
+fn live_trunks_and_bytes_do_not_grow_with_the_number_of_reconnects() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    const WINDOW: usize = 8;
+    const SEGMENTS: u32 = 2;
+    let before = ALLOC.live();
+    let mut rig = Rig::new(WINDOW, 64 * 1024);
+    let mut sessions = 0;
+    let [ten, hundred, thousand] =
+        [10, 100, 1000].map(|n| after(&mut rig, before, &mut sessions, n, SEGMENTS));
+    eprintln!("[Trunks, bytes] after 10, 100, 1000: {ten:?} {hundred:?} {thousand:?}");
+    let bound = WINDOW / SEGMENTS as usize + 2;
+    for [trunks, bytes] in [ten, hundred, thousand] {
+        assert!(
+            trunks <= bound,
+            "{trunks} Trunks alive, at most {bound} needed"
+        );
+        assert!(
+            bytes < ten[1] + ten[1] / 10,
+            "{bytes} bytes, {} after ten",
+            ten[1]
+        );
+    }
+}
+
+/// A long window with a reconnect after every segment retains one session per listed segment,
+/// and what they hold is a small multiple of the media the window lists.
+#[test]
+fn a_long_window_bounds_the_sessions_within_it() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    const WINDOW: usize = 200;
+    const SEGMENT_BYTES: usize = 256 * 1024;
+    let before = ALLOC.live();
+    let mut rig = Rig::new(WINDOW, SEGMENT_BYTES);
+    let mut sessions = 0;
+    let [trunks, bytes] = after(&mut rig, before, &mut sessions, 1000, 1);
+    eprintln!(
+        "{trunks} Trunks, {bytes} bytes for a window of {}",
+        WINDOW * SEGMENT_BYTES
+    );
+    assert!(trunks <= WINDOW + 2, "{trunks} Trunks");
+    assert!(bytes < 3 * WINDOW * SEGMENT_BYTES, "{bytes} bytes");
 }

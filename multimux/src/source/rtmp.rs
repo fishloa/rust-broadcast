@@ -2205,6 +2205,51 @@ mod tests {
         run_task.abort();
     }
 
+    /// #5246: a publisher that keeps reconnecting replaces the program each time, and the
+    /// sessions the window no longer lists are freed.
+    #[tokio::test]
+    async fn a_reconnecting_publisher_leaves_a_bounded_number_of_sessions() {
+        const WINDOW: usize = 2;
+        const SESSIONS: usize = 12;
+        let route = RtmpRoute::new("cam-rtmp-again", "127.0.0.1:0");
+        let addr = route.bound_addr().await.expect("bind the RTMP listener");
+        let route_handle = Arc::new(RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_part_target(Duration::from_millis(500))
+                .with_window_segments(WINDOW),
+        ));
+        let handle = Arc::clone(&route_handle);
+        let run_task = tokio::spawn(async move {
+            let _ = run_rtmp(&route, trunk_config(), handshake(), &handle).await;
+        });
+        let fixture = load_fixture();
+        let mut trunks: Vec<std::sync::Weak<media_plane::Trunk>> = Vec::new();
+        for _ in 0..SESSIONS {
+            drop(connect_and_write(addr, fixture.clone()).await);
+            let ended = async {
+                loop {
+                    if let Ok(serving) = crate::http::resolve_route_program(&route_handle) {
+                        let trunk = Arc::downgrade(&serving.trunk());
+                        if !trunks.iter().any(|t| t.ptr_eq(&trunk))
+                            && route_handle.active_publisher_len() == 0
+                        {
+                            break trunk;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let trunk = tokio::time::timeout(Duration::from_secs(20), ended)
+                .await
+                .expect("each connection publishes a new program and ends");
+            trunks.push(trunk);
+        }
+        let live = trunks.iter().filter(|t| t.strong_count() > 0).count();
+        assert!(live <= WINDOW + 2, "{live} of {SESSIONS} sessions alive");
+        run_task.abort();
+    }
+
     /// The test trunk configuration is the small one, not `Default`.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[test]
