@@ -4,7 +4,7 @@ version      = "0.23.0"
 edition      = "2024"
 rust-version.workspace = true
 license      = "MIT OR Apache-2.0"
-description  = "CLI for multimux — a config-driven, multi-input/multi-output (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file -> LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin."
+description  = "Superseded by `cargo install multimux`: the same `multimux` program, kept so that an update of this crate keeps working."
 repository   = "https://github.com/fishloa/rust-broadcast"
 keywords     = ["rtsp", "hls", "ll-hls", "cmaf", "origin"]
 categories   = ["multimedia", "command-line-utilities"]
@@ -15,10 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-multimux           = { path = "../multimux", version = "0.25.0", default-features = false }
-tokio              = { version = "1", features = ["rt-multi-thread", "macros"] }
-clap               = { workspace = true, features = ["derive"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+multimux = { path = "../multimux", version = "0.25.0", default-features = false, features = ["cli"] }
 
 [features]
 default = ["tls", "whip", "whep"]
@@ -29,13 +26,7 @@ whep    = ["multimux/whep"]
 [[bin]]
 name = "multimux"
 path = "src/main.rs"
-# Same name as the `multimux` library: documenting both makes rustdoc write
-# both into target/doc/multimux and race (cargo #6313). The binary's CLI is
-# documented by `--help`; the library docs are the API reference.
 doc  = false
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-test-fixtures = { path = "../test-fixtures" }

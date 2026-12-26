@@ -2648,6 +2648,7 @@ dependencies = [
  "broadcast-smooth",
  "buffering-runtime",
  "bytes",
+ "clap",
  "container-probe",
  "dash-runtime",
  "dvb-conformance",
@@ -2710,11 +2711,7 @@ dependencies = [
 name = "multimux-cli"
 version = "0.23.0"
 dependencies = [
- "clap",
  "multimux",
- "test-fixtures",
- "tokio",
- "tracing-subscriber",
 ]
 
 [[package]]

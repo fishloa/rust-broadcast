@@ -132,6 +132,8 @@ getrandom         = "0.4"
 # timed-metadata), so this adds no new version.
 jiff              = "1"
 tracing           = "0.1"
+clap              = { workspace = true, features = ["derive"], optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 # Push output driver (`push`, issue #744): `#[async_trait]` drives the
 # `PushTransport` trait's async methods over the sans-IO `SrtSocket` handle.
 async-trait       = "0.1"
@@ -220,7 +222,11 @@ socket2          = { workspace = true, features = ["all"] }
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
 # `tls` is default-on: `rtsps://` sources and push targets should work out of the box. It pulls
 # rtsp-runtime's `tls` feature (its own `tls::TlsClientConfig` over rustls).
-default     = ["tls"]
+# `cargo install multimux` gives the program with everything on; an embedder
+# takes `default-features = false` and names what it needs.
+default     = ["cli", "tls", "whip", "whep"]
+# The `multimux` program: command line, logging subscriber.
+cli         = ["dep:clap", "dep:tracing-subscriber"]
 tls         = ["rtsp-runtime/tls"]
 # WHIP (RFC 9725) push input (issue #740): accepts an inbound WHIP publisher
 # over HTTP + ICE/DTLS-SRTP, via `webrtc_runtime::media::MediaTransport`.
@@ -245,6 +251,15 @@ whip        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
 # equivalent). Both enable `webrtc-runtime/media`, so both pull the same
 # ICE/DTLS-SRTP dependency tree described on `whip` above.
 whep        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
+
+[[bin]]
+name              = "multimux"
+path              = "src/main.rs"
+required-features = ["cli"]
+# Same name as the library: documenting both makes rustdoc write both into
+# target/doc/multimux and race (cargo #6313). The program is documented by
+# `--help`; the library docs are the API reference.
+doc               = false
 
 [[example]]
 name = "serve_rtsp"

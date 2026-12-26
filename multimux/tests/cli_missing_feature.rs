@@ -1,8 +1,10 @@
 //! A build without a feature says which one a configuration needs.
 
-mod common;
+#![cfg(feature = "cli")]
 
-use common::{loopback, run_config, stderr_of};
+mod cli_common;
+
+use cli_common::{loopback, run_config, stderr_of};
 use test_fixtures::process::scratch_dir;
 
 fn refused(feature: &str, routes: &str) {

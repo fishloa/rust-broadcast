@@ -64,8 +64,14 @@
 //!
 //! # Feature flags
 //!
+//! All four are on by default, so `cargo install multimux` gives the whole
+//! program; a program that embeds the library takes `default-features = false`
+//! and names what it needs.
+//!
+//! - `cli` (default): the `multimux` program (command line, logging subscriber).
 //! - `tls` (default): TLS for `rtsps://` sources and push targets through `rtsp-runtime`.
-//! - `whip`: WHIP ingest via `webrtc-runtime`'s ICE/DTLS-SRTP media stack.
+//! - `whip` (default): WHIP ingest via `webrtc-runtime`'s ICE/DTLS-SRTP media stack.
+//! - `whep` (default): WHEP playback through the same stack.
 //!
 //! # Spec citations
 //!
@@ -80,6 +86,9 @@
 #[cfg(test)]
 extern crate self as multimux;
 
+#[cfg(feature = "cli")]
+#[doc(hidden)]
+pub mod cli;
 pub(crate) mod clock;
 pub mod config;
 pub(crate) mod defaults;
