@@ -549,6 +549,12 @@ impl Av1ForwardKeyFrameSampleGroupEntry {
 pub struct Av1MultiFrameSampleGroupEntry;
 
 impl Av1MultiFrameSampleGroupEntry {
+    /// The entry (it has no fields).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
     /// Encoded size of the entry body.
     #[must_use]
     pub const fn encoded_len(&self) -> usize {
@@ -577,6 +583,12 @@ impl Av1MultiFrameSampleGroupEntry {
 pub struct Av1SwitchFrameSampleGroupEntry;
 
 impl Av1SwitchFrameSampleGroupEntry {
+    /// The entry (it has no fields).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
     /// Encoded size of the entry body.
     #[must_use]
     pub const fn encoded_len(&self) -> usize {
@@ -607,6 +619,12 @@ impl Av1SwitchFrameSampleGroupEntry {
 pub struct Av1MetadataSampleGroupEntry;
 
 impl Av1MetadataSampleGroupEntry {
+    /// The entry (it has no fields).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
     /// Encoded size of the entry body.
     #[must_use]
     pub const fn encoded_len(&self) -> usize {
@@ -633,9 +651,8 @@ pub const AV1M_METADATA_TYPE_BITS: u32 = 8;
 /// Width in bits of `metadata_specific_parameters`.
 pub const AV1M_METADATA_SPECIFIC_PARAMETERS_BITS: u32 = 24;
 
-const BANDWIDTH_PARAM_LEN: usize = U32_LEN + U32_LEN;
-const ANNEX_G_HEADER_LEN: usize = core::mem::size_of::<u16>();
-const ANNEX_G_POINT_LEN: usize = core::mem::size_of::<u32>() * 4 + U16_LEN;
+const ANNEX_G_HEADER_LEN: usize = U16_LEN;
+const ANNEX_G_POINT_LEN: usize = U32_LEN * 5;
 const HRD_POINT_LEN: usize = core::mem::size_of::<u32>() * 5;
 
 /// One operation point of a `3gag` entry (ETSI TS 126 244 Table 9.1,
@@ -777,7 +794,7 @@ impl VideoHrdSampleGroupEntry {
     /// The entry body length.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        BANDWIDTH_PARAM_LEN / 2 + self.points.len() * HRD_POINT_LEN
+        U16_LEN + self.points.len() * HRD_POINT_LEN
     }
 
     /// Parse an `avcb` entry body (ETSI TS 126 244 Table 9.2).

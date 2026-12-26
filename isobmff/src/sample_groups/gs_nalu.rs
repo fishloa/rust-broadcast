@@ -21,7 +21,7 @@ use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
-use crate::box_types::{BOX_TYPE_SIZE, parse_box};
+use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, parse_box};
 use crate::error::{Error, Result};
 
 const U8_LEN: usize = 1;
@@ -463,6 +463,12 @@ impl TemporalLayerEntry {
 pub struct TemporalSubLayerEntry;
 
 impl TemporalSubLayerEntry {
+    /// The entry (it has no fields).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
     /// Encoded size of the entry body.
     #[must_use]
     pub const fn encoded_len(&self) -> usize {
@@ -490,6 +496,12 @@ impl TemporalSubLayerEntry {
 pub struct StepwiseTemporalLayerEntry;
 
 impl StepwiseTemporalLayerEntry {
+    /// The entry (it has no fields).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
     /// Encoded size of the entry body.
     #[must_use]
     pub const fn encoded_len(&self) -> usize {
@@ -634,7 +646,16 @@ impl NaluMapEntry {
         } else {
             u32::from(rd.u8("nalm entry_count")?)
         };
-        let per = if rle { U16_LEN } else { 0 } + U16_LEN;
+        let start_len = if rle {
+            if large_size {
+                U16_LEN
+            } else {
+                U8_LEN
+            }
+        } else {
+            0
+        };
+        let per = start_len + U16_LEN;
         let count = usize::try_from(entry_count).map_err(|_| Error::InvalidInput("nalm count"))?;
         crate::box_support::check_entry_count(rd.remaining(), per, count, "nalm entries")?;
         let mut entries = Vec::with_capacity(count);
@@ -990,87 +1011,60 @@ impl DecodeRetimingEntry {
     }
 }
 
-/// One `(view_id, content_priority_id)` triplet of a `vipr` entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub struct ViewPriority {
-    /// `view_id` (10 bits).
-    pub view_id: u16,
-    /// `content_priority_id`.
-    pub content_priority_id: u32,
-}
-
-const VIEW_PRIORITY_TRIPLET_LEN: usize = U16_LEN + U32_LEN;
-const VIEW_PRIORITY_RESERVED_BITS: u32 = 6;
-const VIEW_PRIORITY_ID_BITS: u32 = 10;
-const VIEW_PRIORITY_ID_MAX: u64 = (1 << VIEW_PRIORITY_ID_BITS) - 1;
-const VIEW_PRIORITY_RESERVED_MAX: u8 = (1 << VIEW_PRIORITY_RESERVED_BITS) - 1;
-
-/// `vipr`: ViewPriorityEntry (B.5.2): the payload of a `vipr` box.
+/// `vipr`: ViewPriorityEntry (B.5.2): the payload of a `vipr` box, the
+/// same structure as [`crate::nalu_scalable::ViewPriorityBox`] without its
+/// box header. The body is a whole number of 6-byte triplets: `reserved(6)`,
+/// `view_id(10)`, `content_priority_id(32)`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ViewPriorityEntry {
-    /// The six reserved bits per triplet, as read.
-    pub reserved: Vec<u8>,
-    /// The view priorities.
-    pub views: Vec<ViewPriority>,
+    /// The views, as the box's list.
+    views: Vec<crate::nalu_scalable::ViewPriority>,
 }
 
 impl ViewPriorityEntry {
-    /// An entry with the views as given and no reserved bits set.
+    /// An entry with the views as given.
     #[must_use]
-    pub fn new(views: Vec<ViewPriority>) -> Self {
-        Self {
-            reserved: alloc::vec![0; views.len()],
-            views,
-        }
+    pub fn new(views: Vec<crate::nalu_scalable::ViewPriority>) -> Self {
+        Self { views }
+    }
+
+    /// The view priorities.
+    #[must_use]
+    pub fn views(&self) -> &[crate::nalu_scalable::ViewPriority] {
+        &self.views
     }
 
     /// The entry body length.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        self.views.len() * VIEW_PRIORITY_TRIPLET_LEN
+        let single = core::mem::size_of::<u16>() + U32_LEN;
+        self.views.len() * single
     }
 
-    /// Parse a `vipr` entry body (B.5.2).
+    /// Parse a `vipr` entry body (B.5.2). A body that is not a whole number
+    /// of triplets is refused.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        if !body.len().is_multiple_of(VIEW_PRIORITY_TRIPLET_LEN) {
+        let boxed = crate::nalu_scalable::ViewPriorityBox::parse_body(body)?;
+        if !boxed.trailing().is_empty() {
             return Err(Error::InvalidInput("vipr body is not whole triplets"));
         }
-        let count = body.len() / VIEW_PRIORITY_TRIPLET_LEN;
-        let mut views = Vec::with_capacity(count);
-        let mut reserved = Vec::with_capacity(count);
-        let mut rd = Reader::at(body, 0);
-        for _ in 0..count {
-            let pair = rd.u16("vipr triplet")?;
-            reserved.push(u8::try_from(pair >> VIEW_PRIORITY_ID_BITS).map_err(|_| Error::InvalidInput("vipr"))?);
-            views.push(ViewPriority {
-                view_id: pair & u16::try_from(VIEW_PRIORITY_ID_MAX).unwrap_or(u16::MAX),
-                content_priority_id: rd.u32("vipr content_priority_id")?,
-            });
-        }
-        Ok(Self { reserved, views })
+        Ok(Self {
+            views: boxed.views().to_vec(),
+        })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.encoded_len();
         need_out(buf, need, "ViewPriorityEntry")?;
-        if self.reserved.len() != self.views.len() {
-            return Err(Error::InvalidInput("vipr reserved bits differ from the views"));
-        }
-        let mut w = Writer::new(buf);
-        for (v, r) in self.views.iter().zip(&self.reserved) {
-            if *r > VIEW_PRIORITY_RESERVED_MAX || u64::from(v.view_id) > VIEW_PRIORITY_ID_MAX {
-                return Err(Error::InvalidInput("vipr field wider than its bits"));
-            }
-            let pair = u16::from(*r) << VIEW_PRIORITY_ID_BITS | v.view_id;
-            w.u16(pair, "vipr triplet")?;
-            w.u32(v.content_priority_id, "vipr content_priority_id")?;
-        }
-        Ok(w.position())
+        let boxed = crate::nalu_scalable::ViewPriorityBox::new(self.views.clone());
+        let mut whole = alloc::vec![0u8; boxed.serialized_len()];
+        boxed.serialize_into(&mut whole)?;
+        let body = &whole[BOX_HEADER_MIN_SIZE..];
+        buf[..body.len()].copy_from_slice(body);
+        Ok(need)
     }
 }
 
@@ -1105,6 +1099,8 @@ pub enum NaluGroupChild {
     TranscodingInfo(crate::avc_config::TranscodingInfoBox),
     /// `vwid` ViewIdentifierBox.
     ViewIdentifier(crate::nalu_scalable::ViewIdentifierBox),
+    /// `vipr` ViewPriorityBox.
+    ViewPriority(crate::nalu_scalable::ViewPriorityBox),
     /// A child box this crate does not type, its four-CC and whole box bytes.
     Unknown {
         /// Four-character box type.
@@ -1155,6 +1151,9 @@ fn parse_group_child(box_bytes: &[u8]) -> Result<NaluGroupChild> {
         _ if four_cc == VWID => NaluGroupChild::ViewIdentifier(
             crate::nalu_scalable::ViewIdentifierBox::parse(box_bytes)?,
         ),
+        _ if four_cc == crate::nalu_scalable::VIPR => NaluGroupChild::ViewPriority(
+            crate::nalu_scalable::ViewPriorityBox::parse(box_bytes)?,
+        ),
         _ if four_cc == *b"sinf" => NaluGroupChild::ProtectionScheme(
             crate::cenc::ProtectionSchemeInfoBox::parse(box_bytes)?,
         ),
@@ -1188,6 +1187,7 @@ impl NaluGroupChild {
             Self::ProtectionScheme(v) => put(out, v),
             Self::TranscodingInfo(v) => put(out, v),
             Self::ViewIdentifier(v) => put(out, v),
+            Self::ViewPriority(v) => put(out, v),
             Self::Unknown { bytes, .. } => {
                 need_out(out, bytes.len(), "scif/mvif child")?;
                 out[..bytes.len()].copy_from_slice(bytes);
@@ -1211,6 +1211,7 @@ impl NaluGroupChild {
             Self::ProtectionScheme(v) => Ok(v.serialized_len()),
             Self::TranscodingInfo(v) => Ok(v.serialized_len()),
             Self::ViewIdentifier(v) => Ok(v.serialized_len()),
+            Self::ViewPriority(v) => Ok(v.serialized_len()),
         }
     }
 }

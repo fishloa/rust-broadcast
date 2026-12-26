@@ -2128,6 +2128,16 @@ impl<'a> Parse<'a> for ViewPriorityBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "vipr";
         let body = plain_body(bytes, &VIPR, what)?;
+        Self::parse_body(body)
+    }
+}
+
+impl ViewPriorityBox {
+    /// Parse the box payload (no box header): the view priority triplets to
+    /// the end of `body`, bytes after the last whole triplet kept in
+    /// [`Self::trailing`].
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        let what = "vipr";
         let whole = body.len() - body.len() % VIEW_PRIORITY_LEN;
         let mut c = Reader::new(&body[..whole]);
         let mut views = Vec::with_capacity(whole / VIEW_PRIORITY_LEN);
