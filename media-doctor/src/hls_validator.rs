@@ -333,9 +333,9 @@ fn validate_media_playlist(pl: &broadcast_hls::MediaPlaylist, report: &mut Repor
     }
 
     // hls-part-duration-range — §4.4.4.9: a Partial Segment lasts at most the
-    // Part Target Duration and at least 85% of it, except INDEPENDENT=YES or
-    // GAP=YES parts, parts right before a GAP=YES part, and the last part of
-    // a Parent Segment.
+    // Part Target Duration, and normally at least 85% of it; the floor does
+    // not apply to INDEPENDENT=YES or GAP=YES parts, parts right before a
+    // GAP=YES part, or the last part of a Parent Segment.
     //
     // The exemption list attaches to the 85% floor only — the upper bound is
     // checked for every part. The open (in-progress) segment's parts are
