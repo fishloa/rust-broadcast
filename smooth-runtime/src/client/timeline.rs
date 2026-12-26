@@ -3,7 +3,9 @@
 //! A list that ends before the chunks already planned is either an older copy of the same
 //! timeline (a cache behind the origin) or the list of an encoder that restarted at an earlier
 //! time. An older copy names chunk start times this stream has listed before; a restarted
-//! timeline does not, unless its times happen to fall on the old ones.
+//! timeline does not, unless its times happen to fall on the old ones. Such a restart is waited out
+//! like a copy, and then told from it by the growth of its list: a copy is as long as the lists
+//! before it and moves on as a whole, a restarted list begins with one chunk and grows from there.
 
 use std::collections::VecDeque;
 
@@ -27,6 +29,39 @@ pub(crate) struct Timeline {
     foreign: Option<Foreign>,
     /// Where the timeline left at the last restart ended.
     left_end: Option<u64>,
+    /// The first chunk ever listed, where the copies of a list that has only grown begin too.
+    first: Option<u64>,
+    /// How many chunks the last list of this timeline named.
+    count: usize,
+    regrowth: Option<Regrowth>,
+}
+
+/// A list on times already listed that is shorter than the ones before it.
+#[derive(Debug, Clone, Copy)]
+struct Regrowth {
+    start: u64,
+    end: u64,
+    /// The refreshes in which it grew from the same start.
+    grown: u32,
+    /// The restart it stands for is put out already.
+    told: bool,
+}
+
+/// One refresh that finds a list grown may be a truncated one made whole again.
+const GROWN_BY_A_RESTART: u32 = 2;
+
+impl Regrowth {
+    /// The list `start..end` as the next state of this one, unless it is another list.
+    fn followed_by(self, start: u64, end: u64) -> Option<Self> {
+        let same = start == self.start;
+        let moved_on = self.grown >= GROWN_BY_A_RESTART && (self.start..=self.end).contains(&start);
+        (end >= self.end && (same || moved_on)).then(|| Self {
+            start,
+            end,
+            grown: self.grown.saturating_add(u32::from(same && end > self.end)),
+            told: self.told,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +77,8 @@ impl Timeline {
         let Some(&(newest, _)) = chunks.last() else {
             return;
         };
+        self.first = self.first.or(chunks.first().map(|&(start, _)| start));
+        self.count = chunks.len();
         let newest = self.seen.back().map_or(newest, |&last| last.max(newest));
         let oldest = newest.saturating_sub(reach);
         while self.seen.front().is_some_and(|&start| start < oldest) {
@@ -86,6 +123,7 @@ impl Timeline {
             let before_all = self.seen.front().is_none_or(|&oldest| end <= oldest);
             let near = known_end.saturating_sub(end) <= reach;
             if (before_all && near) || self.names_seen(chunks) {
+                self.follow_regrowth(chunks.len(), start, end);
                 return Listed::Copy;
             }
         }
@@ -103,6 +141,43 @@ impl Timeline {
         self.foreign = Some(foreign);
         Listed::Foreign {
             gained: foreign.gained,
+        }
+    }
+
+    fn follow_regrowth(&mut self, count: usize, start: u64, end: u64) {
+        let new = Regrowth {
+            start,
+            end,
+            grown: 0,
+            told: false,
+        };
+        let followed = self.regrowth.and_then(|r| r.followed_by(start, end));
+        let short = count < self.count && self.first != Some(start);
+        self.regrowth = followed.or(short.then_some(new));
+    }
+
+    /// Whether the list `chunks`, which plays on past `known_end`, is that of a restart waited out
+    /// so far and not told yet.
+    pub(crate) fn passes_restart(&mut self, chunks: &[Chunk], known_end: u64) -> bool {
+        let list = chunks
+            .first()
+            .map(|&(start, _)| start)
+            .zip(list_end(chunks));
+        let Some((start, end)) = list else {
+            return false;
+        };
+        self.regrowth = self.regrowth.and_then(|r| r.followed_by(start, end));
+        if end <= known_end {
+            return false;
+        }
+        let passed = self.regrowth.take();
+        passed.is_some_and(|r| r.grown >= GROWN_BY_A_RESTART && !r.told)
+    }
+
+    /// Another stream has told the restart this one waits out.
+    pub(crate) fn restart_is_told(&mut self) {
+        if let Some(regrowth) = &mut self.regrowth {
+            regrowth.told = true;
         }
     }
 
