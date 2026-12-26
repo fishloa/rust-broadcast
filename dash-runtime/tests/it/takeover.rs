@@ -539,13 +539,13 @@ fn a_track_added_while_the_others_already_send() {
     rig.post("v", Continues, 13_100);
     assert_eq!(
         rig.offer_since(&header("a"), &audio, 11_000, 13_200),
-        Offer::Wait(ms(15_000))
+        Offer::Wait(ms(16_000))
     );
     assert_eq!(
-        rig.offer_since(&header("a"), &audio, 11_000, 15_000),
+        rig.offer_since(&header("a"), &audio, 11_000, 16_000),
         Offer::Taken
     );
-    assert!(rig.post("v", Continues, 15_100).is_some());
+    assert!(rig.post("v", Continues, 16_100).is_some());
 }
 
 /// A track removed: the one that stays sends all the while, in one upload that

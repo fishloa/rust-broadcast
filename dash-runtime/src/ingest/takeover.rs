@@ -222,6 +222,8 @@ struct Track {
     /// When a source came back under the unchanged header with another
     /// timeline. Not set while the running source is the only one.
     restarted: Option<Instant>,
+    /// When the last media before that arrived.
+    old_media: Option<Instant>,
     /// A changed header that waits to be taken.
     asked: Option<Header>,
     cadence: VecDeque<Duration>,
@@ -236,6 +238,7 @@ impl Track {
             began: None,
             media: None,
             restarted: None,
+            old_media: None,
             asked: None,
             cadence: VecDeque::new(),
         }
@@ -539,6 +542,7 @@ impl Takeover {
         }
         if judges && !goes_on {
             track.restarted = fresh.then_some(began);
+            track.old_media = track.media;
         }
         if !open.fresh {
             track.media = Some(now);
@@ -663,16 +667,15 @@ impl Takeover {
         }
     }
 
-    /// A source that already sends media for the new MPD waits as long after
-    /// it as the old one's silence would take.
+    /// [`Self::silent_from`], and the old silence of the tracks on which the
+    /// new source sends already.
     fn proposal_settles(&self, since: Instant, now: Instant) -> Instant {
-        let mut tracks = self.running.iter().flat_map(|r| r.tracks.values());
-        let silent = self.silent_from(since, now);
-        if tracks.any(|t| t.restarted_after(since)) {
-            silent.max(after(since, self.timings.min_silence))
-        } else {
-            silent
-        }
+        self.running
+            .iter()
+            .flat_map(|r| r.tracks.values())
+            .filter(|t| t.restarted_after(since))
+            .filter_map(|t| Some(after(t.old_media?, self.patience(t))))
+            .fold(self.silent_from(since, now), Instant::max)
     }
 
     /// The proposed presentation, with the headers its source posted already.
