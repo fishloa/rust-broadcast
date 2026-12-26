@@ -1357,6 +1357,7 @@ impl ProgramSegmenter {
         if fmp4 {
             self.gate_video_only = true;
         } else {
+            self.gaps.restart();
             self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
             self.idr_hold.clear();
             self.idr_hold_bytes = 0;

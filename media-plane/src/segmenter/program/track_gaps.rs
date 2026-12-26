@@ -134,6 +134,16 @@ impl TrackGaps {
         self.tracks = tracks;
     }
 
+    /// Every track starts anew with its next sample, in a segmenter that has none yet.
+    pub(super) fn restart(&mut self) {
+        for track in self.tracks.values_mut() {
+            track.end = None;
+            track.resumed = None;
+            track.stepped = None;
+            track.owes = 0;
+        }
+    }
+
     /// The steps that `sample` leads to; `jumps` when its time step alone is a jump.
     pub(super) fn place(&mut self, track: TrackId, sample: Sample, jumps: bool) -> Vec<Step> {
         let mut steps = Vec::new();
@@ -746,6 +756,15 @@ mod tests {
             assert_eq!(second(&mut gaps, AUDIO, to + 1.0, false), "S");
             assert_eq!(second(&mut gaps, 9, to + 1.0, false), "S");
         }
+    }
+
+    #[test]
+    fn a_new_segmenter_has_no_gap_in_front() {
+        let mut gaps = playing();
+        gaps.restart();
+        assert_eq!(second(&mut gaps, VIDEO, 14.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 14.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 17.0, false), "2.00 S");
     }
 
     /// Pictures shown for longer than the slack say so in their durations.
