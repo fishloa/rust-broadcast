@@ -71,15 +71,7 @@ fn hdr10_static_metadata_is_reported_from_the_capture() {
         has(
             &found,
             "hdr10-static-metadata",
-            "mastering display G(13250,34500) B(7500,3000) R(34000,16000) WP(15635,16450) L(10000000,1)"
-        ),
-        "{found:?}"
-    );
-    assert!(
-        has(
-            &found,
-            "hdr10-static-metadata",
-            "content light level maxCLL 1000 maxFALL 400"
+            "HDR10: mastered for 0.0001 to 1000 cd/m², primaries P3-D65, white point 0.3127, 0.3290; brightest pixel 1000, brightest frame average 400 cd/m²"
         ),
         "{found:?}"
     );
@@ -90,10 +82,7 @@ fn hdr10plus_presence_is_reported_from_the_capture() {
     let Some(found) = facts("video/hdr10plus/tos-256x144-hdr10plus.ts") else {
         return;
     };
-    assert!(
-        has(&found, "hdr10-plus", "HDR10+ (SMPTE ST 2094-40)"),
-        "{found:?}"
-    );
+    assert!(has(&found, "hdr10-plus", "HDR10+"), "{found:?}");
     let Some(clean) = facts("video/hdr10/meridian-hdr10-60f.ts") else {
         return;
     };
@@ -108,10 +97,7 @@ fn hlg_is_reported_from_the_capture() {
     let Some(found) = facts("video/hlg/sollevante-hlg-derived-1080p24-10s.ts") else {
         return;
     };
-    assert!(
-        has(&found, "hdr-hlg", "transfer_characteristics 18 (HLG)"),
-        "{found:?}"
-    );
+    assert!(has(&found, "hdr-hlg", "HLG"), "{found:?}");
 }
 
 #[test]
@@ -123,7 +109,7 @@ fn profile_and_level_are_reported_from_the_captures() {
         has(
             &h264,
             "video-profile-level",
-            "H.264 profile_idc 77 (Main) level_idc 13"
+            "H.264 Main profile, level 1.3"
         ),
         "{h264:?}"
     );
@@ -134,7 +120,7 @@ fn profile_and_level_are_reported_from_the_captures() {
         has(
             &hevc,
             "video-profile-level",
-            "H.265 general_profile_idc 2 (Main 10) general_tier_flag 0 general_level_idc 153"
+            "H.265 Main 10 profile, Main tier, level 5.1"
         ),
         "{hevc:?}"
     );
@@ -146,11 +132,7 @@ fn field_order_is_reported_from_the_capture() {
         return;
     };
     assert!(
-        has(
-            &found,
-            "video-field-order",
-            "pic_struct top field (1), field-coded picture, top field first"
-        ),
+        has(&found, "video-field-order", "interlaced, top field first"),
         "{found:?}"
     );
     let Some(progressive) = facts("ts/h264-aac.ts") else {
@@ -168,11 +150,7 @@ fn the_h264_time_code_is_reported_from_the_capture() {
         return;
     };
     assert!(
-        has(
-            &found,
-            "time-code",
-            "H.264 picture timing clock timestamp (ct_type interlaced): n_frames 10 seconds 29 minutes 23 hours 12 time_offset 0"
-        ),
+        has(&found, "time-code", "time code 12:23:29:10"),
         "{found:?}"
     );
 }
@@ -183,7 +161,7 @@ fn ac3_dialogue_level_is_reported_from_the_capture() {
         return;
     };
     assert!(
-        has(&found, "ac3-dialogue-level", "E-AC-3 dialnorm -24 dB"),
+        has(&found, "ac3-dialogue-level", "dialogue level -24 dB"),
         "{found:?}"
     );
     let Some(clean) = facts("ts/h264-aac.ts") else {
@@ -204,7 +182,7 @@ fn the_hrd_bit_rate_and_buffer_size_are_reported_from_the_captures() {
         has(
             &h264,
             "video-hrd",
-            "NAL HRD BitRate 1600000 bit/s CpbSize 800000 bits cbr 1"
+            "stated bit rate 1.6 Mbit/s, buffer 0.1 MB (NAL HRD)"
         ),
         "{h264:?}"
     );
@@ -215,7 +193,7 @@ fn the_hrd_bit_rate_and_buffer_size_are_reported_from_the_captures() {
         has(
             &hevc,
             "video-hrd",
-            "NAL HRD BitRate 160000000 bit/s CpbSize 160000000 bits cbr 0"
+            "stated bit rate 160.0 Mbit/s, buffer 20.0 MB (NAL HRD)"
         ),
         "{hevc:?}"
     );
@@ -259,12 +237,57 @@ fn an_av1_mp4_states_the_ffprobe_hdr10_metadata() {
         report.findings().iter().any(|f| {
             f.severity == Severity::Info
                 && f.rule_id == "hdr10-static-metadata"
-                && f.message.contains(
-                    "mastering display G(13250,34500) B(7500,3000) R(34000,16000) WP(15635,16450) L(10000000,1)"
-                )
-                && f.message.contains("content light level maxCLL 1000 maxFALL 400")
+                && f.message
+                    == "HDR10: mastered for 0.0001 to 1000 cd/m², primaries P3-D65, white point 0.3127, 0.3290; brightest pixel 1000, brightest frame average 400 cd/m²"
         }),
         "{:?}",
         report.findings()
     );
+}
+
+/// The typed fields travel with the finding: the mastering display is the
+/// P3-D65 gamut with its numbers in `mdcv` units converted (`ffprobe` reads
+/// green 13250/50000, 34500/50000, blue 7500/50000, 3000/50000, red
+/// 34000/50000, 16000/50000, white point 15635/50000, 16450/50000, min
+/// luminance 1/10000 and max luminance 10000000/10000 on the capture).
+#[test]
+fn the_hdr10_fact_carries_the_typed_fields() {
+    use media_doctor::TrackFactValue;
+    let Some(bytes) =
+        test_fixtures::require_bytes("video/hdr10/meridian-hdr10-60f.ts", "track_facts")
+    else {
+        return;
+    };
+    let mut report = Report::with_cap(1_000);
+    TrackFactsCheck::new(test_harness::collect::ts_limits()).run(&bytes, &mut report);
+    let fact = report
+        .track_facts()
+        .iter()
+        .find(|f| f.rule_id == "hdr10-static-metadata")
+        .expect("a typed HDR10 fact");
+    let TrackFactValue::Hdr10(hdr) = &fact.value else {
+        panic!("an hdr10 fact: {:?}", fact.value);
+    };
+    let m = hdr.mastering_display.as_ref().expect("mastering display");
+    assert_eq!(m.gamut.as_deref(), Some("P3-D65"));
+    assert_eq!((m.red_x, m.red_y), (0.68, 0.32));
+    assert_eq!((m.green_x, m.green_y), (0.265, 0.69));
+    assert_eq!((m.blue_x, m.blue_y), (0.15, 0.06));
+    assert_eq!((m.white_point_x, m.white_point_y), (0.3127, 0.329));
+    assert_eq!(m.min_luminance_cd_m2, 0.0001);
+    assert_eq!(m.max_luminance_cd_m2, 1000.0);
+    let c = hdr
+        .content_light_level
+        .as_ref()
+        .expect("content light level");
+    assert_eq!(c.max_content_light_level_cd_m2, 1000);
+    assert_eq!(c.max_pic_average_light_level_cd_m2, 400);
+    // The report serializes with the facts and reads back the same.
+    let json = serde_json::to_string(&report).expect("serialize");
+    let back: Report = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back, report);
+    // A report without facts keeps its old JSON shape.
+    let plain = Report::with_cap(10);
+    let json = serde_json::to_string(&plain).expect("serialize");
+    assert!(!json.contains("facts"), "{json}");
 }

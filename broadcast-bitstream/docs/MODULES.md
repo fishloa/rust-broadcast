@@ -5,7 +5,8 @@
 The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md). Feature names are in `Cargo.toml`.
 
 - **AV1** (`av1`, `av1`) — `leb128()` and OBU headers with byte-exact
-  serializers, bounded low-overhead and Annex B OBU walkers, sequence-header
+  serializers, the one low-overhead OBU walk (`LowOverheadObus`, bounded
+  through `walk_low_overhead`) and the Annex B walker, sequence-header
   colour/bit-depth/operating-point facts, the whole uncompressed frame header
   read with caller-threaded reference state (an unknown reference slot gives
   `None`, never a guess), tile-group byte layouts for `OBU_FRAME` and
@@ -54,7 +55,9 @@ The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/b
   parsed SPS).
 - **HDR metadata** — the HDR10+ ST 2094-40 model with its parser and serializer
   (`hdr10plus`, `hevc`), and the HDR10 static metadata with its SEI codec
-  (`hdr`, `hevc` + `isobmff`); AV1 `OBU_METADATA` walks in `av1::metadata_obus`,
+  (`hdr`, `hevc` + `isobmff`); AV1 `OBU_METADATA` walks in `av1::metadata_obus`
+  (an `av1C` `configOBUs` or sample), the sequence header's colour description
+  in `av1::sequence_colour_config`,
   `HdrStaticMetadata::absorb_av1_obus` and
   `Hdr10PlusMetadata::av1_sample_carries_hdr10plus` (`av1`).
 - **RFC 6381 codec strings** (`rfc6381`) — `avc1.PPCCLL`, `hvc1.…`, `vvc1.…`

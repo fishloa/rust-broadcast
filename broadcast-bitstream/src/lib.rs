@@ -103,6 +103,9 @@
 //!   [`parse_avc_slice_header`]; no example yet.
 //! - Read interlace facts (`pic_struct`, scan type): [`avc_facts`],
 //!   [`hevc_facts`], [`PictureFacts`]; no example yet.
+//! - Cut a low-overhead AV1 stream into OBUs: [`LowOverheadObus`] (the one
+//!   walk behind [`walk_low_overhead`], [`metadata_obus`] and
+//!   [`sequence_colour_config`]); no example yet.
 //! - Read the clock timestamps of a time code or picture timing SEI:
 //!   [`timecode`] (`TimeCodeSei::parse`, `time_codes_from_hevc_sei_nal`,
 //!   `parse_avc_picture_timing`, `picture_timing_from_avc_sei_nal`); no example
@@ -316,10 +319,10 @@ pub use au::{AccessUnitSplitter, split_access_units};
 #[cfg(feature = "av1")]
 pub use av1::{
     Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameTracker,
-    FrameType, MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot,
-    SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo,
-    classify_temporal_units, metadata_obus, read_leb128, sequence_colour_config, walk_annex_b,
-    walk_low_overhead, write_leb128,
+    FrameType, LowOverheadObus, MetadataType, Obu, ObuExtension, ObuHeader, ObuType,
+    OperatingPoint, RefSlot, SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo,
+    TileSpan, TimingInfo, classify_temporal_units, metadata_obus, read_leb128,
+    sequence_colour_config, walk_annex_b, walk_low_overhead, write_leb128,
 };
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;

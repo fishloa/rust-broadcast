@@ -157,6 +157,7 @@ mod report;
 /// Datalink Local Set's values.
 #[cfg(feature = "motion-imagery-metadata")]
 pub mod st0601;
+mod track_fact;
 #[cfg(feature = "net")]
 pub mod udp;
 mod watch;
@@ -187,6 +188,10 @@ pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
 pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
+pub use track_fact::{
+    ContentLightLevelFact, DialogueLevelFact, FieldOrderFact, Hdr10Fact, HlgFact, HrdFact,
+    MasteringDisplayFact, ProfileLevelFact, TimeCodeFact, TrackFact, TrackFactValue,
+};
 pub use watch::{ConformanceSample, PidFlag, WatchLimits, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]
 pub use watch_metrics::{publish as publish_metrics, render as render_metrics};

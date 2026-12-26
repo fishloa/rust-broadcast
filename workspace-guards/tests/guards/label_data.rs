@@ -1207,9 +1207,10 @@ pub const TABLE: &[Crate] = &[
         matcher: Matcher::Loose,
         // Enums that are not spec/field labels (errors, dispatch wrappers, CLI args).
         skip: &[
-            "CheckArgs",     // clap argument struct
-            "Cli",           // clap CLI dispatch enum
+            "CheckArgs",      // clap argument struct
+            "Cli",            // clap CLI dispatch enum
             "StreamLocator", // where a finding was raised (PID, track or none), rendered as the bare number a report prints, not a spec label
+            "TrackFactValue", // the typed payload of a track fact (numbers and names for JSON), serialized with a kind tag, not a spec label
         ],
         expected: None,
         min_enums: None,

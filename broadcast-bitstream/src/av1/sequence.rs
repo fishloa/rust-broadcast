@@ -410,62 +410,22 @@ const OPERATING_POINTS_SPEC_MAX: usize = 1 << OPERATING_POINT_BITS;
 /// (`operating_points_cnt_minus_1` is `f(5)`, §5.5.1), so no caller limits
 /// apply.
 pub fn sequence_colour_config(bytes: &[u8], findings: &mut Findings) -> Option<ColorConfig> {
-    let payload = sequence_header_obu(bytes, findings)?;
-    let mut reader = BitReader::new(payload);
-    let seq_profile = read_field(&mut reader, SEQ_PROFILE_BITS, "seq_profile").ok()? as u8;
-    let _still_picture = read_flag(&mut reader, "still_picture").ok()?;
-    let reduced = read_flag(&mut reader, "reduced_still_picture_header").ok()?;
-    let decoder_model = if reduced {
-        None
-    } else {
-        read_timing_and_decoder_model(&mut reader).ok()?.1
-    };
-    if reduced {
-        let _level = read_field(&mut reader, OPERATING_POINT_BITS, "seq_level_idx").ok()?;
-    } else {
-        read_operating_points(&mut reader, OPERATING_POINTS_SPEC_MAX, &decoder_model).ok()?;
-    }
-    let _ = read_frame_size_and_id_fields(&mut reader, reduced).ok()?;
-    let _ = read_tool_flags(&mut reader, reduced).ok()?;
-    parse_color_config(&mut reader, seq_profile).ok()
-}
-
-/// The payload of the first `OBU_SEQUENCE_HEADER` of a low-overhead AV1
-/// bitstream (`obu_has_size_field = 1`, §5.2). A malformed OBU ends the walk
-/// and is recorded in `findings`.
-fn sequence_header_obu<'a>(bytes: &'a [u8], findings: &mut Findings) -> Option<&'a [u8]> {
-    let mut at = 0usize;
-    while at < bytes.len() {
-        let start = at;
-        let Ok(header) = ObuHeader::parse(&bytes[at..]) else {
-            findings.push(ParseFinding::obu(start));
-            return None;
-        };
-        at += header.serialized_len();
-        if !header.has_size_field {
-            findings.push(ParseFinding::obu(start));
-            return None;
-        }
-        let Ok((size, _, after_size)) = read_leb128(bytes, at) else {
-            findings.push(ParseFinding::obu(start));
-            return None;
-        };
-        let end = after_size.saturating_add(size as usize);
-        if end > bytes.len() {
-            findings.push(ParseFinding::obu(start));
-            return None;
-        }
-        if header.obu_type == ObuType::SequenceHeader {
-            return Some(&bytes[after_size..end]);
-        }
-        at = end;
-    }
-    None
+    let payload = LowOverheadObus::new(bytes, findings)
+        .find(|obu| obu.header.obu_type == ObuType::SequenceHeader)?
+        .payload;
+    SequenceHeader::parse_with_operating_points(payload, OPERATING_POINTS_SPEC_MAX)
+        .ok()
+        .map(|header| header.color_config)
 }
 
 impl SequenceHeader {
     /// Parse a `sequence_header_obu()` payload (§5.5.1) bounded by `limits`.
     pub fn parse(bytes: &[u8], limits: &Av1Limits) -> Result<Self> {
+        Self::parse_with_operating_points(bytes, limits.max_operating_points)
+    }
+
+    /// [`parse`](Self::parse) with the operating-point count given directly.
+    fn parse_with_operating_points(bytes: &[u8], max_operating_points: usize) -> Result<Self> {
         let mut reader = BitReader::new(bytes);
         let seq_profile = read_field(&mut reader, SEQ_PROFILE_BITS, "seq_profile")? as u8;
         let still_picture = read_flag(&mut reader, "still_picture")?;
@@ -487,7 +447,7 @@ impl SequenceHeader {
             });
         } else {
             operating_points =
-                read_operating_points(&mut reader, limits.max_operating_points, &decoder_model)?;
+                read_operating_points(&mut reader, max_operating_points, &decoder_model)?;
         }
         let (
             width_bits,
