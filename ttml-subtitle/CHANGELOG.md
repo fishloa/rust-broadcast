@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Fixed
 
-- `Document::to_xml` writes a modelled attribute whose value is empty (`begin=""`, `style=""`, …) instead of omitting it, so it reads back as the empty value the parser kept and not as absent (#5254). A document without an empty attribute is written byte for byte as before.
+- `Document::to_xml` writes a modelled attribute whose value is empty (`style=""`, `tts:color=""`, …) instead of omitting it, so it reads back as the empty value the parser kept and not as absent (#5254). A document without an empty attribute is written byte for byte as before.
 
 ### Changed
 
