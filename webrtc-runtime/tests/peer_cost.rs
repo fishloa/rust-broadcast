@@ -331,6 +331,10 @@ const SHAPES: &[Shape] = &[
 /// More than any shape leaves behind, and less than each leaves without a bound.
 const HELD: usize = 400 << 10;
 
+/// This is also the test for the cost of a record: `rtc-dtls` 0.21.1 read every fragment held of
+/// the next message again for each one (10 datagrams took 1.8 s with 4000 held). That scan
+/// allocates nothing and shows nowhere but in time, so no test counts it; what it goes over is
+/// counted here, and "one byte each" fails on 0.21.1.
 #[test]
 fn fragments_held_are_bounded_whatever_their_shape() {
     let _alone = alone();
@@ -620,6 +624,79 @@ fn announced_sources_always_have_a_place() {
         session.rtp(1_000 + ssrc, 1);
     }
     assert!(is_rtp(&session.rtp(2, 1)), "room for one not heard yet");
+}
+
+/// `ssrc` takes a place, others push it out, and its packets are returned.
+fn pushed_out(session: &mut Session, ssrc: u32, others: u32) -> Vec<Vec<u8>> {
+    session.wait(Duration::from_secs(30));
+    let sealed: Vec<_> = (0..20)
+        .map(|n| session.peer.encrypt_rtp(&rtp(ssrc, n)).unwrap())
+        .collect();
+    for packet in &sealed {
+        assert!(is_rtp(&session.attack(packet)));
+    }
+    session.wait(Duration::from_secs(30));
+    for other in others..others + 3 {
+        assert!(is_rtp(&session.rtp(other, 1)));
+    }
+    sealed
+}
+
+#[test]
+fn a_replay_of_a_source_that_lost_its_place_takes_none() {
+    let _alone = alone();
+    let mut session = Session::connected(bounds(Profile::Server).with_max_ssrcs(3));
+    let mut recorded = pushed_out(&mut session, 7, 100);
+    recorded.extend(pushed_out(&mut session, 8, 200));
+    for next in 0..60 {
+        session.wait(Duration::from_secs(30));
+        for packet in &recorded {
+            assert!(!is_rtp(&session.attack(packet)), "a replay was accepted");
+        }
+        assert!(
+            is_rtp(&session.rtp(1_000 + next, 1)),
+            "the peer's next SSRC has a place"
+        );
+    }
+}
+
+#[test]
+fn a_source_that_lost_its_place_is_refused_and_an_announced_one_is_not() {
+    let _alone = alone();
+    let mut session = Session::connected(bounds(Profile::Server).with_max_ssrcs(3));
+    pushed_out(&mut session, 7, 100);
+    session.wait(Duration::from_secs(30));
+    assert!(matches!(
+        &session.rtp(7, 100)[..],
+        [MediaEvent::SsrcRefused { ssrc: 7 }]
+    ));
+    assert!(session.rtcp(7).is_empty());
+    session.victim.announce_ssrcs([7]);
+    assert!(is_rtp(&session.rtp(7, 101)));
+}
+
+#[test]
+fn the_sources_remembered_are_bounded() {
+    const HELD: usize = 4 << 10;
+    let _alone = alone();
+    let mut session = Session::connected(bounds(Profile::Server).with_max_ssrcs(1));
+    assert!(is_rtp(&session.rtp(0, 1)));
+    let sealed: Vec<_> = (1..=5_000)
+        .map(|ssrc| session.peer.encrypt_rtp(&rtp(ssrc, 1)).unwrap())
+        .collect();
+    let before = ALLOC.live();
+    for packet in &sealed {
+        session.wait(Duration::from_secs(25));
+        assert!(is_rtp(&session.attack(packet)));
+    }
+    let held = ALLOC.live().saturating_sub(before);
+    assert!(held <= HELD, "{held} B held");
+    session.wait(Duration::from_secs(25));
+    assert!(!is_rtp(&session.attack(&sealed[4_998])));
+    assert!(
+        is_rtp(&session.attack(&sealed[0])),
+        "the oldest is forgotten"
+    );
 }
 
 #[test]

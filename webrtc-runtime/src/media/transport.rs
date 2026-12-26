@@ -494,6 +494,11 @@ pub struct MediaTransportBounds {
     /// the longest silent, if that has sent nothing for 25 seconds (RFC 3550 §6.3.5) and was not
     /// announced ([`MediaTransport::announce_ssrcs`]); otherwise its packets are dropped
     /// ([`MediaEvent::SsrcRefused`]). A source in use never loses its place.
+    ///
+    /// The rollover count and replay list of a source go with its place, so nothing tells its
+    /// packets from replays any more: unless it was announced, they are dropped until the keys
+    /// change. The last 32 times this many that lost their place are remembered; one before them
+    /// is taken for a new source, and recorded packets of it with it.
     pub max_ssrcs: usize,
 }
 
@@ -994,11 +999,11 @@ pub enum MediaEvent {
         /// The decode failure.
         reason: MediaError,
     },
-    /// A packet with a new SSRC was dropped because
-    /// [`MediaTransportBounds::max_ssrcs`] sources have a place and none of them can lose it.
-    /// Reported for the first such packet of the session only.
+    /// A packet was dropped because its SSRC has no place: either it is new,
+    /// [`MediaTransportBounds::max_ssrcs`] sources have one and none of them can lose it, or it
+    /// lost its place to another before. Reported for the first such packet of the session only.
     SsrcRefused {
-        /// The SSRC that found no place.
+        /// The SSRC without a place.
         ssrc: u32,
     },
     /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
@@ -2338,11 +2343,11 @@ impl MediaTransport {
                     Refusal::Packet(reason) => {
                         events.push(MediaEvent::AuthFailure { is_rtcp, reason });
                     }
-                    Refusal::Full { ssrc } if !self.ssrc_refusal_reported => {
+                    Refusal::NoPlace { ssrc } if !self.ssrc_refusal_reported => {
                         self.ssrc_refusal_reported = true;
                         events.push(MediaEvent::SsrcRefused { ssrc });
                     }
-                    Refusal::Full { .. } => {}
+                    Refusal::NoPlace { .. } => {}
                 }
             }
             None => {

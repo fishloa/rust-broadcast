@@ -161,7 +161,7 @@ pub(crate) fn note_refused_ssrc(
                 protocol,
                 ssrc,
                 limit = MAX_SSRCS,
-                "{protocol}: the peer uses more SSRCs than a session holds; packets of new ones are dropped"
+                "{protocol}: the peer uses more SSRCs than a session holds; packets of one without a place are dropped"
             );
         }
     }
