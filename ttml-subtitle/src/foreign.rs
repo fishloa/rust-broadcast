@@ -48,10 +48,8 @@ pub struct ForeignAttribute {
     pub value: String,
     /// `xmlns:` declarations scoped to the element that carried this
     /// attribute (TTML2 §7.2, #1110/TT-W1). the XML reader consumes them, so the
-    /// parse records them here; the serializer re-declares each one on the
-    /// `<tt>` element (widening a namespace scope is always namespace-
-    /// equivalent) and mirrors the binding internally so any original
-    /// prefix spelling is reproduced.
+    /// parse records them here; the serializer declares them on the `<tt>`
+    /// element, a prefix bound to several URIs under one prefix for each.
     pub scoped_namespaces: Vec<(String, String)>,
 }
 
@@ -106,10 +104,8 @@ pub struct UnknownElement {
     /// `xmlns:` declarations scoped to this element (TTML2 §7.2,
     /// #1110/TT-W1). Always present on elements captured by
     /// `Document::parse_str` (possibly empty); `None` only for subtrees
-    /// built through the struct API. The serializer writes them as extra
-    /// `xmlns:prefix="uri"` declarations on this element's opening tag and
-    /// mirrors the binding internally, so descendants that used the prefix
-    /// still resolve and re-parsing reproduces exactly this field.
+    /// built through the struct API. The serializer declares them on
+    /// `<tt>`, a prefix bound to several URIs under one prefix for each.
     pub scoped_namespaces: Option<Vec<(String, String)>>,
 }
 

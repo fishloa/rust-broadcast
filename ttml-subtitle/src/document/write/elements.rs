@@ -1,5 +1,4 @@
 use super::super::*;
-use super::helpers::*;
 use super::namespaces::*;
 use broadcast_common::xml_chars::WriteOutcome;
 use quick_xml::events::BytesStart;
@@ -9,7 +8,7 @@ pub(crate) fn serialize_tt_element(
     tt: &TtElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("tt");
@@ -21,18 +20,7 @@ pub(crate) fn serialize_tt_element(
             push_attr(&mut t, &format!("xmlns:{prefix}"), uri);
         }
     }
-    // Extension and preserved bindings collected from the document.
-    let extras: Vec<(String, String)> = ns
-        .extra_bindings()
-        .map(|(p, u)| (String::from(p), String::from(u)))
-        .collect();
-    for (prefix, uri) in &extras {
-        push_attr(&mut t, &format!("xmlns:{prefix}"), uri);
-    }
-    // Scope-narrowing overrides, declared last so they win in document
-    // order (XML NS 1.0 "last one wins").
-    let scoped: Vec<(String, String)> = ns.scoped.clone();
-    for (prefix, uri) in &scoped {
+    for (prefix, uri) in ns.extra_bindings() {
         push_attr(&mut t, &format!("xmlns:{prefix}"), uri);
     }
 
@@ -126,52 +114,47 @@ pub(crate) fn serialize_unknown_element(
     elem: &UnknownElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
-    let mut name = match elem.prefix.as_deref() {
-        Some(prefix) if !prefix.is_empty() => format!("{prefix}:{}", elem.local_name),
-        _ => elem.local_name.clone(),
+    let uri = elem.namespace.as_deref().unwrap_or("");
+    let prefixed = elem.prefix.as_deref().is_some_and(|p| !p.is_empty());
+    let name = if uri == NS_XML || (prefixed && !uri.is_empty()) {
+        ns.qualified(elem.prefix.as_deref(), uri, &elem.local_name)?
+    } else {
+        checked(elem.local_name.clone(), &elem.local_name)?
     };
-    // The element's own scope declarations are mirrored into the map so any
-    // descendant using one of its prefixes resolves (#1110/TT-W1).
-    let scoped = elem.scoped_namespaces.clone().unwrap_or_default();
-    register_scoped(ns, &scoped);
-    if let (Some(prefix), Some(uri)) = (elem.prefix.as_deref(), elem.namespace.as_deref())
-        && !prefix.is_empty()
-    {
-        ns.add_binding(prefix, uri);
-        let usable = ns.bindings.iter().any(|(p, u)| p == prefix && u == uri);
-        if !usable {
-            // The original prefix now belongs to a different URI (or is a core
-            // binding): write the element name under a prefix that actually
-            // resolves to its namespace instead of silently changing it.
-            if ns.prefix_for(uri).is_none() {
-                ns.add_fallback(uri);
-            }
-            if let Some(bound) = ns.prefix_for(uri) {
-                name = format!("{bound}:{}", elem.local_name);
-            }
-        }
-    }
 
     put_indent(w, indent)?;
     let mut t = BytesStart::new(name.as_str());
     // An unprefixed element is in the *default* namespace; if that is not the
     // one currently in scope (`<tt>` declares the TT namespace) it needs its
     // own `xmlns`, or it would silently change namespace on output.
-    let saved_default = ns.default_ns.clone();
-    if elem.prefix.as_deref().is_none_or(str::is_empty) {
-        let want = elem.namespace.as_deref().unwrap_or("");
-        if ns.default_ns != want {
-            push_attr(&mut t, "xmlns", want);
-            ns.default_ns = String::from(want);
+    let mut outer_default = None;
+    if !name.contains(':') && ns.default_ns != uri {
+        if uri == NS_XMLNS {
+            return Err(unwritable(&elem.local_name));
         }
+        push_attr(&mut t, "xmlns", uri);
+        outer_default = Some(core::mem::replace(&mut ns.default_ns, String::from(uri)));
     }
     serialize_ns_attrs(&mut t, &elem.attributes, ns)?;
+    serialize_unknown_content(elem, w, indent, t, &name, ns)?;
+    if let Some(outer) = outer_default {
+        ns.default_ns = outer;
+    }
+    Ok(())
+}
+
+fn serialize_unknown_content(
+    elem: &UnknownElement,
+    w: &mut W,
+    indent: usize,
+    t: BytesStart<'_>,
+    name: &str,
+    ns: &mut NamespaceMap<'_>,
+) -> WriteOutcome {
     if elem.children.is_empty() {
-        empty_line(w, t)?;
-        ns.default_ns = saved_default;
-        return Ok(());
+        return empty_line(w, t);
     }
     let has_element_child = elem
         .children
@@ -194,9 +177,7 @@ pub(crate) fn serialize_unknown_element(
             }
         }
         w.compact -= 1;
-        end_inline_line(w, &name)?;
-        ns.default_ns = saved_default;
-        return Ok(());
+        return end_inline_line(w, name);
     }
     if !has_element_child {
         // Text-only subtree: keep it on one line so no spurious whitespace
@@ -207,9 +188,7 @@ pub(crate) fn serialize_unknown_element(
                 put_text(w, t)?;
             }
         }
-        end_inline_line(w, &name)?;
-        ns.default_ns = saved_default;
-        return Ok(());
+        return end_inline_line(w, name);
     }
     start_line(w, t)?;
     for child in &elem.children {
@@ -226,9 +205,7 @@ pub(crate) fn serialize_unknown_element(
             }
         }
     }
-    end_line(w, indent, &name)?;
-    ns.default_ns = saved_default;
-    Ok(())
+    end_line(w, indent, name)
 }
 
 /// Serialize `<head>` — TTML2 §8.1.2.
@@ -236,7 +213,7 @@ pub(crate) fn serialize_head_element(
     head: &HeadElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("head");
@@ -271,7 +248,7 @@ pub(crate) fn serialize_body_element(
     body: &BodyElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("body");
@@ -322,7 +299,7 @@ pub(crate) fn serialize_div_element(
     div: &DivElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("div");
@@ -388,7 +365,7 @@ pub(crate) fn serialize_p_element(
     p: &PElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("p");
@@ -447,7 +424,7 @@ pub(crate) fn serialize_p_element(
 pub(crate) fn serialize_inline_content(
     content: &InlineContent,
     w: &mut W,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     enum Frame<'a> {
         Node(&'a InlineContent),
@@ -524,10 +501,10 @@ pub(crate) fn serialize_inline_content(
                 empty_inline(w, t)?;
             }
             Frame::Node(InlineContent::Image(img)) => {
-                serialize_inline_image(img, w, ns)?;
+                serialize_image_element(img, w, 0, ns)?;
             }
             Frame::Node(InlineContent::Audio(audio)) => {
-                serialize_inline_audio(audio, w, ns)?;
+                serialize_audio_element(audio, w, 0, ns)?;
             }
             Frame::Node(InlineContent::Unknown(unknown)) => {
                 serialize_unknown_element(unknown, w, 0, ns)?;
@@ -543,41 +520,11 @@ pub(crate) fn serialize_inline_content(
     Ok(())
 }
 
-/// Inline `<image>`: same attributes as the block form, written on one line
-/// (it is inline content of `<p>`/`<span>` — TTML2 §9.1.5).
-pub(crate) fn serialize_inline_image(
-    image: &ImageElement,
-    w: &mut W,
-    ns: &mut NamespaceMap,
-) -> WriteOutcome {
-    let mut t = BytesStart::new("image");
-    serialize_image_attrs(image, &mut t, ns)?;
-    empty_inline(w, t)
-}
-
-/// Inline `<audio>`: attributes plus optional character data (§9.1.1).
-pub(crate) fn serialize_inline_audio(
-    audio: &AudioElement,
-    w: &mut W,
-    ns: &mut NamespaceMap,
-) -> WriteOutcome {
-    let mut t = BytesStart::new("audio");
-    serialize_audio_attrs(audio, &mut t, ns)?;
-    match audio.text.as_deref() {
-        Some(text) if !text.is_empty() => {
-            start_inline(w, t)?;
-            put_text(w, text)?;
-            end_inline(w, "audio")
-        }
-        _ => empty_inline(w, t),
-    }
-}
-
-/// The `<image>` attribute set, shared by the block and inline forms.
+/// The `<image>` attribute set.
 pub(crate) fn serialize_image_attrs(
     image: &ImageElement,
     t: &mut BytesStart<'_>,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     serialize_common_timing_attrs(
         t,
@@ -610,11 +557,11 @@ pub(crate) fn serialize_image_attrs(
     serialize_ns_attrs(t, &image.foreign_attributes, ns)
 }
 
-/// The `<audio>` attribute set, shared by the block and inline forms.
+/// The `<audio>` attribute set.
 pub(crate) fn serialize_audio_attrs(
     audio: &AudioElement,
     t: &mut BytesStart<'_>,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     serialize_common_timing_attrs(
         t,
@@ -646,7 +593,7 @@ pub(crate) fn serialize_image_element(
     image: &ImageElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("image");
@@ -681,7 +628,7 @@ pub(crate) fn serialize_audio_element(
     audio: &AudioElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("audio");
@@ -744,7 +691,7 @@ pub(crate) fn serialize_resources_element(
     resources: &ResourcesElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("resources");
@@ -780,7 +727,7 @@ pub(crate) fn serialize_data_element(
     data: &DataElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("data");
@@ -839,7 +786,7 @@ pub(crate) fn serialize_chunk_element(
     chunk: &ChunkElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("chunk");
@@ -864,7 +811,7 @@ pub(crate) fn serialize_font_element(
     font: &FontElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("font");
@@ -912,7 +859,7 @@ pub(crate) fn serialize_source_element(
     source: &SourceElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("source");
@@ -956,7 +903,7 @@ pub(crate) fn serialize_metadata_child(
     child: &MetadataChild,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     enum Frame<'a> {
         Node(&'a MetadataChild, usize),
@@ -976,8 +923,6 @@ pub(crate) fn serialize_metadata_child(
                 serialize_xml_base(&mut t, &m.xml_base)?;
                 serialize_opt_attr(&mut t, "condition", &m.condition)?;
                 serialize_ns_attrs(&mut t, &m.foreign_attributes, ns)?;
-                let scoped = m.scoped_namespaces.clone().unwrap_or_default();
-                register_scoped(ns, &scoped);
                 let has_children = !m.children.is_empty() || !m.unknown_children.is_empty();
                 if !has_children {
                     empty_line(w, t)?;
@@ -1013,8 +958,6 @@ pub(crate) fn serialize_metadata_child(
                 serialize_xml_base(&mut t, &a.xml_base)?;
                 serialize_opt_attr(&mut t, "condition", &a.condition)?;
                 serialize_ns_attrs(&mut t, &a.foreign_attributes, ns)?;
-                let scoped = a.scoped_namespaces.clone().unwrap_or_default();
-                register_scoped(ns, &scoped);
                 start_line(w, t)?;
                 for name in &a.names {
                     serialize_ttm_name(name, w, depth + 1, ns)?;
@@ -1034,8 +977,6 @@ pub(crate) fn serialize_metadata_child(
                 put_indent(w, depth)?;
                 let mut t = BytesStart::new("ebuttm:documentMetadata");
                 serialize_ns_attrs(&mut t, &eb.foreign_attributes, ns)?;
-                let scoped = eb.scoped_namespaces.clone().unwrap_or_default();
-                register_scoped(ns, &scoped);
                 start_line(w, t)?;
                 stack.push(Frame::Close("ebuttm:documentMetadata", depth));
                 for u in eb.unknown_children.iter().rev() {
@@ -1049,8 +990,6 @@ pub(crate) fn serialize_metadata_child(
                 put_indent(w, depth)?;
                 let mut t = BytesStart::new("ebuttm:conformsToStandard");
                 serialize_ns_attrs(&mut t, &cs.foreign_attributes, ns)?;
-                let scoped = cs.scoped_namespaces.clone().unwrap_or_default();
-                register_scoped(ns, &scoped);
                 start_inline(w, t)?;
                 put_text(w, &cs.text)?;
                 end_inline_line(w, "ebuttm:conformsToStandard")?;
@@ -1063,8 +1002,6 @@ pub(crate) fn serialize_metadata_child(
                 serialize_xml_space(&mut t, &alt.xml_space)?;
                 serialize_xml_base(&mut t, &alt.xml_base)?;
                 serialize_ns_attrs(&mut t, &alt.foreign_attributes, ns)?;
-                let scoped = alt.scoped_namespaces.clone().unwrap_or_default();
-                register_scoped(ns, &scoped);
                 write_text_body(w, t, &alt.text, &alt.unknown_children, "ittm:altText", ns)?;
             }
             Frame::Node(MetadataChild::Unknown(u), depth) => {
@@ -1090,7 +1027,7 @@ pub(crate) fn write_text_body(
     text: &str,
     unknown_children: &[UnknownElement],
     name: &str,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     start_inline(w, t)?;
     put_text(w, text)?;
@@ -1110,7 +1047,7 @@ pub(crate) fn finish_with_unknowns(
     unknown_children: &[UnknownElement],
     indent: usize,
     name: &str,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     if unknown_children.is_empty() {
         return empty_line(w, t);
@@ -1129,7 +1066,7 @@ pub(crate) fn serialize_ttm_text_like(
     elem: &TtmTextElement,
     w: &mut W,
     depth: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, depth)?;
     let mut t = BytesStart::new(tag);
@@ -1139,8 +1076,6 @@ pub(crate) fn serialize_ttm_text_like(
     serialize_xml_base(&mut t, &elem.xml_base)?;
     serialize_opt_attr(&mut t, "condition", &elem.condition)?;
     serialize_ns_attrs(&mut t, &elem.foreign_attributes, ns)?;
-    let scoped = elem.scoped_namespaces.clone().unwrap_or_default();
-    register_scoped(ns, &scoped);
     write_text_body(w, t, &elem.text, &elem.unknown_children, tag, ns)
 }
 
@@ -1149,7 +1084,7 @@ pub(crate) fn serialize_ttm_name(
     n: &TtmNameElement,
     w: &mut W,
     depth: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, depth)?;
     let mut t = BytesStart::new("ttm:name");
@@ -1160,8 +1095,6 @@ pub(crate) fn serialize_ttm_name(
     serialize_xml_base(&mut t, &n.xml_base)?;
     serialize_opt_attr(&mut t, "condition", &n.condition)?;
     serialize_ns_attrs(&mut t, &n.foreign_attributes, ns)?;
-    let scoped = n.scoped_namespaces.clone().unwrap_or_default();
-    register_scoped(ns, &scoped);
     write_text_body(w, t, &n.text, &n.unknown_children, "ttm:name", ns)
 }
 
@@ -1170,7 +1103,7 @@ pub(crate) fn serialize_ttm_item(
     item: &TtmItemElement,
     w: &mut W,
     depth: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, depth)?;
     let mut t = BytesStart::new("ttm:item");
@@ -1181,8 +1114,6 @@ pub(crate) fn serialize_ttm_item(
     serialize_xml_base(&mut t, &item.xml_base)?;
     serialize_opt_attr(&mut t, "condition", &item.condition)?;
     serialize_ns_attrs(&mut t, &item.foreign_attributes, ns)?;
-    let scoped = item.scoped_namespaces.clone().unwrap_or_default();
-    register_scoped(ns, &scoped);
 
     let has_children = !item.items.is_empty() || !item.unknown_children.is_empty();
     if !has_children {
@@ -1216,7 +1147,7 @@ pub(crate) fn serialize_styling_element(
     styling: &StylingElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("styling");
@@ -1262,7 +1193,7 @@ pub(crate) fn serialize_layout_element(
     layout: &LayoutElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("layout");
@@ -1286,7 +1217,7 @@ pub(crate) fn serialize_region_element(
     region: &RegionElement,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("region");
@@ -1335,7 +1266,7 @@ pub(crate) fn serialize_region_element(
         serialize_opt_attr(&mut t, "style", &style.style)?;
         serialize_style_attrs(&style.style_attributes, &mut t)?;
         serialize_ns_attrs(&mut t, &style.foreign_attributes, ns)?;
-        empty_line(w, t)?;
+        finish_with_unknowns(w, t, &style.unknown_children, indent + 1, "style", ns)?;
     }
     for unknown in &region.unknown_children {
         serialize_unknown_element(unknown, w, indent + 1, ns)?;
@@ -1348,7 +1279,7 @@ pub(crate) fn serialize_animation_child(
     anim: &AnimationChild,
     w: &mut W,
     indent: usize,
-    ns: &mut NamespaceMap,
+    ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
     match anim {
         AnimationChild::Set(set) => {

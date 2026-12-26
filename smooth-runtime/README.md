@@ -33,7 +33,7 @@ Use it to build a Smooth player or ingest without taking a dependency on an HTTP
 - Selects every video and audio stream up to the caller's `max_streams` and `max_chunks` (the first playable video and audio first), fetches at most `max_inflight_fragments` at once, with the video `QualityLevel` chosen by a caller-supplied `QualitySelector`.
 - Enumerates the `c` timeline, resolves fragment URLs and joins a live presentation a configurable number of fragments behind the edge, never before the DVR window.
 - Discovers each stream's wire track id from its first fragment, synthesizes the init segment from `CodecPrivateData`, announces one track per stream (ids `1..`), and rebases every fragment's samples onto its `tfxd` start.
-- Asks for a failed fragment to be retried (the caller owns the wait and any `Retry-After`); skips it with a discontinuity on a live presentation, ends a static one.
+- Asks for a failed fragment to be retried (the caller owns the wait and any `Retry-After`); skips it with a discontinuity on a live presentation, ends a static one. A live fragment the manifest no longer lists is not asked for: the stream joins the live edge again.
 
 **Does not.**
 - Perform I/O, read a clock or sleep: every instant is a `broadcast_core::stage::Instant` argument (nanoseconds) and `next_deadline` says when to call back.

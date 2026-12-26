@@ -48,6 +48,8 @@ pub(crate) mod client_host;
 pub mod smooth_pull;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod smooth_pull_golden;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod smooth_pull_outage;
 pub(crate) mod split_audio;
 pub(crate) mod split_subtitle;
 pub mod srt;
