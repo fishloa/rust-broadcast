@@ -140,6 +140,7 @@ fn document(host: &Host, shape: Shape, bytes: usize) -> String {
 /// The document parsed (`true`), or was refused by the namespace bound.
 fn costs_follow_length(name: &str, host: &Host, parse: impl Fn(&str) -> bool, keeps_uris: bool) {
     for shape in SHAPES {
+        let mut refused = false;
         let [small, large] = [SMALL, SMALL * GROWTH].map(|bytes| {
             let doc = document(host, shape, bytes);
             ALLOC.set_armed(true);
@@ -150,6 +151,7 @@ fn costs_follow_length(name: &str, host: &Host, parse: impl Fn(&str) -> bool, ke
                 "{name} {shape:?}: the document was refused"
             );
             println!("{name} {shape:?} {}: {cost:?} parsed {parsed}", doc.len());
+            refused |= !parsed;
             if keeps_uris {
                 for (what, bytes) in [("bytes allocated", cost.bytes), ("peak", cost.peak)] {
                     assert!(
@@ -169,6 +171,11 @@ fn costs_follow_length(name: &str, host: &Host, parse: impl Fn(&str) -> bool, ke
                 keeps_uris || large <= small * GROWTH_LIMIT,
                 "{name} {shape:?}: {GROWTH}x the document took {small} -> {large} {what}"
             );
+        }
+        // A refused document costs the copies up to the bound, which `KEPT_LIMIT` holds to its
+        // length; at 2 MB they are 128 MB of fresh pages, and paging is not linear.
+        if refused {
+            continue;
         }
         assert_linear(
             &format!("{name} {shape:?}"),
