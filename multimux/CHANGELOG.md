@@ -3,6 +3,7 @@
 ## [Unreleased]
 ### Added
 
+- The browser tests (dash.js and Shaka Player 5.4.0 playing the DASH routes with sound, dash.js low-latency playback, WHIP publish and WHEP playback in Chromium) run in CI, in the `browser tests` job, with `REQUIRE_BROWSER_TESTS=1`: a missing `node`, Playwright package, Chromium or harness file fails them instead of skipping (#5292). `test_fixtures::process::browser` is the one gate. Shaka Player is pinned by `tests/assets/bun.lock` (Apache-2.0, `tests/assets/shaka-player.NOTICE`) and plays every case of `dash_av_dashjs` beside dash.js. The WHEP test runs under that variable too, without `RUST_BROADCAST_SOAK=1`.
 - A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 

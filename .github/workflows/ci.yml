@@ -406,6 +406,68 @@ jobs:
         timeout-minutes: 15
         run: cargo test -p broadcast-client --all-features --locked --test e2e_mediamtx_rtsp -- --nocapture
 
+  # The browser tests of multimux: dash.js and Shaka Player play the DASH of a
+  # real route with its sound, and a Chromium publishes over WHIP and plays
+  # back over WHEP, all through Playwright. They skip themselves when no
+  # browser can be launched, and no other job installs one, so until this job
+  # existed CI was green without a browser ever opening (#5276, #5292).
+  # REQUIRE_BROWSER_TESTS=1 turns a missing node, Playwright package, Chromium
+  # or harness file into a failure, as REQUIRE_MSV does for the Apple validator.
+  # Playwright is pinned by multimux/tests/assets/bun.lock (bun install
+  # --frozen-lockfile); its Chromium is cached under that lock file's hash. The
+  # fixtures these tests play are public, so a fork pull request (no secrets,
+  # no private checkout) runs the very same tests.
+  browser-tests:
+    name: browser tests (Playwright Chromium)
+    runs-on: ubuntu-24.04
+    needs: [private-fixtures, changes]
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 45
+    env:
+      REQUIRE_BROWSER_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Private fixtures
+        uses: ./.github/actions/private-fixtures
+        with:
+          mode: use
+          deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+          skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@nextest
+      - name: Install bun (pinned)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - name: Playwright and Shaka Player (locked)
+        working-directory: multimux/tests/assets
+        run: bun install --frozen-lockfile
+      - name: Cache Playwright's browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('multimux/tests/assets/bun.lock') }}
+      - name: Chromium and its system packages
+        working-directory: multimux/tests/assets
+        run: bunx playwright install --with-deps chromium
+      - name: Play DASH in two players, publish over WHIP, play back over WHEP
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          cargo nextest run -p multimux --all-features --locked --profile ci --cargo-profile ci \
+            -E 'test(/^real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)' \
+            --no-tests=fail 2>&1 | tee browser-tests.log
+      - name: Keep the test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-tests-log
+          path: browser-tests.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   # The external-oracle lane (audit 21 finding 60). These tests are the ONLY
   # independent check of the Dolby Vision / HDR10 boxes, the Smooth fragments
   # and the served TS-HLS segments: our own code and our own checker share any
