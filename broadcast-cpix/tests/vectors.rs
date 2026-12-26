@@ -1135,6 +1135,19 @@ fn unknown_filters_keep_recognised_namespaces_and_bound_the_others() {
     let xml = parsed.to_xml().unwrap();
     assert_eq!(parse(xml.as_ref(), &limits()).unwrap(), parsed);
 
+    let embedded = Limits::for_profile(broadcast_cpix::Profile::Embedded);
+    let short = doc(&"u".repeat(600), &"<x:a/>".repeat(50));
+    let parsed = broadcast_cpix::parse_str(&short, &embedded).unwrap();
+    assert_eq!(parsed.usage_rules()[0].unknown_filters.len(), 50);
+
+    let mut nothing_kept = limits();
+    nothing_kept.xml = nothing_kept
+        .xml
+        .with_max_namespace_ratio(0)
+        .with_namespace_floor_bytes(0);
+    broadcast_cpix::parse_str(&doc("urn:x", r#"<New/><ds:New ds:a="1"/>"#), &nothing_kept)
+        .expect("the namespaces CPIX defines are not counted");
+
     let hostile = doc(&"u".repeat(20_000), &"<x:a/>".repeat(3_000));
     match broadcast_cpix::parse_str(&hostile, &limits()) {
         Err(broadcast_cpix::Error::Xml(broadcast_common::xml::XmlError::Limit(e))) => {

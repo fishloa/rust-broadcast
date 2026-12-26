@@ -17,7 +17,7 @@ use quick_xml::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Prefix, PrefixDeclaration, QName, ResolveResult};
 
-use crate::xml_chars::{XmlCharError, namespace_of, normalized_uri, walk_attributes};
+use crate::xml_chars::{XmlCharError, message_at, namespace_of, normalized_uri, walk_attributes};
 
 /// One attribute of a start tag, namespace declarations excluded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,10 +89,17 @@ impl<'a> ScopedReader<'a> {
         }
     }
 
-    /// The underlying reader, for its position.
+    /// The byte offset the reader has reached.
     #[must_use]
-    pub fn reader(&self) -> &NsReader<&'a [u8]> {
-        &self.reader
+    pub fn position(&self) -> u64 {
+        self.reader.buffer_position()
+    }
+
+    /// `message` followed by [`position`](Self::position), as
+    /// [`message_at`](crate::xml_chars::message_at) writes it.
+    #[must_use]
+    pub fn message_at(&self, message: &str) -> String {
+        message_at(&self.reader, message)
     }
 
     /// The next event.

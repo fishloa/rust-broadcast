@@ -136,3 +136,22 @@ fn a_bad_declaration_fails_only_the_names_that_use_it() {
     }
     assert_eq!(outcomes, [Ok(None), Ok(None), Err(XmlCharError::BadChar)]);
 }
+
+#[test]
+fn elements_that_declare_nothing_share_one_scope_list() {
+    let mut reader =
+        ScopedReader::new("<r xmlns:x=\"u\"><a/><b><c/></b><d xmlns:y=\"v\"/><e/></r>");
+    let mut scopes = Vec::new();
+    loop {
+        match reader.read_event().unwrap() {
+            Event::Start(_) | Event::Empty(_) => scopes.push(reader.scope()),
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    let [r, a, b, c, d, e] = scopes.try_into().unwrap();
+    for same in [&a, &b, &c] {
+        assert!(std::sync::Arc::ptr_eq(&r, same));
+    }
+    assert_eq!((d.len(), e.len()), (2, 1));
+}

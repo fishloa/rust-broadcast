@@ -205,10 +205,7 @@ impl<'a> Pull<'a> {
     }
 
     fn fail(&self, message: &str) -> Error {
-        Error::XmlParse(broadcast_common::xml_chars::message_at(
-            self.reader.reader(),
-            message,
-        ))
+        Error::XmlParse(self.reader.message_at(message))
     }
 
     /// Build the [`StartTag`] for a start/empty event, resolving the element

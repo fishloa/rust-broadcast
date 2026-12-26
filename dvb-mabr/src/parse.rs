@@ -152,10 +152,7 @@ impl<'a> Events<'a> {
         let event = match self.reader.read_event() {
             Ok(event) => event,
             Err(e) => {
-                return Err(Error::XmlParse(broadcast_common::xml_chars::message_at(
-                    self.reader.reader(),
-                    &e.to_string(),
-                )));
+                return Err(Error::XmlParse(self.reader.message_at(&e.to_string())));
             }
         };
         self.account(&event)?;

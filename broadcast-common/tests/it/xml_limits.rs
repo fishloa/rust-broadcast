@@ -169,7 +169,8 @@ fn kept_namespace_uris_may_be_exactly_the_ratio_of_the_document() {
     let doc = long_uri_and_children(1000, 10);
     let kept = "urn:target".len() + 1000 * 20;
     let ratio = kept.div_ceil(doc.len());
-    let tree = read_with(&doc, &test_limits().with_max_namespace_ratio(ratio)).unwrap();
+    let limits = test_limits().with_namespace_floor_bytes(0);
+    let tree = read_with(&doc, &limits.with_max_namespace_ratio(ratio)).unwrap();
     assert_eq!(tree.children.len(), 10);
     assert_eq!(
         tree.children[9].attrs[0].ns_uri.as_deref().map(str::len),
@@ -179,11 +180,22 @@ fn kept_namespace_uris_may_be_exactly_the_ratio_of_the_document() {
     let max = doc.len() * (ratio - 1);
     let reached = "urn:target".len() + 1000 * (max / 1000 + 1);
     assert_eq!(
-        read_with(&doc, &test_limits().with_max_namespace_ratio(ratio - 1)).err(),
+        read_with(&doc, &limits.with_max_namespace_ratio(ratio - 1)).err(),
         Some(XmlError::Limit(LimitExceeded::new(
             XmlLimit::NamespaceBytes.name(),
             max as u64,
             reached as u64
+        )))
+    );
+
+    let floor = limits.with_max_namespace_ratio(0);
+    assert!(read_with(&doc, &floor.with_namespace_floor_bytes(kept)).is_ok());
+    assert_eq!(
+        read_with(&doc, &floor.with_namespace_floor_bytes(kept - 1)).err(),
+        Some(XmlError::Limit(LimitExceeded::new(
+            XmlLimit::NamespaceBytes.name(),
+            kept as u64 - 1,
+            kept as u64
         )))
     );
 }
@@ -207,7 +219,9 @@ impl Namespace for Unread {
 #[test]
 fn an_owner_that_reads_no_uri_is_never_refused_for_one() {
     let doc = long_uri_and_children(5000, 1000);
-    let limits = test_limits().with_max_namespace_ratio(0);
+    let limits = test_limits()
+        .with_max_namespace_ratio(0)
+        .with_namespace_floor_bytes(0);
     let tree = read_tree::<Unread>(doc.as_bytes(), "Root", &limits).unwrap();
     assert_eq!(tree.children.len(), 1000);
     assert_eq!(tree.ns_uri, None);

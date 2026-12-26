@@ -18,6 +18,7 @@ const GROWTH_LIMIT: usize = 6;
 const KEPT_LIMIT: usize = 512;
 const PREFIXES: usize = 100;
 const LEVELS: usize = 8;
+const ATTRIBUTES: usize = 200;
 
 struct Host {
     open: &'static str,
@@ -34,9 +35,11 @@ enum Shape {
     RedeclaredAtEveryLevel,
     RedeclaredByEverySibling,
     Attributes,
+    ManyAttributes,
+    LongDefault,
 }
 
-const SHAPES: [Shape; 7] = [
+const SHAPES: [Shape; 9] = [
     Shape::OneLongUri,
     Shape::ManyLongUris,
     Shape::ManyLongPrefixes,
@@ -44,6 +47,8 @@ const SHAPES: [Shape; 7] = [
     Shape::RedeclaredAtEveryLevel,
     Shape::RedeclaredByEverySibling,
     Shape::Attributes,
+    Shape::ManyAttributes,
+    Shape::LongDefault,
 ];
 
 fn fill(doc: &mut String, bytes: usize, mut name: impl FnMut(&mut String, usize)) {
@@ -61,7 +66,7 @@ fn document(host: &Host, shape: Shape, bytes: usize) -> String {
     let long = "u".repeat(half);
     let mut doc = String::from(host.open);
     match shape {
-        Shape::OneLongUri | Shape::Attributes => {
+        Shape::OneLongUri | Shape::Attributes | Shape::ManyAttributes => {
             write!(doc, " xmlns:x=\"{long}\"").unwrap();
         }
         Shape::ManyLongUris => {
@@ -80,7 +85,7 @@ fn document(host: &Host, shape: Shape, bytes: usize) -> String {
                 write!(doc, " xmlns:x{i}=\"u{i}\"").unwrap();
             }
         }
-        Shape::RedeclaredAtEveryLevel | Shape::RedeclaredByEverySibling => {}
+        Shape::RedeclaredAtEveryLevel | Shape::RedeclaredByEverySibling | Shape::LongDefault => {}
     }
     doc.push('>');
     doc.push_str(host.inside);
@@ -97,6 +102,20 @@ fn document(host: &Host, shape: Shape, bytes: usize) -> String {
             fill(&mut doc, half, |d, _| {
                 d.push_str("<x:a x:b=\"\" x:c=\"\" x:d=\"\"/>");
             });
+        }
+        Shape::ManyAttributes => {
+            fill(&mut doc, half, |d, _| {
+                d.push_str("<x:a");
+                for i in 0..ATTRIBUTES {
+                    write!(d, " x:a{i}=\"\"").unwrap();
+                }
+                d.push_str("/>");
+            });
+        }
+        Shape::LongDefault => {
+            write!(doc, "<q xmlns=\"{long}\">").unwrap();
+            fill(&mut doc, half, |d, _| d.push_str("<a/>"));
+            doc.push_str("</q>");
         }
         Shape::RedeclaredAtEveryLevel => {
             let uri = "u".repeat(half / LEVELS);

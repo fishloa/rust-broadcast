@@ -310,6 +310,13 @@ const XML_MAX_NAMESPACE_RATIO_EMBEDDED: usize = 32;
 /// or a TTML document that keeps fifteen vendor declarations (about 100 bytes
 /// each) with every 24-byte element or attribute.
 const XML_MAX_NAMESPACE_RATIO: usize = 64;
+/// Embedded: 1 MiB, what a TTML document of a few KB needs to keep fifteen
+/// vendor declarations with each of 600 attributes; under 1% of the 256 MiB
+/// memory budget.
+const XML_NAMESPACE_FLOOR_EMBEDDED: usize = 1 << 20;
+/// Device, Server and Headend: 4 MiB, the same for 2400 attributes, and no
+/// more than one attribute value may already take.
+const XML_NAMESPACE_FLOOR: usize = 4 << 20;
 
 /// Hostile-input bounds for a document read from a server the caller does not
 /// control. The caller supplies every number.
@@ -331,7 +338,12 @@ pub struct XmlLimits {
     /// document's length. A
     /// reader that owns the URI of every element and attribute would otherwise
     /// hold one long declaration once for each name in its scope.
+    /// [`Self::namespace_floor_bytes`] is allowed however short the document.
     pub max_namespace_ratio: usize,
+    /// Bytes of namespace declarations a document may always have copied into
+    /// the result, so a short document that keeps many small declarations is
+    /// not refused for a few hundred KB.
+    pub namespace_floor_bytes: usize,
 }
 
 impl XmlLimits {
@@ -365,6 +377,12 @@ impl XmlLimits {
                 XML_MAX_NAMESPACE_RATIO,
                 XML_MAX_NAMESPACE_RATIO,
                 XML_MAX_NAMESPACE_RATIO,
+            ),
+            namespace_floor_bytes: profile.select(
+                XML_NAMESPACE_FLOOR_EMBEDDED,
+                XML_NAMESPACE_FLOOR,
+                XML_NAMESPACE_FLOOR,
+                XML_NAMESPACE_FLOOR,
             ),
         }
     }
@@ -408,6 +426,13 @@ impl XmlLimits {
     #[must_use]
     pub const fn with_max_namespace_ratio(mut self, max_namespace_ratio: usize) -> Self {
         self.max_namespace_ratio = max_namespace_ratio;
+        self
+    }
+
+    /// Replace [`Self::namespace_floor_bytes`].
+    #[must_use]
+    pub const fn with_namespace_floor_bytes(mut self, namespace_floor_bytes: usize) -> Self {
+        self.namespace_floor_bytes = namespace_floor_bytes;
         self
     }
 }
@@ -529,7 +554,7 @@ impl XmlBudget {
 
     /// Count `bytes` of a namespace declaration about to be copied into the
     /// result; fails past [`XmlLimits::max_namespace_ratio`] times the
-    /// document's length.
+    /// document's length and past [`XmlLimits::namespace_floor_bytes`].
     ///
     /// # Errors
     /// [`LimitExceeded`] naming [`XmlLimit::NamespaceBytes`].
@@ -537,7 +562,8 @@ impl XmlBudget {
         self.namespace_bytes = self.namespace_bytes.saturating_add(bytes);
         let max = self
             .document_bytes
-            .saturating_mul(self.limits.max_namespace_ratio);
+            .saturating_mul(self.limits.max_namespace_ratio)
+            .max(self.limits.namespace_floor_bytes);
         if self.namespace_bytes > max {
             return Err(exceeded(
                 XmlLimit::NamespaceBytes,
@@ -952,6 +978,7 @@ mod tests {
             max_attribute_bytes: 2,
             max_attributes: 1,
             max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         };
         let mut b = XmlBudget::new(limits);
         assert_eq!(

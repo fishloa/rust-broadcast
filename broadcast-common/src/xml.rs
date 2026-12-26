@@ -237,7 +237,7 @@ impl<N: Namespace> Reader<'_, N> {
 
     fn fail(&self, message: impl Into<String>) -> XmlError {
         XmlError::NotWellFormed {
-            position: usize::try_from(self.inner.reader().buffer_position()).unwrap_or(usize::MAX),
+            position: usize::try_from(self.inner.position()).unwrap_or(usize::MAX),
             message: message.into(),
         }
     }
@@ -412,6 +412,7 @@ mod tests {
             max_attribute_bytes: 8 * 1024,
             max_attributes: 256,
             max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         }
     }
 
@@ -499,6 +500,7 @@ mod xml_ws_tests {
             max_attribute_bytes: 8 * 1024,
             max_attributes: 256,
             max_namespace_ratio: 64,
+            namespace_floor_bytes: 0,
         }
     }
 
