@@ -28,6 +28,11 @@ pub(crate) trait RtmpSession {
     ) -> Result<(Vec<u8>, Vec<Self::Event>), crate::RtmpError>;
     fn opens_stream(event: &Self::Event) -> bool;
     fn is_eof(event: &Self::Event) -> bool;
+    /// Whether `event` begins the media phase, from which only media bytes keep the connection
+    /// alive.
+    fn starts_media(event: &Self::Event) -> bool;
+    /// Media payload bytes received so far, complete or not.
+    fn media_bytes(&self) -> u64;
     /// Bytes the session holds that have not yet formed a message.
     fn pending_input(&self) -> usize;
     /// One `Damage` event for a message the input ended inside.
@@ -50,6 +55,14 @@ impl RtmpSession for ServerSession {
 
     fn is_eof(event: &ServerEvent) -> bool {
         matches!(event, ServerEvent::Eof)
+    }
+
+    fn starts_media(event: &ServerEvent) -> bool {
+        matches!(event, ServerEvent::Publish { .. })
+    }
+
+    fn media_bytes(&self) -> u64 {
+        self.media_bytes_received()
     }
 
     fn pending_input(&self) -> usize {
@@ -77,6 +90,14 @@ impl RtmpSession for ClientSession {
 
     fn is_eof(event: &ClientEvent) -> bool {
         matches!(event, ClientEvent::Closed)
+    }
+
+    fn starts_media(_event: &ClientEvent) -> bool {
+        false
+    }
+
+    fn media_bytes(&self) -> u64 {
+        self.media_bytes_received()
     }
 
     fn pending_input(&self) -> usize {
@@ -112,6 +133,10 @@ impl<T> SessionCodec<T> {
 
     pub(crate) fn session_mut(&mut self) -> &mut T {
         &mut self.session
+    }
+
+    pub(crate) fn session(&self) -> &T {
+        &self.session
     }
 
     pub(crate) fn take_reply(&mut self) -> Vec<u8> {
