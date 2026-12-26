@@ -101,7 +101,7 @@ ISO15_2024_CLAUSE = re.compile(r"14496-15:2024\s*(?:§|clause\s+|Annex\s+)([A-G0
 ISO15_2024_PREVIEW = "private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-15_2024_preview.md"
 CONTENTS_ENTRY = re.compile(r"^(?:Annex )?((?:[0-9]+|[A-G])(?:\.[0-9]+)*)[ \t]", re.M)
 CRATE_RELATIVE_ROOTS = ("src", "tests", "examples", "benches", "docs")
-EXTERNAL_PATH_DOCS = {"docs/migration-notes-downstream.md"}
+EXTERNAL_PATH_DOCS = {"docs/history/migration-notes-downstream.md"}
 GLOB_CHARS = set("*?[")
 RETIRED_EXEMPT = {
     "docs/FIXTURES.md",
@@ -111,7 +111,7 @@ RETIRED_EXEMPT = {
 }
 TEST_STREAMS_ALLOWED = {"tools/fetch-test-streams.sh"}
 FIXTURE_CALL_EXEMPT_PREFIX = ("test-fixtures/",)
-HISTORICAL = re.compile(r"(^|/)CHANGELOG[^/]*\.md$|^docs/release-notes/|^docs/superpowers/|^\.delegate/|^private/")
+HISTORICAL = re.compile(r"(^|/)CHANGELOG[^/]*\.md$|^docs/release-notes/|^docs/superpowers/|^docs/history/specs/|^\.delegate/|^private/")
 
 
 

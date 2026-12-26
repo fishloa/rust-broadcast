@@ -18,7 +18,7 @@ This is the first release of `broadcast-core`, the frozen contract the wire and 
 
 ## Breaking changes and migration
 
-No published `broadcast-core` exists, so there is no upgrade path to break. The following changes are against the unreleased `broadcast-common` APIs that moved here; they are described in `docs/MIGRATION-UNRELEASED.md` sections 3, 4 and 7.
+No published `broadcast-core` exists, so there is no upgrade path to break. The following changes are against the unreleased `broadcast-common` APIs that moved here; they are described in `docs/history/MIGRATION-2026-12.md` sections 3, 4 and 7.
 
 ### Wire contract moved out of `broadcast-common`
 

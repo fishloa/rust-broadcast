@@ -10,6 +10,7 @@
 //! |---|---|---|---|
 //! | `dash-parse-error` | Error | MPD XML fails to parse | §5.3 |
 //! | `dash-representation-id-duplicate` | Error | Duplicate `@id` across Representations | ISO/IEC 23009-1:2026 §5.3.5.2 Table 10 (@id shall be unique within a Period) |
+//! | `dash-period-id-duplicate` | Error | Two Periods with the same `@id` | ISO/IEC 23009-1:2026 §5.3.2 Table 4 (@id shall be unique within the MPD) |
 //! | `dash-segment-timeline-monotonic` | Error | SegmentTimeline `t` values not monotonic | ISO/IEC 23009-1:2026 §5.3.9.6.2 (@t must be ≥ previous S end time, defaulting to 0 for first S) |
 //! | `dash-static-mpd-missing-duration` | Error | Static MPD missing `mediaPresentationDuration` while neither `minimumUpdatePeriod` nor the last `Period@duration` is present | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (`private/specs-verified/dash/23009-1/05-3-1-hierarchy.md`) |
 //! | `dash-dynamic-mpd-no-availability-start` | Error | Dynamic MPD missing `availabilityStartTime` | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (CM — must be present for @type='dynamic') |
@@ -82,6 +83,15 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
             Location::new(1),
             "dash-dynamic-mpd-no-availability-start",
             "Dynamic MPD is missing required @availabilityStartTime — §5.3.1.2 Table 3",
+        ));
+    }
+
+    if mpd.has_repeated_period_id() {
+        report.push(Finding::new(
+            Severity::Error,
+            Location::new(1),
+            "dash-period-id-duplicate",
+            "Two Periods have the same @id — ISO/IEC 23009-1 §5.3.2 Table 4 requires @id to be unique",
         ));
     }
 
