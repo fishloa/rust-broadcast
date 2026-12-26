@@ -188,6 +188,7 @@ fn config(container: Container, split: bool) -> SegmenterConfig {
 /// and where the segment has it.
 struct Served {
     marked: bool,
+    lasts_ms: i64,
     samples: Vec<(bool, i64, i64)>,
 }
 
@@ -196,6 +197,12 @@ impl Served {
     fn behind(&self, video: bool) -> Option<i64> {
         let mut of_kind = self.samples.iter().filter(|(v, ..)| *v == video);
         of_kind.next().map(|(_, played, at)| at - played)
+    }
+
+    /// The first decode time of its video, or of all it has.
+    fn starts(&self, video_only: bool) -> i64 {
+        let of_kind = self.samples.iter().filter(|(v, ..)| *v || !video_only);
+        of_kind.map(|(.., at)| *at).min().expect("samples")
     }
 
     fn played(&self, video: bool) -> Vec<i64> {
@@ -235,6 +242,7 @@ fn read(mut cursor: SegmentCursor, inits: &[(u32, Vec<u8>)], items: &[Item]) -> 
         }
         out.push(Served {
             marked: entry.discontinuous,
+            lasts_ms: i64::try_from(entry.duration.as_millis()).expect("fits"),
             samples,
         });
     }
@@ -355,6 +363,16 @@ fn a_replaced_track_stays_in_step_in_fmp4() {
                 let (audio, video) = (segment.behind(false), segment.behind(true));
                 let (audio, video) = (audio.expect("audio"), video.expect("video"));
                 assert!(is_in_step(audio, video), "{change:?}: {audio} {video}");
+            }
+            let punctual = if audio_late_ms == 0 {
+                from
+            } else {
+                served.len()
+            };
+            for (index, pair) in served[punctual..].windows(2).enumerate() {
+                let spans = pair[1].starts(true) - pair[0].starts(index > 0);
+                let states = pair[0].lasts_ms;
+                assert!(is_in_step(spans, states), "{change:?}: {spans} {states}");
             }
             let last = served[from - 1].samples.iter().map(|s| s.2).max();
             let next = served[from].samples.iter().map(|s| s.2).max();

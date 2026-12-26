@@ -370,7 +370,7 @@ fn a_restarted_source_is_one_discontinuity() {
         Source::new(&media, true, NEW_VIDEO),
         Source::new(&media, false, NEW_AUDIO),
     );
-    for jump_ms in [0, 3_600_000, -400_000] {
+    for jump_ms in [0, 3_600_000, 3_000, -3_000, -400_000] {
         let mut events = v1.play(0, 5_300);
         events.extend(a1.play(0, 5_300));
         for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
