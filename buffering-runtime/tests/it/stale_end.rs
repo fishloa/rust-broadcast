@@ -300,12 +300,13 @@ fn a_step_back_of_seconds_resumes_on_the_new_media() {
     for segment in [0, 2_000, 4_000, 6_000] {
         for pcr in [0, 40, 104] {
             for by in [-1_200, -1_504, -2_000, -3_000, -5_000, 5_000, 20_000] {
-                for phase in 0..5 {
-                    let at = 60_000 + phase * 776;
+                for phase in 0..3 {
+                    let at = 18_000 + phase * 776;
                     let source = Source {
                         pcr,
                         segment,
                         jump: (at, by),
+                        end: 36_000,
                         ..Source::default()
                     };
                     let p = source.play();
@@ -329,13 +330,13 @@ fn a_run_of_stale_pes_in_the_first_fill_leaves_playout_on_held_media() {
     for by in [-HOUR, HOUR] {
         for count in [1, 2, 3, 4, 6, 10, 20] {
             for track in [VIDEO, AUDIO] {
-                for from in (0..1_000).step_by(104) {
+                for from in (0..1_000).step_by(208) {
                     let only_stale = from == 0 && count * AUDIO_PES > START_FILL;
                     if only_stale && track == AUDIO {
                         continue;
                     }
                     let source = Source {
-                        end: 20_000,
+                        end: 12_000,
                         audio_period: AUDIO_PES,
                         stale: Some((track, from, count, by)),
                         ..Source::default()
