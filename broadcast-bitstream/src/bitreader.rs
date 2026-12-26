@@ -53,9 +53,6 @@ pub fn read_bits_checked(
     )))
 }
 
-/// Longest run of leading zeros of a `ue(v)` (H.264 §9.1, H.265 §9.2.2).
-const MAX_LEADING_ZERO_BITS: usize = u32::BITS as usize;
-
 /// Bytes of an unescaped NAL prefix that fit inline. Every id/slice-type
 /// peek reads fewer bits than this.
 pub(crate) const PREFIX_INLINE_BYTES: usize = 64;
@@ -253,14 +250,14 @@ impl BitReader {
         let total = data.len() * u8::BITS as usize;
         let mut pos = self.bit_pos;
         let mut zeros = 0usize;
-        while pos < total && zeros <= MAX_LEADING_ZERO_BITS {
+        while pos < total && zeros <= u32::BITS as usize {
             let offset = pos % u8::BITS as usize;
             let rest = data[pos / u8::BITS as usize] << offset;
             if rest != 0 {
                 let run = rest.leading_zeros() as usize;
                 zeros += run;
                 pos += run + 1;
-                return (zeros <= MAX_LEADING_ZERO_BITS && pos + zeros <= total)
+                return (zeros <= u32::BITS as usize && pos + zeros <= total)
                     .then_some((pos, zeros));
             }
             let skipped = u8::BITS as usize - offset;
