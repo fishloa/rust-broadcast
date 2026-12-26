@@ -613,7 +613,7 @@ impl Av1SwitchFrameSampleGroupEntry {
 /// `av1M`: AV1MetadataSampleGroupEntry (AV1 ISOBMFF binding 2.8.3): an entry
 /// with no fields. Its `grouping_type_parameter` (the `sbgp` box's
 /// parameter, not an entry field) carries `metadata_type` (8 bits) and
-/// `metadata_specific_parameters` (24 bits); see [`AV1M_GTP_LEN`].
+/// `metadata_specific_parameters` (24 bits); `private/specs/aom_av1_isobmff_binding.html` 2.8.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
