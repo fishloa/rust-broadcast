@@ -123,9 +123,10 @@ fn video_alone_goes_on_after_a_gap_and_the_playlist_counts_it() {
             let listed: Duration = cut.segments.iter().sum();
             assert_eq!(listed, lasts, "{case}: {:?}", cut.segments);
             let target = Duration::from_millis(200);
+            let gap_and_sample = Duration::from_millis(40) * u32::try_from(gap + 1).expect("fits");
             let in_open_part = !(before % 25).is_multiple_of(5);
             assert!(
-                gap > 1 || !in_open_part || cut.longest_part <= target,
+                !in_open_part || cut.longest_part <= target.max(gap_and_sample),
                 "{case}: {:?}",
                 cut.longest_part
             );
