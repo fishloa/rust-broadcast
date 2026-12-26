@@ -36,7 +36,7 @@ use crate::facts::{
 };
 #[cfg(feature = "hevc")]
 use crate::nal::HEVC_NAL_HEADER_LEN;
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 use alloc::vec::Vec;
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 use broadcast_core::error::InvalidValue;
