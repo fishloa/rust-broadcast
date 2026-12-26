@@ -29,10 +29,11 @@
 
 use crate::annexb::{START_CODE_PREFIX_LEN, find_start_code_prefix};
 use crate::bitreader::BitReader;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::facts::ActiveFormatDescription;
 use crate::mpeg2::{SEQUENCE_HEADER_CODE, check_size_value};
 use crate::user_data::{AFD_ACTIVE_FORMAT_FLAG_BIT, AFD_CODE_MASK};
+use broadcast_core::error::InvalidValue;
 
 /// `sequence_header_code` `0x000001B3` (H.262 §6.2.2.1, Table 6-1).
 pub const SEQUENCE_HEADER_CODE_BYTE: u8 = SEQUENCE_HEADER_CODE[3];
@@ -1035,8 +1036,9 @@ impl GroupOfPicturesHeader {
     }
 }
 
-fn byte_field(value: u64) -> u8 {
-    u8::try_from(value).unwrap_or(u8::MAX)
+fn byte_field(what: &'static str, value: u64) -> Result<u8> {
+    u8::try_from(value)
+        .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "does not fit 8 bits")))
 }
 
 fn parse_picture_coding_extension_body(body: &[u8]) -> Result<PictureCodingExtension> {
@@ -1055,7 +1057,10 @@ fn parse_picture_coding_extension_body(body: &[u8]) -> Result<PictureCodingExten
     let _ = r.read_flag("chroma_420_type")?;
     let progressive_frame = r.read_flag("progressive_frame")?;
     Ok(PictureCodingExtension {
-        picture_structure: PictureStructure::from_wire(byte_field(picture_structure)),
+        picture_structure: PictureStructure::from_wire(byte_field(
+            "picture_structure",
+            picture_structure,
+        )?),
         top_field_first,
         repeat_first_field,
         progressive_frame,
@@ -1092,7 +1097,10 @@ pub fn parse_picture_at(es: &[u8], start: usize) -> Result<PictureHeader> {
     }
     Ok(PictureHeader {
         temporal_reference: u16::try_from(temporal_reference).unwrap_or(u16::MAX),
-        picture_coding_type: PictureCodingType::from_wire(byte_field(coding_type)),
+        picture_coding_type: PictureCodingType::from_wire(byte_field(
+            "picture_coding_type",
+            coding_type,
+        )?),
         coding_extension,
     })
 }
@@ -1126,10 +1134,10 @@ pub fn parse_group_of_pictures_at(es: &[u8], start: usize) -> Result<GroupOfPict
     Ok(GroupOfPicturesHeader {
         time_code: GopTimeCode {
             drop_frame,
-            hours: byte_field(hours),
-            minutes: byte_field(minutes),
-            seconds: byte_field(seconds),
-            pictures: byte_field(pictures),
+            hours: byte_field("time_code_hours", hours)?,
+            minutes: byte_field("time_code_minutes", minutes)?,
+            seconds: byte_field("time_code_seconds", seconds)?,
+            pictures: byte_field("time_code_pictures", pictures)?,
         },
         closed_gop,
         broken_link,

@@ -8,10 +8,11 @@
 //! reports only what is written.
 
 use crate::bitreader::BitReader;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::findings::{Findings, ParseFinding};
 use crate::nal::{HEVC_NAL_HEADER_LEN, HEVC_PREFIX_SEI_NUT, NalCodec, nal_unit_type, sei_messages};
 use alloc::vec::Vec;
+use broadcast_core::error::InvalidValue;
 
 /// `payloadType` of the time code SEI message (H.265 §D.2.1).
 pub const SEI_PAYLOAD_TIME_CODE: u32 = 136;
@@ -26,9 +27,9 @@ const TIME_OFFSET_LENGTH_BITS: usize = 5;
 
 const COUNTING_NONE_NO_OFFSET: u8 = 0;
 const COUNTING_NONE: u8 = 1;
-const COUNTING_DROP_ZERO: u8 = 2;
-const COUNTING_DROP_MAX_FPS_MINUS_ONE: u8 = 3;
-const COUNTING_DROP_TWO: u8 = 4;
+const COUNTING_DROP_SINGLE_COUNT: u8 = 2;
+const COUNTING_DROP_LAST_COUNT: u8 = 3;
+const COUNTING_DROP_LOWEST_PAIR: u8 = 4;
 const COUNTING_DROP_UNSPECIFIED_VALUES: u8 = 5;
 const COUNTING_DROP_UNSPECIFIED_NUMBERS: u8 = 6;
 
@@ -60,9 +61,9 @@ impl CountingType {
         match code {
             COUNTING_NONE_NO_OFFSET => Self::NoDroppingNoOffset,
             COUNTING_NONE => Self::NoDropping,
-            COUNTING_DROP_ZERO => Self::DropZero,
-            COUNTING_DROP_MAX_FPS_MINUS_ONE => Self::DropMaxFpsMinusOne,
-            COUNTING_DROP_TWO => Self::DropTwo,
+            COUNTING_DROP_SINGLE_COUNT => Self::DropZero,
+            COUNTING_DROP_LAST_COUNT => Self::DropMaxFpsMinusOne,
+            COUNTING_DROP_LOWEST_PAIR => Self::DropTwo,
             COUNTING_DROP_UNSPECIFIED_VALUES => Self::DropUnspecifiedValues,
             COUNTING_DROP_UNSPECIFIED_NUMBERS => Self::DropUnspecifiedNumbers,
             other => Self::Reserved(other),
@@ -183,6 +184,16 @@ impl TimeCodeSei {
     }
 }
 
+fn small_field(value: u64) -> Result<u8> {
+    u8::try_from(value).map_err(|_| {
+        Error::InvalidValue(InvalidValue::new(
+            "counting_type",
+            value,
+            "does not fit 8 bits",
+        ))
+    })
+}
+
 fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
     let units_field_based = r.read_flag("units_field_based_flag")?;
     let counting_type = r.read_bits(COUNTING_TYPE_BITS, "counting_type")?;
@@ -221,7 +232,7 @@ fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
     };
     Ok(ClockTimestamp {
         units_field_based,
-        counting_type: CountingType::from_wire(u8::try_from(counting_type).unwrap_or(u8::MAX)),
+        counting_type: CountingType::from_wire(small_field(counting_type)?),
         full_timestamp,
         discontinuity,
         cnt_dropped,

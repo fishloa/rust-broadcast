@@ -621,7 +621,7 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
             let numerator = u128::from(pictures).checked_mul(MILLIHERTZ_PER_HERTZ)?;
             let denominator = u128::from(per).checked_mul(frame_period_pictures)?;
             let millihertz = numerator
-                .checked_add(denominator / 2)?
+                .checked_add(denominator / u128::from(ROUNDING_DIVISOR))?
                 .checked_div(denominator)?;
             Some((u32::try_from(millihertz).ok()?, FrameRateBasis::Normative))
         }

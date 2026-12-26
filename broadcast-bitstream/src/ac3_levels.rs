@@ -19,7 +19,7 @@ const DMIXMOD_LT_RT: u8 = 1;
 const DMIXMOD_LO_RO: u8 = 2;
 const MIX_LEVEL_PLUS_3_DB: u8 = 0;
 const MIX_LEVEL_PLUS_1_5_DB: u8 = 1;
-const MIX_LEVEL_ZERO_DB: u8 = 2;
+const MIX_LEVEL_NO_CHANGE: u8 = 2;
 const MIX_LEVEL_MINUS_1_5_DB: u8 = 3;
 const MIX_LEVEL_MINUS_3_DB: u8 = 4;
 const MIX_LEVEL_MINUS_4_5_DB: u8 = 5;
@@ -213,7 +213,7 @@ impl DownmixLevel {
         match code {
             MIX_LEVEL_PLUS_3_DB => Self::Plus3Db,
             MIX_LEVEL_PLUS_1_5_DB => Self::Plus1_5Db,
-            MIX_LEVEL_ZERO_DB => Self::ZeroDb,
+            MIX_LEVEL_NO_CHANGE => Self::ZeroDb,
             other => Self::from_common(other),
         }
     }

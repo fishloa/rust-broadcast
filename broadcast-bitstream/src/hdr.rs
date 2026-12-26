@@ -45,12 +45,15 @@ pub const SEI_PAYLOAD_CONTENT_LIGHT_LEVEL_INFO: u32 = 144;
 /// H.265 D.2.38).
 pub const SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS: u32 = 147;
 
-/// `mdcv` chromaticity increments in one unit: 50000 (H.265 D.3.28).
+/// `mdcv` chromaticity increments across the full 0..1 range: 50000 (H.265 D.3.28).
 #[cfg(feature = "av1")]
-const CHROMATICITY_UNITS_PER_ONE: u32 = 50_000;
+const CHROMATICITY_RESOLUTION: u32 = 50_000;
+/// Divisor of the half-unit added before an integer division to round it.
+#[cfg(feature = "av1")]
+const ROUNDING_DIVISOR: u64 = 2;
 /// AV1 0.16 fixed point: the value of 1.0 (§6.7.4).
 #[cfg(feature = "av1")]
-const AV1_CHROMATICITY_ONE: u32 = 1 << 16;
+const AV1_CHROMATICITY_FULL_SCALE: u32 = 1 << 16;
 /// `mdcv` luminance increments in one cd/m2: 10000 (H.265 D.3.28).
 #[cfg(feature = "av1")]
 const LUMINANCE_UNITS_PER_CD_M2: u64 = 10_000;
@@ -306,9 +309,9 @@ impl HdrStaticMetadata {
 #[cfg(feature = "av1")]
 fn chromaticity_from_av1((x, y): (u16, u16)) -> Option<ChromaticityXy> {
     let convert = |v: u16| {
-        let scaled = (u64::from(v) * u64::from(CHROMATICITY_UNITS_PER_ONE)
-            + u64::from(AV1_CHROMATICITY_ONE) / 2)
-            / u64::from(AV1_CHROMATICITY_ONE);
+        let scaled = (u64::from(v) * u64::from(CHROMATICITY_RESOLUTION)
+            + u64::from(AV1_CHROMATICITY_FULL_SCALE) / ROUNDING_DIVISOR)
+            / u64::from(AV1_CHROMATICITY_FULL_SCALE);
         u16::try_from(scaled).ok()
     };
     Some(ChromaticityXy {
@@ -322,7 +325,7 @@ fn chromaticity_from_av1((x, y): (u16, u16)) -> Option<ChromaticityXy> {
 #[cfg(feature = "av1")]
 fn luminance_from_av1(value: u32, fraction_bits: u32) -> Option<u32> {
     let one = 1u64 << fraction_bits;
-    let scaled = (u64::from(value) * LUMINANCE_UNITS_PER_CD_M2 + one / 2) / one;
+    let scaled = (u64::from(value) * LUMINANCE_UNITS_PER_CD_M2 + one / ROUNDING_DIVISOR) / one;
     u32::try_from(scaled).ok()
 }
 
@@ -330,12 +333,12 @@ fn luminance_from_av1(value: u32, fraction_bits: u32) -> Option<u32> {
 fn mastering_display_from_av1(
     m: &crate::av1::MasteringDisplay,
 ) -> Option<MasteringDisplayColourVolume> {
-    let primaries = m.primaries();
+    let [first, second, third] = m.primaries();
     Some(MasteringDisplayColourVolume {
         display_primaries: [
-            chromaticity_from_av1(primaries[0])?,
-            chromaticity_from_av1(primaries[1])?,
-            chromaticity_from_av1(primaries[2])?,
+            chromaticity_from_av1(first)?,
+            chromaticity_from_av1(second)?,
+            chromaticity_from_av1(third)?,
         ],
         white_point: chromaticity_from_av1(m.white_point())?,
         max_display_mastering_luminance: luminance_from_av1(
