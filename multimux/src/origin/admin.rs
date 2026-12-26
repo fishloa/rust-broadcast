@@ -533,6 +533,7 @@ impl RouteRegistry {
     /// panicking factory can neither poison `inner` into a permanent admin
     /// lockout nor block a concurrent reader.
     pub(crate) async fn add_route(&self, route: Route) -> crate::Result<RouteStatus> {
+        crate::config::check_route_paths(&self.ctx.allowed_roots, &route)?;
         route.validate_standalone(&self.ctx.base_config.playlist_name)?;
         let _name = self.lock_names([route.name.as_str()]).await;
         self.check_name_free(&route)?;
@@ -713,6 +714,9 @@ impl RouteRegistry {
         let new_config = Config::from_json_file(&path)?;
         let (_names, global, plan, added_archives) = loop {
             let plan = self.plan_reload(&new_config);
+            for route in plan.added.iter().chain(&plan.changed) {
+                crate::config::check_route_paths(&self.ctx.allowed_roots, route)?;
+            }
             let names = self
                 .lock_names(plan.touched().iter().map(String::as_str))
                 .await;

@@ -531,7 +531,8 @@ admin listener is ever bound, no admin route ever exists.
   Use a *different* credential from `output_auth` — the admin API can add
   and remove routes; media playback can only read them.
 - **Filesystem access is confineable.** An added route can name a local
-  `File` input, an `@path` SDP reference, or a DVR `archive_root`. Set
+  `File` input, an `@path` SDP reference, a DVR `archive_root`, or the
+  certificate and key files of an `rtsps://` input or a push output. Set
   `admin.allowed_roots` (a list of existing directories) to reject any route
   whose path resolves outside them; it is enforced for startup configs,
   `POST /admin/routes` and `POST /admin/reload`. Leaving it empty keeps the

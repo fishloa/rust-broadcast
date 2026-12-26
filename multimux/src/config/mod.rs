@@ -998,6 +998,12 @@ impl ClientCertificateSpec {
             private_key_pem_file: private_key_pem_file.into(),
         }
     }
+
+    fn files(&self) -> impl Iterator<Item = &str> {
+        [&self.certificate_pem_file, &self.private_key_pem_file]
+            .into_iter()
+            .map(String::as_str)
+    }
 }
 
 /// The TLS side of an `rtsps://` pull or push, flattened into
@@ -1035,12 +1041,10 @@ impl RtspTlsSpec {
     }
 
     fn files(&self) -> impl Iterator<Item = (&str, RtspTlsKey)> {
-        let client = self.client_certificate.iter().flat_map(|certificate| {
-            [
-                certificate.certificate_pem_file.as_str(),
-                certificate.private_key_pem_file.as_str(),
-            ]
-        });
+        let client = self
+            .client_certificate
+            .iter()
+            .flat_map(ClientCertificateSpec::files);
         self.ca_certificate_pem_file
             .iter()
             .map(|path| (path.as_str(), RtspTlsKey::CaCertificate))
@@ -1700,12 +1704,27 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
         _ => {}
     }
     for output in &route.outputs {
-        if let OutputKind::RtspPush { tls, .. } = output {
-            paths.extend(
-                tls.files()
-                    .map(|(path, key)| (std::path::Path::new(path), output_tls_field(key))),
-            );
-        }
+        let certificate = match output {
+            OutputKind::RtspPush { tls, .. } => {
+                paths.extend(
+                    tls.files()
+                        .map(|(path, key)| (std::path::Path::new(path), output_tls_field(key))),
+                );
+                None
+            }
+            OutputKind::DashifPush(spec) => spec.client_certificate.as_ref(),
+            OutputKind::DashifCmafPush(spec) => spec.client_certificate.as_ref(),
+            _ => None,
+        };
+        let files = certificate
+            .into_iter()
+            .flat_map(ClientCertificateSpec::files);
+        paths.extend(files.map(|path| {
+            (
+                std::path::Path::new(path),
+                ConfigField::RoutesOutputsClientCertificate,
+            )
+        }));
     }
     if route.dvr.enabled {
         paths.push((
@@ -4497,11 +4516,11 @@ impl Config {
                     ),
                 ));
             }
-            r.validate_standalone(&self.playlist_name)?;
-            r.validate_dvr()?;
             if let Some(admin) = &self.admin {
                 admin.check_route_paths(r)?;
             }
+            r.validate_standalone(&self.playlist_name)?;
+            r.validate_dvr()?;
             let validate = if r.audio_rendition_sources.is_empty() {
                 hls_runtime::server::validate_audio_renditions(&r.audio_renditions)
             } else {
