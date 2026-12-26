@@ -372,6 +372,14 @@ pub(super) fn on_completed_pes(
     } else {
         DtsSource::Wire
     };
+    if let Some(TrackState::Live(live)) = stream.track.as_mut()
+        && let LiveKind::Audio { anchor, .. } = &mut live.kind
+    {
+        anchor.clock_lead = epoch
+            .last_pcr_90k
+            .filter(|_| stamped)
+            .map(|pcr| broadcast_common::clock33::signed_distance(pcr, dts));
+    }
     let payload = view_of(pes_bytes, pes.payload);
     advance_track(stream, pid, &payload, pts_uw, dts_uw, dts_source, events)
 }

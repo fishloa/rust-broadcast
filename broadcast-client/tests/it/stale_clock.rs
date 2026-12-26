@@ -425,3 +425,68 @@ fn a_far_audio_pts_does_not_hide_a_later_audio_starvation() {
         );
     }
 }
+
+#[test]
+fn a_stray_audio_pts_costs_no_playback() {
+    let clean = play(&Capture::load(), config(), 0);
+    for ticks in [
+        90_000,
+        -90_000,
+        2 * 90_000,
+        20 * 90_000,
+        HOUR_90K,
+        -HOUR_90K,
+    ] {
+        let mut c = Capture::load();
+        let bad = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+        c.shift_media(bad, bad + 1, ticks, Shift::Audio);
+        let o = play(&c, config(), 0);
+        report(&format!("one audio PTS {ticks} off at 10 s"), &o);
+        assert!(o.pauses.is_empty(), "{ticks}: {:?}", o.pauses);
+        assert_eq!(o.paused_us, clean.paused_us, "{ticks}");
+    }
+}
+
+#[test]
+fn a_jump_of_the_audio_alone_is_acted_on_at_its_second_pes() {
+    for ticks in [2 * 90_000, HOUR_90K, -HOUR_90K] {
+        let mut c = Capture::load();
+        let first = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+        let second = c.pes_start(first + 1, Shift::Audio);
+        let third = c.pes_start(second + 1, Shift::Audio);
+        let packets = c.due.len();
+        c.shift_media(first, packets, ticks, Shift::Audio);
+        let o = play(&c, config(), 0);
+        report(&format!("audio {ticks} off from 10 s"), &o);
+        let (paused, reason, _) = o.pauses[0];
+        assert_eq!(reason, PauseReason::Discontinuity, "{ticks}");
+        assert!(
+            (c.due[second]..=c.due[third] + TICK_US).contains(&paused),
+            "{ticks}: {paused}"
+        );
+    }
+}
+
+#[test]
+fn a_stray_audio_pts_before_a_pes_without_one_costs_no_playback() {
+    let mut c = Capture::load();
+    let stray = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+    let unstamped = c.pes_start(stray + 1, Shift::Audio);
+    c.shift_media(stray, stray + 1, 2 * 90_000, Shift::Audio);
+    c.edit(unstamped, |i, p| {
+        if i == unstamped {
+            let pes = PACKET
+                - TsPacket::parse(p)
+                    .expect("a packet")
+                    .payload
+                    .expect("one")
+                    .len();
+            let fields = pes + 9..pes + 9 + usize::from(p[pes + 8]);
+            p[pes + 7] &= 0x3f;
+            p[fields].fill(0xff);
+        }
+    });
+    let o = play(&c, config(), 0);
+    report("a stray PTS, then a PES without one", &o);
+    assert!(o.pauses.is_empty(), "{:?}", o.pauses);
+}

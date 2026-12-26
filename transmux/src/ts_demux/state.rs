@@ -254,7 +254,61 @@ pub(super) struct AudioAnchor {
     /// The wire stamps of the PES that last set `carry`, for a held access
     /// unit emitted by `finish()` (no later PES supplies one).
     pub(super) carry_provenance: Option<Provenance>,
+    /// This access unit's stamp against the program clock, set before each
+    /// one; `None` when the PES carried no stamp or no PCR was seen.
+    pub(super) clock_lead: Option<i64>,
+    /// [`Self::clock_lead`] of the last access unit whose stamp continued the
+    /// cursor. `None` until one did since the anchor was (re-)established, so
+    /// a stray stamp the track was anchored on vouches for nothing.
+    pub(super) steady_lead: Option<i64>,
+    /// How far from the cursor the last access unit's stamp was, when that
+    /// stamp was left out as a stray.
+    pub(super) stray_step: Option<i128>,
 }
+
+impl AudioAnchor {
+    /// Record a stamp that continued the cursor. One that is a jump away from
+    /// the program clock proves that the clock jumped and this access unit is
+    /// the end of the old timeline: the lead of before stays the measure for
+    /// the first of the new one.
+    pub(super) fn note_steady_stamp(&mut self) {
+        self.stray_step = None;
+        let clock_jumped = self
+            .clock_lead
+            .zip(self.steady_lead)
+            .is_some_and(|(lead, steady)| {
+                (i128::from(lead) - i128::from(steady)).abs() >= MIN_STRAY_STEP_TICKS
+            });
+        if !clock_jumped {
+            self.steady_lead = self.clock_lead.or(self.steady_lead);
+        }
+    }
+
+    /// Whether a stamp `step` ticks away from the cursor is a stray one and
+    /// not a jump: the program clock still runs with the cursor
+    /// (ISO/IEC 13818-1 §2.4.2.2), and the stamp before it was not as far
+    /// away. A stamp the next one confirms is a jump.
+    pub(super) fn is_stray(&self, step: i128, threshold: i128) -> bool {
+        let confirmed = self
+            .stray_step
+            .is_some_and(|before| (step - before).abs() <= threshold);
+        if confirmed || step.abs() + threshold < MIN_STRAY_STEP_TICKS {
+            return false;
+        }
+        match (self.clock_lead, self.steady_lead) {
+            (Some(lead), Some(steady)) => {
+                let moved = i128::from(lead) - i128::from(steady);
+                (moved - step).abs() < moved.abs()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Smallest step from the cursor that is judged against the program clock:
+/// the longest a T-STD may hold audio data (ISO/IEC 13818-1 §2.4.2.7), one
+/// second. Below it a multiplexer may have moved the audio against its PCRs.
+pub(super) const MIN_STRAY_STEP_TICKS: i128 = VIDEO_TIMESCALE.get() as i128;
 
 #[derive(Clone, Copy)]
 pub(super) struct AudioAnchorSeed {

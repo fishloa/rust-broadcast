@@ -42,7 +42,7 @@ use crate::jitter::{DeliveryJitter, SampleOutcome};
 use crate::policy::Policy;
 use crate::stall_memory::StallMemorySnapshot;
 use crate::time::{instant_micros, micros_as_duration, window_micros};
-use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet};
+use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet, nearer};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 
@@ -313,10 +313,18 @@ impl BufferController {
         self.latest = now;
         self.jitter.anchor(now);
         self.tracks.make_room(track, self.cfg.track_silence_timeout);
+        let jumps = self
+            .tracks
+            .note_jump(track, now, media_end, self.cfg.jitter.discontinuity);
         let rules = self.step_rules();
         let Some(first) = self.tracks.deliver(track, now, media_end, rules) else {
             return;
         };
+        if !self.pcr_seen && !jumps && self.has_jumped(now, track, media_end) {
+            self.start_over(now, track);
+            let rules = self.step_rules();
+            self.tracks.deliver(track, now, media_end, rules);
+        }
         if self.granularity_need(now) > self.policy.target() {
             // a coarser delivery cadence than the target covers: raise it now,
             // not at the next PCR chunk
@@ -333,6 +341,35 @@ impl BufferController {
             }
             Some(_) => {}
         }
+    }
+
+    /// Without a PCR: has the timeline jumped, whether or not the estimator sees it? It gets no
+    /// end while a registered track is waited for, and none that jumps while it follows a track
+    /// that reports once in minutes. A `track` that has jumped has taken the timeline along when
+    /// the position is nearer to where it would be, and the others are nearer to where it is.
+    fn has_jumped(&self, now: Instant, track: u32, end: Clock27) -> bool {
+        let Some(unjumped) = self.tracks.unjumped(track, end) else {
+            return false;
+        };
+        let position = if self.state == State::Playing {
+            self.last_playback
+        } else {
+            self.fill_origin(now)
+        };
+        position.is_some_and(|p| nearer(p, unjumped, end))
+            && self
+                .tracks
+                .other_ends(track, now, self.cfg.track_silence_timeout)
+                .all(|e| nearer(e, end, unjumped))
+    }
+
+    fn start_over(&mut self, now: Instant, track: u32) {
+        if self.state == State::Playing {
+            self.rebaseline(now, true);
+        } else {
+            self.restart_pending_fill();
+        }
+        self.media_ref = Some(track);
     }
 
     /// A track taking over the PCR-less feed starts a fresh baseline: its
@@ -607,6 +644,7 @@ impl BufferController {
             self.after_sample(now);
         }
         self.state = State::Starved;
+        self.tracks.settle(hold_at);
         self.fill_from = Some(hold_at);
         let rested = self
             .returned_at
@@ -654,6 +692,24 @@ impl BufferController {
             }
             Hint::SyncLoss | Hint::PcrDiscontinuity => self.rebaseline(now, true),
         }
+    }
+
+    /// The timeline jumped while a registered track is still waited for and there is no PCR:
+    /// nothing feeds the estimator then. The fill starts over on the new timeline, the wait
+    /// goes on.
+    fn restart_pending_fill(&mut self) {
+        self.jitter.reset_baseline();
+        self.discontinuities = self.discontinuities.saturating_add(1);
+        self.tracks.restart_fill();
+        self.queue_start = None;
+        self.left_at = None;
+        self.fill_from = None;
+        if self.state == State::Starved {
+            self.state = State::Buffering;
+            self.reason = Reason::Discontinuity;
+            self.neutral_pause = true;
+        }
+        self.events.push(Event::Rebaselined);
     }
 
     fn rebaseline(&mut self, now: Instant, reset_jitter: bool) {
@@ -1170,5 +1226,21 @@ mod tests {
         c.on_tick(Instant::after_epoch(ms(1_040)), Some(ticks(54_000_000)));
         assert_eq!(c.state(), State::Playing);
         assert_eq!(c.stats().last_stall_depth, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_jump_counts_when_the_track_stays_away_and_starts_with_that_end() {
+        let mut c = BufferController::new(plain_config(), None).expect("config validates");
+        c.register_track(1);
+        for n in 0..4 {
+            c.on_track_media(Instant::from_millis(40 * n), 0, ticks(1_080_000 * n));
+        }
+        c.on_track_media(Instant::from_millis(160), 0, ticks(270_000_000));
+        assert_eq!(c.stats().discontinuities, 0);
+        let stays = ticks(271_080_000);
+        c.on_track_media(Instant::from_millis(200), 0, stays);
+        assert_eq!(c.stats().discontinuities, 1);
+        assert_eq!(c.queue_start, Some(stays));
+        assert_eq!(c.tracks.end_of(0), Some(stays));
     }
 }

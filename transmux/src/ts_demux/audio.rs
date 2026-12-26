@@ -391,6 +391,7 @@ pub(super) fn emit_audio_au(
     });
     let seed = anchor.seed;
     let mut expected_dts_uw = None;
+    let threshold = audio_discontinuity_threshold_90k(sample_rate);
     let mut fresh_anchor = match &seed {
         None => true,
         Some(seed) => {
@@ -399,7 +400,7 @@ pub(super) fn emit_audio_au(
                     * i128::from(VIDEO_TIMESCALE.get()))
                     / i128::from(sample_rate.get());
             expected_dts_uw = Some(expected);
-            (dts_uw - expected).abs() > audio_discontinuity_threshold_90k(sample_rate)
+            (dts_uw - expected).abs() > threshold
         }
     };
     // No frame commences in this payload (it only finishes the carried one):
@@ -407,6 +408,25 @@ pub(super) fn emit_audio_au(
     // no evidence of a discontinuity.
     if seed.is_some() && plan.as_ref().is_some_and(|p| !p.commences) {
         fresh_anchor = false;
+    } else if let Some(expected) = expected_dts_uw {
+        let step = dts_uw - expected;
+        let unstamped = anchor.clock_lead.is_none() && anchor.stray_step.is_some();
+        if !fresh_anchor {
+            anchor.note_steady_stamp();
+        } else if unstamped {
+            fresh_anchor = false;
+        } else if anchor.is_stray(step, threshold) {
+            fresh_anchor = false;
+            anchor.stray_step = Some(step);
+            events.push_back(DemuxEvent::damage(timeline_repair_damage(
+                track_id,
+                video_step(dts_uw, expected),
+                to_ticks(expected),
+                provenance,
+            )));
+        } else {
+            anchor.steady_lead = None;
+        }
     }
     // A COMPLETE access unit held back from the previous PES (E-AC-3
     // dependent-substream hold-back, #1186) belongs to the OLD timeline: it was

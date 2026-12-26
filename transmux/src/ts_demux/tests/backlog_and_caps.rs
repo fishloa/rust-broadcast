@@ -462,6 +462,7 @@ fn flushing_two_held_frames_advances_each_clock_by_its_own_duration() {
         carry: au,
         hold_final_au: true,
         carry_provenance: None,
+        ..AudioAnchor::default()
     };
     let mut events = VecDeque::new();
     flush_audio_carry(&AudioKind::Eac3, &mut anchor, TrackId::new(1), &mut events).expect("flush");
@@ -502,6 +503,7 @@ fn a_reanchor_emits_each_carried_frame_at_the_old_cursor() {
         carry,
         hold_final_au: true,
         carry_provenance: None,
+        ..AudioAnchor::default()
     };
     let mut events = VecDeque::new();
     emit_audio_au(
@@ -555,6 +557,7 @@ fn a_zero_length_audio_payload_is_not_rewalked() {
         carry: Vec::new(),
         hold_final_au: false,
         carry_provenance: None,
+        ..AudioAnchor::default()
     };
     let mut events = VecDeque::new();
     emit_audio_au(
@@ -639,6 +642,7 @@ fn an_audio_reanchor_fires_only_past_the_discontinuity_threshold() {
             carry: Vec::new(),
             hold_final_au: false,
             carry_provenance: None,
+            ..AudioAnchor::default()
         };
         let mut events = VecDeque::new();
         emit_audio_au(
