@@ -362,6 +362,12 @@ impl AudioFollower {
         self.publish_ready(leaders);
     }
 
+    /// How far behind the source a sample that decodes at `dts` would be served.
+    pub(crate) fn served(&self, dts: i64) -> i64 {
+        let track = self.source_track_id;
+        self.seg.follower_offset(track, dts).unwrap_or(0)
+    }
+
     /// Serve the sample that decodes at `dts`, and what follows it, `level`
     /// ticks behind the source, unless it is served that late already: a
     /// rendition is put back in its place after a segment without media.

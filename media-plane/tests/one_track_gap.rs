@@ -868,3 +868,44 @@ fn events_stay_with_their_media_over_a_gap() {
         assert!(seen > 10, "{lost:?} {live}: {seen}");
     }
 }
+
+/// A backward jump puts a rendition of its own seconds away from the video. A gap in the video after
+/// it is left out only if that does not take them further apart.
+#[test]
+fn a_gap_after_a_jump_takes_a_rendition_no_further_away() {
+    let media = source(75.0);
+    for lost in [2.0, 4.0, 6.0, 8.0] {
+        let (mut media, mut arrivals) = jumped(&media, 0.0, -15.9, 0.0);
+        let spec = media.tracks[VIDEO].spec.clone();
+        let from = 40.0 - 15.9;
+        let after_jump = |n: usize| n > 25 * 22;
+        let mut away = false;
+        let mut n = 0;
+        let mut gone = Vec::new();
+        media.tracks[VIDEO].samples.retain(|s| {
+            n += 1;
+            let at = seconds(s, &spec);
+            let lost = after_jump(n) && (from..from + lost).contains(&at);
+            away = lost || (away && !s.flags.is_sync);
+            gone.push(away);
+            !away
+        });
+        let mut gone = gone.into_iter();
+        arrivals.retain(|(_, index, _)| *index == AUDIO || !gone.next().expect("a picture"));
+        let output = Output::SplitAudio;
+        let served = serve_arrivals(output, &media, arrivals, true, config(output));
+        let [video, audio] = [VIDEO, AUDIO].map(|i| moved(&media.tracks[i], &served.out[i]));
+        let before = video.windows(2).position(|w| w[1].0 - w[0].0 > 1.0);
+        let before = before.expect("the video's gap");
+        let sound = |at: f64| {
+            let near = audio.iter().skip(audio.len() / 3).find(|(s, _)| *s >= at);
+            near.expect("audio").1
+        };
+        let apart = |(at, moved): (f64, f64)| (sound(at) - moved).abs();
+        let (was, is) = (apart(video[before]), apart(video[video.len() - 5]));
+        assert!(
+            is < was + IN_SYNC_S,
+            "{lost} s: {was:.3} s, then {is:.3} s apart"
+        );
+    }
+}
