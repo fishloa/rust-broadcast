@@ -1,8 +1,8 @@
 use super::*;
 
 /// The padding count (RFC 3550 §6.4.1) of a packet whose `P` bit is set:
-/// "the last octet of the padding is a count of how many padding octets
-/// should be ignored, including itself." `body` is everything after the
+/// the padding's last octet gives the number of padding octets to ignore,
+/// itself included. `body` is everything after the
 /// 4-byte common header; the count must be nonzero and no larger than it.
 pub fn padding_count(body: &[u8]) -> core::result::Result<usize, PaddingCountError> {
     let count = body.last().map_or(0, |&c| usize::from(c));
@@ -16,8 +16,8 @@ pub fn padding_count(body: &[u8]) -> core::result::Result<usize, PaddingCountErr
 }
 
 /// The trailing `P` (padding) octets of an RTCP packet (RFC 3550 §6.4.1):
-/// "the last octet of the padding is a count of how many padding octets should
-/// be ignored, including itself". The octets are retained verbatim so a
+/// the final padding octet counts the padding octets to ignore, itself among
+/// them. The octets are retained verbatim so a
 /// padded packet re-serializes byte-identically.
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

@@ -172,8 +172,8 @@ const MIME_AUDIO: &str = "audio/mp4";
 const MIME_TEXT: &str = "application/mp4";
 /// `codecs` for a TTML/IMSC (`stpp`) subtitle track. TS 103 285 §7.1.1: the
 /// attribute "shall begin with 'stpp'" and *should* name the W3C TTML profile
-/// (`stpp.ttml.etd1`, `stpp.ttml.im1t`, ...); "If 'stpp' alone is used, with no
-/// profile specified, 'stpp.ttml.etd1' shall be assumed". The `stpp` sample
+/// (`stpp.ttml.etd1`, `stpp.ttml.im1t`, ...); the bare `stpp`, naming no
+/// profile, is taken to mean `stpp.ttml.etd1`. The `stpp` sample
 /// entry carries a namespace and schema location but no profile designator, so
 /// this packager does not invent one: it emits the bare `stpp`.
 const CODECS_STPP: &str = "stpp";
@@ -769,7 +769,8 @@ impl DashPackager {
             height: None,
             sar: None,
             frame_rate: None,
-            hdr10plus: spec.hdr10plus && matches!(config, CodecConfig::Hevc { .. }),
+            hdr10plus: spec.hdr10plus
+                && matches!(config, CodecConfig::Hevc { .. } | CodecConfig::Av1 { .. }),
             dolby_vision_codecs: dolby_vision_companion_codecs(spec),
             audio_sampling_rate: None,
             audio_channels: None,

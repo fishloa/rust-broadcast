@@ -324,9 +324,9 @@ where
 
 /// Status of a Playlist answer the engine gave up waiting for.
 ///
-/// RFC 8216bis section 6.2.5.2: "A Server that cannot provide the requested
-/// Playlist after blocking for more than three Target Durations SHOULD
-/// return Service Unavailable, such as HTTP 503."
+/// RFC 8216bis section 6.2.5.2: a Server unable to deliver the requested
+/// Playlist after blocking past three Target Durations should answer Service
+/// Unavailable (HTTP 503 for example).
 pub(crate) fn playlist_not_found_status(timed_out: bool) -> StatusCode {
     if timed_out {
         StatusCode::SERVICE_UNAVAILABLE

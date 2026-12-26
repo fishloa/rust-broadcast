@@ -130,8 +130,8 @@ pub fn is_anchor_capable(config: &CodecConfig) -> bool {
 /// values of one type are used, "preferring video media over audio over
 /// subtitles". Apple's HLS Authoring Specification item 8.1
 /// (`private/specs-verified/hls/apple/hls-authoring-spec.md`) bounds the
-/// accuracy: the `EXTINF` sum of any contiguous group of segments is within
-/// one video frame duration of the content's actual duration. A track of
+/// accuracy: the sum of the `EXTINF` values over any run of consecutive
+/// segments stays within one video frame duration of the content's true duration. A track of
 /// another type that leads or trails the preferred one is therefore not part
 /// of the stated duration; the player places it by its own timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

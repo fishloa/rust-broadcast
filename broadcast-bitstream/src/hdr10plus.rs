@@ -1126,6 +1126,17 @@ impl Hdr10PlusMetadata {
         }
     }
 
+    /// Whether a low-overhead AV1 sample (or the `configOBUs` of an `av1C`
+    /// record) carries an HDR10+ `OBU_METADATA`. Reads the T.35 payload of
+    /// every `OBU_METADATA` until one has the HDR10+ header; a message that
+    /// does not parse costs only itself and is recorded in `findings`.
+    #[cfg(feature = "av1")]
+    pub fn av1_sample_carries_hdr10plus(sample: &[u8], findings: &mut Findings) -> bool {
+        crate::av1::metadata_obus(sample, findings)
+            .into_iter()
+            .any(|payload| Self::from_av1_metadata_obu(payload, findings).is_some())
+    }
+
     /// Parse the HDR10+ message of an HEVC prefix SEI NAL unit; `None` when the
     /// NAL unit carries no HDR10+ T.35 header. A message that does not parse is
     /// recorded in `findings` instead of being returned as an error.

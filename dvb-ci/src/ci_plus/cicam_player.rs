@@ -1,9 +1,9 @@
 //! CICAM Player resource objects — ETSI TS 103 205 V1.4.1 §8.8, Tables 48-71
 //! (PDF pp. 86-96). See `private/specs-verified/dvb/dvb-ci/ts_103_205/cicam-player.md`.
 //!
-//! Resource ID `0x00930041` (Class 147, Type 1, Version 1). The CICAM Player
-//! resource lets the Host request the CICAM to initiate and play a service on its
-//! behalf (IP-delivery CICAM player mode). Tags live in the CI Plus `0x9FA0xx`
+//! Resource ID `0x00930041` (Class 147, Type 1, Version 1). Through the CICAM
+//! Player resource the Host asks the CICAM to start and play a service for it
+//! (IP-delivery CICAM player mode). Tags are in the CI Plus `0x9FA0xx`
 //! namespace; the full 16-APDU set `9FA000`-`9FA00F` is implemented.
 //!
 //! - `CICAM_player_verify_req` (`9F A0 00`, Table 49) — Host → CICAM.

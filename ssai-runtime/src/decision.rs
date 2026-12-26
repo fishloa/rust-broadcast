@@ -92,9 +92,9 @@ impl RestrictMode {
 broadcast_core::impl_spec_display!(RestrictMode);
 
 /// Which of the mutually-exclusive `X-ASSET-URI` / `X-ASSET-LIST` attributes
-/// identifies the interstitial content. Appendix D §D.2: "An Interstitial
-/// `EXT-X-DATERANGE` tag MUST have either `X-ASSET-URI` or `X-ASSET-LIST`; it
-/// MUST NOT have both."
+/// identifies the interstitial content. Appendix D §D.2: an Interstitial
+/// `EXT-X-DATERANGE` tag carries either `X-ASSET-URI` or `X-ASSET-LIST`, never
+/// both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]

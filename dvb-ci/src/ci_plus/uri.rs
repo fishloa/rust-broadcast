@@ -5,8 +5,8 @@
 //! §5.7.5.2) with the `trick_mode_control_info` signal, applicable to content with
 //! `emi_copy_control_info == 0b10` ("one generation copy is permitted").
 //!
-//! The URI message is the `uri_message` datatype carried in the SAC URI
-//! transmission protocol (datatype_id 25; see `content-control.md` §6.4.3.3.1). It
+//! The `uri_message` datatype travels in the SAC URI transmission protocol
+//! (datatype_id 25; see `content-control.md` §6.4.3.3.1). It
 //! is **not** an APDU and has **no resource of its own**, so [`UriMessage`] is a
 //! standalone typed struct (full `Parse` / `Serialize`) — it is not wired into
 //! [`crate::ci_plus::CiPlusApdu`]. Callers extract it from the Content Control SAC

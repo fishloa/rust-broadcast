@@ -839,10 +839,10 @@ pub(crate) fn format_secs(v: DecimalSeconds) -> String {
 ///    emitting no `EXT-X-VERSION`, locking a v1/v2 client into a value it
 ///    cannot parse.
 ///
-///    §4.4.4.1 makes this a MUST, not merely an option: `duration` "is a
-///    decimal-floating-point **or decimal-integer** number", and "if the
-///    compatibility version number is less than 3, durations MUST be
-///    integers". Emitting no `EXT-X-VERSION` tag means version 1, so an
+///    §4.4.4.1 makes this a MUST, not merely an option: `duration` is a
+///    decimal-floating-point or decimal-integer number, and below
+///    compatibility version 3 it must be an integer. Emitting no
+///    `EXT-X-VERSION` tag means version 1, so an
 ///    integral render is the only conforming output. (§4.4.4.1 also SHOULDs
 ///    that durations be floating-point for accuracy — but that is authoring
 ///    advice subordinate to the MUST, and it is satisfied the moment a
@@ -1138,8 +1138,8 @@ pub fn parse_attribute_list(s: &str) -> (BTreeMap<String, String>, BTreeSet<Stri
 
 /// Strict [`parse_attribute_list`]: an unterminated quoted-string is
 /// [`Error::UnterminatedQuotedString`] and a repeated `AttributeName` is
-/// [`Error::DuplicateAttribute`] (RFC 8216bis §4.2: "A given AttributeName
-/// MUST NOT appear more than once in a given AttributeList"). Every typed
+/// [`Error::DuplicateAttribute`] (RFC 8216bis §4.2 allows an AttributeName
+/// only once in an AttributeList). Every typed
 /// playlist parser in this crate uses this form.
 pub fn parse_attribute_list_strict(
     s: &str,

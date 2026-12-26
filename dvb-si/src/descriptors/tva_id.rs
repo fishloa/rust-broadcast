@@ -101,8 +101,8 @@ impl TvaRunningStatus {
 broadcast_core::impl_spec_display!(TvaRunningStatus, Unallocated);
 
 /// Default of the 5-bit `Reserved` ahead of `running_status` (TS 102 323
-/// Table 114): "All fields marked as being reserved shall have all bits set
-/// to '1'" (V1.1.1-V1.5.1). Parse keeps whatever a sender wrote.
+/// Table 114): every field marked reserved has all its bits set to 1
+/// (V1.1.1-V1.5.1). Parse keeps whatever a sender wrote.
 pub const RESERVED_DEFAULT: ReservedOnes<RESERVED_BITS> = ReservedOnes::<RESERVED_BITS>::FILL;
 /// Width of the `Reserved` field ahead of `running_status` (5 bits).
 pub const RESERVED_BITS: u32 = 5;

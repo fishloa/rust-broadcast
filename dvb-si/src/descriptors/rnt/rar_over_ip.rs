@@ -1,11 +1,11 @@
 //! RAR over IP descriptor — ETSI TS 102 323 V1.4.1 §5.3.6 Table 13 (RNT tag
 //! 0x41).
 //!
-//! Encapsulates a RAR for a CRID authority whose data can be found via an IP
-//! network. Permitted in the CRID authority descriptor loop of an RNT section
+//! Carries a RAR for a CRID authority whose data is on an IP network.
+//! Permitted in the CRID authority descriptor loop of an RNT section
 //! (Table 4); tag 0x41 here overrides the SI meaning of that tag
-//! (`service_list_descriptor`) inside an RNT. The 1-bit `reserved` "shall be
-//! set to '1'" (clause 5.3.6): parse is tolerant, the parsed bit is preserved
+//! (`service_list_descriptor`) inside an RNT. The 1-bit `reserved` is sent
+//! as 1 (clause 5.3.6): parse is tolerant, the parsed bit is preserved
 //! on serialize, a hand-built descriptor uses `1`.
 
 use crate::descriptors::mjd_time::{MJD_BCD_LEN, MjdBcdTime};

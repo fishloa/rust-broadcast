@@ -121,18 +121,20 @@ pub(super) struct TrackGaps {
 }
 
 impl TrackGaps {
-    /// Learn the audio and video tracks; one that stays as it was keeps its place.
+    /// Learn the audio and video tracks. When they are not the ones known, all start anew: where
+    /// a track goes on that was replaced or joins is not this rule's to say.
     pub(super) fn on_tracks(&mut self, specs: &[TrackSpec]) {
-        let mut known = std::mem::take(&mut self.tracks);
-        for spec in specs {
-            if !spec.config.is_video() && spec.config.audio_sample_rate().is_none() {
-                continue;
-            }
-            let track = known
-                .remove(&spec.track_id)
-                .filter(|t| t.timescale == spec.timescale)
-                .unwrap_or_else(|| Track::new(spec.timescale, spec.config.is_video()));
-            self.tracks.insert(spec.track_id, track);
+        let media = specs
+            .iter()
+            .filter(|s| s.config.is_video() || s.config.audio_sample_rate().is_some());
+        let tracks: BTreeMap<_, _> = media
+            .map(|s| (s.track_id, Track::new(s.timescale, s.config.is_video())))
+            .collect();
+        let same = |((a, x), (b, y)): ((&TrackId, &Track), (&TrackId, &Track))| {
+            a == b && x.timescale == y.timescale
+        };
+        if tracks.len() != self.tracks.len() || !tracks.iter().zip(&self.tracks).all(same) {
+            self.tracks = tracks;
         }
     }
 
@@ -157,6 +159,8 @@ impl TrackGaps {
         let at = sample.timing.and_then(|t| t.dts())?;
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         match track.end {
+            // No segmenter takes a picture before the first key frame.
+            None if track.is_video && !sample.flags.is_sync => return None,
             None => {
                 track.level = beside.map_or(0, |(level, _)| track.ticks(level));
                 track.anchored = track.level;
@@ -740,7 +744,7 @@ mod tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         for at in 0..300 {
             if !(100..200).contains(&at) {
-                let gap = gaps(&mut segmenter).before(TWO_TRACKS[0], &tenth(at, false));
+                let gap = gaps(&mut segmenter).before(TWO_TRACKS[0], &tenth(at, at == 0));
                 assert_eq!(gap, None);
             }
             assert_eq!(
@@ -868,17 +872,41 @@ mod tests {
     }
 
     #[test]
-    fn a_track_keeps_its_place_when_another_is_added() {
+    fn a_change_of_the_tracks_starts_anew_and_a_data_track_is_none() {
         let mut rig = Rig::playing();
         rig.one(AUDIO, 100..300);
         rig.one(VIDEO, 200..220);
         let mut specs = rig.specs.to_vec();
-        specs.push(aac_track_spec(TrackId::new(3)));
+        specs.push(data_track_spec(TrackId::new(3)));
         rig.gaps.on_tracks(&specs);
         assert_eq!(rig.at(VIDEO, 220.0, true), 10_000);
-        specs[0].timescale = Timescale::MICROS;
-        rig.gaps.on_tracks(&specs);
-        assert_eq!(rig.track(VIDEO).end, None);
+
+        for change in 0..3 {
+            let mut rig = Rig::playing();
+            rig.one(AUDIO, 100..300);
+            rig.one(VIDEO, 200..220);
+            let mut specs = rig.specs.to_vec();
+            match change {
+                0 => specs.push(aac_track_spec(TrackId::new(3))),
+                1 => specs[1].track_id = TrackId::new(3),
+                _ => specs[0].timescale = Timescale::MICROS,
+            }
+            rig.gaps.on_tracks(&specs);
+            assert!(rig.one(VIDEO, 220..240).is_empty(), "{change}");
+        }
+    }
+
+    /// A video that joins between two key frames and loses ten seconds before the next one.
+    #[test]
+    fn a_video_starts_with_its_first_key_frame() {
+        let mut rig = Rig::new();
+        for at in 0..310 {
+            rig.one(AUDIO, at..at + 1);
+            if (100..150).contains(&at) || at >= 250 {
+                let key = at == 250 || at == 300;
+                assert_eq!(rig.at(VIDEO, f64::from(at), key), 0, "{at}");
+            }
+        }
     }
 
     /// The segmenter measures a sample without a duration from the one before it.

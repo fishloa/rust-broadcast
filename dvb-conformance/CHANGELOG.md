@@ -4,6 +4,7 @@
 
 ### Changed
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+- Documented: test comments, doc comments and release notes state the rules of ITU-T H.222.0 and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
 
 
 ## [17.4.0] - 2026-12-19
@@ -279,11 +280,10 @@ Lockstep patch alongside `dvb-si` 10.0.1; no source changes in this crate.
 - **`Continuity_count_error` (1.4) under-reported legal duplicates** (issue
   #956). The check treated ANY packet repeating the previous
   `continuity_counter` on a PID as a legal duplicate — it never compared
-  payload bytes. Per ISO/IEC 13818-1:2023 §2.4.3.3 ("In duplicate packets
-  each byte of the original packet shall be duplicated, with the exception
-  that in the program clock reference fields, if present, a valid value
-  shall be encoded"), a same-CC repeat is legal only when it is
-  byte-identical to its predecessor apart from a re-encoded PCR field. Any
+  payload bytes. ISO/IEC 13818-1:2023 §2.4.3.3 makes a duplicate a copy of
+  the original packet byte for byte, allowing only its PCR fields to carry
+  a freshly encoded valid value, so a same-CC repeat is legal only when the
+  original and the copy differ in nothing but a re-encoded PCR field. Any
   other same-CC repeat is a genuine continuity fault that was previously
   silent.
   - **Behaviour change**: a stream this monitor previously reported clean

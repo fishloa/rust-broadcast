@@ -944,10 +944,9 @@ fn origin_low_latency_shape_validates_clean() {
         // present, even standalone AND inside a real single-variant
         // Multivariant Playlist with no sibling Rendition at all. RFC
         // 8216bis's Low-Latency profile appendix explicitly permits zero
-        // `EXT-X-RENDITION-REPORT` tags in that case: "...for each Media
-        // Playlist (Rendition) in the Multivariant Playlist, EXCEPT for the
-        // Media Playlist to which the EXT-X-RENDITION-REPORT tag is being
-        // added" — with no OTHER Rendition, there is nothing left to except
+        // `EXT-X-RENDITION-REPORT` tags in that case: the reports cover every
+        // Media Playlist of the Multivariant Playlist except the one being
+        // written, and with no OTHER Rendition there is nothing left to except
         // from zero.
         f.comment == "No rendition reports in low-latency playlist"
     });

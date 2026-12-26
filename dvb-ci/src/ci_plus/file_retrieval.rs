@@ -1,9 +1,9 @@
 //! Auxiliary File System resource (CICAM file retrieval) — ETSI TS 103 205
 //! V1.4.1 §9, Tables 72-75 (PDF pp. 96-99). See `private/specs-verified/dvb/dvb-ci/ts_103_205/file-retrieval.md`.
 //!
-//! Resource ID `0x00910041` (Class 145, Type 1, Version 1). A generic read-only
-//! mechanism for a CICAM to offer files to the Host (including CICAM broadcast
-//! applications to launch). Tags live in the CI Plus `0x9F94xx` namespace.
+//! Resource ID `0x00910041` (Class 145, Type 1, Version 1). A general read-only
+//! way for a CICAM to hand files to the Host (CICAM broadcast applications to
+//! launch among them). Tags are in the CI Plus `0x9F94xx` namespace.
 //!
 //! - `FileSystemOffer` (`9F 94 00`, Table 72) — CICAM → Host.
 //! - `FileSystemAck` (`9F 94 01`, Table 73) — Host → CICAM.

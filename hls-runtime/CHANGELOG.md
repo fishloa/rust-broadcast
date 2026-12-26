@@ -13,6 +13,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
 - `ClientBounds::max_copy_lag` (`with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live playlist may be behind (#5193).
 - `ClientBounds::max_remembered_segments` (`with_max_remembered_segments`; 256 on Embedded and Device, 1024 on Server and Headend): most segments remembered after they left a live playlist, none for longer than `max_copy_lag` of media (#5222).
 - `ClientBounds::max_older_list_targets` (`with_max_older_list_targets`; 2 on every profile): Target Durations without new media for which an old undated playlist is left alone (#5222).
@@ -702,8 +703,8 @@ Security fix. Upgrade if you use `client::tokio_client::TokioClient` with
 
 ### Changed
 - `HlsOrigin`'s `_HLS_msn` abuse bound tightened from +4 to the spec's +2
-  (RFC 8216bis §6.2.5.2 SHOULD: "greater than the Media Sequence Number of
-  the last Media Segment in the current Playlist plus two").
+  (RFC 8216bis §6.2.5.2 SHOULD: a `_HLS_msn` in excess of the Media Sequence
+  Number of the current Playlist's last Media Segment plus two).
 - The client/origin engines parse and render HLS playlists via `broadcast-hls`
   directly instead of reaching through `transmux::hls` for it (issue #878).
   `Error::PlaylistParse` now wraps `broadcast_hls::Error` instead of

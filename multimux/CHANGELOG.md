@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Changed
 
+- **Documentation: the two long files are now nine short pages under `docs/`**, one subject each: getting started, configuration, inputs, outputs, security, admin API, recording, production and standards, also on docs.rs as the modules of the `multimux::pages` module. The README links to them. A test reads every JSON block of the pages and of the guide as a configuration, and keeps the option tables and the metric names equal to the code. `docs/COVERAGE.md` and `docs/PROGRAM.md` are removed, and `docs/mutation-table-dash-pull.md` moved to `docs/history/`.
+
 - **For operators: the program is installed with `cargo install multimux`.** The `multimux-cli` crate is removed and gets no new versions (its last release stays on crates.io and keeps its known faults). If it is installed, run `cargo uninstall multimux-cli` first: cargo does not replace a program of another package. The program has TLS, WHIP and WHEP on by default; `--no-default-features` builds one without them, and a configuration that needs a missing feature is refused naming it.
 - **For embedders: the default features are now `cli`, `tls`, `whip` and `whep`** (were `tls`). `cargo install multimux` installs the `multimux` program, WebRTC and TLS included; it replaces `cargo install multimux-cli`. A crate that embeds the library takes `default-features = false` and names the features it needs (`features = ["tls"]` is the former default and pulls no program dependency and no WebRTC). The program's code moved here from `multimux-cli`, behind the new feature `cli` (`clap`, `tracing-subscriber`).
 ### Added
@@ -1414,9 +1416,9 @@ ones via webrtc-runtime 0.2.0). No public advisory is published.
   `EXT-X-PLAYLIST-TYPE`** (#1083). `GET /catchup.m3u8` rendered
   `PLAYLIST-TYPE:EVENT` unconditionally, but a `window_secs` bound
   (`apply_window`) or DVR retention (which evicts whole leading periods)
-  both remove segments — RFC 8216 §6.2.2 is explicit that "A Live Playlist
-  MUST NOT contain the EXT-X-PLAYLIST-TYPE tag, as no value of that tag
-  allows Media Segments to be removed", and §6.2.1 forbids an `EVENT`
+  both remove segments — RFC 8216 §6.2.2 forbids the EXT-X-PLAYLIST-TYPE tag
+  on a Live Playlist because neither value lets Media Segments be removed,
+  and §6.2.1 forbids an `EVENT`
   playlist from changing or deleting any part. The tag is now omitted
   whenever either is active (retention is required by `DvrConfig::validate`,
   so in practice the live catch-up playlist never claims `EVENT`), and kept

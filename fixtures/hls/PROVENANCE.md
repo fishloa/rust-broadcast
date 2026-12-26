@@ -92,8 +92,8 @@ with this same reasoning, in the source draft §9.8/§9.9.)
 
 The spec uses a trailing `\` plus indentation purely as an editorial
 line-wrap convention for the Internet-Draft's fixed page width — its own
-preamble to §9 says so explicitly ("In some examples a '\' is used for
-readability to indicate that the tag continues on the following line.").
+preamble to §9 says so explicitly (a trailing backslash marks that the tag
+continues on the following line, for readability).
 A real HLS playlist has each tag on one physical line; a real parser would
 see a backslash-terminated line as a broken tag, not a continuation.
 
@@ -239,7 +239,7 @@ firing and fail here.
 | `session-data-multivariant.m3u8` | *(none)* | **No §8 row is triggered.** `EXT-X-SESSION-DATA` has no version requirement, so no `EXT-X-VERSION` tag is emitted at all — matching §9.4, the spec's own multivariant example, which likewise carries none. (Version 7 would be wrong here: that row is triggered by `SERVICE` values for `INSTREAM-ID`, which this fixture does not contain.) |
 | `live-vod-gap-bitrate.m3u8` | `8` | §8 row 8 — "contains variable substitution". The fixture both declares (`EXT-X-DEFINE:IMPORT="base"`) *and* substitutes (`{$base}/seg0.ts`), so the trigger is unambiguous. Floating-point `EXTINF` (row 3) is also present but lower. `EXT-X-GAP`/`EXT-X-BITRATE`/`EXT-X-PLAYLIST-TYPE`/`EXT-X-START` trigger no row. |
 | `daterange-scte35-media.m3u8` | `3` | §8 row 3 — "floating-point `EXTINF` duration values" (the segments' 10.000 and 5.993 durations are fractional). No other row is triggered — `EXT-X-DATERANGE`/`SCTE35-*` attributes carry no version requirement. |
-| `low-latency-parts-preload-report.m3u8` | `6` | §8 row 6 — "contains an `EXT-X-MAP` tag in a Media Playlist that does not contain `EXT-X-I-FRAMES-ONLY`". Row 3 (floating-point `EXTINF`) is also present but lower. `EXT-X-PART`/`EXT-X-PRELOAD-HINT`/`EXT-X-RENDITION-REPORT`/`EXT-X-SERVER-CONTROL` trigger no row. |
+| `low-latency-parts-preload-report.m3u8` | `6` | §8 row 6 — a Media Playlist holding an `EXT-X-MAP` tag and no `EXT-X-I-FRAMES-ONLY` tag. Row 3 (floating-point `EXTINF`) is also present but lower. `EXT-X-PART`/`EXT-X-PRELOAD-HINT`/`EXT-X-RENDITION-REPORT`/`EXT-X-SERVER-CONTROL` trigger no row. |
 
 ### Known semantic caveat
 

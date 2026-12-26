@@ -2,7 +2,7 @@
 //!
 //! The Smooth-Streaming sibling of [`crate::dash::DashPackager`] and
 //! [`crate::media::HlsPackager`]: [`SmoothSegmenter`] cuts a track stream into
-//! Smooth **fragment** responses, each a fragmented-MP4 `moof`+`mdat` carrying
+//! Smooth **fragment** responses, each a fragmented MP4 `moof`+`mdat` with
 //! the Smooth-specific `tfxd` `uuid` box, and [`SmoothPackager`] renders the
 //! Smooth **client Manifest** (XML) from the segment summaries those fragments
 //! reported — it never sees a sample.
@@ -29,8 +29,8 @@
 //! `tfxd` `uuid` box into each fragment's `traf`.
 //!
 //! FourCC / `CodecPrivateData` (§2.2.2.5):
-//! - Video `FourCC="H264"`: `CodecPrivateData` = the hex of SPS+PPS as
-//!   start-code-prefixed NAL units (`00000001 <sps> 00000001 <pps>`).
+//! - Video `FourCC="H264"`: `CodecPrivateData` = the hex of SPS+PPS, each NAL
+//!   unit behind its start code (`00000001 <sps> 00000001 <pps>`).
 //! - Audio `FourCC="AACL"`: `CodecPrivateData` = the hex of the
 //!   AudioSpecificConfig; `AudioTag="255"` (raw AAC).
 //!

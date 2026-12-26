@@ -39,8 +39,8 @@ const IN_SESSION: [&str; 6] = [
     "TEARDOWN",
 ];
 
-/// §21.1: "only allow the authenticated client creating the session to access that session", and
-/// nobody else learns that there is one.
+/// §21.1: only the authenticated client that created the session may reach it, and nobody else
+/// learns that there is one.
 #[test]
 fn a_session_belongs_to_the_user_who_made_it() {
     let mut bench = Bench::new(by_user());

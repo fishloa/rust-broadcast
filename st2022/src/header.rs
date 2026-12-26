@@ -901,8 +901,8 @@ pub struct VideoSourceFormat {
     pub frate: FrameRate,
     /// `SAMPLE` — component pixel sampling structure and bit depth.
     pub sample: SampleStructure,
-    /// `FMT-RESERVE` — reserved for future use, shall be set to 0 by the
-    /// sender. Preserved verbatim on round-trip rather than forced to zero
+    /// `FMT-RESERVE` — reserved for future use; senders set it to 0.
+    /// Preserved verbatim on round-trip rather than forced to zero
     /// (the same discipline used for [`PayloadHeader::reserve`] and
     /// `st337::ExtendedPreamble::reserved_pf`).
     pub fmt_reserve: u8,

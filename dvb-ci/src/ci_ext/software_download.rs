@@ -2,9 +2,9 @@
 //! TS 101 699 V1.1.1 §6.7, Tables 74-83 (PDF pp. 64-74). See
 //! `private/specs-verified/dvb/dvb-ci/ci_plus/software-download.md`.
 //!
-//! Resource ID `0x00051041` (fixed). A CI module acts as a firmware source for a
-//! host; the host is the DSM-CC client and the module the download server, using
-//! the DSM-CC (ISO/IEC 13818-6) User-Network Download protocol.
+//! Resource ID `0x00051041` (fixed). A CI module serves firmware to a host:
+//! the host takes the DSM-CC client role and the module the download server,
+//! over the DSM-CC (ISO/IEC 13818-6) User-Network Download protocol.
 //!
 //! APDU objects (§6.7.4):
 //! - `download_enq` (`9F 80 00`, Table 75) — host → app: encapsulates a DSM-CC

@@ -145,21 +145,20 @@ const MIN_WINDOW_SEGMENTS: usize = 3;
 /// part must stay downloadable for as long again).
 const PART_RETENTION_TARGET_DURATIONS: f64 = 3.0;
 
-/// RFC 8216bis §6.2.6 (SHOULD): "Not Found" for a resource the server cannot
-/// find and that is not specified by an `EXT-X-PRELOAD-HINT`. The live-edge
+/// RFC 8216bis §6.2.6 (SHOULD): answer Not Found for a resource it cannot
+/// find that no `EXT-X-PRELOAD-HINT` names. The live-edge
 /// (open) segment is the one after the last closed segment, and a hinted part
 /// is in it or in the one right after it — so a part more than this many
 /// segments past the last closed one is refused rather than held open.
 const FUTURE_PART_SEGMENT_BOUND: u32 = 2;
 
-/// RFC 8216bis §6.2.5.2: the Advance Part Limit is "three divided by the Part
-/// Target Duration if the Part Target Duration is less than one second, or
-/// three otherwise". Expressed against the part target in milliseconds.
+/// RFC 8216bis §6.2.5.2: the Advance Part Limit is 3 divided by the Part
+/// Target Duration when that is under one second, and 3 otherwise. Expressed against the part target in milliseconds.
 const ADVANCE_PART_LIMIT_NUMERATOR: u64 = 3;
 
-/// RFC 8216bis §6.2.5.2 (SHOULD): a `_HLS_msn` greater than "the Media
-/// Sequence Number of the last Media Segment in the current Playlist plus
-/// two" should be rejected rather than always blocking to the caller's
+/// RFC 8216bis §6.2.5.2 (SHOULD): a `_HLS_msn` in excess of the last Media
+/// Segment's Media Sequence Number in the current Playlist plus two should be
+/// rejected rather than always blocking to the caller's
 /// timeout — a legitimate client only ever asks for the segment/part right
 /// after the one it already has, so anything more than two segments beyond
 /// the current last closed segment is either a malfunctioning client or abuse.
@@ -783,8 +782,8 @@ const DV_BRAND_HDR10: &str = "db1p";
 const DV_BRAND_HLG: &str = "db4h";
 /// `SUPPLEMENTAL-CODECS` compatibility brand announcing HDR10+ dynamic
 /// metadata (`private/specs-verified/hls/apple/hls-authoring-spec.md`, "The
-/// SUPPLEMENTAL-CODECS attribute": "You can indicate the presence of HDR10+
-/// metadata by adding a brand of 'cdm4'").
+/// SUPPLEMENTAL-CODECS attribute": adding a brand of `cdm4` signals HDR10+
+/// metadata).
 const HDR10PLUS_BRAND: &str = "cdm4";
 /// ITU-T H.273 `transfer_characteristics` of SMPTE ST 2084 (PQ).
 const TRANSFER_PQ: u8 = 16;
@@ -858,7 +857,12 @@ fn dolby_vision_hls(spec: &transmux::TrackSpec) -> Option<DolbyVisionHls> {
 /// Only a PQ stream is announced, since HDR10+ rides on an HDR10 base layer
 /// and HLS has no separate `VIDEO-RANGE` value for it.
 fn hdr10plus_supplemental_codecs(spec: &transmux::TrackSpec) -> Option<String> {
-    if !spec.hdr10plus || !matches!(spec.config, transmux::CodecConfig::Hevc { .. }) {
+    if !spec.hdr10plus
+        || !matches!(
+            spec.config,
+            transmux::CodecConfig::Hevc { .. } | transmux::CodecConfig::Av1 { .. }
+        )
+    {
         return None;
     }
     let transfer = spec
@@ -3727,10 +3731,9 @@ impl HlsOrigin {
         let ext = self.container.segment_extension();
         let (open_parts, open_seq) = (&edge.parts[..], edge.seq);
         let (has_open_parts, low_latency_enabled) = (edge.open, edge.low_latency);
-        // RFC 8216bis Appendix B.1: "A Playlist that contains an EXT-X-PART
-        // tag but no EXT-X-ENDLIST tag will also contain an
-        // EXT-X-PRELOAD-HINT tag that specifies the next Partial Segment that
-        // is expected to be added to the Playlist." Right after a segment
+        // RFC 8216bis Appendix B.1: a Playlist with an EXT-X-PART tag and no
+        // EXT-X-ENDLIST also carries an EXT-X-PRELOAD-HINT naming the next
+        // Partial Segment expected in the Playlist. Right after a segment
         // closes and before its successor has a part, the playlist still
         // carries the closed segments' EXT-X-PART tags, so the hint names
         // part 0 of the next Media Sequence Number (section 4.4.5.3).
@@ -4341,11 +4344,10 @@ impl HlsOrigin {
             Some(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER),
         );
 
-        // RFC 8216bis Appendix B.1: "Each Media Playlist MUST contain one
-        // EXT-X-RENDITION-REPORT tag for each Media Playlist (Rendition) in the
-        // Multivariant Playlist, except for the Media Playlist to which the
-        // EXT-X-RENDITION-REPORT tag is being added, and Playlists that
-        // contain the EXT-X-I-FRAMES-ONLY tag." This I-frame playlist is a
+        // RFC 8216bis Appendix B.1: a Media Playlist carries one
+        // EXT-X-RENDITION-REPORT tag per Media Playlist of the Multivariant
+        // Playlist, leaving out itself and any EXT-X-I-FRAMES-ONLY Playlist.
+        // This I-frame playlist is a
         // Media Playlist, so it reports the primary media playlist, with the
         // media playlist's own live edge (section 4.4.5.4: LAST-MSN is the
         // last Partial Segment's Media Sequence Number and LAST-PART is
@@ -4625,9 +4627,9 @@ fn relative_playlist_uri(from: &str, to: &str) -> String {
     }
 }
 
-/// RFC 8216bis section 6.2.5.2: a Server "that cannot provide the requested
-/// Playlist after blocking for more than three Target Durations SHOULD return
-/// Service Unavailable".
+/// RFC 8216bis section 6.2.5.2: a Server unable to deliver the requested
+/// Playlist after blocking past three Target Durations should answer Service
+/// Unavailable.
 pub const BLOCKING_RELOAD_TARGET_DURATIONS: u32 = 3;
 
 /// How long a Playlist blocking reload waits on an origin: three of its

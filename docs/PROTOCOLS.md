@@ -2,7 +2,10 @@
 
 Which network protocols this workspace speaks, on which side, and with which
 crate. Each name leads to its details. The last two columns are for the ready-made
-server, [`multimux`](../multimux/): what it takes in and what it sends out.
+server, [`multimux`](../multimux/): what it takes in and what it sends out. How to
+set up each input and output: [multimux inputs](../multimux/docs/INPUTS.md) and
+[multimux outputs](../multimux/docs/OUTPUTS.md); the rest of its documentation is
+listed on its [README](../multimux/README.md).
 
 **part**: some of the work is left to you. **messages only**: no client and no
 server, only reading and writing the messages. **your TLS**: runs over a TLS

@@ -29,8 +29,8 @@ const LEN_FIELD: usize = 1;
 pub struct ProviderExport<'a> {
     /// `provider_name_byte` array — the provider's name.
     pub provider_name: &'a [u8],
-    /// `provider_class_name_byte` array — fully qualified name of the class in
-    /// the application that implements the named provider.
+    /// `provider_class_name_byte` array — the package-qualified class name
+    /// inside the application that implements the named provider.
     pub provider_class_name: &'a [u8],
 }
 

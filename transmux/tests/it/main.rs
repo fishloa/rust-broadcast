@@ -9,6 +9,7 @@ mod audio_config_facts;
 mod audio_metadata;
 mod audio_pes_straddle;
 mod audio_srat;
+mod av1_hdr10;
 mod avc_config_one_owner;
 mod avc_hvc_config;
 mod base64_lenient;

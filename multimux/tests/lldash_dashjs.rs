@@ -379,11 +379,9 @@ async fn play_with_a_gap(
 /// the live edge (issue #5260).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dashjs_plays_on_after_a_gap_of_the_video() {
-    skip_unless!(node_available(), "node not on PATH");
-    skip_unless!(
-        harness_ready(),
-        "tests/assets/dash.all.min.js or tests/assets/node_modules/playwright missing"
-    );
+    if !browser_ready() {
+        return;
+    }
     let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
         .expect("demux the capture");
     let trunk = media_plane::Trunk::new(

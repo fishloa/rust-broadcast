@@ -115,9 +115,9 @@ fn real_stream_inf_quoted_attrs_round_trip_byte_exact() {
 }
 
 /// `CLOSED-CAPTIONS` is the one attribute in this set that is EITHER a
-/// quoted-string OR the bare enumerated token `NONE` (RFC 8216bis §4.4.6.2:
-/// "the value can be either a quoted-string or an enumerated-string with the
-/// value NONE") — `NONE` must NOT gain quotes on render, since
+/// quoted-string OR the bare enumerated token `NONE` (RFC 8216bis §4.4.6.2
+/// allows either a quoted-string or an enumerated-string with value NONE) —
+/// `NONE` must NOT gain quotes on render, since
 /// `CLOSED-CAPTIONS="NONE"` and `CLOSED-CAPTIONS="NONE"` are spec-distinct
 /// values.
 #[test]

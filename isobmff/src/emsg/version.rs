@@ -1,7 +1,7 @@
 //! The `emsg` `FullBox` version field — DASH-IF IOP Part 10 §6.1 / Table 6-2.
 //!
-//! Per Table 6-2 (`emsg.version`): "version 0 is used for segment relative
-//! timing, version 1 for representation relative timing." The two versions
+//! Per Table 6-2 (`emsg.version`): version 0 counts from the segment start,
+//! version 1 from the representation start. The two versions
 //! carry the same logical field set except for the presentation-time field:
 //!
 //! - **version 0** — `presentation_time_delta` (u32), relative to the

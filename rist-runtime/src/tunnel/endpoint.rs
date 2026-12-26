@@ -28,9 +28,9 @@
 //! `psk` module says what that can and cannot protect. Two
 //! things hold here whatever arrives and whatever the caller does:
 //!
-//! - **No key stream is used twice.** §7.2: a new nonce "shall be generated
-//!   … at least every time the sequence counter … wraps to zero. This
-//!   ensures that the same IV + Key combination is never reused." A PSK
+//! - **No key stream is used twice.** §7.2 requires a fresh nonce at least
+//!   each time the sequence counter wraps to zero, so the same IV and key
+//!   pair is never used twice. A PSK
 //!   endpoint keeps its key and its sequence counter as one value, drops
 //!   the key in the step that wraps the counter, and installs a key only
 //!   for a nonce it has never drawn before from the caller's `NonceSource`

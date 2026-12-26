@@ -24,7 +24,7 @@ By design, for every row: no decoding of pictures or sound. The crate reads head
 | ITU-T H.265 (01/2026) | Slice segment header: its length and its picture parameter set | read | slice type, picture order count |
 | ITU-T H.266 (01/2026) | Profile, tier and level, sub-layer levels and sub-profiles, constraint flags as one bit string | read | a name for each constraint flag |
 | ITU-T H.266 (01/2026) | Sequence parameter set: chroma format, bit depth, size and conformance window, sub-layer count, field flag, colour with the full range flag, progressive and interlaced flags, time scale and picture rate, the aspect ratio code and its extended form | read | the ratio behind the other aspect ratio codes (their table is in H.274, text not held), bit rates and buffer sizes, coding tool flags |
-| ITU-T H.264 (08/2024) | SEI messages: picture structure (picture timing), recovery point | read | clock timestamps, buffering period |
+| ITU-T H.264 (08/2024) | SEI messages: picture structure and the clock timestamps of picture timing, recovery point | read | buffering period |
 | ITU-T H.264 (08/2024) | SEI messages: mastering display and content light level (HDR10), preferred transfer characteristics (HLG) (`isobmff`) | read | writing them into an H.264 SEI unit |
 | ITU-T H.265 (01/2026) | SEI messages: picture structure and scan type (picture timing) | read | recovery point, buffering period, active parameter sets |
 | ITU-T H.265 (01/2026) | SEI messages: time code, every clock timestamp of the message | read | writing it |

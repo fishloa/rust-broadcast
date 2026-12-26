@@ -232,14 +232,14 @@ fn read_timing_and_decoder_model(
 
 fn read_operating_points(
     reader: &mut BitReader,
-    limits: &Av1Limits,
+    max_operating_points: usize,
     decoder_model: &Option<DecoderModelInfo>,
 ) -> Result<Vec<OperatingPoint>> {
     let mut points = Vec::new();
     let initial_delay_present = read_flag(reader, "initial_display_delay_present_flag")?;
     let count_minus_1 =
         read_field(reader, OPERATING_POINT_BITS, "operating_points_cnt_minus_1")? as usize;
-    if count_minus_1 >= limits.max_operating_points {
+    if count_minus_1 >= max_operating_points {
         return Err(Error::InvalidInput(
             "operating_points_cnt_minus_1 exceeds caller limit",
         ));
@@ -397,9 +397,35 @@ fn read_tool_flags(reader: &mut BitReader, reduced: bool) -> Result<ToolFlags> {
     })
 }
 
+/// The largest `operating_points_cnt_minus_1 + 1` the 5-bit field can state
+/// (§5.5.1): `operating_points_cnt_minus_1` is `f(5)`.
+const OPERATING_POINTS_SPEC_MAX: usize = 1 << OPERATING_POINT_BITS;
+
+/// The `color_config()` of the first `OBU_SEQUENCE_HEADER` in a low-overhead
+/// AV1 bitstream (`obu_has_size_field = 1`, §5.2): an AV1 sample or the
+/// `configOBUs` of an `av1C` record. `None` when the stream has no sequence
+/// header; a malformed OBU ends the walk and is recorded in `findings`.
+///
+/// The sequence header is parsed with the field's own ceiling
+/// (`operating_points_cnt_minus_1` is `f(5)`, §5.5.1), so no caller limits
+/// apply.
+pub fn sequence_colour_config(bytes: &[u8], findings: &mut Findings) -> Option<ColorConfig> {
+    let payload = LowOverheadObus::new(bytes, findings)
+        .find(|obu| obu.header.obu_type == ObuType::SequenceHeader)?
+        .payload;
+    SequenceHeader::parse_with_operating_points(payload, OPERATING_POINTS_SPEC_MAX)
+        .ok()
+        .map(|header| header.color_config)
+}
+
 impl SequenceHeader {
     /// Parse a `sequence_header_obu()` payload (§5.5.1) bounded by `limits`.
     pub fn parse(bytes: &[u8], limits: &Av1Limits) -> Result<Self> {
+        Self::parse_with_operating_points(bytes, limits.max_operating_points)
+    }
+
+    /// [`parse`](Self::parse) with the operating-point count given directly.
+    fn parse_with_operating_points(bytes: &[u8], max_operating_points: usize) -> Result<Self> {
         let mut reader = BitReader::new(bytes);
         let seq_profile = read_field(&mut reader, SEQ_PROFILE_BITS, "seq_profile")? as u8;
         let still_picture = read_flag(&mut reader, "still_picture")?;
@@ -420,7 +446,8 @@ impl SequenceHeader {
                 initial_display_delay_minus_1: None,
             });
         } else {
-            operating_points = read_operating_points(&mut reader, limits, &decoder_model)?;
+            operating_points =
+                read_operating_points(&mut reader, max_operating_points, &decoder_model)?;
         }
         let (
             width_bits,
