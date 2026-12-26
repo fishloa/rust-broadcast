@@ -29,7 +29,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| IETF RFC 2326 | The client and server session state machines (Appendix A), requests and answers matched by `CSeq` (§12.17), the methods in the table below | client and server | `Range`, `Scale` and `Speed` on PLAY (no seeking); requests from the server, such as REDIRECT and OPTIONS, are dropped without an answer; no SET_PARAMETER builder; the server does not end a silent session, does not answer `Require` and has no authentication; the end of a range does not lead back to `Ready` |
+| IETF RFC 2326 | The client and server session state machines (Appendix A), requests and answers matched by `CSeq` (§12.17), the methods in the table below | client and server | `Range`, `Scale` and `Speed` on PLAY (no seeking); of the requests a server can send only a ping (`OPTIONS`, an empty `GET_PARAMETER`) is answered with a 200, the others with a 451 or 501; no SET_PARAMETER builder; the server does not end a silent session, does not answer `Require` and has no authentication; the end of a range does not lead back to `Ready` |
 | IETF RFC 2326 | `Transport` header (§12.39) | both | a single channel or port (`interleaved=6`) is read and written as a pair of the same number |
 | IETF RFC 2326 | `Session` header (§12.37) | both | nothing |
 | IETF RFC 2326 | Interleaved RTP and RTCP on `$` channels (§10.12), with a streaming de-framer | both | nothing |
@@ -47,7 +47,7 @@ Rules used: RTP and RTCP in the interleaved payload are carried as bytes; decode
 | SET_PARAMETER | no builder | accepted as state-neutral, empty 200 | none |
 | SETUP | yes | allocates `Session`, echoes transport | Init to Ready |
 | PLAY, PAUSE, RECORD, TEARDOWN | yes | accepted, requires `Session` | Ready/Playing/Recording per Appendix A |
-| REDIRECT | no | not modelled (a client resets to `Init` on a `3xx`) | n/a |
+| REDIRECT | no | told as `ClientEvent::ServerRequest` and answered with a 501, not followed (a client resets to `Init` on a `3xx`) | n/a |
 
 ## Features
 
