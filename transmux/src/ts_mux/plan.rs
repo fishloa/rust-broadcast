@@ -1209,3 +1209,37 @@ pub(super) fn mux_tracks_timed_with_cc(
     debug_assert_eq!(out.len() % TS_PACKET_SIZE, 0);
     Ok((out, pcr_gap_breaks))
 }
+
+#[cfg(all(test, feature = "hls"))]
+mod hls_pid_tests {
+    use super::*;
+
+    fn audio(id: u32) -> TrackSpec {
+        let media = crate::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"));
+        let mut tracks = media.expect("demux").tracks.into_iter();
+        let track = tracks.find(|t| t.spec.config.audio_sample_rate().is_some());
+        let mut spec = track.expect("audio").spec;
+        spec.track_id = TrackId::new(id);
+        spec
+    }
+
+    fn pid(state: &mut HlsMuxState, id: u32) -> Pid {
+        let (plans, ..) = plan_plans_with(&[audio(id)], &mut state.ids).expect("a plan");
+        plans[0].pid
+    }
+
+    /// Of two tracks that went, the one that comes back has its own PID again,
+    /// and a new one takes what is left.
+    #[test]
+    fn a_track_that_comes_back_has_its_own_pid() {
+        let mut state = HlsMuxState::default();
+        let (one, two) = (pid(&mut state, 1), pid(&mut state, 2));
+        assert_ne!(one, two);
+        state.retire(audio(1));
+        state.retire(audio(2));
+        state.succeed(&audio(2));
+        assert_eq!(pid(&mut state, 2), two);
+        state.succeed(&audio(3));
+        assert_eq!(pid(&mut state, 3), one);
+    }
+}
