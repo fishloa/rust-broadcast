@@ -545,7 +545,10 @@ fn run_check_hls(args: &CheckHlsArgs, fail: FailArgs) -> Result<bool, Box<dyn st
     Ok(report.fails(fail.warnings_as_errors))
 }
 
-fn run_check_dash(args: &CheckDashArgs, fail: FailArgs) -> Result<bool, Box<dyn std::error::Error>> {
+fn run_check_dash(
+    args: &CheckDashArgs,
+    fail: FailArgs,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), MPD_LIMIT)?;
     let mut report = Report::with_cap(args.max_findings);
     check_dash_mpd(&text, &mut report, &DASH_PARSE_LIMITS);

@@ -1362,7 +1362,9 @@ fn run_impl(
 
     #[cfg(feature = "cenc")]
     let keys = if args.decrypt {
-        Some(decrypt_keys::key_map(&decrypt_keys::all_specs(&args, &extra)?)?)
+        Some(decrypt_keys::key_map(&decrypt_keys::all_specs(
+            &args, &extra,
+        )?)?)
     } else {
         None
     };
