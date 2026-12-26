@@ -30,10 +30,10 @@ caption-convert = { path = "../caption-convert", version = "0.11.1" }
 compliance-probe = { path = "../compliance-probe", version = "0.13.2" }
 dash-runtime = { path = "../dash-runtime", version = "0.9.2", features = ["server"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
-dvb-conformance = { path = "../dvb-conformance", version = "17.4.0" }
-dvb-si = { path = "../dvb-si", version = "17.4.0" }
+dvb-conformance = { path = "../dvb-conformance", version = "17.5.0" }
+dvb-si = { path = "../dvb-si", version = "17.5.0" }
 dvb-subtitle = { path = "../dvb-subtitle", version = "0.11.1" }
-dvb-t2mi = { path = "../dvb-t2mi", version = "17.4.0" }
+dvb-t2mi = { path = "../dvb-t2mi", version = "17.5.0" }
 dvr-runtime = { path = "../dvr-runtime", version = "0.3.2", features = ["fs"] }
 hls-runtime = { path = "../hls-runtime", version = "0.18.2", features = ["server"] }
 isobmff = { path = "../isobmff", version = "0.2.2" }

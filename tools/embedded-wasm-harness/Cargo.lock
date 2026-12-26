@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.4.0"
+version = "17.5.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
