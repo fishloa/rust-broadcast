@@ -76,7 +76,7 @@ fn ts_over_http_names_the_encoding_retries_and_plays_once_identity() {
             Reply::Ok(segment),
         ],
     );
-    host.run_until(|evs| played(evs), FLOW_STEPS);
+    host.run_until(played, FLOW_STEPS);
     assert_eq!(named(&host.events), vec!["gzip"], "once per run");
     assert!(played(&host.events));
     assert!(!fatal(&host.events));
@@ -127,7 +127,7 @@ fn every_list_spelling_of_a_coding_is_refused_and_identity_is_not() {
             TS_URL,
             vec![full(200, hls_host::ts_segment(0), encoded(header))],
         );
-        host.run_until(|evs| played(evs), 400);
+        host.run_until(played, 400);
         match refused {
             Some(name) => {
                 assert_eq!(named(&host.events).first().copied(), Some(name), "{header}");
@@ -164,7 +164,7 @@ fn a_caller_chosen_accept_encoding_is_kept_and_a_decoded_answer_passes() {
     config.extra_headers = vec![("Accept-Encoding".into(), "gzip".into())];
     let mut host = Host::new(TS_URL, config);
     host.route(TS_URL, vec![Reply::Ok(hls_host::ts_segment(0))]);
-    host.run_until(|evs| played(evs), 400);
+    host.run_until(played, 400);
     assert!(played(&host.events));
     assert!(named(&host.events).is_empty());
     for seen in &host.seen {
@@ -202,7 +202,7 @@ fn hls_playlist_and_segment_in_gzip_are_refused_then_play() {
         hls_host::TS_SEG1_URL,
         vec![Reply::Ok(hls_host::ts_segment(1))],
     );
-    host.run_until(|evs| played(evs), FLOW_STEPS);
+    host.run_until(played, FLOW_STEPS);
     assert!(played(&host.events), "{:?}", host.events);
     assert_eq!(named(&host.events), vec!["gzip"], "once per run");
     assert!(!fatal(&host.events));
@@ -246,7 +246,7 @@ fn smooth_manifest_and_fragment_in_gzip_are_refused_then_play() {
     ] {
         host.route(url, vec![Reply::Ok(body(rel))]);
     }
-    host.run_until(|evs| played(evs), FLOW_STEPS);
+    host.run_until(played, FLOW_STEPS);
     assert!(played(&host.events), "{:?}", host.events);
     assert_eq!(named(&host.events), vec!["gzip"]);
     assert!(!fatal(&host.events));

@@ -458,13 +458,12 @@ impl Session {
             return;
         }
         self.now_us = now_us;
-        if status.is_success() {
-            if let Some(encoding) = crate::content_encoding::refused(headers)
-                && self.is_pull_conn(conn)
-            {
-                self.refuse_encoded(conn, encoding, now);
-                return;
-            }
+        if status.is_success()
+            && let Some(encoding) = crate::content_encoding::refused(headers)
+            && self.is_pull_conn(conn)
+        {
+            self.refuse_encoded(conn, encoding, now);
+            return;
         }
         if let Some(h) = self.adaptive.as_mut() {
             h.on_response(
