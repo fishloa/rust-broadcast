@@ -7,8 +7,8 @@ What the [`isobmff`](https://github.com/fishloa/rust-broadcast/blob/main/isobmff
 <!-- BEGIN GENERATED: mp4-boxes-index (tools/gen-mp4-boxes-doc.py) -->
 ## Totals
 
-- **700** four-character codes are *structures*: a Rust type parses and writes the box, entry, property or group, field by field.
-- **399** are *identifiers*: a value of a typed enum (a brand, a handler type, a scheme, an item or grouping type) that names something, with no body of its own.
+- **709** four-character codes are *structures*: a Rust type parses and writes the box, entry, property or group, field by field.
+- **390** are *identifiers*: a value of a typed enum (a brand, a handler type, a scheme, an item or grouping type) that names something, with no body of its own.
 - 1 listed in the coverage tables are *not typed* by anything the generator can find; [the not-typed page](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/boxes/not-typed.md) says which and why.
 - The MP4 Registration Authority publishes 1566 codes in 30 tables. 1034 of those rows are typed by the crate, 155 are not ISOBMFF structures (reserved, removed) and 377 are defined by documents this repository does not hold. 58 more typed codes are in no table (a vendor or specification-only code), and a few codes play two roles (a box that is also a QuickTime atom), so the 1100 entries below are counted per role.
 - 176 box types are in `isobmff::coverage::TYPED_BOXES`, each with a parse proof (`tests/it/coverage.rs`): the 167 of ISO/IEC 14496-12:2026, `iods` and the spec-only boxes.
@@ -24,8 +24,8 @@ What the [`isobmff`](https://github.com/fishloa/rust-broadcast/blob/main/isobmff
 | item properties | 64 | 64 | 0 | 0 |
 | item types | 25 | 19 | 6 | 0 |
 | item references | 20 | 4 | 16 | 0 |
-| entity groups | 25 | 8 | 17 | 0 |
-| sample groups | 60 | 13 | 47 | 0 |
+| entity groups | 25 | 9 | 16 | 0 |
+| sample groups | 60 | 21 | 39 | 0 |
 | brands | 183 | 0 | 183 | 0 |
 | handler types | 40 | 0 | 40 | 0 |
 | track references | 45 | 0 | 45 | 0 |
@@ -36,7 +36,7 @@ What the [`isobmff`](https://github.com/fishloa/rust-broadcast/blob/main/isobmff
 | auxiliary information types | 2 | 0 | 2 | 0 |
 | colour types | 5 | 0 | 5 | 0 |
 | data references | 4 | 0 | 4 | 0 |
-| **all** | **1100** | **700** | **399** | **1** |
+| **all** | **1100** | **709** | **390** | **1** |
 
 *Structures* are named by the type that parses them, found from the crate's own sample-entry and box dispatch, its macros and its documentation. *Identifiers* are enum values (a variant of the item-type, grouping-type or reference-type enum, a brand, a handler type) and are listed with the structure that carries them where there is one.
 

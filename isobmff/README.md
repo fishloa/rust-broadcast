@@ -39,7 +39,7 @@ for item in BoxIter::new(&bytes) {
 ## What is typed
 
 <!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
-**700** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **399** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
+**709** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **390** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
 
 | Area | Codes | Fields, types, standards |
 |---|---|---|
@@ -97,7 +97,7 @@ for item in BoxIter::new(&bytes) {
 
 | Standard | Edition | Scope | Status |
 |---|---|---|---|
-| ISO/IEC 14496-12:2026 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
+| ISO/IEC 14496-12:2026 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items, §8.15.4.1 preselection, §10.2 to §10.13 sample group description entries; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
 | ISO/IEC 23001-7 (CENC) | with Amd 1:2019 for multi-key `senc` | Box syntax | Typed-opaque: no cipher |
 | ISO/IEC 23009-1 | as cited in the module | §5.10.3.3 `emsg` | Partial: the `emsg` box only |
 | ISO/IEC 23008-12 with Amd 1, AVIF | 2025; v1.2.0 | Item layer and properties | Partial |

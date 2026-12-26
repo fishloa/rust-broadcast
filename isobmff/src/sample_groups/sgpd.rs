@@ -6,8 +6,11 @@ use broadcast_core::wire::Writer;
 
 /// A parsed entry in the sgpd sample group description table.
 ///
-/// Only `'roll'` (§10.1 RollRecoveryEntry) is fully typed; all other grouping
-/// types carry their body as raw bytes in [`SgpdEntry::Unknown`].
+/// `'roll'` (§10.1 RollRecoveryEntry) and the grouping types this crate
+/// models (clauses 10.2 to 10.13 and the image-sequence and region entries of
+/// ISO/IEC 23008-12:2025) are typed field by field; any other grouping type,
+/// and a body that is not the clause's layout, carries its bytes in
+/// [`SgpdEntry::Unknown`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -84,6 +87,22 @@ pub enum SgpdEntry {
     Trif(crate::nalu_config_ext::TileRegionGroupEntry),
     /// OperatingPointsInformation for `'oinf'` (ISO/IEC 14496-15:2017 9.6.2).
     Oinf(crate::operating_points::OperatingPointsRecord),
+    /// VisualRandomAccessEntry for `'rap '` (§10.4).
+    Rap(VisualRandomAccessEntry),
+    /// TemporalLevelEntry for `'tele'` (§10.5).
+    Tele(TemporalLevelEntry),
+    /// SAPEntry for `'sap '` (§10.6).
+    Sap(SAPEntry),
+    /// VisualEdrapEntry for `'edrp'` (§10.11).
+    Edrp(EDrapEntry),
+    /// AlternativeStartupEntry for `'alst'` (§10.3).
+    Alst(AlstEntry),
+    /// T35SampleGroupEntry for `'it35'` (§10.13).
+    It35(T35SampleGroupEntry),
+    /// EssentialDescriptionsHierarchyEntry for `'esgh'` (§10.12).
+    Esgh(EssentialDescriptionsHierarchyEntry),
+    /// RateShareEntry for `'rash'` (§10.2).
+    Rash(RateShareEntry),
     /// Raw bytes for any grouping type not specifically handled.
     Unknown(Vec<u8>),
 }
@@ -129,6 +148,14 @@ impl SgpdEntry {
             Self::Udes(value) => value.body_len(),
             Self::Trif(value) => value.body_len(),
             Self::Oinf(value) => value.serialized_len(),
+            Self::Rap(value) => value.body_len(),
+            Self::Tele(value) => value.body_len(),
+            Self::Sap(value) => value.body_len(),
+            Self::Edrp(value) => value.body_len(),
+            Self::Alst(value) => value.body_len(),
+            Self::It35(value) => value.body_len(),
+            Self::Esgh(value) => value.body_len(),
+            Self::Rash(value) => value.body_len(),
             Self::Unknown(v) => v.len(),
         }
     }
@@ -202,6 +229,46 @@ impl SgpdEntry {
             Self::Udes(value) => {
                 let bytes = value.to_bytes()?;
                 writer.bytes(&bytes, "sgpd entry")?;
+            }
+            Self::Rap(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Tele(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Sap(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Edrp(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Alst(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::It35(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Esgh(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Rash(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
             }
             Self::Unknown(v) => writer.bytes(v, "sgpd entry")?,
         }
@@ -304,6 +371,16 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
         GROUPING_TYPE_TRIF => crate::nalu_config_ext::TileRegionGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Trif),
+        GROUPING_TYPE_RAP => VisualRandomAccessEntry::parse(bytes).ok().map(SgpdEntry::Rap),
+        GROUPING_TYPE_TELE => TemporalLevelEntry::parse(bytes).ok().map(SgpdEntry::Tele),
+        GROUPING_TYPE_SAP => SAPEntry::parse(bytes).ok().map(SgpdEntry::Sap),
+        GROUPING_TYPE_EDRP => EDrapEntry::parse(bytes).ok().map(SgpdEntry::Edrp),
+        GROUPING_TYPE_ALST => AlstEntry::parse(bytes).ok().map(SgpdEntry::Alst),
+        GROUPING_TYPE_IT35 => T35SampleGroupEntry::parse(bytes).ok().map(SgpdEntry::It35),
+        GROUPING_TYPE_ESGH => EssentialDescriptionsHierarchyEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Esgh),
+        GROUPING_TYPE_RASH => RateShareEntry::parse(bytes).ok().map(SgpdEntry::Rash),
         _ => None,
     }
 }
