@@ -640,26 +640,30 @@ mod tests {
     /// segments like one that was asked for all along (section 6.2.4).
     #[tokio::test]
     async fn a_playlist_first_asked_for_late_begins_without_a_discontinuity() {
-        let route = Arc::new(RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(1))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(8),
-        ));
-        let app = crate::testutil::app_with(&route, Arc::new(HlsOutput::default()));
-        let first = crate::testutil::ingest_run(&route, 40).await;
-        let late = media_playlist_of(&app).await;
-        assert!(late.msn.value() > 8, "{}", late.msn.value());
-        assert_eq!(late.discontinuity_sequence, 0);
-        assert!(late.segments.iter().all(|s| !s.discontinuous));
+        for container in [transmux::Container::Fmp4, transmux::Container::MpegTs] {
+            let route = Arc::new(RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(1))
+                    .with_part_target(std::time::Duration::from_millis(500))
+                    .with_window_segments(8)
+                    .with_container(container),
+            ));
+            let app = crate::testutil::app_with(&route, Arc::new(HlsOutput::default()));
+            let first = crate::testutil::ingest_run(&route, 40).await;
+            let late = media_playlist_of(&app).await;
+            assert!(late.msn.value() > 8, "{}", late.msn.value());
+            assert_eq!(late.discontinuity_sequence, 0, "{container:?}");
+            let marks = late.segments.iter().filter(|s| s.discontinuous).count();
+            assert_eq!(marks, 0, "{container:?}");
 
-        crate::source::release_route(&first, &route);
-        let _second = crate::testutil::ingest_run(&route, 40).await;
-        let after = media_playlist_of(&app).await;
-        assert!(
-            after.segments[0].discontinuous,
-            "another run follows what a client has seen"
-        );
+            crate::source::release_route(&first, &route);
+            let _second = crate::testutil::ingest_run(&route, 40).await;
+            let after = media_playlist_of(&app).await;
+            assert!(
+                after.segments[0].discontinuous,
+                "another run follows what a client has seen"
+            );
+        }
     }
 
     fn part(seq: u32, idx: u32) -> PartInfo {
