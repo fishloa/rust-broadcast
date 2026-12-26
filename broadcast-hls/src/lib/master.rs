@@ -427,6 +427,8 @@ impl MasterPlaylist {
         }
         // `0` (not `1`): see the identical comment in `MediaPlaylist::parse`.
         let mut version: u8 = 0;
+        let mut saw_version = false;
+        let mut diagnostics: Vec<ParseDiagnostic> = Vec::new();
         let mut variants: Vec<Variant> = Vec::new();
         let mut variant_sources: Vec<SourceMeta> = Vec::new();
         let mut iframe_variants: Vec<IFrameVariant> = Vec::new();
@@ -458,6 +460,14 @@ impl MasterPlaylist {
             if line == "#EXTM3U" {
                 saw_extm3u = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
+                if saw_version {
+                    diagnostics.push(ParseDiagnostic {
+                        kind: ParseDiagnosticKind::DuplicateVersion,
+                        line_no,
+                        line: line.to_string(),
+                    });
+                }
+                saw_version = true;
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
                 let (attrs, quoted) = parse_master_attrs(rest, options)?;
@@ -788,6 +798,7 @@ impl MasterPlaylist {
                 session_data,
                 session_keys,
                 content_steering,
+                diagnostics,
             },
             media_sources,
             variant_sources,

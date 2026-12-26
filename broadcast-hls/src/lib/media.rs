@@ -578,6 +578,7 @@ impl MediaPlaylist {
         // so a fully-untagged input round-trips back to no tag rather than
         // gaining one (see `effective_version`/issue #871).
         let mut version: u8 = 0;
+        let mut saw_version = false;
         let mut target_duration: Option<u32> = None;
         let mut msn = MediaSequence::ZERO;
         let mut discontinuity_sequence: u64 = 0;
@@ -665,6 +666,14 @@ impl MediaPlaylist {
             if line == "#EXTM3U" {
                 saw_extm3u = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
+                if saw_version {
+                    diagnostics.push(ParseDiagnostic {
+                        kind: ParseDiagnosticKind::DuplicateVersion,
+                        line_no,
+                        line: line.to_string(),
+                    });
+                }
+                saw_version = true;
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
                 target_duration = Some(parse_decimal_int(

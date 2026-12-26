@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `PreloadHint`, `LowLatencyConfig::other_preload_hints` (`with_other_preload_hints`) and `LowLatencyConfig::preload_hints`; `SkipInfo::states_removed_dateranges`; `ParseDiagnosticKind::{InvalidPreloadHint, InvalidRenditionReport}` (#5286).
+- `ParseDiagnosticKind::DuplicateVersion` and `MasterPlaylist::diagnostics`: a second `#EXT-X-VERSION` is still parsed and reported (RFC 8216bis §4.4.1.2) (#5294).
 
 ### Fixed
 

@@ -1876,6 +1876,10 @@ pub struct MasterPlaylist {
     /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6, issue #872) — at most
     /// one per Playlist.
     pub content_steering: Option<ContentSteering>,
+    /// A second `#EXT-X-VERSION` line that [`Self::parse`] accepted with a
+    /// [`ParseDiagnosticKind::DuplicateVersion`] report (RFC 8216bis §4.4.1.2).
+    /// Empty for a playlist built in code.
+    pub diagnostics: Vec<ParseDiagnostic>,
 }
 
 /// One entry's wire metadata, parallel to the typed model.

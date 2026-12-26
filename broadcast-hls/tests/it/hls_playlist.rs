@@ -1376,3 +1376,39 @@ fn a_repeated_low_latency_tag_keeps_one_attribute_per_name() {
     assert_eq!(reread.sc_extra_attrs, low_latency.sc_extra_attrs);
     assert_eq!(reread.pi_extra_attrs, low_latency.pi_extra_attrs);
 }
+
+#[test]
+fn a_second_ext_x_version_is_parsed_and_reported() {
+    let media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n\
+#EXT-X-VERSION:6\n#EXTINF:4,\ns0.ts\n";
+    let parsed = MediaPlaylist::parse(media, &crate::support::limits()).expect("still parsed");
+    assert_eq!(parsed.version, 6);
+    let kinds: Vec<_> = parsed.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![broadcast_hls::ParseDiagnosticKind::DuplicateVersion],
+        "{:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(parsed.diagnostics[0].line_no, 4);
+    assert_eq!(parsed.diagnostics[0].line, "#EXT-X-VERSION:6");
+
+    let master = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-VERSION:4\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
+    let parsed = broadcast_hls::MasterPlaylist::parse(master, &crate::support::limits())
+        .expect("still parsed");
+    assert_eq!(parsed.version, 4);
+    let kinds: Vec<_> = parsed.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![broadcast_hls::ParseDiagnosticKind::DuplicateVersion]
+    );
+    assert_eq!(parsed.diagnostics[0].line_no, 3);
+}
+
+#[test]
+fn one_ext_x_version_reports_nothing() {
+    let media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns0.ts\n";
+    let parsed = MediaPlaylist::parse(media, &crate::support::limits()).unwrap();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}

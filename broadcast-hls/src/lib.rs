@@ -516,6 +516,9 @@ pub enum ParseDiagnosticKind {
     /// An `#EXT-X-RENDITION-REPORT` that cannot be read (RFC 8216bis
     /// §4.4.5.4), kept like an [`InvalidPreloadHint`](Self::InvalidPreloadHint).
     InvalidRenditionReport,
+    /// A second `#EXT-X-VERSION` in one playlist (RFC 8216bis §4.4.1.2): the
+    /// last one names the version, as for every tag that appears once.
+    DuplicateVersion,
 }
 
 impl ParseDiagnosticKind {
@@ -527,6 +530,7 @@ impl ParseDiagnosticKind {
             Self::DateRangeWithoutStartDate => "date_range_without_start_date",
             Self::InvalidPreloadHint => "invalid_preload_hint",
             Self::InvalidRenditionReport => "invalid_rendition_report",
+            Self::DuplicateVersion => "duplicate_version",
         }
     }
 }
