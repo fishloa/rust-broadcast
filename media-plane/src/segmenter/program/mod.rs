@@ -2275,6 +2275,7 @@ impl ProgramSegmenter {
             return;
         }
         self.flush(self.now);
+        self.gaps.restart();
         let seq = SegmentSeq::new(self.last_queued_segment(trunk).unwrap_or(0)).saturating_next();
         let duration = self.config.target_duration;
         let start_ns = self.next_timeline_ns;
