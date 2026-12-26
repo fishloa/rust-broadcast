@@ -1,4 +1,4 @@
-//! dash.js plays the DASH of a real route with its sound (issue #5276), in
+//! dash.js and Shaka Player play the DASH of a real route with its sound (issue #5276), in
 //! headless Chromium. What is asserted is what was decoded: the level and the
 //! pitch of the audio that came out, and video frames, not the absence of an
 //! error.
@@ -7,17 +7,19 @@
 //! a program with sound describes only its video while the segments carry both:
 //! Chromium refuses such a segment. Here a file runs through the whole server.
 //!
-//! Skips (printing why) without `node` or `tests/assets/node_modules`, as
-//! `lldash_dashjs.rs` does.
+//! Skips (printing why) without a launchable Chromium, as `lldash_dashjs.rs` does, and
+//! fails instead under `REQUIRE_BROWSER_TESTS=1`.
 
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use test_fixtures::process::{output_bounded, tool_available};
+use test_fixtures::process::output_bounded;
 
 use crate::support::listener::bind_tcp;
 
+/// The Shaka Player build the lock file pins (Apache-2.0), run in place of the vendored dash.js.
+const SHAKA_SCRIPT: &str = "node_modules/shaka-player/dist/shaka-player.compiled.js";
 const PLAY_SECS: &str = "3";
 const PLAYER_TIMEOUT_MS: u64 = 40_000;
 const HARNESS_TIMEOUT: Duration = Duration::from_secs(90);
@@ -48,21 +50,25 @@ fn assets() -> PathBuf {
 }
 
 fn player_ready() -> bool {
-    let ready =
-        tool_available("node", "--version") && assets().join("node_modules/playwright").is_dir();
-    if !ready {
-        eprintln!("SKIP dash_av_dashjs: node or tests/assets/node_modules/playwright is missing");
-    }
-    ready
+    test_fixtures::process::browser::ready("dash_av_dashjs", &assets(), &[SHAKA_SCRIPT])
 }
 
-fn play(url: &str, audio_track: Option<usize>) -> Played {
+#[derive(Clone, Copy, Debug)]
+enum Player {
+    DashJs,
+    Shaka,
+}
+
+fn play(url: &str, audio_track: Option<usize>, player: Player) -> Played {
     let mut command = Command::new("node");
     command
         .arg("check_dash_av.mjs")
         .args([url, PLAY_SECS, &PLAYER_TIMEOUT_MS.to_string()])
         .arg(audio_track.map_or("-".to_string(), |i| i.to_string()))
         .current_dir(assets());
+    if let Player::Shaka = player {
+        command.arg(assets().join(SHAKA_SCRIPT));
+    }
     let output = output_bounded(&mut command, HARNESS_TIMEOUT).expect("node");
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -70,7 +76,7 @@ fn play(url: &str, audio_track: Option<usize>) -> Played {
         "the harness could not run: {errors}"
     );
     let played: Played = serde_json::from_slice(&output.stdout).expect("one JSON object");
-    eprintln!("{url}: {played:?}");
+    eprintln!("{player:?} {url}: {played:?}");
     played
 }
 
@@ -107,18 +113,20 @@ async fn plays(case: Case) {
     if case.audio_tracks > 1 {
         choices.push(("manifest.mpd", Some(1)));
     }
-    let players: Vec<_> = choices
-        .into_iter()
-        .map(|(manifest, choice)| {
+    let mut players = Vec::new();
+    for player in [Player::DashJs, Player::Shaka] {
+        for &(manifest, choice) in &choices {
             let url = format!("{base}/{manifest}");
-            (
+            players.push((
+                player,
                 choice,
-                tokio::task::spawn_blocking(move || play(&url, choice)),
-            )
-        })
-        .collect();
-    for (choice, player) in players {
-        assert_decoded(&case, choice, &player.await.expect("player"));
+                tokio::task::spawn_blocking(move || play(&url, choice, player)),
+            ));
+        }
+    }
+    for (_, choice, handle) in players {
+        let played = handle.await.expect("player");
+        assert_decoded(&case, choice, &played);
     }
     server.abort();
 }
