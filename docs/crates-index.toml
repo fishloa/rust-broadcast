@@ -501,15 +501,15 @@ lifecycle = "active"
 domain = "servers"
 summary = "Multi-input, multi-output just-in-time repackaging HTTP origin (tokio + axum)."
 standards = "Composes the live and container crates (RTSP, RTP, SRT, RTMP, HLS, DASH, Smooth, WHIP/WHEP)"
-what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS or catch-up, or push it out over SRT/RTMP/RTSP. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Requires `std`."
+what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS or catch-up, or push it out over SRT/RTMP/RTSP. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Also the `multimux` program (feature `cli`; `cargo install multimux`, with TLS, WHIP and WHEP on by default). Requires `std`."
 crates_io = true
 lifecycle = "active"
 
 [crate.multimux-cli]
 domain = "servers"
-summary = "The multimux command-line binary: JSON multi-route config or a single-route RTSP quick start."
+summary = "Superseded by `cargo install multimux`: a thin wrapper that builds the same `multimux` program."
 standards = "see multimux"
-what = "Runs a `multimux` origin. The quick-start flags accept RTSP input and LL-HLS/DASH output (plus push shorthands); every other input and output kind is reachable through `--config`."
+what = "The `multimux` program now lives in the `multimux` crate; this crate depends on it with the same `tls`/`whip`/`whep` features so that an update keeps working."
 crates_io = true
 lifecycle = "active"
 

@@ -11,6 +11,10 @@ name: Release multimux
 # rtsp-runtime (>= 0.3) -> hls-runtime (>= 0.1) -> multimux, or crates.io
 # will reject the publish because a required dependency is not yet live.
 #
+# The crate also ships the `multimux` program (feature `cli`, default), so
+# `cargo install multimux` is the install command. `multimux-cli` is a thin
+# wrapper over it and is published AFTER this one.
+#
 # multimux is a std (tokio + axum) application crate — no no_std gate.
 
 on:

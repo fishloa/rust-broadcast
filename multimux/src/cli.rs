@@ -24,10 +24,10 @@
 
 use std::path::PathBuf;
 
-use clap::Parser;
 use crate::config::{Config, InputSpec, Route};
 use crate::output::OutputKind;
 use crate::{ConfigField, MultimuxError, Result};
+use clap::Parser;
 
 #[derive(Parser)]
 #[command(

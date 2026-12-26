@@ -1,8 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- **For embedders: the default features are now `cli`, `tls`, `whip` and `whep`** (were `tls`). `cargo install multimux` installs the `multimux` program, WebRTC and TLS included; it replaces `cargo install multimux-cli`. A crate that embeds the library takes `default-features = false` and names the features it needs (`features = ["tls"]` is the former default and pulls no program dependency and no WebRTC). The program's code moved here from `multimux-cli`, behind the new feature `cli` (`clap`, `tracing-subscriber`).
 ### Added
 
+- The `multimux` program (feature `cli`, #5274).
 - A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 

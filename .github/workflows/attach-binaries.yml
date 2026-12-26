@@ -11,11 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag name of the existing Release (e.g. multimux-cli-v0.7.0)'
+        description: 'Tag name of the existing Release (e.g. multimux-v0.26.0)'
         required: true
         type: string
       crate:
-        description: 'Cargo crate name (e.g. multimux-cli)'
+        description: 'Cargo crate name (e.g. multimux)'
         required: true
         type: string
       bin:
