@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime)
 [![docs.rs](https://img.shields.io/docsrs/ssai-runtime)](https://docs.rs/ssai-runtime)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT)
 
 Sans-IO SCTE-35 server-side ad insertion (SSAI) **session core**
 ([#929](https://github.com/fishloa/rust-broadcast/issues/929)): per-session
@@ -181,5 +181,5 @@ on `scte35-splice` and `isobmff` for the real-fixture tests. Media splicing is
 ## MSRV and licence
 
 MSRV 1.95.0. Licensed under either of
-[Apache License, Version 2.0](../LICENSE-APACHE) or
-[MIT license](../LICENSE-MIT) at your option.
+[Apache License, Version 2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) at your option.

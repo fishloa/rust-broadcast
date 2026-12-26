@@ -4,7 +4,7 @@ DVB bitmap subtitling segment parser and serializer, per ETSI EN 300 743 V1.6.1.
 
 [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle)
 [![docs.rs](https://docs.rs/dvb-subtitle/badge.svg)](https://docs.rs/dvb-subtitle)
-[![licence](https://img.shields.io/crates/l/dvb-subtitle.svg)](#licence)
+[![licence](https://img.shields.io/crates/l/dvb-subtitle.svg)](#msrv-and-licence)
 
 Depends only on `broadcast-core`; fed from `mpeg-ts` and `mpeg-pes`. The
 [crate-root guide](https://docs.rs/dvb-subtitle) has the quickstart, the

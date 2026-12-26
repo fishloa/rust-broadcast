@@ -1,7 +1,7 @@
 # dvb-tools
 
 [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#related-crates-and-licence)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#msrv-and-licence)
 
 **`dvb-tools`: a command-line DVB transport-stream analyzer (`dump`, `services`, `epg`, `pids`, `t2mi`) built on the rust-broadcast library crates.**
 
