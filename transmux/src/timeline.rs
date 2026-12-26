@@ -257,6 +257,13 @@ impl JumpDetector {
         eligible.then_some(info)
     }
 
+    /// Whether `track` is one whose jumps [`Self::is_jump`] reports: a video
+    /// track, or without one the first rendered audio track.
+    #[must_use]
+    pub fn watches(&self, track: TrackId) -> bool {
+        self.watched(track, None).is_some()
+    }
+
     fn to_us(pts: i64, timescale: Timescale) -> i128 {
         rescale(
             i128::from(pts),
@@ -402,6 +409,21 @@ mod tests {
         d.clear();
         d.record(id, &at(f, 0), Some(JoinDecision::Keep), first_us);
         d.is_jump(id, &at(f, pts), Some(JoinDecision::Keep), second_us)
+    }
+
+    #[test]
+    fn it_watches_the_video_or_without_one_the_first_audio_track() {
+        let f = fixture();
+        let both = detector(&f, test_jump());
+        assert!(both.watches(f.video.track_id));
+        assert!(!both.watches(f.audio.track_id));
+        assert!(!both.watches(TrackId::new(9_999)));
+        let mut second = f.audio.clone();
+        second.track_id = TrackId::new(f.audio.track_id.value() + 1);
+        let mut sound = JumpDetector::new(Some(test_jump()));
+        sound.on_tracks(&[f.audio.clone(), second.clone()]);
+        assert!(sound.watches(f.audio.track_id));
+        assert!(!sound.watches(second.track_id));
     }
 
     #[test]

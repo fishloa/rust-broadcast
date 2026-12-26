@@ -286,6 +286,16 @@ impl ProgramTracker {
             .push_back(SessionEvent::Damage { program, damage });
     }
 
+    /// Queues a [`SessionEvent::Discontinuity`] for the programme that owns
+    /// `track`, before the next sample of it. Nothing for a track of no
+    /// announced programme: nothing was published that a break could follow.
+    pub fn discontinuity(&mut self, track: TrackId) {
+        if let Some(&program) = self.track_program.get(&track) {
+            self.pending
+                .push_back(SessionEvent::Discontinuity { program });
+        }
+    }
+
     /// Records a newly announced track. Before PMT resolution the spec is
     /// grouped by `program_number`; afterwards it joins that programme's
     /// existing track set or creates one, up to the caller's program bound.

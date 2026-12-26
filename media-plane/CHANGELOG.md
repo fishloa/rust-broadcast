@@ -8,8 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
+- `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
 ### Fixed
+
+- `ProgramSegmenter` marks the next segment discontinuous when a cursor reports `SampleCursorItem::Discontinuity` (#5239). It ignored the item, so a jump that took as long as it was far looked like lost media. The report and a jump found from the sample times are one mark.
+- Two timeline jumps read by one `pump` are two marks; the second was dropped (#5239).
+- A separate audio or subtitle rendition carries the discontinuity on the segment with the same number as the video's (#5239); it had none.
+- Two video tracks that jump together are one mark; read in separate `pump` calls they were two (#5239).
 - A programme goes away once its last track has gone and its place is needed (#5188). `ProgramTracker` releases a programme's state with its last track and keeps only its `ProgramId`, so the same `program_number` coming back is the same programme; it looks programmes up in constant time. A TS that renumbers its programme 65 000 times costs 0.2 s and 1.3 MB instead of 23 to 27 s and 369 MB. The loss of the tracks is announced, as a `SessionEvent::TracksChanged` with no track, only just before the next `NewProgram`, so a PMT change, an encoder restart or a PAT that omits the programme for one repeat changes nothing for a viewer.
 - `IngestDriver` at its `max_programs` gives the place of the programme that has been without tracks longest to a new one, instead of refusing every new programme for the rest of the session (#5188). A programme with tracks is never displaced. A displaced programme that returns has its old `ProgramId` and a new `Trunk`, so a host that keeps state per programme compares `IngestDriver::trunk` with the one it holds. A repeated `NewProgram` that names no track no longer clears the programme's track set.
 - `StreamingFileSession`: a paced session no longer stops for ever once `max_samples_per_drain` samples are due between two feeds (#5191). A drain that stops at the cap starts the next with a fresh budget, with no feed, and `next_due` answers the current clock time while the cap, not the clock, holds samples back, so a host wakes at once and never spins. An ordinary H.264 + AAC FLV or a low-bitrate TS played 8 parts and then nothing.
