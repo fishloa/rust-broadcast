@@ -12,7 +12,7 @@
 //! tags fall through to [`AnySpliceDescriptor::Unknown`] with the raw body, so a
 //! loop round-trips byte-for-byte.
 
-use crate::descriptors::header::IDENTIFIER_LEN;
+use crate::descriptors::header::{IDENTIFIER_LEN, MAX_DESCRIPTOR_LENGTH};
 use crate::error::Result;
 use broadcast_core::len::need_out;
 
@@ -129,6 +129,15 @@ macro_rules! declare_splice_descriptors {
                     Self::Unknown { tag, body } => {
                         let need = DESCRIPTOR_HEADER_LEN + body.len();
                         need_out(buf, need, "AnySpliceDescriptor")?;
+                        if body.len() > MAX_DESCRIPTOR_LENGTH {
+                            return Err(crate::error::Error::FieldOverflow(
+                                broadcast_core::error::FieldOverflow::new(
+                                    "splice_descriptor.descriptor_length",
+                                    body.len() as u64,
+                                    MAX_DESCRIPTOR_LENGTH as u64,
+                                ),
+                            ));
+                        }
                         buf[0] = *tag;
                         buf[1] = broadcast_core::len::fit_u8(
                             body.len(),
@@ -271,18 +280,68 @@ mod tests {
 
     /// SC-W3 (#1129): `AnySpliceDescriptor::Unknown`'s `descriptor_length`
     /// used to be written with `body.len() as u8`, wrapping for a body of
-    /// 256 bytes or more.
+    /// 256 bytes or more. §10.2.1 (Table 17) caps the field at 254.
     #[test]
-    fn unknown_descriptor_over_255_body_bytes_rejected_not_wrapped() {
-        let d = AnySpliceDescriptor::Unknown {
-            tag: 0xEE,
-            body: &[0u8; 256],
-        };
-        let mut buf = vec![0u8; d.serialized_len()];
-        assert!(matches!(
-            &(d.serialize_into(&mut buf)),
-            Err(crate::error::Error::FieldOverflow(_))
-        ));
+    fn unknown_descriptor_over_254_body_bytes_rejected_not_wrapped() {
+        for len in [255usize, 256] {
+            let body = vec![0u8; len];
+            let d = AnySpliceDescriptor::Unknown {
+                tag: 0xEE,
+                body: &body,
+            };
+            let mut buf = vec![0u8; d.serialized_len()];
+            assert_eq!(
+                d.serialize_into(&mut buf),
+                Err(crate::error::Error::FieldOverflow(
+                    broadcast_core::error::FieldOverflow::new(
+                        "splice_descriptor.descriptor_length",
+                        len as u64,
+                        254
+                    )
+                )),
+                "body {len}"
+            );
+        }
+        for len in [253usize, 254] {
+            let body = vec![0x5Au8; len];
+            let d = AnySpliceDescriptor::Unknown {
+                tag: 0xEE,
+                body: &body,
+            };
+            let mut buf = vec![0u8; d.serialized_len()];
+            d.serialize_into(&mut buf).unwrap();
+            assert_eq!(buf[1] as usize, len, "descriptor_length for body {len}");
+            assert_eq!(&buf[2..], &body[..]);
+        }
+    }
+
+    /// Reading an unknown descriptor with `descriptor_length` 255 still
+    /// works; writing it back is refused (§10.2.1).
+    #[test]
+    fn unknown_descriptor_of_length_255_parses_but_does_not_write() {
+        let mut wire = vec![0xEEu8, 255];
+        wire.extend_from_slice(&[0x5Au8; 255]);
+        let mut it = parse_loop(&wire);
+        let item = it.next().unwrap().unwrap();
+        assert!(it.next().is_none());
+        match &item {
+            AnySpliceDescriptor::Unknown { tag: 0xEE, body } => {
+                assert_eq!(body.len(), 255);
+                assert_eq!(*body, &[0x5Au8; 255][..]);
+            }
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+        let mut buf = vec![0u8; item.serialized_len()];
+        assert_eq!(
+            item.serialize_into(&mut buf),
+            Err(crate::error::Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_descriptor.descriptor_length",
+                    255,
+                    254
+                )
+            ))
+        );
     }
 
     #[test]

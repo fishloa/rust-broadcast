@@ -408,10 +408,31 @@ impl SegmentationTypeId {
         }
     }
 
-    /// True for the eight types (Table 23) that may carry the optional
-    /// `sub_segment_num` / `sub_segments_expected` pair: the Provider and
-    /// Distributor Advertisement, Placement Opportunity, Overlay Placement
-    /// Opportunity and Ad Block `Start` types.
+    /// True for the eight types that may carry the optional `sub_segment_num`
+    /// / `sub_segments_expected` pair: the Provider and Distributor
+    /// Advertisement, Placement Opportunity, Overlay Placement Opportunity and
+    /// Ad Block `Start` types.
+    ///
+    /// The standard's two tables disagree for `0x3C` (Provider Promo Start) and
+    /// `0x3E` (Distributor Promo Start):
+    /// - Table 20 (§10.3.3, `private/specs-verified/scte/scte35-splice/descriptors/scte_35/segmentation-descriptor-1033-table-20-pdf-pp-68-79.md`)
+    ///   gates the appendix on `0x34`, `0x30`, `0x32`, `0x36`, `0x38`, `0x3A`,
+    ///   `0x44` and `0x46` only, so it excludes `0x3C` and `0x3E`.
+    /// - Table 23 (§10.3.3.1, same file) marks `0x3C` and `0x3E` as
+    ///   `sub_segment_num` / `sub_segments_expected` "0 or Non-zero", so it
+    ///   includes them.
+    ///
+    /// Writing follows the syntax table (Table 20): [`Self::ProviderPromoStart`]
+    /// and [`Self::DistributorPromoStart`] report `false`, so
+    /// [`SegmentationDescriptor::serialize_into`](crate::descriptors::SegmentationDescriptor::serialize_into)
+    /// refuses a `sub_segments` appendix on them. Reading is unaffected by this
+    /// predicate: a wire descriptor is parsed by `descriptor_length`, and two
+    /// bytes that follow `segments_expected` on a type reporting `false` are
+    /// carried verbatim in
+    /// [`SegmentationDescriptor::trailing`](crate::descriptors::SegmentationDescriptor::trailing),
+    /// never dropped, so both forms round-trip byte-exactly. (threefive
+    /// 2026.11.25 follows Table 20 too and loses such a pair on re-encode; this
+    /// crate does not.)
     #[must_use]
     pub fn has_sub_segments(self) -> bool {
         matches!(
@@ -530,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn has_sub_segments_is_exactly_the_eight_table_23_types() {
+    fn has_sub_segments_is_exactly_the_eight_table_20_types() {
         const SUB_SEGMENT_TYPES: [u8; 8] = [0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x44, 0x46];
         for v in 0..=u8::MAX {
             assert_eq!(

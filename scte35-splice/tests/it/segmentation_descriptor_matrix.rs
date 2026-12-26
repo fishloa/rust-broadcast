@@ -244,26 +244,66 @@ fn the_33_bit_pts_offset_maximum_round_trips_and_one_more_is_rejected() {
 }
 
 #[test]
-fn the_descriptor_length_field_accepts_exactly_255() {
-    let at_limit = SegmentationDescriptor {
-        segmentation_upid: &[0xAA; 240],
-        ..Default::default()
-    };
-    let bytes = at_limit.try_to_bytes().unwrap();
-    assert_eq!(bytes[1], 255);
-    assert_eq!(bytes.len(), 257);
+fn the_descriptor_length_field_accepts_253_and_254_and_refuses_255() {
+    // Hand count of Table 20 with no optional field: identifier 4 + event_id 4
+    // + cancel/compliance/reserved 1 + flags 1 + upid_type 1 + upid_length 1
+    // + segmentation_type_id 1 + segment_num 1 + segments_expected 1 = 15.
+    // Each UPID byte adds one, so `descriptor_length = 15 + upid_len`.
+    let base = SegmentationDescriptor::default().try_to_bytes().unwrap();
+    let base_len = base[1] as usize;
+    assert_eq!(base_len, 15, "Table 20 fixed layout");
+    for (descriptor_length, accepted) in [(253usize, true), (254, true), (255, false)] {
+        let upid_len = descriptor_length - base_len;
+        let upid = vec![0xAAu8; upid_len];
+        let d = SegmentationDescriptor {
+            segmentation_upid: &upid,
+            ..Default::default()
+        };
+        if accepted {
+            let bytes = d.try_to_bytes().unwrap();
+            assert_eq!(bytes[1] as usize, descriptor_length);
+            assert_eq!(bytes.len(), descriptor_length + 2);
+            let back = SegmentationDescriptor::parse(&bytes).unwrap();
+            assert_eq!(back, d);
+        } else {
+            assert_eq!(
+                d.try_to_bytes(),
+                Err(Error::FieldOverflow(
+                    broadcast_core::error::FieldOverflow::new(
+                        "splice_descriptor.descriptor_length",
+                        descriptor_length as u64,
+                        254
+                    )
+                )),
+                "descriptor_length {descriptor_length}"
+            );
+        }
+    }
+}
 
-    let over = SegmentationDescriptor {
-        segmentation_upid: &[0xAA; 241],
+/// A wire descriptor whose `descriptor_length` is the out-of-spec 255 still
+/// parses, and re-writing it is refused (§10.2.1, Table 17).
+#[test]
+fn a_wire_descriptor_with_length_255_parses_but_does_not_write() {
+    let mut bytes = SegmentationDescriptor {
+        segmentation_upid: &[0xAA; 239],
         ..Default::default()
-    };
+    }
+    .try_to_bytes()
+    .unwrap();
+    assert_eq!(bytes[1], 254);
+    bytes.push(0xAB);
+    bytes[1] = 255;
+    let parsed = SegmentationDescriptor::parse(&bytes).unwrap();
+    assert_eq!(parsed.segmentation_upid.len(), 239);
+    assert_eq!(parsed.trailing, &[0xAB][..]);
     assert_eq!(
-        over.try_to_bytes(),
+        parsed.try_to_bytes(),
         Err(Error::FieldOverflow(
             broadcast_core::error::FieldOverflow::new(
-                "segmentation_descriptor.descriptor_length",
-                256,
-                255
+                "splice_descriptor.descriptor_length",
+                255,
+                254
             )
         ))
     );
