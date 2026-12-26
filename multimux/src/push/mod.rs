@@ -164,6 +164,10 @@ pub enum MuxError {
     /// The transport carries none of the offered codecs.
     #[error("no track is carriable on this transport")]
     NoCarriableTrack,
+    /// The source replaced a carried track by another one, which only a new
+    /// connection can announce.
+    #[error("a carried track was replaced; a new connection is needed to announce its successor")]
+    TrackReplaced,
     /// The transport has no per-connection muxer to frame a sample through.
     #[error("the transport has no per-connection muxer")]
     NoMuxer,

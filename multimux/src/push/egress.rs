@@ -75,7 +75,8 @@
 //!   headers already sent for it), changing which tracks are carried
 //!   requires the caller to notice and truthfully refuse (issue #781) rather
 //!   than silently carrying an uninitialised new track or dropping a
-//!   previously-carried one.
+//!   previously-carried one. A carried video or audio track that another one
+//!   replaces is an `Error` instead: the caller reconnects with the new set.
 
 use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
@@ -84,6 +85,7 @@ use bytes::Bytes;
 use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};
 use media_plane::trunk::SampleCursorItem;
 use transmux::ir::TrackSpec;
+use transmux::segmenter::MediaPreference;
 
 use crate::push::{MuxError, PushTransport, SendMediaError, WriteOutcome};
 
@@ -290,6 +292,24 @@ impl<T: PushTransport> PushTransportEgress<T> {
             .cloned()
             .collect()
     }
+
+    /// Whether `tracks` has a new video or audio track where a carried one is
+    /// gone, so that going on would never carry that media again.
+    fn is_replaced_by(&self, tracks: &[TrackSpec]) -> bool {
+        let is_in = |set: &[TrackSpec], spec: &TrackSpec| {
+            set.iter().any(|t| t.track_id == spec.track_id)
+        };
+        let kind = |spec: &TrackSpec| MediaPreference::of(&spec.config);
+        let mut gone = self
+            .specs
+            .iter()
+            .filter(|old| kind(old) != MediaPreference::Other && !is_in(tracks, old));
+        gone.any(|old| {
+            tracks
+                .iter()
+                .any(|new| !is_in(&self.specs, new) && kind(new) == kind(old))
+        })
+    }
 }
 
 impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
@@ -313,6 +333,10 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
         NegotiationOutcome::Accepted(self.selection.clone())
     }
 
+    /// A carried track that is replaced by another of its media type ends the
+    /// connection ([`MuxError::TrackReplaced`]): the next one announces the
+    /// new set.
+    ///
     /// See the module doc's `Refused` bullet: once `committed`, a proposed
     /// carriable subset that differs from what is already selected is a
     /// truthful refusal (issue #781), not a silent re-adoption — the
@@ -327,6 +351,9 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
             return NegotiationOutcome::Error(SendMediaError::Mux(MuxError::NoCarriableTrack));
         }
         let proposed_ids: Vec<TrackId> = carriable.iter().map(|t| t.track_id).collect();
+        if self.committed && self.is_replaced_by(&carriable) {
+            return NegotiationOutcome::Error(SendMediaError::Mux(MuxError::TrackReplaced));
+        }
         if self.committed && proposed_ids != self.selection.track_ids {
             return NegotiationOutcome::Refused {
                 reason: "already publishing; cannot change the carried track set mid-session",
@@ -669,6 +696,24 @@ mod tests {
         }
         // Still carrying only the originally-accepted selection.
         assert_eq!(egress.selected_tracks().len(), 1);
+    }
+
+    /// A video track that is replaced by one with another id would never be
+    /// sent again (#5265): the connection ends and the next one announces the
+    /// new set. A track that only goes away leaves the rest as it is.
+    #[test]
+    fn a_replaced_track_ends_the_connection() {
+        let (one, two) = (avc_spec(TrackId::new(1)), avc_spec(TrackId::new(2)));
+        let mut egress = PushTransportEgress::new(FakeTransport::default());
+        egress.negotiate(&[one.clone(), two.clone()]);
+        assert!(matches!(
+            egress.renegotiate(std::slice::from_ref(&two)),
+            NegotiationOutcome::Refused { .. }
+        ));
+        assert!(matches!(
+            egress.renegotiate(&[two, avc_spec(TrackId::new(900))]),
+            NegotiationOutcome::Error(SendMediaError::Mux(MuxError::TrackReplaced))
+        ));
     }
 
     /// A cursor discontinuity is the source timeline breaking before the next

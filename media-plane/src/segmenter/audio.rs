@@ -382,7 +382,7 @@ impl AudioFollower {
             self.turns.pop_front();
         }
         for sample in std::mem::take(&mut self.ahead) {
-            self.push_in_step(sample);
+            self.place(sample);
         }
     }
 
@@ -450,31 +450,66 @@ impl AudioFollower {
         step > limit && self.turn_at(dts).is_none()
     }
 
-    /// Whether what waits for the leader to tell of a jump has waited enough:
-    /// the leader does not jump.
-    fn waited_enough(&self) -> bool {
-        let at = |s: Option<&Sample>| s.and_then(|s| s.timing.and_then(|t| t.dts()));
-        let (Some(first), Some(last)) = (at(self.ahead.front()), at(self.ahead.back())) else {
-            return true;
+    /// Whether a sample at `dts` goes on where the held ones end, and not
+    /// where the audio was before them.
+    fn is_ahead(&self, dts: i64) -> bool {
+        let held = self.ahead.back().and_then(|s| s.timing);
+        let held = held.and_then(|t| Some(t.dts()? + i64::from(t.duration().unwrap_or(0))));
+        match (held, self.source_end) {
+            (Some(held), Some((end, _))) => held.abs_diff(dts) <= end.abs_diff(dts),
+            _ => self.jumps_alone(dts),
+        }
+    }
+
+    /// Whether the leader has played on past the place where the audio jumps:
+    /// it does not jump there.
+    fn leader_played_on(&self) -> bool {
+        let (Some(jump), Some((end, _)), Some(cut)) =
+            (self.jump, self.source_end, self.cuts.back())
+        else {
+            return false;
         };
-        let slack = self.jump.map_or(Duration::ZERO, |j| j.forward_slack);
-        let slack = i64::try_from(slack.as_nanos()).unwrap_or(i64::MAX);
-        self.ahead.len() >= self.limits.max_held_samples
-            || cmp_ticks(
-                last.saturating_sub(first),
-                self.timescale,
-                slack,
-                Timescale::NANOS,
-            )
-            .is_ge()
+        let cut = self.in_step(*cut);
+        let end = end.saturating_add(self.shift(self.turned, self.timescale));
+        let margin = i64::try_from(jump.backward.as_nanos()).unwrap_or(i64::MAX);
+        let margin = rescale_i64(margin, Timescale::NANOS, cut.timescale, Rounding::Nearest);
+        cmp_ticks(
+            cut.start_dts.saturating_sub(margin),
+            cut.timescale,
+            end,
+            self.timescale,
+        )
+        .is_ge()
     }
 
     fn place(&mut self, sample: Sample) {
         let dts = sample.timing.and_then(|t| t.dts());
-        let waits = dts.is_some_and(|dts| self.jumps_alone(dts));
+        let waits = dts.is_some_and(|dts| self.is_ahead(dts));
         self.ahead.push_back(sample);
-        if waits && !self.waited_enough() {
-            return;
+        if !waits || self.ahead.len() > self.limits.max_held_samples || self.leader_played_on() {
+            self.release_ahead();
+        }
+    }
+
+    /// The leader does not jump where the audio does: audio whose clock goes
+    /// back goes on where it was, audio whose clock goes ahead leaves a gap.
+    fn release_ahead(&mut self) {
+        let first = self.ahead.front().and_then(|s| s.timing);
+        if let (Some(dts), Some((end, _)), Some(origin)) =
+            (first.and_then(|t| t.dts()), self.source_end, self.origin)
+            && dts < end
+            && self.jumps_alone(dts)
+        {
+            let nanos = |(at, from)| rescale_i64(at, from, Timescale::NANOS, Rounding::Nearest);
+            let start = i64::try_from(self.start.as_nanos()).unwrap_or(i64::MAX);
+            let end = end.saturating_add(self.shift(self.turned, self.timescale));
+            let decode = nanos((end, self.timescale)).saturating_sub(nanos(origin));
+            self.turned = Some(Turn {
+                seq: self.turned.map_or(0, |t| t.seq),
+                source: (dts, self.timescale),
+                decode: (decode.saturating_add(start), Timescale::NANOS),
+            });
+            self.source_end = None;
         }
         for sample in std::mem::take(&mut self.ahead) {
             self.push_in_step(sample);
@@ -539,6 +574,9 @@ impl AudioFollower {
     /// audio parts as soon as the audio reaches each boundary.
     pub fn on_part_cuts(&mut self, cuts: Vec<PartCutReady>, leaders: &LeaderDurations) {
         self.cuts.extend(cuts);
+        if self.leader_played_on() {
+            self.release_ahead();
+        }
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -595,9 +633,7 @@ impl AudioFollower {
     /// Close the trailing segment at end of stream and pad the playlist with
     /// gaps up to the leader's last segment.
     pub fn finish(&mut self, leaders: &LeaderDurations) {
-        for sample in std::mem::take(&mut self.ahead) {
-            self.push_in_step(sample);
-        }
+        self.release_ahead();
         self.release_cuts(true);
         if let Err(e) = self.seg.flush() {
             tracing::warn!(error = %e, "audio follower flush failed");
