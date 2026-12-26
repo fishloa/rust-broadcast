@@ -214,3 +214,252 @@ impl TrackGaps {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::segmenter::program::tests::segmenter_tests::{aac_track_spec, track_spec};
+
+    const VIDEO: u32 = 1;
+    const AUDIO: u32 = 2;
+
+    fn specs() -> [TrackSpec; 2] {
+        [
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+        ]
+    }
+
+    struct Rig {
+        gaps: TrackGaps,
+        specs: [TrackSpec; 2],
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let mut rig = Self {
+                gaps: TrackGaps::default(),
+                specs: specs(),
+            };
+            rig.gaps.on_tracks(&rig.specs);
+            rig
+        }
+
+        /// Both tracks have played ten seconds.
+        fn playing() -> Self {
+            let mut rig = Self::new();
+            rig.both(0..100);
+            rig
+        }
+
+        /// A sample of a tenth of a second at `at` tenths: the time left out before it, in
+        /// milliseconds.
+        fn at(&mut self, id: u32, at: f64, sync: bool) -> i64 {
+            let scale = f64::from(self.specs[usize::from(id == AUDIO)].timescale.get());
+            let dts = (at * scale / 10.0) as i64;
+            let lasts = Some((scale / 10.0) as u32);
+            let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, sync);
+            let gap = self
+                .gaps
+                .before(TrackId::new(id), &sample.expect("valid timing"));
+            gap.map_or(0, |gap| (gap.ticks as f64 / scale * 1_000.0).round() as i64)
+        }
+
+        fn one(&mut self, id: u32, tenths: std::ops::Range<i32>) -> Vec<(i32, i64)> {
+            let gaps = tenths.map(|at| (at, self.at(id, f64::from(at), true)));
+            gaps.filter(|(_, gap)| *gap > 0).collect()
+        }
+
+        fn both(&mut self, tenths: std::ops::Range<i32>) {
+            for at in tenths {
+                for id in [VIDEO, AUDIO] {
+                    assert_eq!(self.at(id, f64::from(at), true), 0, "track {id} at {at}");
+                }
+            }
+        }
+
+        fn track(&self, id: u32) -> &Track {
+            &self.gaps.tracks[&TrackId::new(id)]
+        }
+    }
+
+    #[test]
+    fn a_gap_is_left_out_once_both_tracks_went_on_for_two_seconds() {
+        for (lost, kept) in [(VIDEO, AUDIO), (AUDIO, VIDEO)] {
+            let mut rig = Rig::playing();
+            assert!(rig.one(kept, 100..200).is_empty());
+            assert!(rig.one(lost, 200..225).is_empty(), "nothing tells yet");
+            assert!(rig.one(kept, 200..219).is_empty());
+            assert_eq!(rig.at(lost, 225.0, true), 0, "a tenth is missing");
+            assert!(rig.one(kept, 219..221).is_empty());
+            assert_eq!(rig.one(lost, 226..240), [(226, 10_000)]);
+            assert_eq!(rig.track(lost).level, 0);
+        }
+    }
+
+    #[test]
+    fn the_track_itself_goes_on_for_two_seconds_first() {
+        let mut rig = Rig::playing();
+        rig.one(VIDEO, 100..300);
+        assert_eq!(rig.one(AUDIO, 200..230), [(220, 10_000)]);
+    }
+
+    #[test]
+    fn the_video_leaves_a_gap_out_at_a_key_frame() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..300);
+        for at in 200..230 {
+            assert_eq!(rig.at(VIDEO, f64::from(at), false), 0);
+        }
+        assert_eq!(rig.at(VIDEO, 230.0, true), 10_000);
+    }
+
+    #[test]
+    fn a_step_of_both_tracks_takes_no_time_whichever_takes_it_first() {
+        for by in [15, 45, 300, 36_000, -50] {
+            for late in [-30, 0, 30] {
+                let mut rig = Rig::playing();
+                let mut arrivals: Vec<(i32, u32, i32)> = Vec::new();
+                for at in 100..400 {
+                    let stamp = if at < 200 { at } else { at + by };
+                    arrivals.push((at, VIDEO, stamp));
+                    arrivals.push((at + late, AUDIO, stamp));
+                }
+                arrivals.sort_unstable();
+                for (_, id, at) in arrivals {
+                    assert_eq!(rig.at(id, f64::from(at), true), 0, "{by} {late} {id} {at}");
+                }
+            }
+        }
+    }
+
+    /// What one track lost more than the other is left out in that one.
+    #[test]
+    fn an_outage_of_both_tracks_of_different_length() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 130..300);
+        assert_eq!(rig.one(VIDEO, 200..260), [(220, 7_000)]);
+        assert!(rig.one(AUDIO, 300..400).is_empty());
+    }
+
+    #[test]
+    fn a_sample_with_a_wrong_time_is_no_gap() {
+        for by in [10.0, 80.0, 1_500.0, -20.0] {
+            for id in [VIDEO, AUDIO] {
+                let mut rig = Rig::playing();
+                for at in 100..2_000 {
+                    for track in [VIDEO, AUDIO] {
+                        let wrong = track == id && at == 150;
+                        let stamp = f64::from(at) + if wrong { by } else { 0.0 };
+                        assert_eq!(rig.at(track, stamp, true), 0, "{by} track {id} at {at}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Its media never paused, so it is not late: the times are wrong from one sample on.
+    #[test]
+    fn a_track_whose_times_run_ahead_from_one_sample_on_is_left_alone() {
+        for by in [10.0, 80.0, 1_500.0] {
+            let mut rig = Rig::playing();
+            for at in 100..2_000 {
+                assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+                let stamp = f64::from(at) + if at >= 150 { by } else { 0.0 };
+                assert_eq!(rig.at(AUDIO, stamp, true), 0, "{by} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn jitter_leaves_nothing_out() {
+        for jitter in [0.3, 1.9] {
+            let mut rig = Rig::playing();
+            for at in 100..3_000 {
+                assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+                let by = [0.0, jitter, -jitter, jitter / 2.0][at as usize / 25 % 4];
+                assert_eq!(
+                    rig.at(AUDIO, f64::from(at) + by, true),
+                    0,
+                    "{jitter} at {at}"
+                );
+            }
+        }
+    }
+
+    /// Small losses are left as they are until they add up.
+    #[test]
+    fn what_is_left_out_is_all_that_is_between_the_tracks() {
+        let mut rig = Rig::playing();
+        rig.one(VIDEO, 100..500);
+        assert!(rig.one(AUDIO, 103..200).is_empty(), "0.3 s");
+        assert_eq!(rig.one(AUDIO, 202..300), [(222, 500)]);
+        assert!(rig.one(AUDIO, 300..400).is_empty());
+    }
+
+    #[test]
+    fn a_step_back_is_not_left_out_later() {
+        let mut rig = Rig::playing();
+        rig.one(VIDEO, 100..200);
+        for at in 150..170 {
+            assert_eq!(rig.at(AUDIO, f64::from(at), true), 0);
+        }
+        assert!(rig.one(AUDIO, 100..200).is_empty());
+    }
+
+    #[test]
+    fn a_track_alone_has_no_gap() {
+        let mut rig = Rig::new();
+        assert!(rig.one(VIDEO, 0..100).is_empty());
+        assert!(rig.one(VIDEO, 200..300).is_empty());
+    }
+
+    #[test]
+    fn a_track_that_starts_later_is_in_step_from_there() {
+        let mut rig = Rig::new();
+        rig.one(VIDEO, 0..100);
+        rig.one(VIDEO, 200..240);
+        assert!(rig.one(AUDIO, 200..250).is_empty());
+        assert_eq!(rig.track(AUDIO).level_us(), rig.track(VIDEO).level_us());
+        rig.one(VIDEO, 240..400);
+        assert_eq!(rig.one(AUDIO, 300..340), [(320, 5_000)]);
+    }
+
+    #[test]
+    fn a_new_segmenter_owes_nothing() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..300);
+        rig.one(VIDEO, 200..220);
+        assert!(rig.track(VIDEO).owes > 0);
+        rig.gaps.restart();
+        assert!(rig.one(VIDEO, 220..240).is_empty());
+        assert!(rig.one(AUDIO, 220..240).is_empty());
+        assert_eq!(rig.track(VIDEO).level, 0);
+    }
+
+    #[test]
+    fn a_track_keeps_its_place_when_another_is_added() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..300);
+        rig.one(VIDEO, 200..220);
+        let mut specs = rig.specs.to_vec();
+        specs.push(aac_track_spec(TrackId::new(3)));
+        rig.gaps.on_tracks(&specs);
+        assert_eq!(rig.at(VIDEO, 220.0, true), 10_000);
+        specs[0].timescale = Timescale::MICROS;
+        rig.gaps.on_tracks(&specs);
+        assert_eq!(rig.track(VIDEO).end, None);
+    }
+
+    /// The segmenter measures a sample without a duration from the one before it.
+    #[test]
+    fn samples_without_a_duration_are_left_to_the_segmenter() {
+        let mut rig = Rig::playing();
+        rig.one(AUDIO, 100..500);
+        for at in [100_i64, 200, 210, 220, 230, 240, 250] {
+            let dts = Some(at * 9_000);
+            let sample = Sample::new(vec![0], dts, dts, None, true).expect("valid timing");
+            assert_eq!(rig.gaps.before(TrackId::new(VIDEO), &sample), None);
+        }
+    }
+}

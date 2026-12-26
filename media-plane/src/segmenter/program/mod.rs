@@ -77,7 +77,7 @@
 
 mod track_gaps;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -985,6 +985,8 @@ pub struct ProgramSegmenter {
     /// Per-track timeline-jump detector (broadcast-client semantics), moved
     /// to transmux.
     pub(crate) timeline: transmux::JumpDetector,
+    /// The segments with time that the leading track had no media for.
+    without_media: BTreeMap<u32, Duration>,
     /// Keeps the tracks in step across a gap that not all of them have.
     gaps: track_gaps::TrackGaps,
     /// Wall-clock origin for delivery times passed to the detector.
@@ -1583,6 +1585,7 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
+            without_media: BTreeMap::new(),
             gaps: track_gaps::TrackGaps::default(),
             ingest_origin: now,
         };
@@ -1866,10 +1869,31 @@ impl ProgramSegmenter {
                 follower.serve_at(declared(gap.level), declared(dts))
             }
             None => {
-                let ticks = u64::try_from(declared(gap.ticks)).unwrap_or(0);
-                self.seg.leave_gap(track_id, ticks)
+                let ticks = declared(gap.ticks);
+                if let AnySegmenter::Fmp4(seg) = &self.seg
+                    && let Some(lasts) = self.leading_time(track_id, gap.ticks)
+                {
+                    let (_, open) = seg.next_sequence_numbers();
+                    *self.without_media.entry(open).or_default() += lasts;
+                }
+                self.seg
+                    .leave_gap(track_id, u64::try_from(ticks).unwrap_or(0))
             }
         }
+    }
+
+    /// `ticks` of the track the segments are timed by, or `None` for another.
+    fn leading_time(&self, track_id: TrackId, ticks: i64) -> Option<Duration> {
+        let tracks = &self.published_tracks;
+        let video = tracks.iter().find(|t| t.config.is_video());
+        let audio = || {
+            tracks
+                .iter()
+                .find(|t| t.config.audio_sample_rate().is_some())
+        };
+        let leads = video.or_else(audio).filter(|t| t.track_id == track_id)?;
+        let nanos = rescale_i64(ticks, leads.timescale, Timescale::NANOS, Rounding::Nearest);
+        Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
     }
 
     /// Anchor the media timeline on `sample` and push it through the
@@ -2465,16 +2489,19 @@ impl ProgramSegmenter {
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
-        self.publish_without_blocking(
-            PendingPublish::Segment(SegmentEntry::new(
-                segment.bytes,
-                segment.segment_seq,
-                duration,
-                broadcast_core::stage::Instant::from_nanos(start_ns),
-                discontinuous,
-            )),
-            self.now,
-        );
+        let without_media = self
+            .without_media
+            .remove(&segment.segment_seq.value())
+            .unwrap_or_default();
+        let entry = SegmentEntry::new(
+            segment.bytes,
+            segment.segment_seq,
+            duration,
+            broadcast_core::stage::Instant::from_nanos(start_ns),
+            discontinuous,
+        )
+        .with_time_without_media(without_media);
+        self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 
     /// Queue `parts` and `segments` interleaved by `segment_seq`, in the
