@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `StreamingTsHlsSegmenter::remove_track` and `tracks`; its stage takes `MuxInput::TrackRemoved` instead of refusing it (#5265).
+- `LlHlsSegmenter::track_timescale`, `next_decode_time` and `reanchor_next_segment`, for a follower whose leader opens another timeline (#5265).
 - `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
 - The `transmux` binary reads a file input through `isobmff::driver::WindowReader` (256 KiB), a seek and a read per sample no longer being a system call each: a 32 MB fMP4 to CMAF run takes 0.32 s to 0.14 s (#5219).
@@ -31,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StreamingTsHlsSegmenter` goes on when its video track is replaced (#5265). It kept the removed track as the one that cuts, so no further segment came. The old video and the audio up to the first random-access point of the new video close one segment and the next is marked discontinuous; the audio leads while there is no video. A track that is gone leaves the PMT, its PID goes to the next track of its codec, and the other PIDs and all continuity counters go on.
+- An audio track that `StreamingTsHlsSegmenter` was given with `add_track` while others play starts beside them. It started at the beginning of the timeline, as far behind the video as the stream had run (#5265).
+- `LlHlsSegmenter::follow` and `follow_part` work after `set_start_time` with a time other than zero; they answered that the segmenter had already cut on its own (#5265).
 - `StreamingTsHlsSegmenter`: under `SegmentCutPolicy::AnyRap`, `MuxInput::Discontinuity` closes the open segment at the next random-access point, however short it is, and marks the segment that opens there (#5239). The mark was on the segment that held the media from before the break. A track added to the open segment just before the break is no second mark, under either policy.
 - `RtpStreamDepacketiser`: the in-progress access unit of an H.264 or H.265 track counts `rtp_packet::payload::NAL_UNIT_OVERHEAD` (56 bytes) for each NAL unit its packets hold against `RtpStreamLimits::max_au_bytes`, besides their wire size (#5206). A stream of 2-byte units in STAP-A or aggregation packets took 13 times the limit in memory (13.97 MB peak for a 1 MiB limit) and takes 0.85 times it. A real access unit has 4 NAL units at most in the fixtures, so no real stream comes near the changed limit; one that held more than the limit now ends in `Error::BufferCapExceeded` where it was reassembled before.
 - `RtpStreamDepacketiser`: the access units held by the start-of-run decode-time probe (8 to 16) and by the decode-step duration pass count against `RtpStreamLimits::max_au_bytes`, as the other held units do (#5208). Past it the oldest are released early with the depth or step measured so far, where they were held whatever their size.

@@ -1288,24 +1288,18 @@ impl StreamingTsHlsSegmenter {
     ///
     /// # Anchor recomputation
     ///
-    /// The anchor (the keyframe-cut-boundary track, normally "first video,
-    /// else first track" — `choose_anchor`) was chosen from whatever track
-    /// set existed at construction time and is deliberately **not**
-    /// reconsidered on every `add_track`, or a video track added on segment
-    /// 50 could retroactively invalidate the cut boundaries of the 49
-    /// segments already emitted. The one case this method *does* recompute
-    /// the anchor is: nothing has been cut yet (`total_segments == 0`), no
-    /// track has any sample buffered yet (every `pending` is empty — so no
-    /// cut/anchor decision has been made even provisionally), the current
-    /// anchor is not already a video track (`CodecConfig::is_video`, internal), and
-    /// the newly-added track *is* video. That exactly recovers the
-    /// construction-time rule ("first video, else first track") for the case
-    /// this issue targets: the segmenter had to be built audio-first because
-    /// video hadn't resolved (or vice versa), so by the time
-    /// `add_track(video)` runs, nothing has cut yet, hence it's safe. Every
-    /// other case (anchor already video, new track isn't video, or anything
-    /// has already been buffered/cut) keeps the existing anchor unchanged
-    /// and simply adds the track for muxing.
+    /// The anchor (the track whose access points cut the segments, normally
+    /// "first video, else first track": `choose_anchor`) stays the one it is
+    /// while it is a video track. Without a video track the new one takes over
+    /// when it is video: at once while nothing is cut or buffered, else with
+    /// its first random-access point, which closes the open segment. What the
+    /// new track delivers before that point is dropped, and until then the
+    /// segments are cut on the anchor there is.
+    ///
+    /// # Where the track starts
+    ///
+    /// A track that joins others that already play starts as far from them as
+    /// in the source.
     ///
     /// # PMT version and discontinuity
     ///

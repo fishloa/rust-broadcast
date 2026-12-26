@@ -75,7 +75,7 @@ impl Source {
 
 enum Event {
     Sample(i64, TrackId, Sample),
-    Add(i64, TrackSpec),
+    Add(i64, Box<TrackSpec>),
     Remove(i64, u32),
 }
 
@@ -115,7 +115,7 @@ fn segment(
     for event in events {
         match event {
             Event::Sample(_, track, sample) => feed(&mut seg, track, sample),
-            Event::Add(_, spec) => seg.add_track(spec).expect("add"),
+            Event::Add(_, spec) => seg.add_track(*spec).expect("add"),
             Event::Remove(_, id) => Stage::feed(
                 &mut seg,
                 MuxInput::TrackRemoved {
@@ -196,12 +196,6 @@ fn assert_in_step(out: &[i64], source: &[Event], tracks: [u32; 2], from: i64) ->
     low
 }
 
-fn announced(id: u32, source: &Source) -> TrackSpec {
-    let mut spec = source.spec.clone();
-    spec.track_id = TrackId::new(id);
-    spec
-}
-
 #[test]
 fn a_replaced_video_track_is_one_discontinuity() {
     let main = capture("ts/h264-aac.ts");
@@ -219,7 +213,7 @@ fn a_replaced_video_track_is_one_discontinuity() {
                 let case = format!("{name} at {at} {policy:?}");
                 let mut events = v1.play(0, at);
                 events.extend([Event::Remove(at, VIDEO)]);
-                events.extend([Event::Add(at, announced(NEW_VIDEO, &v2))]);
+                events.extend([Event::Add(at, Box::new(v2.spec.clone()))]);
                 events.extend(v2.play(at, 14_000));
                 events.extend(a1.play(0, 14_000));
                 let first_key = v2.play(at, 14_000).into_iter().find_map(|e| match e {
@@ -419,7 +413,7 @@ fn the_new_track_takes_the_pid_of_the_one_before() {
         let video = Source::new(&media, true, id);
         if turn > 0 {
             events.push(Event::Remove(from, id - 10));
-            events.push(Event::Add(from, video.spec.clone()));
+            events.push(Event::Add(from, Box::new(video.spec.clone())));
         }
         events.extend(video.play(from, from + 6_000));
     }
