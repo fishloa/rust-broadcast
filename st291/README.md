@@ -45,13 +45,14 @@ SMPTE ST 2038) or as an RTP stream (SMPTE ST 2110-40 IP facilities).
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|----------|---------|-----------------|--------|-------|
-| SMPTE ST 2038 - Carriage of Ancillary Data Packets in an MPEG-2 Transport Stream | 2021 (vendored, verified) | Section 4.1 Table 1 `anc_data_descriptor` (tag `0xC4`), `"VANC"` registration descriptor identifier `0x56414E43`, `stream_type` `0x06`; section 4.2 Table 2 ANC data PES packet | Full | PES header parsed inline; fixed/reserved bits validated (`Error::ReservedBits`); PTS of 2^33 or more rejected |
-| IETF RFC 8331 - RTP Payload for SMPTE ST 291-1 Ancillary Data | Feb 2018 | Section 2 / 2.1 payload header and ANC packet list, `F` field, `Length`/`ANC_Count` cross-validation; section 3.1/4 media type + default 90 kHz clock rate constants | Full (wire format) | Not the SDP/session layer. `F == 0b01` parses (reported as `FieldSense::Invalid`) |
-| SMPTE ST 2110-40 - SMPTE ST 291-1 Ancillary Data over RTP | 2023 (vendored) | Normatively builds on RFC 8331 | Partial | The implementation is grounded in RFC 8331; the 2023 text has not been line-audited against the code (unverified delta) |
-| SMPTE ST 291-1 - Ancillary Data Packet and Space Formatting (explicit validation) | 2011 (vendored, `ST 291:2011`) | Sections 6.1/6.2/6.4/6.5 DID/SDID/DBN/DC parity (`AncContent::has_valid_parity`/`verify_parity`), 6.7 checksum, `AncContent::validate`/`AncPacket::validate` -> `ValidationReport`; see `private/specs-verified/smpte/st291/anc_parity_checksum.md` | Full (word-level rules) | Opt-in; parse stays tolerant. UDWs carry no parity rule (section 6.6) |
-| SMPTE ST 291-1 - Ancillary Data Packet and Space Formatting | 2011 (vendored, `ST 291:2011`) | 10-bit parity rule and `Checksum_Word` | Partial | Derived from RFC 8331 section 2.1, which reproduces the rule; the ANC *space* formatting (SDI HANC/VANC, EDH) is out of scope |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE ST 2038:2021 (ANC data in MPEG-2 TS) | The `anc_data_descriptor` (tag `0xC4`), the `"VANC"` registration descriptor, and the ANC data PES packet: PTS, flags and every ANC packet with line, horizontal offset, DID, SDID and user data words (§4.1 Table 1, §4.2 Table 2); reserved bits are checked, a PTS of 2^33 or more is refused | both | none known (not compared with the text) |
+| IETF RFC 8331 (Feb 2018) | The RTP payload: extended sequence number, field sense, and every ANC packet with `C`, line, horizontal offset, `S`, stream number and content; `Length` and `ANC_Count` cross-checked; media type and default 90 kHz clock rate constants (§2, §3.1, §4) | both | The SDP and session layer; an `F` of `0b01` is read and reported as `FieldSense::Invalid` |
+| SMPTE ST 2110-40:2023 | The RFC 8331 payload as ST 2110-40 builds on it | both | The code is grounded in RFC 8331 and not compared line by line with the 2023 text; the SDP and session layer |
+| SMPTE ST 291-1:2011 | The ANC packet core: DID, SDID, data count, user data words, checksum; opt-in validation of DID, SDID and data count parity, data count against the words, and the checksum (§6.1 to §6.5, §6.7) | check | The word parity of user data words (§6.6 sets no rule for them); parse stays tolerant |
+
+By design: no ANC space formatting in SDI (ST 292, ST 424 HANC and VANC word packing, EDH), no RTP fixed header (crate `rtp-packet`).
 
 ## Features
 

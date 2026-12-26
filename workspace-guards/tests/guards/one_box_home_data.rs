@@ -134,7 +134,6 @@ pub const TABLE: &[Crate] = &[
     plain("mpeg-ps"),
     plain("mpeg-ts"),
     plain("multimux"),
-    plain("multimux-cli"),
     plain("playout-runtime"),
     plain("rdd29"),
     plain("rist-runtime"),

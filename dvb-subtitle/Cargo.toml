@@ -30,7 +30,7 @@ mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
 # TS framing for the continuity-carrying PES reassembly in the fixture tests.
 mpeg-ts = { path = "../mpeg-ts", version = "0.12.2" }
 # PMT subtitling descriptors in the capture decoder tests.
-dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
+dvb-si = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts"] }
 # CLI parsing for the `decode_display_set` and `object_runs` examples.
 clap       = { workspace = true, features = ["derive"] }
 test-alloc = { path = "../test-alloc" }

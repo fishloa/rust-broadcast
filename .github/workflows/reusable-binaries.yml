@@ -30,7 +30,7 @@ on:
         required: true
         type: string
       bin:
-        description: Binary target name (may differ from the crate, e.g. multimux-cli -> multimux).
+        description: Binary target name (may differ from the crate, e.g. a crate whose binary has another name).
         required: true
         type: string
       features:

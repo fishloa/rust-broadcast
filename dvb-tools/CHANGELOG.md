@@ -1,10 +1,20 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `dump` prints the content of a `linkage_descriptor`: the linked service and the typed software update, IP/MAC notification, downloadable font or Native IP data, or that the bytes do not follow their standard.
+- `dump` prints the `data_broadcast_id` and the typed selector of `data_broadcast_descriptor` and `data_broadcast_id_descriptor`.
+- `dump` prints the MuxCode entries, the M4Mux buffer sizes and the `audioSpecificConfig()` of the MPEG-4 descriptors.
+- `dump` prints what the AC-4 descriptor says: channel mode, dialogue enhancement, and for each presentation its channel layout, languages and dialogue enhancement (#5270).
 
 ### Fixed
 
 - A closed output pipe (`dvb-tools ... | head`) ends the tool quietly with success instead of panicking in `println!`, through `broadcast_common::cli_pipe::quiet_on_closed_pipe` (#5277).
+
+### Changed
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 
 ## [17.4.0] - 2026-12-19
 

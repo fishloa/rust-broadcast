@@ -435,9 +435,13 @@ pub(super) fn ac4_dsi_from_descriptors(descriptors: &[u8]) -> Option<Vec<u8>> {
             let body =
                 <dvb_si::descriptors::extension::Ac4 as broadcast_core::Parse>::parse(selector)
                     .ok()?;
-            let dsi = body.toc?;
-            Ac4FrameTiming::from_dsi(dsi).ok()?;
-            Some(dsi.to_vec())
+            let dsi = match body.dsi() {
+                dvb_si::descriptors::extension::Ac4Dsi::Typed(typed) => typed.to_bytes().ok()?,
+                dvb_si::descriptors::extension::Ac4Dsi::Unparsed { bytes, .. } => bytes.to_vec(),
+                _ => return None,
+            };
+            Ac4FrameTiming::from_dsi(&dsi).ok()?;
+            Some(dsi)
         })
 }
 
@@ -478,15 +482,23 @@ pub(super) fn ac4_signalled_by_descriptors(descriptors: &[u8]) -> bool {
         })
 }
 
+/// The last AC-4 `bitstream_version` whose presentations are
+/// `ac4_presentation_info()` (ETSI TS 103 190-2 §6.3.2.1.1, Table 51).
+const AC4_BITSTREAM_VERSION_WITHOUT_DSI_V1: u8 = 1;
+
 /// The `ac4_dsi_v1()` built from the `ac4_toc()` of the first sync frame in
 /// `latest` (ETSI TS 103 190-2 Annex E; `ac4_toc` §6.2.1): the AC-4 track
 /// configuration when the PMT carries no `ac4_dsi` (ETSI TS 101 154 §6.6/§6.7
 /// makes the descriptor's DSI optional; the TOC of every frame carries the
-/// same information).
+/// same information). `None` for a `bitstream_version` 0 or 1 TOC: its
+/// presentations have no record in the `ac4_dsi_v1()` built here.
 pub(super) fn ac4_dsi_from_toc(latest: &[u8]) -> Option<Vec<u8>> {
     let frames = broadcast_bitstream::ac4_syncframe::split_syncframes(latest);
     let frame = frames.first()?;
     let toc = broadcast_bitstream::ac4_toc::Ac4Toc::parse(frame.raw_frame()).ok()?;
+    if toc.header().bitstream_version() <= AC4_BITSTREAM_VERSION_WITHOUT_DSI_V1 {
+        return None;
+    }
     let dsi = broadcast_bitstream::ac4_dsi::Ac4DsiV1::from_toc(&toc)
         .into_dsi()
         .to_bytes()
@@ -510,5 +522,22 @@ pub(super) fn data_carriage(stream_type: u8) -> DataCarriage {
         | STREAM_TYPE_DSMCC_SYNC_DOWNLOAD
         | STREAM_TYPE_SCTE35 => DataCarriage::Sections,
         _ => DataCarriage::Pes,
+    }
+}
+
+#[cfg(test)]
+mod ac4_toc_tests {
+    use super::*;
+    use broadcast_bitstream::ac4_syncframe::build_syncframe;
+    use broadcast_bitstream::ac4_toc::Ac4Toc;
+
+    #[test]
+    fn a_version_0_toc_gives_no_dsi() {
+        // bitstream_version 0, one single-substream stereo presentation.
+        let raw = [0x00, 0x03, 0x74, 0x00, 0x04, 0x01, 0x00];
+        let toc = Ac4Toc::parse(&raw).expect("a bitstream_version 0 TOC");
+        assert_eq!(toc.presentation_infos().len(), 1);
+        let frame = build_syncframe(&raw).expect("a sync frame");
+        assert_eq!(ac4_dsi_from_toc(&frame), None);
     }
 }

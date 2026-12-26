@@ -54,9 +54,13 @@ Pages: [coverage by clause](https://github.com/fishloa/rust-broadcast/blob/main/
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| DASH-IF CPIX (also ETSI TS 103 799) | 2.3 (TS 103 799 V1.1.1) | §5.2 document structure, §6.1 delivery data and key protection | Full for the modelled lists; signatures recorded only. Clause table: [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) |
+| DASH-IF CPIX 2.3, also ETSI TS 103 799 V1.1.1 | The six lists: delivery data (X509 certificate, document key, MAC method), content keys (plain or encrypted), DRM systems (PSSH, ContentProtection, HLS, Smooth, HDS signalling), key periods, usage rules with all five filters, update history (sections 5.2 and 6.1) | both | PSKC elements other than the key secret and its MAC; a usage rule with a filter CPIX does not define is kept and cannot be applied |
+| DASH-IF CPIX 2.3, section 6.1.3 | `ds:Signature`: its id and reference URI | read | signing and verifying; the writer never emits a signature |
+| DASH-IF CPIX 2.3, sections 6.1.2 and 6.1.4 | Content-key decryption: AES-256-CBC with HMAC-SHA512, from caller-supplied delivery data | decrypt | encrypting a content key |
+
+By design: no licence fetch, no media playback. The clause table is in [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md).
 
 ## Feature flags
 

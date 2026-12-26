@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux)
 [![docs.rs](https://img.shields.io/docsrs/multimux)](https://docs.rs/multimux)
 
-Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven network ingest transports (RTSP, RTP, TS over UDP, TS over HTTP, HLS pull, DASH pull, Smooth pull, RTMP, WHIP, DASH-IF ingest, SRT), a file, or a `Custom` plug-in, and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate; the `multimux` binary is `multimux-cli`.
+Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven network ingest transports (RTSP, RTP, TS over UDP, TS over HTTP, HLS pull, DASH pull, Smooth pull, RTMP, WHIP, DASH-IF ingest, SRT), a file, or a `Custom` plug-in, and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate with the `multimux` program (feature `cli`).
 
 ```text
   RTSP   ─┐                                          ┌─▶  LL-HLS   (media.m3u8 + parts, fMP4)
@@ -44,21 +44,21 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 
 CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E. ISO/IEC 23000-19 is not held beyond partial previews and no clause of it is claimed.
 
-| Standard | Edition | Scope here | Status | Notes |
-|---|---|---|---|---|
-| IETF HLS 2nd edition `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (vendored) | LL-HLS output: parts, preload hint, blocking reload (§6.2.5.2), server control; HLS pull input (incl. `METHOD=AES-128` segment decryption; other methods fail with a typed error) | Partial | Playlist Delta Updates (`_HLS_skip=YES`, proved by `origin_hls_skip::hls_skip_yes_returns_ext_x_skip`) and `EXT-X-RENDITION-REPORT` for the split-audio and I-frame playlists (`split_audio::split_audio_each_playlist_carries_rendition_reports`, `origin_iframe::iframe_rendition_report_uses_configured_playlist_name`) are served; see `hls-runtime` |
-| IETF RFC 8216 HLS | RFC 8216 (vendored) | Classic TS-segment HLS output (`ts_hls`), catch-up playlists | Full for the served shape | |
-| ISO/IEC 23009-1 MPEG-DASH, ETSI TS 103 285 | ISO/IEC 23009-1:2026 not vendored (edition unverified); TS 103 285 v1.4.1 vendored | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`), DASH pull incl. `SegmentTimeline` | Partial | Chunked-transfer LL-DASH |
-| Microsoft MS-SSTR Smooth Streaming | Vendored | Smooth output and pull | Partial | H.264 and AAC only |
-| IETF RFC 2326 RTSP 1.0 | RFC 2326 (vendored) | RTSP pull (`rtsp`, `rtsps://`) and RTSP push (ANNOUNCE/RECORD; `rtsp`, `rtsps://`) | Partial | Via `rtsp-runtime` |
-| Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
-| SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | Encryption with a passphrase, AES-128/192/256 (§6); no rendezvous, no bonding |
-| IETF RFC 9725 WHIP, `draft-ietf-wish-whep` | RFC 9725; WHEP draft -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart | Partial | RFC 8445/5764/3711 via `webrtc-runtime` |
-| DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver (`dashif_ingest`) and sender (`dashif_cmaf_push` output); no TLS on the listener (terminate at a proxy), no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
-| DASH-IF Live Media Ingest 1.3 (Interface-2, DASH and HLS ingest) | 1 Sep 2026 (transcribed) | `dashif_interface2` input: PUT/POST/DELETE of manifests and media objects held and served back as received, Table 6 extensions and media types, §5.3 status codes, §7.3.4 order report; `dashif_push` output: the route's fMP4 segments uploaded as an HLS presentation in the §7.3.4 order with the §7.1.3 retry rules | Partial | No TLS on the listener; see [Interface-2](#dash-if-interface-2) |
-| IETF RFC 3550 RTP, RFC 6184 | As numbered | Raw RTP/UDP ingest with SDP, low-delay H.264 and one-AAC-AU-per-packet depayload, in-order only | Partial | |
-| ISO/IEC 13818-1 MPEG-2 TS | 08/2023 (vendored) | TS over UDP, HTTP and SRT; TS output via `ts_hls` and push | Full for carriable codecs | |
-| IETF RFC 7617 / 7616 / 6750 / 7235 | Not vendored, unverified here | Pull-side client auth and output-side verify, via `broadcast-auth` | Full | Digest is MD5 `qop=auth` only |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF `draft-pantos-hls-rfc8216bis` -22 (1 May 2026) | LL-HLS output: parts, preload hint, blocking reload (section 6.2.5.2), server control, delta updates (`_HLS_skip=YES`, proved by `origin_hls_skip::hls_skip_yes_returns_ext_x_skip`), `EXT-X-RENDITION-REPORT` for the split-audio and I-frame playlists (`split_audio::split_audio_each_playlist_carries_rendition_reports`, `origin_iframe::iframe_rendition_report_uses_configured_playlist_name`); HLS pull input with `METHOD=AES-128` segment decryption (see `hls-runtime`) | both | other key methods fail with a typed error |
+| IETF RFC 8216 | Classic TS-segment HLS output (`ts_hls`) and catch-up playlists | write | none known (not compared with the text) |
+| ISO/IEC 23009-1 (edition not recorded here), ETSI TS 103 285 v1.4.1 | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`); DASH pull including `SegmentTimeline` | both | low latency in the DASH pull (it plays whole segments) |
+| Microsoft MS-SSTR | Smooth output and pull | both | codecs other than H.264 and AAC |
+| IETF RFC 2326 (RTSP 1.0) | RTSP pull (`rtsp`, `rtsps://`) and push (ANNOUNCE and RECORD), through `rtsp-runtime` | client | see `rtsp-runtime` |
+| Adobe RTMP 1.0 | RTMP publish ingest, RTMP push (`rtmps://` over TLS), through `rtmp-runtime` | server and client | playing (pull) |
+| SRT `draft-sharabayko-srt-01` | SRT caller and listener ingest, SRT push as caller, encrypted with a `passphrase` | both | rendezvous; push as listener; bonding |
+| IETF RFC 9725 (WHIP), `draft-ietf-wish-whep` -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart; transport through `webrtc-runtime` | server | codecs other than H.264 on WHIP |
+| DASH-IF Live Media Ingest 1.3 (1 Sep 2026), Interface-1 (CMAF ingest) | Receiver (`dashif_ingest` input) and sender (`dashif_cmaf_push` output): HTTP/1.1 POST and PUT of MPD, CMAF headers and segments or chunks, HTTP chunked and gzip request bodies, Basic, Digest and Bearer auth, the section 5.3 status codes (see [DASH-IF ingest](#dash-if-live-media-ingest)) | both | TLS on the listener (terminate at a proxy); redundant-source failover |
+| DASH-IF Live Media Ingest 1.3, Interface-2 (DASH and HLS ingest) | `dashif_interface2` input: PUT, POST and DELETE of manifests and media objects held and served back as received, the Table 6 extensions and media types, section 5.3 status codes, the section 7.3.4 order report; `dashif_push` output: fMP4 segments uploaded as an HLS presentation in the section 7.3.4 order with the section 7.1.3 retry rules (see [Interface-2](#dash-if-interface-2)) | both | TLS on the listener |
+| IETF RFC 3550 (RTP), RFC 6184 | Raw RTP/UDP ingest with SDP, low-delay H.264 and one-AAC-AU-per-packet depayload | read | out-of-order packets (in order only) |
+| ISO/IEC 13818-1 (08/2023) | TS over UDP, HTTP and SRT in; TS out through `ts_hls` and push | both | codecs a TS cannot carry |
+| IETF RFC 7617, 7616, 6750, 7235 (editions not held) | Pull-side client auth and output-side verify, through `broadcast-auth` | client and server | Digest other than MD5 `qop=auth` |
 
 ## Checked against outside implementations
 
@@ -145,7 +145,7 @@ let config: Config = serde_json::from_str(json).unwrap();
 assert!(config.validate().is_err(), "unauthenticated non-loopback RTMP needs allow_open_ingest");
 ```
 
-From the shell (the `multimux` binary from `multimux-cli`):
+From the shell (the `multimux` program, `cargo install multimux`):
 
 ```bash
 multimux --rtsp rtsp://cam.local/stream --name cam1     # one camera
@@ -165,6 +165,10 @@ refused by name: the log carries the curve, the session ends, and
 Use an OpenSSL-built peer.
 
 ## Damage reports
+
+Why a source does not deliver (a refused login, a wrong path, no answer) is
+`source_error` in the admin route status, in the log, and counted as
+`multimux_source_failures_total{route,cause}`.
 
 Every input's reports are counted as `multimux_source_damage_total`, labelled
 `route`, `source` (the input kind, e.g. `hls_pull`, `rtmp`), `kind` and
@@ -937,7 +941,7 @@ One ingest architecture for every input: `media-plane`'s `Dialer` (the inputs th
 
 ## Related crates
 
-`multimux-cli` (the `multimux` binary). Built on `transmux` (depayload, segmentation, DASH and Smooth packaging), `media-plane` (ingest drivers, `Trunk`, egress shapes), `hls-runtime` (LL-HLS origin and HLS pull), `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `webrtc-runtime` (features `whip`, `whep`), `broadcast-auth`, `broadcast-hls`, `container-probe` (file input detection) and `rtp-packet`.
+The `multimux` program (feature `cli`). Built on `transmux` (depayload, segmentation, DASH and Smooth packaging), `media-plane` (ingest drivers, `Trunk`, egress shapes), `hls-runtime` (LL-HLS origin and HLS pull), `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `webrtc-runtime` (features `whip`, `whep`), `broadcast-auth`, `broadcast-hls`, `container-probe` (file input detection) and `rtp-packet`.
 
 ## MSRV and licence
 

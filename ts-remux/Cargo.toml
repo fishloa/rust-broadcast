@@ -14,7 +14,7 @@ readme       = "README.md"
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 mpeg-ts   = { path = "../mpeg-ts",  version = "0.12.2", default-features = false }
-dvb-si    = { path = "../dvb-si",   version = "17.4.0", default-features = false, features = ["ts"] }
+dvb-si    = { path = "../dvb-si",   version = "17.5.0", default-features = false, features = ["ts"] }
 thiserror = { version = "2", default-features = false }
 clap      = { workspace = true, optional = true, features = ["derive"] }
 
@@ -32,7 +32,7 @@ required-features = ["cli"]
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
 test-alloc = { path = "../test-alloc" }
-dvb-conformance = { path = "../dvb-conformance", version = "17.4.0" }
+dvb-conformance = { path = "../dvb-conformance", version = "17.5.0" }
 
 [package.metadata.docs.rs]
 all-features = true

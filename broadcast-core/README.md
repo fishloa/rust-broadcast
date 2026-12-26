@@ -80,7 +80,7 @@ Every module is listed in [docs/MODULES.md](https://github.com/fishloa/rust-broa
 
 ## Standards
 
-None as a wire format. `cenc::CencScheme` names the four protection schemes (`cenc`, `cens`, `cbc1`, `cbcs`) that the `schm` box of ISO/IEC 14496-12:2026 §13.4.6 carries. Status: Label-only.
+None as a wire format. `cenc::CencScheme` names the four protection schemes (`cenc`, `cens`, `cbc1`, `cbcs`) that the `schm` box of ISO/IEC 14496-12:2026 §13.4.6 carries; the names only.
 
 ## Feature flags
 

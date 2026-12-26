@@ -28,6 +28,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - `tls::TlsIdentity` takes a PKCS#1 (`RSA PRIVATE KEY`) or SEC1 (`EC PRIVATE KEY`) key as well as a PKCS#8 one (#5254).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
@@ -36,6 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Behaviour change: a request of the server is answered; it was dropped without a word, so a camera that asks with `OPTIONS` or `GET_PARAMETER` whether its client is still there could end the session. `OPTIONS` and an empty `GET_PARAMETER` or `SET_PARAMETER` get a `200`, one that asks for parameters a `451`, and `ANNOUNCE`, `REDIRECT` and other methods a `501` (RFC 2326 §10, §11.3). `AsyncRtspClient` writes the answer itself; who drives a `ClientSession` writes the `response` of the new event (#5286).
+- A `401` without a `WWW-Authenticate` that answers a request already sent again with credentials is reported as the answer it is (`ClientEvent::Response`, in 2.0 the request's own answer) instead of ending the connection with `MissingAuthChallenge` (2.0: `CredentialsWithheld`) (#5276). gortsplib refuses a wrong password this way.
 - A request of `AsyncRtspClient` waits at most `Timeouts::read_idle` for its response, whatever the server sends meanwhile (#5227). A server that kept sending interleaved frames held the call for ever: one frame a second, still waiting after 40 s with a limit of 3 s. Each authentication retry has a limit of its own, and the retries stay bounded by `RtspLimits::max_auth_retries`. The limit runs from the request, so one sent after a silence longer than `read_idle` no longer times out at once.
 - `v2::Server`: the linger of a connection without a session (`Rtsp2ServerTimings::linger`) runs from the accept or from the last request that was let in, not from the last byte, so a byte or a refused request every few seconds no longer holds a slot for ever (#5183). A half-received message is timed by `message_timeout` between its pieces and, on a connection without a session, by the new `Rtsp2ServerTimings::message_limit` (`with_message_limit`, 300 s in `rfc7826()`: 256 KiB at 1 KiB/s) from its first byte to its last, so a byte every few seconds of a valid request no longer holds a slot for days.
 - `v2::Client` answers a Digest challenge that offers only `qop=auth-int` with the body of the request in the digest (RFC 7616 §3.4.3); before, it took every body for empty.

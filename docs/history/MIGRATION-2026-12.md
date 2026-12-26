@@ -21,7 +21,7 @@ setters, and it is a required argument of the constructor or parse function
 that uses it (see section 18 for why a struct literal no longer compiles). Where a bound has
 no sensible "none", there is no `Option`/`None` meaning unlimited; a caller
 that really wants an unreachable bound states one. The application crates
-(`multimux`, `multimux-cli`, `transmux`'s CLI, `media-doctor`'s CLI,
+(`multimux`, `transmux`'s CLI, `media-doctor`'s CLI,
 `dvb-tools`, `ts-fix`) hold today's numbers as their own documented defaults,
 so their configuration files behave as before.
 

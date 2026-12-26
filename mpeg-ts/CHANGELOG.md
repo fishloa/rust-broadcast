@@ -9,6 +9,10 @@
 
 - `ts_dup` states the rule of duplicate packets in our own words (#5286).
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ## [0.12.2] - 2026-12-19
 ### Added
 

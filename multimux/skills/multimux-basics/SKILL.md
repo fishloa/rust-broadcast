@@ -1,6 +1,6 @@
 ---
 name: multimux-basics
-description: Use when writing Rust code that embeds the multimux crate as a live media origin (configuring routes in JSON, serving LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up, the runtime admin API, the scheme plugin registry), or when running the multimux-cli binary pointed at a config file.
+description: Use when writing Rust code that embeds the multimux crate as a live media origin (configuring routes in JSON, serving LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up, the runtime admin API, the scheme plugin registry), or when running the multimux program pointed at a config file.
 ---
 
 # multimux basics
@@ -210,9 +210,9 @@ curl -X POST http://127.0.0.1:9090/admin/reload
 `push_outputs`, with the last error (`multimux/docs/COVERAGE.md`, "Push output
 status").
 
-## multimux-cli quick start
+## Program quick start
 
-The binary is the separate `multimux-cli` crate. Its flags reach a single RTSP
+`cargo install multimux` installs the program (feature `cli`). Its flags reach a single RTSP
 route; everything else goes through `--config`:
 
 ```bash
@@ -220,7 +220,7 @@ multimux --rtsp rtsp://cam.local/stream --name cam1     # one camera
 curl http://0.0.0.0:8080/cam1/master.m3u8
 multimux --config routes.json                           # many routes
 ```
-(`multimux/README.md`, "Quick start"; `multimux-cli/src/main.rs` module doc
+(`multimux/README.md`, "Quick start"; `multimux/src/cli.rs` module doc
 has the same shape plus the `--srt-push`/`--rtmp-push`/`--rtsp-push`
 shorthands.)
 

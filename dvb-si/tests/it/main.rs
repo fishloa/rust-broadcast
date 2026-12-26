@@ -4,6 +4,7 @@ mod biop_fixture;
 mod bit_shortfall_units;
 mod carousel_fixture;
 mod collect;
+mod companion_descriptor_content;
 mod content_genre_table;
 mod convention_audit;
 mod demux;
