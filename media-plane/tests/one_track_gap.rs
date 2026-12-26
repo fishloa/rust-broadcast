@@ -2,7 +2,6 @@
 //! gap (issue #5260). Times are read from the produced media, never from a playlist.
 #![cfg(feature = "std")]
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +22,7 @@ use test_harness::collect::{
     CollectMode, Collected, CollectedTrack, RtpTestInput, RtpTestStream, media_from_flv,
     media_from_mp4, media_from_rtp, media_from_ts,
 };
+use test_harness::values::nz;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{Container, Sample, SegmentCutPolicy, TrackSpec};
 
@@ -35,10 +35,6 @@ const LENGTH_S: f64 = 80.0;
 const REORDER_S: f64 = 0.4;
 /// A track that lost no whole sample may be this far from the other: less than one video frame.
 const IN_SYNC_S: f64 = 0.045;
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
 
 fn dts(sample: &Sample) -> i64 {
     sample.timing.and_then(|t| t.dts()).expect("a decode time")
