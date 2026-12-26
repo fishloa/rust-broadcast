@@ -1809,7 +1809,6 @@ fn round_trip_multivariant_playlist_with_new_872_tags() {
         }],
         iframe_variants: vec![],
         extra_tags: vec![],
-        diagnostics: Vec::new(),
     };
     assert_eq!(
         pl.computed_version(),

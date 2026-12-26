@@ -395,6 +395,21 @@ impl MasterPlaylist {
         Self::parse_detailed(input, limits, options).map(TolerantMasterPlaylist::into_playlist)
     }
 
+    /// Parse a Multivariant Playlist and return what [`Self::parse`] tolerated
+    /// as [`ParseDiagnostic`]s (a second `#EXT-X-VERSION`, RFC 8216bis
+    /// §4.4.1.2, reported as [`ParseDiagnosticKind::DuplicateVersion`]).
+    ///
+    /// # Errors
+    /// As [`Self::parse`].
+    pub fn parse_with_diagnostics(
+        input: &str,
+        limits: &crate::limits::Limits,
+    ) -> Result<(Self, Vec<ParseDiagnostic>)> {
+        let parsed = Self::parse_detailed(input, limits, &MasterPlaylistParseOptions::strict())?;
+        let diagnostics = parsed.diagnostics().to_vec();
+        Ok((parsed.into_playlist(), diagnostics))
+    }
+
     /// Parse a Multivariant Playlist tolerantly, keeping each source tag's
     /// line and raw attributes available through
     /// [`TolerantMasterPlaylist::media_source`],
@@ -798,11 +813,11 @@ impl MasterPlaylist {
                 session_data,
                 session_keys,
                 content_steering,
-                diagnostics,
             },
             media_sources,
             variant_sources,
             iframe_sources,
+            diagnostics,
         ))
     }
 

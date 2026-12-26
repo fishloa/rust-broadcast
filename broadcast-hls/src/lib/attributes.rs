@@ -1876,10 +1876,6 @@ pub struct MasterPlaylist {
     /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6, issue #872) — at most
     /// one per Playlist.
     pub content_steering: Option<ContentSteering>,
-    /// A second `#EXT-X-VERSION` line that [`Self::parse`] accepted with a
-    /// [`ParseDiagnosticKind::DuplicateVersion`] report (RFC 8216bis §4.4.1.2).
-    /// Empty for a playlist built in code.
-    pub diagnostics: Vec<ParseDiagnostic>,
 }
 
 /// One entry's wire metadata, parallel to the typed model.
@@ -1928,6 +1924,7 @@ pub struct TolerantMasterPlaylist {
     media: Vec<SourceMeta>,
     variants: Vec<SourceMeta>,
     iframe_variants: Vec<SourceMeta>,
+    diagnostics: Vec<ParseDiagnostic>,
 }
 
 impl TolerantMasterPlaylist {
@@ -1936,13 +1933,23 @@ impl TolerantMasterPlaylist {
         media: Vec<SourceMeta>,
         variants: Vec<SourceMeta>,
         iframe_variants: Vec<SourceMeta>,
+        diagnostics: Vec<ParseDiagnostic>,
     ) -> Self {
         Self {
             playlist,
             media,
             variants,
             iframe_variants,
+            diagnostics,
         }
+    }
+
+    /// Defects of the text that were tolerated (a second `#EXT-X-VERSION`,
+    /// RFC 8216bis §4.4.1.2, reported as
+    /// [`ParseDiagnosticKind::DuplicateVersion`]).
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ParseDiagnostic] {
+        &self.diagnostics
     }
 
     /// The typed model.

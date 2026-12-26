@@ -1395,15 +1395,16 @@ fn a_second_ext_x_version_is_parsed_and_reported() {
 
     let master = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-VERSION:4\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
-    let parsed = broadcast_hls::MasterPlaylist::parse(master, &crate::support::limits())
-        .expect("still parsed");
+    let (parsed, diagnostics) =
+        broadcast_hls::MasterPlaylist::parse_with_diagnostics(master, &crate::support::limits())
+            .expect("still parsed");
     assert_eq!(parsed.version, 4);
-    let kinds: Vec<_> = parsed.diagnostics.iter().map(|d| d.kind).collect();
+    let kinds: Vec<_> = diagnostics.iter().map(|d| d.kind).collect();
     assert_eq!(
         kinds,
         vec![broadcast_hls::ParseDiagnosticKind::DuplicateVersion]
     );
-    assert_eq!(parsed.diagnostics[0].line_no, 3);
+    assert_eq!(diagnostics[0].line_no, 3);
 }
 
 #[test]
