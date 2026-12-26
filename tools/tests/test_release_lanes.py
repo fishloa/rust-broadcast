@@ -25,6 +25,7 @@ ABSORBED: dict[str, str] = {
     "rtcp-packet": "rtp-packet",
     "tshttp-runtime": "broadcast-client",
     "mp4-emsg": "isobmff",
+    "multimux-cli": "multimux",
 }
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
@@ -140,7 +141,7 @@ def _planned():
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 67, [p.name for p in LANES]
+    assert len(LANES) == 66, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"
@@ -250,7 +251,7 @@ def test_every_planned_tag_matches_exactly_one_lane_glob():
         capture_output=True, text=True, check=True,
     ).stdout.split()
     globs = [_glob(p) for p in LANES] + [_glob(WF / "release.yml")]
-    assert len(tags) == 48
+    assert len(tags) == 47
     for t in tags:
         hits = [g for g in globs if fnmatch.fnmatchcase(t, g)]
         assert len(hits) == 1, f"tag {t} matches {hits}"
@@ -311,7 +312,7 @@ def test_package_check_workflow_is_manual_only_and_runs_the_package_step():
         "**(d) Yank vs patch-republish.**",
         "**(e) Rate limits and the three-tag rule.**",
         "Published-dependency consistency",
-        "attach-binaries.yml -f tag=media-doctor-v0.11.0",
+        "attach-binaries.yml -f tag=multimux-cli-v0.11.0",
         "zenith-tv",
         "axis-origin",
         "migration-notes-downstream.md",

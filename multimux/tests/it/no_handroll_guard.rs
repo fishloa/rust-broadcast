@@ -259,8 +259,10 @@ fn production_code_never_prints_to_stderr() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut hits = Vec::new();
     for path in workspace_guards::rs_files(&src) {
+        // The program prints its own start-up failure for its user, on stderr.
         if path.to_string_lossy().contains("/seam_tests/")
             || path.to_string_lossy().ends_with("/test_support.rs")
+            || path.to_string_lossy().ends_with("/cli.rs")
         {
             continue;
         }
