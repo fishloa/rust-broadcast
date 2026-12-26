@@ -20,7 +20,7 @@
 //! parts).
 //!
 //! Where the source's timeline breaks, the leader goes on with its own
-//! ([`Turn`]). A follower reads the boundaries and the audio after the break on
+//! (`Turn`). A follower reads the boundaries and the audio after the break on
 //! the leader's timeline, so each segment holds the audio of the leader's
 //! segment with the same number, whichever way the source's clock went and
 //! whichever track brings the break first.
