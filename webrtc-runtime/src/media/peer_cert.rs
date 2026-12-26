@@ -1,6 +1,7 @@
-//! The public-key curve of the certificate a DTLS peer presents in its first
-//! flight, read before the handshake runs so a curve `rtc-dtls` cannot verify
-//! is reported by name (issue #4610).
+//! What a DTLS peer's plaintext handshake flight says before `rtc-dtls` reads
+//! it: how long its messages are (issue #5226), and the public-key curve of its
+//! certificate, so a curve `rtc-dtls` cannot verify is reported by name (issue
+//! #4610).
 //!
 //! `rtc-dtls` tells P-256 from P-384 by key length alone and checks any other
 //! ECDSA signature as P-256, so a peer whose certificate is on secp224r1 (a
@@ -36,49 +37,75 @@ const NAMED_CURVES: &[(&str, &str)] = &[
     ("1.3.36.3.3.2.8.1.1.13", "brainpoolP512r1"),
 ];
 
-pub(crate) fn unsupported_curve_in_datagram(datagram: &[u8]) -> Option<String> {
-    let mut records = Reader::new(datagram);
-    while records.remaining() > 0 {
-        let content_type = records.u8("record content type").ok()?;
-        records.skip(PROTOCOL_VERSION_LEN, "record version").ok()?;
-        let epoch = records.u16("record epoch").ok()?;
-        records
-            .skip(SEQUENCE_NUMBER_LEN, "record sequence number")
-            .ok()?;
-        let length = usize::from(records.u16("record length").ok()?);
-        let body = records.bytes(length, "record body").ok()?;
-        if content_type == CONTENT_TYPE_HANDSHAKE
-            && epoch == INITIAL_EPOCH
-            && let Some(curve) = unsupported_curve_in_handshakes(body)
-        {
-            return Some(curve);
-        }
-    }
-    None
+struct Fragment<'a> {
+    msg_type: u8,
+    length: u32,
+    offset: u32,
+    body: &'a [u8],
 }
 
-fn unsupported_curve_in_handshakes(records_body: &[u8]) -> Option<String> {
-    let mut messages = Reader::new(records_body);
-    while messages.remaining() > 0 {
+/// The bodies of the epoch-0 handshake records of `datagram`, up to the first malformed record.
+fn handshake_records(datagram: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut records = Reader::new(datagram);
+    core::iter::from_fn(move || {
+        while records.remaining() > 0 {
+            let content_type = records.u8("record content type").ok()?;
+            records.skip(PROTOCOL_VERSION_LEN, "record version").ok()?;
+            let epoch = records.u16("record epoch").ok()?;
+            records
+                .skip(SEQUENCE_NUMBER_LEN, "record sequence number")
+                .ok()?;
+            let length = usize::from(records.u16("record length").ok()?);
+            let body = records.bytes(length, "record body").ok()?;
+            if content_type == CONTENT_TYPE_HANDSHAKE && epoch == INITIAL_EPOCH {
+                return Some(body);
+            }
+        }
+        None
+    })
+}
+
+/// The handshake fragments of one record, up to the first malformed one.
+fn fragments(record: &[u8]) -> impl Iterator<Item = Fragment<'_>> {
+    let mut messages = Reader::new(record);
+    core::iter::from_fn(move || {
         let msg_type = messages.u8("handshake type").ok()?;
         let length = messages.u24("handshake length").ok()?;
         messages
             .skip(HANDSHAKE_MESSAGE_SEQ_LEN, "handshake message_seq")
             .ok()?;
-        let fragment_offset = messages.u24("handshake fragment offset").ok()?;
+        let offset = messages.u24("handshake fragment offset").ok()?;
         let fragment_length = messages.u24("handshake fragment length").ok()?;
         let body = messages
             .bytes(usize::try_from(fragment_length).ok()?, "handshake body")
             .ok()?;
-        if msg_type == HANDSHAKE_TYPE_CERTIFICATE
-            && fragment_offset == 0
-            && fragment_length == length
-            && let Some(curve) = unsupported_curve_in_certificate_body(body)
-        {
-            return Some(curve);
-        }
-    }
-    None
+        Some(Fragment {
+            msg_type,
+            length,
+            offset,
+            body,
+        })
+    })
+}
+
+/// The length of the longest handshake message a plaintext fragment in `datagram` belongs to.
+pub(crate) fn longest_message_in_datagram(datagram: &[u8]) -> usize {
+    handshake_records(datagram)
+        .flat_map(fragments)
+        .filter_map(|fragment| usize::try_from(fragment.length).ok())
+        .max()
+        .unwrap_or_default()
+}
+
+pub(crate) fn unsupported_curve_in_datagram(datagram: &[u8]) -> Option<String> {
+    handshake_records(datagram)
+        .flat_map(fragments)
+        .filter(|fragment| {
+            fragment.msg_type == HANDSHAKE_TYPE_CERTIFICATE
+                && fragment.offset == 0
+                && usize::try_from(fragment.length) == Ok(fragment.body.len())
+        })
+        .find_map(|fragment| unsupported_curve_in_certificate_body(fragment.body))
 }
 
 fn unsupported_curve_in_certificate_body(body: &[u8]) -> Option<String> {

@@ -606,6 +606,34 @@ impl CmafSender {
         self.stopped
     }
 
+    /// Start again after [`CmafSenderEvent::Stopped`], for a receiver that
+    /// may have lost its state: what waited or was in flight is forgotten,
+    /// and the session begins as a new one with the tracks it has (the
+    /// probe, every track's CMAF header, then the manifest once a track's
+    /// next segment is known). Segment numbers keep counting from their
+    /// media times. A session that has not stopped is left as it is.
+    pub fn restart(&mut self) {
+        if !self.stopped {
+            return;
+        }
+        self.stopped = false;
+        self.session.clear();
+        self.session_in_flight = None;
+        self.probed = false;
+        self.manifest_queued = self.config.naming != CmafNaming::Manifest;
+        self.manifest_settled = self.manifest_queued;
+        self.manifest_not_before = None;
+        for state in &mut self.tracks {
+            state.queue.clear();
+            state.in_flight = None;
+            state.header_retry = None;
+            state.header_sent = false;
+            state.header_ever_sent = false;
+            state.header_failed = false;
+            state.first_seen = None;
+        }
+    }
+
     /// How long the probe and the manifest are retried, and a segment
     /// resent (§5.3 item 2): three of the longest segment durations.
     fn resend_window(&self) -> Duration {
