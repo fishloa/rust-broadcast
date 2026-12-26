@@ -109,7 +109,7 @@ seg-1-INSTANCE-4.m4s
 #EXTINF:1,
 seg-1-INSTANCE-5.m4s
 #EXT-X-DISCONTINUITY
-#EXTINF:1,
+#EXTINF:1.433106572,
 seg-1-INSTANCE-6.m4s
 #EXTINF:1,
 seg-1-INSTANCE-7.m4s
@@ -123,7 +123,7 @@ seg-1-INSTANCE-8.m4s
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI="part-1-INSTANCE-9.0.m4s"
 ==== 3 video+audio again: DASH MPD ====
 <?xml version="1.0" encoding="utf-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:27.033Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT8S">
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:27.466Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT8S">
   <Period id="0" start="PT0S" duration="PT4S">
     <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" par="4:3">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
@@ -134,7 +134,7 @@ seg-1-INSTANCE-8.m4s
     </AdaptationSet>
     <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="12056" audioSamplingRate="44100">
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="8416" audioSamplingRate="44100">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
         <SegmentTemplate timescale="44100" duration="44100" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
@@ -150,7 +150,7 @@ seg-1-INSTANCE-8.m4s
     </AdaptationSet>
     <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="12056" audioSamplingRate="44100">
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="8416" audioSamplingRate="44100">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
         <SegmentTemplate timescale="44100" presentationTimeOffset="177870" duration="44100" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
