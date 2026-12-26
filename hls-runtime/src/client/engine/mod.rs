@@ -1060,6 +1060,14 @@ struct Front {
     at: Option<Instant>,
 }
 
+/// What a Part or Segment was asked for by, and what decrypts the answer.
+#[derive(Debug, PartialEq, Eq)]
+struct Asked {
+    url: Url,
+    byte_range: Option<ByteRange>,
+    key: Option<(Url, [u8; BLOCK_LEN])>,
+}
+
 /// Why a Part/Segment was given up on, as the report of its loss names it.
 ///
 /// The caller knows what it saw (an HTTP status, a timeout); the client maps
@@ -1338,7 +1346,14 @@ pub struct HlsClient {
     draining_msn: Option<broadcast_hls::MediaSequence>,
     errors_dropped: usize,
     ts_init_fed: Option<InitId>,
+    /// The furthest position listed on this timeline.
     last_position: Option<(broadcast_hls::MediaSequence, usize)>,
+    /// The playlist being read starts a timeline of its own.
+    restarted: bool,
+    /// What the fetches a restart withdrew asked for.
+    withdrawn: BTreeMap<ResourceId, Asked>,
+    /// When a restart last asked for a number by another URI.
+    renamed_at: Option<Instant>,
 }
 
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
@@ -1536,6 +1551,9 @@ impl HlsClient {
             errors_dropped: 0,
             ts_init_fed: None,
             last_position: None,
+            restarted: false,
+            withdrawn: BTreeMap::new(),
+            renamed_at: None,
         }
     }
 
@@ -1563,11 +1581,44 @@ impl HlsClient {
         self.saw_endlist
     }
 
-    /// Whether the Part or Segment `id` was asked for and has not come. An origin that restarts
-    /// withdraws the fetches handed out: a host drops those it still has queued or in flight.
+    /// Whether the answer to the fetch handed out for the Part or Segment `id` is still wanted.
+    /// An origin that restarts withdraws the fetches of the old timeline, also when the new one
+    /// asks for the same number by another URI or key: after each playlist a host drops those
+    /// it still has queued or in flight. Only when the URIs change with every playlist does the
+    /// answer of an earlier one stay good.
     #[must_use]
     pub fn awaits(&self, id: ResourceId) -> bool {
-        self.requested.contains(&id) && !self.fulfilled.contains(&id)
+        self.requested.contains(&id)
+            && !self.fulfilled.contains(&id)
+            && !self.withdrawn.contains_key(&id)
+    }
+
+    fn asked(&self, id: ResourceId) -> Option<Asked> {
+        let (url, byte_range) = self.resource_requests.get(&id)?.clone();
+        let crypto = resource_msn(&id).and_then(|msn| self.segment_crypto.get(&msn));
+        let key = crypto.and_then(|c| Some((self.key_urls.get(&c.key_id)?.clone(), c.iv)));
+        Some(Asked {
+            url,
+            byte_range,
+            key,
+        })
+    }
+
+    /// Keep in [`Self::withdrawn`] only the fetches whose number the new timeline asks for by
+    /// another name, and none when names changed lately too: they change with every playlist.
+    fn settle_withdrawn(&mut self, target_duration: u32, now: Option<Instant>) {
+        let mut withdrawn = core::mem::take(&mut self.withdrawn);
+        withdrawn.retain(|id, was| self.asked(*id).is_some_and(|asked| asked != *was));
+        if withdrawn.is_empty() {
+            return;
+        }
+        let last = core::mem::replace(&mut self.renamed_at, now);
+        let lately = last.zip(now).is_some_and(|(last, now)| {
+            now.saturating_duration_since(last) < self.patience(target_duration)
+        });
+        if !lately {
+            self.withdrawn = withdrawn;
+        }
     }
 
     /// `EXT-X-TARGETDURATION` in seconds of the last full media playlist, `None` before one
@@ -1595,6 +1646,8 @@ impl HlsClient {
             .ok_or(Error::NoSuchVariant { index })?;
         self.restart_after_regression()?;
         self.history = History::default();
+        self.restarted = false;
+        self.withdrawn.clear();
         self.front = None;
         self.older_end = None;
         self.delta_refusals = 0;
@@ -1876,6 +1929,7 @@ impl HlsClient {
 
     fn feed_playlist(&mut self, bytes: &[u8], now: Option<Instant>) -> Result<()> {
         let delta_asked = core::mem::take(&mut self.delta_asked);
+        self.withdrawn.clear();
         let outcome = self.accept_playlist(bytes, now);
         match &outcome {
             Ok(()) => self.playlist_failures.reset(),
@@ -1913,9 +1967,10 @@ impl HlsClient {
                         broadcast_hls::PartIndex::new(u32::try_from(open_parts).unwrap_or(u32::MAX))
                     }),
                 });
-            let position = (next_msn, open_parts);
-            let unchanged = self.last_position == Some(position);
-            self.last_position = Some(position);
+            let position = Some((next_msn, open_parts));
+            let advances = position > self.last_position && !self.restarted;
+            self.last_position = self.last_position.max(position);
+            self.restarted = false;
             let can_skip = playlist
                 .low_latency
                 .as_ref()
@@ -1931,7 +1986,7 @@ impl HlsClient {
                     blocking,
                     skip,
                 }));
-            if blocking.is_none() || unchanged {
+            if blocking.is_none() || !advances {
                 self.pending_actions.push_back(Action::Wait(reload_wait(
                     playlist.target_duration,
                     &self.bounds,
@@ -2222,10 +2277,13 @@ impl HlsClient {
         ) else {
             return false;
         };
-        let patience = Duration::from_secs(u64::from(held.target_duration.max(1)))
+        now.saturating_duration_since(at) < self.patience(held.target_duration)
+    }
+
+    fn patience(&self, target_duration: u32) -> Duration {
+        Duration::from_secs(u64::from(target_duration.max(1)))
             .saturating_mul(self.bounds.max_older_list_targets)
-            .min(self.bounds.max_copy_lag);
-        now.saturating_duration_since(at) < patience
+            .min(self.bounds.max_copy_lag)
     }
 
     /// Whether to leave an undated older list ([`History::lists`]) that ends before `next_msn`
@@ -2375,8 +2433,12 @@ impl HlsClient {
         self.pump_init_fetch();
 
         self.prefetch_preload_hint(&playlist, next_msn, &mut first_error)?;
+        self.settle_withdrawn(playlist.target_duration, now);
 
         self.finish_playlist(playlist.clone(), next_msn);
+        if let Err(error) = self.resume_waiting() {
+            self.push_pending_error(error);
+        }
         self.maybe_emit_end_of_stream()?;
         match first_error {
             Some(e) => Err(e),
@@ -2857,6 +2919,8 @@ impl HlsClient {
     /// client already moved past this id.
     /// [`Error::Demux`] if the streaming MP4 stage refuses `bytes` (a damaged
     /// body is reported through [`Output::FragmentDamaged`], not this error).
+    /// [`Error::DecryptFailed`] or [`Error::NotMedia`] may name another segment than `id`: one
+    /// that waited behind `id` with its key, was decrypted now, and has to be fetched again.
     pub fn on_resource(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
         let outcome = self.accept_resource(id, bytes);
         if outcome.is_ok() {
@@ -2864,7 +2928,8 @@ impl HlsClient {
         }
         self.issued.remove(&id);
         self.pump_fetch_slots();
-        outcome
+        outcome?;
+        self.resume_waiting()
     }
 
     fn accept_resource(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
@@ -3210,32 +3275,64 @@ impl HlsClient {
                 init_failure.get_or_insert(e);
             }
         }
-        let (mut ready, rest): (Vec<_>, Vec<_>) = core::mem::take(&mut self.pending_keyed)
-            .into_iter()
-            .partition(|(rid, _)| {
-                resource_msn(rid)
-                    .and_then(|msn| self.segment_crypto.get(&msn))
-                    .is_some_and(|c| c.key_id == id)
-            });
-        self.pending_keyed = rest;
-        ready.sort_by_key(|(rid, _)| resource_msn(rid));
-        let mut ready = ready.into_iter();
-        while let Some((rid, cipher)) = ready.next() {
-            let crypto = resource_msn(&rid).and_then(|msn| self.segment_crypto.get(&msn).copied());
-            let result = match crypto {
-                Some(crypto) => decrypt_segment(rid, crypto, &key, &cipher)
-                    .and_then(|plain| self.route_media_resource(rid, &plain)),
-                None => Ok(()),
-            };
-            if let Err(e) = result {
-                self.fulfilled.remove(&rid);
-                self.requested.remove(&rid);
-                self.pending_keyed.extend(ready);
-                return Err(init_failure.unwrap_or(e));
-            }
+        if let Err(e) = self.decrypt_waiting(|key_id, _| key_id == id) {
+            return Err(init_failure.unwrap_or(e));
         }
         self.maybe_emit_end_of_stream()?;
         init_failure.map_or(Ok(()), Err)
+    }
+
+    /// Decrypt the segments that waited for a key now held, in order, as far as `wanted` goes;
+    /// one that fails is asked for again and those after it wait for it.
+    fn decrypt_waiting(
+        &mut self,
+        wanted: impl Fn(KeyId, broadcast_hls::MediaSequence) -> bool,
+    ) -> Result<()> {
+        let ready_crypto = |msn: broadcast_hls::MediaSequence| {
+            let crypto = self.segment_crypto.get(&msn).copied()?;
+            let KeyBytes(key) = self.key_material.get(&crypto.key_id).copied()?;
+            wanted(crypto.key_id, msn).then_some((crypto, key))
+        };
+        let mut ready: Vec<_> = self
+            .pending_keyed
+            .iter()
+            .filter_map(|(id, _)| Some((resource_msn(id)?, *id)))
+            .filter_map(|(msn, id)| Some((msn, id, ready_crypto(msn)?)))
+            .collect();
+        ready.sort_by_key(|(msn, ..)| *msn);
+        for (_, id, (crypto, key)) in ready {
+            let Some(at) = self.pending_keyed.iter().position(|(held, _)| *held == id) else {
+                continue;
+            };
+            let (_, cipher) = self.pending_keyed.remove(at);
+            let result = decrypt_segment(id, crypto, &key, &cipher)
+                .and_then(|plain| self.route_media_resource(id, &plain));
+            if let Err(e) = result {
+                self.fulfilled.remove(&id);
+                self.requested.remove(&id);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The segments asked for that have not come: what they are decrypted and demuxed by is kept
+    /// after they left the window.
+    fn awaited_msns(&self) -> BTreeSet<broadcast_hls::MediaSequence> {
+        self.requested
+            .difference(&self.fulfilled)
+            .filter_map(resource_msn)
+            .collect()
+    }
+
+    /// Go on with the segments [`Self::decrypt_waiting`] left behind one that failed, once that
+    /// one has come, or is no longer asked for.
+    fn resume_waiting(&mut self) -> Result<()> {
+        if self.pending_keyed.is_empty() {
+            return Ok(());
+        }
+        let first = self.awaited_msns().first().copied();
+        self.decrypt_waiting(|_, msn| first.is_none_or(|first| msn < first))
     }
 
     /// Report that fetching key `id` failed. The next [`Self::on_playlist`]
@@ -3280,8 +3377,12 @@ impl HlsClient {
     /// with every tokenised key URL, and a key behind a URI that returns
     /// after its segments left the window is fetched afresh.
     fn forget_keys_below(&mut self, first_msn: broadcast_hls::MediaSequence) {
-        self.segment_crypto.retain(|&m, _| m >= first_msn);
-        let mut live: BTreeSet<KeyId> = self.segment_crypto.values().map(|c| c.key_id).collect();
+        self.forget_crypto_below(first_msn);
+        let mut live: BTreeSet<KeyId> = self
+            .segment_crypto
+            .range(first_msn..)
+            .map(|(_, c)| c.key_id)
+            .collect();
         live.extend(
             self.inits
                 .values()
@@ -3301,7 +3402,18 @@ impl HlsClient {
         }
         self.key_ids.retain(|_, id| live.contains(id));
         self.key_urls.retain(|id, _| live.contains(id));
+        live.extend(self.segment_crypto.values().map(|c| c.key_id));
         self.key_material.retain(|id, _| live.contains(id));
+    }
+
+    /// Drop what decrypts the segments below `first_msn`, but for those still on their way
+    /// whose key is held: without it their answers would read as damaged media.
+    fn forget_crypto_below(&mut self, first_msn: broadcast_hls::MediaSequence) {
+        let awaited = self.awaited_msns();
+        let keys = &self.key_material;
+        self.segment_crypto.retain(|msn, crypto| {
+            *msn >= first_msn || awaited.contains(msn) && keys.contains_key(&crypto.key_id)
+        });
     }
 
     /// Record the decryption parameters of encrypted segment `msn` and make
@@ -4607,12 +4719,14 @@ impl HlsClient {
         self.fulfilled.retain(|id| !below(id));
         self.pending_keyed.retain(|(id, _)| !below(id));
         self.pending_demux.retain(|(id, _)| !below(id));
-        self.segment_crypto.retain(|&m, _| m >= first);
+        self.forget_crypto_below(first);
         self.delivered_parts.retain(|&(m, _)| m >= first);
         self.delivered_segments.retain(|&m| m >= first);
         self.discontinuous_msns.retain(|&m| m >= first);
         self.discontinuity_emitted.retain(|&m| m >= first);
-        self.msn_init.retain(|&m, _| m >= first);
+        let awaited = self.awaited_msns();
+        self.msn_init
+            .retain(|m, _| *m >= first || awaited.contains(m));
         self.segment_durations.retain(|&m, _| m >= first);
         self.duration_spans.retain(|(m, _), _| *m >= first);
         self.prune_inits();
@@ -4857,6 +4971,11 @@ impl HlsClient {
             .retain(|a| !matches!(a, Action::FetchKey { .. }));
         self.keys_in_flight.clear();
         self.last_position = None;
+        self.restarted = true;
+        let outstanding = self.requested.difference(&self.fulfilled);
+        self.withdrawn = outstanding
+            .filter_map(|id| Some((*id, self.asked(*id)?)))
+            .collect();
         self.segment_crypto.clear();
         self.pending_keyed.clear();
         self.requested.clear();

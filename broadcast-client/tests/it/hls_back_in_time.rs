@@ -5,7 +5,7 @@ use crate::support;
 
 use std::collections::BTreeSet;
 
-use broadcast_client::{Action, Config, ConnId, Event, Session, TransportError};
+use broadcast_client::{Action, Config, ConnId, ErrorKind, Event, Session, TransportError};
 use broadcast_core::stage::Instant;
 use support::hls_host::{SEC, TS_PLAYLIST_URL, hls_config, ts_segment};
 use url::Url;
@@ -25,11 +25,14 @@ enum Answer {
 #[derive(Debug, Default)]
 struct Run {
     playlists: Vec<u64>,
+    /// Segments the session reported as not decrypted.
+    undecrypted: usize,
     /// When each segment or part was asked for, and the number it was asked by.
     media: Vec<(u64, u64)>,
     /// The numbers of the segments and parts that came whole.
     delivered: Vec<u64>,
     samples: usize,
+    last_sample_s: u64,
     end: u64,
     discontinuities: usize,
     fatal: bool,
@@ -51,7 +54,7 @@ impl Run {
 fn number_of(url: &Url) -> u64 {
     let name = url.path().rsplit('/').next().expect("a name");
     let digits: String = name.chars().filter(char::is_ascii_digit).collect();
-    let part = name.matches('.').count() - 1;
+    let part = name.replace(".enc.ts", ".ts").matches('.').count() - 1;
     digits[..digits.len() - part].parse().expect("a number")
 }
 
@@ -83,10 +86,10 @@ fn play_over(
                 Action::HttpRequest { conn, url, .. } => {
                     if url.path().ends_with(".ts") {
                         run.media.push((now, number_of(&url)));
-                    } else {
+                    } else if url.path().ends_with(".m3u8") {
                         run.playlists.push(now);
                     }
-                    let media = usize::from(url.path().ends_with(".ts"));
+                    let media = usize::from(!url.path().ends_with(".m3u8"));
                     waiting.push((now + latency_ms[media] * 1_000, conn, url));
                 }
                 Action::Close { conn } => waiting.retain(|w| w.1 != conn),
@@ -98,14 +101,30 @@ fn play_over(
         }
         while let Some(event) = session.next_event() {
             run.discontinuities += usize::from(matches!(event, Event::Discontinuity));
-            run.samples += usize::from(matches!(event, Event::Sample { .. }));
+            if matches!(event, Event::Sample { .. }) {
+                run.samples += 1;
+                run.last_sample_s = now / SEC;
+            }
+            let undecrypted = matches!(
+                event,
+                Event::Error {
+                    kind: ErrorKind::DecryptFailed,
+                    ..
+                }
+            );
+            run.undecrypted += usize::from(undecrypted);
             run.fatal |= matches!(event, Event::Error { fatal: true, .. });
         }
         if let Some(at) = waiting.iter().position(|w| w.0 <= now) {
             let (_, conn, url) = waiting.remove(at);
             let ok = http::StatusCode::OK;
             let headers = http::HeaderMap::new();
-            let body = if url.path().ends_with(".ts") {
+            let body = if url.path().ends_with(".key") {
+                key_of(&url).to_vec()
+            } else if url.path().ends_with(".enc.ts") {
+                run.delivered.push(number_of(&url));
+                encrypted(&url, &segment)
+            } else if url.path().ends_with(".ts") {
                 run.delivered.push(number_of(&url));
                 segment.clone()
             } else {
@@ -135,6 +154,44 @@ fn play_over(
         }
     }
     run
+}
+
+/// The key behind a URI: that of the encoder its name begins with.
+fn key_of(url: &Url) -> [u8; 16] {
+    [u8::from(url.path().contains("/n")); 16]
+}
+
+/// A segment under the key of its encoder; `bad*` never decrypts.
+fn encrypted(url: &Url, plain: &[u8]) -> Vec<u8> {
+    let key = if url.path().contains("bad") {
+        [7; 16]
+    } else {
+        key_of(url)
+    };
+    transmux::sample_aes::aes128_encrypt_segment(&key, &[0; 16], plain)
+}
+
+/// [`plain`] encrypted, by a new key every ten segments, named after the encoder.
+fn keyed(newest: u64, encoder: &str) -> String {
+    let mut text = plain(newest);
+    let first = newest.saturating_sub(WINDOW - 1);
+    for n in first..=newest {
+        let tag = format!(
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"{encoder}k{}.key\",IV=0x{}\n",
+            n / 10,
+            "0".repeat(32)
+        );
+        let tag = if n == first || n % 10 == 0 {
+            tag
+        } else {
+            String::new()
+        };
+        text = text.replace(
+            &format!("#EXTINF:2.0,\ns{n}.ts"),
+            &format!("{tag}#EXTINF:2.0,\n{encoder}{n}.enc.ts"),
+        );
+    }
+    text
 }
 
 fn plain(newest: u64) -> String {
@@ -449,4 +506,74 @@ fn an_origin_that_sends_only_deltas_is_not_asked_in_a_loop() {
     println!("asked at {:?}", run.playlists);
     assert!(run.fatal);
     assert_eq!(deltas, 1 + LIMIT, "one free, the others are failures");
+}
+
+/// An encoder that restarts with the numbers on their way, under other names and keys: what is
+/// on its way is fetched again, and never decrypted by the new key.
+#[test]
+fn a_restart_with_new_keys_fetches_again_what_is_on_its_way() {
+    for latency_ms in [100, 2_000, 3_500, 4_500] {
+        let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
+            let t = now / SEC;
+            let encoder = if t < 100 { "s" } else { "n" };
+            Answer::Body(keyed(50 + t / SEG_S, encoder))
+        });
+        println!(
+            "latency {latency_ms} ms: {} samples, last at {} s, {} requests",
+            run.samples,
+            run.last_sample_s,
+            run.media.len()
+        );
+        assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
+        assert_eq!(run.undecrypted, 0);
+        assert!(!run.fatal);
+    }
+}
+
+/// A segment that never decrypts costs itself: those that wait behind it for the same slow key
+/// are played.
+#[test]
+fn a_segment_that_never_decrypts_does_not_block_the_next() {
+    for latency_ms in [100, 1_500, 4_500] {
+        let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
+            let list = keyed(50 + now / SEC / SEG_S, "s");
+            Answer::Body(list.replace("s80.enc", "bad80.enc"))
+        });
+        println!(
+            "latency {latency_ms} ms: {} samples, last at {} s",
+            run.samples, run.last_sample_s
+        );
+        assert!(run.undecrypted > 0);
+        assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
+        assert!(!run.fatal);
+    }
+}
+
+/// Two Low-Latency edges that answer a blocking reload at once: a list that is not further than
+/// the last is followed by a wait, with deltas or without.
+#[test]
+fn edges_that_do_not_hold_requests_are_not_asked_in_a_loop() {
+    for lag_s in [2, 4, 14] {
+        for deltas in [true, false] {
+            let mut answers = 0;
+            let run = play_over([5, 60], hls_config(), 60, &mut |now, url| {
+                answers += 1;
+                let old = if answers % 2 == 1 { lag_s } else { 0 };
+                let skip = deltas && query(url, "_HLS_skip").is_some();
+                let list = low_latency(now + (20 - old) * SEC, skip);
+                Answer::Body(if deltas {
+                    list
+                } else {
+                    list.replace("CAN-SKIP-UNTIL=12.0,", "")
+                })
+            });
+            println!(
+                "{lag_s} s apart, deltas {deltas}: {} requests in 60 s, stall {} s",
+                run.playlists.len(),
+                stall_of(&run)
+            );
+            assert!(run.playlists.len() <= 200, "{}", run.playlists.len());
+            assert!(stall_of(&run) <= 4, "{} s", stall_of(&run));
+        }
+    }
 }

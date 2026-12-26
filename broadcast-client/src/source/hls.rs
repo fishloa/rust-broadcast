@@ -563,15 +563,8 @@ impl HlsSource {
             Err(e) => {
                 self.pump_core();
                 self.drain_outputs();
-                if let CoreError::DecryptFailed { id: rid, .. }
-                | CoreError::NotMedia { id: rid, .. } = &e
-                    && !matches!(rid, ResourceId::Init)
-                {
-                    self.window.requeue(*rid);
-                    if self.core_error(&e) {
-                        return;
-                    }
-                    self.fail_purpose(Purpose::Resource(*rid), None, now, Failure::Transport);
+                if let Some(waited) = undecodable(&e) {
+                    self.fail_waiting(waited, &e, now);
                     return;
                 }
                 if self.core_error(&e) {
@@ -589,6 +582,14 @@ impl HlsSource {
                 }
                 self.fail_purpose(Purpose::Key(id), None, now, Failure::Transport);
             }
+        }
+    }
+
+    /// Fetch a segment again that waited for its key and did not decode.
+    fn fail_waiting(&mut self, id: ResourceId, error: &CoreError, now: u64) {
+        self.window.requeue(id);
+        if !self.core_error(error) {
+            self.fail_purpose(Purpose::Resource(id), None, now, Failure::Transport);
         }
     }
 
@@ -667,6 +668,17 @@ impl HlsSource {
         };
         if purpose == Purpose::Playlist {
             self.drop_unawaited();
+        }
+        let waited = result
+            .as_ref()
+            .err()
+            .and_then(undecodable)
+            .filter(|id| purpose != Purpose::Resource(*id));
+        if let (Some(waited), Err(error)) = (waited, &result) {
+            self.pump_core();
+            self.drain_outputs();
+            self.fail_waiting(waited, error, now);
+            return;
         }
         let delivered = result.is_ok();
         if delivered {
@@ -1211,6 +1223,16 @@ impl HlsSource {
                 _ => {}
             }
         }
+    }
+}
+
+/// The segment whose bytes `error` says do not decode.
+fn undecodable(error: &CoreError) -> Option<ResourceId> {
+    match error {
+        CoreError::DecryptFailed { id, .. } | CoreError::NotMedia { id, .. } => {
+            Some(*id).filter(|id| *id != ResourceId::Init)
+        }
+        _ => None,
     }
 }
 
