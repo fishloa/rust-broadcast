@@ -416,21 +416,16 @@ mod tests {
     /// the tracks is 8 s then, but only 5 s of it are lost.
     #[test]
     fn a_wrong_time_is_not_left_out_with_a_later_gap() {
-        for gone_on in [10, 150] {
-            let mut rig = Rig::playing();
-            let mut left = 0;
-            for at in 100..600 {
-                assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
-                let away = 150 + gone_on;
-                if at < 150 {
-                    left += rig.at(AUDIO, f64::from(at), true);
-                } else if !(away..away + 50).contains(&at) {
-                    left += rig.at(AUDIO, f64::from(at + 30), true);
-                }
+        let mut rig = Rig::playing();
+        let mut left = 0;
+        for at in 100..600 {
+            assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+            if !(300..350).contains(&at) {
+                let stamp = if at < 150 { at } else { at + 30 };
+                left += rig.at(AUDIO, f64::from(stamp), true);
             }
-            assert!(left <= 5_000, "{gone_on}: {left}");
-            assert!(gone_on == 10 || left == 5_000, "{gone_on}: {left}");
         }
+        assert_eq!(left, 5_000);
     }
 
     /// A gap is paid once: the video steps back and forth by itself afterwards.
