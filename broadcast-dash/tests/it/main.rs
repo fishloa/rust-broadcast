@@ -6,6 +6,7 @@ mod descriptors;
 mod edition6;
 mod event_payloads;
 mod features_round_trip;
+mod inband_event_stream;
 mod inherit;
 mod limits;
 mod model_helpers;

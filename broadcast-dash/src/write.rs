@@ -1192,6 +1192,14 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
     if let Some(v) = &d.default_kid {
         e.push_attribute(("cenc:default_KID", v.as_str()));
     }
+    if name == "InbandEventStream" {
+        if let Some(v) = d.timescale {
+            e.push_attribute(("timescale", v.get().to_string().as_str()));
+        }
+        if let Some(v) = d.presentation_time_offset {
+            e.push_attribute(("presentationTimeOffset", v.to_string().as_str()));
+        }
+    }
     let has_children = d.url_query.is_some()
         || d.pssh.is_some()
         || !d.request_params.is_empty()
