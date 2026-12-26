@@ -334,6 +334,7 @@ const HELD: usize = 400 << 10;
 #[test]
 fn fragments_held_are_bounded_whatever_their_shape() {
     let _alone = alone();
+    let mut over = Vec::new();
     for connected in [false, true] {
         for (name, records, epoch, body) in SHAPES {
             let mut session = if connected {
@@ -348,9 +349,12 @@ fn fragments_held_are_bounded_whatever_their_shape() {
             }
             let held = ALLOC.live().saturating_sub(before);
             println!("{name}, connected {connected}: {held} B held");
-            assert!(held <= HELD, "{name}, connected {connected}: {held} B held");
+            if held > HELD {
+                over.push((*name, connected, held));
+            }
         }
     }
+    assert!(over.is_empty(), "{over:#?}");
 }
 
 const CHAIN_CHILD: &str = "PEER_COST_CHAIN_CHILD";
