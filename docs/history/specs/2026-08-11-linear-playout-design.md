@@ -266,7 +266,7 @@ A standalone tokio task, not a `Dialer`/`IngestSession` (there is no connection
 to dial and no reconnect semantics to honour).
 
 - **Identify** — probe the file's leading bytes with `container-probe`
-  ([sub-project 1](2026-08-11-container-probe-design.md), shipped) to decide
+  ([sub-project 1](../../superpowers/specs/2026-08-11-container-probe-design.md), shipped) to decide
   which `transmux` demuxer to feed. A `Probe::Ambiguous`, `Insufficient`, or
   `Unknown` result fails the source at startup with the candidates named — the
   file is never fed to a guessed demuxer. A format `transmux` cannot demux

@@ -22,6 +22,22 @@ pub mod values;
 #[cfg(test)]
 extern crate self as test_harness;
 
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/GETTING-STARTED.md")]
+struct GettingStarted;
+
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/guides/read-a-dvb-stream.md")]
+struct ReadADvbStream;
+
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/guides/repackage-a-file.md")]
+struct RepackageAFile;
+
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/guides/build-a-player.md")]
+struct BuildAPlayer;
+
 pub use collect::{
     amf0_limits, flv_demux_limits, isobmff_limits, pending_limits, pending_limits_with_samples,
     rtmp_chunk_limits, rtmp_client_config, rtmp_server_config,
