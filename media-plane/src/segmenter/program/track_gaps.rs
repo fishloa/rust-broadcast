@@ -6,10 +6,10 @@
 //!
 //! One time stamp proves nothing: it may be wrong, and a step may be the whole source's, which takes
 //! no time. So a step forward counts only once the track and another one have gone on beside each
-//! other for [`SURE_US`], neither with a step meanwhile. By then a step of the whole source has left the two
-//! together, and what is between them is what one lost and the other did not. A track whose times are
-//! wrong from one sample on also comes ahead of the other by as much, and is left alone. Until a gap
-//! is certain, and whenever it never is, the media stays where the segmenter puts it.
+//! other for [`SURE_US`], neither with a step meanwhile. By then a step of the whole source has left
+//! the two together, and what is between them is what one lost and the other did not. A track whose
+//! times are wrong from one sample on also comes ahead of the other by as much, and is left alone.
+//! Until a gap is certain, and whenever it never is, the media stays where the segmenter puts it.
 
 use std::collections::BTreeMap;
 

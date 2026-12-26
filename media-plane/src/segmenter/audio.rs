@@ -387,15 +387,9 @@ impl AudioFollower {
         if let Some(dts) = sample.timing.and_then(|t| t.dts()) {
             self.newest_dts = Some(self.newest_dts.map_or(dts, |n| n.max(dts)));
         }
-        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(self.source_track_id, sample) {
             self.report(DamageKind::MediaUnitDropped, "audio follower sample push");
             tracing::warn!(error = %e, "audio follower push failed");
-            if matches!(e, transmux::Error::LimitExceeded(_))
-                && let Err(e) = self.seg.leave_gap(self.source_track_id, u64::from(lasts))
-            {
-                tracing::warn!(error = %e, "audio follower gap failed");
-            }
         }
     }
 

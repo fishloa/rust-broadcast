@@ -1955,14 +1955,8 @@ impl ProgramSegmenter {
             }
         }
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
-        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(track_id, sample) {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
-            if matches!(e, transmux::Error::LimitExceeded(_))
-                && let Err(e) = self.seg.leave_gap(track_id, u64::from(lasts))
-            {
-                tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
-            }
         }
     }
 
