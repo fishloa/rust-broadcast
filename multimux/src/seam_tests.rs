@@ -34,6 +34,10 @@ pub mod url_builders;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whep_http;
+#[path = "seam_tests/whep_port_in_use.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod whep_port_in_use;
 #[path = "seam_tests/whep_sdp_golden.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]

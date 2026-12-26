@@ -251,7 +251,7 @@ unaffected):
 | `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
 | `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
-| `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
+| `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`); an address that cannot be bound is tried again (`reconnect_*` keys) and reported in `output_error`, `multimux_whep_listening` and `/readyz` | see [WHIP / WHEP](#whip--whep-session-resources) |
 
 `"llhls"`/`"dash"`/`"ll_dash"`/`"smooth"` all read the exact same segmented CMAF —
 ingest-once, many-outputs, no per-output re-mux — so a route can enable more

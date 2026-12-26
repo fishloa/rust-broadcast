@@ -1089,7 +1089,7 @@ pub struct RouteStatus {
     pub health: String,
     /// The typed error that failed this route's output
     /// ([`crate::route::RouteHandle::output_error`]), e.g. HEVC delivered to
-    /// a `ts_hls` output; `null` while the output is healthy.
+    /// a `ts_hls` output, or why a `whep` output cannot listen; `null` while the output is healthy.
     pub output_error: Option<String>,
     /// `"fell_back"` or `"awaiting"` once a `ts_hls` output passed its IDR-wait
     /// bound without an IDR picture

@@ -1488,8 +1488,9 @@ async fn healthz() -> StatusCode {
 /// routing/alerting decisions on a *specific* stream is exposed separately
 /// via the [`crate::prometheus::ROUTE_UP`] gauge, not this endpoint. An
 /// origin configured with zero routes is never ready. A route that is served
-/// and not fully recorded ([`RouteHandle::recording_error`]) counts like any other;
-/// the body says how many there are.
+/// and not fully recorded ([`RouteHandle::recording_error`]) counts like any other, and
+/// so does one with a WHEP output whose address cannot be bound; the body says
+/// how many there are.
 async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     let any_live = state
         .streams
@@ -1503,22 +1504,26 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     let mut note = String::new();
     for (what, is) in [
         (
-            "DVR archive unreadable",
+            "not fully recorded: DVR archive unreadable",
             RouteHandle::has_unreadable_archive as fn(&RouteHandle) -> bool,
         ),
         (
-            "DVR recorder cannot be created",
+            "not fully recorded: DVR recorder cannot be created",
             RouteHandle::has_uncreatable_recorder,
         ),
+        (
+            "with an output that cannot listen",
+            RouteHandle::has_deaf_output,
+        ),
     ] {
-        let unrecorded = state
+        let affected = state
             .streams
             .values()
             .filter(|(store, _)| is(store))
             .count();
-        if unrecorded > 0 {
+        if affected > 0 {
             note.push_str(&format!(
-                "{unrecorded} of {} routes not fully recorded: {what}\n",
+                "{affected} of {} routes {what}\n",
                 state.streams.len()
             ));
         }
@@ -2233,14 +2238,32 @@ fn spawn_whep_outputs(
                     None => crate::output::whep::WhepRoute::new(listen.clone()),
                 }
                 .with_media_sockets_per_ip(config.whep_media_sockets_per_ip)
-                .with_signalling_limits(config.signalling_limits()),
+                .with_signalling_limits(config.signalling_limits())
+                .with_reconnect(crate::source::ReconnectPacing {
+                    first_wait: config.reconnect_first_wait,
+                    max_wait: config.reconnect_max_wait,
+                    growth: config.reconnect_growth,
+                    healthy: config.healthy_connection,
+                }),
             );
             let output_auth = output_auth.clone();
+            let health = Arc::clone(&store);
             handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                 let (route_cfg, output_auth) = (Arc::clone(&route_cfg), output_auth.clone());
+                let store = Arc::clone(&health);
                 async move {
-                    tracing::info!(listen = %route_cfg.listen(), "WHEP egress starting");
-                    crate::output::whep::run_whep(&route_cfg, trunk, cancel, output_auth).await;
+                    let listen = route_cfg.listen();
+                    tracing::info!(%listen, "WHEP egress starting");
+                    crate::output::whep::run_whep_with_tracker(
+                        &route_cfg,
+                        trunk,
+                        cancel,
+                        output_auth,
+                        tokio_util::task::TaskTracker::new(),
+                        &|error| store.report_whep_listener(listen, error),
+                    )
+                    .await;
+                    store.whep_listener_ended(listen);
                 }
             }));
         }

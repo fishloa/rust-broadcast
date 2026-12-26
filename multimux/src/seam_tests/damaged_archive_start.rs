@@ -20,7 +20,7 @@ const UNREADABLE: &str = "multimux_dvr_archive_unreadable";
 const UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
 const TOKEN: &str = "admin-token";
 
-fn route(name: &str, dvr: DvrConfig) -> Route {
+pub(super) fn route(name: &str, dvr: DvrConfig) -> Route {
     Route {
         damage_policy: Default::default(),
         name: name.to_string(),
@@ -81,7 +81,7 @@ fn damaged_archive(root: &Path, name: &str, damage: &[u8]) -> (PathBuf, PathBuf,
     (dir, newest, healthy)
 }
 
-struct Origin {
+pub(super) struct Origin {
     server: tokio::task::JoinHandle<crate::Result<()>>,
     client: reqwest::Client,
     media: String,
@@ -95,7 +95,7 @@ impl Drop for Origin {
 }
 
 impl Origin {
-    fn start(routes: Vec<Route>, with_admin: bool) -> Self {
+    pub(super) fn start(routes: Vec<Route>, with_admin: bool) -> Self {
         let (media, media_listener) = bind_tcp();
         let mut config = Config::default()
             .with_bind(media.to_string())
@@ -103,6 +103,8 @@ impl Origin {
             .with_part_target(Duration::from_millis(100))
             .with_blocking_wait_timeout(Duration::from_secs(1))
             .with_routes(routes);
+        config.reconnect_first_wait = Duration::from_millis(20);
+        config.reconnect_max_wait = Duration::from_millis(100);
         let (request, admin) = if with_admin {
             let (admin, admin_listener) = bind_tcp();
             config.admin = Some(AdminSpec::new(
@@ -145,7 +147,11 @@ impl Origin {
         }
     }
 
-    async fn wait_for(&mut self, path: &str, what: impl Fn(u16, &str) -> bool) -> String {
+    pub(super) async fn wait_for(
+        &mut self,
+        path: &str,
+        what: impl Fn(u16, &str) -> bool,
+    ) -> String {
         let deadline = tokio::time::Instant::now() + DEADLINE;
         loop {
             if self.server.is_finished() {
@@ -163,7 +169,7 @@ impl Origin {
         }
     }
 
-    async fn wait_until_played(&mut self, name: &str) {
+    pub(super) async fn wait_until_played(&mut self, name: &str) {
         self.wait_for(&format!("/{name}/media.m3u8"), |status, body| {
             status == 200 && body.contains("#EXTINF:")
         })
@@ -171,6 +177,10 @@ impl Origin {
     }
 
     async fn recording_error(&self, name: &str) -> Option<serde_json::Value> {
+        Some(self.status(name).await?["recording_error"].clone())
+    }
+
+    pub(super) async fn status(&self, name: &str) -> Option<serde_json::Value> {
         let admin = self.admin.as_ref()?;
         let status: serde_json::Value = self
             .client
@@ -183,7 +193,7 @@ impl Origin {
             .await
             .expect("json");
         assert_eq!(status["name"], name);
-        Some(status["recording_error"].clone())
+        Some(status)
     }
 }
 

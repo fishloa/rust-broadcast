@@ -51,6 +51,9 @@
 //!   labels `route`, for a route with DVR on: 1.0 while the route, or a program
 //!   of it, is served and not recorded because no recorder can be created (a
 //!   directory that cannot be created, locked or listed), else 0.0.
+//! - `multimux_whep_listening` (`WHEP_LISTENING`) — gauge, labels `route` and
+//!   `listen`: 1.0 while a WHEP output accepts viewers on its address, 0.0
+//!   while the address cannot be bound and is tried again.
 //! - `multimux_dvr_archive_locked_total` (`DVR_ARCHIVE_LOCKED_TOTAL`),
 //!   `multimux_dvr_gap_segments_total` (`DVR_GAP_SEGMENTS_TOTAL`) and
 //!   `multimux_dvr_predecessor_flush_failed_total`
@@ -152,6 +155,11 @@ pub(crate) const DVR_ARCHIVE_UNREADABLE: &str = "multimux_dvr_archive_unreadable
 /// Gauge: 1.0 while a route, or a program of it, is served and not recorded
 /// because no DVR recorder can be created for it, else 0.0. Labels: `route`.
 pub(crate) const DVR_RECORDER_UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
+
+/// Gauge: 1.0 while a WHEP output listens, 0.0 while its address cannot be
+/// bound. Labels: `route`, `listen` (the configured address).
+#[cfg(feature = "whep")]
+pub(crate) const WHEP_LISTENING: &str = "multimux_whep_listening";
 
 /// Counter: catch-up requests answered `500` because an archive period that
 /// may hold the resource could not be read (an I/O failure or a rejected

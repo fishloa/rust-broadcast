@@ -2138,6 +2138,8 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
+    /// Why each WHEP output that cannot listen now cannot, by its address.
+    deaf_outputs: Mutex<BTreeMap<String, String>>,
     /// The archives that cannot be recorded into (see
     /// [`Self::recording_error`]).
     archive_faults: Arc<ArchiveFaults>,
@@ -2301,6 +2303,7 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
+            deaf_outputs: Mutex::new(BTreeMap::new()),
             archive_faults: Arc::default(),
             created_at: jiff::Timestamp::now(),
             programs: RwLock::new(BTreeMap::new()),
@@ -2569,9 +2572,50 @@ impl RouteHandle {
         true
     }
 
-    /// The text of the typed error that failed this route's output, if any.
+    /// The text of the typed error that failed this route's output, if any,
+    /// and why a WHEP output cannot listen, while it cannot.
     pub fn output_error(&self) -> Option<String> {
-        self.output_error.lock().clone()
+        let failed = self.output_error.lock().clone();
+        let deaf = self.deaf_outputs.lock();
+        let all: Vec<String> = failed.into_iter().chain(deaf.values().cloned()).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    pub(crate) fn has_deaf_output(&self) -> bool {
+        !self.deaf_outputs.lock().is_empty()
+    }
+
+    /// A WHEP output listens on `listen`, or cannot.
+    #[cfg(feature = "whep")]
+    pub(crate) fn report_whep_listener(&self, listen: &str, error: Option<&std::io::Error>) {
+        let mut deaf = self.deaf_outputs.lock();
+        match error {
+            Some(error) => {
+                let why = format!("whep output cannot listen on {listen}: {error}");
+                deaf.insert(listen.to_string(), why);
+            }
+            None => {
+                deaf.remove(listen);
+            }
+        }
+        self.set_whep_listening(listen, error.is_none());
+    }
+
+    /// The WHEP output on `listen` stopped.
+    #[cfg(feature = "whep")]
+    pub(crate) fn whep_listener_ended(&self, listen: &str) {
+        self.deaf_outputs.lock().remove(listen);
+        self.set_whep_listening(listen, false);
+    }
+
+    #[cfg(feature = "whep")]
+    fn set_whep_listening(&self, listen: &str, listening: bool) {
+        metrics::gauge!(
+            crate::prometheus::WHEP_LISTENING,
+            "route" => self.name.clone(),
+            "listen" => listen.to_string()
+        )
+        .set(if listening { 1.0 } else { 0.0 });
     }
 
     /// Why this route, or a program of it, is served but not recorded: each
