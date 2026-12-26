@@ -5,12 +5,14 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no; `PeriodDocument::with_serves_tracks`) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
 - `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ### Fixed
 
+- `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`; a host that serves single tracks calls `TrackRates::measure_tracks` for each segment); it was always `1` (#5276).
 - A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
 - Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).
 - A packager that comes back with another `@timescale`, or with another media time origin and `@presentationTimeOffset`, in the same Period no longer stops the presentation, and a `Period@start` that moves together with its times no longer stalls it (#5252).

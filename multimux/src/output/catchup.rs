@@ -117,12 +117,18 @@ struct InitNaming {
     archive: dvr_runtime::ArchiveContainer,
 }
 
-/// The URIs of a catch-up playlist: segments are `catchup/seg-{seq}.{ext}`,
-/// relative to where both playlist endpoints are served, each carrying the
+/// The way back from `/{stream}/vod/`, where a period's playlist is served, to
+/// `/{stream}/`, where its segments and inits are.
+const FROM_VOD: &str = "../";
+
+/// The URIs of a catch-up playlist: segments are `catchup/seg-{seq}.{ext}`
+/// under `/{stream}/`, reached from where the playlist is served through
+/// `to_stream` (empty for `/{stream}/catchup.m3u8`), each carrying the
 /// program's query; the `#EXT-X-MAP` URI of an [`InitRef`] comes from `init`
 /// (RFC 8216bis §4.4.4.5, required for fMP4), `None` for the `MpegTs`
 /// container. It owns what it names, so a streamed body can carry it.
 struct CatchupUris {
+    to_stream: &'static str,
     ext: &'static str,
     program: ProgramSelector,
     init: Option<InitNaming>,
@@ -130,7 +136,12 @@ struct CatchupUris {
 
 impl dvr_runtime::read::CatchupUris<Generation> for CatchupUris {
     fn segment(&self, seq: media_plane::ids::SegmentSeq, _duration: Duration) -> String {
-        format!("catchup/seg-{seq}.{}{}", self.ext, self.program.uri_query())
+        format!(
+            "{}catchup/seg-{seq}.{}{}",
+            self.to_stream,
+            self.ext,
+            self.program.uri_query()
+        )
     }
 
     fn map(&self, init: InitRef<Generation>) -> Option<String> {
@@ -142,6 +153,7 @@ impl dvr_runtime::read::CatchupUris<Generation> for CatchupUris {
                 naming.archive,
                 init,
             )
+            .map(|uri| format!("{}{uri}", self.to_stream))
         })
     }
 }
@@ -153,8 +165,7 @@ fn container_ext(container: Container) -> &'static str {
     container.segment_extension()
 }
 
-/// The `#EXT-X-MAP` URI of an [`InitRef`], relative to the catch-up
-/// playlists (which sit at `/{stream}/`): an archived period's init is served
+/// The `#EXT-X-MAP` URI of an [`InitRef`], relative to `/{stream}/`: an archived period's init is served
 /// by this module's own resource route (`catchup/init-p{N}.mp4`), a segment
 /// still in the live origin names the origin's versioned init resource
 /// (`HlsOrigin::init_name`).
@@ -314,6 +325,7 @@ async fn catchup_playlist(
         .collect();
     let shared = program.is_default() && serving.as_ref().is_some_and(|s| s.is_default_program());
     let uris = CatchupUris {
+        to_stream: "",
         ext,
         program,
         init: matches!(route.container(), Container::Fmp4).then_some(InitNaming {
@@ -564,6 +576,7 @@ async fn vod_playlist(
     }
     let archive = crate::dvr::archive_container(route.container());
     let uris = CatchupUris {
+        to_stream: FROM_VOD,
         ext,
         program,
         init: matches!(route.container(), Container::Fmp4).then_some(InitNaming {

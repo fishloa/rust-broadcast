@@ -1095,7 +1095,7 @@ impl Client {
         response: &Response<Vec<u8>>,
         now: Instant,
     ) -> Option<Pending> {
-        if pending.silent_repeat {
+        if pending.silent_repeat || crate::auth::refuses_for_good(response, pending.auth_retries) {
             return Some(pending);
         }
         let Some(credentials) = self

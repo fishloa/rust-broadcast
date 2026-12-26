@@ -50,6 +50,7 @@ mod limit;
 mod refusal_log;
 pub(crate) mod resource;
 pub mod supervisor;
+pub(crate) mod track;
 mod write_stall;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -1394,6 +1395,7 @@ async fn add_response_headers(req: Request, next: Next) -> Response {
 /// | manifest / playlist (`.m3u8`, `.mpd`) | `no-cache` | `no-cache` |
 /// | instance-named init/segment/part (`init-{t}-{instance}-{gen}.mp4`, `seg-{t}-{instance}-{msn}.*`, `part-{t}-{instance}-{msn}.{i}.*`) | `max-age=31536000, immutable` | `no-cache` |
 /// | token-less `seg-{t}-{msn}.*`, `part-{t}-{msn}.{i}.*` (DASH/Smooth templates cannot carry the token), `catchup/seg-*` (archive *or* live tail) | `max-age=10` | `no-cache` |
+/// | `track-{t}-{name}`, one track of the resource `{name}` | as `{name}` | `no-cache` |
 /// | bare `init-{t}.mp4` (the *current* init) and anything else | `no-cache` | `no-cache` |
 ///
 /// `immutable` only where the name carries the origin's instance token
@@ -1432,6 +1434,7 @@ enum MediaName {
 /// or part (and anything under `catchup/`'s own `seg-` names) is short-lived.
 fn media_name_kind(path: &str) -> MediaName {
     let file = path.rsplit('/').next().unwrap_or(path);
+    let (_, file) = track::split_name(file);
     match hls_runtime::server::ResourceFile::parse_any_container(file) {
         Some(resource) if resource.instance_named() => MediaName::InstanceNamed,
         Some(hls_runtime::server::ResourceFile::Init(_)) | None => {
@@ -1556,7 +1559,7 @@ fn classify_path(state: &AppState, path: &str) -> (String, &'static str) {
     {
         "playlist"
     } else {
-        hls_runtime::server::ResourceFile::parse_any_container(rest)
+        hls_runtime::server::ResourceFile::parse_any_container(track::split_name(rest).1)
             .map_or("other", |resource| resource.kind().name())
     };
     (route, kind)
@@ -1797,6 +1800,7 @@ pub(crate) fn route_handle_for(
         RouteHandle::new(route_config)
             .with_name(route.name.clone())
             .with_input_kind(admin::input_kind_name(&route.input))
+            .with_source_secrets(route.input.secrets())
             .with_dvr(route.dvr.clone())
             .with_archive_start(archives),
     )

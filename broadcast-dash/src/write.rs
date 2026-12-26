@@ -1409,6 +1409,9 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     if let Some(v) = a.subsegment_starts_with_sap {
         e.push_attribute(("subsegmentStartsWithSAP", v.to_string().as_str()));
     }
+    if let Some(v) = a.selection_priority {
+        e.push_attribute(("selectionPriority", v.to_string().as_str()));
+    }
     if let Some(v) = &a.lang {
         e.push_attribute(("lang", v.as_str()));
     }

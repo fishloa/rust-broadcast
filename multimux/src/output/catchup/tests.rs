@@ -1157,7 +1157,7 @@ mod catchup_tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_string(resp).await;
         assert!(
-            body.contains("#EXT-X-MAP:URI=\"catchup/init-p0.mp4\""),
+            body.contains("#EXT-X-MAP:URI=\"../catchup/init-p0.mp4\""),
             "body: {body}"
         );
         let ts = route_for("vod-ts", Container::MpegTs);
@@ -1389,6 +1389,7 @@ mod catchup_tests {
 
     fn streamed_uris() -> CatchupUris {
         CatchupUris {
+            to_stream: "",
             ext: "m4s",
             program: ProgramSelector::default(),
             init: Some(InitNaming {

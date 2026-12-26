@@ -17,6 +17,11 @@ pub enum Error {
     #[error("failed to parse challenge: {0}")]
     ChallengeParse(#[source] HttpAuthError),
 
+    /// The server refused the credentials it was given, or asked for some when
+    /// there are none. The text names the answer, never the credentials.
+    #[error("the server refused the login: {0}")]
+    LoginRefused(#[source] HttpAuthError),
+
     /// The `Authorization` response value could not be computed from the
     /// parsed challenge and credentials (e.g. an unsupported Digest
     /// `algorithm`/`qop`).
