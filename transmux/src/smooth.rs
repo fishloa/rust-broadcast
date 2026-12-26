@@ -696,7 +696,9 @@ impl Default for SmoothOrigin {
 struct SmoothSampleTime {
     /// Decode duration: up to the next sample's decode time (so the `trun`
     /// durations of a fragment sum exactly to its `c@d`, with no per-sample
-    /// rounding drift), the last sample's own duration.
+    /// rounding drift), the last sample's own duration. The last sample of a
+    /// fragment that lasts longer than the field can state (429 s) states the
+    /// longest there is, and the next fragment starts after a hole.
     duration: u32,
     /// Composition offset (`pts - dts`).
     composition_offset: i32,
@@ -743,13 +745,17 @@ fn smooth_times(
                 Some(next) if next >= start => next,
                 _ => own_end,
             };
-            let duration = u32::try_from(end - start).map_err(|_| {
-                Error::InvalidValue(InvalidValue::new(
-                    "trun sample_duration",
-                    end - start,
-                    "exceeds 32 bits in the 10 MHz Smooth timescale",
-                ))
-            })?;
+            let duration = match u32::try_from(end - start) {
+                Ok(duration) => duration,
+                Err(_) if i + 1 == samples.len() => u32::MAX,
+                Err(_) => {
+                    return Err(Error::InvalidValue(InvalidValue::new(
+                        "trun sample_duration",
+                        end - start,
+                        "exceeds 32 bits in the 10 MHz Smooth timescale",
+                    )));
+                }
+            };
             let cto = rescale_i64(
                 i64::from(s.composition_offset()?.unwrap_or(0)),
                 media_timescale,
@@ -1308,22 +1314,21 @@ mod tests {
         assert_eq!(durations, alloc::vec![10_000_000, 10_000_000]);
     }
 
+    /// 500 s at 1 kHz is 5e9 ticks of the 10 MHz Smooth timescale, more than 32 bits. After a
+    /// fragment the timeline can have a hole; inside one the samples follow each other.
     #[test]
-    fn smooth_timeline_reports_the_true_over_range_duration() {
-        let origin_track = timed_track(2, 1000, &[(0, 1000)]);
-        // 500 s at 1 kHz = 5e9 ticks in the 10 MHz Smooth timescale (> u32::MAX).
-        let track = timed_track(1, 1000, &[(1000, 500_000)]);
-        let origin = SmoothOrigin::from_tracks([
-            (origin_track.spec.timescale, origin_track.samples.as_slice()),
-            (track.spec.timescale, track.samples.as_slice()),
-        ]);
-        match smooth_times(
-            &track.samples,
-            origin,
-            timescale(1000),
-            None,
-            BreakRebase::NONE,
-        ) {
+    fn an_over_range_duration_is_cut_short_only_at_the_end_of_a_fragment() {
+        let times = |samples: &[(i64, u32)]| {
+            let track = timed_track(1, 1000, samples);
+            let origin = SmoothOrigin::default();
+            let end = Some(9_999_000_000);
+            let scale = timescale(1000);
+            smooth_times(&track.samples, origin, scale, end, BreakRebase::NONE)
+        };
+        let last = times(&[(0, 1000), (1000, 500_000)]).expect("times");
+        let durations: Vec<u32> = last.iter().map(|t| t.duration).collect();
+        assert_eq!(durations, [10_000_000, u32::MAX]);
+        match times(&[(0, 500_000), (500_000, 1000)]) {
             Err(Error::InvalidValue(v)) => {
                 assert_eq!(v.field, "trun sample_duration");
                 assert_eq!(v.value, 5_000_000_000);

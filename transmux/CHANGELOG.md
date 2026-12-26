@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
 - The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
 - The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
 
