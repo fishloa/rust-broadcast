@@ -66,6 +66,10 @@ fn pings_answered(h: &RtmpHost) -> usize {
 }
 
 fn play_warm_up(h: &mut RtmpHost) -> (u32, Vec<u8>) {
+    play_warm_up_taking(h, 2 * SLOW_PIECES * 50, usize::MAX)
+}
+
+fn play_warm_up_taking(h: &mut RtmpHost, at_least: usize, at_most: usize) -> (u32, Vec<u8>) {
     let tags = fixture_tags();
     h.now = 0;
     for (kind, ts, body) in &tags[..WARM_TAGS] {
@@ -80,10 +84,10 @@ fn play_warm_up(h: &mut RtmpHost) -> (u32, Vec<u8>) {
     assert!(!h.samples().is_empty(), "the warm-up reached Playing");
     let (_, ts, body) = tags[WARM_TAGS..]
         .iter()
-        .filter(|(kind, _, _)| *kind == FLV_VIDEO)
+        .filter(|(kind, _, body)| *kind == FLV_VIDEO && body.len() <= at_most)
         .max_by_key(|(_, _, body)| body.len())
         .unwrap();
-    assert!(body.len() > 2 * SLOW_PIECES * 50, "{}", body.len());
+    assert!(body.len() > at_least, "{}", body.len());
     let wire = h
         .peer
         .as_mut()
@@ -232,4 +236,20 @@ fn media_at_a_normal_pace_never_stalls_with_pings_between() {
         assert!(!stalled(&h), "{i}");
     }
     assert_eq!(h.connects.len(), 1);
+}
+
+#[test]
+fn one_chunk_arriving_in_fragments_over_longer_than_the_reconnect_time_is_not_a_stall() {
+    let mut h = RtmpHost::new(URL, rtmp_config(), peer_config());
+    connect_and_play(&mut h);
+    let (_, wire) = play_warm_up_taking(&mut h, 4 * SLOW_PIECES, 3000);
+    let samples = h.samples().len();
+    for (i, part) in wire.chunks(wire.len().div_ceil(SLOW_PIECES)).enumerate() {
+        h.now = (i as u64 + 1) * PIECE_PERIOD;
+        h.send_to_session(part);
+        assert!(!stalled(&h), "fragment {i}");
+        assert!(h.closes.is_empty(), "fragment {i}");
+    }
+    assert_eq!(h.connects.len(), 1);
+    assert!(h.samples().len() > samples, "the message completed");
 }
