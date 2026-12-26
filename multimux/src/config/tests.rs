@@ -942,6 +942,7 @@ mod config_tests {
                     tls: Default::default(),
                 },
                 outputs: vec![OutputKind::SrtPush {
+                    encryption: Default::default(),
                     socket: UdpSocketSpec::default(),
                     url: url.to_string(),
                     format: None,
@@ -1056,6 +1057,7 @@ mod config_tests {
                         tls: Default::default(),
                     },
                     outputs: vec![OutputKind::RtmpPush {
+                        tls: Default::default(),
                         url: "rtmp://a/live".into(),
                         format: None,
                         reconnect: Some(reconnect),
@@ -1095,6 +1097,7 @@ mod config_tests {
         // The same policy is validated on SrtPush and RtspPush outputs too.
         for kind in [
             OutputKind::SrtPush {
+                encryption: Default::default(),
                 socket: UdpSocketSpec::default(),
                 url: "srt://h:9000".into(),
                 format: None,
@@ -3475,6 +3478,7 @@ mod config_tests {
 
     fn srt_input(listen: Option<&str>, remote: Option<&str>) -> InputSpec {
         InputSpec::Srt {
+            encryption: Default::default(),
             socket: UdpSocketSpec::default(),
             listen: listen.map(str::to_string),
             remote: remote.map(str::to_string),
@@ -4532,6 +4536,7 @@ mod udp_push_config_tests {
         assert_eq!(options.send_ttl, std::num::NonZeroU32::new(4));
         assert!(options.send_interface.is_some());
         route_with(OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: UdpSocketSpec::default().with_send_ttl(4),
             url: "srt://h:9000".into(),
             format: None,

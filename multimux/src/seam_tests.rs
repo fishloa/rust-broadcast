@@ -26,6 +26,10 @@ pub mod sdp_session;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod spawn_ownership;
+#[path = "seam_tests/srt_encryption.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod srt_encryption;
 #[path = "seam_tests/srt_url_golden.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -225,6 +229,10 @@ pub mod push_rtmp_throughput;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_rtsp_wire;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "tls", feature = "whip", feature = "whep"))]
+pub mod push_rtmps;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "tls", feature = "whip", feature = "whep"))]

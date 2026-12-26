@@ -4,7 +4,7 @@
 //! Assigns an LCN (Logical Channel Number) to each service, plus a
 //! `visible_service` flag for hiding services from the channel list.
 //!
-//! Provenance of the layout: EACEM TR-030 / the D-Book are **not vendored**, so
+//! Provenance of the layout: EACEM TR-030 / the D-Book are **not held**, so
 //! this 10-bit-LCN layout (`visible_service_flag` + `reserved(5)` + 10-bit LCN,
 //! PDS 0x28) rests on real captures only (France TNT, TSDuck test streams; see
 //! `tests/it/downloaded_lcn.rs`). The vendored NorDig Unified Requirements v3.2.2

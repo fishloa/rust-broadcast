@@ -2,13 +2,13 @@
 //! ISO/IEC 13818-1:2023, `extension_descriptor_tag`:
 //!
 //! * 0x02 `ODUpdate_descriptor` — §2.6.92 (Table 2-109 selects
-//!   `ObjectDescriptorUpdate()` of ISO/IEC 14496-1 §7.2.5.5.2, not vendored: opaque).
+//!   `ObjectDescriptorUpdate()` of ISO/IEC 14496-1 §7.2.5.5.2, held; kept as bytes, not typed yet, #5273).
 //! * 0x04 `af_extensions_descriptor()` — §2.6.99, Table 2-116 (empty syntax).
 //! * 0x07 `Green_extension_descriptor()` — §2.6.104, Table 2-120.
 //! * 0x0F `Quality_extension_descriptor()` — §2.6.119, Table 2-128.
 //! * 0x10 `Virtual_segmentation_descriptor()` — §2.6.120, Table 2-129 (semantics §2.6.121).
 //! * 0x11 `timed_metadata_extension_descriptor()` — named in Tables 2-109/2-110;
-//!   its structure is clause 8.2.3 of ISO/IEC 23001-13 (not vendored: opaque).
+//!   its structure is clause 8.2.3 of ISO/IEC 23001-13 (not held: opaque).
 //! * 0x14 `JXS_video_descriptor()` — §2.6.127, Table 2-132.
 //!
 //! `Virtual_segmentation_descriptor` follows the text of §2.6.121: the 2-bit
@@ -87,7 +87,7 @@ const JXS_BUFFER_MODEL_TYPE: u8 = 2;
 #[non_exhaustive]
 pub struct OdUpdate {
     /// The `ObjectDescriptorUpdate()` command bytes, ISO/IEC 14496-1 §7.2.5.5.2
-    /// (opaque: that standard is not vendored).
+    /// (held; kept as bytes, not typed yet, #5273).
     pub object_descriptor_update: Vec<u8>,
 }
 
@@ -106,7 +106,7 @@ impl OdUpdate {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct TimedMetadataExtension {
-    /// The descriptor body, ISO/IEC 23001-13 clause 8.2.3 (opaque: not vendored).
+    /// The descriptor body, ISO/IEC 23001-13 clause 8.2.3 (opaque: not held).
     pub data: Vec<u8>,
 }
 

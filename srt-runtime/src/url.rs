@@ -3,10 +3,10 @@
 //!
 //! An SRT endpoint is a `host:port` plus the query overrides the Stream ID
 //! handshake extension carries: `streamid` (opaque, passed through to the
-//! handshake), `latency`, `mode` and `passphrase`. This module parses that
+//! handshake), `latency`, `mode`, `passphrase` and `pbkeylen`. This module parses that
 //! form into a typed [`SrtUrl`]; *which* values an endpoint accepts is policy
 //! and belongs to the caller (the `multimux` push, for one, dials only in
-//! Caller mode and rejects a passphrase).
+//! Caller mode and takes no passphrase from a URL).
 //!
 //! `std` only: the authority and query are parsed with the `url` crate and
 //! `streamid` values are percent-decoded with `percent_encoding`.
@@ -99,6 +99,9 @@ pub struct SrtUrl {
     pub mode: SrtMode,
     /// The `passphrase` value (payload encryption).
     pub passphrase: Option<String>,
+    /// The `pbkeylen` value (payload encryption), percent-decoded and not
+    /// checked.
+    pub pbkeylen: Option<String>,
 }
 
 /// Why an `srt://` URL was rejected: the failing part of the grammar, so a
@@ -134,6 +137,7 @@ impl core::fmt::Debug for SrtUrl {
                 "passphrase",
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
             )
+            .field("pbkeylen", &self.pbkeylen)
             .finish()
     }
 }
@@ -166,6 +170,7 @@ impl SrtUrl {
             latency: None,
             mode: SrtMode::Caller,
             passphrase: None,
+            pbkeylen: None,
         };
         if let Some(query) = parsed_url.query() {
             let mut seen: alloc::vec::Vec<String> = alloc::vec::Vec::new();
@@ -177,8 +182,10 @@ impl SrtUrl {
                 let Ok(key) = percent_decode(key) else {
                     continue;
                 };
-                let recognised =
-                    matches!(key.as_str(), "streamid" | "latency" | "mode" | "passphrase");
+                let recognised = matches!(
+                    key.as_str(),
+                    "streamid" | "latency" | "mode" | "passphrase" | "pbkeylen"
+                );
                 if recognised {
                     if seen.contains(&key) {
                         return Err(UrlRejection::DuplicateKey);
@@ -192,6 +199,7 @@ impl SrtUrl {
                     }
                     "mode" => parsed.mode = parse_mode(value).ok_or(UrlRejection::Mode)?,
                     "passphrase" => parsed.passphrase = Some(percent_decode(value)?),
+                    "pbkeylen" => parsed.pbkeylen = Some(percent_decode(value)?),
                     _ => {}
                 }
             }
