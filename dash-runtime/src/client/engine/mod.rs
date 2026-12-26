@@ -95,6 +95,8 @@ struct ReqInfo {
     /// A Media Segment's position in its plan and its duration (CMCD `d`
     /// and `nor`).
     segment: Option<(u64, core::time::Duration)>,
+    /// End of a Media Segment, presentation time in microseconds.
+    end_us: Option<i128>,
 }
 
 struct IndexReq {
@@ -215,6 +217,13 @@ struct PeriodRun {
     emitted_until_us: i128,
     /// Whether `trim_until_us` dropped samples.
     cut_dropped: bool,
+}
+
+/// The Representations a Period was playing.
+struct Kept {
+    index: usize,
+    video: Option<RepRef>,
+    audio: Option<RepRef>,
 }
 
 /// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
@@ -453,6 +462,24 @@ fn counterpart_end(
     match (same_kind.next(), same_kind.next()) {
         (Some((_, _, end)), None) => Some(*end),
         _ => None,
+    }
+}
+
+/// The segment of `plan` holding `at_us`, from the Period start.
+fn index_holding(plan: &SegmentPlan, at_us: i128) -> u64 {
+    let at = SignedDuration::from_micros(i64::try_from(at_us).unwrap_or(i64::MAX));
+    plan.index_at_or_before(at).ok().flatten().unwrap_or(0)
+}
+
+/// The first segment of `plan` that does not end by `end_us`, from the Period
+/// start.
+fn index_after(plan: &SegmentPlan, end_us: i128) -> u64 {
+    let index = index_holding(plan, end_us);
+    match plan.get(index) {
+        Ok(Some(s)) if s.start.as_micros() + duration_micros(s.duration) <= end_us => {
+            index.saturating_add(1)
+        }
+        _ => index,
     }
 }
 
@@ -1299,6 +1326,9 @@ impl DashClient {
             return Some(a);
         }
         self.last_now = now;
+        if self.alt.playing.is_none() {
+            self.follow_clock(now);
+        }
         if self.alt.playing.is_some() {
             if let Some(a) = self.alt_after_fill(now) {
                 return Some(a);
@@ -1371,10 +1401,8 @@ impl DashClient {
     /// Move a Representation that has not issued yet to the segment holding
     /// the seek target of its Period.
     pub(super) fn position_after_seek(&mut self, pi: usize, li: usize) {
-        let Some(seek) = self.periods[pi].lanes[li]
-            .resume_us
-            .or(self.periods[pi].seek_us)
-        else {
+        let resume = self.periods[pi].lanes[li].resume_us;
+        let Some(seek) = resume.or(self.periods[pi].seek_us) else {
             return;
         };
         let lane = &mut self.periods[pi].lanes[li];
@@ -1388,8 +1416,10 @@ impl DashClient {
         let Some(plan) = rep.plan.as_ref() else {
             return;
         };
-        let at = SignedDuration::from_micros(i64::try_from(seek).unwrap_or(i64::MAX));
-        let index = plan.index_at_or_before(at).ok().flatten().unwrap_or(0);
+        let index = match resume {
+            Some(end) => index_after(plan, end),
+            None => index_holding(plan, seek),
+        };
         rep.last_time = index
             .checked_sub(1)
             .and_then(|i| plan.get(i).ok().flatten())
@@ -1519,6 +1549,7 @@ impl DashClient {
         if let Some(live) = self.live.as_mut() {
             live.early.clear();
             live.missing_seen.clear();
+            live.reach = live::Reach::default();
         }
     }
 
@@ -1686,9 +1717,11 @@ impl DashClient {
                 avail_from: seg.available_from,
                 avail_until: seg.available_until,
                 segment: Some((plan_index, seg.duration)),
+                end_us: Some(end_us),
             },
         );
         self.queue.push_back(id);
+        self.note_requested(seg.available_from, seg.duration);
         true
     }
 
@@ -2119,15 +2152,29 @@ impl DashClient {
     }
 
     fn activate(&mut self, index: usize) {
+        self.activate_keeping(index, None);
+    }
+
+    /// [`Self::activate`] with the Representations of `kept`, when it names
+    /// this Period, in place of the policy's choice.
+    fn activate_keeping(&mut self, index: usize, kept: Option<Kept>) {
+        let kept = kept.filter(|k| k.index == index);
         let Some(mpd) = self.mpd.as_ref() else { return };
         let timing = period_timings(mpd).get(index).copied();
         let start_us = timing.and_then(|t| t.start).map_or(0, duration_micros);
-        let selection = select(
+        let mut selection = select(
             mpd,
             index,
             &self.cfg.policy,
             self.cfg.preferred_audio_language.as_deref(),
         );
+        if let Some(kept) = &kept {
+            let held = kept
+                .video
+                .and_then(|at| selection.variants.iter().position(|v| *v == at));
+            selection.chosen_variant = held.or(selection.chosen_variant);
+            selection.chosen_audio = kept.audio.or(selection.chosen_audio);
+        }
         let period_id = mpd.periods.get(index).and_then(|p| p.id.clone());
         let (notices, damage) = dropped_track_notices(index, &selection);
         let video = selection
@@ -2168,6 +2215,15 @@ impl DashClient {
         self.periods.push(run);
         for li in 0..self.periods[pi].lanes.len() {
             self.register_rep(pi, li, 0);
+        }
+        if kept.is_some_and(|k| k.audio.is_none()) {
+            let run = &mut self.periods[pi];
+            run.selection.chosen_audio = None;
+            for lane in run.lanes.iter_mut().filter(|l| l.kind == SetClass::Audio) {
+                if let Some(rep) = lane.reps.last_mut() {
+                    rep.dead = true;
+                }
+            }
         }
     }
 
@@ -2326,6 +2382,7 @@ impl DashClient {
                     avail_from: None,
                     avail_until: None,
                     segment: None,
+                    end_us: None,
                 },
             );
             self.queue.push_back(init_id);
@@ -2342,6 +2399,7 @@ impl DashClient {
                     avail_from: None,
                     avail_until: None,
                     segment: None,
+                    end_us: None,
                 },
             );
             self.queue.push_back(index_id);
@@ -2936,6 +2994,7 @@ impl DashClient {
             lane.announced_rep = Some(ri);
         }
         self.announce_tracks(pi);
+        self.forget_other_lanes(pi);
         self.prev = Some(PrevPeriod {
             id: self.periods[pi].id.clone(),
             lanes: summary,
@@ -3009,9 +3068,7 @@ impl DashClient {
                 if !matches!(slot.state, SlotState::Marker) {
                     self.outstanding = self.outstanding.saturating_sub(1);
                 }
-                if let Some(id) = slot.id {
-                    self.reqs.remove(&id);
-                }
+                let info = slot.id.and_then(|id| self.reqs.remove(&id));
                 match slot.state {
                     SlotState::Marker => self.discontinuity(),
                     SlotState::Skipped { marker } => {
@@ -3020,6 +3077,9 @@ impl DashClient {
                         }
                     }
                     SlotState::Staged(staged) => {
+                        if let Some(info) = info {
+                            self.note_delivered(pi, li, &info);
+                        }
                         self.emit_staged(pi, li, slot.rep, slot.id, staged);
                     }
                     SlotState::Issued | SlotState::Held(_) => {}
