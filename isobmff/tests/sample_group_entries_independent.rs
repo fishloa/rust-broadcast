@@ -604,7 +604,10 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
     assert_eq!(e.encoded_len(), v.len());
     assert_eq!(e.view_priority_box().views().len(), 3);
     assert_eq!(e.view_priority_box().views()[0].view_id, 0x3FF);
-    assert_eq!(e.view_priority_box().views()[0].content_priority_id, 0xDEAD_BEEF);
+    assert_eq!(
+        e.view_priority_box().views()[0].content_priority_id,
+        0xDEAD_BEEF
+    );
     assert_eq!(bytes_of(&e), v);
     // With reserved bits set and the largest view_id.
     // reserved 0x28, view_id 0x3FF, content_priority_id all ones.
