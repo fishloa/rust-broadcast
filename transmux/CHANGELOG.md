@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
+
 ### Fixed
 
 - The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).

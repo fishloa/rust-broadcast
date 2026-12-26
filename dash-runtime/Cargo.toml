@@ -9,7 +9,7 @@ keywords     = ["dash", "mpd", "sans-io", "streaming", "manifest"]
 categories   = ["multimedia", "network-programming", "parser-implementations"]
 repository   = "https://github.com/fishloa/rust-broadcast"
 readme       = "README.md"
-exclude      = ["docs/**", "fuzz/**"]
+exclude      = ["docs/**/*.py", "fuzz/**"]
 rust-version.workspace = true
 
 [package.metadata.docs.rs]
