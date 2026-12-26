@@ -82,7 +82,7 @@ pub(crate) struct PushOutputStatus {
     last_error: Mutex<Option<String>>,
 }
 
-/// A [`PushOutputStatus`] as the admin API reports it.
+/// What a push output keeps, as the admin API reports it.
 #[derive(Debug, Clone, serde::Serialize)]
 #[non_exhaustive]
 pub struct PushOutputReport {
