@@ -4742,7 +4742,7 @@ fn daterange_end_ms(
     match (range.end(), range.duration()) {
         (Some(end), _) => Some(Some(end.timestamp().as_millisecond())),
         (None, Some(duration)) => {
-            Some(start_ms.checked_add((duration.get() * 1000.0).round() as i64))
+            Some(start_ms.checked_add((duration.get() * MILLIS_PER_SEC as f64).round() as i64))
         }
         (None, None) => Some(None),
     }

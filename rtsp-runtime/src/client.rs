@@ -254,7 +254,7 @@ pub struct ClientSession {
     rtp_info: Vec<RtpInfoEntry>,
     /// `Range` of the most recent successful PLAY response (RFC 2326 §12.29):
     /// the range of time actually being played.
-    range: Option<rtsp_types::headers::Range>,
+    range: Option<crate::range::Range>,
     /// What each damage report means for this session.
     damage_policy: broadcast_core::damage::DamagePolicy,
     limits: crate::limits::RtspLimits,
@@ -493,13 +493,13 @@ impl ClientSession {
     /// The `Range` header of the most recent successful `PLAY` response
     /// (RFC 2326 §12.29): the range of time the server says is being played.
     #[must_use]
-    pub fn range(&self) -> Option<&headers::Range> {
+    pub fn range(&self) -> Option<&crate::range::Range> {
         self.range.as_ref()
     }
 
     /// Takes the `Range` header of the most recent successful `PLAY` response,
     /// leaving none behind.
-    pub fn take_range(&mut self) -> Option<headers::Range> {
+    pub fn take_range(&mut self) -> Option<crate::range::Range> {
         self.range.take()
     }
 
@@ -557,11 +557,7 @@ impl ClientSession {
 
     /// Builds a `PLAY` request with a `Range` header (RFC 2326 §10.5,
     /// §12.29): the range of time to play.
-    pub fn play_with_range(
-        &mut self,
-        uri: &str,
-        range: &rtsp_types::headers::Range,
-    ) -> Result<Vec<u8>> {
+    pub fn play_with_range(&mut self, uri: &str, range: &crate::range::Range) -> Result<Vec<u8>> {
         self.build_request(Method::Play, uri, Some(range), &[])
     }
 
@@ -592,11 +588,7 @@ impl ClientSession {
 
     /// Builds a `RECORD` request with a `Range` header (RFC 2326 §10.11,
     /// §12.29): the range of time to record.
-    pub fn record_with_range(
-        &mut self,
-        uri: &str,
-        range: &rtsp_types::headers::Range,
-    ) -> Result<Vec<u8>> {
+    pub fn record_with_range(&mut self, uri: &str, range: &crate::range::Range) -> Result<Vec<u8>> {
         self.build_request(Method::Record, uri, Some(range), &[])
     }
 
@@ -610,7 +602,7 @@ impl ClientSession {
         &mut self,
         method: Method,
         uri: &str,
-        range: Option<&rtsp_types::headers::Range>,
+        range: Option<&crate::range::Range>,
         extra: &[(headers::HeaderName, String)],
     ) -> Result<Vec<u8>> {
         let mut all = extra.to_vec();
@@ -913,7 +905,7 @@ impl ClientSession {
                 if pending.method == Method::Play && status.is_success() {
                     self.rtp_info = RtpInfoEntry::read(&response);
                     self.range = header_value(response.header(&headers::RANGE))
-                        .and_then(|v| v.trim().parse::<rtsp_types::headers::Range>().ok());
+                        .and_then(|v| v.trim().parse::<crate::range::Range>().ok());
                 }
 
                 self.redirect_location = status
@@ -1396,7 +1388,7 @@ mod tests {
             &mut c,
             "RTSP/1.0 200 OK\nCSeq: 1\nSession: A1\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\n\n",
         );
-        let npt: headers::Range = "npt=10-20".parse().expect("npt range");
+        let npt: crate::range::Range = "npt=10-20".parse().expect("npt range");
         let bytes = c.play_with_range("rtsp://h/s", &npt).unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(
@@ -1420,7 +1412,7 @@ mod tests {
             &mut r,
             "RTSP/1.0 200 OK\nCSeq: 1\nSession: B1\nTransport: RTP/AVP/TCP;interleaved=0-1\n\n",
         );
-        let clock: headers::Range = "clock=19961108T143720.25Z-".parse().expect("clock range");
+        let clock: crate::range::Range = "clock=19961108T143720.25Z-".parse().expect("clock range");
         let text = String::from_utf8(r.play_with_range("rtsp://h/s", &clock).unwrap()).unwrap();
         assert!(
             text.contains("Range: clock=19961108T143720"),
@@ -1431,7 +1423,7 @@ mod tests {
             "clock Range on the wire: {text:?}"
         );
 
-        let rec: headers::Range = "npt=now-".parse().expect("npt range");
+        let rec: crate::range::Range = "npt=now-".parse().expect("npt range");
         let mut rec_client = crate::test_support::session();
         setup_request(&mut rec_client);
         feed(

@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Added
 
-- `ClientSession::play_with_range` and `record_with_range` send a `Range` header (`npt`, `clock`, `smpte`, RFC 2326 §10.5, §10.11, §12.29), and `ClientSession::range`/`take_range` report the `Range` of a successful `PLAY` answer; `Range` is the header value of `rtsp_types::headers::Range`, re-exported as `rtsp_runtime::Range` (#5294).
+- `ClientSession::play_with_range` and `record_with_range` send a `Range` header (`npt`, `clock`, `smpte`, RFC 2326 §10.5, §10.11, §12.29), and `ClientSession::range`/`take_range` report the `Range` of a successful `PLAY` answer; `Range` is the typed `Range` header value (#5294).
 - `TransportSpec::interleaved_single`: `interleaved=6` names one channel (RFC 2326 §10.12: RTCP goes on the first available channel higher), and a `PlayPlan` setup answered so takes the first channel higher than the RTP channel that no earlier setup uses for RTCP (#5294).
 - `ClientEvent::ServerRequest`: a request of the server, with the answer to write (#5286).
 - `RtspLimits::max_sdp_bytes` (`with_max_sdp_bytes`; 64 KiB Embedded, 256 KiB Device and Server, 1 MiB Headend, each over 20 times the largest real SDP), `SdpDescription::parse_limited`, `PlayPlan::from_describe_limited` and `from_description`, and `SdpParseError::TooLarge { limit, size }` (#5195). A tiny-section SDP took 55 times its size parsed (15 MiB held 833 MiB); one over the limit is now refused before any of it is read, and `AsyncRtspClient::start_play` uses the limit. `SdpDescription::parse` and `PlayPlan::from_describe*` are unchanged and take no limit: use the limited forms for bytes from outside.
