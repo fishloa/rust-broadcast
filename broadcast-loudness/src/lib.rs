@@ -58,8 +58,8 @@
 //! - Measure 5.1 or any interleaved multichannel input, one frame at a time:
 //!   [`ChannelLayout`], [`LoudnessMeter::push_f32`],
 //!   `examples/compliance_check.rs`.
-//! - Check a programme against a GY/T loudness target:
-//!   [`LoudnessProfile::check_meters`],
+//! - Check a programme against an EBU R 128 or GY/T loudness target:
+//!   [`LoudnessProfile::check_meters`], [`EBU_R_128`],
 //!   [`CHINESE_PROFILES`], [`ProfileReport`],
 //!   `examples/compliance_check.rs`.
 //! - Classify a channel's monitoring units as GY/T 379 does:
@@ -111,10 +111,10 @@ pub use error::{Error, Result};
 pub use filter::MIN_SAMPLE_RATE;
 pub use loudness_meter::{LoudnessMeter, MAX_SAMPLE_RATE};
 pub use profile::{
-    ACCEPTABLE_MAX_RATIO, CHINESE_PROFILES, GY_T_282_2014, GY_T_377_2023_NOISY,
-    GY_T_377_2023_QUIET, LoudnessProfile, MONITOR_OVER_LIMIT_LKFS, MonitorUnit, MonitorVerdict,
-    OVER_LIMIT_MAX_RATIO, ProfileReport, classify_ratio, classify_units,
-    consecutive_over_limit_ratio, over_limit_ratio,
+    ACCEPTABLE_MAX_RATIO, CHINESE_PROFILES, EBU_PROFILES, EBU_R_128, EBU_R_128_LIVE, GY_T_282_2014,
+    GY_T_377_2023_NOISY, GY_T_377_2023_QUIET, LoudnessProfile, MONITOR_OVER_LIMIT_LKFS,
+    MonitorUnit, MonitorVerdict, OVER_LIMIT_MAX_RATIO, ProfileReport, classify_ratio,
+    classify_units, consecutive_over_limit_ratio, over_limit_ratio,
 };
 pub use true_peak::TruePeakMeter;
 

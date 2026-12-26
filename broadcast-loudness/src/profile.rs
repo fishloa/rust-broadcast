@@ -1,5 +1,5 @@
-//! Chinese loudness target profiles and monitoring helpers (NRTA GY/T 282-2014,
-//! GY/T 377-2023, GY/T 379-2023).
+//! Loudness target profiles (EBU R 128, NRTA GY/T 282-2014, GY/T 377-2023) and
+//! GY/T 379-2023 monitoring helpers.
 //!
 //! A [`LoudnessProfile`] is a named target: programme-average loudness
 //! `target_lkfs` with a symmetric `tolerance_lu`, and a maximum true-peak level
@@ -8,6 +8,8 @@
 //!
 //! | Profile | Standard | Target | Tolerance | Max true peak |
 //! |---|---|---|---|---|
+//! | [`EBU_R_128`] | EBU R 128-2023 recommendations h), i), m) (programme, QC measurement tolerance) | -23 LUFS | +-0.2 LU | -1 dBTP, +0.3 dB |
+//! | [`EBU_R_128_LIVE`] | EBU R 128-2023 recommendations h), m) (target not practically attainable, e.g. live) | -23 LUFS | +-1.0 LU | -1 dBTP, +0.3 dB |
 //! | [`GY_T_282_2014`] | GY/T 282-2014 clauses 4.3, 4.4, 4.6 (digital TV programmes) | -24 LKFS | +-2 LU | -2 dBTP |
 //! | [`GY_T_377_2023_QUIET`] | GY/T 377-2023 clause 5.1 a), c) (online programmes, quiet environments) | -24 LKFS | +-2 LU | -1 dBTP |
 //! | [`GY_T_377_2023_NOISY`] | GY/T 377-2023 clause 5.1 a), c) (online programmes, noisy environments) | -15 LKFS | +-2 LU | -1 dBTP |
@@ -44,6 +46,10 @@ pub struct LoudnessProfile {
     pub tolerance_lu: f64,
     /// Maximum permitted true-peak level in dBTP (inclusive).
     pub max_true_peak_dbtp: f64,
+    /// Measurement tolerance of the true-peak limit in dB: a peak up to
+    /// `max_true_peak_dbtp + true_peak_tolerance_db` still complies (0 when
+    /// the standard allows none).
+    pub true_peak_tolerance_db: f64,
 }
 
 /// GY/T 282-2014 (digital TV programmes): -24 LKFS +-2 LU, true peak <= -2 dBTP
@@ -54,6 +60,7 @@ pub const GY_T_282_2014: LoudnessProfile = LoudnessProfile {
     target_lkfs: -24.0,
     tolerance_lu: 2.0,
     max_true_peak_dbtp: -2.0,
+    true_peak_tolerance_db: 0.0,
 };
 
 /// GY/T 377-2023 quiet-environment version of an online programme: -24 LKFS
@@ -64,6 +71,7 @@ pub const GY_T_377_2023_QUIET: LoudnessProfile = LoudnessProfile {
     target_lkfs: -24.0,
     tolerance_lu: 2.0,
     max_true_peak_dbtp: -1.0,
+    true_peak_tolerance_db: 0.0,
 };
 
 /// GY/T 377-2023 noisy-environment version of an online programme: -15 LKFS
@@ -74,7 +82,39 @@ pub const GY_T_377_2023_NOISY: LoudnessProfile = LoudnessProfile {
     target_lkfs: -15.0,
     tolerance_lu: 2.0,
     max_true_peak_dbtp: -1.0,
+    true_peak_tolerance_db: 0.0,
 };
+
+/// EBU R 128-2023 programme loudness for a workflow that checks it (Quality
+/// Control): -23.0 LUFS (recommendation h)) with the +-0.2 LU that takes
+/// measurement error into account (i)), true peak <= -1 dBTP (m)) with the
+/// +-0.3 dB measurement tolerance for signals limited to 20 kHz.
+/// `private/specs/ebu_r128_v5_202311_loudness_normalisation.pdf`.
+pub const EBU_R_128: LoudnessProfile = LoudnessProfile {
+    name: "EBU R 128",
+    standard: "EBU R 128-2023 recommendations h), i), m)",
+    target_lkfs: -23.0,
+    tolerance_lu: 0.2,
+    max_true_peak_dbtp: -1.0,
+    true_peak_tolerance_db: 0.3,
+};
+
+/// EBU R 128-2023 where attaining the target is not practically achievable
+/// (for example, live programmes): -23.0 LUFS +-1.0 LU (recommendation h)),
+/// true peak <= -1 dBTP with the +-0.3 dB measurement tolerance (m)). A
+/// broadcaster should not let a deviation towards the limits become standard
+/// practice (h)).
+pub const EBU_R_128_LIVE: LoudnessProfile = LoudnessProfile {
+    name: "EBU R 128 (live)",
+    standard: "EBU R 128-2023 recommendations h), m)",
+    target_lkfs: -23.0,
+    tolerance_lu: 1.0,
+    max_true_peak_dbtp: -1.0,
+    true_peak_tolerance_db: 0.3,
+};
+
+/// Every EBU profile in this module.
+pub const EBU_PROFILES: &[LoudnessProfile] = &[EBU_R_128, EBU_R_128_LIVE];
 
 /// Every Chinese profile in this module.
 pub const CHINESE_PROFILES: &[LoudnessProfile] =
@@ -111,7 +151,8 @@ impl LoudnessProfile {
     pub fn check(&self, integrated_lkfs: f64, true_peak_dbtp: f64) -> ProfileReport {
         let deviation_lu = integrated_lkfs - self.target_lkfs;
         let loudness_ok = integrated_lkfs.is_finite() && deviation_lu.abs() <= self.tolerance_lu;
-        let true_peak_ok = !true_peak_dbtp.is_nan() && true_peak_dbtp <= self.max_true_peak_dbtp;
+        let true_peak_ok = !true_peak_dbtp.is_nan()
+            && true_peak_dbtp <= self.max_true_peak_dbtp + self.true_peak_tolerance_db;
         ProfileReport {
             deviation_lu,
             loudness_ok,
@@ -300,6 +341,36 @@ mod tests {
             (-15.0, 2.0, -1.0)
         );
         assert_eq!(CHINESE_PROFILES.len(), 3);
+    }
+
+    #[test]
+    fn ebu_r_128_constants_match_the_recommendation() {
+        for (profile, tolerance) in [(EBU_R_128, 0.2), (EBU_R_128_LIVE, 1.0)] {
+            assert_eq!(
+                (
+                    profile.target_lkfs,
+                    profile.tolerance_lu,
+                    profile.max_true_peak_dbtp,
+                    profile.true_peak_tolerance_db
+                ),
+                (-23.0, tolerance, -1.0, 0.3)
+            );
+        }
+        assert_eq!(EBU_PROFILES.len(), 2);
+    }
+
+    #[test]
+    fn ebu_r_128_edges() {
+        assert!(EBU_R_128.check(-23.2, -1.0).loudness_ok);
+        assert!(EBU_R_128.check(-22.8, -1.0).loudness_ok);
+        assert!(!EBU_R_128.check(-23.21, -1.0).loudness_ok);
+        assert!(!EBU_R_128.check(-22.79, -1.0).loudness_ok);
+        assert!(EBU_R_128_LIVE.check(-22.0, -1.0).loudness_ok);
+        assert!(!EBU_R_128_LIVE.check(-21.9, -1.0).loudness_ok);
+        let at_tolerance = EBU_R_128.check(-23.0, -0.7);
+        assert!(at_tolerance.true_peak_ok);
+        assert!(!EBU_R_128.check(-23.0, -0.69).true_peak_ok);
+        assert_eq!(EBU_R_128.check(-23.0, -2.0).true_peak_headroom_db, 1.0);
     }
 
     #[test]

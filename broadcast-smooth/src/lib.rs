@@ -147,10 +147,10 @@ mod url_pattern;
 pub use fourcc::FourCc;
 
 pub use manifest::{
-    C, CustomAttribute, DEFAULT_MAJOR_VERSION, DEFAULT_MINOR_VERSION, ManifestWriteError,
-    Protection, QualityLevel, SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothLimits,
-    SmoothManifest, SmoothParseError, StreamIndex, StreamType, TOKEN_BITRATE, TOKEN_START_TIME,
-    hex_decode,
+    C, CustomAttribute, DEFAULT_MAJOR_VERSION, DEFAULT_MINOR_VERSION, ExtraAttribute,
+    ManifestWriteError, Protection, ProtectionHeader, QualityLevel, SMOOTH_DEFAULT_TIMESCALE,
+    SMOOTH_TIMESCALE, SmoothLimits, SmoothManifest, SmoothParseError, StreamIndex, StreamType,
+    TOKEN_BITRATE, TOKEN_START_TIME, hex_decode,
 };
 pub use url_pattern::{
     FIRST_STREAM_ORDINAL, FragmentUrlPattern, UrlPatternError, expand_fragment_url, stream_name,
