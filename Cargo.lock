@@ -2921,6 +2921,7 @@ dependencies = [
  "isobmff",
  "scte35-splice",
  "serde",
+ "serde_json",
  "ssai-runtime",
  "test-fixtures",
  "thiserror",

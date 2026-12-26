@@ -270,3 +270,39 @@ fn invalid_character_data_in_skipped_or_unmodelled_content_is_rejected() {
         assert_xml_parse_error(&between, &format!("between elements {bad:?}"));
     }
 }
+
+#[test]
+fn to_xml_refuses_characters_xml_1_0_forbids_in_attributes_and_text() {
+    use broadcast_common::xml_chars::WriteRefusal;
+    let parse = |locator: &str| {
+        MulticastGatewayConfiguration::parse_str(&gateway_doc("svc", locator), crate::test_limits())
+            .unwrap()
+    };
+    for bad in ["\u{0}", "\u{1}\u{b}", "\u{FFFE}", "a\u{FFFF}b"] {
+        let mut config = parse("http://x/m.mpd");
+        config.sessions[0].service_identifier = format!("s{bad}");
+        assert!(
+            matches!(
+                config.to_xml(),
+                Err(Error::XmlWrite(WriteRefusal::InvalidChar))
+            ),
+            "attribute {bad:?}"
+        );
+        let mut config = parse("http://x/m.mpd");
+        config.sessions[0].manifest_locators[0].locator = format!("http://x/{bad}");
+        assert!(
+            matches!(
+                config.to_xml(),
+                Err(Error::XmlWrite(WriteRefusal::InvalidChar))
+            ),
+            "text {bad:?}"
+        );
+    }
+    let mut config = parse("http://x/m.mpd");
+    config.sessions[0].service_identifier = "tab\tnl\nok\u{10FFFF}".into();
+    let xml = config.to_xml().unwrap();
+    assert!(
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).is_ok(),
+        "{xml}"
+    );
+}

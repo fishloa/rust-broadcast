@@ -17,7 +17,7 @@ use std::io;
 use core::fmt::Display;
 
 use broadcast_common::xml_chars::{
-    WriteRefusal, XmlWriter, finish_document, new_writer, write_declaration,
+    WriteRefusal, XmlWriter, finish_document, is_xml_char, new_writer, write_declaration,
 };
 use quick_xml::events::{BytesStart, BytesText, Event};
 
@@ -38,7 +38,14 @@ where
 {
     let mut w = new_writer();
     write_declaration(&mut w, "UTF-8")?;
-    body(&mut w).map_err(|e| crate::Error::XmlWrite(WriteRefusal::Write(e.to_string())))?;
+    body(&mut w).map_err(|e| {
+        crate::Error::XmlWrite(
+            e.get_ref()
+                .and_then(|inner| inner.downcast_ref::<WriteRefusal>())
+                .cloned()
+                .unwrap_or_else(|| WriteRefusal::Write(e.to_string())),
+        )
+    })?;
     Ok(finish_document(w))
 }
 
@@ -78,13 +85,32 @@ pub(crate) fn opt_bool_attr(tag: &mut BytesStart<'_>, name: &str, value: Option<
     }
 }
 
+fn refuse_invalid_char() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, WriteRefusal::InvalidChar)
+}
+
+fn check_attributes(tag: &BytesStart<'_>) -> io::Result<()> {
+    for attribute in tag.attributes().flatten() {
+        let in_char = attribute.value.chars().all(is_xml_char);
+        if !in_char {
+            return Err(refuse_invalid_char());
+        }
+    }
+    Ok(())
+}
+
 /// `<tag .../>`.
 pub(crate) fn empty(w: &mut Out, tag: BytesStart<'_>) -> io::Result<()> {
+    check_attributes(&tag)?;
     w.write_event(Event::Empty(tag))
 }
 
 /// `<tag ...>text</tag>` on one line, the text escaped by quick-xml.
 pub(crate) fn text_element(w: &mut Out, tag: BytesStart<'_>, text: &str) -> io::Result<()> {
+    check_attributes(&tag)?;
+    if !text.chars().all(is_xml_char) {
+        return Err(refuse_invalid_char());
+    }
     let end = tag.to_end().into_owned();
     w.write_event(Event::Start(tag))?;
     w.write_event(Event::Text(BytesText::new(text)))?;
@@ -96,6 +122,7 @@ pub(crate) fn element<F>(w: &mut Out, tag: BytesStart<'_>, body: F) -> io::Resul
 where
     F: FnOnce(&mut Out) -> io::Result<()>,
 {
+    check_attributes(&tag)?;
     let end = tag.to_end().into_owned();
     w.write_event(Event::Start(tag))?;
     body(w)?;

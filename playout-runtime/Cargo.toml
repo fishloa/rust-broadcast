@@ -34,6 +34,7 @@ test-fixtures = { path = "../test-fixtures" }
 # emsg-carried cue this crate's transition/emission logic is verified
 # against. Not a runtime dependency of the core itself.
 isobmff  = { path = "../isobmff",  version = "0.2.2", default-features = false }
+serde_json = { workspace = true }
 
 [features]
 default = ["std"]

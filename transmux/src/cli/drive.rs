@@ -75,20 +75,68 @@ pub(crate) fn drive_seekable<R: Read + Seek>(
     damaged_units: UnitLossPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
+    drive_seekable_until(
+        reader,
+        container,
+        total_len,
+        damaged_units,
+        &mut |event, movie, _| sink(event, movie).map(|()| ControlFlow::Continue(())),
+    )
+}
+
+/// The event sink of a run its sink may end early: the third argument is how
+/// many tracks the container declares in all, when that is fixed once read
+/// (MP4 and Matroska); `None` for a container whose track set can change as it
+/// goes, which the sink must therefore not stop (TS, PS, FLV).
+pub(crate) type StoppableSink<'a> =
+    dyn FnMut(DemuxEvent, Option<Timescale>, Option<usize>) -> CliResult<ControlFlow<()>> + 'a;
+
+enum Stopped {
+    Early,
+    Failed(CliError),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Stopped {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// [`drive_seekable`] whose `sink` may end the run: a `Break` returns at once,
+/// without the rest of the input. Only MP4 and Matroska offer the declared
+/// track count; the other containers are read to the end.
+pub(crate) fn drive_seekable_until<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    damaged_units: UnitLossPolicy,
+    sink: &mut StoppableSink<'_>,
+) -> CliResult<()> {
+    let mut whole = |event, movie| sink(event, movie, None).map(|_| ());
     match container {
-        Container::MpegTs => drive_ts(reader, damaged_units, sink),
-        Container::Flv => drive_flv(reader, sink),
+        Container::MpegTs => drive_ts(reader, damaged_units, &mut whole),
+        Container::Flv => drive_flv(reader, &mut whole),
         Container::Mp4 => {
             let mut demux =
                 Mp4Demux::seekable(Mp4DemuxConfig::new(isobmff_limits()).with_total_len(total_len));
-            crate::mp4_demux::drive_read_seek::<_, CliError>(
+            let driven = crate::mp4_demux::drive_read_seek::<_, Stopped>(
                 &mut demux,
                 reader,
-                |demux, event| sink(event, demux.movie_timescale()),
-            )??;
-            Ok(())
+                |demux, event| match sink(event, demux.movie_timescale(), demux.declared_tracks()) {
+                    Ok(ControlFlow::Continue(())) => Ok(()),
+                    Ok(ControlFlow::Break(())) => Err(Stopped::Early),
+                    Err(error) => Err(Stopped::Failed(error)),
+                },
+            );
+            match driven {
+                Ok(verdict) => Ok(verdict?),
+                Err(Stopped::Early) => Ok(()),
+                Err(Stopped::Failed(error)) => Err(error),
+                Err(Stopped::Io(error)) => Err(error.into()),
+            }
         }
-        Container::MpegPs => drive_ps(reader, sink),
+        Container::MpegPs => drive_ps(reader, &mut whole),
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
                 MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
@@ -99,7 +147,10 @@ pub(crate) fn drive_seekable<R: Read + Seek>(
             );
             loop {
                 while let Some(event) = demux.poll() {
-                    sink(event, Some(IR_TIMESCALE))?;
+                    let flow = sink(event, Some(IR_TIMESCALE), demux.declared_tracks())?;
+                    if flow.is_break() {
+                        return Ok(());
+                    }
                 }
                 let demand = demux.demand();
                 let Demand::At { offset, len } = demand else {
@@ -116,7 +167,10 @@ pub(crate) fn drive_seekable<R: Read + Seek>(
             }
             demux.finish()?;
             while let Some(event) = demux.poll() {
-                sink(event, Some(IR_TIMESCALE))?;
+                let flow = sink(event, Some(IR_TIMESCALE), demux.declared_tracks())?;
+                if flow.is_break() {
+                    return Ok(());
+                }
             }
             Ok(())
         }

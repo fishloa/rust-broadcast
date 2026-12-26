@@ -14,8 +14,8 @@
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_common::clock33::{self, Clock33};
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
+use broadcast_core::{timescale, timescale::Timescale};
 use isobmff::emsg::{EmsgBox, PresentationTime};
 use playout_runtime::schedule::{CodecConfigId, EntryKind, Playhead, Schedule, ScheduleEntry};
 use playout_runtime::scte35::{BreakEdge, build_splice_insert, to_section};
@@ -67,7 +67,7 @@ fn main() {
 
     // Plan the transition: the channel joins the ad at the real, conditioned
     // splice instant, not the cue's raw nominal instant.
-    let mut schedule = Schedule::new();
+    let mut schedule = Schedule::with_timescale(timescale!(90_000));
     schedule
         .push(ScheduleEntry {
             id: "programme-1".into(),

@@ -9,7 +9,7 @@
 //! rule is about the shared media rings — a `SessionStore` holds no cursor
 //! into any of them, just this one small [`BreakState`] record per session.
 
-use crate::decision::AdBreakDecision;
+use crate::decision::{AdBreakDecision, RestrictMode, SnapMode};
 use crate::error::{Error, Result};
 use crate::splice::ConditionedSplicePoint;
 use alloc::collections::BTreeMap;
@@ -74,7 +74,7 @@ pub struct SessionLimits {
     pub max_sessions: usize,
     /// `X-SNAP` plus `X-RESTRICT` identifiers one break's decision may carry.
     pub max_decision_items: usize,
-    /// Bytes of the decision's `ID` and asset URI taken together.
+    /// Bytes of the session id, the decision's `ID`, asset URI and every `X-SNAP` and `X-RESTRICT` identifier taken together.
     pub max_decision_text_bytes: usize,
 }
 
@@ -185,7 +185,7 @@ impl SessionStore {
     /// with [`Error::SessionStoreFull`] if `session_id` is new and the store
     /// is at its bound, and with [`Error::DecisionTooLarge`] if `state`'s
     /// decision exceeds [`SessionLimits::max_decision_items`] or
-    /// [`SessionLimits::max_decision_text_bytes`].
+    /// [`SessionLimits::max_decision_text_bytes`] (which also counts the session id and every snap and restrict token).
     pub fn begin_break(&mut self, session_id: impl Into<String>, state: BreakState) -> Result<()> {
         let session_id = session_id.into();
         let decision = &state.decision;
@@ -199,9 +199,20 @@ impl SessionStore {
         let uri = match &decision.asset {
             crate::decision::AssetSource::Uri(u) | crate::decision::AssetSource::List(u) => u,
         };
-        if decision.id.len().saturating_add(uri.len()) > self.limits.max_decision_text_bytes {
+        let tokens = decision
+            .snap
+            .iter()
+            .map(SnapMode::token)
+            .chain(decision.restrict.iter().map(RestrictMode::token))
+            .fold(0usize, |n, t| n.saturating_add(t.len()));
+        let text = session_id
+            .len()
+            .saturating_add(decision.id.len())
+            .saturating_add(uri.len())
+            .saturating_add(tokens);
+        if text > self.limits.max_decision_text_bytes {
             return Err(Error::DecisionTooLarge {
-                what: "id and asset uri bytes",
+                what: "session id, id, asset uri and identifier bytes",
                 max: self.limits.max_decision_text_bytes,
             });
         }
@@ -413,10 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn identifier_tokens_and_the_session_id_count_against_the_text_limit() {
+        let mut store = SessionStore::new(SessionLimits {
+            max_decision_text_bytes: 64,
+            ..TEST_LIMITS
+        });
+        let mut snapped = AdBreakDecision::single_asset("b", "u");
+        snapped.snap = alloc::vec![crate::SnapMode::Other("x".repeat(1 << 20))];
+        assert!(matches!(
+            store.begin_break("a", BreakState::new(snapped, splice_point())),
+            Err(Error::DecisionTooLarge { max: 64, .. })
+        ));
+        let mut restricted = AdBreakDecision::single_asset("b", "u");
+        restricted.restrict = alloc::vec![crate::RestrictMode::Other("x".repeat(1 << 20))];
+        assert!(matches!(
+            store.begin_break("a", BreakState::new(restricted, splice_point())),
+            Err(Error::DecisionTooLarge { max: 64, .. })
+        ));
+        let plain = AdBreakDecision::single_asset("b", "u");
+        assert!(matches!(
+            store.begin_break("s".repeat(1 << 20), BreakState::new(plain, splice_point())),
+            Err(Error::DecisionTooLarge { max: 64, .. })
+        ));
+        assert!(store.is_empty());
+    }
+
+    #[test]
     fn the_decision_size_limits_are_the_callers() {
         let mut store = SessionStore::new(SessionLimits {
             max_decision_items: 1,
-            max_decision_text_bytes: 12,
+            max_decision_text_bytes: 13,
             ..TEST_LIMITS
         });
         let mut snapped = AdBreakDecision::single_asset("b", "u");
@@ -428,7 +465,7 @@ mod tests {
         let long = AdBreakDecision::single_asset("b", "https://x/a.m3u8");
         assert!(matches!(
             store.begin_break("a", BreakState::new(long, splice_point())),
-            Err(Error::DecisionTooLarge { max: 12, .. })
+            Err(Error::DecisionTooLarge { max: 13, .. })
         ));
         let fits = AdBreakDecision::single_asset("b", "https://x/a");
         assert!(

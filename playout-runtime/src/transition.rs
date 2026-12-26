@@ -118,11 +118,14 @@ pub struct PlannedTransition<'a> {
 
 /// Find and plan the next transition due at or after `now`.
 ///
+/// `now` is read in the schedule's own unit unless the schedule declares one
+/// ([`Schedule::with_timescale`]), in which case it is converted, rounding down.
+///
 /// Returns `None` if `now` precedes every entry, or if the entry active at
 /// `now` is the schedule's last entry (nothing scheduled to follow it yet).
 #[must_use]
 pub fn next_transition(schedule: &Schedule, now: Playhead) -> Option<PlannedTransition<'_>> {
-    let idx = schedule.active_index_at(now.ticks)?;
+    let idx = schedule.active_index_at(schedule.ticks_of(now))?;
     let entries = schedule.entries();
     let to = entries.get(idx + 1)?;
     let from = &entries[idx];
@@ -251,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_playhead_on_another_timescale_names_another_instant() {
-        let mut sched = Schedule::default();
+        let mut sched = Schedule::with_timescale(broadcast_core::timescale!(90_000));
         sched
             .push(entry("prog-1", EntryKind::Programme, 0, 0, 1))
             .unwrap();
@@ -260,7 +263,7 @@ mod tests {
             .unwrap();
         let clock = broadcast_core::timescale!(90_000);
         let name = |t: &PlannedTransition<'_>| t.from.id.clone();
-        let before = next_transition(&sched, Playhead::new(500, Timescale::MICROS));
+        let before = next_transition(&sched, Playhead::new(500_000, Timescale::MICROS));
         let after = next_transition(&sched, Playhead::new(4_500, clock));
         assert_eq!(
             before.as_ref().map(name),
