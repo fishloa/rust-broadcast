@@ -22,6 +22,11 @@
 //! [`Output::Dropped`] or [`Output::Discontinuity`] it caused; only
 //! `<Protection>` and a manifest with nothing playable are fatal.
 //!
+//! # Reference pages
+//!
+//! - [`pages::damage`]: damage reports
+//! - [`pages::origin`]: the live origin (feature `server`)
+//!
 //! # Quickstart
 //!
 //! Play a committed static presentation, answering every request from its
@@ -150,3 +155,16 @@ pub use server::{
     FragmentLocation, SmoothBody, SmoothOrigin, SmoothOriginConfig, SmoothOriginError,
     SmoothRequest, StreamKey,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/DAMAGE.md")]
+    pub mod damage {}
+    #[doc = include_str!("../docs/ORIGIN.md")]
+    pub mod origin {}
+}

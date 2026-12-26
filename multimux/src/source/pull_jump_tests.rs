@@ -483,6 +483,10 @@ struct Rig {
 
 impl Rig {
     fn new(pull: Pull, turn: Turn, route: Arc<RouteHandle>) -> Self {
+        Self::with_ring(pull, turn, route, WINDOW)
+    }
+
+    fn with_ring(pull: Pull, turn: Turn, route: Arc<RouteHandle>, ring: usize) -> Self {
         let name = match pull {
             Pull::HlsTs | Pull::HlsMarked => "live.m3u8",
             Pull::Dash => "live.mpd",
@@ -508,9 +512,9 @@ impl Rig {
         let trunk = crate::source::base_trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(64))
-            .with_segment_capacity(nz(64))
             .with_event_capacity(nz(16))
-            .with_part_capacity(nz(256));
+            .with_part_capacity(nz(256))
+            .with_segment_capacity(crate::source::const_nz(ring));
         let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
         Self {
             session,
@@ -697,10 +701,18 @@ impl Kind {
 }
 
 fn route(kind: Kind, archive: &std::path::Path) -> Arc<RouteHandle> {
+    let dvr = crate::dvr::DvrConfig::default()
+        .with_enabled(true)
+        .with_archive_root(archive.to_string_lossy().into_owned())
+        .with_retention_periods(16);
+    Arc::new(unrecorded_route(kind, WINDOW).with_dvr(dvr))
+}
+
+fn unrecorded_route(kind: Kind, window: usize) -> RouteHandle {
     let mut config = RouteConfig::default()
         .with_target_duration(Duration::from_secs(2))
         .with_part_target(Duration::from_millis(500))
-        .with_window_segments(WINDOW);
+        .with_window_segments(window);
     if kind == Kind::SplitAudio {
         let rendition = hls_runtime::server::AudioRenditionDecl {
             uri: "audio.m3u8".into(),
@@ -717,19 +729,14 @@ fn route(kind: Kind, archive: &std::path::Path) -> Arc<RouteHandle> {
             .with_audio_renditions(vec![rendition])
             .with_audio_rendition_sources(vec![source]);
     }
-    let dvr = crate::dvr::DvrConfig::default()
-        .with_enabled(true)
-        .with_archive_root(archive.to_string_lossy().into_owned())
-        .with_retention_periods(16);
     let cut = if kind == Kind::TsIdrOnly {
         transmux::SegmentCutPolicy::IdrOnly
     } else {
         transmux::SegmentCutPolicy::AnyRap
     };
-    let route = RouteHandle::new(config)
+    RouteHandle::new(config)
         .with_container(kind.container())
-        .with_ts_cut_policy(cut);
-    Arc::new(route.with_dvr(dvr))
+        .with_ts_cut_policy(cut)
 }
 
 fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
@@ -746,6 +753,8 @@ fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
     ]
 }
 
+/// Segments of a route whose ring turns over within a run.
+const SHORT_WINDOW: usize = 2;
 const NONE: Turn = Turn::new("none", 0, 0);
 const FORWARD: Turn = Turn::new("forward 8 s", 8, 0);
 /// As much time passes as the timeline moves: from the sample times alone, lost media.
@@ -762,9 +771,9 @@ const ALL: &[(Turn, bool)] = &[
     (FORWARD_HOUR, true),
     (BACK_HOUR, true),
 ];
-/// A Smooth list that goes back by less than `max_copy_lag` cannot be told from an old copy, so that
-/// engine plays on when the new timeline has caught up; and a list that goes on after a pause is no
-/// jump to it.
+/// A Smooth list that goes back by less than `max_copy_lag` is waited out like an old copy, and
+/// played from where the timeline had stopped: the engine reports the restart, but no time jumps, so
+/// the route marks nothing. A list that goes on after a pause is no jump to the engine.
 const SMOOTH: &[(Turn, bool)] = &[
     (NONE, false),
     (FORWARD, true),
@@ -949,6 +958,25 @@ async fn a_jump_is_marked_once_on_every_idr_only_ts_output() {
 
 /// The separate audio rendition carries the mark on the segment with the same number, whether its
 /// samples cross the jump with the video, before it or after it.
+/// The playlist is first asked for when the first segments have left the ring: that is no jump,
+/// whatever the pull (#5254). A recorder would read them in time, so there is none.
+#[tokio::test]
+async fn a_playlist_first_asked_for_late_has_no_mark() {
+    for kind in [Kind::Fmp4, Kind::Ts] {
+        for (pull, _) in CASES {
+            let case = format!("{kind:?} {pull:?}");
+            let route = Arc::new(unrecorded_route(kind, SHORT_WINDOW));
+            Rig::with_ring(pull, NONE, Arc::clone(&route), SHORT_WINDOW)
+                .run()
+                .await;
+            let media = Served::new(&route, kind).playlist("media.m3u8").await;
+            assert!(media.msn.value() > 0, "{case}: nothing has left the ring");
+            assert_eq!(marked(&media), Vec::<usize>::new(), "{case}");
+            assert_eq!(media.discontinuity_sequence, 0, "{case}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_separate_audio_rendition_is_marked_at_the_same_segment() {
     for turn in [NONE, FORWARD, FORWARD_LATE, BACK, FORWARD_HOUR] {

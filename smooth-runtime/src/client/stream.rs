@@ -172,6 +172,16 @@ impl Stream {
         self.listed
     }
 
+    /// See [`Timeline::passes_restart`].
+    pub(crate) fn passes_restart(&mut self, chunks: &[Chunk]) -> bool {
+        self.timeline.passes_restart(chunks, self.known_end)
+    }
+
+    /// See [`Timeline::restart_is_told`].
+    pub(crate) fn restart_is_told(&mut self) {
+        self.timeline.restart_is_told();
+    }
+
     /// Play the restarted timeline from `chunks`; the chunk being fetched is
     /// given up.
     pub(crate) fn rejoin(&mut self, chunks: Vec<Chunk>) {

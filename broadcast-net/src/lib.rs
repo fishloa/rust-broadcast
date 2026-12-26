@@ -34,6 +34,10 @@
 //! [`timeouts::Timeouts`]. A preset delivers a damaged unit flagged; dropping
 //! it is the caller's opt-in.
 //!
+//! # Reference pages
+//!
+//! - [`pages::modules`]: broadcast-net modules
+//!
 //! # Quickstart
 //!
 //! Answer an HTTP `Range` request from a representation held in memory, then
@@ -150,3 +154,10 @@ pub mod udp_bind;
 #[cfg(feature = "url")]
 pub mod url_ref;
 pub mod weighted_queue;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/MODULES.md")]
+    pub mod modules {}
+}
