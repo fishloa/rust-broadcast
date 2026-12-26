@@ -220,6 +220,8 @@ struct ReadmeDoctests;
 #[cfg(feature = "aac")]
 pub mod aac_asc;
 #[cfg(feature = "ac3")]
+pub mod ac3_levels;
+#[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
 pub mod ac4_dsi;

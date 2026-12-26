@@ -1,5 +1,6 @@
 #![no_main]
 
+use broadcast_bitstream::ac3_syncframe::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use broadcast_bitstream::av1::parse_metadata_obu;
 use broadcast_bitstream::{Hdr10PlusMetadata, HdrStaticMetadata};
 use broadcast_bitstream::findings::Findings;
@@ -25,6 +26,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = Hdr10PlusMetadata::from_av1_metadata_obu(data, &mut findings);
     let _ = hevc.to_hevc_declarative_sei_nal();
     let _ = avc.to_hevc_declarative_sei_nal();
+    let _ = Ac3SyncframeInfo::parse_at(data, 0).map(|i| (i.dialnorm_db(), i.downmix().mode()));
+    let _ = Ec3SyncframeInfo::parse_at(data, 0).map(|i| (i.dialnorm_db(), i.downmix().mode()));
     let _ = TimeCodeSei::parse(data);
     let _ = time_codes_from_hevc_sei_nal(data, &mut findings);
     let _ = decode_vvc_sps(data).map(|sps| (sps.timing(), sps.vui_aspect_ratio()));

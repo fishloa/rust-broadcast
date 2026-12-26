@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- AC-3 and E-AC-3 level and downmix fields (`ac3_levels`, ETSI TS 102 366 §4.4.2.4 to §4.4.2.10, Tables 4.4 to 4.6, Annex D.1.3 and Tables D.1.1 to D.1.5): `Ac3SyncframeInfo::{dialnorm, dialnorm_db, compr, centre_mix_level, surround_mix_level, dolby_surround_mode, downmix}` (the Annex D `xbsi1e` levels when `bsid` is 6) and `Ec3SyncframeInfo::{dialnorm, dialnorm_db, compr, downmix, dolby_surround_mode}` (the `mixmdate` levels and the `infomdate` `dsurmod`); a frame that ends inside them keeps the fields before the end (#5283).
+
 - `timecode`: the H.265 time code SEI message (payloadType 136, §D.2.27/§D.3.27): `TimeCodeSei::parse` and `time_codes_from_hevc_sei_nal` return each stated `ClockTimestamp` (frame count, seconds/minutes/hours when present, `CountingType` of Table D.11, discontinuity and dropped-count flags, signed time offset); a damaged message is a finding and costs only itself (#5283).
 
 - MPEG-2 video (`h262`): `SequenceHeaderGeometry::sequence_extension` (`SequenceExtension`: `profile`/`level` as `Mpeg2Profile`/`Mpeg2Level` from Tables 8-1 to 8-3, `progressive_sequence`, `chroma_format` as `ChromaFormat`; H.262 §6.2.2.3), `parse_picture_at` (`PictureHeader`: `temporal_reference`, `PictureCodingType`, and `PictureCodingExtension` with `picture_structure`, `top_field_first`, `repeat_first_field`, `progressive_frame`; §6.2.3, §6.2.3.1) and `find_group_of_pictures_header`/`parse_group_of_pictures_at` (`GroupOfPicturesHeader`: `GopTimeCode` of Table 6-11, `closed_gop`, `broken_link`; §6.2.2.6) (#5283).
