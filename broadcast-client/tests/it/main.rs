@@ -80,6 +80,7 @@ mod read_ahead_hls;
 mod read_ahead_rtsp;
 mod read_ahead_smooth;
 mod read_ahead_unplayable;
+mod read_size;
 mod redirect;
 mod redirect_userinfo;
 mod relay_mode;
