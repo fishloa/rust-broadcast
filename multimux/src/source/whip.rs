@@ -1027,7 +1027,10 @@ fn build_media_transport(
         stage::Instant::ZERO,
         crate::webrtc_session::transport_bounds(),
     )
-    .map(|media| (media, local_ice_ufrag, local_ice_pwd))
+    .map(|mut media| {
+        media.announce_ssrcs(parsed.announced_ssrcs());
+        (media, local_ice_ufrag, local_ice_pwd)
+    })
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whip: build media transport: {e}"),
     })
@@ -1749,6 +1752,7 @@ fn read_one<S: DatagramIo>(
                     match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             flush_transmit(&mut media, socket.as_ref()).await;
+                            crate::webrtc_session::note_refused_ssrc("whip", &events);
                             handshake_done = events
                                 .iter()
                                 .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));

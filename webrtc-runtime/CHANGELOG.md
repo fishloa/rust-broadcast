@@ -7,14 +7,21 @@ All notable changes to this crate will be documented in this file.
 
 - `MediaTransport::selected_remote_addr`: the remote address of the candidate pair ICE selected, the one place to send media (#5184).
 - `MediaTransportBounds::max_remote_candidates_per_ip` (`with_max_remote_candidates_per_ip`; 8 Embedded, 14 Device, 20 Server and Headend): how many addresses checked over a session may be ports of one IP address, an IPv6 /64 counting as one (#5184). Further ones are ignored. The most a browser has on one address is six at a time, the relays of one TURN server over UDP, TCP and TLS from two interfaces; 20 holds them for a connection and two network changes.
+- `MediaTransportBounds::max_ssrcs` (`with_max_ssrcs`; 16 Embedded, 32 Device, 64 Server and Headend): the SSRCs whose SRTP state is held at a time (#5226). Three simulcast layers with a retransmission stream each, FEC, audio and receiver reports are nine. A new one takes the place of the longest silent, if that sent nothing for 25 seconds (RFC 3550 section 6.3.5); otherwise its packets are dropped and the new `MediaEvent::SsrcRefused` says so once a session. A source in use never loses its place. One that lost it and comes back is a new source, with a new rollover count and replay list.
+- `MediaTransport::announce_ssrcs` and `offer::ParsedOffer::announced_ssrcs`: the SSRCs the peer's SDP names (`a=ssrc`) always have a place, silent or not, up to half of `max_ssrcs`.
+- `MediaTransportBounds::max_dtls_handshake_message` (`with_max_dtls_handshake_message`; 8 KiB Embedded, 16 KiB otherwise) and `max_dtls_handshake_datagrams` (`with_max_dtls_handshake_datagrams`; 128 Embedded, 256 Device, 512 Server and Headend): the longest DTLS handshake message read, and the DTLS datagrams read before the handshake completes (#5226). What is over them is discarded and reported like a record that does not decode.
 - `ice_fragment::MAX_ICE_CREDENTIAL_CHARS`: 256, the longest `ice-ufrag` and `ice-pwd` (RFC 8839 section 5.4).
 
 ### Changed
 
+- The `media` feature needs `rtc-ice`, `rtc-dtls`, `rtc-srtp`, `rtc-stun` and `rtc-shared` 0.21.5 or later, and is on `x509-parser` 0.18 as they are (#5226). An SRTP packet whose RFC 8285 one-byte or two-byte header extension is malformed is now an `AuthFailure`, and a DTLS retransmission waits twice as long each time.
 - `MediaTransportBounds::max_remote_candidates` counts the addresses checked over the whole session: an ICE restart no longer starts it over (#5184). Candidates that only repeat an address, and those the ICE agent ignores (TCP active, mDNS), do not count.
 
 ### Fixed
 
+- A peer could abort the process: 30 000 one-byte DTLS fragments (780 KB) overflowed the stack in `rtc-dtls` 0.21.1 (#5226). With 0.21.5 also gone are the rescan of every stored fragment for each record (10 datagrams took 1.8 s with 4000 stored), empty fragments that escaped the 2 MB limit, SRTP state kept for packets that did not authenticate, and a forged first packet that moved the replay window.
+- A peer that held its DTLS handshake back after a 128 KB certificate message made each further 25-byte datagram cost 1.1 ms (`rtc-dtls` reads the messages it holds again for each one). It is at most 0.13 ms now, for at most 512 datagrams a session (#5226).
+- A peer that used a new SSRC for each packet added about 310 bytes for each until the session ended (#5226).
 - What a peer can have sent to addresses it only names is bounded (#5184): candidates that name one address are one check target, one budget holds for the session with its ICE restarts, and a remote ICE credential over 256 characters is refused (`MediaTransport::new`, `restart_ice`, `ice_fragment::validate_restart`). A request of 8.2 KB drew 454 KB of STUN checks at an address of the sender's choice.
 - `media::SocketDemux` keeps a session's current and previous ufrag instead of every one its ICE restarts introduced: 800000 restarts held 155 MB (#5184).
 - `MediaTransport` follows a controlling peer that nominates another candidate pair without an ICE restart, as browsers do on a network change: DTLS and SRTP move to the new address once it answered a check of ours and the peer no longer nominates the old one, also in the middle of a DTLS handshake. Datagrams from the new address were dropped until the session timed out.

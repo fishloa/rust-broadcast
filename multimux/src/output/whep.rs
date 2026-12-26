@@ -722,6 +722,7 @@ async fn whep_post_inner(
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whep: build media transport: {e}"),
     })?;
+    media.announce_ssrcs(parsed.announced_ssrcs());
 
     let Some((attachment, inbound)) = shared.attach(&local_ice_ufrag, &local_ice_pwd) else {
         return Ok(axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response());
@@ -1336,6 +1337,7 @@ async fn run_whep_session_with_silence_timeout(
                             if events.iter().any(is_handshake_complete) {
                                 handshake_done = true;
                             }
+                            crate::webrtc_session::note_refused_ssrc("whep", &events);
                             while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
                                 let _ = socket.send_to(&bytes, peer).await;
                             }
