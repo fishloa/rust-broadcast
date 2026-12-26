@@ -86,6 +86,7 @@ mod static_fixtures;
 #[cfg(feature = "server")]
 mod takeover;
 mod template_match;
+mod timeline_identity;
 mod timeline_len_get;
 mod timeline_patterns;
 mod timeline_zero_duration;

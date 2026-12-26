@@ -2228,3 +2228,53 @@ fn a_program_whose_tracks_return_keeps_its_trunk() {
     assert_eq!(driver.refused_program_count(), 1);
     assert!(driver.trunk(ProgramId::new(1)).is_some());
 }
+
+/// A break belongs to one programme, and its cursor reports it between the
+/// samples it lies between; one for a programme nobody announced is dropped.
+#[test]
+fn a_reported_discontinuity_reaches_the_cursors_of_its_programme() {
+    let sample = |program: u32, nal: u8| SessionEvent::Sample {
+        program: ProgramId::new(program),
+        track_id: TrackId::new(program),
+        retention: crate::trunk::RetentionClass::Timed,
+        sample: transmux::pipeline::Sample::new(vec![nal], Some(0), Some(0), Some(1), true)
+            .expect("timing"),
+    };
+    let new = |program: u32| SessionEvent::NewProgram {
+        program: ProgramId::new(program),
+        tracks: vec![opaque_track(TrackId::new(program))],
+    };
+    let broken = |program: u32| SessionEvent::Discontinuity {
+        program: ProgramId::new(program),
+    };
+    let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
+        new(1),
+        new(2),
+        sample(1, 0xA1),
+        sample(2, 0xB1),
+        broken(1),
+        broken(7),
+        sample(1, 0xA2),
+        sample(2, 0xB2),
+    ])]);
+    let mut dialer = ScriptedDialer {
+        sessions: VecDeque::from(vec![session]),
+        fail_with: FakeError("unused"),
+    };
+    let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
+        .expect("fake dial succeeds");
+    driver.feed(b"x", stage::Instant::ZERO);
+    let seen = |program: u32| -> Vec<Option<u8>> {
+        let trunk = driver.trunk(ProgramId::new(program)).expect("announced");
+        let mut cursor = trunk.subscribe_from_backlog();
+        std::iter::from_fn(|| cursor.poll())
+            .filter_map(|item| match item {
+                crate::trunk::SampleCursorItem::Timed { sample, .. } => Some(Some(sample.data[0])),
+                crate::trunk::SampleCursorItem::Discontinuity => Some(None),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(seen(1), [Some(0xA1), None, Some(0xA2)]);
+    assert_eq!(seen(2), [Some(0xB1), Some(0xB2)]);
+}

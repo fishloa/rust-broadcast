@@ -146,6 +146,7 @@ extern crate alloc;
 
 pub mod bounds;
 mod buffer;
+mod content_encoding;
 pub mod error;
 
 pub mod events;

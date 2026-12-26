@@ -41,9 +41,13 @@ pub enum ResourceId {
     Segment {
         /// The Representation.
         rep: RepId,
-        /// Its `$Number$` (the 1-based position for a `sidx`); for a Partial
-        /// Segment the number counted per Partial (5.3.9.7.1 NOTE 3), so
-        /// the Partials of one Sequence stay distinct.
+        /// Which segment of the Representation is meant, never the same for
+        /// two of them: the `$Number$` (the 1-based position for a `sidx`;
+        /// for a Partial Segment the number counted per Partial, 5.3.9.7.1
+        /// NOTE 3), or one more than the last segment requested when the MPD
+        /// derives a number no higher than that. A live `SegmentTimeline`
+        /// without `@startNumber` does so on every refresh. What `$Number$`
+        /// or `$Time$` was requested is in the URL of the [`Action`].
         number: u64,
     },
 }
