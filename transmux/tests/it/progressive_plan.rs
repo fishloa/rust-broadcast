@@ -331,3 +331,26 @@ fn an_unplanned_track_is_refused() {
         "expected InvalidInput, got {error:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 5. `Interleave::AsPlanned` needs a plan read from a file.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_plan_made_from_samples_has_no_chunk_layout_for_as_planned() {
+    let media = demux();
+    let plan = test_harness::collect::plan_from_media(&media).expect("plan the capture");
+    assert!(
+        plan.tracks().iter().all(|track| track.chunks.is_none()),
+        "a plan built from samples carries no source chunk table"
+    );
+    let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable);
+    let mut stage = ProgressiveMuxStage::new(
+        plan,
+        layout,
+        MovieHeader::new(media.movie_timescale),
+        test_harness::isobmff_limits(),
+    );
+    let refused = drive(&mut stage, &media, Instant::ZERO).expect_err("no chunk layout to follow");
+    assert_eq!(refused, Error::InvalidInput("no plan entry"));
+}
