@@ -220,7 +220,9 @@ fn cost_of_requests(periods: u32) -> (u64, u64) {
     let archive = open(&root);
     archive.scan().expect("scan");
     listings_and_statuses(&archive, || {
-        let mut survey = archive.survey(Some(Duration::from_secs(8))).expect("survey");
+        let mut survey = archive
+            .survey(Some(Duration::from_secs(8)))
+            .expect("survey");
         while archive.advance(&mut survey) {}
         let above = SegmentSeq::new(FIRST + periods * SEGMENTS);
         assert_eq!(archive.find(above).expect("find"), None);

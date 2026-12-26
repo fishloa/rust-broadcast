@@ -1997,7 +1997,10 @@ impl FsArchive {
         if self.period(period)?.closed {
             return Ok(true);
         }
-        Ok(self.listing()?.last().is_some_and(|newest| *newest > period))
+        Ok(self
+            .listing()?
+            .last()
+            .is_some_and(|newest| *newest > period))
     }
 
     /// The init bytes of `period`: the span its first fMP4 segment names.

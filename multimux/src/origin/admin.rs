@@ -359,16 +359,15 @@ impl RouteRegistry {
     }
 
     /// The highest sequence number `route`'s DVR archive already holds. Callers
-    /// hold the route's name lock, not [`Self::mutation_lock`]. A failed scan is
-    /// an error: numbering from `0` over an archive that may hold higher
-    /// sequences would collide with archived segments.
-    async fn archive_floor(&self, route: &Route) -> crate::Result<crate::dvr::ArchiveFloors> {
+    /// hold the route's name lock, not [`Self::mutation_lock`]. See
+    /// [`archives_of`].
+    async fn archives(&self, route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
         #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.wait_floor_gate(&route.name).await;
-        let floor = archive_floor_of(route).await?;
+        let archives = archives_of(route).await?;
         #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.log(format!("floor:{}", route.name));
-        Ok(floor)
+        Ok(archives)
     }
 
     fn check_name_free(&self, route: &Route) -> crate::Result<()> {
@@ -441,13 +440,12 @@ impl RouteRegistry {
     /// rebuild the router — callers do that once they decide to keep the
     /// result.
     ///
-    /// `archive_floors` is the highest sequence number each of the route's DVR
-    /// program archives already holds (`crate::dvr::archive_seq_floors`,
-    /// computed by the async caller since it reads the archives from disk).
+    /// `archives` is what the async caller read of the route's DVR archives
+    /// ([`archives_of`]).
     fn spawn_route(
         &self,
         route: &Route,
-        archive_floors: crate::dvr::ArchiveFloors,
+        archives: crate::dvr::ArchiveStart,
         continues: Option<&RouteHandle>,
     ) -> crate::Result<RouteRuntime> {
         crate::config::check_route_paths(&self.ctx.allowed_roots, route)?;
@@ -471,7 +469,7 @@ impl RouteRegistry {
                 )
             })
             .collect::<crate::Result<Vec<_>>>()?;
-        let store = super::route_handle_for(route, &self.ctx.base_config, archive_floors);
+        let store = super::route_handle_for(route, &self.ctx.base_config, archives);
         if let Some(old) = continues {
             store.continue_from(old);
         }
@@ -537,10 +535,10 @@ impl RouteRegistry {
         route.validate_standalone(&self.ctx.base_config.playlist_name)?;
         let _name = self.lock_names([route.name.as_str()]).await;
         self.check_name_free(&route)?;
-        let archive_floor = self.archive_floor(&route).await?;
+        let archives = self.archives(&route).await?;
         let _guard = self.mutation_lock.lock().await;
         self.check_name_free(&route)?;
-        let runtime = self.spawn_route(&route, archive_floor, None)?;
+        let runtime = self.spawn_route(&route, archives, None)?;
         let status = RouteStatus::from_runtime(&runtime);
         // The runtime is NOT installed yet. Wrap it so any early return or
         // unwind from here on cancels its push/WHEP tasks and aborts its
@@ -662,6 +660,18 @@ impl RouteRegistry {
         self.inner.read().get(name).map(RouteStatus::from_runtime)
     }
 
+    fn report(&self, status: RouteStatus) -> RouteReport {
+        let recording_error = self
+            .inner
+            .read()
+            .get(&status.name)
+            .and_then(|runtime| runtime.store.recording_error());
+        RouteReport {
+            status,
+            recording_error,
+        }
+    }
+
     /// `POST /admin/reload`: re-reads [`Self::config_path`] and converges the
     /// live route set to it — added/removed/changed routes are applied,
     /// but **a route whose [`Route`] is byte-for-byte unchanged is never
@@ -700,14 +710,14 @@ impl RouteRegistry {
             ));
         };
         let new_config = Config::from_json_file(&path)?;
-        let (_names, global, plan, added_floors) = loop {
+        let (_names, global, plan, added_archives) = loop {
             let plan = self.plan_reload(&new_config);
             let names = self
                 .lock_names(plan.touched().iter().map(String::as_str))
                 .await;
-            let mut added_floors = Vec::with_capacity(plan.added.len());
+            let mut added_archives = Vec::with_capacity(plan.added.len());
             for route in &plan.added {
-                added_floors.push(self.archive_floor(route).await?);
+                added_archives.push(self.archives(route).await?);
             }
             let global = self.mutation_lock.lock().await;
             // The registry may have changed while the locks were being taken: a route this
@@ -716,7 +726,7 @@ impl RouteRegistry {
             // runtime is a different one now is noticed even when the set of names is the
             // same). Plan again against what is there now.
             if self.plan_reload(&new_config).state == plan.state {
-                break (names, global, plan, added_floors);
+                break (names, global, plan, added_archives);
             }
         };
         let ReloadPlan {
@@ -754,14 +764,14 @@ impl RouteRegistry {
             .map(|runtime| Arc::clone(&runtime.store))
             .collect();
         futures_util::future::join_all(retired_runtimes.into_iter().map(drain_route)).await;
-        let mut floors = added_floors;
+        let mut archives = added_archives;
         for (route, old_store) in changed_routes.iter().zip(&retired_stores) {
             // Above what the old runtime showed as well as above the archive, so a client's
             // `_HLS_msn` for this route keeps its meaning on the replacement.
-            floors.push(crate::dvr::merge_floors(
-                self.archive_floor(route).await?,
-                &old_store.media_sequence_floors(),
-            ));
+            let mut found = self.archives(route).await?;
+            found.floors =
+                crate::dvr::merge_floors(found.floors, &old_store.media_sequence_floors());
+            archives.push(found);
         }
 
         // Build (and spawn) every to-add/to-restart route. Each built runtime is held in a
@@ -774,13 +784,13 @@ impl RouteRegistry {
         // An added route continues nothing; a changed one continues the runtime it replaces.
         let continues = std::iter::repeat_n(None, added_routes.len())
             .chain(retired_stores.iter().map(|store| Some(store.as_ref())));
-        for ((route, archive_floor), continues) in added_routes
+        for ((route, archives), continues) in added_routes
             .iter()
             .chain(changed_routes.iter())
-            .zip(floors)
+            .zip(archives)
             .zip(continues)
         {
-            match self.spawn_route(route, archive_floor, continues) {
+            match self.spawn_route(route, archives, continues) {
                 Ok(runtime) => prepared.push((route.clone(), PendingRuntime::new(runtime))),
                 Err(e) => {
                     drop(prepared);
@@ -920,8 +930,12 @@ impl RouteRegistry {
     /// logged and left out of the registry.
     async fn restore_retired(&self, routes: &[Route], stores: &[Arc<RouteHandle>]) {
         for (route, store) in routes.iter().zip(stores) {
-            let floor = match archive_floor_of(route).await {
-                Ok(floors) => crate::dvr::merge_floors(floors, &store.media_sequence_floors()),
+            let archives = match archives_of(route).await {
+                Ok(mut found) => {
+                    found.floors =
+                        crate::dvr::merge_floors(found.floors, &store.media_sequence_floors());
+                    found
+                }
                 Err(e) => {
                     tracing::error!(
                         route = %route.name,
@@ -932,7 +946,7 @@ impl RouteRegistry {
                     continue;
                 }
             };
-            match self.spawn_route(route, floor, Some(store)) {
+            match self.spawn_route(route, archives, Some(store)) {
                 Ok(runtime) => {
                     self.inner.write().insert(
                         route.name.clone(),
@@ -1112,6 +1126,17 @@ impl RouteStatus {
     }
 }
 
+/// The response body for one route: its [`RouteStatus`] and why it is not
+/// recorded.
+#[derive(serde::Serialize)]
+struct RouteReport {
+    #[serde(flatten)]
+    status: RouteStatus,
+    /// [`RouteHandle::recording_error`]; `null` for a route that records or
+    /// has no DVR.
+    recording_error: Option<String>,
+}
+
 /// The admin JSON token of an input kind — also the damage metric's `source`
 /// label, so the two cannot drift.
 pub(crate) fn input_kind_name(input: &crate::config::InputSpec) -> &'static str {
@@ -1196,7 +1221,13 @@ struct AdminState {
 }
 
 async fn list_routes_handler(State(state): State<AdminState>) -> Response {
-    Json(state.registry.list_routes()).into_response()
+    let registry = &state.registry;
+    let routes: Vec<RouteReport> = registry
+        .list_routes()
+        .into_iter()
+        .map(|status| registry.report(status))
+        .collect();
+    Json(routes).into_response()
 }
 
 async fn get_route_handler(
@@ -1204,7 +1235,7 @@ async fn get_route_handler(
     AxumPath(name): AxumPath<String>,
 ) -> Response {
     match state.registry.get_route(&name) {
-        Some(status) => Json(status).into_response(),
+        Some(status) => Json(state.registry.report(status)).into_response(),
         None => error_response(StatusCode::NOT_FOUND, format!("no such route {name:?}")),
     }
 }
@@ -1224,7 +1255,7 @@ async fn add_route_handler(
         Err(rejection) => return error_response(StatusCode::BAD_REQUEST, rejection.body_text()),
     };
     match state.registry.add_route(route).await {
-        Ok(status) => (StatusCode::CREATED, Json(status)).into_response(),
+        Ok(status) => (StatusCode::CREATED, Json(state.registry.report(status))).into_response(),
         Err(e) => error_response(status_for_error(&e), e.to_string()),
     }
 }
@@ -1589,6 +1620,17 @@ pub(crate) async fn serve_with_admin(
 
     media_result?;
     Ok(())
+}
+
+/// What `route` finds of its DVR archives as it starts. An archive that
+/// cannot be read is not an error of the origin, nor of the other routes: the
+/// route is served and not recorded until it can be
+/// ([`RouteHandle::recording_error`]).
+///
+/// # Errors
+/// As [`archive_floor_of`], for a mistake in the configuration only.
+pub(super) async fn archives_of(route: &Route) -> crate::Result<crate::dvr::ArchiveStart> {
+    crate::dvr::ArchiveStart::from_floors(archive_floor_of(route).await)
 }
 
 /// The highest sequence number each of `route`'s DVR program archives already

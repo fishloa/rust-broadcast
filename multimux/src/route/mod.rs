@@ -635,7 +635,7 @@ impl ProgramServing {
         u8,
     ) {
         let route_name = route.name.as_str();
-        let dvr_config = route.dvr_config.clone().filter(|config| config.enabled);
+        let dvr_config = route.recording_config().cloned();
         if dvr_config.is_some() && archive.is_none() {
             tracing::warn!(
                 route = %route_name,
@@ -1463,6 +1463,12 @@ impl ProgramServing {
     }
 }
 
+fn has_program_archive(floors: &crate::dvr::ArchiveFloors) -> bool {
+    floors
+        .keys()
+        .any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
+}
+
 /// An archive move queued by [`ProgramServing::move_archive`].
 struct ArchiveMove {
     name: dvr_runtime::ArchiveName,
@@ -1973,6 +1979,8 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
+    /// Why this route is not recorded (see [`Self::recording_error`]).
+    recording_error: Mutex<Option<String>>,
     created_at: jiff::Timestamp,
     /// Egress-resolvable `ProgramId -> Arc<ProgramServing>` registry:
     /// `media_plane::IngestDriver` mints one `Trunk` per program the instant
@@ -2131,6 +2139,7 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
+            recording_error: Mutex::new(None),
             created_at: jiff::Timestamp::now(),
             programs: RwLock::new(BTreeMap::new()),
             name: DEFAULT_ROUTE_NAME.to_string(),
@@ -2380,6 +2389,83 @@ impl RouteHandle {
         self.output_error.lock().clone()
     }
 
+    /// Why this route is served but not recorded, when its DVR archive could
+    /// not be read as the route started; `None` once it could.
+    ///
+    /// Without the archive its last sequence number is unknown, and recording
+    /// from a guess could reuse numbers it holds. The archive is not touched.
+    /// It is read again while the route runs, and the source is opened again
+    /// when that succeeds, so the recording starts above what the archive
+    /// holds.
+    pub fn recording_error(&self) -> Option<String> {
+        self.recording_error.lock().clone()
+    }
+
+    /// Take what the route found of its archives; before the first program.
+    #[must_use]
+    pub(crate) fn with_archive_start(self, start: crate::dvr::ArchiveStart) -> Self {
+        let route = self.with_archive_floors(start.floors);
+        if route.dvr_config().is_some() {
+            route.set_archive_unreadable(false);
+        }
+        if let Some(fault) = &start.fault {
+            route.suspend_recording(fault);
+        }
+        route
+    }
+
+    fn set_archive_unreadable(&self, unreadable: bool) {
+        metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => self.name.clone())
+            .set(if unreadable { 1.0 } else { 0.0 });
+    }
+
+    fn suspend_recording(&self, fault: &crate::MultimuxError) {
+        self.set_archive_unreadable(true);
+        let fault = fault.to_string();
+        let known = self.recording_error.lock().replace(fault.clone());
+        if known.as_ref() != Some(&fault) {
+            tracing::error!(
+                route = %self.name,
+                error = %fault,
+                "DVR archive cannot be read: the route is served and NOT recorded; the archive \
+                 is left as it is and read again until it can be"
+            );
+        }
+    }
+
+    /// Read the archives again. Returns whether they could be read: programs
+    /// published from then on number above them and are recorded.
+    pub(crate) async fn retry_archive(&self) -> bool {
+        let Some(config) = self.dvr_config() else {
+            return false;
+        };
+        match crate::dvr::archive_seq_floors(config, &self.name, self.container).await {
+            Ok(floors) => {
+                if has_program_archive(&floors) {
+                    self.multi_program.store(true, Ordering::SeqCst);
+                }
+                {
+                    let mut known = self.archive_floors.lock();
+                    let merged = crate::dvr::merge_floors(floors, &known);
+                    *known = merged;
+                }
+                *self.recording_error.lock() = None;
+                self.set_archive_unreadable(false);
+                true
+            }
+            Err(fault) => {
+                self.suspend_recording(&fault);
+                false
+            }
+        }
+    }
+
+    /// [`Self::dvr_config`], while programs of this route are to be recorded.
+    fn recording_config(&self) -> Option<&crate::dvr::DvrConfig> {
+        self.dvr_config()
+            .filter(|_| self.recording_error.lock().is_none())
+    }
+
     /// Attach DVR config to this route (issue #746) — a consuming builder,
     /// chained onto [`Self::new`] the same way as [`Self::with_name`].
     /// Every program [`Self::publish_program`] builds from this point on
@@ -2412,10 +2498,7 @@ impl RouteHandle {
     /// #1083). A program with no floor starts above `0`.
     #[must_use]
     pub(crate) fn with_archive_floors(mut self, floors: crate::dvr::ArchiveFloors) -> Self {
-        if floors
-            .keys()
-            .any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
-        {
+        if has_program_archive(&floors) {
             *self.multi_program.get_mut() = true;
         }
         *self.archive_floors.get_mut() = floors;
@@ -2831,8 +2914,12 @@ impl RouteHandle {
             }
         }
         let multi_program = self.multi_program.load(Ordering::SeqCst);
-        let archive =
-            crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program);
+        let archive = match self.recording_error() {
+            Some(_) => None,
+            None => {
+                crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program)
+            }
+        };
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
         let archive_floors = [
             u64::from(self.archive_floor(archive)),
@@ -3444,11 +3531,14 @@ impl RouteHandle {
         servings.extend(std::mem::take(&mut *self.archive_predecessors.lock()).into_values());
         let name = self.name.clone();
         let container = self.container;
+        let readable = self.recording_error().is_none();
         let finish = move || {
             for serving in &servings {
                 serving.retire_recorder();
             }
-            crate::dvr::prune_family(&config, &name, container);
+            if readable {
+                crate::dvr::prune_family(&config, &name, container);
+            }
         };
         if let Err(e) = tokio::task::spawn_blocking(finish).await {
             tracing::error!("DVR final flush task failed: {e}; recording may be incomplete");

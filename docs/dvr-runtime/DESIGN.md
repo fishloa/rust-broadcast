@@ -519,8 +519,9 @@ inside the archive as well as at the archive-to-live boundary.
 
 ### 4.5 `fs` feature
 
-The `fs` feature is the blocking `std::fs` adapter. Nothing in it is async and nothing in it reads a clock: every
-time it needs comes from the caller. Each piece below is public API of `dvr_runtime::fs` (or the crate root, where
+The `fs` feature is the blocking `std::fs` adapter. Nothing in it is async and, with one exception, nothing in it reads a clock: every
+time it needs comes from the caller. The exception is `FsArchive`'s directory listing, which compares the directory's
+modification time with the system clock, the one that time was taken from. Each piece below is public API of `dvr_runtime::fs` (or the crate root, where
 noted).
 
 **`FsRecorder`** writes one archive. It owns the writer, a pinning `SegmentCursor` on the Trunk, the archive directory
@@ -593,7 +594,10 @@ the bytes of a span or a segment. The archive keeps an index entry of a fixed si
 (first and last number, durations, discontinuities, init span, or its damage and rebuilt bound), valid while the
 playlist's `(mtime, len, inode)` is unchanged and dropped with the period, so `find(seq)` reads at most the playlist that
 holds the number; without an entry it searches the newest periods first, reading 4 KiB of a period that starts above
-`seq`. It answers one of three things (the
+`seq`. The directory is listed again only when its `(mtime, len, inode)` changed, or when the last listing was taken within
+2 s of that `mtime` (the coarsest step a file system keeps), so another process's changes are noticed and a request costs
+the same however many periods there are; a period read as sound that starts above `seq` is not looked at again for it.
+`find` answers one of three things (the
 lookup rule, stated once here and honoured by every caller): `Ok(Some(_))` found; `Ok(None)` the number is provably in
 no period (above every readable period and above the upper bound of every period whose playlist is rejected: the floor
 `SeqFloor::repair` rebuilds for it, since sequence numbers rise with the period number); `Err` some period whose
