@@ -77,6 +77,40 @@ impl ReorderEnd {
     }
 }
 
+/// The end of an audio track: the highest reported, but a rise over a hole is taken back when
+/// the samples go on from before it (one PES with a corrupt PTS).
+struct AudioEnd {
+    end: i64,
+    /// The end before the latest rise over a hole, and the end it rose to.
+    rose: Option<(i64, i64)>,
+}
+
+impl AudioEnd {
+    fn new(end: i64) -> Self {
+        Self { end, rose: None }
+    }
+
+    fn push(&mut self, end: i64, jump: i64) -> i64 {
+        if let Some((before, _)) = self
+            .rose
+            .filter(|(before, _)| end > *before && end <= before.saturating_add(jump))
+        {
+            self.end = before;
+            self.rose = None;
+        }
+        if end > self.end.saturating_add(jump) {
+            self.rose = Some((self.end, end));
+        } else if self
+            .rose
+            .is_some_and(|(_, to)| end > to.saturating_add(jump))
+        {
+            self.rose = None;
+        }
+        self.end = self.end.max(end);
+        self.end
+    }
+}
+
 pub(crate) struct InputLog {
     enabled: bool,
     cap: usize,
@@ -223,6 +257,7 @@ pub(crate) struct Feeder {
     video_join_at: BTreeMap<TrackId, (i64, Timescale)>,
     video_reorder: BTreeMap<TrackId, ReorderEnd>,
     video_end: BTreeMap<TrackId, i64>,
+    audio_end: BTreeMap<TrackId, AudioEnd>,
     audio_max_end: BTreeMap<TrackId, i64>,
     first_seen: BTreeMap<TrackId, i64>,
     video_join_pts_27: Option<u64>,
@@ -270,6 +305,7 @@ impl Feeder {
             video_join_at: BTreeMap::new(),
             video_reorder: BTreeMap::new(),
             video_end: BTreeMap::new(),
+            audio_end: BTreeMap::new(),
             audio_max_end: BTreeMap::new(),
             first_seen: BTreeMap::new(),
             video_join_pts_27: None,
@@ -476,6 +512,7 @@ impl Feeder {
         self.video_join_at.remove(&t);
         self.video_reorder.remove(&t);
         self.video_end.remove(&t);
+        self.audio_end.remove(&t);
         self.audio_max_end.remove(&t);
         self.first_seen.remove(&t);
     }
@@ -723,11 +760,18 @@ impl Feeder {
         }
 
         let end = pts.saturating_add(dur);
+        let jump = rescale(
+            i128::from(instant_micros(self.config.jitter.discontinuity)),
+            Timescale::MICROS,
+            timescale,
+            Rounding::TowardZero,
+        );
+        let jump = i64::try_from(jump).unwrap_or(i64::MAX);
         let max_end = self
-            .audio_max_end
-            .get(&track)
-            .copied()
-            .map_or(end, |m| m.max(end));
+            .audio_end
+            .entry(track)
+            .or_insert_with(|| AudioEnd::new(end))
+            .push(end, jump);
         self.audio_max_end.insert(track, max_end);
         if rendered {
             self.queue_audio_end(track);
@@ -741,6 +785,7 @@ impl Feeder {
         self.video_join_at.clear();
         self.video_reorder.clear();
         self.video_end.clear();
+        self.audio_end.clear();
         self.audio_max_end.clear();
         self.first_seen.clear();
         self.video_join_pts_27 = None;
@@ -1278,6 +1323,7 @@ mod tests {
         key: Sample,
         plain: Sample,
         audio: Sample,
+        stray_audio: Option<(core::ops::Range<i64>, i64)>,
         specs: BTreeMap<u32, TrackSpec>,
         emitting: Vec<u32>,
         now: u64,
@@ -1316,6 +1362,7 @@ mod tests {
                 key: key.unwrap(),
                 plain: plain.unwrap(),
                 audio: st.audio.1[0].clone(),
+                stray_audio: None,
                 specs,
                 emitting: Vec::new(),
                 now: 0,
@@ -1371,7 +1418,11 @@ mod tests {
                 let ts = i64::from(spec.timescale.get());
                 let slice = u32::try_from(ts / SLICES_PER_SEC).unwrap();
                 let dur = std::num::NonZeroU32::new(slice).expect("a non-zero slice span");
-                let pts = ts + k * i64::from(slice);
+                let stray = match &self.stray_audio {
+                    Some((at, secs)) if at.contains(&k) && id != VIDEO_ID => secs * ts,
+                    _ => 0,
+                };
+                let pts = 100 * ts + k * i64::from(slice) + stray;
                 let track = TrackId::new(id);
                 let mut s = if id == VIDEO_ID {
                     if k == 0 {
@@ -1430,7 +1481,7 @@ mod tests {
         }
 
         fn emitted_end_27mhz(&self) -> u64 {
-            let secs = 1 + self.next_slice / SLICES_PER_SEC;
+            let secs = 100 + self.next_slice / SLICES_PER_SEC;
             u64::try_from(secs).unwrap() * PCR_HZ
         }
 
@@ -1469,6 +1520,66 @@ mod tests {
             *hold_at_27mhz + STARVE_MARGIN_27MHZ >= emitted_end,
             "{hold_at_27mhz} {emitted_end}"
         );
+    }
+
+    /// Playing for 4 s with `count` audio samples `stray_secs` off, then no more audio.
+    fn audio_stops_after_stray_ends(stray_secs: i64, count: i64) -> Vec<(u64, BufferEvent)> {
+        const BEFORE_STRAY: i64 = 20;
+        let mut r = Rig::new();
+        r.announce(&[VIDEO_ID, AUDIO_A_ID]);
+        r.prefill();
+        let from = r.next_slice + BEFORE_STRAY;
+        r.stray_audio = Some((from..from + count, stray_secs));
+        r.run_for(4_000_000);
+        r.emitting = vec![VIDEO_ID];
+        r.run_for(8_000_000);
+        r.events
+    }
+
+    #[test]
+    fn stray_audio_ends_do_not_hide_a_later_audio_starvation() {
+        const AUDIO_STOPS_US: u64 = 5_000_000;
+        for stray in [0, 4, 20, 100, 3_600] {
+            for count in [1, 3, 7] {
+                let events = audio_stops_after_stray_ends(stray, count);
+                let starved = events.iter().any(|(at, e)| {
+                    *at >= AUDIO_STOPS_US
+                        && matches!(
+                            e,
+                            BufferEvent::Pause {
+                                starving_track: Some(AUDIO_A_ID),
+                                ..
+                            }
+                        )
+                });
+                assert!(starved, "{count} samples {stray} s ahead: {events:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stale_audio_samples_never_lower_the_end() {
+        let clean = audio_stops_after_stray_ends(0, 0);
+        for stray in [-2, -3, -4, -20, -50] {
+            for count in [1, 2, 3, 10] {
+                let got = audio_stops_after_stray_ends(stray, count);
+                assert_eq!(got, clean, "{count} samples {stray} s behind");
+            }
+        }
+    }
+
+    #[test]
+    fn an_audio_end_keeps_a_lasting_rise() {
+        let mut e = AudioEnd::new(100);
+        assert_eq!(e.push(500, 10), 500);
+        assert_eq!(e.push(505, 10), 505);
+        assert_eq!(e.push(511, 10), 511);
+        assert_eq!(e.push(105, 10), 511, "the rise lasted");
+        let mut e = AudioEnd::new(100);
+        assert_eq!(e.push(500, 10), 500);
+        assert_eq!(e.push(100, 10), 500, "a repeat does not go on from it");
+        assert_eq!(e.push(110, 10), 110);
+        assert_eq!(e.push(50, 10), 110);
     }
 
     #[test]

@@ -61,6 +61,7 @@ use crate::route::RouteHandle;
 /// config actually changed.
 #[non_exhaustive]
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub enum OutputKind {
     /// Low-Latency HLS (`master.m3u8` + `media.m3u8`).
     #[serde(rename = "llhls")]
