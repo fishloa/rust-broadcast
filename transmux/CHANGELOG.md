@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `nominal_frame_rate` reads the frame rate of a VVC track from its SPS HRD (`FrameRateBasis::Normative`, fixed picture interval only; two pictures to a frame when `sps_field_seq_flag` is 1) (#5283).
 - `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
 - The `transmux` binary reads a file input through `isobmff::driver::WindowReader` (256 KiB), a seek and a read per sample no longer being a system call each: a 32 MB fMP4 to CMAF run takes 0.32 s to 0.14 s (#5219).

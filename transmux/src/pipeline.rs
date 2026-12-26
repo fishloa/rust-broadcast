@@ -557,6 +557,10 @@ fn hevc_timing_with_vps_fallback(
 ///
 /// H.265 (ITU-T H.265 §E.2.1 + hrd_parameters): see
 /// `private/specs-verified/mpeg/transmux/codec/vui-timing-frame-rate.md` §2.7.
+///
+/// H.266 (§7.3.5.1, §7.3.5.2): `time_scale / (num_units_in_tick *
+/// elemental_duration_in_tc)` of the highest sub-layer when the SPS HRD states
+/// a fixed picture interval; always "normative".
 pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)> {
     match config {
         CodecConfig::Avc { config, .. } => {
@@ -606,9 +610,28 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
             let timing = hevc_timing_with_vps_fallback(sps_timing, interlace, vps_timing)?;
             hevc_frame_rate_from_timing(&timing)
         }
+        CodecConfig::Vvc { config, .. } => {
+            let info = broadcast_bitstream::sps::decode_vvc_sps(config.config.sps()?).ok()?;
+            let (pictures, per) = info.timing()?.picture_rate()?;
+            let frame_period_pictures = if info.sps_field_seq_flag() == Some(true) {
+                VVC_FIELDS_PER_FRAME
+            } else {
+                1
+            };
+            let numerator = u128::from(pictures).checked_mul(MILLIHERTZ_PER_HERTZ)?;
+            let denominator = u128::from(per).checked_mul(frame_period_pictures)?;
+            let millihertz = numerator
+                .checked_add(denominator / 2)?
+                .checked_div(denominator)?;
+            Some((u32::try_from(millihertz).ok()?, FrameRateBasis::Normative))
+        }
         _ => None,
     }
 }
+
+/// A field-coded VVC sequence (`sps_field_seq_flag` 1) counts two pictures to
+/// a frame (ITU-T H.266 §7.4.3.2.1).
+const VVC_FIELDS_PER_FRAME: u128 = 2;
 
 /// Nominal frame rate of a video track, in millihertz (1/1000 Hz), derived
 /// solely from the SPS VUI timing information.
