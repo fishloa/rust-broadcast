@@ -2045,6 +2045,19 @@ impl DashClient {
         }
     }
 
+    /// Whether `plan` lies ahead of the timeline followed since the media time
+    /// went back: an MPD from before that, out of an edge that lags.
+    fn lists_an_old_timeline(&self, plan: &SegmentPlan) -> bool {
+        let latest = self
+            .utc_now(self.last_now)
+            .map(|utc| utc.saturating_add(span_micros(self.longest_wait())));
+        let first = plan.get(0).ok().flatten().and_then(|s| available_from(&s));
+        self.live.as_ref().is_some_and(|l| l.lag.is_some())
+            && first
+                .zip(latest)
+                .is_some_and(|(first, latest)| first > latest)
+    }
+
     fn replan_rep(&mut self, pi: usize, li: usize, ri: usize) {
         let (at, has_index) = {
             let rep = &self.periods[pi].lanes[li].reps[ri];
@@ -2070,6 +2083,7 @@ impl DashClient {
                 self.periods[pi].lanes[li].reps[ri].plan = Some(p.plan);
                 return;
             }
+            let unreached = self.lists_an_old_timeline(&p.plan);
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined {
@@ -2077,7 +2091,7 @@ impl DashClient {
                 }
                 let empty = p.plan.is_empty();
                 rep.plan = Some(p.plan);
-                rep.joined && !empty && rep.next_issue == 0 && rep.last.is_some()
+                rep.joined && !empty && !unreached && rep.next_issue == 0 && rep.last.is_some()
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);

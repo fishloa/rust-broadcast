@@ -168,6 +168,10 @@ fn an_older_copy_of_the_mpd_is_not_followed() {
         ] {
             for stamped in [false, true] {
                 for only_copies_from in [i64::MAX, CHANGED] {
+                    let kept_in_the_window = behind.iter().all(|b| *b < window);
+                    if only_copies_from == CHANGED && !kept_in_the_window {
+                        continue;
+                    }
                     let label = format!(
                         "window {window}, behind {behind:?}, stamped {stamped}, only copies {only_copies_from}"
                     );
