@@ -13,6 +13,7 @@
 
 - **Scripts see a change:** `media-doctor check`, `check-hls` and `check-dash` now exit 1 when the report holds an error, `--json` included (the report is still printed in full first); they exited 0 whatever they found. A tool failure (unreadable input) still exits 1 with an `error:` line on stderr. `watch` and its exporter are unchanged (#5277).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ## [0.20.2] - 2026-12-19
 ### Changed

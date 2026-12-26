@@ -1,7 +1,7 @@
 //! HTTP and RTSP authentication shared by the workspace's clients and
 //! servers. The client side turns a `WWW-Authenticate` challenge into an
-//! `Authorization` value for Basic (RFC 7617), Digest (RFC 7616, MD5 with
-//! `qop=auth`, the nonce count advancing across a session) or Bearer (RFC
+//! `Authorization` value for Basic (RFC 7617), Digest (RFC 7616, MD5, SHA-256 or
+//! SHA-512-256 with `qop=auth` or `auth-int`, the nonce count advancing across a session) or Bearer (RFC
 //! 6750), and [`AuthState`] carries a whole pull session's credentials,
 //! challenge and cookie jar. The server side, [`Verifier`], renders the
 //! challenge for a `401` and verifies a request, including two workspace

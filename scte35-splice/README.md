@@ -38,24 +38,15 @@ implement the SCTE 35-2 XML/JSON mappings.
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|---|---|---|---|---|
-| ANSI/SCTE 35 Digital Program Insertion Cueing Message | 2023r1 (checked against `private/specs-md/ansi_scte_35_2023r1_dpi_cueing.md`) | §9.6 `splice_info_section`; §9.6.1 Table 7 commands; §10.1 Table 16 splice descriptors; §10.3.3 segmentation tables 21-25 | Full for clear sections; encrypted payload Typed-opaque | The encrypted region and `E_CRC_32` are kept raw. SCTE has since split the standard into 35-1 / 35-2; the binary syntax is unchanged. |
-| ETSI TS 103 752-1 DVB Targeted Advertising, part 1 | V1.2.1 (checked against `etsi_ts_103_752-1_v01.02.01_dvb_ta`) | §5.3.5.16 `DVB_DAS_descriptor` (tag `0xF0`); §8.3.3 compact `time_signal` / `splice_insert`; §6.3.1 `DSM-CC_stream_event_payload_binary`; §5.3.4-5.3.5 PPO/DPO profiling | Full, with one open ambiguity | See the nibble-order note below. |
-| ISO/IEC 13818-1 / ITU-T H.222.0 CRC-32 | n/a | section `CRC_32` (`broadcast_common::crc32_mpeg2`) | Full | Verified on parse, recomputed on serialize. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ANSI/SCTE 35:2023r1 | The `splice_info_section` (§9.6) in the clear, with `CRC_32` checked on parse and recomputed on write; the commands `splice_null`, `splice_schedule`, `splice_insert`, `time_signal`, `bandwidth_reservation`, `private_command` (Table 7) | both | Decryption: the encrypted region with its `E_CRC_32` is kept as bytes; `sap_type` and `encryption_algorithm` are numbers without names; an event id is not split into source and number |
+| ANSI/SCTE 35:2023r1 | The splice descriptors `avail`, `DTMF`, `segmentation`, `time` and `audio` (§10.1 Table 16, §10.3.1 to §10.3.5), with the MPU and MID UPIDs decoded on demand | both | The contents of the other UPID types (ADI, EIDR, URI, ADS, SCR and more) are bytes next to a typed `SegmentationUpidType`; MPU and MID are not built from fields; the sub-segments of promo starts (`0x3C`, `0x3E`) are in `trailing` |
+| ETSI TS 103 752-1 V1.2.1 | The `DVB_DAS_descriptor` (tag `0xF0`, §5.3.5.16) and the fields of the compact `time_signal` and `splice_insert` (§8.3.3) | both | decryption; turning a compact message into a full one; one open ambiguity, below |
+| ETSI TS 103 752-1 V1.2.1 | The stream event payload (§6.3.1) | both | its three reserved bits are written as ones where the text wants zeros; the limit on the length of an inline section is not checked |
+| ETSI TS 103 752-1 V1.2.1 | Profile of a placement opportunity (PPO, DPO) in a `segmentation_descriptor` (§5.3.5): not cancelled, duration on a start, URI UPID type | check | the rules for `splice_insert`, for advertisements, for `time_specified_flag` and for the form of the UPID |
 
-### Command and descriptor coverage matrix
-
-| SCTE 35 item | Code | Status |
-|---|---|---|
-| `splice_null` 0x00, `splice_schedule` 0x04, `splice_insert` 0x05, `time_signal` 0x06, `bandwidth_reservation` 0x07, `private_command` 0xFF | `commands::*` (6 types, `declare_commands!`) | Full |
-| Any other command type | `AnyCommand::Unknown` | Typed-opaque (raw bytes kept) |
-| `avail_descriptor` 0x00, `DTMF_descriptor` 0x01, `segmentation_descriptor` 0x02, `time_descriptor` 0x03, `audio_descriptor` 0x04 | `descriptors::*` (5 types, `declare_splice_descriptors!`) | Full |
-| Segmentation UPID MPU (Table 24) and MID (Table 25) | `descriptors::Mpu`, `descriptors::MidUpid` | Full (decoded on demand) |
-| Other UPID payloads | `SegmentationDescriptor` | Typed-opaque (typed `SegmentationUpidType`, payload bytes) |
-| Unknown / private descriptor tags | `AnySpliceDescriptor::Unknown` | Typed-opaque |
-| `DVB_DAS_descriptor` tag `0xF0` | `dvb_ta::DvbDasDescriptor` | Full |
-| DVB-TA compact `time_signal` / `splice_insert` | `dvb_ta::CompactTimeSignal` / `CompactSpliceInsert` | Full |
+SCTE has since split its standard into 35-1 and 35-2; the binary syntax is unchanged. By design: no SCTE 104 (crate `scte104`), no ad decisions, no SCTE 35-2 XML or JSON mapping.
 
 **Open question, not guessed (DasNibbleOrder).** ETSI TS 103 752-1 Table 1
 (stand-alone `DVB_DAS_descriptor()`, `equivalent_segmentation_type` in the low

@@ -31,18 +31,22 @@ SCTE 35 section as bytes).
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|---|---|---|---|---|
-| ANSI/SCTE 104 Automation System to Compression System Communications API | 2023 (checked against `private/specs-md/ansi_scte_104_2023.md`) | §8.2.2 / Table 8-1 `single_operation_message`; §8.2.3 / Table 8-2 `multiple_operation_message`; Table 8-3 (15 basic operations, §9 and §10); Table 8-4 (22 Normal / Supplemental / Control operations); §12.4 `Time`; §12.5 `Timestamp` | Full for the opID tables | Unknown opIDs fall through to `Unknown { op_id, body }` (Typed-opaque, round-trips). |
-| ANSI/SCTE 242-1 | 2022 (`private/specs-verified/scte/audio/scte-242-1-2022.md`) | §7 Table 1: `channel_mode` in `insert_audio_provisioning` | Full (one byte carried verbatim) | The `u8` field is unchanged; the citation names where the values are defined. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ANSI/SCTE 104:2023 | `single_operation_message` (§8.2.2, Table 8-1) with its 15 basic operations (Table 8-3, §9, §10): general, init, alive, inject, inject complete, config, provisioning, fault and AS alive requests and responses; an unknown opID is kept as `Unknown { op_id, body }` and written back | both | none known (not compared with the text) |
+| ANSI/SCTE 104:2023 | `multiple_operation_message` (§8.2.3, Table 8-2) with its 20 normal and supplemental operations and the 2 control operations (Table 8-4): splice, schedule, time signal, DPI, descriptor insertion (avail, DTMF, segmentation, time, audio), tier, alternate break duration, audio provisioning, control word | both | The payloads that are opaque by definition are kept as bytes: the descriptor of `insert_descriptor`, `proprietary_data`, the SCTE 35 section of `inject_section_data`, and the UPID of `insert_segmentation_descriptor` |
+| ANSI/SCTE 104:2023 | `Time` (§12.4) and `Timestamp` (§12.5) | both | none known (not compared with the text) |
+| ANSI/SCTE 242-1:2022 | `channel_mode` of `insert_audio_provisioning` (§7 Table 1) as one byte | both | The names of the `channel_mode` values |
 
-### Operation coverage
+By design: no conversion of a message into a SCTE 35 `splice_info_section` (crate `scte35-splice`).
 
-| Group | Operations | Status |
-|---|---|---|
-| Basic (single_operation_message, 15) | `general_response`, `init_request`, `init_response`, `alive_request`, `alive_response`, `inject_response`, `inject_complete_response`, `config_request`, `config_response`, `provisioning_request`, `provisioning_response`, `fault_request`, `fault_response`, `AS_alive_request`, `AS_alive_response` | Full (typed) |
-| Normal / Supplemental (multiple_operation_message, 20) | `inject_section_data`, `splice_request`, `splice_null_request`, `start_schedule_download`, `time_signal_request`, `transmit_schedule`, `component_mode_DPI`, `encrypted_DPI`, `insert_descriptor`, `insert_DTMF_descriptor`, `insert_avail_descriptor`, `insert_segmentation_descriptor`, `proprietary_command`, `schedule_component_mode`, `schedule_definition`, `insert_tier`, `insert_time_descriptor`, `insert_audio_descriptor`, `insert_audio_provisioning`, `insert_alternate_break_duration` | Full (typed); `insert_descriptor` / `proprietary_command` payloads are opaque by definition |
-| Control (2) | `delete_ControlWord`, `update_ControlWord` | Full (typed) |
+### Operations
+
+| Group | Operations |
+|---|---|
+| Basic (single_operation_message, 15) | `general_response`, `init_request`, `init_response`, `alive_request`, `alive_response`, `inject_response`, `inject_complete_response`, `config_request`, `config_response`, `provisioning_request`, `provisioning_response`, `fault_request`, `fault_response`, `AS_alive_request`, `AS_alive_response` |
+| Normal / Supplemental (multiple_operation_message, 20) | `inject_section_data`, `splice_request`, `splice_null_request`, `start_schedule_download`, `time_signal_request`, `transmit_schedule`, `component_mode_DPI`, `encrypted_DPI`, `insert_descriptor`, `insert_DTMF_descriptor`, `insert_avail_descriptor`, `insert_segmentation_descriptor`, `proprietary_command`, `schedule_component_mode`, `schedule_definition`, `insert_tier`, `insert_time_descriptor`, `insert_audio_descriptor`, `insert_audio_provisioning`, `insert_alternate_break_duration` |
+| Control (2) | `delete_ControlWord`, `update_ControlWord` |
 
 ## Feature flags
 

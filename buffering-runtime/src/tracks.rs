@@ -80,8 +80,8 @@ use crate::config::TICKS_PER_US;
 use crate::stall_memory::MaxHold;
 use crate::time::{instant_micros, micros_as_duration, window_micros};
 use alloc::vec::Vec;
-use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::pcr_signed_distance;
+use broadcast_common::clock33::{Clock27, PCR_WRAP_27MHZ};
 use broadcast_core::stage::Instant;
 
 /// The track `BufferController::on_media` reports as.
@@ -96,13 +96,34 @@ pub const COALESCE: Duration = Duration::from_millis(1);
 /// window has closed, so two steps were measured.
 pub const LEARN_STEPS: u32 = 2;
 
+/// Short steps in a row after which a long one of the same track is a jump and
+/// not the spacing of a sparse track.
+const DENSE_STEPS: u8 = 2;
+
 /// Wrap-safe: is `a` strictly before `b`?
 fn before(a: Clock27, b: Clock27) -> bool {
     pcr_signed_distance(a.ticks(), b.ticks()) > 0
 }
 
+fn span(ticks: i64) -> Duration {
+    micros_as_duration(ticks.unsigned_abs() / TICKS_PER_US)
+}
+
 fn distance(a: Clock27, b: Clock27) -> Duration {
-    micros_as_duration(pcr_signed_distance(a.ticks(), b.ticks()).unsigned_abs() / TICKS_PER_US)
+    span(pcr_signed_distance(a.ticks(), b.ticks()))
+}
+
+/// Is `to` nearer to `a` than to `b`?
+pub(crate) fn nearer(to: Clock27, a: Clock27, b: Clock27) -> bool {
+    distance(to, a) < distance(to, b)
+}
+
+fn back_by(end: Clock27, by: i64) -> Option<Clock27> {
+    let ticks = i128::from(end.ticks()) - i128::from(by);
+    let wrapped = ticks.rem_euclid(i128::from(PCR_WRAP_27MHZ));
+    u64::try_from(wrapped)
+        .ok()
+        .map(Clock27::from_27mhz_wrapping)
 }
 
 /// Delivery-instant bookkeeping for the granularity measurement.
@@ -155,6 +176,12 @@ struct Track {
     windows: u32,
     /// Largest delivery step (microseconds) with hold and decay.
     gran: MaxHold,
+    /// How far its jumps since the start of the fill have taken the track, in
+    /// 27 MHz ticks.
+    jumped: Option<i64>,
+    /// Steps of the end in a row that were no longer than a jump, up to
+    /// [`DENSE_STEPS`]. A jump does not end the row.
+    short_steps: u8,
 }
 
 /// The reduction result.
@@ -322,6 +349,8 @@ impl TrackSet {
                         window_micros(self.gran_hold),
                         window_micros(self.gran_decay),
                     ),
+                    jumped: None,
+                    short_steps: 0,
                 });
                 self.v.len() - 1
             }
@@ -338,6 +367,93 @@ impl TrackSet {
     /// Forget `id` entirely (registration and end). Unknown id: no-op.
     pub(crate) fn unregister(&mut self, id: u32) {
         self.v.retain(|t| t.id != id);
+    }
+
+    /// Record it when `end` leaves the timeline of the last end of `id`. Only a
+    /// track known to be dense can tell. A jump there and back is none, also
+    /// back in the short steps of B-frames. Returns whether this very step is
+    /// one: it counts only if the next end does not take it back.
+    pub(crate) fn note_jump(
+        &mut self,
+        id: u32,
+        now: Instant,
+        end: Clock27,
+        discontinuity: Duration,
+    ) -> bool {
+        let Some(t) = self.v.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        let Some(last) = t.end else { return false };
+        let step = distance(last, end);
+        if step.is_zero() {
+            return false;
+        }
+        let allowed = if before(end, last) {
+            discontinuity
+        } else {
+            discontinuity.saturating_add(now.saturating_duration_since(t.seen_at))
+        };
+        let dense = t.short_steps >= DENSE_STEPS;
+        if step <= discontinuity {
+            t.short_steps = t.short_steps.saturating_add(1).min(DENSE_STEPS);
+        } else if !dense || step <= allowed {
+            t.short_steps = 0;
+        }
+        let reordered = t.jumped.is_some() && step <= discontinuity && before(end, last);
+        let jumps = dense && step > allowed;
+        if reordered || jumps {
+            let by = pcr_signed_distance(last.ticks(), end.ticks())
+                .saturating_add(t.jumped.unwrap_or(0));
+            t.jumped = (span(by) > discontinuity).then_some(by);
+        }
+        jumps
+    }
+
+    /// Where `end` of `id` would be without the jumps of the track since the
+    /// fill started. `None` without a jump.
+    pub(crate) fn unjumped(&self, id: u32, end: Clock27) -> Option<Clock27> {
+        back_by(end, self.v.iter().find(|t| t.id == id)?.jumped?)
+    }
+
+    /// Playback holds at `position`: the tracks that are there have not jumped
+    /// away from it.
+    pub(crate) fn settle(&mut self, position: Clock27) {
+        for t in &mut self.v {
+            let (Some(end), Some(by)) = (t.end, t.jumped) else {
+                continue;
+            };
+            if back_by(end, by).is_some_and(|old| nearer(position, end, old)) {
+                t.jumped = None;
+            }
+        }
+    }
+
+    /// The ends of the tracks other than `id` that are not silent; a sparse one
+    /// tells nothing.
+    pub(crate) fn other_ends(
+        &self,
+        id: u32,
+        now: Instant,
+        silence: Duration,
+    ) -> impl Iterator<Item = Clock27> {
+        let clock = self.silence_clock(now);
+        self.v
+            .iter()
+            .filter(move |t| t.id != id && t.short_steps > 0)
+            .filter(move |t| !self.is_silent(t, &silence, clock))
+            .filter_map(|t| t.end)
+    }
+
+    /// Forget every end; who is waited for, and since when, stays.
+    pub(crate) fn restart_fill(&mut self) {
+        self.v.retain(|t| t.registered);
+        self.moved = false;
+        for t in &mut self.v {
+            t.end = None;
+            t.start = None;
+            t.step = None;
+            t.jumped = None;
+        }
     }
 
     /// Record a delivery. `None` when the track cap was hit; otherwise whether
@@ -457,6 +573,7 @@ impl TrackSet {
             t.end = None;
             t.start = None;
             t.step = None;
+            t.jumped = None;
             t.seen_at = now;
         }
     }
@@ -856,5 +973,79 @@ mod tests {
         s.rebaseline(now);
         s.deliver(1, now, clock(101), r);
         assert_eq!(s.moved_origin(now, silence), None);
+    }
+
+    /// Report `end` of `id`, both in ms; whether the track is away from where
+    /// it would be without its jumps.
+    fn jumped(s: &mut TrackSet, id: u32, at: u64, end: u64) -> bool {
+        let (at, end) = (Instant::from_millis(at), ticks(end * 27_000));
+        s.note_jump(id, at, end, Duration::from_secs(1));
+        let away = s.unjumped(id, end).is_some();
+        s.deliver(id, at, end, short(0, None)).expect("a slot");
+        away
+    }
+
+    const VIDEO: u32 = 1;
+
+    #[test]
+    fn a_long_step_is_a_jump_only_after_two_short_ones() {
+        for shorts in 0..=2 {
+            let mut s = set();
+            for n in 0..=shorts {
+                assert!(!jumped(&mut s, VIDEO, 0, 500 * n));
+            }
+            assert_eq!(jumped(&mut s, VIDEO, 0, 9_000), shorts == 2, "{shorts}");
+        }
+    }
+
+    #[test]
+    fn a_step_ahead_in_as_much_time_is_no_jump_and_ends_the_row_of_short_ones() {
+        let mut s = set();
+        for n in 0..4 {
+            assert!(!jumped(&mut s, VIDEO, 40 * n, 40 * n));
+        }
+        assert!(!jumped(&mut s, VIDEO, 5_120, 5_120), "a gap");
+        assert!(!jumped(&mut s, VIDEO, 5_120, 10_000), "sparse since");
+    }
+
+    #[test]
+    fn a_jump_there_and_back_is_none() {
+        let mut s = set();
+        for n in 0..4 {
+            assert!(!jumped(&mut s, VIDEO, 40 * n, 60_000 + 40 * n));
+        }
+        assert!(jumped(&mut s, VIDEO, 160, 20_000));
+        assert!(jumped(&mut s, VIDEO, 200, 20_040), "still away");
+        assert!(!jumped(&mut s, VIDEO, 240, 60_240));
+    }
+
+    #[test]
+    fn playback_settles_the_tracks_that_are_where_it_is() {
+        for (position, away) in [(20_000, false), (60_000, true)] {
+            let mut s = set();
+            for n in 0..4 {
+                jumped(&mut s, VIDEO, 40 * n, 60_000 + 40 * n);
+            }
+            assert!(jumped(&mut s, VIDEO, 160, 20_000));
+            s.settle(ticks(position * 27_000));
+            assert_eq!(jumped(&mut s, VIDEO, 200, 20_040), away, "{position}");
+        }
+    }
+
+    #[test]
+    fn only_tracks_that_go_on_say_where_the_timeline_is() {
+        let ends = |s: &TrackSet| {
+            let now = Instant::from_millis(4_000);
+            s.other_ends(VIDEO, now, Duration::from_secs(3)).count()
+        };
+        let mut s = set();
+        jumped(&mut s, VIDEO, 4_000, 0);
+        jumped(&mut s, 2, 3_900, 0);
+        assert_eq!(ends(&s), 0, "one report");
+        jumped(&mut s, 2, 3_940, 40);
+        assert_eq!(ends(&s), 1);
+        jumped(&mut s, 3, 0, 0);
+        jumped(&mut s, 3, 40, 40);
+        assert_eq!(ends(&s), 1, "a silent track");
     }
 }

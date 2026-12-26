@@ -44,12 +44,14 @@ silently.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI EN 300 743 — DVB subtitling systems | V1.6.1 | §5 decoder model (page state, epoch, regions, cumulative construction), §6.2 Table 3 PES data field, §7.2.2 `page_time_out`, §7.2.5 object data, §8.3 order of delivery, §9 depth reductions, §10 default CLUTs and map tables | Full | Through `dvb-subtitle`'s `decoder` module (`private/specs-verified/dvb/dvb-subtitle/tables/en_300_743/`); progressive pixel blocks inflate with `std` (`flate2`), without `std` they are reported as damage |
-| ETSI EN 301 775 — Carriage of VBI data in DVB | V1.2.1 | §4.4.1 Table 1 PES data field, §4.5 EBU teletext data units | Full | Through `dvb-vbi` |
-| ETSI EN 300 706 — Enhanced Teletext | V1.2.1 | §7.2.1 page termination, §9.3.1 page header, §12.2 Table 26 spacing attributes, §15 national options | Level 1 subtitles | Through `dvb-vbi`'s `PageAssembler`/`StyledRow` (`private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`, `teletext-spacing-attributes.md`) |
-| ETSI EN 300 468 — SI in DVB systems | V1.20.1 | §6.2.41 Table 26 subtitling_descriptor, §6.2.43 Table 102 teletext_descriptor, magazine 0 = 8 | Full (selection) | The descriptor types are `dvb-si`'s |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 300 743 V1.6.1 | DVB bitmap subtitles of one service as `Show` and `Clear` events: page state, epochs, regions, cumulative construction, page time out, order of delivery, depth reductions, default CLUTs and map tables (§5, §6.2, §7.2.2, §7.2.5, §8.3, §9, §10), through `dvb-subtitle`'s `decoder` module | convert | Disparity is not applied; objects coded as characters are reported as damage; without `std` progressive pixel blocks are reported as damage |
+| ETSI EN 301 775 V1.2.1 §4.4.1, §4.5 | The PES data field and EBU teletext data units that carry teletext subtitles, through `dvb-vbi` | read | none known (not compared with the text) |
+| ETSI EN 300 706 V1.2.1 | Level 1 teletext subtitle pages as styled rows: page termination (§7.2.1), page header (§9.3.1), spacing attributes (§12.2 Table 26), national options (§15), through `dvb-vbi`'s `PageAssembler` and `StyledRow` | convert | Level 1.5 and above: enhancement packets X/26 to X/28, DRCS, navigation |
+| ETSI EN 300 468 V1.20.1 | Choosing the service: the subtitling descriptor (§6.2.41 Table 26) and teletext descriptor (§6.2.43 Table 102), magazine 0 meaning 8; the descriptor types belong to `dvb-si` | read | none known (not compared with the text) |
+
+By design: no rendering (text layout, scaling and fonts belong to the player).
 
 ## Features
 
