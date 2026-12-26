@@ -603,7 +603,7 @@ fn a_video_track_that_joins_late_audio_is_in_step() {
 fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
     let (v1, a1) = main_sources();
     let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
-    for (change, key, closed) in [(4_300, 8_000, 3), (6_300, 10_000, 4)] {
+    for (change, key, waits) in [(4_300, 8_000, true), (4_300, 10_000, false)] {
         for behind in [0, 1_300, 2_500] {
             let mut events = v1.play(0, change);
             events.extend(late(a1.play(0, change - behind), behind));
@@ -630,8 +630,14 @@ fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
             let audio = assert_in_step(&all(&out, false), &source, [NEW_AUDIO; 2], change);
             let case = format!("{change} {behind}");
             assert!((audio - video).abs() <= 60, "{case}: {audio} {video}");
-            // The segment that was open waits for the key frame.
-            assert!(behind > 0 || marks(&out) == [closed], "{case}");
+            if behind > 0 {
+                continue;
+            }
+            // The segment that was open waits for the key frame, but not for
+            // ever; then the audio goes ahead of the video in the new one.
+            assert_eq!(marks(&out), [3], "{case}");
+            let [video, audio] = &times(&out)[3];
+            assert_eq!(video[0] - audio[0] < 60, waits, "{case}");
         }
     }
 }
