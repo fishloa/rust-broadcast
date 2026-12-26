@@ -1,4 +1,4 @@
-//! DSM-CC section parser — ISO/IEC 13818-6 + ETSI EN 301 192 §9.
+//! DSM-CC sections — ISO/IEC 13818-6 + ETSI EN 301 192 §9.
 //!
 //! This is intentionally minimal: header framing, table_id dispatch,
 //! length check, and carrying the payload as `&[u8]`. Full DSM-CC payload

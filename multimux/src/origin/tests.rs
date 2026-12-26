@@ -2605,6 +2605,7 @@ mod origin_tests {
                 auth: None,
             },
             crate::config::InputSpec::Srt {
+                encryption: Default::default(),
                 socket: crate::config::UdpSocketSpec::default(),
                 listen: None,
                 remote: Some(quiet_srt_addr.to_string()),
