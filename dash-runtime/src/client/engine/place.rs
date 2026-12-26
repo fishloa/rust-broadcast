@@ -16,9 +16,6 @@ use crate::address::SegmentPlan;
 use crate::address::plan::{SegmentRef, micros_to_signed};
 use crate::timing::availability::ticks_to_micros;
 
-/// Standby bound used when the segment count is unknown.
-const UNBOUNDED_COUNT: u64 = u64::MAX / 2;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Place {
     media_time: u64,
@@ -66,7 +63,7 @@ impl Place {
 
     /// The index in `plan` of the first segment after the one standing here.
     pub(super) fn next_in(&self, plan: &SegmentPlan) -> u64 {
-        let bound = plan.len().unwrap_or(UNBOUNDED_COUNT);
+        let bound = plan.search_bound();
         if plan.timescale() == self.timescale {
             let next = plan
                 .leading_true(bound, |s| s.time_ticks <= self.media_time)
@@ -85,7 +82,7 @@ impl Place {
     /// The index in `plan` of the segment playing at this instant, the first
     /// one when it starts later.
     pub(super) fn index_in(&self, plan: &SegmentPlan) -> u64 {
-        let bound = plan.len().unwrap_or(UNBOUNDED_COUNT);
+        let bound = plan.search_bound();
         plan.leading_true(bound, |s| !self.precedes(s))
             .unwrap_or(0)
             .saturating_sub(1)

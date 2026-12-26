@@ -651,6 +651,11 @@ impl SegmentPlan {
         }
     }
 
+    /// Where a search over the segments may stop.
+    pub(crate) fn search_bound(&self) -> u64 {
+        self.len().unwrap_or(UNBOUNDED_COUNT)
+    }
+
     /// Whether the plan has no segment.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -919,8 +924,7 @@ impl SegmentPlan {
         &self,
         period_time: SignedDuration,
     ) -> Result<Option<u64>, AddressError> {
-        let n = self.len();
-        let (mut lo, mut hi) = (0u64, n.unwrap_or(UNBOUNDED_COUNT));
+        let (mut lo, mut hi) = (0u64, self.search_bound());
         while lo < hi {
             let mid = lo + (hi - lo) / BISECTION_DIVISOR;
             match self.get(mid) {
