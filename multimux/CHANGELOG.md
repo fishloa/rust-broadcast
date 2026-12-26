@@ -1416,9 +1416,9 @@ ones via webrtc-runtime 0.2.0). No public advisory is published.
   `EXT-X-PLAYLIST-TYPE`** (#1083). `GET /catchup.m3u8` rendered
   `PLAYLIST-TYPE:EVENT` unconditionally, but a `window_secs` bound
   (`apply_window`) or DVR retention (which evicts whole leading periods)
-  both remove segments — RFC 8216 §6.2.2 is explicit that "A Live Playlist
-  MUST NOT contain the EXT-X-PLAYLIST-TYPE tag, as no value of that tag
-  allows Media Segments to be removed", and §6.2.1 forbids an `EVENT`
+  both remove segments — RFC 8216 §6.2.2 forbids the EXT-X-PLAYLIST-TYPE tag
+  on a Live Playlist because neither value lets Media Segments be removed,
+  and §6.2.1 forbids an `EVENT`
   playlist from changing or deleting any part. The tag is now omitted
   whenever either is active (retention is required by `DvrConfig::validate`,
   so in practice the live catch-up playlist never claims `EVENT`), and kept

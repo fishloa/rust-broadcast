@@ -79,7 +79,7 @@ use url::Url;
 use super::object::{MIME_ISO_SEGMENT, MIME_M3U8, MIME_MPD, MIME_VIDEO_MP4};
 
 /// Every profile: the bound on establishing the connection, §5.3 item 1
-/// ("in the order of a segment duration (e.g., 1-6 seconds)"), at the top
+/// (about the length of a segment, e.g. 1-6 seconds), at the top
 /// of that range.
 const SENDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// Every profile: the wait before a retry, the bottom of the §5.3 item 1

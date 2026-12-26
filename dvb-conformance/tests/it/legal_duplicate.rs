@@ -1,11 +1,10 @@
 //! Real-fixture proof for issue #956: the ISO/IEC 13818-1:2023 §2.4.3.3
 //! "legal duplicate" rule for Continuity_count_error (indicator 1.4).
 //!
-//! §2.4.3.3: "In duplicate packets each byte of the original packet shall be
-//! duplicated, with the exception that in the program clock reference
-//! fields, if present, a valid value shall be encoded." A packet repeating
-//! the previous CC is legal ONLY when it is byte-identical apart from the
-//! PCR field — comparing CC alone (the pre-fix behaviour) accepts ANY
+//! §2.4.3.3: a duplicate copies the original packet byte for byte, allowing
+//! a PCR field it carries to hold a freshly encoded valid value. A packet
+//! repeating the previous CC is legal ONLY when the two packets differ in
+//! nothing but a re-encoded PCR field — comparing CC alone (the pre-fix behaviour) accepts ANY
 //! same-CC repeat, silently swallowing genuine continuity faults.
 //!
 //! Two properties are proven here, both against real broadcast bytes:

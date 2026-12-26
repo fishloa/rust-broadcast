@@ -1,9 +1,8 @@
 //! The version probe: which RTSP version does the server on this connection speak?
 //!
-//! RFC 7826 Appendix H: "Clients implementing RTSP 2.0 MAY use an OPTIONS request with an
-//! RTSP-Version of "RTSP/2.0" to determine whether a server supports RTSP 2.0. If the server responds
-//! with either an RTSP-Version of "RTSP/1.0" or a status code of 505 (RTSP Version Not Supported), the
-//! client will have to use RTSP 1.0 requests" (`private/specs-verified/rtp/rtsp2/`). The request names
+//! RFC 7826 Appendix H: a client may probe with an OPTIONS request carrying RTSP/2.0; a reply of
+//! RTSP/1.0, or status 505 (RTSP Version Not Supported), means the client has to fall back to
+//! RTSP 1.0 requests (`private/specs-verified/rtp/rtsp2/`). The request names
 //! the resource, not `*`, which would ask the next hop (§7.1).
 //!
 //! | The server answers | [`ProbeOutcome`] |

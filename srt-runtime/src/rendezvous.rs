@@ -51,8 +51,8 @@
 //!
 //! ## Resolved ambiguities (not explicit in the curated rules)
 //!
-//! - **Cookie collision → rejection.** The draft says only "the connection
-//!   will not be made until new, unique cookies are generated" (L2119-2124),
+//! - **Cookie collision → rejection.** The draft says only that no connection
+//!   happens until fresh, unique cookies have been generated (L2119-2124),
 //!   describing an out-of-band retry, not a wire action. This engine surfaces
 //!   it as [`RejectionReason::RdvCookie`] (Table 7 code `1009`, "rendezvous
 //!   cookie collision" — an exact fit) rather than blocking or retrying
@@ -159,9 +159,9 @@ impl RendezvousHandshakeState {
 broadcast_core::impl_spec_display!(RendezvousHandshakeState);
 
 /// The role a [`RendezvousHandshake`] plays, resolved by the cookie contest
-/// (`draft-sharabayko-srt-01` §4.3.2, L2107-2135): "When one party's cookie
-/// value is greater than its peer's, it wins the cookie contest and becomes
-/// Initiator (the other party becomes the Responder)."
+/// (`draft-sharabayko-srt-01` §4.3.2, L2107-2135): the party whose cookie
+/// value is the greater wins the cookie contest and takes the Initiator role,
+/// the other becoming Responder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]

@@ -2,12 +2,11 @@
 //! (`label_char`, ETSI TS 102 809 V1.3.1 §5.3.5.4 Table 21) and the
 //! `prefetch_descriptor` (`label_byte`, ETSI TS 102 727 V1.1.1 Table 82).
 //!
-//! Neither spec makes a label text. TS 102 809 (rendered p.41): "label_char:
-//! These 8-bit fields carry an array of bytes that label a part of the
-//! application within its transport protocol." and NOTE 3: "The present
-//! document does not define which parts of applications can be labelled or the
-//! form of the label (if any). Platform specifications that wish to use this
-//! mechanism need to define the format of labels." The prefetch label is
+//! Neither spec makes a label text. TS 102 809 (rendered p.41) describes
+//! `label_char` as an array of 8-bit bytes labelling a part of the application
+//! inside its transport protocol, and its NOTE 3 leaves it to platform
+//! specifications to say which application parts are labelled and in what
+//! form (if at all). The prefetch label is
 //! matched byte-for-byte against DII `label_descriptor`s. So the type is a
 //! byte string, deliberately not `DvbText` (no Annex A coding is specified).
 

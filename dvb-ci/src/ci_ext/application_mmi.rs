@@ -1,8 +1,8 @@
 //! Application MMI objects — ETSI TS 101 699 V1.1.1 §6.5, Tables 62-68
 //! (PDF pp. 57-61). See `private/specs-verified/dvb/dvb-ci/ci_plus/application-mmi.md`.
 //!
-//! Resource ID `0x00410041` (fixed). Lets a module interact with the user by
-//! launching an application on the host's application execution environment.
+//! Resource ID `0x00410041` (fixed). A module uses it to reach the user by
+//! starting an application in the host's application execution environment.
 //!
 //! - `RequestStart` (`9F 80 00`, Table 62) — app → host: application domain +
 //!   initial object (two length-prefixed byte strings).

@@ -76,8 +76,8 @@ broadcast_core::impl_spec_display!(UpdateFlag, Reserved);
 pub enum UpdateMethod {
     /// 0 — immediate update: performed whatever the IRD state.
     Immediate,
-    /// 1 — IRD available: taken into account when it does not interfere with
-    /// the normal user operation.
+    /// 1 — IRD available: acted on unless it would disturb what the user is
+    /// doing.
     IrdAvailable,
     /// 2 — next restart: taken into account at the next IRD restart.
     NextRestart,

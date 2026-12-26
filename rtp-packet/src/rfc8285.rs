@@ -597,8 +597,8 @@ mod tests {
     fn one_byte_reparses_interspersed_padding_to_the_same_elements() {
         // The RFC 8285 §4.2 diagram itself places its 2 padding bytes
         // *between* the second and third elements, not at the tail (padding
-        // "MAY be placed between extension elements, if desired for
-        // alignment, or after the last extension element" -- §4.1.2).
+        // RFC 8285 §4.1.2 puts padding between extension elements for
+        // alignment, or after the last of them, as the sender chooses).
         // Parsing MUST still recover the same elements regardless of where
         // the (semantically meaningless) padding bytes fall.
         #[rustfmt::skip]

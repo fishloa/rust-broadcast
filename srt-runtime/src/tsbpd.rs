@@ -73,9 +73,8 @@ use crate::arq::seq;
 pub const DRIFT_MAX_US: i64 = 5_000;
 
 /// Minimum negotiated `TsbpdDelay` — 120 milliseconds
-/// (`private/specs-verified/rules/srt-tsbpd.md` rule 10, verbatim L2601-2603:
-/// "The value of minimum TsbpdDelay is negotiated during the SRT handshake
-/// exchange and is equal to 120 milliseconds.").
+/// (`private/specs-verified/rules/srt-tsbpd.md` rule 10, L2601-2603: the
+/// minimum TsbpdDelay negotiated in the SRT handshake is 120 milliseconds).
 const TSBPD_DELAY_MIN_MS: u64 = 120;
 
 /// A bound on how many sequence numbers one too-late skip may walk past a
@@ -549,17 +548,16 @@ impl TsbpdScheduler {
     /// released sequence numbers plus those dropped as too late. If too-late
     /// drop is enabled, packets whose scheduled play time is already past
     /// `(now_us - TLPKTDROP_THRESHOLD)` are dropped instead of delivered
-    /// (matching the receiver-buffer read pseudocode, rule 21: "if
-    /// T_NOW < PktTsbpdTime: continue;" / "Drop packets which buffer
-    /// position number is less than i;" / "Deliver packet ...").
+    /// (following rule 21's receiver-buffer read pseudocode: skip while the
+    /// packet's play time is still ahead, drop buffer positions below i,
+    /// then deliver position i).
     ///
     /// With too-late drop enabled, a *missing* head-of-line packet is also
     /// skipped as soon as the earliest buffered successor's play time has
     /// arrived: that successor is then delivered (or dropped only if it is in
     /// turn past its own too-late threshold), while the missing positions
-    /// before it are reported dropped (§4.6; rule 21's "Drop packets which
-    /// buffer position number is less than i" / "Deliver packet with the
-    /// buffer position i"). With too-late drop disabled the scheduler keeps
+    /// before it are reported dropped (§4.6; rule 21 drops buffer positions
+    /// below i and delivers position i). With too-late drop disabled the scheduler keeps
     /// waiting for the gap indefinitely, preserving reliable in-order
     /// delivery.
     ///

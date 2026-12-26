@@ -250,7 +250,7 @@ fn a_server_error_does_not_change_the_method() {
     assert_eq!(host.sent_one().method, "SET_PARAMETER");
 }
 
-/// §17.5.4: "The agent MUST honor the length, if given, in the Retry-After header."
+/// §17.5.4: an agent must wait the length given in a Retry-After header when one is sent.
 #[test]
 fn an_overloaded_server_is_left_alone_as_long_as_it_asks() {
     for retry_after in [

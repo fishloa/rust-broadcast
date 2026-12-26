@@ -62,8 +62,8 @@ const PROFILE_ID_OFFSET: usize = 0;
 const EXTENSION_LENGTH_OFFSET: usize = PROFILE_ID_OFFSET + core::mem::size_of::<u16>();
 
 /// Maximum padding-octet count — the trailing count byte is 8 bits (§5.1:
-/// "the last octet of the padding contains a count of how many padding
-/// octets should be ignored, including itself").
+/// the padding's final octet holds a count of the padding octets to
+/// discard, that octet included).
 pub const MAX_PADDING_COUNT: usize = u8::MAX as usize;
 
 // ---------------------------------------------------------------------------

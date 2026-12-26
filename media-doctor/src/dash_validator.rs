@@ -58,9 +58,9 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
         None => return,
     };
 
-    // dash-static-mpd-missing-duration — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3
-    // @mediaPresentationDuration shall be present when neither @minimumUpdatePeriod nor the
-    // last Period@duration is.
+    // dash-static-mpd-missing-duration — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3:
+    // a static MPD needs @mediaPresentationDuration unless @minimumUpdatePeriod
+    // or the last Period@duration is present.
     let last_period_duration = mpd.periods.last().and_then(|p| p.duration);
     if mpd.kind == PresentationType::Static
         && mpd.media_presentation_duration.is_none()

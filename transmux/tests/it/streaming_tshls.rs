@@ -375,10 +375,9 @@ fn build_worked_example(window: usize) -> (StreamingTsHlsSegmenter, Vec<String>)
 }
 
 /// Compute each segment's true **Discontinuity Sequence Number** from a raw
-/// playlist, per RFC 8216 §6.2.1's literal definition: "the value of the
-/// EXT-X-DISCONTINUITY-SEQUENCE tag (or zero if none) plus the number of
-/// EXT-X-DISCONTINUITY tags in the Playlist preceding the URI line of the
-/// segment." Returns `(uri, dsn)` pairs in playlist order. This is the
+/// playlist, per RFC 8216 §6.2.1's definition: the tag's value (zero when
+/// the tag is absent) plus how many EXT-X-DISCONTINUITY tags come before the
+/// segment's URI line in the Playlist. Returns `(uri, dsn)` pairs in playlist order. This is the
 /// client-observable value a real HLS player computes — asserting against
 /// it (rather than the raw header integer alone) is what actually validates
 /// spec compliance; a header value can be "correct-looking" in isolation

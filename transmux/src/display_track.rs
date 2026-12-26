@@ -22,8 +22,8 @@
 //! - **H.265** ITU-T H.265 (V11, 01/2026) §7.3.2.2 (`sps_seq_parameter_set_id`,
 //!   `pps_seq_parameter_set_id`), §7.3.2.3 (`pps_pic_parameter_set_id`),
 //!   §7.3.6.1 (`slice_pic_parameter_set_id`), §7.4.3.2 (a base-layer SPS is
-//!   active for the whole CVS; an IRAP access unit with `NoRaslOutputFlag`
-//!   equal to 1 begins a new CVS).
+//!   active for the whole CVS; an IRAP access unit whose `NoRaslOutputFlag`
+//!   is 1 starts a new CVS).
 //!
 //! # Decode order (§6.2, §6.5)
 //!

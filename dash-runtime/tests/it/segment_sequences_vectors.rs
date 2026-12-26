@@ -13,9 +13,8 @@
 //! * `S@ssp` (cases 2 and 3): each `P` entry of the referenced Pattern is one
 //!   Segment Sequence of duration `P@d` with `P@k` Partials, a `P@ssp` entry
 //!   expands to the referenced Pattern's Sequences in order, and `S@r`
-//!   counts Sequences, cycling through the Pattern (5.3.9.6.5: "the number
-//!   of contiguous Segments or Segment Sequences, and not the number of
-//!   repeated patterns").
+//!   counts Sequences, cycling through the Pattern (5.3.9.6.5 counts
+//!   contiguous Segments or Segment Sequences, not repeated patterns).
 
 use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
@@ -311,8 +310,8 @@ fn index_at_or_before_on_a_sequence_pattern() {
 
 #[test]
 fn segment_list_k_signals_one_partial_per_segment_url() {
-    // 5.3.9.7.1: "Segment list, where each Partial Segment is explicitly
-    // signalled in the MPD by a SegmentURL element". @duration=9 is the
+    // 5.3.9.7.1: a Segment list where every Partial Segment has its own
+    // SegmentURL element in the MPD. @duration=9 is the
     // Sequence duration, k=2: SegmentURL i is Partial i%2 of Sequence i/2,
     // starting at 9*(i/2) + floor((i%2)*9/2): a 0 (4 ticks), b 4 (5), c 9
     // (4), d 13 (5). Each SegmentURL is its own Segment: numbers 1..4.

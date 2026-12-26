@@ -376,9 +376,9 @@ async fn iframe_msn_with_part_query_served() {
     assert!(body_string(resp).await.contains("EXT-X-I-FRAMES-ONLY"));
 }
 
-/// RFC 8216bis section 6.2.5.2: "A Server that cannot provide the requested
-/// Playlist after blocking for more than three Target Durations SHOULD
-/// return Service Unavailable, such as HTTP 503." A blocking reload that the
+/// RFC 8216bis section 6.2.5.2: a Server unable to deliver the requested
+/// Playlist after blocking past three Target Durations should answer Service
+/// Unavailable (HTTP 503 for example). A blocking reload that the
 /// stream never satisfies answers 503 on the media and I-frame playlists,
 /// not 404.
 #[tokio::test]

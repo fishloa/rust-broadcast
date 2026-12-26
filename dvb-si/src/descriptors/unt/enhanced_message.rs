@@ -5,7 +5,7 @@
 //! (5 bits) letting the receiver pick the message matching its state; only
 //! one message per (language, message_index) per loop, an operational-loop
 //! occurrence overrides the common loop's. Per the spec `descriptor_length`
-//! shall be greater than 4, i.e. at least one `text_char`. UNT common and
+//! is at least 5, i.e. at least one `text_char`. UNT common and
 //! operational loops (Table 19).
 //!
 //! The 3-bit `reserved_for_future_use` has no value column in Table 37; the

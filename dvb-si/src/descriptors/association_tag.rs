@@ -2,11 +2,11 @@
 //!
 //! Table 4.18 (TR 101 202 v1.2.1 — the free reproduction of the ISO/IEC
 //! 13818-6 DSM-CC descriptor; the ISO text itself cannot be vendored). Carried
-//! in the PMT `ES_info` loop to label an elementary stream with a 16-bit
-//! `association_tag`, associating all DSM-CC Taps carrying that tag with the
+//! in the PMT `ES_info` loop, giving an elementary stream a 16-bit
+//! `association_tag` that links every DSM-CC Tap with that tag to the
 //! stream. The 16-bit cousin of EN 300 468's `stream_identifier_descriptor`
-//! (8-bit `component_tag`); the wider tag identifies the PID carrying the
-//! object carousel's ServiceGateway so receivers can bootstrap efficiently.
+//! (8-bit `component_tag`); the wider tag points at the PID that carries the
+//! object carousel's ServiceGateway, letting receivers bootstrap quickly.
 //!
 //! Wire layout:
 //!
@@ -62,7 +62,7 @@ pub const USE_DSI_IOR: u16 = 0x0000;
 /// `use == 0x0001`: `selector_length` is `0x00` (no selector bytes).
 pub const USE_NO_SELECTOR: u16 = 0x0001;
 /// `use == 0x0100`: the DVB default (ETSI TR 101 202 §4.7.7.2) — the
-/// associated PID may or may not broadcast a DSI message. DVB reserves
+/// associated PID is not required to broadcast a DSI message. DVB reserves
 /// `0x0101`–`0x01FF` for future use.
 pub const USE_DVB_RESERVED_DEFAULT: u16 = 0x0100;
 /// Selector length (bytes) mandated when `use == 0x0000`: `transaction_id` (4)

@@ -796,8 +796,8 @@ fn rtp_depacketiser_emits_absolute_time_from_rtp_timestamps() {
             want.push(t);
         }
     }
-    // The RTP header timestamp is the *presentation* time (RFC 6184 §5.1:
-    // "the sampling timestamp of the content"), so it maps to `pts`; `dts` is
+    // The RTP header timestamp is the *presentation* time (RFC 6184 §5.1: the
+    // sampling instant of the content), so it maps to `pts`; `dts` is
     // the decode timeline, which RTP does not carry (audit r04-W29). Both
     // series are translated by the same origin so the track starts at decode
     // time 0 with every composition offset non-negative, so the check is on

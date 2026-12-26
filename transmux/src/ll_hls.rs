@@ -823,9 +823,8 @@ impl LlHlsSegmenter {
 
         // Part boundary: the anchor's buffered-since-last-part span has reached
         // the part target. `emit_part` then drains only the samples that fit
-        // *within* the part target (RFC 8216bis §4.4.4.9: "The duration of a
-        // Partial Segment MUST be less than or equal to the Part Target
-        // Duration"), leaving the crossing sample for the next part. This holds
+        // *within* the part target (RFC 8216bis §4.4.4.9 puts a partial
+        // segment's duration at no more than the Part Target Duration), leaving the crossing sample for the next part. This holds
         // past the segment target too: a segment waiting for its next keyframe
         // keeps cutting parts, so its final part is only the short remainder.
         if idx == self.anchor
