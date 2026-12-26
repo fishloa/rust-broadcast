@@ -53,6 +53,7 @@ pub mod srt;
 pub mod udp;
 
 pub use pacer::{PacerSpec, pacer_defaults};
+pub use status::PushOutputReport;
 pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
 
 /// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
