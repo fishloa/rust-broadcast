@@ -895,15 +895,15 @@ fn an_event_that_ends_in_an_outage_is_no_error() {
     }
 }
 
-/// The manifest is asked for while fragments fail; its failures then do not end the session
-/// before the fragments are given up.
+/// Fetches are under way when it starts. The manifest is asked for while they fail, and its
+/// failures then do not count: the session has the full number of tries once nothing else is left.
 #[test]
 fn an_outage_of_everything_on_a_slow_link_is_survived() {
     let slow = 1_600_000;
-    for outage in [20, 25] {
-        for start in DOWN..DOWN + 4 {
+    for outage in [25, 40] {
+        for start in DOWN + 1..DOWN + 4 {
             let down = move |second: u64| (start..start + outage).contains(&second);
-            let mut origin = Origin::new(30)
+            let origin = Origin::new(30)
                 .fragments(move |_, s| {
                     if down(s) {
                         Answer::Hang(slow)
@@ -912,7 +912,6 @@ fn an_outage_of_everything_on_a_slow_link_is_survived() {
                     }
                 })
                 .manifest(move |_, s| if down(s) { Answer::Lost } else { Answer::Ok });
-            origin.chunk_s = [2, 3];
             let sim = Sim::new(origin).run(200);
             let label = format!("{outage} s from {start}");
             for stream in [VIDEO, AUDIO] {
