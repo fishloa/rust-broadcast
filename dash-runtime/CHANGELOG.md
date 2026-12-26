@@ -13,6 +13,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
+- A `@queryTemplate` with an opening `$` and no closing `$` is undefined (ISO/IEC 23009-1:2026 I.2.2.2): the template is not used as it stands, the Representation is dropped with cause `unusable_url` and is not requested (#5294).
 - A relative `BaseURL` of a Period, Adaptation Set or Representation is reached through every alternative above it (ISO/IEC 23009-1 5.6.5); it kept the best one only, so with one relative Period `BaseURL` a client had no second CDN to go to when the first failed. `@dvb:priority` and `@serviceLocation` are those of the entry with the absolute URL (ETSI TS 103 285 10.8.2.1), so a relative `BaseURL` no longer changes the order of the hosts. The Period of an imported MPD keeps all alternatives too (#5286).
 - An imported MPD of a list presentation with an `@availabilityEndTime` is refused only when that time has passed (5.3.2.6.3 step 1c); any end time made the import fail (#5286).
 - `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`; a host that serves single tracks calls `TrackRates::measure_tracks` for each segment); it was always `1` (#5276).
