@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- `ts_dup` states the rule of duplicate packets in our own words (#5286).
+
 ## [0.12.2] - 2026-12-19
 ### Added
 
