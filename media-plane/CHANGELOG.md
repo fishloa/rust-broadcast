@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
 - `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `ProgramSegmenter`: a classic TS output goes on when the source replaces its video track (#5265); it cut no further segment. Removed tracks are taken out of the running segmenter, and the audio does not wait for the new video's key frame.

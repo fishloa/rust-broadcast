@@ -27,10 +27,18 @@ them).
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) (vendored; verified) | §2.4.3.2 TS packet; §2.4.3.3 continuity_counter and legal duplicate packets; §2.4.3.4/§2.4.3.5 adaptation field and PCR; §2.4.3.6/§2.4.3.7 PES header and PTS/DTS (access-unit framing); §2.4.4 PSI (PAT/PMT regeneration); §2.6.16 CA descriptor (ECM/EMM PIDs kept on service extract) | Full for the operations listed | PES is framed, never decoded. |
-| ETSI TR 101 290 | V1.4.1 (vendored; verified) | §5.2.2 Table 5.0b indicator 2.3b (PCR discontinuity classification) | Used via `dvb-conformance` | The 100 ms threshold is reused, never re-derived. |
+What you can use of each standard, what is still missing from that part, and what the crate does with it.
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Renumber continuity counters, keeping the one legal duplicate packet (§2.4.3.3) | convert | none known (not compared with the text) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Restamp PCR on a continuous timeline, or flag real PCR breaks with the discontinuity indicator, without touching other timestamps (§2.4.3.4, §2.4.3.5) | convert | none known (not compared with the text) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Keep a set of PIDs, or extract one programme with its PAT, PMT, PCR and elementary stream PIDs, plus ECM and EMM PIDs from CA descriptors (§2.4.4, §2.6.16) | convert | none known (not compared with the text) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Rebuild the PAT to list the programmes left after a filter (§2.4.4.3) | convert | Rebuilding the PMT |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Move the PTS of subtitle, teletext and data PES packets that run on a foreign clock onto the programme PCR (§2.4.3.7) | convert | none known (not compared with the text) |
+| ETSI TR 101 290 V1.4.1 | The PCR break threshold of indicator 2.3b, taken from `dvb-conformance` | check | The other indicators: crate `dvb-conformance` |
+
+By design: PES is framed, never decoded; no codec bitstreams, no descrambling, no remuxing between containers (crate `transmux`).
 
 ## Feature flags
 

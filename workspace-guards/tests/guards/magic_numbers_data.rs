@@ -672,10 +672,6 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
-        name: "multimux-cli",
-        allow: &[],
-    },
-    Crate {
         name: "scte35-splice",
         allow: &[],
     },

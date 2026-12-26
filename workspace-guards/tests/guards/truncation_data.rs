@@ -11,7 +11,6 @@ pub const EXEMPT: &[&str] = &[
     "dvb-tools",
     "media-doctor",
     "multimux",
-    "multimux-cli",
     "dvb-stream",
     "dvb-ci-runtime",
     "timed-metadata",

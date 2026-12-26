@@ -14,6 +14,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - The `media` feature needs `rtc-ice`, `rtc-dtls`, `rtc-srtp`, `rtc-stun` and `rtc-shared` 0.21.5 or later, and is on `x509-parser` 0.18 as they are (#5226). An SRTP packet whose RFC 8285 one-byte or two-byte header extension is malformed is now an `AuthFailure`, and a DTLS retransmission waits twice as long each time.
 - `MediaTransportBounds::max_remote_candidates` counts the addresses checked over the whole session: an ICE restart no longer starts it over (#5184). Candidates that only repeat an address, and those the ICE agent ignores (TCP active, mDNS), do not count.
 

@@ -2,16 +2,16 @@
 //! `whep` output starts, an outside WHIP publisher is accepted, and both
 //! listeners answer.
 
-#![cfg(all(feature = "whip", feature = "whep"))]
+#![cfg(all(feature = "cli", feature = "whip", feature = "whep"))]
 
-mod common;
+mod cli_common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::{loopback, run_config, stderr_of};
+use cli_common::{loopback, run_config, stderr_of};
 use test_fixtures::process::{
     REQUIRE_FFMPEG_WHIP, ffmpeg_whip, require_capability, scratch_dir, spawn_tied_to_parent,
 };

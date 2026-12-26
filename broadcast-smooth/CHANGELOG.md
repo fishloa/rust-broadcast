@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SmoothStreamingMedia@LookaheadCount`, the name the specification gives, is read as well as `LookAheadFragmentCount`, which servers write; the writer keeps `LookAheadFragmentCount` (#5284).
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Security
 
 - A long namespace URI in a manifest is no longer copied for every element and prefixed attribute below it, so memory and work follow the length of the manifest (#5214).

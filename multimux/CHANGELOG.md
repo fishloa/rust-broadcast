@@ -1,8 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- **For operators: the program is installed with `cargo install multimux`.** The `multimux-cli` crate is removed and gets no new versions (its last release stays on crates.io and keeps its known faults). If it is installed, run `cargo uninstall multimux-cli` first: cargo does not replace a program of another package. The program has TLS, WHIP and WHEP on by default; `--no-default-features` builds one without them, and a configuration that needs a missing feature is refused naming it.
+- **For embedders: the default features are now `cli`, `tls`, `whip` and `whep`** (were `tls`). `cargo install multimux` installs the `multimux` program, WebRTC and TLS included; it replaces `cargo install multimux-cli`. A crate that embeds the library takes `default-features = false` and names the features it needs (`features = ["tls"]` is the former default and pulls no program dependency and no WebRTC). The program's code moved here from `multimux-cli`, behind the new feature `cli` (`clap`, `tracing-subscriber`).
 ### Added
 
+- The `multimux` program (feature `cli`, #5274). A closed output pipe ends it quietly with success instead of panicking (#5277); `--rtmp-push rtmps://...` runs over TLS with the server's certificate verified (#5248).
 - A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 
@@ -30,6 +35,7 @@
 - Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
 - An HLS, DASH or Smooth pull that gives no new media for longer than `ingest_read_timeout` while its manifests still arrive (an encoder pause, an event that has not started) is told to the operator: one `WARN` line, `multimux_source_media_stalls_total{route}`, and one `INFO` line when media goes on (#5193). The attempt goes on as before.
 - Smooth pulls take the new limits of `smooth_runtime::SmoothTuning` (32 streams, 800 000 chunks and 16 fetches at once) (#5193).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Added
 

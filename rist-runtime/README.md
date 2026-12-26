@@ -26,16 +26,21 @@ Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or moni
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| VSF TR-06-1 "RIST Protocol Specification, Simple Profile" | 2020 (vendored `vsf_tr-06-1_2020_rist_protocol_simple_profile`) | §5.2 RTCP support (SR/RR/SDES via `rtp-packet`'s `rtcp` module, §5.2.6 RTT Echo), §5.2.1 compound structure, §5.3.2.1 bitmask NACK, §5.3.2.2 range NACK, §5.3.3 retransmitted packets, §5.3.4 burst control | Full for the wire codecs; Partial for ARQ | The ARQ timing is mostly implementer's choice in the spec (§5.3.4) and follows librist; see the `arq` module docs for which numbers are spec and which are policy |
-| VSF TR-06-1 §5.1 baseline protocol (port pairs, RTP framing) | 2020 | Port assignment, RTP header use | Not implemented | Caller owns sockets and RTP |
-| VSF TR-06-1 §5.4 bonding | 2020 | Re-aggregation into the one `arq::Receiver` buffer | Partial | Checked on librist's redundant and load-share captures. Sending RTCP on every connection, NACKs on any, and how a sender spreads packets are the caller's |
-| VSF TR-06-2 "RIST Main Profile" | 2024 (vendored) | §5.1 GRE header, §5.2 VSF EtherType, §5.3 tunnelling modes, §5.4 receive processing, §5.6.2 to §5.6.5 keep-alive, timeout and disconnect, §7.1 to §7.4 and §7.6 PSK, Annex B | Partial | Checked against librist 0.2.18 captures and interop both ways, clear and PSK. Not implemented: §6 DTLS, §7.5/Annex D EAP-SRP, §5.6.4 JSON negotiation and §5.6.6 Reconnect, §5.5 GRE-level reordering, §8 NULL packet deletion |
-| RFC 8086 / RFC 2784 / RFC 2890 (GRE over UDP) | RFC | The header layout TR-06-2 builds on | Full for the header | |
-| RFC 8018 §5.2 (PBKDF2), RFC 3686 §2.1 (AES-CTR) | RFC | PSK key derivation and payload cipher | Full | Behind `psk`, on the RustCrypto crates |
-| IETF RFC 4585 (RTCP feedback) | RFC 4585 | §6.1 common header and §6.2.1 Generic NACK via `rtp-packet`'s `rtcp` module | Full (delegated to `rtp-packet`) | |
-| IETF RFC 3550 (RTP/RTCP) | RFC 3550 | §6.4.1 padding (P bit) validated and preserved | Full for padding | Packet types themselves come from `rtp-packet`'s `rtcp` module |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| VSF TR-06-1:2020, Simple Profile | RTT Echo request and response, bitmask NACK and range NACK, the sender and receiver compound packets (§5.2, §5.3.2) | both | The report rules are not checked (no report block in a sender report, one in a receiver report); the send interval and bandwidth limit (§5.2.1) are the caller's |
+| VSF TR-06-1:2020, Simple Profile | Retransmission engine: when to ask for a packet and which buffered packets to resend (§5.3.3, §5.3.4; `arq::Receiver`, `arq::Sender`). The text leaves most of the timing open; it follows librist, and the `arq` module docs say which numbers are policy | client and server | The RTP header of a resent packet, with the low bit of the SSRC set, is the caller's; so is matching a NACK to its stream by SSRC, and spreading a burst of resent packets |
+| VSF TR-06-1:2020, Simple Profile | Bonding (§5.4): packets of all connections go into one receive buffer, which reorders, drops duplicates and asks for what no connection delivered. Checked on librist's redundant and load-share captures | client | Sending RTCP on every connection, NACKs on any, and how a sender spreads packets are the caller's |
+| VSF TR-06-2:2024, Main Profile | GRE header, VSF EtherType and packet header, Reduced Overhead and full-datagram packets, keep-alive with its capability flags, Future Nonce Announcement (§5.1 to §5.4, §5.6.3, §7.6) | both | The keep-alive JSON is kept as text (§5.6.4); the IP packet in a full datagram is kept as bytes; a GRE checksum is kept, not calculated or checked |
+| VSF TR-06-2:2024, Main Profile | Tunnel endpoint: startup burst, keep-alive interval, timeout, disconnect, discard rules, nonce rotation (§5.6.2 to §5.6.5); checked against librist 0.2.18 captures and interop in both directions, clear and with a key | client and server | Sending full datagrams (they are received); the JSON address negotiation (§5.6.4) and Reconnect (§5.6.6); GRE-level reordering across paths (§5.5); null-packet deletion and extended sequence numbers (§8) |
+| VSF TR-06-2:2024, Main Profile | Pre-shared key: AES-128 and AES-256 CTR with a PBKDF2 key, odd and even passphrases (§7.1 to §7.4, §7.6; RFC 8018 §5.2, RFC 3686 §2.1), feature `psk` | both | nothing; by design: only SHA-256 with 1024 iterations, and the insecure counter layout of the 2020 edition is refused and reported |
+| IETF RFC 8086, RFC 2784, RFC 2890 | The GRE-over-UDP header layout that TR-06-2 uses | both | none known (not compared with the text) |
+
+Not there at all: DTLS (TR-06-2 §6) and EAP-SRP authentication (§7.5, Annex D); the baseline port pairs and RTP framing of TR-06-1 §5.1 (the caller owns sockets and RTP).
+
+Rules used: the RTP/RTCP packet types and Generic NACK (RFC 4585 §6.1, §6.2.1) come from `rtp-packet`; the padding bit (RFC 3550 §6.4.1) is checked and kept.
+
+By design: no sockets and no clock; the caller passes the time and moves bytes.
 
 ## Features
 
