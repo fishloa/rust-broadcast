@@ -65,6 +65,10 @@ impl Namespace for Ns {
             _ => Self::Other,
         }
     }
+
+    fn keeps_uri(self) -> bool {
+        false
+    }
 }
 
 fn invalid(what: &'static str, detail: impl Into<String>) -> MpdError {
