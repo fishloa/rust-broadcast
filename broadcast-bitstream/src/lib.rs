@@ -318,8 +318,8 @@ pub use av1::{
     Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameTracker,
     FrameType, MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot,
     SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo,
-    classify_temporal_units, metadata_obus, read_leb128, walk_annex_b, walk_low_overhead,
-    write_leb128,
+    classify_temporal_units, metadata_obus, read_leb128, sequence_colour_config, walk_annex_b,
+    walk_low_overhead, write_leb128,
 };
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;
