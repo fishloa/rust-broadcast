@@ -1326,7 +1326,7 @@ impl ProgramSegmenter {
                             self.start_gate_opened_logged = true;
                             self.idr_hold_bytes = 0;
                             for (held_track, held) in std::mem::take(&mut self.idr_hold) {
-                                self.keep_time(held_track, held);
+                                self.ingest_sample(held_track, held);
                             }
                         }
                     }

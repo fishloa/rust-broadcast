@@ -210,9 +210,14 @@ impl TrackGaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ingress::ProgramId;
+    use crate::segmenter::program::ProgramSegmenter;
     use crate::segmenter::program::tests::segmenter_tests::{
-        aac_track_spec, data_track_spec, track_spec,
+        NO_SIBLINGS, aac_track_spec, data_track_spec, fmp4_config, segmenter_for, track_spec,
+        video_trunk,
     };
+    use crate::trunk::Trunk;
+    use std::sync::Arc;
 
     const VIDEO: u32 = 1;
     const AUDIO: u32 = 2;
@@ -587,6 +592,123 @@ mod tests {
         assert_eq!(rig.track(AUDIO).level_us(), rig.track(VIDEO).level_us());
         rig.one(VIDEO, 240..400);
         assert_eq!(rig.one(AUDIO, 300..340), [(320, 5_000)]);
+    }
+
+    const TWO_TRACKS: [TrackId; 2] = [TrackId::new(VIDEO), TrackId::new(AUDIO)];
+
+    fn tenth(at: i64, sync: bool) -> Sample {
+        let dts = Some(at * 9_000);
+        Sample::new(vec![0], dts, dts, Some(9_000), sync).expect("valid timing")
+    }
+
+    fn trunk_of(tracks: &[TrackSpec]) -> (Arc<Trunk>, crate::trunk::TrunkWriter) {
+        let (trunk, writer) = video_trunk();
+        writer.set_tracks(tracks.to_vec());
+        (trunk, writer)
+    }
+
+    fn at_90k(id: TrackId) -> TrackSpec {
+        let mut spec = aac_track_spec(id);
+        spec.timescale = transmux::VIDEO_CLOCK_TIMESCALE;
+        spec
+    }
+
+    /// The video lost ten seconds and waits for a key frame.
+    fn owing() -> (Arc<Trunk>, crate::trunk::TrunkWriter, ProgramSegmenter) {
+        let (trunk, writer) = trunk_of(&[track_spec(TWO_TRACKS[0]), at_90k(TWO_TRACKS[1])]);
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        for at in 0..300 {
+            if !(100..200).contains(&at) {
+                let gap = segmenter.gaps.before(TWO_TRACKS[0], &tenth(at, false));
+                assert_eq!(gap, None);
+            }
+            assert_eq!(segmenter.gaps.before(TWO_TRACKS[1], &tenth(at, true)), None);
+        }
+        (trunk, writer, segmenter)
+    }
+
+    #[test]
+    fn a_debt_ends_with_the_segmenter_it_was_made_in() {
+        let key = tenth(300, true);
+        let (_trunk, _writer, mut segmenter) = owing();
+        assert!(segmenter.gaps.before(TWO_TRACKS[0], &key).is_some());
+
+        for fmp4 in [true, false] {
+            let (_trunk, _writer, mut segmenter) = owing();
+            segmenter.rearm_start_gate(fmp4);
+            assert_eq!(segmenter.gaps.before(TWO_TRACKS[0], &key), None);
+        }
+
+        let (trunk, _writer, mut segmenter) = owing();
+        segmenter.enter_gap(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        assert_eq!(segmenter.gaps.before(TWO_TRACKS[0], &key), None);
+    }
+
+    #[test]
+    fn a_track_that_comes_later_is_kept_in_step() {
+        let (trunk, writer) = trunk_of(&[track_spec(TWO_TRACKS[0])]);
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        writer.set_tracks(vec![track_spec(TWO_TRACKS[0]), at_90k(TWO_TRACKS[1])]);
+        let now = broadcast_core::stage::Instant::ZERO;
+        segmenter.pump(
+            ProgramId::new(0),
+            &trunk,
+            &mut Vec::new(),
+            &NO_SIBLINGS,
+            now,
+        );
+        let mut left = Vec::new();
+        for at in 0..300 {
+            if !(100..200).contains(&at) {
+                left.extend(segmenter.gaps.before(TWO_TRACKS[1], &tenth(at, true)));
+            }
+            assert_eq!(segmenter.gaps.before(TWO_TRACKS[0], &tenth(at, true)), None);
+        }
+        assert_eq!(left.iter().map(|gap| gap.ticks).sum::<i64>(), 900_000);
+    }
+
+    /// The source went over to another timescale than the init segment declares.
+    #[test]
+    fn a_gap_is_left_in_the_declared_timescale() {
+        let (trunk, _writer) = trunk_of(&[track_spec(TWO_TRACKS[0])]);
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        let mut segments = trunk.subscribe_segments();
+        let slow = Timescale::try_new(45_000).expect("non-zero");
+        segmenter.ingest_sample(TWO_TRACKS[0], tenth(0, true));
+        let moves = (transmux::VIDEO_CLOCK_TIMESCALE, slow);
+        segmenter.timescale_moves.insert(TWO_TRACKS[0], moves);
+        let gap = Gap {
+            ticks: 180_000,
+            level: 0,
+        };
+        let left = segmenter.leave_gap(TWO_TRACKS[0], gap, &tenth(0, true));
+        left.expect("a gap");
+        let told: Vec<_> = segmenter.without_media.values().copied().collect();
+        assert_eq!(told, [std::time::Duration::from_secs(2)]);
+        segmenter.flush(broadcast_core::stage::Instant::ZERO);
+        let Some(crate::trunk::SegmentCursorItem::Segment(entry)) = segments.poll() else {
+            panic!("a segment");
+        };
+        // The segmenter still counts the track in 90 kHz.
+        assert_eq!(entry.duration, std::time::Duration::from_millis(1_100));
+    }
+
+    /// The durations of the segments are those of the video, or without one of the audio.
+    #[test]
+    fn a_segment_tells_the_time_without_media_of_the_track_it_is_timed_by() {
+        let [video, audio] = TWO_TRACKS;
+        for (tracks, lost, told) in [
+            (vec![track_spec(video), at_90k(audio)], video, true),
+            (vec![track_spec(video), at_90k(audio)], audio, false),
+            (vec![at_90k(audio)], audio, true),
+        ] {
+            let (trunk, _writer) = trunk_of(&tracks);
+            let mut segmenter = segmenter_for(&trunk, fmp4_config());
+            segmenter.pass_time(lost, 90_000).expect("a gap");
+            segmenter.pass_time(lost, 90_000).expect("a gap");
+            let total: std::time::Duration = segmenter.without_media.values().sum();
+            assert_eq!(total.as_secs(), if told { 2 } else { 0 }, "{lost}");
+        }
     }
 
     #[test]
