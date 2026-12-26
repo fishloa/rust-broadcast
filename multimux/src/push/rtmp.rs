@@ -513,18 +513,14 @@ fn description_suffix(description: &str) -> String {
     }
 }
 
-/// `text` as one log-safe line: the stream key blanked, control characters
-/// removed, at most [`SERVER_TEXT_LOG_CAP`] characters.
+/// `text` as one log-safe line: control characters removed, then the stream
+/// key blanked (so that it cannot be hidden by splitting it), at most [`SERVER_TEXT_LOG_CAP`] characters.
 fn clean_server_text(text: &str, stream_key: &str) -> String {
-    let text = if stream_key.is_empty() {
-        text.to_owned()
-    } else {
-        text.replace(stream_key, "<redacted>")
-    };
-    text.chars()
-        .filter(|c| !c.is_control())
-        .take(SERVER_TEXT_LOG_CAP)
-        .collect()
+    let mut text: String = text.chars().filter(|c| !c.is_control()).collect();
+    if !stream_key.is_empty() {
+        text = text.replace(stream_key, "<redacted>");
+    }
+    text.chars().take(SERVER_TEXT_LOG_CAP).collect()
 }
 
 impl RtmpPushError {
@@ -767,6 +763,12 @@ mod tests {
     /// `negotiate` as "carriable" and later fail deep inside the muxer's FLV
     /// framing instead of being refused truthfully at negotiation time.
     /// Reverted after confirming the failure.
+    #[test]
+    fn a_stream_key_split_by_control_characters_is_still_blanked() {
+        let text = clean_server_text("no such stream s3c\u{7}re\nt-key", "s3cret-key");
+        assert_eq!(text, "no such stream <redacted>");
+    }
+
     #[test]
     fn supports_codec_matches_flv_track_kind() {
         let transport = RtmpTransport {
