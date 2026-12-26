@@ -2813,7 +2813,9 @@ impl DashClient {
 
     /// Request again a resource that [`DashClient::on_failure`] or a
     /// rejection classified [`FailureClass::Retry`], after the caller's
-    /// backoff. `false` when `id` is not waiting for a retry.
+    /// backoff. `false` when `id` is not waiting for a retry, or when its
+    /// segment has left the live MPD, which names another one by its URL now:
+    /// that one is lost ([`Output::SegmentLost`]).
     pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
         if let Some(child) = self.alt_child(id.rep().get()) {
             return child.retry(id, _now);
@@ -2821,29 +2823,41 @@ impl DashClient {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
-        self.address_again(id);
+        if !self.address_again(id) {
+            self.give_up_live_segment(id, None);
+            return false;
+        }
         self.queue.push_front(id);
         true
     }
 
     /// Name a segment to request again as the MPD held now does: without
-    /// `@startNumber` its old `$Number$` may name another one by now.
-    pub(super) fn address_again(&mut self, id: ResourceId) {
-        let found = self
-            .reqs
-            .get(&id)
-            .and_then(|r| r.segment)
-            .and_then(|(place, _)| {
-                let plan = self.rep(id.rep())?.plan.as_ref()?;
-                plan.get(place.same_in(plan)?).ok().flatten()
+    /// `@startNumber` its old `$Number$` may name another one by now. `false`
+    /// when the MPD no longer lists the segment and gives its URL to another.
+    pub(super) fn address_again(&mut self, id: ResourceId) -> bool {
+        let Some((place, _)) = self.reqs.get(&id).and_then(|r| r.segment) else {
+            return true;
+        };
+        let Some(plan) = self.rep(id.rep()).and_then(|r| r.plan.as_ref()) else {
+            return true;
+        };
+        let at = |index| plan.get(index).ok().flatten();
+        let listed = place.same_in(plan).and_then(at);
+        let successor = at(place.same_number_in(plan));
+        let Some(request) = self.reqs.get_mut(&id) else {
+            return true;
+        };
+        let Some(segment) = listed else {
+            return successor.is_none_or(|s| {
+                s.reference != request.reference || range_pair(s.byte_range) != Ok(request.range)
             });
-        if let Some(segment) = found
-            && let Ok(range) = range_pair(segment.byte_range)
-            && let Some(request) = self.reqs.get_mut(&id)
-        {
-            request.reference = segment.reference;
+        };
+        if let Ok(range) = range_pair(segment.byte_range) {
+            request.reference = segment.reference.clone();
             request.range = range;
+            request.segment = Some((Place::of(&segment), segment.duration));
         }
+        true
     }
 
     /// Give up on one segment: it counts as delivered and a

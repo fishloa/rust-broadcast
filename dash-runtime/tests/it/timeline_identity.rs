@@ -618,6 +618,30 @@ fn a_number_without_start_number_is_looked_up_again_for_a_retry() {
     }
 }
 
+/// Once the missing segment has left the window, the number it had names another one.
+#[test]
+fn a_missing_segment_that_left_the_window_is_lost_not_replaced() {
+    for media in [Media::Number, Media::Time] {
+        for window in [2, 3, 5] {
+            let case = Case {
+                media,
+                entries: Entries::Runs,
+                event: Event::Hole,
+                window,
+                refresh_ms: SEG_MS / 2,
+            };
+            for start_number in [true, false] {
+                let played = play(case, start_number);
+                for indices in [&played.video, &played.audio] {
+                    assert!(lost(indices) >= 1, "{case:?} {played:?}");
+                    assert_eq!(repeated(indices), 0, "{case:?} {played:?}");
+                }
+                assert!(!played.video.contains(&CHANGE_AT));
+            }
+        }
+    }
+}
+
 /// 5.3.9.5.3: without `@startNumber` the first segment listed is number 1, so the URL says where
 /// in the current MPD the segment stands.
 #[test]

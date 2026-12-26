@@ -545,8 +545,11 @@ impl DashClient {
         }
         for id in due.into_iter().rev() {
             if self.reqs.contains_key(&id) && !self.inflight.contains(&id) {
-                self.address_again(id);
-                self.queue.push_front(id);
+                if self.address_again(id) {
+                    self.queue.push_front(id);
+                } else {
+                    self.give_up_live_segment(id, None);
+                }
             }
         }
         if self.refresh_due_at().is_some_and(|t| now >= t) {

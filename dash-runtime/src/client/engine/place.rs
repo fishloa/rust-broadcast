@@ -19,6 +19,7 @@ const SAME_SEGMENT_SHARE: i128 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Place {
     media_time: u64,
+    partial_number: u64,
     start_ticks: i128,
     period_start_us: i128,
     timeline_offset: Option<u64>,
@@ -68,6 +69,7 @@ impl Place {
     pub(super) fn of(segment: &SegmentRef) -> Self {
         Self {
             media_time: segment.time_ticks,
+            partial_number: segment.partial_number,
             start_ticks: segment.start_ticks,
             period_start_us: segment.period_start_us,
             timeline_offset: segment.timeline_offset,
@@ -160,6 +162,15 @@ impl Place {
             .checked_sub(1)?;
         let found = plan.get(at).ok().flatten()?;
         (found.time_ticks == self.media_time).then_some((at, found))
+    }
+
+    /// The index in `plan` of the segment that has the number this one had in
+    /// its own MPD.
+    pub(super) fn same_number_in(&self, plan: &SegmentPlan) -> u64 {
+        plan.leading_true(plan.search_bound(), |s| {
+            s.partial_number < self.partial_number
+        })
+        .unwrap_or(0)
     }
 
     /// The index in `plan` of the first segment after the one standing here.
@@ -255,7 +266,7 @@ mod tests {
     fn the_end_of_a_segment_is_the_place_of_the_next() {
         let seconds = plan(1_000, 0, 0, 5);
         let end = Place::end_of(&seconds.get(1).unwrap().unwrap());
-        assert_eq!(end, place(&seconds, 2));
+        assert_eq!(end.start(), place(&seconds, 2).start());
     }
 
     /// One Period of `S` entries, `(t, d)` in milliseconds.
