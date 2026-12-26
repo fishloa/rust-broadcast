@@ -1488,8 +1488,9 @@ async fn healthz() -> StatusCode {
 /// routing/alerting decisions on a *specific* stream is exposed separately
 /// via the [`crate::prometheus::ROUTE_UP`] gauge, not this endpoint. An
 /// origin configured with zero routes is never ready. A route that is served
-/// and not recorded ([`RouteHandle::recording_error`]) counts like any other;
-/// the body says how many there are.
+/// and not fully recorded ([`RouteHandle::recording_error`]) counts like any other, and
+/// so does one with a WHEP output whose address cannot be bound; the body says
+/// how many there are.
 async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     let any_live = state
         .streams
@@ -1500,18 +1501,33 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    let unrecorded = state
-        .streams
-        .values()
-        .filter(|(store, _)| store.recording_error().is_some())
-        .count();
-    if unrecorded == 0 {
-        return status.into_response();
+    let mut note = String::new();
+    for (what, is) in [
+        (
+            "not fully recorded: DVR archive unreadable",
+            RouteHandle::has_unreadable_archive as fn(&RouteHandle) -> bool,
+        ),
+        (
+            "not fully recorded: DVR recorder cannot be created",
+            RouteHandle::has_uncreatable_recorder,
+        ),
+        (
+            "with an output that cannot listen",
+            RouteHandle::has_deaf_output,
+        ),
+    ] {
+        let affected = state
+            .streams
+            .values()
+            .filter(|(store, _)| is(store))
+            .count();
+        if affected > 0 {
+            note.push_str(&format!(
+                "{affected} of {} routes {what}\n",
+                state.streams.len()
+            ));
+        }
     }
-    let note = format!(
-        "{unrecorded} of {} routes not recorded: DVR archive unreadable\n",
-        state.streams.len()
-    );
     (status, note).into_response()
 }
 
@@ -2093,7 +2109,9 @@ fn spawn_push_outputs_into(
                 format: _,
                 reconnect,
                 pacer,
+                tls,
             } => {
+                let tls = tls.clone();
                 let url = url.clone();
                 let reconnect = reconnect
                     .clone()
@@ -2106,9 +2124,12 @@ fn spawn_push_outputs_into(
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let status = Arc::clone(&status);
                     let (url, reconnect, pacer) = (url.clone(), reconnect.clone(), pacer.clone());
+                    let tls = tls.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTSP push output starting");
-                        let config = crate::push::RtspTransportConfig::default().with_pacer(pacer);
+                        let config = crate::push::RtspTransportConfig::default()
+                            .with_pacer(pacer)
+                            .with_tls(tls);
                         crate::push::drive_push_reporting::<crate::push::RtspTransport>(
                             trunk, url, config, reconnect, cancel, status,
                         )
@@ -2262,14 +2283,32 @@ fn spawn_whep_outputs(
                     None => crate::output::whep::WhepRoute::new(listen.clone()),
                 }
                 .with_media_sockets_per_ip(config.whep_media_sockets_per_ip)
-                .with_signalling_limits(config.signalling_limits()),
+                .with_signalling_limits(config.signalling_limits())
+                .with_reconnect(crate::source::ReconnectPacing {
+                    first_wait: config.reconnect_first_wait,
+                    max_wait: config.reconnect_max_wait,
+                    growth: config.reconnect_growth,
+                    healthy: config.healthy_connection,
+                }),
             );
             let output_auth = output_auth.clone();
+            let health = Arc::clone(&store);
             handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                 let (route_cfg, output_auth) = (Arc::clone(&route_cfg), output_auth.clone());
+                let store = Arc::clone(&health);
                 async move {
-                    tracing::info!(listen = %route_cfg.listen(), "WHEP egress starting");
-                    crate::output::whep::run_whep(&route_cfg, trunk, cancel, output_auth).await;
+                    let listen = route_cfg.listen();
+                    tracing::info!(%listen, "WHEP egress starting");
+                    crate::output::whep::run_whep_with_tracker(
+                        &route_cfg,
+                        trunk,
+                        cancel,
+                        output_auth,
+                        tokio_util::task::TaskTracker::new(),
+                        &|error| store.report_whep_listener(listen, error),
+                    )
+                    .await;
+                    store.whep_listener_ended(listen);
                 }
             }));
         }
@@ -2324,7 +2363,7 @@ fn spawn_ingest(
     };
 
     Ok(match &route.input {
-        crate::config::InputSpec::Rtsp { url, auth } => {
+        crate::config::InputSpec::Rtsp { url, auth, tls } => {
             let route_cfg = pull_route::<crate::source::rtsp::RtspKind>(
                 name,
                 url,
@@ -2332,7 +2371,8 @@ fn spawn_ingest(
                 auth,
                 &ctx,
                 limits,
-            );
+            )
+            .with_tls(tls.clone());
             spawn_pull(route_cfg, ctx)
         }
         crate::config::InputSpec::Rtp {

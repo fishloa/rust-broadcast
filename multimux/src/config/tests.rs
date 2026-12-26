@@ -771,6 +771,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        tls: Default::default(),
                     },
                     outputs: default_outputs(),
                     dvr: DvrConfig::default(),
@@ -805,6 +806,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: default_outputs(),
                 dvr: DvrConfig::default(),
@@ -835,6 +837,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: default_outputs(),
                 dvr: DvrConfig::default(),
@@ -936,6 +939,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: vec![OutputKind::SrtPush {
                     socket: UdpSocketSpec::default(),
@@ -991,12 +995,14 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: vec![OutputKind::RtspPush {
                     url: url.to_string(),
                     format: None,
                     reconnect: None,
                     pacer: None,
+                    tls: Default::default(),
                 }],
                 dvr: DvrConfig::default(),
                 ts_hls_cut: Default::default(),
@@ -1047,6 +1053,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        tls: Default::default(),
                     },
                     outputs: vec![OutputKind::RtmpPush {
                         url: "rtmp://a/live".into(),
@@ -1098,6 +1105,7 @@ mod config_tests {
                 format: None,
                 reconnect: Some(rp(&[0, 1_000], 30_000)),
                 pacer: None,
+                tls: Default::default(),
             },
         ] {
             let cfg = Config {
@@ -1107,6 +1115,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        tls: Default::default(),
                     },
                     outputs: vec![kind],
                     dvr: DvrConfig::default(),
@@ -2094,6 +2103,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "http://host/stream".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: default_outputs(),
                 dvr: DvrConfig::default(),
@@ -2274,6 +2284,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        tls: Default::default(),
                     },
                     outputs: default_outputs(),
                     dvr: DvrConfig::default(),
@@ -2292,6 +2303,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://b".into(),
                         auth: None,
+                        tls: Default::default(),
                     },
                     outputs: default_outputs(),
                     dvr: DvrConfig::default(),
@@ -2369,6 +2381,7 @@ mod config_tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://user:secretpass@host/s".into(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: default_outputs(),
             dvr: DvrConfig::default(),
@@ -2402,6 +2415,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://user:secretpass@host/s".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: default_outputs(),
                 dvr: DvrConfig::default(),
@@ -2470,6 +2484,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: default_outputs(),
                 dvr: DvrConfig::default(),
@@ -3838,6 +3853,7 @@ mod pinned_limits {
             input: InputSpec::Rtsp {
                 url: "rtsp://a".into(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: default_outputs(),
             dvr: DvrConfig::default(),
@@ -4298,6 +4314,7 @@ mod udp_push_config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: vec![output],
                 dvr: DvrConfig::default(),
@@ -4547,6 +4564,7 @@ mod udp_push_config_tests {
                     format: None,
                     reconnect: None,
                     pacer: Some(bad),
+                    tls: Default::default(),
                 })
                 .validate()
                 .unwrap_err(),

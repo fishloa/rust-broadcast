@@ -1,6 +1,9 @@
 //! The key table against serde, both ways, and the messages it gives.
 
-use super::super::{AuthSpec, Config, InputSpec, Route, UdpSocketSpec, default_push_reconnect};
+use super::super::{
+    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, RtspTlsSpec, UdpSocketSpec,
+    default_push_reconnect,
+};
 use super::*;
 use crate::output::OutputKind;
 use serde_json::json;
@@ -67,7 +70,7 @@ fn walk(shape: &Shape, path: &str, around: &dyn Fn(Value) -> Value, visit: &mut 
         }
     };
     match shape {
-        Shape::Leaf | Shape::Secret | Shape::Plugin => {}
+        Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin => {}
         Shape::List(item) => walk(
             item,
             &format!("{path}[0]"),
@@ -142,13 +145,17 @@ fn the_table_has_exactly_the_keys_serde_accepts() {
         "routes[0].audio_renditions[0] ",
         "routes[0].closed_caption_overrides[0] ",
         "routes[0].input rtp",
+        "routes[0].input rtsp",
         "routes[0].input srt",
         "routes[0].input ts_udp",
         "routes[0].input.auth ",
+        "routes[0].input.client_certificate ",
         "routes[0].outputs[0].dashif_cmaf_push.auth ",
         "routes[0].outputs[0].dashif_push.auth ",
         "routes[0].outputs[0].rtmp_push.reconnect ",
         "routes[0].outputs[0].rtmp_push.reconnect.backoff ",
+        "routes[0].outputs[0].rtsp_push ",
+        "routes[0].outputs[0].rtsp_push.client_certificate ",
         "routes[0].outputs[0].rtsp_push.reconnect ",
         "routes[0].outputs[0].rtsp_push.reconnect.backoff ",
         "routes[0].outputs[0].srt_push ",
@@ -246,6 +253,31 @@ fn the_objects_serde_lists_no_keys_for() {
         with_socket(&["listen", "remote", "stream_id", "latency"])
     );
 
+    let certificate = ClientCertificateSpec::new("c", "k");
+    for path in ["routes[0].input", "routes[0].outputs[0].rtsp_push"] {
+        assert_eq!(
+            table(&format!("{path}.client_certificate"), ""),
+            serialized_keys(&certificate)
+        );
+    }
+    let tls = serialized_keys(
+        RtspTlsSpec::default()
+            .with_ca_certificate_pem_file("ca")
+            .with_client_certificate(certificate),
+    );
+    let InputSpec::Rtsp {
+        url: _,
+        auth: _,
+        tls: _,
+    } = read_input(json!({"type": "rtsp", "url": "u"}))
+    else {
+        panic!("not rtsp")
+    };
+    assert_eq!(
+        table("routes[0].input", "rtsp"),
+        &set(&["url", "auth"]) | &tls
+    );
+
     let read_output = |json: Value| serde_json::from_value::<OutputKind>(json).expect("an output");
     let OutputKind::SrtPush {
         url: _,
@@ -259,6 +291,20 @@ fn the_objects_serde_lists_no_keys_for() {
     assert_eq!(
         table("routes[0].outputs[0].srt_push", ""),
         with_socket(&["url", "format", "reconnect"])
+    );
+    let OutputKind::RtspPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        pacer: _,
+        tls: _,
+    } = read_output(json!({"rtsp_push": {"url": "u"}}))
+    else {
+        panic!("not rtsp_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].rtsp_push", ""),
+        &set(&["url", "format", "reconnect", "pacer"]) | &tls
     );
     let OutputKind::UdpPush {
         url: _,
@@ -331,12 +377,20 @@ fn no_object_of_the_configuration_ignores_an_unknown_key() {
     let mut asked = 0;
     sites(&mut |site| {
         for key in site.keys.iter().copied().flatten() {
-            if !matches!(key.shape, Shape::Leaf | Shape::Secret) || site.forms {
+            if !matches!(key.shape, Shape::Leaf | Shape::Path | Shape::Secret) || site.forms {
                 continue;
             }
             for value in [json!({PROBE: 0}), json!([{PROBE: 0}])] {
                 let said = if UDP_SOCKET.iter().any(|socket| socket.name == key.name) {
                     serde_json::from_value::<UdpSocketSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
+                } else if key.name == "ca_certificate_pem_file" {
+                    serde_json::from_value::<RtspTlsSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
+                } else if site.path.ends_with("client_certificate") {
+                    serde_json::from_value::<ClientCertificateSpec>(json!({key.name: value}))
                         .expect_err("a plain value")
                         .to_string()
                 } else {
@@ -645,7 +699,10 @@ fn a_string_in_place_of_an_object_or_a_list_is_not_printed() {
     let mut asked = 0;
     sites(&mut |site| {
         for key in site.keys.iter().copied().flatten() {
-            if matches!(key.shape, Shape::Leaf | Shape::Secret | Shape::Plugin) {
+            if matches!(
+                key.shape,
+                Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin
+            ) {
                 continue;
             }
             for value in [
@@ -696,4 +753,187 @@ fn a_damage_disposition_is_read_in_both_spellings() {
         assert_eq!(config.routes[0].damage_policy.degraded, wanted);
         assert_eq!(wanted.name(), text.to_lowercase());
     }
+}
+
+/// Every key of a route that holds a path, with a route whose other paths are
+/// inside the allowed roots.
+fn routes_with_a_path(inside: &str, outside: &str) -> Vec<(String, Value)> {
+    let input = json!({"type": "ts_http", "url": "http://h/a.ts"});
+    let certificate = |chain: &str, key: &str| json!({"certificate_pem_file": chain, "private_key_pem_file": key});
+    let mut routes = vec![
+        (
+            "input.path".to_string(),
+            json!({"input": {"type": "file", "path": outside}}),
+        ),
+        (
+            "input.sdp".to_string(),
+            json!({"input": {"type": "rtp", "addr": "a", "sdp": format!("@{outside}")}}),
+        ),
+        (
+            "dvr.archive_root".to_string(),
+            json!({"input": input, "dvr": {"enabled": true, "archive_root": outside}}),
+        ),
+        (
+            "input.ca_certificate_pem_file".to_string(),
+            json!({"input": {
+                "type": "rtsp", "url": "rtsps://h", "ca_certificate_pem_file": outside,
+            }}),
+        ),
+        (
+            "outputs[0].rtsp_push.ca_certificate_pem_file".to_string(),
+            json!({"input": input, "outputs": [
+                {"rtsp_push": {"url": "rtsps://h", "ca_certificate_pem_file": outside}},
+            ]}),
+        ),
+    ];
+    for (key, client) in [
+        ("certificate_pem_file", certificate(outside, inside)),
+        ("private_key_pem_file", certificate(inside, outside)),
+    ] {
+        routes.push((
+            format!("input.client_certificate.{key}"),
+            json!({"input": {
+                "type": "rtsp", "url": "rtsps://h", "client_certificate": client,
+            }}),
+        ));
+        for push in ["rtsp_push", "dashif_push", "dashif_cmaf_push"] {
+            routes.push((
+                format!("outputs[0].{push}.client_certificate.{key}"),
+                json!({"input": input, "outputs": [
+                    {push: {"url": "rtsps://h", "client_certificate": client}},
+                ]}),
+            ));
+        }
+    }
+    routes
+}
+
+/// The guard of `admin.allowed_roots`: a key of a route is known to hold no
+/// path, or it is declared one, and then `check_route_paths` refuses it
+/// outside the roots.
+#[test]
+fn every_path_of_a_route_is_confined() {
+    let mut paths = BTreeSet::new();
+    let mut plain = BTreeSet::new();
+    walk(&ROUTE, "", &|value| value, &mut |site| {
+        for key in site.keys.iter().copied().flatten() {
+            let dot = if site.path.is_empty() { "" } else { "." };
+            match key.shape {
+                Shape::Path => paths.insert(format!("{}{dot}{}", site.path, key.name)),
+                Shape::Leaf => plain.insert(key.name),
+                _ => continue,
+            };
+        }
+    });
+    let holds_no_path = BTreeSet::from([
+        "addr",
+        "allow_cross_origin",
+        "app",
+        "audio_profile",
+        "auto",
+        "autoselect",
+        "behind_threshold_secs",
+        "body_timeout_secs",
+        "catchup",
+        "catchup_concurrent_scans",
+        "channels",
+        "characteristics",
+        "dash",
+        "datagram_packets",
+        "declared_bandwidth_bps",
+        "default",
+        "degraded",
+        "delete_after_secs",
+        "drift_rebase_interval_secs",
+        "drift_rebase_tolerance_secs",
+        "dvb_service_id",
+        "enabled",
+        "final_poll_attempts",
+        "format",
+        "forwarded_for_header",
+        "group_id",
+        "index",
+        "index_cache_entries",
+        "index_cache_segments",
+        "informational",
+        "instream_id",
+        "kid",
+        "kinds",
+        "language",
+        "latency",
+        "latency_budget_secs",
+        "latency_decay_windows",
+        "listen",
+        "ll_dash",
+        "llhls",
+        "lock_retry_first_ms",
+        "lock_retry_max_ms",
+        "loop",
+        "manifest",
+        "max_anchor_offset_secs",
+        "max_attempts",
+        "max_in_flight_bytes",
+        "max_object_bytes",
+        "max_playlist_bytes",
+        "max_queued_inits",
+        "max_slew_rate_secs",
+        "max_stored_bytes",
+        "max_stored_objects",
+        "multicast_group",
+        "multicast_interface",
+        "name",
+        "naming",
+        "nanos",
+        "never",
+        "offset_settle_secs",
+        "on_full",
+        "overrun",
+        "pcr_step_max_secs",
+        "period_duration_secs",
+        "playlist_name",
+        "publishing_point",
+        "recv_buffer_bytes",
+        "remote",
+        "retention_bytes",
+        "retention_periods",
+        "reuse_address",
+        "reuse_port",
+        "secs",
+        "send_interface",
+        "send_ttl",
+        "smooth",
+        "store_retries",
+        "subtitles",
+        "targets",
+        "track_id",
+        "trusted_proxies",
+        "ts_hls",
+        "ts_hls_cut",
+        "type_tag",
+        "uri",
+        "user_header",
+        "username",
+    ]);
+    assert_eq!(
+        plain, holds_no_path,
+        "a key that holds a path is `path(..)` in the table; list any other here"
+    );
+
+    let root = test_fixtures::process::scratch_dir("multimux-allowed-roots");
+    let elsewhere = test_fixtures::process::scratch_dir("multimux-elsewhere");
+    let roots = [root.canonicalize().expect("root")];
+    let file = |dir: &std::path::Path| dir.join("f").to_string_lossy().into_owned();
+    let (inside, outside) = (file(&root), file(&elsewhere));
+    let check = |mut route: Value| {
+        route["name"] = "a".into();
+        super::super::check_route_paths(&roots, &serde_json::from_value(route).expect("a route"))
+    };
+    for (_, route) in routes_with_a_path(&inside, &inside) {
+        check(route).expect("inside");
+    }
+    let routes = routes_with_a_path(&inside, &outside);
+    for (key, route) in &routes {
+        assert!(check(route.clone()).is_err(), "{key} is not confined");
+    }
+    assert_eq!(paths, routes.into_iter().map(|(key, _)| key).collect());
 }

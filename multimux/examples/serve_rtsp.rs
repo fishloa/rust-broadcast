@@ -65,6 +65,7 @@ async fn main() {
         input: InputSpec::Rtsp {
             url: rtsp_url,
             auth: None,
+            tls: Default::default(),
         },
         outputs,
         dvr: DvrConfig::default(),

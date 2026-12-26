@@ -36,6 +36,7 @@ use tokio::time::Instant;
 use transmux::TrackSpec;
 
 use crate::clock::{HostClock, SystemHostClock};
+use crate::config::{RtspTlsKey, RtspTlsSpec};
 use crate::error::{ConfigField, MultimuxError, Phase, ProtocolFailure};
 use crate::source::driver::{IngestStep, StepOutcome, ts};
 use http;
@@ -62,18 +63,111 @@ pub(crate) fn client_identity(
     spec: &crate::config::ClientCertificateSpec,
 ) -> Result<ClientIdentity, String> {
     use rustls::pki_types::pem::PemObject;
-    let chain = rustls::pki_types::CertificateDer::pem_file_iter(&spec.certificate_pem_file)
-        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
-        .map_err(|e| format!("certificate {}: {e}", spec.certificate_pem_file))?;
-    if chain.is_empty() {
-        return Err(format!(
-            "certificate {}: no certificate",
-            spec.certificate_pem_file
-        ));
-    }
-    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&spec.private_key_pem_file)
-        .map_err(|e| format!("private key {}: {e}", spec.private_key_pem_file))?;
+    let chain = certificates(&spec.certificate_pem_file)?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&spec.private_key_pem_file).map_err(
+        |e| {
+            format!(
+                "private key {}: {}",
+                spec.private_key_pem_file,
+                key_fault(&e)
+            )
+        },
+    )?;
     Ok((chain, key))
+}
+
+/// Why a private key file cannot be read. The parser's own text can quote the
+/// file, and so the key.
+fn key_fault(error: &rustls::pki_types::pem::Error) -> String {
+    use rustls::pki_types::pem::Error;
+    match error {
+        Error::Io(error) => error.to_string(),
+        Error::NoItemsFound => "no private key".to_string(),
+        _ => "not a valid PEM file".to_string(),
+    }
+}
+
+/// The certificates of the PEM file at `path`: at least one.
+fn certificates(path: &str) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, String> {
+    use rustls::pki_types::pem::PemObject;
+    let certificates = rustls::pki_types::CertificateDer::pem_file_iter(path)
+        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("certificate {path}: {e}"))?;
+    if certificates.is_empty() {
+        return Err(format!("certificate {path}: no certificate"));
+    }
+    Ok(certificates)
+}
+
+/// The files of `spec`, read and checked as the TLS library will take them.
+type RtspsFiles = (
+    Option<Vec<rustls::pki_types::CertificateDer<'static>>>,
+    Option<ClientIdentity>,
+);
+
+fn rtsps_files(spec: &RtspTlsSpec) -> Result<RtspsFiles, (RtspTlsKey, String)> {
+    let ca = |reason| (RtspTlsKey::CaCertificate, reason);
+    let client = |reason| (RtspTlsKey::ClientCertificate, reason);
+    let mut store = rustls::RootCertStore::empty();
+    let mut roots = None;
+    if let Some(path) = &spec.ca_certificate_pem_file {
+        let certificates = certificates(path).map_err(ca)?;
+        for certificate in &certificates {
+            store
+                .add(certificate.clone())
+                .map_err(|e| ca(format!("certificate {path}: {e}")))?;
+        }
+        roots = Some(certificates);
+    }
+    let mut identity = None;
+    if let Some(certificate) = &spec.client_certificate {
+        let (chain, key) = client_identity(certificate).map_err(client)?;
+        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .and_then(|builder| {
+            builder
+                .with_root_certificates(store)
+                .with_client_auth_cert(chain.clone(), key.clone_key())
+        })
+        .map_err(|e| {
+            client(format!(
+                "certificate {} with private key {}: {e}",
+                certificate.certificate_pem_file, certificate.private_key_pem_file
+            ))
+        })?;
+        identity = Some((chain, key));
+    }
+    Ok((roots, identity))
+}
+
+/// Whether the files of `spec` can be used by this build, or which key names
+/// one that cannot.
+pub(crate) fn check_rtsps_files(spec: &RtspTlsSpec) -> Result<(), (RtspTlsKey, String)> {
+    rtsps_files(spec).map(|_| ())
+}
+
+/// The TLS configuration `spec` describes: the platform trust store and no
+/// client certificate when it names no file.
+#[cfg(feature = "tls")]
+pub(crate) fn rtsps_config(
+    spec: &RtspTlsSpec,
+) -> Result<rtsp_runtime::tls::TlsClientConfig, (RtspTlsKey, String)> {
+    use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots};
+    let (roots, identity) = rtsps_files(spec)?;
+    let der = |certificates: Vec<rustls::pki_types::CertificateDer<'static>>| {
+        certificates.iter().map(|c| c.to_vec()).collect::<Vec<_>>()
+    };
+    let config = TlsClientConfig::new(roots.map_or(TlsRoots::Platform, |roots| {
+        TlsRoots::Certificates(der(roots))
+    }));
+    Ok(match identity {
+        Some((chain, key)) => {
+            config.with_client_identity(TlsIdentity::new(der(chain), key.secret_der().to_vec()))
+        }
+        None => config,
+    })
 }
 
 /// [`http_client`] presenting `identity` to a server that asks for a client
@@ -1299,6 +1393,20 @@ pub(crate) struct TlsHost {
 }
 
 impl TlsHost {
+    /// The host of a pull whose TLS settings are `spec`, its files read now.
+    #[cfg(feature = "tls")]
+    pub(crate) fn from_files(spec: &RtspTlsSpec) -> Result<Self, String> {
+        let config = rtsps_config(spec).map_err(|(_, reason)| reason)?;
+        Ok(Self {
+            config: Some(config),
+        })
+    }
+
+    #[cfg(not(feature = "tls"))]
+    pub(crate) fn from_files(_spec: &RtspTlsSpec) -> Result<Self, String> {
+        Ok(Self::default())
+    }
+
     async fn connect(
         &self,
         host: &str,
