@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use broadcast_common::clock33::{Clock33, WRAP_33BIT};
-use broadcast_core::Serialize;
+use broadcast_core::{Serialize, timescale};
 use playout_runtime::{
     BreakEdge, CodecConfigId, EntryKind, Schedule, ScheduleEntry, TransitionPlan,
     build_splice_insert, to_section,
@@ -20,7 +20,7 @@ const BREAK_END: u64 = BREAK_START + 30 * TICKS_PER_SECOND;
 const AD_CLOCK_START: u64 = WRAP_33BIT - TICKS_PER_SECOND;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut schedule = Schedule::new();
+    let mut schedule = Schedule::with_timescale(timescale!(90_000));
     for (id, kind, planned_start, source_start_pts, config) in [
         ("news", EntryKind::Programme, 0, 0, 1),
         ("ad", EntryKind::Ad, BREAK_START, AD_CLOCK_START, 1),

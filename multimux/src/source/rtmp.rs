@@ -415,7 +415,7 @@ impl RtmpRoute {
         }
         let config = RtmpServerConfig::new(
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server),
-            crate::source::default_timeouts(),
+            self.timeouts,
         )
         .with_session(
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server)
@@ -2247,5 +2247,154 @@ mod tests {
         .is_err();
         assert!(timed_out, "a third session is never admitted");
         cancel.cancel();
+    }
+
+    #[derive(Clone, Copy)]
+    enum Traffic {
+        Pings,
+        Unsupported,
+        SlowAudioFrame,
+    }
+
+    const SLOT_READ_IDLE: Duration = Duration::from_millis(300);
+    const SLOT_BOUND: Duration = Duration::from_secs(6);
+    const SLOW_FRAME_LEN: usize = 100;
+    const SLOW_FRAME_PIECE: usize = 1;
+    const SLOW_FRAME_PERIOD: Duration = Duration::from_millis(15);
+    const KEEPALIVE_PERIOD: Duration = Duration::from_millis(50);
+    const PUBLISH_STREAM: u32 = 1;
+    const AUDIO_CSID: u32 = 4;
+    const NOISE_CSID: u32 = 20;
+    const DATA_AMF3: u8 = 15;
+    const AAC_RAW_TAG: [u8; 2] = [0xAF, 0x01];
+
+    /// A publisher that has sent real media, then only `traffic`: how long it held the
+    /// route's one session slot (`None`: still holding when `bound` ran out).
+    async fn slot_held_for(
+        timeouts: Timeouts,
+        traffic: Traffic,
+        bound: Duration,
+    ) -> Option<Duration> {
+        use rtmp_runtime::chunk::{ChunkWriter, Message};
+        use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
+        use rtmp_runtime::message::{MessageTypeId, UserControl};
+
+        let route = RtmpRoute::new("cam-rtmp-slot", "127.0.0.1:0")
+            .with_max_sessions(1)
+            .with_timeouts(timeouts);
+        let addr = route.bound_addr().await.expect("bind the RTMP listener");
+        let infra = route.ensure_infra().await.expect("infra");
+        let route_handle = Arc::new(RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_part_target(Duration::from_millis(500))
+                .with_window_segments(8),
+        ));
+        let for_task = Arc::clone(&route_handle);
+        let run_task = tokio::spawn(async move {
+            let _ = run_rtmp(&route, trunk_config(), handshake(), &for_task).await;
+        });
+        let fixture = load_fixture();
+        let prefix = fixture_offset_after_first_sample_with_both_tracks(&fixture);
+        let (mut read_half, mut write_half) = TcpStream::connect(addr)
+            .await
+            .expect("connect to the RTMP listener")
+            .into_split();
+        let drain = tokio::spawn(async move {
+            let mut sink = [0u8; 8192];
+            while matches!(read_half.read(&mut sink).await, Ok(n) if n > 0) {}
+        });
+        write_half
+            .write_all(&fixture[..prefix])
+            .await
+            .expect("write the publish");
+        let began = tokio::time::Instant::now();
+        while infra.session_count.load(Ordering::SeqCst) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(10), "admitted");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut writer = ChunkWriter::new();
+        let message = |kind: MessageTypeId, csid: u32, payload: Vec<u8>| Message {
+            chunk_stream_id: ChunkStreamId::new(csid),
+            timestamp: Timestamp::ZERO,
+            message_type_id: kind,
+            message_stream_id: MessageStreamId::new(PUBLISH_STREAM),
+            payload,
+        };
+        let freed = |infra: &RtmpInfra| infra.session_count.load(Ordering::SeqCst) == 0;
+        let started = tokio::time::Instant::now();
+        let held = match traffic {
+            Traffic::SlowAudioFrame => {
+                let mut payload = AAC_RAW_TAG.to_vec();
+                payload.resize(SLOW_FRAME_LEN, 0);
+                let wire = writer
+                    .write(&message(MessageTypeId::Audio, AUDIO_CSID, payload))
+                    .expect("frame");
+                let (head, body) = wire.split_at(wire.len() - (SLOW_FRAME_LEN - AAC_RAW_TAG.len()));
+                write_half.write_all(head).await.expect("header");
+                let mut result = None;
+                for piece in body.chunks(SLOW_FRAME_PIECE) {
+                    write_half.write_all(piece).await.expect("piece");
+                    tokio::time::sleep(SLOW_FRAME_PERIOD).await;
+                    if freed(&infra) {
+                        result = Some(started.elapsed());
+                        break;
+                    }
+                }
+                assert!(
+                    started.elapsed() > SLOT_READ_IDLE * 3,
+                    "the frame outlasts read_idle"
+                );
+                result
+            }
+            Traffic::Pings | Traffic::Unsupported => {
+                let mut result = None;
+                while started.elapsed() < bound {
+                    let noise = match traffic {
+                        Traffic::Pings => UserControl::PingRequest(1).to_message().expect("ping"),
+                        _ => message(MessageTypeId::from(DATA_AMF3), NOISE_CSID, vec![0; 8]),
+                    };
+                    let _ = write_half
+                        .write_all(&writer.write(&noise).expect("noise"))
+                        .await;
+                    tokio::time::sleep(KEEPALIVE_PERIOD).await;
+                    if freed(&infra) {
+                        result = Some(started.elapsed());
+                        break;
+                    }
+                }
+                result
+            }
+        };
+        run_task.abort();
+        drain.abort();
+        held
+    }
+
+    fn slot_timeouts() -> Timeouts {
+        crate::source::default_timeouts().with_read_idle(SLOT_READ_IDLE)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_publisher_that_stops_sending_media_loses_its_slot_after_the_routes_read_idle() {
+        let held = slot_held_for(slot_timeouts(), Traffic::Pings, SLOT_BOUND).await;
+        let held = held.expect("pings are not media: the slot is freed");
+        assert!(held >= SLOT_READ_IDLE && held < SLOT_BOUND, "{held:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unsupported_messages_do_not_keep_a_publishers_slot() {
+        let held = slot_held_for(slot_timeouts(), Traffic::Unsupported, SLOT_BOUND).await;
+        let held = held.expect("Data AMF3 is dropped, not media: the slot is freed");
+        assert!(held >= SLOT_READ_IDLE && held < SLOT_BOUND, "{held:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_large_frame_is_not_cut_by_read_idle() {
+        let held = slot_held_for(slot_timeouts(), Traffic::SlowAudioFrame, SLOT_BOUND).await;
+        assert_eq!(
+            held, None,
+            "bytes of a frame arriving steadily keep the slot"
+        );
     }
 }

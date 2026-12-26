@@ -57,14 +57,14 @@ orchestrator that owns the clock and the media.
 
 ```rust
 use broadcast_common::clock33::Clock33;
-use broadcast_core::timescale::Timescale;
+use broadcast_core::{timescale, timescale::Timescale};
 use playout_runtime::{
     BreakEdge, CodecConfigId, EntryKind, Playhead, Schedule, ScheduleEntry, build_splice_insert,
     next_transition,
 };
 use std::time::Duration;
 
-let mut schedule = Schedule::new();
+let mut schedule = Schedule::with_timescale(timescale!(90_000));
 schedule
     .push(ScheduleEntry {
         id: "news".into(),

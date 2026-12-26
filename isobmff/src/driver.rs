@@ -109,15 +109,22 @@ pub fn read_up_to<R: Read>(
     out: &mut Vec<u8>,
     len: usize,
 ) -> std::io::Result<usize> {
-    let mut chunk = [0u8; DISCARD_CHUNK_BYTES];
     let mut total = 0usize;
     while total < len {
-        let want = core::cmp::min(chunk.len(), len - total);
-        let read = reader.read(&mut chunk[..want])?;
+        let want = core::cmp::min(DISCARD_CHUNK_BYTES, len - total);
+        let at = out.len();
+        out.resize(at + want, 0);
+        let read = match reader.read(&mut out[at..]) {
+            Ok(read) => read,
+            Err(error) => {
+                out.truncate(at);
+                return Err(error);
+            }
+        };
+        out.truncate(at + read);
         if read == 0 {
             break;
         }
-        out.extend_from_slice(&chunk[..read]);
         total += read;
     }
     Ok(total)
@@ -522,5 +529,127 @@ impl<R: Read> ForwardReader<R> {
                 .saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
         }
         Ok(())
+    }
+}
+
+/// A seekable source read through one window of the file, so a reader that
+/// seeks to every range it needs does not cost a system call per range.
+///
+/// A read inside the window is a copy; a read at the window's end or outside
+/// it seeks the source (only if it is not already there) and fills the window
+/// from that position. A read as large as the window goes straight to the
+/// source. The window records only bytes the source returned, never the end of
+/// the file, so a source that grows is read to its new end.
+#[derive(Debug)]
+pub struct WindowReader<R> {
+    inner: R,
+    window: Vec<u8>,
+    capacity: usize,
+    start: u64,
+    pos: u64,
+    inner_pos: Option<u64>,
+}
+
+impl<R: Read + Seek> WindowReader<R> {
+    /// Wrap `inner`, reading it `capacity` bytes at a time. The window is
+    /// allocated at its first fill.
+    #[must_use]
+    pub fn new(inner: R, capacity: core::num::NonZeroUsize) -> Self {
+        Self {
+            inner,
+            window: Vec::new(),
+            capacity: capacity.get(),
+            start: 0,
+            pos: 0,
+            inner_pos: None,
+        }
+    }
+
+    /// The wrapped source.
+    #[must_use]
+    pub fn into_inner(self) -> R {
+        self.inner
+    }
+
+    fn place_inner(&mut self) -> std::io::Result<()> {
+        if self.inner_pos != Some(self.pos) {
+            self.inner_pos = None;
+            self.inner.seek(SeekFrom::Start(self.pos))?;
+            self.inner_pos = Some(self.pos);
+        }
+        Ok(())
+    }
+
+    fn advance_inner(&mut self, read: usize) {
+        self.inner_pos = self
+            .inner_pos
+            .map(|at| at.saturating_add(u64::try_from(read).unwrap_or(u64::MAX)));
+    }
+
+    fn window_end(&self) -> u64 {
+        self.start
+            .saturating_add(u64::try_from(self.window.len()).unwrap_or(u64::MAX))
+    }
+}
+
+impl<R: Read + Seek> Read for WindowReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.pos < self.start || self.pos >= self.window_end() {
+            self.place_inner()?;
+            if out.len() >= self.capacity {
+                self.inner_pos = None;
+                let read = self.inner.read(out)?;
+                self.inner_pos = Some(self.pos.saturating_add(u64::try_from(read).unwrap_or(0)));
+                self.pos = self.pos.saturating_add(u64::try_from(read).unwrap_or(0));
+                return Ok(read);
+            }
+            self.window.resize(self.capacity, 0);
+            self.inner_pos = None;
+            let read = match self.inner.read(&mut self.window) {
+                Ok(read) => read,
+                Err(error) => {
+                    self.window.clear();
+                    return Err(error);
+                }
+            };
+            self.window.truncate(read);
+            self.start = self.pos;
+            self.inner_pos = Some(self.pos);
+            self.advance_inner(read);
+            if read == 0 {
+                return Ok(0);
+            }
+        }
+        let offset = usize::try_from(self.pos - self.start).unwrap_or(usize::MAX);
+        let take = core::cmp::min(out.len(), self.window.len() - offset);
+        out[..take].copy_from_slice(&self.window[offset..offset + take]);
+        self.pos += u64::try_from(take).unwrap_or(0);
+        Ok(take)
+    }
+}
+
+impl<R: Read + Seek> Seek for WindowReader<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let target = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
+            SeekFrom::End(delta) => {
+                self.inner_pos = None;
+                let end = self.inner.seek(SeekFrom::End(delta))?;
+                self.inner_pos = Some(end);
+                Some(end)
+            }
+        };
+        let Some(target) = target else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "seek to a negative or overflowing position",
+            ));
+        };
+        self.pos = target;
+        Ok(target)
     }
 }

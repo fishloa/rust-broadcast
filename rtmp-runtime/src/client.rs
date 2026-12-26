@@ -477,6 +477,17 @@ impl ClientSession {
         Ok((out, events))
     }
 
+    /// Payload bytes of audio, video, data and aggregate messages on the played stream the peer
+    /// has sent so far, complete or still being reassembled; media this session would drop (Data
+    /// AMF3, another message stream) does not count; pings, acknowledgements, window and chunk-size
+    /// messages and commands never count. Only grows, so a caller that compares it with the
+    /// value it saw last learns whether media bytes arrived, which a received byte count cannot
+    /// tell it.
+    #[must_use]
+    pub fn media_bytes_received(&self) -> u64 {
+        self.assembler.media_bytes_received()
+    }
+
     /// Bytes buffered from the peer that have not yet formed a complete
     /// message — a non-zero value at end of input means the stream was cut
     /// mid-handshake or mid-message, which the session reports as
@@ -819,6 +830,7 @@ impl ClientSession {
     /// `SetBufferLength` (§6.7) then `play` (§7.2.2.1) on the created stream.
     fn build_play(&mut self) -> Result<Vec<u8>> {
         self.state = ClientState::PlaySent;
+        self.assembler.set_media_stream(self.stream_id);
         let stream_id = self.stream_id.unwrap_or(MessageStreamId::new(1));
         let mut out = Vec::new();
         let buffer = UserControl::SetBufferLength {
