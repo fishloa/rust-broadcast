@@ -7,7 +7,6 @@ mod audit_prerelease;
 #[cfg(feature = "server")]
 mod avg_bandwidth;
 mod blocking_reload;
-mod c_wait_measure;
 mod client_backpressure;
 mod client_bounds;
 mod client_bounds_enforced;

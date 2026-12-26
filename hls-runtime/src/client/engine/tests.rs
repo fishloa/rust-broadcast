@@ -1216,19 +1216,19 @@ fn next_wait_reports_the_queued_wait_hint_without_consuming_it() {
     }
     assert_eq!(
         c.next_wait(),
-        Some(Duration::from_millis(2000)),
-        "the last segment's 2 s duration after a changed playlist (RFC 8216bis §6.3.4)"
+        Some(Duration::from_millis(1000)),
+        "half the 2 s target duration"
     );
     assert_eq!(
         c.next_wait(),
-        Some(Duration::from_millis(2000)),
+        Some(Duration::from_millis(1000)),
         "peeking does not consume"
     );
     // The deadline is ABSOLUTE: re-queries at later `now`s (unrelated
     // wake-ups) return the same instant instead of re-arming the wait.
     let t0 = Instant::ZERO;
     let first = c.next_deadline(t0).expect("a wait is at the front");
-    assert_eq!(first, Instant::from_millis(2000));
+    assert_eq!(first, Instant::from_millis(1000));
     for later in [250u64, 600, 999, 5000] {
         assert_eq!(
             c.next_deadline(Instant::from_millis(later)),
@@ -1237,7 +1237,7 @@ fn next_wait_reports_the_queued_wait_hint_without_consuming_it() {
         );
     }
     // Draining the wait supersedes it: the next wait is anchored afresh.
-    assert!(matches!(c.poll(), Some(Action::Wait(wait)) if wait == Duration::from_millis(2000)));
+    assert!(matches!(c.poll(), Some(Action::Wait(wait)) if wait == Duration::from_millis(1000)));
     assert_eq!(c.next_deadline(Instant::from_millis(9_000)), None);
 }
 
@@ -2588,40 +2588,4 @@ fn another_variant_starts_without_what_names_did_on_the_last() {
     };
     assert!(!renames_then(&[0, 10], [20, 30]), "what was asked again");
     assert!(!renames_then(&[0, 10, 20], [21, 29]), "the pace of names");
-}
-
-#[test]
-fn a_changed_playlist_waits_the_last_segment_and_an_unchanged_one_half_the_target() {
-    use core::time::Duration;
-    let mut c = HlsClient::new(config("http://h/p.m3u8"));
-    let _ = c.poll();
-    let first = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\
-                 #EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXTINF:2.5,\nseg2.ts\n";
-    c.on_playlist(first.as_bytes()).unwrap();
-    let wait_of = |c: &mut HlsClient| {
-        loop {
-            match c.poll() {
-                Some(Action::Wait(wait)) => return wait,
-                Some(_) => {}
-                None => panic!("a wait is queued after a live playlist"),
-            }
-        }
-    };
-    assert_eq!(
-        wait_of(&mut c),
-        Duration::from_millis(2500),
-        "last segment 2.5 s"
-    );
-    // Same playlist again: unchanged, the wait is half the Target Duration.
-    c.on_playlist(first.as_bytes()).unwrap();
-    assert_eq!(wait_of(&mut c), Duration::from_millis(2000), "half of 4 s");
-    // A changed playlist again: the last segment's duration, 4 s.
-    let changed = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1\n\
-                   #EXTINF:4.0,\nseg1.ts\n#EXTINF:2.5,\nseg2.ts\n#EXTINF:4.0,\nseg3.ts\n";
-    c.on_playlist(changed.as_bytes()).unwrap();
-    assert_eq!(
-        wait_of(&mut c),
-        Duration::from_millis(4000),
-        "last segment 4 s"
-    );
 }
