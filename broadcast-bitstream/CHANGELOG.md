@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- The exp-Golomb reader (`BitReader::read_bits`, `read_ue`, `read_se`) reads whole bytes and finds the leading zeros of a `ue(v)` by counting them, instead of one reader per bit: CENC slice-header location 18 % faster on real H.264, 44 % on access units of many NAL units. Same values, cursor and errors, pinned by a differential test against the bit-by-bit definition (#5220).
+
 ### Fixed
 
 - The AC-4 table of contents parser refuses a `variable_bits` value above 31 bits. A forged extension near 2^64 overflowed when the base value was added: a panic with overflow checks, a wrong small value without them. Found by the `broadcast_bitstream_ac4_toc` fuzz target.

@@ -621,7 +621,7 @@ impl Session {
             self.read_ahead.on_bytes(r.take_media_bytes());
             self.flush_rtsp();
             if !bytes.is_empty() {
-                self.buffer.on_chunk(now_us, bytes.len(), None);
+                self.buffer.on_chunk(now_us, bytes.len(), &[]);
                 let evs = self.buffer.drain();
                 for e in evs {
                     self.events.push_back(e);
@@ -637,7 +637,7 @@ impl Session {
             r.on_data(conn, bytes, now_us);
             self.flush_rtmp();
             if !bytes.is_empty() {
-                self.buffer.on_chunk(now_us, bytes.len(), None);
+                self.buffer.on_chunk(now_us, bytes.len(), &[]);
                 let evs = self.buffer.drain();
                 for e in evs {
                     self.events.push_back(e);
@@ -684,8 +684,8 @@ impl Session {
         self.source.on_data(bytes, Instant::from_micros(now_us));
         self.drain_source();
         if !bytes.is_empty() {
-            let pcr = self.source.take_last_pcr();
-            self.buffer.on_chunk(now_us, bytes.len(), pcr);
+            self.buffer
+                .on_chunk(now_us, bytes.len(), self.source.pcrs());
             let evs = self.buffer.drain();
             for e in evs {
                 self.events.push_back(e);
@@ -1051,8 +1051,8 @@ impl Session {
             if self.closed {
                 return;
             }
-            let pcr = self.source.take_last_pcr();
-            self.buffer.on_chunk(now_us, payload.len(), pcr);
+            self.buffer
+                .on_chunk(now_us, payload.len(), self.source.pcrs());
             let evs = self.buffer.drain();
             for e in evs {
                 self.events.push_back(e);
