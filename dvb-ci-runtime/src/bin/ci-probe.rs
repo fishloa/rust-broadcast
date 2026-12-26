@@ -14,6 +14,7 @@
 
 #[cfg(all(feature = "linux", target_os = "linux"))]
 fn main() -> std::process::ExitCode {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     imp::run()
 }
 

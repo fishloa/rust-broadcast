@@ -1399,6 +1399,7 @@ name = "dvb-tools"
 version = "17.5.0"
 dependencies = [
  "broadcast-bitstream",
+ "broadcast-common",
  "broadcast-core",
  "clap",
  "dvb-si",
@@ -2712,6 +2713,7 @@ dependencies = [
 name = "multimux-cli"
 version = "0.23.0"
 dependencies = [
+ "broadcast-common",
  "clap",
  "multimux",
  "test-fixtures",
@@ -4259,6 +4261,8 @@ dependencies = [
  "dash-runtime",
  "dvb-mabr",
  "dvb-si",
+ "dvb-stream",
+ "futures-util",
  "hls-runtime",
  "isobmff",
  "jiff",
@@ -4266,6 +4270,7 @@ dependencies = [
  "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",
+ "reqwest",
  "rtmp-runtime",
  "rtsp-runtime",
  "rustix",
@@ -4273,6 +4278,7 @@ dependencies = [
  "srt-runtime",
  "test-alloc",
  "test-fixtures",
+ "tokio",
  "transmux",
  "ttml-subtitle",
  "url",
@@ -4587,6 +4593,7 @@ dependencies = [
  "dvb-conformance",
  "dvb-si",
  "dvb-vbi",
+ "getrandom 0.4.3",
  "isobmff",
  "jiff",
  "motion-imagery-metadata",

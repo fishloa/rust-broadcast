@@ -1,9 +1,14 @@
 # Benchmark Results
 
-One local run on **Apple M4 Max (macOS 26.0 Darwin 25.5.0), aarch64**, rustc stable
-(`cargo bench --workspace`).  Numbers are Criterion `thrpt` / `time` medians;
-use `cargo bench` locally to reproduce.  Only the `[bench]` profile runs here —
-CI runs `cargo bench -- --test` (compile + smoke only, no timing).
+**These numbers are old.** They come from one run in June 2026, recorded on
+2026-06-13 with version 6.5.0 of all four crates below; `broadcast-common` was
+then named `dvb-common`. The crates have had many releases since, and nobody has
+repeated the run, so do not quote the numbers for a current version.
+
+The machine was an Apple M4 Max (macOS, aarch64) with the stable Rust of that
+time. Values are medians reported by Criterion. To measure the version you have,
+run `cargo bench -p <crate>`; more crates have benchmarks than are listed here.
+CI does not run benchmarks.
 
 ---
 
@@ -21,9 +26,9 @@ CI runs `cargo bench -- --test` (compile + smoke only, no timing).
 
 ### `SiDemux::feed` — fixture throughput
 
-> **Headline: 59.9 Gbit/s on m6-single.ts · 20.5 Gbit/s on tnt-10s.ts**
+> **59.9 Gbit/s on m6-single.ts · 20.5 Gbit/s on tnt-10s.ts**
 >
-> These are the rates at which `SiDemux::feed` can process TS bytes; broadcast
+> These are the rates at which `SiDemux::feed` processed TS bytes; broadcast
 > streams are typically 1–50 Mbit/s, so the demux is not the bottleneck.
 
 | Fixture                             | Size      | Time      | Throughput   |
