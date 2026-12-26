@@ -499,3 +499,7 @@ Values checked against `MP4Box -diso` (GPAC 26.07).
 | `adobe/gpac-adobe-drm.mp4` | `MP4Box -crypt adobe.xml v.mp4` with `<GPACDRM type="ADOBE">` and `CrypTrack key=... first_IV="0x0f0e0d0c0b0a09080706050403020100" selectiveType="RAP" metadata="dGVzdC1tZXRhZGF0YQ=="` | `adkm` > `ahdr` (version 2) > `aprm` > `aeib` (`AES-CBC`, 16) and `akey` > `flxs`, and `adaf` (IV length 16, first byte `0x10`) |
 | `adobe/ffmpeg-hds-bootstrap.abst` | `ffmpeg -i src.mp4 -c copy -f hds hds` (the `stream0.abst` it writes) | `abst` with one `asrt` (1, 1) and one `afrt` (TimeScale 1000, fragment 1 at 0 lasting 2197) |
 | `isma/gpac-isma.mp4` | `MP4Box -crypt isma.xml v.mp4` with `<GPACDRM type="ISMA">` and `CrypTrack IsSelectiveEncryption="0" salt="0x0102030405060708" kms_URI="https://kms.example/key"` | `iAEC` scheme with version-0 `iKMS` and `iSFM` (IV_length 2); GPAC writes no `iSLT` |
+
+## `one-frame.mp4`
+Own work, MIT OR Apache-2.0 (#5191). A one-frame progressive MP4 (H.264, 160x120, 25 fps, sample duration 40 ms) for the looped one-frame playout test:
+`ffmpeg -f lavfi -i testsrc=size=160x120:rate=25 -frames:v 1 -c:v libx264 -preset veryslow -crf 40 -pix_fmt yuv420p -movflags +faststart one-frame.mp4` (ffmpeg 8.1.2).

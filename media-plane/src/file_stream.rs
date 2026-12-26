@@ -15,6 +15,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use bytes::Bytes;
@@ -125,8 +126,9 @@ pub struct FileStreamLimits {
     /// Distinct presentation times kept to measure the frame period; above
     /// the deepest decoder reorder of the streams played.
     pub pts_window: usize,
-    /// The most samples one drain of a paced session hands out before the
-    /// controller loop gets control back. A stall (a slow disk, a busy
+    /// The most samples one drain of a paced session (the polls from one
+    /// call to the one that returns `None`) hands out before the controller
+    /// loop gets control back; the next drain starts a fresh budget. A stall (a slow disk, a busy
     /// blocking pool) makes a whole stretch of the file due at once; without
     /// a bound a single drain could publish all of it, and any ring sized to
     /// absorb that would have to be sized to the file.
@@ -436,6 +438,17 @@ impl StreamTrack {
         self.frame_ticks = frame;
     }
 
+    /// Whether the pass gives this track a length at all: a span between its
+    /// samples, a measured gap or a sample duration.
+    fn has_period(&mut self) -> bool {
+        self.drain_window();
+        let span = match (self.range_min, self.range_max) {
+            (Some(min), Some(max)) => max.saturating_sub(min),
+            _ => 0,
+        };
+        span > 0 || self.frame_ticks.or(self.fallback_duration).is_some()
+    }
+
     /// This pass's span/frame as the loop arithmetic consumes it.
     fn pass_range(&mut self) -> PassRange {
         self.drain_window();
@@ -492,9 +505,14 @@ pub struct StreamingFileSession {
     tracks_resolved: bool,
     start_closed: bool,
     pass_wall_start: Option<stage::Instant>,
-    next_pass_wall_start: Option<stage::Instant>,
+    /// How long the finished pass takes on the wall clock; the next pass
+    /// starts that long after this one's first sample was released.
+    next_pass_length: Option<Duration>,
     pass_first_due: Option<f64>,
     drained_this_feed: usize,
+    /// The last drain stopped at `max_samples_per_drain`: the next one starts
+    /// a fresh budget, and the host is told to come back at once.
+    drain_limited: bool,
     /// Reports the reader published, waiting to be handed out in order.
     damage: VecDeque<SessionEvent>,
     loops_done: u32,
@@ -533,9 +551,10 @@ impl StreamingFileSession {
             tracks_resolved: false,
             start_closed: false,
             pass_wall_start: None,
-            next_pass_wall_start: None,
+            next_pass_length: None,
             pass_first_due: None,
             drained_this_feed: 0,
+            drain_limited: false,
             damage: VecDeque::new(),
             loops_done: 0,
             loop_next: false,
@@ -600,9 +619,12 @@ impl StreamingFileSession {
         if !self.pace {
             return None;
         }
+        if self.drain_limited {
+            return Some(self.now);
+        }
         let (_, front) = self.min_front()?;
         let base = self.pass_wall_start?;
-        let first = self.pass_first_due?;
+        let first = self.pass_first_due.unwrap_or(front.due);
         let relative = (front.due - first).max(0.0);
         let wait = secs_to_duration(relative).ok()?;
         base.checked_add(wait)
@@ -864,6 +886,22 @@ impl StreamingFileSession {
         if !self.loop_next {
             return Ok(());
         }
+        let mut timed = false;
+        for track in &mut self.tracks {
+            timed |= track.has_period();
+        }
+        if !timed {
+            self.loop_next = false;
+            self.damage.push_back(SessionEvent::Damage {
+                program: Some(self.program),
+                damage: Damage::new(
+                    DamageKind::TimelineRepaired,
+                    Severity::Degraded,
+                    "loop ended: the file gives a pass no length",
+                ),
+            });
+            return Ok(());
+        }
         let mut ranges = Vec::with_capacity(self.tracks.len());
         for track in &mut self.tracks {
             ranges.push(track.pass_range());
@@ -888,11 +926,7 @@ impl StreamingFileSession {
             .iter()
             .map(|range| range.span.saturating_add(range.frame))
             .fold(Duration::ZERO, Duration::max);
-        if self.pace
-            && let Some(base) = self.pass_wall_start
-        {
-            self.next_pass_wall_start = base.checked_add(duration);
-        }
+        self.next_pass_length = self.pace.then_some(duration);
         Ok(())
     }
 
@@ -918,13 +952,20 @@ impl StreamingFileSession {
         self.start_progress = 0.0;
         self.pass_first_due = None;
         self.drained_this_feed = 0;
-        self.pass_wall_start = self.next_pass_wall_start.take();
+        self.drain_limited = false;
+        self.pass_wall_start = self
+            .pass_wall_start
+            .zip(self.next_pass_length.take())
+            .and_then(|(base, length)| base.checked_add(length));
     }
 
     fn next_release(&mut self) -> Option<SessionEvent> {
         if self.pace && self.drained_this_feed >= self.limits.max_samples_per_drain.get() {
+            self.drained_this_feed = 0;
+            self.drain_limited = true;
             return None;
         }
+        self.drain_limited = false;
         if !self.start_window_closed() {
             return None;
         }
@@ -948,7 +989,11 @@ impl StreamingFileSession {
             let base = self.pass_wall_start?;
             let first = self.pass_first_due?;
             let wait = secs_to_duration((due - first).max(0.0)).ok()?;
-            if self.now.saturating_duration_since(base) < wait {
+            if self
+                .now
+                .checked_duration_since(base)
+                .is_none_or(|elapsed| elapsed < wait)
+            {
                 return None;
             }
         }

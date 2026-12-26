@@ -371,6 +371,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/llcmaf/ll-chunked.mp4", &[]),
     ("mp4/noaud/h264-noaud.mp4", &[]),
     ("mp4/noaud/hevc-noaud.mp4", &[]),
+    ("mp4/one-frame.mp4", &[]),
     ("mp4/opus.mp4", &[]),
     ("mp4/piff-sample-encrypted.mp4", &[]),
     ("mp4/prft.mp4", &[]),
