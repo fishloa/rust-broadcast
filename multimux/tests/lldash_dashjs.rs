@@ -74,25 +74,12 @@ fn assets_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets"))
 }
 
-macro_rules! skip_unless {
-    ($cond:expr, $why:expr) => {
-        if !$cond {
-            eprintln!("SKIP lldash_dashjs: {}", $why);
-            return;
-        }
-    };
-}
-
-fn node_available() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-fn harness_ready() -> bool {
-    assets_dir().join("dash.all.min.js").is_file()
-        && assets_dir().join("node_modules/playwright").is_dir()
+fn browser_ready() -> bool {
+    test_fixtures::process::browser::ready(
+        "lldash_dashjs",
+        &assets_dir(),
+        &["dash.all.min.js"],
+    )
 }
 
 /// Demux `h264-aac.ts`'s real AVC video track -- same fixture/shape
@@ -210,7 +197,7 @@ struct DashJsResult {
 /// Shell out to the node/Playwright harness, returning its parsed JSON
 /// result. Panics (a genuine test failure, not a skip) if the child process
 /// itself couldn't be run or didn't print valid JSON -- by the time this is
-/// called, [`harness_ready`]/[`node_available`] have already confirmed the
+/// called, [`browser_ready`] have already confirmed the
 /// prerequisites are in place, so a failure here is the harness itself
 /// misbehaving, not an environment gap.
 fn run_dashjs_check(manifest_url: &str) -> DashJsResult {
@@ -244,12 +231,9 @@ fn run_dashjs_check(manifest_url: &str) -> DashJsResult {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dashjs_low_latency_playback_against_real_ll_dash_origin() {
-    skip_unless!(node_available(), "node not on PATH");
-    skip_unless!(
-        harness_ready(),
-        "tests/assets/dash.all.min.js or tests/assets/node_modules/playwright missing -- \
-         run `bun install` (or `npm install`) in multimux/tests/assets/ first"
-    );
+    if !browser_ready() {
+        return;
+    }
 
     let (spec, fed_samples) = real_video_track_and_samples();
     assert!(
