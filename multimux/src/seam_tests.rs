@@ -203,8 +203,20 @@ pub mod push_negotiate;
 pub mod push_rtmp_close;
 
 #[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_rtmp_reads;
+
+#[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_rtmp_throughput;
+
+#[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_rtsp_wire;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "tls", feature = "whip", feature = "whep"))]
+pub mod push_rtsps;
 #[path = "seam_tests/support.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
