@@ -47,7 +47,7 @@ fn duration_micros(d: Duration) -> i128 {
     i128::from(d.as_secs()) * MICROS + i128::from(d.subsec_micros())
 }
 
-fn micros_to_signed(us: i128) -> SignedDuration {
+pub(crate) fn micros_to_signed(us: i128) -> SignedDuration {
     let fallback = if us < 0 {
         SignedDuration::MIN
     } else {
@@ -167,7 +167,9 @@ impl<'a> PlanInput<'a> {
 pub struct SegmentRef {
     /// Zero-based position in the plan.
     pub index: u64,
-    /// `$Number$`.
+    /// `$Number$` as this MPD derives it: counted from `@startNumber`, or
+    /// from 1 when that is absent (5.3.9.5.3), so a later MPD whose window
+    /// has moved may give the same segment another number.
     pub number: u64,
     /// `$Number$` counted per Partial Segment (5.3.9.7.1 NOTE 3); equal to
     /// `number` outside a Segment Sequence. Unique within the plan.
@@ -192,6 +194,13 @@ pub struct SegmentRef {
     /// Start relative to the Period start
     /// (`(time - PTO) / timescale` for a timeline).
     pub start: SignedDuration,
+    /// [`Self::start`] before rounding, in ticks.
+    pub(crate) start_ticks: i128,
+    /// PeriodStart from the presentation start, in microseconds.
+    pub(crate) period_start_us: i128,
+    /// `@presentationTimeOffset` in ticks, of a segment a `SegmentTimeline`
+    /// times.
+    pub(crate) timeline_offset: Option<u64>,
     /// Duration.
     pub duration: Duration,
     /// The URL reference to resolve against the BaseURL chain; empty means the
@@ -270,6 +279,7 @@ pub struct SegmentPlan {
     index: Option<(String, Option<ByteRangeSpec>)>,
     end_number_len: Option<u64>,
     sequence_k: u64,
+    has_timeline: bool,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
@@ -404,6 +414,7 @@ impl SegmentPlan {
             (Kind::Fixed(vec![seg]), None)
         };
         Ok(Self {
+            has_timeline: matches!(kind, Kind::Timeline(_)),
             kind,
             timescale: ts,
             pto: m.presentation_time_offset,
@@ -532,6 +543,7 @@ impl SegmentPlan {
             index: m.base.representation_index.as_ref().map(url_ref),
             end_number_len: None,
             sequence_k: 1,
+            has_timeline: timeline.is_some(),
             uses_sub_number: false,
         })
     }
@@ -573,6 +585,7 @@ impl SegmentPlan {
                 index,
                 end_number_len: None,
                 sequence_k: 1,
+                has_timeline: false,
                 uses_sub_number: false,
             });
         }
@@ -596,6 +609,7 @@ impl SegmentPlan {
             index,
             end_number_len: None,
             sequence_k: 1,
+            has_timeline: false,
             uses_sub_number: false,
         })
     }
@@ -645,6 +659,11 @@ impl SegmentPlan {
             (a, None) => a,
             (None, b) => b,
         }
+    }
+
+    /// Where a search over the segments may stop.
+    pub(crate) fn search_bound(&self) -> u64 {
+        self.len().unwrap_or(UNBOUNDED_COUNT)
     }
 
     /// Whether the plan has no segment.
@@ -849,6 +868,9 @@ impl SegmentPlan {
             duration_ticks: duration,
             timescale: self.timescale,
             start: micros_to_signed(start_us),
+            start_ticks,
+            period_start_us: self.period_start_us,
+            timeline_offset: self.has_timeline.then_some(self.pto),
             duration: micros_to_duration(duration_us),
             reference,
             byte_range: range,
@@ -914,8 +936,7 @@ impl SegmentPlan {
         &self,
         period_time: SignedDuration,
     ) -> Result<Option<u64>, AddressError> {
-        let n = self.len();
-        let (mut lo, mut hi) = (0u64, n.unwrap_or(UNBOUNDED_COUNT));
+        let (mut lo, mut hi) = (0u64, self.search_bound());
         while lo < hi {
             let mid = lo + (hi - lo) / BISECTION_DIVISOR;
             match self.get(mid) {

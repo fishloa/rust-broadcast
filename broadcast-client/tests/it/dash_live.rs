@@ -916,3 +916,55 @@ const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
     dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
         .with_max_timeline_segments(1_000_000)
         .with_max_base_candidates(64);
+
+/// ISO/IEC 23009-1:2026 5.3.9.5.3: `@startNumber` is 1 when absent, so in a rolling window every
+/// MPD gives a segment another number; with `$Time$` it is optional and often left out (#5252).
+#[test]
+fn a_time_timeline_without_start_number_plays_as_with_it() {
+    const REFUSED_EVERY: i64 = 7;
+    let play = |numbered: bool, refresh: i64| {
+        let make = move || {
+            let mut synth = with_utc(Addressing::TimelineTime);
+            synth.mup_us = Some(refresh * MICROS);
+            synth
+        };
+        let mut synth = make();
+        let mut listed = make();
+        synth.mpd_override = Some(Box::new(move |at| {
+            let mut mpd = listed.mpd_at(at);
+            while let Some(from) = mpd.find(" startNumber=\"").filter(|_| !numbered) {
+                let rest = &mpd[from + 1..];
+                let len = rest
+                    .match_indices('"')
+                    .nth(1)
+                    .expect("a closed attribute")
+                    .0;
+                mpd.replace_range(from..=from + 1 + len, "");
+            }
+            Some(mpd)
+        }));
+        let (mut sim, geo) = live(
+            synth,
+            130 * MICROS + 120_000,
+            test_harness::client::config(),
+        );
+        let mut refused = std::collections::BTreeSet::new();
+        sim.fault = Some(Box::new(move |req, _| {
+            let (rep, n) = dash_common::synth::parse_segment_url(&req.url)?;
+            let index = geo.index_of(&rep, n)?;
+            (index % REFUSED_EVERY == 0 && refused.insert((rep, index)))
+                .then(|| dash_sim::Answer::status(503))
+        }));
+        let reqs = run_checked(&mut sim, geo, 90);
+        let answers: Vec<_> = reqs
+            .into_iter()
+            .map(|r| (r.send_utc_us, r.rep, r.idx, r.status))
+            .collect();
+        (answers, sample_count(&sim))
+    };
+    for refresh in [1, 2, 10] {
+        let without = play(false, refresh);
+        assert!(without.0.len() > 80, "refresh {refresh}: {:?}", without.0);
+        assert_eq!(without, play(true, refresh), "refresh {refresh}");
+    }
+}

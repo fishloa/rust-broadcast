@@ -538,7 +538,7 @@ for a live one), `InitFetchFailed`, `InitDecodeFailed` and `BodyTooLarge`.
 MPD-refresh, Period-churn, `sidx`, `425`/`Retry-After`, container and host-clock faults) into eight presentation
 shapes at each request class, once and permanently, and asserts the fault was applied; its exhaustiveness guard
 fails when a fault or request class has no row. The `dash_session` fuzz target drives a whole `Session` over DASH.
-`tests/e2e_livesim2.rs` plays 30 s of live DASH from DASH-IF livesim2 (pinned) over real HTTP in six shapes
+`tests/e2e_livesim2.rs` plays 30 s of live DASH from DASH-IF livesim2 (pinned) over real HTTP in seven shapes
 and asserts samples flow, no segment is requested before it exists (strictly so under an exact host clock),
 and no segment is missing or repeated. It skips loudly when livesim2 is not installed and fails under
 `REQUIRE_LIVESIM2=1` (the `dash-e2e` CI job). `tests/it/no_clock_guard.rs` bans clock reads in this crate and in

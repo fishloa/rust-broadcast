@@ -474,6 +474,9 @@ pub struct PartEntry {
     /// with an independently decodable frame (RFC 8216bis's
     /// `INDEPENDENT=YES`).
     pub independent: bool,
+    /// `true` on the first part of a segment that opens a new media timeline:
+    /// what [`SegmentEntry::discontinuous`] will say once the segment closes.
+    pub discontinuous: bool,
 }
 
 impl PartEntry {
@@ -491,7 +494,15 @@ impl PartEntry {
             part_index,
             duration,
             independent,
+            discontinuous: false,
         }
+    }
+
+    /// Set [`Self::discontinuous`].
+    #[must_use]
+    pub fn with_discontinuous(mut self, discontinuous: bool) -> Self {
+        self.discontinuous = discontinuous;
+        self
     }
 }
 

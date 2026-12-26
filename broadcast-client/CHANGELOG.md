@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A live DASH source whose `SegmentTimeline` has no `@startNumber` (common with `$Time$`) plays on; it stopped after about three segments with no error (#5252, in `dash-runtime`).
 - HLS: an LL-HLS delta that cannot be applied, as after an outage, is followed by the full playlist at once (#5222). It counted as a failed fetch, so the full playlist waited for one more backoff. A second one in a row is a failure as before, so an origin that sends nothing else is not asked in a loop and is given up on at `max_playlist_failures`.
 - HLS: requests that alternate between edges without dates no longer play segments again (#5222, in `hls-runtime`).
 - HLS: a session no longer stops for good when the origin restarts while segments are requested (#5222). Requests of the timeline left behind kept their places in the request window, and the segments of the new one were never asked for. Those the new playlist does not ask for again are dropped; the others stay on their way and are not requested twice.
