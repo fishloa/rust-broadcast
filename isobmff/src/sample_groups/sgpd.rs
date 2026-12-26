@@ -1,7 +1,7 @@
 use super::*;
-use broadcast_core::wire::Writer;
 use crate::sample_groups::gs_nalu::*;
 use crate::sample_groups::gs_rest::*;
+use broadcast_core::wire::Writer;
 
 // SampleGroupDescriptionBox — sgpd (ISO/IEC 14496-12:2026 §8.9.3)
 // ---------------------------------------------------------------------------
@@ -461,15 +461,25 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
         GROUPING_TYPE_RASH => RateShareEntry::parse(bytes).ok().map(SgpdEntry::Rash),
         GROUPING_TYPE_CASG => CleanApertureEntry::parse(bytes).ok().map(SgpdEntry::Casg),
         GROUPING_TYPE_DRAP => VisualDrapEntry::parse(bytes).ok().map(SgpdEntry::Drap),
-        GROUPING_TYPE_PASR => PixelAspectRatioEntry::parse(bytes).ok().map(SgpdEntry::Pasr),
-        GROUPING_TYPE_STMI => SampleToMetadataItemEntry::parse(bytes).ok().map(SgpdEntry::Stmi),
+        GROUPING_TYPE_PASR => PixelAspectRatioEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Pasr),
+        GROUPING_TYPE_STMI => SampleToMetadataItemEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Stmi),
         GROUPING_TYPE_AVSS => AvcSubSequenceEntry::parse(bytes).ok().map(SgpdEntry::Avss),
         GROUPING_TYPE_AVLL => AvcLayerEntry::parse(bytes).ok().map(SgpdEntry::Avll),
         GROUPING_TYPE_SYNC => SyncSampleEntry::parse(bytes).ok().map(SgpdEntry::Sync),
         GROUPING_TYPE_TSCL => TemporalLayerEntry::parse(bytes).ok().map(SgpdEntry::Tscl),
-        GROUPING_TYPE_TSAS => TemporalSubLayerEntry::parse(bytes).ok().map(SgpdEntry::Tsas),
-        GROUPING_TYPE_STSA => StepwiseTemporalLayerEntry::parse(bytes).ok().map(SgpdEntry::Stsa),
-        GROUPING_TYPE_LBLI => LhvcExternalBaseLayerInfo::parse(bytes).ok().map(SgpdEntry::Lbli),
+        GROUPING_TYPE_TSAS => TemporalSubLayerEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Tsas),
+        GROUPING_TYPE_STSA => StepwiseTemporalLayerEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Stsa),
+        GROUPING_TYPE_LBLI => LhvcExternalBaseLayerInfo::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Lbli),
         GROUPING_TYPE_LINF => LayerInfoGroupEntry::parse(bytes).ok().map(SgpdEntry::Linf),
         GROUPING_TYPE_NALM => NaluMapEntry::parse(bytes).ok().map(SgpdEntry::Nalm),
         GROUPING_TYPE_SCIF => ScalableGroupEntry::parse(bytes).ok().map(SgpdEntry::Scif),
@@ -477,12 +487,24 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
         GROUPING_TYPE_SCNM => ScalableNaluMapEntry::parse(bytes).ok().map(SgpdEntry::Scnm),
         GROUPING_TYPE_DTRT => DecodeRetimingEntry::parse(bytes).ok().map(SgpdEntry::Dtrt),
         GROUPING_TYPE_VIPR => ViewPriorityEntry::parse(bytes).ok().map(SgpdEntry::Vipr),
-        GROUPING_TYPE_AV1F => Av1ForwardKeyFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1f),
-        GROUPING_TYPE_AV1M => Av1MultiFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1m),
-        GROUPING_TYPE_AV1S => Av1SwitchFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1s),
-        GROUPING_TYPE_AV1_META => Av1MetadataSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1Meta),
-        GROUPING_TYPE_3GAG => PssAnnexGSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Gag3g),
-        GROUPING_TYPE_AVCB => VideoHrdSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Avcb),
+        GROUPING_TYPE_AV1F => Av1ForwardKeyFrameSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Av1f),
+        GROUPING_TYPE_AV1M => Av1MultiFrameSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Av1m),
+        GROUPING_TYPE_AV1S => Av1SwitchFrameSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Av1s),
+        GROUPING_TYPE_AV1_META => Av1MetadataSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Av1Meta),
+        GROUPING_TYPE_3GAG => PssAnnexGSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Gag3g),
+        GROUPING_TYPE_AVCB => VideoHrdSampleGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Avcb),
         _ => None,
     }
 }

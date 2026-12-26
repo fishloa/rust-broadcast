@@ -2216,6 +2216,10 @@ pub const TABLE: &[Crate] = &[
             // data-carrying ADTs (a full box body or a subsample descriptor in a
             // variant), not flat spec codes.
             "SgpdEntry",
+            // `NaluGroupChild` (#5307): dispatch enum over the child boxes of
+            // a primary `scif`/`mvif` entry, each variant wrapping a full
+            // structured box or raw bytes, not a flat spec code.
+            "NaluGroupChild",
             "SubsV2Source",
             "TrafChild",
             "MoofChild",

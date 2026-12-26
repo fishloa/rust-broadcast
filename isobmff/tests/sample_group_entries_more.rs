@@ -43,10 +43,7 @@ fn sgpd_box(grouping_type: [u8; 4], entries: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-fn parse_sgpd(
-    grouping_type: [u8; 4],
-    entries: &[&[u8]],
-) -> SampleGroupDescriptionBox {
+fn parse_sgpd(grouping_type: [u8; 4], entries: &[&[u8]]) -> SampleGroupDescriptionBox {
     let out = sgpd_box(grouping_type, entries);
     let box_ = SampleGroupDescriptionBox::parse(&out).expect("sgpd");
     assert_eq!(bytes_of(&box_), out, "sgpd round trip");
@@ -133,10 +130,8 @@ fn casg_smallest_and_changes() {
 fn stmi_smallest_and_list() {
     // 10.7.2: meta_box_handler_type(32), num_items(32), item_id[]. Handler
     // type 'mdta', one item 5.
-    let one = SampleToMetadataItemEntry::parse(&[
-        0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 1, 0, 0, 0, 5,
-    ])
-    .expect("stmi");
+    let one = SampleToMetadataItemEntry::parse(&[0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 1, 0, 0, 0, 5])
+        .expect("stmi");
     assert_eq!(one.meta_box_handler_type(), u32::from_be_bytes(*b"mdta"));
     assert_eq!(one.num_items(), 1);
     assert_eq!(one.item_ids(), &[5]);
@@ -148,8 +143,12 @@ fn stmi_smallest_and_list() {
     assert_eq!(list.num_items(), 3);
     assert_eq!(list.item_ids(), &[2, 7, 9]);
     assert_ne!(
-        bytes_of(&SampleToMetadataItemEntry::new(u32::from_be_bytes(*b"mdta"), vec![2, 7, 9]).unwrap()),
-        bytes_of(&SampleToMetadataItemEntry::new(u32::from_be_bytes(*b"mdta"), vec![2, 7, 8]).unwrap())
+        bytes_of(
+            &SampleToMetadataItemEntry::new(u32::from_be_bytes(*b"mdta"), vec![2, 7, 9]).unwrap()
+        ),
+        bytes_of(
+            &SampleToMetadataItemEntry::new(u32::from_be_bytes(*b"mdta"), vec![2, 7, 8]).unwrap()
+        )
     );
     let sgpd = parse_sgpd(
         *b"stmi",
@@ -160,10 +159,7 @@ fn stmi_smallest_and_list() {
     );
     assert!(matches!(sgpd.entries[0], SgpdEntry::Stmi(_)));
     assert!(matches!(sgpd.entries[1], SgpdEntry::Stmi(_)));
-    assert_eq!(
-        SampleToMetadataItemEntry::parse(&[0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 1]).is_err(),
-        true
-    );
+    assert!(SampleToMetadataItemEntry::parse(&[0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 1]).is_err());
 }
 
 #[test]
@@ -178,14 +174,11 @@ fn avss_smallest_and_flags() {
     assert!(!smallest.avg_rate_flag);
     assert_eq!(smallest.reserved, 0);
     assert!(smallest.dependencies.is_empty());
-    assert_eq!(
-        bytes_of(&smallest),
-        [0x00, 0x01, 0x00, 0x00, 0x00]
-    );
+    assert_eq!(bytes_of(&smallest), [0x00, 0x01, 0x00, 0x00, 0x00]);
     // Both flags: duration 90, accurate=1, avgBitRate 0x0100,
     // avgFrameRate 0x0001, two references.
     let full_bytes = [
-        0x00, 0x02, 0x01, 0x03, 0x00, 0x00, 0x00, 0x5a, 0x81, 0x01, 0x00, 0x00, 0x01, 0x02, 0x80,
+        0x00, 0x02, 0x01, 0xC0, 0x00, 0x00, 0x00, 0x5a, 0x81, 0x01, 0x00, 0x00, 0x01, 0x02, 0x80,
         0x02, 0x00, 0x01, 0x00, 0x03, 0x00, 0x02,
     ];
     let full = AvcSubSequenceEntry::parse(&full_bytes).expect("avss");
@@ -205,13 +198,7 @@ fn avss_smallest_and_flags() {
     assert_eq!(full.dependencies[1].layer_number, 3);
     assert_eq!(full.dependencies[1].sub_sequence_identifier, 2);
     assert_eq!(bytes_of(&full), full_bytes);
-    let sgpd = parse_sgpd(
-        *b"avss",
-        &[
-            &[0x00, 0x01, 0x00, 0x00, 0x00],
-            &full_bytes,
-        ],
-    );
+    let sgpd = parse_sgpd(*b"avss", &[&[0x00, 0x01, 0x00, 0x00, 0x00], &full_bytes]);
     assert!(matches!(sgpd.entries[0], SgpdEntry::Avss(_)));
     assert!(matches!(sgpd.entries[1], SgpdEntry::Avss(_)));
 }
@@ -241,7 +228,10 @@ fn avll_sync_lbli_and_empty_entries() {
     assert_eq!(bytes_of(&lbli), [0xC2, 0xFF]);
     // 8.4.6.2 and 8.4.7.2: empty bodies.
     assert_eq!(bytes_of(&TemporalSubLayerEntry::new()), Vec::<u8>::new());
-    assert_eq!(bytes_of(&StepwiseTemporalLayerEntry::new()), Vec::<u8>::new());
+    assert_eq!(
+        bytes_of(&StepwiseTemporalLayerEntry::new()),
+        Vec::<u8>::new()
+    );
     // Empty types refuse a body.
     assert!(TemporalSubLayerEntry::parse(&[0]).is_err());
     assert!(StepwiseTemporalLayerEntry::parse(&[0]).is_err());
@@ -255,7 +245,9 @@ fn tscl_and_nalm_hand_vectors() {
     // temporalLayerId 3, profile byte 0xA1 = space 2, tier 1, idc 1,
     // compatibility 0x11223344, constraint 0x010203040506, level 93,
     // max 0x0100, avg 0x0080, constant 1, avgFrame 0x0190.
-    let mut body = vec![0x03, 0xA1, 0x11, 0x22, 0x33, 0x44, 1, 2, 3, 4, 5, 6, 93, 1, 0, 0, 0x80, 1, 1, 0x90];
+    let mut body = vec![
+        0x03, 0xA1, 0x11, 0x22, 0x33, 0x44, 1, 2, 3, 4, 5, 6, 93, 1, 0, 0, 0x80, 1, 1, 0x90,
+    ];
     let tscl = TemporalLayerEntry::parse(&body).expect("tscl");
     assert_eq!(tscl.temporal_layer_id, 3);
     assert_eq!(tscl.tl_profile_space, 2);
@@ -271,7 +263,10 @@ fn tscl_and_nalm_hand_vectors() {
     assert_eq!(bytes_of(&tscl), body);
     // Changing a field changes the bytes.
     body[0] = 4;
-    assert_ne!(bytes_of(&TemporalLayerEntry::parse(&body).unwrap()), bytes_of(&tscl));
+    assert_ne!(
+        bytes_of(&TemporalLayerEntry::parse(&body).unwrap()),
+        bytes_of(&tscl)
+    );
     // 10.2.2: nalm, rle=0, large_size=0: reserved(6) 00, entry_count 2,
     // entries (groupID 1), (groupID 0x0A0B).
     let map = NaluMapEntry::parse(&[0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B]).expect("nalm");
@@ -284,7 +279,10 @@ fn tscl_and_nalm_hand_vectors() {
     assert_eq!(bytes_of(&map), [0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B]);
     // rle=1, large_size=1: flags 0x03, count 2, entries (start 1, group 7),
     // (start 0x0102, group 8).
-    let rle = NaluMapEntry::parse(&[0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x07, 0x01, 0x02, 0x00, 0x08]).expect("nalm");
+    let rle = NaluMapEntry::parse(&[
+        0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x07, 0x01, 0x02, 0x00, 0x08,
+    ])
+    .expect("nalm");
     assert!(rle.large_size && rle.rle);
     assert_eq!(rle.entries[0].nalu_start_number, Some(1));
     assert_eq!(rle.entries[0].group_id, 7);
@@ -292,26 +290,36 @@ fn tscl_and_nalm_hand_vectors() {
     assert_eq!(rle.entries[1].group_id, 8);
     assert_eq!(bytes_of(&rle).len(), 11);
     // A trailing byte or wrong count stays Unknown inside sgpd.
-    let sgpd = parse_sgpd(*b"nalm", &[&[0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B], &[0x00, 0x02, 0x00, 0x01]]);
+    let sgpd = parse_sgpd(
+        *b"nalm",
+        &[
+            &[0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B],
+            &[0x00, 0x02, 0x00, 0x01],
+        ],
+    );
     assert!(matches!(sgpd.entries[0], SgpdEntry::Nalm(_)));
-    assert_eq!(sgpd.entries[1], SgpdEntry::Unknown(vec![0x00, 0x02, 0x00, 0x01]));
+    assert_eq!(
+        sgpd.entries[1],
+        SgpdEntry::Unknown(vec![0x00, 0x02, 0x00, 0x01])
+    );
 }
 
 #[test]
 fn linf_scnm_dtrt_vipr_hand_vectors() {
-    // 9.6.3.2 as the conformance layout: two layers, e.g.
-    // 02 00 52 7f 00 00 00 00: layer 0 (id 0, min 2, max 4, flags 0x7f),
-    // layer 1 (id 0, min 0, max 0, flags 0).
-    let linf = LayerInfoGroupEntry::parse(&[0x02, 0x00, 0x52, 0x7F, 0x01, 0x00, 0x00])
-        .expect("linf");
+    // 9.6.3.2 as the conformance layout, 2 layers: header 0x02, then
+    // 00 52 7f = reserved 0, irap 0, complete 0, layer_id 1 (b0 low 4 = 0,
+    // b1 top 2 = 01), min_TemporalId 2, max_TemporalId 2, reserved 0,
+    // flags 0x7f; and 01 00 00 = layer_id 4 (hi 1, lo 0), min 0, max 0,
+    // flags 0.
+    let linf =
+        LayerInfoGroupEntry::parse(&[0x02, 0x00, 0x52, 0x7F, 0x01, 0x00, 0x00]).expect("linf");
     assert_eq!(linf.num_layers_in_track, 2);
     assert_eq!(linf.layers.len(), 2);
-    assert_eq!(linf.layers[0].layer_id, 0);
+    assert_eq!(linf.layers[0].layer_id, 1);
     assert_eq!(linf.layers[0].min_temporal_id, 2);
-    assert_eq!(linf.layers[0].max_temporal_id, 4);
-    // (0x52 & 0x03) << 5 | 0x7f & 0x1f = 0x40 | 0x1f = 0x5f.
-    assert_eq!(linf.layers[0].sub_layer_presence_flags, 0x5F);
-    assert_eq!(linf.layers[1].layer_id, 1);
+    assert_eq!(linf.layers[0].max_temporal_id, 2);
+    assert_eq!(linf.layers[0].sub_layer_presence_flags, 0x7F);
+    assert_eq!(linf.layers[1].layer_id, 4);
     assert_eq!(bytes_of(&linf), [0x02, 0x00, 0x52, 0x7F, 0x01, 0x00, 0x00]);
     //  B.3.2: scnm reserved(8), NALU_count(8), groupID[].
     let scnm = ScalableNaluMapEntry::parse(&[0x00, 0x02, 0x03, 0x04]).expect("scnm");
@@ -326,11 +334,16 @@ fn linf_scnm_dtrt_vipr_hand_vectors() {
     assert_eq!(dtrt.tiers[0].delta, 5);
     assert_eq!(dtrt.tiers[1].tier_id, 2);
     assert_eq!(dtrt.tiers[1].delta, -5);
-    assert_eq!(bytes_of(&dtrt), [0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0xFF, 0xFB]);
+    assert_eq!(
+        bytes_of(&dtrt),
+        [0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0xFF, 0xFB]
+    );
     // B.5.2: vipr triplets: view_id(10) content_priority_id(32), 6 bytes
     // each. View 1 with priority 3 and view 2 with priority 7.
-    let vipr = ViewPriorityEntry::parse(&[0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07])
-        .expect("vipr");
+    let vipr = ViewPriorityEntry::parse(&[
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
+    ])
+    .expect("vipr");
     assert_eq!(vipr.views().len(), 2);
     assert_eq!(vipr.views()[0].view_id, 1);
     assert_eq!(vipr.views()[0].content_priority_id, 3);
@@ -338,7 +351,10 @@ fn linf_scnm_dtrt_vipr_hand_vectors() {
     assert_eq!(vipr.views()[1].content_priority_id, 7);
     assert_eq!(bytes_of(&vipr).len(), 12);
     // A partial triplet is refused and stays Unknown.
-    let sgpd = parse_sgpd(*b"vipr", &[&[0x00, 0x01, 0x00, 0x00, 0x00, 0x03], &[0x00, 0x01]]);
+    let sgpd = parse_sgpd(
+        *b"vipr",
+        &[&[0x00, 0x01, 0x00, 0x00, 0x00, 0x03], &[0x00, 0x01]],
+    );
     assert!(matches!(sgpd.entries[0], SgpdEntry::Vipr(_)));
     assert_eq!(sgpd.entries[1], SgpdEntry::Unknown(vec![0x00, 0x01]));
 }
@@ -433,7 +449,12 @@ fn scif_and_mvif_hand_vectors() {
     // B.2.11.2: groupID 1, primary_groupID 1, flags byte 0x93 = is_tier_IDR
     // 1, noInterLayerPred 0, useRefBasePic 0, storeBaseRep 1, is_tl_switching
     // 0, reserved 3; tl_switching_distance 2; then one `tiri` child.
-    let tiri = boxed(b"tiri", &[0, 7, 100, 0, 31, 0x05, 0x00, 0x02, 0xD0, 0x01, 0x02, 0x00, 50]);
+    let tiri = boxed(
+        b"tiri",
+        &[
+            0, 7, 100, 0, 31, 0x05, 0x00, 0x02, 0xD0, 0x01, 0x02, 0x00, 50,
+        ],
+    );
     let mut scif = vec![0x01, 0x01, 0x93, 0x02];
     scif.extend_from_slice(&tiri);
     let entry = ScalableGroupEntry::parse(&scif).expect("scif");
@@ -462,7 +483,9 @@ fn scif_and_mvif_hand_vectors() {
     let mut with_odd = vec![0x01, 0x01, 0x00, 0x00];
     with_odd.extend_from_slice(&odd);
     let e = ScalableGroupEntry::parse(&with_odd).expect("scif");
-    assert!(matches!(&e.children[0], NaluGroupChild::Unknown { box_type, .. } if box_type == b"zzz9"));
+    assert!(
+        matches!(&e.children[0], NaluGroupChild::Unknown { box_type, .. } if box_type == b"zzz9")
+    );
     assert_eq!(bytes_of(&e), with_odd);
     // B.2.11.3: mvif primary with a ViewPriorityBox child (`vipr`).
     let vipr = boxed(b"vipr", &[0x00, 0x01, 0x00, 0x00, 0x00, 0x03]);
@@ -515,16 +538,15 @@ fn forged_counts_allocate_nothing_and_stay_unknown() {
         ),
         (
             *b"avcb",
-            vec![
-                vec![0xFF, 0xFF, 0, 0, 0, 1],
-                vec![0x7F, 0xFF, 0, 0],
-            ],
+            vec![vec![0xFF, 0xFF, 0, 0, 0, 1], vec![0x7F, 0xFF, 0, 0]],
         ),
-        (*b"stmi", vec![vec![0x6d, 0x64, 0x74, 0x61, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1]]),
         (
-            *b"linf",
-            vec![vec![0x3F, 0, 0, 0]],
+            *b"stmi",
+            vec![vec![
+                0x6d, 0x64, 0x74, 0x61, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1,
+            ]],
         ),
+        (*b"linf", vec![vec![0x3F, 0, 0, 0]]),
         (*b"dtrt", vec![vec![0xFF, 0, 1, 0, 2]]),
     ];
     let bodies_len: usize = bodies
@@ -537,7 +559,11 @@ fn forged_counts_allocate_nothing_and_stay_unknown() {
     for (code, forged) in &bodies {
         for body in forged {
             let sgpd = parse_sgpd(*code, &[body.as_slice()]);
-            assert_eq!(sgpd.entries, vec![SgpdEntry::Unknown(body.clone())], "{code:?}");
+            assert_eq!(
+                sgpd.entries,
+                vec![SgpdEntry::Unknown(body.clone())],
+                "{code:?}"
+            );
         }
     }
     let peak = test_alloc::ThreadCapped::<ALLOC_BUDGET>::peak();
@@ -656,43 +682,65 @@ fn sgpd_holding_two_variable_length_entries_per_type() {
     let stmi_a = [0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 1, 0, 0, 0, 5];
     let stmi_b = [0x6d, 0x64, 0x74, 0x61, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2];
     let s = parse_sgpd(*b"stmi", &[&stmi_a, &stmi_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Stmi(_)) && matches!(s.entries[1], SgpdEntry::Stmi(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Stmi(_)) && matches!(s.entries[1], SgpdEntry::Stmi(_))
+    );
     let avss_a = [0x00, 0x01, 0x00, 0x00, 0x00];
-    let avss_b = [0x00, 0x02, 0x01, 0x03, 0x00, 0x00, 0x00, 0x5a, 0x81, 0x01, 0x00, 0x00, 0x01, 0x00];
+    let avss_b = [
+        0x00, 0x02, 0x01, 0xC0, 0x00, 0x00, 0x00, 0x5a, 0x81, 0x01, 0x00, 0x00, 0x01, 0x00,
+    ];
     let s = parse_sgpd(*b"avss", &[&avss_a, &avss_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Avss(_)) && matches!(s.entries[1], SgpdEntry::Avss(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Avss(_)) && matches!(s.entries[1], SgpdEntry::Avss(_))
+    );
     let nalm_a = [0x00, 0x01, 0x00, 0x05];
     let nalm_b = [0x00, 0x02, 0x00, 0x01, 0x0A, 0x0B];
     let s = parse_sgpd(*b"nalm", &[&nalm_a, &nalm_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Nalm(_)) && matches!(s.entries[1], SgpdEntry::Nalm(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Nalm(_)) && matches!(s.entries[1], SgpdEntry::Nalm(_))
+    );
     let linf_a = [0x01, 0x00, 0x09, 0x7F];
     let linf_b = [0x02, 0x00, 0x09, 0x00, 0x00, 0x52, 0x7F];
     let s = parse_sgpd(*b"linf", &[&linf_a, &linf_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Linf(_)) && matches!(s.entries[1], SgpdEntry::Linf(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Linf(_)) && matches!(s.entries[1], SgpdEntry::Linf(_))
+    );
     let scnm_a = [0x00, 0x01, 0x03];
     let scnm_b = [0x00, 0x02, 0x03, 0x04];
     let s = parse_sgpd(*b"scnm", &[&scnm_a, &scnm_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Scnm(_)) && matches!(s.entries[1], SgpdEntry::Scnm(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Scnm(_)) && matches!(s.entries[1], SgpdEntry::Scnm(_))
+    );
     let dtrt_a = [0x01, 0x00, 0x01, 0x00, 0x05];
     let dtrt_b = [0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0xFF, 0xFB];
     let s = parse_sgpd(*b"dtrt", &[&dtrt_a, &dtrt_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Dtrt(_)) && matches!(s.entries[1], SgpdEntry::Dtrt(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Dtrt(_)) && matches!(s.entries[1], SgpdEntry::Dtrt(_))
+    );
     let vipr_a = [0x00, 0x01, 0x00, 0x00, 0x00, 0x03];
-    let vipr_b = [0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07];
+    let vipr_b = [
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
+    ];
     let s = parse_sgpd(*b"vipr", &[&vipr_a, &vipr_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Vipr(_)) && matches!(s.entries[1], SgpdEntry::Vipr(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Vipr(_)) && matches!(s.entries[1], SgpdEntry::Vipr(_))
+    );
     let mut gpp_a = vec![0x00, 0x01];
     gpp_a.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5]);
     let mut gpp_b = vec![0x00, 0x02];
     gpp_b.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5]);
     gpp_b.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 9, 0, 0, 0, 10]);
     let s = parse_sgpd(*b"3gag", &[&gpp_a, &gpp_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Gag3g(_)) && matches!(s.entries[1], SgpdEntry::Gag3g(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Gag3g(_)) && matches!(s.entries[1], SgpdEntry::Gag3g(_))
+    );
     let mut hrd_a = vec![0x00, 0x01];
     hrd_a.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5]);
     let mut hrd_b = vec![0x00, 0x02];
     hrd_b.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5]);
     hrd_b.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 9, 0, 0, 0, 10]);
     let s = parse_sgpd(*b"avcb", &[&hrd_a, &hrd_b]);
-    assert!(matches!(s.entries[0], SgpdEntry::Avcb(_)) && matches!(s.entries[1], SgpdEntry::Avcb(_)));
+    assert!(
+        matches!(s.entries[0], SgpdEntry::Avcb(_)) && matches!(s.entries[1], SgpdEntry::Avcb(_))
+    );
 }

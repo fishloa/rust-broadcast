@@ -202,7 +202,8 @@ impl CleanApertureEntry {
     /// Parse a `casg` entry body (§10.10.2).
     pub fn parse(body: &[u8]) -> Result<Self> {
         exact(body, CASG_ENTRY_LEN, "casg")?;
-        let field = |at: usize| -> Result<i32> { Ok(Reader::at(body, at).u32("casg field")? as i32) };
+        let field =
+            |at: usize| -> Result<i32> { Ok(Reader::at(body, at).u32("casg field")? as i32) };
         Ok(Self {
             clean_aperture_width_n: field(0)?,
             clean_aperture_width_d: field(SECOND_I32_OFFSET)?,
@@ -406,11 +407,9 @@ pub struct SampleToMetadataItemEntry {
 
 impl SampleToMetadataItemEntry {
     /// An entry listing these item ids; `num_items` is their count.
-    pub fn new(
-        meta_box_handler_type: u32,
-        item_ids: Vec<u32>,
-    ) -> Result<Self> {
-        let num_items = u32::try_from(item_ids.len()).map_err(|_| Error::InvalidInput("stmi num_items"))?;
+    pub fn new(meta_box_handler_type: u32, item_ids: Vec<u32>) -> Result<Self> {
+        let num_items =
+            u32::try_from(item_ids.len()).map_err(|_| Error::InvalidInput("stmi num_items"))?;
         Ok(Self {
             meta_box_handler_type,
             num_items,
@@ -475,7 +474,9 @@ impl SampleToMetadataItemEntry {
         let need = self.encoded_len();
         need_out(buf, need, "SampleToMetadataItemEntry")?;
         if usize::try_from(self.num_items).ok() != Some(self.item_ids.len()) {
-            return Err(Error::InvalidInput("stmi num_items differs from the item list"));
+            return Err(Error::InvalidInput(
+                "stmi num_items differs from the item list",
+            ));
         }
         let mut writer = Writer::new(buf);
         writer.u32(self.meta_box_handler_type, "stmi meta_box_handler_type")?;
@@ -711,7 +712,12 @@ impl PssAnnexGSampleGroupEntry {
             return Err(Error::InvalidInput("3gag operation_point_count is zero"));
         }
         let count = usize::from(operation_point_count);
-        crate::box_support::check_entry_count(rd.remaining(), ANNEX_G_POINT_LEN, count, "3gag points")?;
+        crate::box_support::check_entry_count(
+            rd.remaining(),
+            ANNEX_G_POINT_LEN,
+            count,
+            "3gag points",
+        )?;
         let mut points = Vec::with_capacity(count);
         for _ in 0..count {
             points.push(AnnexGBufferPoint {
@@ -736,7 +742,9 @@ impl PssAnnexGSampleGroupEntry {
         let need = self.encoded_len();
         need_out(buf, need, "PssAnnexGSampleGroupEntry")?;
         if usize::from(self.operation_point_count) != self.points.len() {
-            return Err(Error::InvalidInput("3gag operation_point_count differs from the points"));
+            return Err(Error::InvalidInput(
+                "3gag operation_point_count differs from the points",
+            ));
         }
         let mut w = Writer::new(buf);
         w.u16(self.operation_point_count, "3gag operation_point_count")?;
@@ -831,7 +839,9 @@ impl VideoHrdSampleGroupEntry {
         let need = self.encoded_len();
         need_out(buf, need, "VideoHrdSampleGroupEntry")?;
         if usize::from(self.operation_point_count) != self.points.len() {
-            return Err(Error::InvalidInput("avcb operation_point_count differs from the points"));
+            return Err(Error::InvalidInput(
+                "avcb operation_point_count differs from the points",
+            ));
         }
         let mut w = Writer::new(buf);
         w.u16(self.operation_point_count, "avcb operation_point_count")?;

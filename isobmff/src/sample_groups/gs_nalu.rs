@@ -23,6 +23,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, parse_box};
 use crate::error::{Error, Result};
+use crate::nalu_scalable::{narrow8, read_fields, write_fields};
 
 const U8_LEN: usize = 1;
 const U16_LEN: usize = core::mem::size_of::<u16>();
@@ -32,15 +33,22 @@ const U48_LEN: usize = 6;
 /// One `DependencyInfo` of an `avss` entry (4 bytes).
 const AVSS_DEPENDENCY_LEN: usize = U8_LEN + U8_LEN + U16_LEN;
 const AVSS_FIXED_LEN: usize = U16_LEN + U8_LEN + U8_LEN;
-const AVSS_DURATION_FLAG_BIT: u8 = 1 << 1;
-const AVSS_AVG_RATE_FLAG_BIT: u8 = 1;
+const AVSS_RESERVED_BITS: u32 = 6;
+const AVSS_RATE_RESERVED_BITS: u32 = 7;
+const AVLL_RESERVED_BITS: u32 = 7;
+const FLAG_BITS: u32 = 1;
 const AVSS_AVG_RATE_LEN: usize = U8_LEN + U16_LEN + U16_LEN;
 
 const AVLL_ENTRY_LEN: usize = U8_LEN + U8_LEN + U16_LEN + U16_LEN;
 
 const SYNC_ENTRY_LEN: usize = U8_LEN;
+const SYNC_RESERVED_BITS: u32 = 2;
+const SYNC_NAL_TYPE_BITS: u32 = 6;
 
-const TSCL_ENTRY_LEN: usize = U8_LEN + U8_LEN + U32_LEN + U48_LEN + U8_LEN + U16_LEN + U16_LEN + U8_LEN + U16_LEN;
+const TSCL_SPACE_BITS: u32 = 2;
+const TSCL_PROFILE_IDC_BITS: u32 = 5;
+const TSCL_ENTRY_LEN: usize =
+    U8_LEN + U8_LEN + U32_LEN + U48_LEN + U8_LEN + U16_LEN + U16_LEN + U8_LEN + U16_LEN;
 
 const LBLI_ENTRY_LEN: usize = U8_LEN + U8_LEN;
 const LBLI_HIGH_BITS: u32 = 1;
@@ -48,12 +56,20 @@ const LBLI_IRAP_FLAG_BITS: u32 = 1;
 const LBLI_NAL_TYPE_BITS: u32 = 6;
 
 const NALM_HEAD_LEN: usize = U8_LEN;
-const NALM_SIZE16_BIT: u8 = 1 << 1;
-const NALM_RLE_BIT: u8 = 1;
+const NALM_RESERVED_BITS: u32 = 6;
 
 const LINF_HEAD_LEN: usize = U8_LEN;
 const LINF_LAYER_LEN: usize = U16_LEN + U8_LEN;
-
+const LINF_COUNT_BITS: u32 = 6;
+const LINF_COUNT_RESERVED_BITS: u32 = 2;
+const LINF_HEAD_RESERVED_BITS: u32 = 2;
+const LINF_LAYER_HIGH_BITS: u32 = 4;
+const LINF_LAYER_LOW_BITS: u32 = 2;
+const LINF_LAYER_LOW_MAX: u8 = (1 << LINF_LAYER_LOW_BITS) - 1;
+const LINF_LAYER_SPLIT: u8 = 1 << LINF_LAYER_LOW_BITS;
+const LINF_TEMPORAL_ID_BITS: u32 = 3;
+const LINF_TAIL_RESERVED_BITS: u32 = 1;
+const LINF_FLAGS_BITS: u32 = 7;
 
 fn bits_err(what: &'static str) -> impl Fn(BitError) -> Error {
     move |_| Error::InvalidInput(what)
@@ -117,7 +133,11 @@ impl AvcSubSequenceEntry {
     pub fn encoded_len(&self) -> usize {
         AVSS_FIXED_LEN
             + if self.duration_flag { U32_LEN } else { 0 }
-            + if self.avg_rate_flag { AVSS_AVG_RATE_LEN } else { 0 }
+            + if self.avg_rate_flag {
+                AVSS_AVG_RATE_LEN
+            } else {
+                0
+            }
             + U8_LEN
             + self.dependencies.len() * AVSS_DEPENDENCY_LEN
     }
@@ -129,24 +149,35 @@ impl AvcSubSequenceEntry {
         let sub_sequence_identifier = rd.u16("avss subSequenceIdentifier")?;
         let layer_number = rd.u8("avss layerNumber")?;
         let flags = rd.u8("avss flags")?;
-        let duration_flag = flags & AVSS_DURATION_FLAG_BIT != 0;
-        let avg_rate_flag = flags & AVSS_AVG_RATE_FLAG_BIT != 0;
-        let reserved = (flags >> 2) & 0x3F;
+        let [duration, rate, reserved] = read_fields(
+            core::slice::from_ref(&flags),
+            [FLAG_BITS, FLAG_BITS, AVSS_RESERVED_BITS],
+            "avss flags",
+        )?;
+        let duration_flag = duration != 0;
+        let avg_rate_flag = rate != 0;
+        let reserved = narrow8(reserved)?;
         let duration = if duration_flag {
             Some(rd.u32("avss duration")?)
         } else {
             None
         };
-        let (rate_reserved, accurate_statistics_flag, avg_bit_rate, avg_frame_rate) = if avg_rate_flag {
-            let rate_flags = rd.u8("avss rate flags")?;
-            let acc = rate_flags & 1 != 0;
-            let r = rate_flags >> 1;
-            let bit_rate = rd.u16("avss avgBitRate")?;
-            let frame_rate = rd.u16("avss avgFrameRate")?;
-            (r, acc, Some(bit_rate), Some(frame_rate))
-        } else {
-            (0, false, None, None)
-        };
+        let (rate_reserved, accurate_statistics_flag, avg_bit_rate, avg_frame_rate) =
+            if avg_rate_flag {
+                let rate_flags = rd.u8("avss rate flags")?;
+                let [r, acc] = read_fields(
+                    core::slice::from_ref(&rate_flags),
+                    [AVSS_RATE_RESERVED_BITS, FLAG_BITS],
+                    "avss rate flags",
+                )?;
+                let acc = acc != 0;
+                let r = narrow8(r)?;
+                let bit_rate = rd.u16("avss avgBitRate")?;
+                let frame_rate = rd.u16("avss avgFrameRate")?;
+                (r, acc, Some(bit_rate), Some(frame_rate))
+            } else {
+                (0, false, None, None)
+            };
         let num_references = usize::from(rd.u8("avss numReferences")?);
         crate::box_support::check_entry_count(
             rd.remaining(),
@@ -187,20 +218,33 @@ impl AvcSubSequenceEntry {
         let mut w = Writer::new(buf);
         w.u16(self.sub_sequence_identifier, "avss subSequenceIdentifier")?;
         w.u8(self.layer_number, "avss layerNumber")?;
-        let flags = (self.reserved << 2)
-            | if self.duration_flag { AVSS_DURATION_FLAG_BIT } else { 0 }
-            | if self.avg_rate_flag { AVSS_AVG_RATE_FLAG_BIT } else { 0 };
-        w.u8(flags, "avss flags")?;
+        let mut flags = [0u8; U8_LEN];
+        write_fields(
+            &mut flags,
+            &[
+                (u64::from(self.duration_flag), FLAG_BITS),
+                (u64::from(self.avg_rate_flag), FLAG_BITS),
+                (u64::from(self.reserved), AVSS_RESERVED_BITS),
+            ],
+            "avss flags",
+        )?;
+        w.u8(flags[0], "avss flags")?;
         if let Some(d) = self.duration {
             w.u32(d, "avss duration")?;
         } else if self.duration_flag {
             return Err(Error::InvalidInput("avss durationFlag needs duration"));
         }
         if let Some(rate) = self.avg_bit_rate.zip(self.avg_frame_rate) {
-            w.u8(
-                (self.rate_reserved << 1) | u8::from(self.accurate_statistics_flag),
+            let mut rate_flags = [0u8; U8_LEN];
+            write_fields(
+                &mut rate_flags,
+                &[
+                    (u64::from(self.rate_reserved), AVSS_RATE_RESERVED_BITS),
+                    (u64::from(self.accurate_statistics_flag), FLAG_BITS),
+                ],
                 "avss rate flags",
             )?;
+            w.u8(rate_flags[0], "avss rate flags")?;
             w.u16(rate.0, "avss avgBitRate")?;
             w.u16(rate.1, "avss avgFrameRate")?;
         }
@@ -237,7 +281,12 @@ pub struct AvcLayerEntry {
 impl AvcLayerEntry {
     /// An entry with the fields as given and no reserved bits set.
     #[must_use]
-    pub const fn new(layer_number: u8, accurate_statistics_flag: bool, avg_bit_rate: u16, avg_frame_rate: u16) -> Self {
+    pub const fn new(
+        layer_number: u8,
+        accurate_statistics_flag: bool,
+        avg_bit_rate: u16,
+        avg_frame_rate: u16,
+    ) -> Self {
         Self {
             layer_number,
             reserved: 0,
@@ -261,8 +310,13 @@ impl AvcLayerEntry {
         let mut rd = Reader::at(body, 0);
         let layer_number = rd.u8("avll layerNumber")?;
         let flags = rd.u8("avll flags")?;
-        let accurate = flags & 1 != 0;
-        let reserved = flags >> 1;
+        let [reserved, accurate] = read_fields(
+            core::slice::from_ref(&flags),
+            [AVLL_RESERVED_BITS, FLAG_BITS],
+            "avll flags",
+        )?;
+        let accurate = accurate != 0;
+        let reserved = narrow8(reserved)?;
         Ok(Self {
             layer_number,
             reserved,
@@ -277,7 +331,16 @@ impl AvcLayerEntry {
         need_out(buf, AVLL_ENTRY_LEN, "AvcLayerEntry")?;
         let mut w = Writer::new(buf);
         w.u8(self.layer_number, "avll layerNumber")?;
-        w.u8((self.reserved << 1) | u8::from(self.accurate_statistics_flag), "avll flags")?;
+        let mut flags = [0u8; U8_LEN];
+        write_fields(
+            &mut flags,
+            &[
+                (u64::from(self.reserved), AVLL_RESERVED_BITS),
+                (u64::from(self.accurate_statistics_flag), FLAG_BITS),
+            ],
+            "avll flags",
+        )?;
+        w.u8(flags[0], "avll flags")?;
         w.u16(self.avg_bit_rate, "avll avgBitRate")?;
         w.u16(self.avg_frame_rate, "avll avgFrameRate")?;
         Ok(w.position())
@@ -299,7 +362,10 @@ impl SyncSampleEntry {
     /// An entry with no reserved bits.
     #[must_use]
     pub const fn new(nal_unit_type: u8) -> Self {
-        Self { reserved: 0, nal_unit_type }
+        Self {
+            reserved: 0,
+            nal_unit_type,
+        }
     }
 
     /// The entry body length.
@@ -313,20 +379,25 @@ impl SyncSampleEntry {
         if body.len() != SYNC_ENTRY_LEN {
             return Err(Error::InvalidInput("sync"));
         }
-        let b = body[0];
+        let [reserved, nal_unit_type] =
+            read_fields(body, [SYNC_RESERVED_BITS, SYNC_NAL_TYPE_BITS], "sync")?;
         Ok(Self {
-            reserved: b >> 6,
-            nal_unit_type: b & 0x3F,
+            reserved: narrow8(reserved)?,
+            nal_unit_type: narrow8(nal_unit_type)?,
         })
     }
 
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, SYNC_ENTRY_LEN, "SyncSampleEntry")?;
-        if self.reserved > 3 || self.nal_unit_type > 0x3F {
-            return Err(Error::InvalidInput("sync field wider than its bits"));
-        }
-        buf[0] = (self.reserved << 6) | self.nal_unit_type;
+        write_fields(
+            buf,
+            &[
+                (u64::from(self.reserved), SYNC_RESERVED_BITS),
+                (u64::from(self.nal_unit_type), SYNC_NAL_TYPE_BITS),
+            ],
+            "sync",
+        )?;
         Ok(SYNC_ENTRY_LEN)
     }
 }
@@ -401,9 +472,14 @@ impl TemporalLayerEntry {
         let mut rd = Reader::at(body, 0);
         let temporal_layer_id = rd.u8("tscl temporalLayerId")?;
         let profile = rd.u8("tscl profile")?;
-        let tl_profile_space = profile >> 6;
-        let tl_tier_flag = profile & 0x20 != 0;
-        let tl_profile_idc = profile & 0x1F;
+        let [space, tier, idc] = read_fields(
+            core::slice::from_ref(&profile),
+            [TSCL_SPACE_BITS, FLAG_BITS, TSCL_PROFILE_IDC_BITS],
+            "tscl profile",
+        )?;
+        let tl_profile_space = narrow8(space)?;
+        let tl_tier_flag = tier != 0;
+        let tl_profile_idc = narrow8(idc)?;
         let compat = rd.u32("tscl tlprofile_compatibility_flags")?;
         let constraint = rd.u48("tscl tlconstraint_indicator_flags")?;
         let level = rd.u8("tscl tllevel_idc")?;
@@ -429,24 +505,32 @@ impl TemporalLayerEntry {
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, TSCL_ENTRY_LEN, "TemporalLayerEntry")?;
-        if self.tl_profile_space > 3 || self.tl_profile_idc > 0x1F {
-            return Err(Error::InvalidInput("tscl profile field wider than its bits"));
-        }
         let mut w = Writer::new(buf);
         w.u8(self.temporal_layer_id, "tscl temporalLayerId")?;
-        w.u8(
-            (self.tl_profile_space << 6)
-                | if self.tl_tier_flag { 0x20 } else { 0 }
-                | self.tl_profile_idc,
+        let mut profile = [0u8; U8_LEN];
+        write_fields(
+            &mut profile,
+            &[
+                (u64::from(self.tl_profile_space), TSCL_SPACE_BITS),
+                (u64::from(self.tl_tier_flag), FLAG_BITS),
+                (u64::from(self.tl_profile_idc), TSCL_PROFILE_IDC_BITS),
+            ],
             "tscl profile",
         )?;
-        w.u32(self.tl_profile_compatibility_flags, "tscl tlprofile_compatibility_flags")?;
+        w.u8(profile[0], "tscl profile")?;
+        w.u32(
+            self.tl_profile_compatibility_flags,
+            "tscl tlprofile_compatibility_flags",
+        )?;
         let constraint = broadcast_core::len::fit_bits(
             self.tl_constraint_indicator_flags,
             u64::BITS - u16::BITS,
             "tlconstraint_indicator_flags",
         )?;
-        w.bytes(&constraint.to_be_bytes()[U16_LEN..], "tscl tlconstraint_indicator_flags")?;
+        w.bytes(
+            &constraint.to_be_bytes()[U16_LEN..],
+            "tscl tlconstraint_indicator_flags",
+        )?;
         w.u8(self.tl_level_idc, "tscl tllevel_idc")?;
         w.u16(self.tl_max_bit_rate, "tscl tlMaxBitRate")?;
         w.u16(self.tl_avg_bit_rate, "tscl tlAvgBitRate")?;
@@ -559,12 +643,19 @@ impl LhvcExternalBaseLayerInfo {
             return Err(Error::InvalidInput("lbli"));
         }
         let mut bits = BitReader::new(&body[..U8_LEN]);
-        let _reserved = bits.read_bits(LBLI_HIGH_BITS, "lbli reserved").map_err(bits_err("lbli reserved"))?;
-        let irap = bits.read_bits(LBLI_IRAP_FLAG_BITS, "lbli bl_irap_pic_flag").map_err(bits_err("lbli"))?;
-        let nal_type = bits.read_bits(LBLI_NAL_TYPE_BITS, "lbli bl_irap_nal_unit_type").map_err(bits_err("lbli"))?;
+        let _reserved = bits
+            .read_bits(LBLI_HIGH_BITS, "lbli reserved")
+            .map_err(bits_err("lbli reserved"))?;
+        let irap = bits
+            .read_bits(LBLI_IRAP_FLAG_BITS, "lbli bl_irap_pic_flag")
+            .map_err(bits_err("lbli"))?;
+        let nal_type = bits
+            .read_bits(LBLI_NAL_TYPE_BITS, "lbli bl_irap_nal_unit_type")
+            .map_err(bits_err("lbli"))?;
         Ok(Self {
             bl_irap_pic_flag: irap != 0,
-            bl_irap_nal_unit_type: u8::try_from(nal_type).map_err(|_| Error::InvalidInput("lbli"))?,
+            bl_irap_nal_unit_type: u8::try_from(nal_type)
+                .map_err(|_| Error::InvalidInput("lbli"))?,
             sample_offset: body[1] as i8,
         })
     }
@@ -572,12 +663,15 @@ impl LhvcExternalBaseLayerInfo {
     /// Write the entry body with the reserved bit set (`'1'b`).
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, LBLI_ENTRY_LEN, "LhvcExternalBaseLayerInfo")?;
-        if self.bl_irap_nal_unit_type > 0x3F {
-            return Err(Error::InvalidInput("lbli bl_irap_nal_unit_type wider than 6 bits"));
-        }
-        buf[0] = 0x80
-            | if self.bl_irap_pic_flag { 0x40 } else { 0 }
-            | self.bl_irap_nal_unit_type;
+        write_fields(
+            &mut buf[..U8_LEN],
+            &[
+                (1, LBLI_HIGH_BITS),
+                (u64::from(self.bl_irap_pic_flag), LBLI_IRAP_FLAG_BITS),
+                (u64::from(self.bl_irap_nal_unit_type), LBLI_NAL_TYPE_BITS),
+            ],
+            "lbli",
+        )?;
         buf[1] = self.sample_offset as u8;
         Ok(LBLI_ENTRY_LEN)
     }
@@ -638,20 +732,21 @@ impl NaluMapEntry {
         need_in(body, NALM_HEAD_LEN, "nalm")?;
         let mut rd = Reader::at(body, 0);
         let flags = rd.u8("nalm flags")?;
-        let reserved = flags >> 2;
-        let large_size = flags & NALM_SIZE16_BIT != 0;
-        let rle = flags & NALM_RLE_BIT != 0;
+        let [reserved, large, rle] = read_fields(
+            core::slice::from_ref(&flags),
+            [NALM_RESERVED_BITS, FLAG_BITS, FLAG_BITS],
+            "nalm flags",
+        )?;
+        let reserved = narrow8(reserved)?;
+        let large_size = large != 0;
+        let rle = rle != 0;
         let entry_count = if large_size {
             u32::from(rd.u16("nalm entry_count")?)
         } else {
             u32::from(rd.u8("nalm entry_count")?)
         };
         let start_len = if rle {
-            if large_size {
-                U16_LEN
-            } else {
-                U8_LEN
-            }
+            if large_size { U16_LEN } else { U8_LEN }
         } else {
             0
         };
@@ -670,7 +765,10 @@ impl NaluMapEntry {
                 None
             };
             let group_id = rd.u16("nalm groupID")?;
-            entries.push(NaluMapRun { nalu_start_number, group_id });
+            entries.push(NaluMapRun {
+                nalu_start_number,
+                group_id,
+            });
         }
         if rd.remaining() != 0 {
             return Err(Error::InvalidInput("nalm trailing bytes"));
@@ -689,21 +787,32 @@ impl NaluMapEntry {
         let need = self.encoded_len();
         need_out(buf, need, "NaluMapEntry")?;
         if usize::try_from(self.entry_count).ok() != Some(self.entries.len()) {
-            return Err(Error::InvalidInput("nalm entry_count differs from the entries"));
-        }
-        let limit = if self.large_size { 0xFFFF } else { 0xFF };
-        if self.entry_count > limit {
-            return Err(Error::InvalidInput("nalm entry_count wider than large_size"));
+            return Err(Error::InvalidInput(
+                "nalm entry_count differs from the entries",
+            ));
         }
         let mut w = Writer::new(buf);
-        w.u8(
-            (self.reserved << 2) | (u8::from(self.large_size) << 1) | u8::from(self.rle),
+        let mut flags = [0u8; U8_LEN];
+        write_fields(
+            &mut flags,
+            &[
+                (u64::from(self.reserved), NALM_RESERVED_BITS),
+                (u64::from(self.large_size), FLAG_BITS),
+                (u64::from(self.rle), FLAG_BITS),
+            ],
             "nalm flags",
         )?;
+        w.u8(flags[0], "nalm flags")?;
         if self.large_size {
-            w.u16(u16::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?, "nalm entry_count")?;
+            w.u16(
+                u16::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
+                "nalm entry_count",
+            )?;
         } else {
-            w.u8(u8::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?, "nalm entry_count")?;
+            w.u8(
+                u8::try_from(self.entry_count).map_err(|_| Error::InvalidInput("nalm count"))?,
+                "nalm entry_count",
+            )?;
         }
         for e in &self.entries {
             if self.rle {
@@ -714,12 +823,16 @@ impl NaluMapEntry {
                     w.u16(start, "nalm NALU_start_number")?;
                 } else {
                     w.u8(
-                        u8::try_from(start).map_err(|_| Error::InvalidInput("nalm NALU_start_number wider than 8 bits"))?,
+                        u8::try_from(start).map_err(|_| {
+                            Error::InvalidInput("nalm NALU_start_number wider than 8 bits")
+                        })?,
                         "nalm NALU_start_number",
                     )?;
                 }
             } else if e.nalu_start_number.is_some() {
-                return Err(Error::InvalidInput("nalm without rle has no NALU_start_number"));
+                return Err(Error::InvalidInput(
+                    "nalm without rle has no NALU_start_number",
+                ));
             }
             w.u16(e.group_id, "nalm groupID")?;
         }
@@ -749,7 +862,12 @@ pub struct LayerInfoLayer {
 impl LayerInfoLayer {
     /// A layer line with the fields as given.
     #[must_use]
-    pub const fn new(layer_id: u8, min_temporal_id: u8, max_temporal_id: u8, sub_layer_presence_flags: u8) -> Self {
+    pub const fn new(
+        layer_id: u8,
+        min_temporal_id: u8,
+        max_temporal_id: u8,
+        sub_layer_presence_flags: u8,
+    ) -> Self {
         Self {
             layer_id,
             min_temporal_id,
@@ -780,14 +898,14 @@ pub struct LayerInfoGroupEntry {
 impl LayerInfoGroupEntry {
     /// An entry with the layers as given and no reserved bits set.
     #[must_use]
-    pub fn new(layers: Vec<LayerInfoLayer>) -> Self {
-        let n = u8::try_from(layers.len()).unwrap_or(u8::MAX);
-        Self {
+    pub fn new(layers: Vec<LayerInfoLayer>) -> Option<Self> {
+        let n = u8::try_from(layers.len()).ok()?;
+        Some(Self {
             num_layers_in_track: n,
             reserved: alloc::vec![0; layers.len()],
             reserved_tail: alloc::vec![0; layers.len()],
             layers,
-        }
+        })
     }
 
     /// The entry body length.
@@ -798,46 +916,72 @@ impl LayerInfoGroupEntry {
 
     /// Parse a `linf` entry body (9.6.3.2).
     ///
-    /// Each layer is three bytes: `bit(2) reserved`,
-    /// `irap_gdr_pics_in_layer_only_flag`, `completeness_flag`,
-    /// `layer_id(6)`; `min_TemporalId(3)`, `max_TemporalId(3)`, two bits of
-    /// `sub_layer_presence_flags`; then the remaining five bits of
-    /// `sub_layer_presence_flags` and two reserved bits. That is the layout
-    /// of the MPEG FileFormatConformance 2022 syntax
-    /// (`third_party/mpeg-ff-conformance/data/standard_features/14496-15/sample_groups.json`)
-    /// and of the conformance files (`published/nalu/hevc/hevc_hev1_hev2_extractors.mp4`,
-    /// `sgpd` body `01 00 09 7f`). The 2017 clause 9.6.3.2 (transcribed in
+    /// `num_layers_in_track(6)` then three bytes per layer as the MPEG
+    /// FileFormatConformance 2022 syntax writes them
+    /// (`third_party/mpeg-ff-conformance/data/standard_features/14496-15/sample_groups.json`):
+    /// `bit(2) reserved`, `irap_gdr_pics_in_layer_only_flag`,
+    /// `completeness_flag`, `layer_id(6)`, `min_TemporalId(3)`,
+    /// `max_TemporalId(3)`, `bit(1) reserved`, `sub_layer_presence_flags(7)`.
+    /// The 2017 clause 9.6.3.2 (transcribed in
     /// `iso-iec-14496-15-2017-sample-groups.md`) has four reserved bits
-    /// before `layer_id` instead of the two flags and no reserved bits after
-    /// `sub_layer_presence_flags`; real files follow the conformance layout,
-    /// which is read here.
+    /// before `layer_id` and no reserved bit before the flags instead. Real
+    /// conformance files (`published/nalu/hevc/hevc_hev1_hev2_extractors.mp4`)
+    /// follow the conformance syntax, whose layout is read here.
     pub fn parse(body: &[u8]) -> Result<Self> {
         need_in(body, LINF_HEAD_LEN, "linf")?;
-        let head = body[0];
-        let num_layers_in_track = head & 0x3F;
+        let [head_reserved, num_layers] = read_fields(
+            body,
+            [LINF_COUNT_RESERVED_BITS, LINF_COUNT_BITS],
+            "linf head",
+        )?;
+        let num_layers_in_track = narrow8(num_layers)?;
         let count = usize::from(num_layers_in_track);
         if body.len() != LINF_HEAD_LEN + count * LINF_LAYER_LEN {
-            return Err(Error::InvalidInput("linf body length does not match its count"));
+            return Err(Error::InvalidInput(
+                "linf body length does not match its count",
+            ));
         }
         let mut layers = Vec::with_capacity(count);
-        let mut reserved = Vec::with_capacity(count);
-        let mut reserved_tail = Vec::with_capacity(count);
-        let mut rd = Reader::at(body, LINF_HEAD_LEN);
-        for _ in 0..count {
-            let b0 = rd.u8("linf layer byte 0")?;
-            let b1 = rd.u8("linf layer byte 1")?;
-            let b2 = rd.u8("linf layer byte 2")?;
-            reserved.push(b0 >> 6);
-            reserved_tail.push(b2 & !0x1F);
+        let mut reserved = Vec::new();
+        let mut reserved_tail = Vec::new();
+        for chunk in body[LINF_HEAD_LEN..].chunks_exact(LINF_LAYER_LEN) {
+            let [
+                high_res,
+                irap,
+                complete,
+                layer_hi,
+                layer_lo,
+                min_t,
+                max_t,
+                low_res,
+                flags,
+            ] = read_fields(
+                chunk,
+                [
+                    LINF_HEAD_RESERVED_BITS,
+                    FLAG_BITS,
+                    FLAG_BITS,
+                    LINF_LAYER_HIGH_BITS,
+                    LINF_LAYER_LOW_BITS,
+                    LINF_TEMPORAL_ID_BITS,
+                    LINF_TEMPORAL_ID_BITS,
+                    FLAG_BITS,
+                    LINF_FLAGS_BITS,
+                ],
+                "linf layer",
+            )?;
+            reserved.push(narrow8(high_res)?);
+            reserved_tail.push(narrow8(low_res)?);
             layers.push(LayerInfoLayer {
-                layer_id: b0 & 0x3F,
-                min_temporal_id: b1 >> 5,
-                max_temporal_id: (b1 >> 2) & 0x07,
-                sub_layer_presence_flags: ((b1 & 0x03) << 5) | (b2 & 0x1F),
-                irap_gdr_pics_in_layer_only_flag: b0 & 0x20 != 0,
-                completeness_flag: b0 & 0x10 != 0,
+                layer_id: narrow8(layer_hi * u64::from(LINF_LAYER_SPLIT) + layer_lo)?,
+                min_temporal_id: narrow8(min_t)?,
+                max_temporal_id: narrow8(max_t)?,
+                sub_layer_presence_flags: narrow8(flags)?,
+                irap_gdr_pics_in_layer_only_flag: irap != 0,
+                completeness_flag: complete != 0,
             });
         }
+        let _ = head_reserved;
         Ok(Self {
             num_layers_in_track,
             layers,
@@ -851,31 +995,55 @@ impl LayerInfoGroupEntry {
         let need = self.encoded_len();
         need_out(buf, need, "LayerInfoGroupEntry")?;
         if usize::from(self.num_layers_in_track) != self.layers.len() {
-            return Err(Error::InvalidInput("linf num_layers_in_track differs from the list"));
+            return Err(Error::InvalidInput(
+                "linf num_layers_in_track differs from the list",
+            ));
         }
-        if self.reserved.len() != self.layers.len() || self.reserved_tail.len() != self.layers.len() {
-            return Err(Error::InvalidInput("linf reserved bits differ from the layers"));
+        if self.reserved.len() != self.layers.len() || self.reserved_tail.len() != self.layers.len()
+        {
+            return Err(Error::InvalidInput(
+                "linf reserved bits differ from the layers",
+            ));
         }
-        buf[0] = self.num_layers_in_track;
-        let mut at = LINF_HEAD_LEN;
+        write_fields(
+            buf,
+            &[
+                (0, LINF_COUNT_RESERVED_BITS),
+                (u64::from(self.num_layers_in_track), LINF_COUNT_BITS),
+            ],
+            "linf head",
+        )?;
         for (i, l) in self.layers.iter().enumerate() {
-            if l.layer_id > 0x3F || l.min_temporal_id > 7 || l.max_temporal_id > 7 {
-                return Err(Error::InvalidInput("linf field wider than its bits"));
-            }
-            buf[at] = (self.reserved[i] << 6)
-                | if l.irap_gdr_pics_in_layer_only_flag { 0x20 } else { 0 }
-                | if l.completeness_flag { 0x10 } else { 0 }
-                | l.layer_id;
-            buf[at + 1] = (l.min_temporal_id << 5)
-                | (l.max_temporal_id << 2)
-                | ((l.sub_layer_presence_flags >> 5) & 0x03);
-            buf[at + 2] = self.reserved_tail[i] | (l.sub_layer_presence_flags & 0x1F);
-            at += LINF_LAYER_LEN;
+            write_fields(
+                &mut buf
+                    [LINF_HEAD_LEN + i * LINF_LAYER_LEN..LINF_HEAD_LEN + (i + 1) * LINF_LAYER_LEN],
+                &[
+                    (u64::from(self.reserved[i]), LINF_HEAD_RESERVED_BITS),
+                    (u64::from(l.irap_gdr_pics_in_layer_only_flag), FLAG_BITS),
+                    (u64::from(l.completeness_flag), FLAG_BITS),
+                    (
+                        u64::from(l.layer_id / LINF_LAYER_SPLIT),
+                        LINF_LAYER_HIGH_BITS,
+                    ),
+                    (
+                        u64::from(broadcast_core::len::fit_mask(
+                            l.layer_id % LINF_LAYER_SPLIT,
+                            LINF_LAYER_LOW_MAX,
+                            "linf layer_id",
+                        )?),
+                        LINF_LAYER_LOW_BITS,
+                    ),
+                    (u64::from(l.min_temporal_id), LINF_TEMPORAL_ID_BITS),
+                    (u64::from(l.max_temporal_id), LINF_TEMPORAL_ID_BITS),
+                    (u64::from(self.reserved_tail[i]), LINF_TAIL_RESERVED_BITS),
+                    (u64::from(l.sub_layer_presence_flags), LINF_FLAGS_BITS),
+                ],
+                "linf layer",
+            )?;
         }
         Ok(need)
     }
 }
-
 /// `scnm`: ScalableNALUMapEntry (B.3.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -892,12 +1060,13 @@ pub struct ScalableNaluMapEntry {
 impl ScalableNaluMapEntry {
     /// An entry with the group ids as given and no reserved bits set.
     #[must_use]
-    pub fn new(group_ids: Vec<u8>) -> Self {
-        Self {
+    pub fn new(group_ids: Vec<u8>) -> Option<Self> {
+        let n = u8::try_from(group_ids.len()).ok()?;
+        Some(Self {
             reserved: 0,
-            nalu_count: u8::try_from(group_ids.len()).unwrap_or(u8::MAX),
+            nalu_count: n,
             group_ids,
-        }
+        })
     }
 
     /// The entry body length.
@@ -911,13 +1080,16 @@ impl ScalableNaluMapEntry {
         need_in(body, U8_LEN + U8_LEN, "scnm")?;
         let reserved = body[0];
         let nalu_count = body[1];
-        if body.len() != 2 + usize::from(nalu_count) {
-            return Err(Error::InvalidInput("scnm body length does not match NALU_count"));
+        let header_len = U8_LEN + U8_LEN;
+        if body.len() != header_len + usize::from(nalu_count) {
+            return Err(Error::InvalidInput(
+                "scnm body length does not match NALU_count",
+            ));
         }
         Ok(Self {
             reserved,
             nalu_count,
-            group_ids: body[2..].to_vec(),
+            group_ids: body[U8_LEN + U8_LEN..].to_vec(),
         })
     }
 
@@ -930,7 +1102,8 @@ impl ScalableNaluMapEntry {
         }
         buf[0] = self.reserved;
         buf[1] = self.nalu_count;
-        buf[2..need].copy_from_slice(&self.group_ids);
+        let header_len = U8_LEN + U8_LEN;
+        buf[header_len..need].copy_from_slice(&self.group_ids);
         Ok(need)
     }
 }
@@ -962,11 +1135,12 @@ pub struct DecodeRetimingEntry {
 impl DecodeRetimingEntry {
     /// An entry with the tiers as given.
     #[must_use]
-    pub fn new(tiers: Vec<DecodeRetimingTier>) -> Self {
-        Self {
-            tier_count: u8::try_from(tiers.len()).unwrap_or(u8::MAX),
+    pub fn new(tiers: Vec<DecodeRetimingTier>) -> Option<Self> {
+        let n = u8::try_from(tiers.len()).ok()?;
+        Some(Self {
+            tier_count: n,
             tiers,
-        }
+        })
     }
 
     /// The entry body length.
@@ -981,7 +1155,9 @@ impl DecodeRetimingEntry {
         let tier_count = body[0];
         let count = usize::from(tier_count);
         if body.len() != U8_LEN + count * DTRT_TIER_LEN {
-            return Err(Error::InvalidInput("dtrt body length does not match tierCount"));
+            return Err(Error::InvalidInput(
+                "dtrt body length does not match tierCount",
+            ));
         }
         let mut rd = Reader::at(body, U8_LEN);
         let mut tiers = Vec::with_capacity(count);
@@ -1094,7 +1270,7 @@ pub enum NaluGroupChild {
     /// `iroi` IroiInfoBox.
     IroiInfo(crate::nalu_scalable::IroiInfoBox),
     /// `sinf` ProtectionSchemeInfoBox.
-    ProtectionScheme(crate::cenc::ProtectionSchemeInfoBox),
+    ProtectionScheme(alloc::boxed::Box<crate::cenc::ProtectionSchemeInfoBox>),
     /// `tran` TranscodingInfoBox.
     TranscodingInfo(crate::avc_config::TranscodingInfoBox),
     /// `vwid` ViewIdentifierBox.
@@ -1121,42 +1297,42 @@ fn parse_group_child(box_bytes: &[u8]) -> Result<NaluGroupChild> {
     }
     let four_cc = item.header.box_type.get();
     Ok(match four_cc {
-        _ if four_cc == TIRI => NaluGroupChild::TierInfo(
-            crate::nalu_substream::TierInfoBox::parse(box_bytes)?,
-        ),
+        _ if four_cc == TIRI => {
+            NaluGroupChild::TierInfo(crate::nalu_substream::TierInfoBox::parse(box_bytes)?)
+        }
         _ if four_cc == SVDR => NaluGroupChild::SvcDependencyRange(
             crate::nalu_substream::SvcDependencyRangeBox::parse(box_bytes)?,
         ),
         _ if four_cc == SVPR => NaluGroupChild::PriorityRange(
             crate::nalu_substream::PriorityRangeBox::parse(box_bytes)?,
         ),
-        _ if four_cc == TIBR => NaluGroupChild::TierBitRate(
-            crate::nalu_substream::TierBitRateBox::parse(box_bytes)?,
-        ),
-        _ if four_cc == RRGN => NaluGroupChild::RectRegion(
-            crate::nalu_substream::RectRegionBox::parse(box_bytes)?,
-        ),
-        _ if four_cc == BUFF => NaluGroupChild::Buffering(
-            crate::nalu_substream::BufferingBox::parse(box_bytes)?,
-        ),
+        _ if four_cc == TIBR => {
+            NaluGroupChild::TierBitRate(crate::nalu_substream::TierBitRateBox::parse(box_bytes)?)
+        }
+        _ if four_cc == RRGN => {
+            NaluGroupChild::RectRegion(crate::nalu_substream::RectRegionBox::parse(box_bytes)?)
+        }
+        _ if four_cc == BUFF => {
+            NaluGroupChild::Buffering(crate::nalu_substream::BufferingBox::parse(box_bytes)?)
+        }
         _ if four_cc == LDEP => NaluGroupChild::TierDependency(
             crate::nalu_substream::TierDependencyBox::parse(box_bytes)?,
         ),
         _ if four_cc == SVIP => NaluGroupChild::InitialParameterSet(
             crate::nalu_substream::InitialParameterSetBox::parse(box_bytes)?,
         ),
-        _ if four_cc == IROI => NaluGroupChild::IroiInfo(
-            crate::nalu_scalable::IroiInfoBox::parse(box_bytes)?,
-        ),
+        _ if four_cc == IROI => {
+            NaluGroupChild::IroiInfo(crate::nalu_scalable::IroiInfoBox::parse(box_bytes)?)
+        }
         _ if four_cc == VWID => NaluGroupChild::ViewIdentifier(
             crate::nalu_scalable::ViewIdentifierBox::parse(box_bytes)?,
         ),
-        _ if four_cc == crate::nalu_scalable::VIPR => NaluGroupChild::ViewPriority(
-            crate::nalu_scalable::ViewPriorityBox::parse(box_bytes)?,
-        ),
-        _ if four_cc == *b"sinf" => NaluGroupChild::ProtectionScheme(
+        _ if four_cc == crate::nalu_scalable::VIPR => {
+            NaluGroupChild::ViewPriority(crate::nalu_scalable::ViewPriorityBox::parse(box_bytes)?)
+        }
+        _ if four_cc == *b"sinf" => NaluGroupChild::ProtectionScheme(alloc::boxed::Box::new(
             crate::cenc::ProtectionSchemeInfoBox::parse(box_bytes)?,
-        ),
+        )),
         _ if four_cc == crate::avc_config::TRAN => NaluGroupChild::TranscodingInfo(
             crate::avc_config::TranscodingInfoBox::parse(box_bytes)?,
         ),
@@ -1184,7 +1360,7 @@ impl NaluGroupChild {
             Self::TierDependency(v) => put(out, v),
             Self::InitialParameterSet(v) => put(out, v),
             Self::IroiInfo(v) => put(out, v),
-            Self::ProtectionScheme(v) => put(out, v),
+            Self::ProtectionScheme(v) => put(out, v.as_ref()),
             Self::TranscodingInfo(v) => put(out, v),
             Self::ViewIdentifier(v) => put(out, v),
             Self::ViewPriority(v) => put(out, v),
@@ -1218,8 +1394,13 @@ impl NaluGroupChild {
 
 const SCIF_FIXED_LEN: usize = U8_LEN * 4;
 const MVIF_FIXED_LEN: usize = U8_LEN * 4;
+const GROUP_ENTRY_GROUP_ID_BYTE: usize = 0;
+const GROUP_ENTRY_PRIMARY_ID_BYTE: usize = 1;
 const GROUP_ENTRY_FLAGS_BYTE: usize = 2;
 const GROUP_ENTRY_DISTANCE_BYTE: usize = 3;
+const GROUP_ENTRY_RESERVED_BITS: u32 = 3;
+const MVIF_HIGH_RESERVED_BITS: u32 = 4;
+const MVIF_LOW_RESERVED_BITS: u32 = 3;
 
 fn parse_children(rest: &[u8]) -> Result<Vec<NaluGroupChild>> {
     let mut children = Vec::new();
@@ -1311,16 +1492,28 @@ impl ScalableGroupEntry {
     /// Parse an `scif` entry body (B.2.11.2).
     pub fn parse(body: &[u8]) -> Result<Self> {
         need_in(body, SCIF_FIXED_LEN, "scif")?;
-        let flags = body[GROUP_ENTRY_FLAGS_BYTE];
+        let flags = &body[GROUP_ENTRY_FLAGS_BYTE..GROUP_ENTRY_FLAGS_BYTE + U8_LEN];
+        let [idr, no_inter, ref_base, store_base, switching, reserved] = read_fields(
+            flags,
+            [
+                FLAG_BITS,
+                FLAG_BITS,
+                FLAG_BITS,
+                FLAG_BITS,
+                FLAG_BITS,
+                GROUP_ENTRY_RESERVED_BITS,
+            ],
+            "scif flags",
+        )?;
         let entry = Self {
-            group_id: body[0],
-            primary_group_id: body[1],
-            is_tier_idr: flags & 0x80 != 0,
-            no_inter_layer_pred_flag: flags & 0x40 != 0,
-            use_ref_base_pic_flag: flags & 0x20 != 0,
-            store_base_rep_flag: flags & 0x10 != 0,
-            is_tl_switching_point: flags & 0x08 != 0,
-            reserved: flags & 0x07,
+            group_id: body[GROUP_ENTRY_GROUP_ID_BYTE],
+            primary_group_id: body[GROUP_ENTRY_PRIMARY_ID_BYTE],
+            is_tier_idr: idr != 0,
+            no_inter_layer_pred_flag: no_inter != 0,
+            use_ref_base_pic_flag: ref_base != 0,
+            store_base_rep_flag: store_base != 0,
+            is_tl_switching_point: switching != 0,
+            reserved: narrow8(reserved)?,
             tl_switching_distance: body[GROUP_ENTRY_DISTANCE_BYTE],
             children: Vec::new(),
         };
@@ -1339,17 +1532,25 @@ impl ScalableGroupEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len()?;
         need_out(buf, need, "ScalableGroupEntry")?;
-        buf[0] = self.group_id;
-        buf[1] = self.primary_group_id;
-        buf[GROUP_ENTRY_FLAGS_BYTE] = (u8::from(self.is_tier_idr) << 7)
-            | (u8::from(self.no_inter_layer_pred_flag) << 6)
-            | (u8::from(self.use_ref_base_pic_flag) << 5)
-            | (u8::from(self.store_base_rep_flag) << 4)
-            | (u8::from(self.is_tl_switching_point) << 3)
-            | maybe_reserved(self.reserved, 0x07, "scif")?;
+        buf[GROUP_ENTRY_GROUP_ID_BYTE] = self.group_id;
+        buf[GROUP_ENTRY_PRIMARY_ID_BYTE] = self.primary_group_id;
+        write_fields(
+            &mut buf[GROUP_ENTRY_FLAGS_BYTE..GROUP_ENTRY_FLAGS_BYTE + U8_LEN],
+            &[
+                (u64::from(self.is_tier_idr), FLAG_BITS),
+                (u64::from(self.no_inter_layer_pred_flag), FLAG_BITS),
+                (u64::from(self.use_ref_base_pic_flag), FLAG_BITS),
+                (u64::from(self.store_base_rep_flag), FLAG_BITS),
+                (u64::from(self.is_tl_switching_point), FLAG_BITS),
+                (u64::from(self.reserved), GROUP_ENTRY_RESERVED_BITS),
+            ],
+            "scif flags",
+        )?;
         buf[GROUP_ENTRY_DISTANCE_BYTE] = self.tl_switching_distance;
         if self.group_id != self.primary_group_id && !self.children.is_empty() {
-            return Err(Error::InvalidInput("scif non-primary entry cannot carry children"));
+            return Err(Error::InvalidInput(
+                "scif non-primary entry cannot carry children",
+            ));
         }
         let mut at = SCIF_FIXED_LEN;
         for c in &self.children {
@@ -1412,13 +1613,17 @@ impl MultiviewGroupEntry {
     /// Parse an `mvif` entry body (B.2.11.3).
     pub fn parse(body: &[u8]) -> Result<Self> {
         need_in(body, MVIF_FIXED_LEN, "mvif")?;
-        let flags = body[GROUP_ENTRY_FLAGS_BYTE];
+        let [high, switching, low] = read_fields(
+            &body[GROUP_ENTRY_FLAGS_BYTE..GROUP_ENTRY_FLAGS_BYTE + U8_LEN],
+            [MVIF_HIGH_RESERVED_BITS, FLAG_BITS, MVIF_LOW_RESERVED_BITS],
+            "mvif flags",
+        )?;
         let entry = Self {
-            group_id: body[0],
-            primary_group_id: body[1],
-            reserved_high: flags >> 4,
-            is_tl_switching_point: flags & 0x08 != 0,
-            reserved_low: flags & 0x07,
+            group_id: body[GROUP_ENTRY_GROUP_ID_BYTE],
+            primary_group_id: body[GROUP_ENTRY_PRIMARY_ID_BYTE],
+            reserved_high: narrow8(high)?,
+            is_tl_switching_point: switching != 0,
+            reserved_low: narrow8(low)?,
             tl_switching_distance: body[GROUP_ENTRY_DISTANCE_BYTE],
             children: Vec::new(),
         };
@@ -1437,17 +1642,22 @@ impl MultiviewGroupEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len()?;
         need_out(buf, need, "MultiviewGroupEntry")?;
-        if self.reserved_high > 0x0F || self.reserved_low > 0x07 {
-            return Err(Error::InvalidInput("mvif reserved bits wider than the field"));
-        }
-        buf[0] = self.group_id;
-        buf[1] = self.primary_group_id;
-        buf[GROUP_ENTRY_FLAGS_BYTE] = (self.reserved_high << 4)
-            | if self.is_tl_switching_point { 0x08 } else { 0 }
-            | self.reserved_low;
+        buf[GROUP_ENTRY_GROUP_ID_BYTE] = self.group_id;
+        buf[GROUP_ENTRY_PRIMARY_ID_BYTE] = self.primary_group_id;
+        write_fields(
+            &mut buf[GROUP_ENTRY_FLAGS_BYTE..GROUP_ENTRY_FLAGS_BYTE + U8_LEN],
+            &[
+                (u64::from(self.reserved_high), MVIF_HIGH_RESERVED_BITS),
+                (u64::from(self.is_tl_switching_point), FLAG_BITS),
+                (u64::from(self.reserved_low), MVIF_LOW_RESERVED_BITS),
+            ],
+            "mvif flags",
+        )?;
         buf[GROUP_ENTRY_DISTANCE_BYTE] = self.tl_switching_distance;
         if self.group_id != self.primary_group_id && !self.children.is_empty() {
-            return Err(Error::InvalidInput("mvif non-primary entry cannot carry children"));
+            return Err(Error::InvalidInput(
+                "mvif non-primary entry cannot carry children",
+            ));
         }
         let mut at = MVIF_FIXED_LEN;
         for c in &self.children {
@@ -1455,13 +1665,6 @@ impl MultiviewGroupEntry {
         }
         Ok(at)
     }
-}
-
-fn maybe_reserved(value: u8, mask: u8, what: &'static str) -> Result<u8> {
-    if value & !mask != 0 {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(value)
 }
 
 macro_rules! entry_impls {

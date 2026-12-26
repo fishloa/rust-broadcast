@@ -18,7 +18,10 @@ const WHO: &str = "sample group clauses";
 /// after it (`10.6.2 Syntax` -> `10.6.2`).
 fn clause_of(line: &str) -> Option<(String, &str)> {
     let t = line.trim_start();
-    let digits: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let digits: String = t
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     if !digits.contains('.') || digits.ends_with('.') {
         return None;
     }
@@ -42,14 +45,15 @@ fn find_clauses(text: &str, code: &str) -> BTreeSet<String> {
         }
         let is_class = line.contains("class") && line.contains("Entry");
         let has_code = line.contains(&quoted_sq) || line.contains(&quoted_pad);
-        if is_class && has_code {
-            if let Some(s) = &heading {
-                let mut parts: Vec<&str> = s.split('.').collect();
-                if parts.len() >= 2 {
-                    parts.truncate(2);
-                }
-                out.insert(parts.join("."));
+        if is_class
+            && has_code
+            && let Some(s) = &heading
+        {
+            let mut parts: Vec<&str> = s.split('.').collect();
+            if parts.len() >= 2 {
+                parts.truncate(2);
             }
+            out.insert(parts.join("."));
         }
     }
     out
@@ -85,10 +89,14 @@ fn sample_group_clauses_match_the_iso_iec_14496_12_2026_transcription() {
             found.contains(*want),
             "{code}: transcription clauses {found:?} for {class}, expected {want}"
         );
-        let ty = SampleGroupType::from_fourcc(*code.as_bytes().first_chunk::<4>().expect("four bytes"));
+        let ty =
+            SampleGroupType::from_fourcc(*code.as_bytes().first_chunk::<4>().expect("four bytes"));
         // The label of the standard enum variant carries the clause.
         let label = format!("{ty:?}");
-        assert!(!label.starts_with("Other"), "{code} must be a named SampleGroupType");
+        assert!(
+            !label.starts_with("Other"),
+            "{code} must be a named SampleGroupType"
+        );
         seen += 1;
     }
     assert_eq!(seen, classes.len());
@@ -103,7 +111,9 @@ fn registered_sample_group_types_name_the_transcription_clause() {
     // The documentation of `SampleGroupType` in registered.rs carries one
     // clause number for each ISO/IEC 14496-12:2026 grouping type.
     let src = include_str!("../../src/registered.rs");
-    let start = src.find("SampleGroupType {").expect("SampleGroupType block");
+    let start = src
+        .find("SampleGroupType {")
+        .expect("SampleGroupType block");
     let block = &src[start..src[start..].find("}\n}\n").expect("end of block") + start];
     let mut checked = 0usize;
     for line in block.lines() {
@@ -121,12 +131,18 @@ fn registered_sample_group_types_name_the_transcription_clause() {
             .collect();
         let unpadded = code.trim_end_matches(' ');
         let found = find_clauses(&text, unpadded);
-        assert!(!found.is_empty(), "{code}: no entry class in the transcription");
+        assert!(
+            !found.is_empty(),
+            "{code}: no entry class in the transcription"
+        );
         assert!(
             found.contains(clause.trim_end_matches('.')),
             "{code}: registered.rs clause {clause:?} not in transcription clauses {found:?}"
         );
         checked += 1;
     }
-    assert!(checked >= 14, "only {checked} ISO/IEC 14496-12:2026 grouping types checked");
+    assert!(
+        checked >= 14,
+        "only {checked} ISO/IEC 14496-12:2026 grouping types checked"
+    );
 }
