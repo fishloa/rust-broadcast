@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An `#EXTINF` title with a `"` can be written; such a playlist parsed and then failed to render (#5286).
 - An empty `RECENTLY-REMOVED-DATERANGES` is written back (#5286).
 - `IV` and `KEYID` are written in uppercase hex digits, the form RFC 8216bis §4.2 gives a hexadecimal-sequence (#5294).
+- An `EXT-X-MAP` written before an `EXT-X-KEY` stays before it when the playlist is written again, so the key is not read as applying to the initialization section (RFC 8216bis §4.4.4.4, §4.4.4.5). The map line is kept among the segment's `pre_tags`, before its key lines, where the input had it (#5294).
 
 ## [0.11.1] - 2026-12-17
 ### Changed
