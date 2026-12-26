@@ -402,3 +402,259 @@ mod headend_preset_pins {
         );
     }
 }
+
+#[cfg(test)]
+mod seekable_discovery_tests {
+    use super::super::*;
+    use std::cell::RefCell;
+    use std::io::Cursor;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct Calls {
+        reads: usize,
+        seeks: usize,
+        bytes: u64,
+    }
+
+    struct Counting {
+        inner: Cursor<Vec<u8>>,
+        calls: Rc<RefCell<Calls>>,
+    }
+
+    fn counting(bytes: Vec<u8>) -> (Counting, Rc<RefCell<Calls>>) {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        (
+            Counting {
+                inner: Cursor::new(bytes),
+                calls: Rc::clone(&calls),
+            },
+            calls,
+        )
+    }
+
+    impl Read for Counting {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(out)?;
+            let mut calls = self.calls.borrow_mut();
+            calls.reads += 1;
+            calls.bytes += read as u64;
+            Ok(read)
+        }
+    }
+
+    impl Seek for Counting {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.calls.borrow_mut().seeks += 1;
+            self.inner.seek(to)
+        }
+    }
+
+    struct Sink {
+        bytes: Vec<u8>,
+    }
+
+    impl Emit for Sink {
+        fn append(&mut self, bytes: &[u8]) -> CliResult<()> {
+            self.bytes.extend_from_slice(bytes);
+            Ok(())
+        }
+        fn patch(&mut self, offset: u64, bytes: &[u8]) -> CliResult<()> {
+            let at = usize::try_from(offset).expect("offset");
+            if self.bytes.len() < at + bytes.len() {
+                self.bytes.resize(at + bytes.len(), 0);
+            }
+            self.bytes[at..at + bytes.len()].copy_from_slice(bytes);
+            Ok(())
+        }
+        fn side(&mut self, _: &str, bytes: &[u8]) -> CliResult<()> {
+            self.bytes.extend_from_slice(bytes);
+            Ok(())
+        }
+        fn rename_side(&mut self, _: &str, _: &str) -> CliResult<()> {
+            Ok(())
+        }
+        fn text(&mut self, text: &str) -> CliResult<()> {
+            self.bytes.extend_from_slice(text.as_bytes());
+            Ok(())
+        }
+        fn seekable(&self) -> bool {
+            true
+        }
+    }
+
+    type Facts = (String, String, String);
+
+    fn facts(specs: Vec<TrackSpec>, movie: Timescale, starts: &TrackStarts) -> Facts {
+        (
+            format!("{specs:?}"),
+            format!("{movie:?}"),
+            format!("{starts:?}"),
+        )
+    }
+
+    fn whole_pass(bytes: &[u8], container: Container, opts: &Opts) -> (Facts, u64) {
+        let (mut reader, calls) = counting(bytes.to_vec());
+        let mut collector = SpecCollector::default();
+        drive_seekable(
+            &mut reader,
+            container,
+            Some(bytes.len() as u64),
+            opts.damaged_units,
+            &mut |event, movie| {
+                collector.movie(movie);
+                collector.event(&event);
+                Ok(())
+            },
+        )
+        .expect("whole pass");
+        let specs = apply_specs(collector.specs.clone(), opts, opts.format).expect("specs");
+        let movie = movie_timescale(container, collector.movie);
+        let read = calls.borrow().bytes;
+        (facts(specs, movie, &collector.starts), read)
+    }
+
+    fn discovery(bytes: &[u8], container: Container, opts: &Opts) -> (Facts, u64) {
+        let (mut reader, calls) = counting(bytes.to_vec());
+        let (specs, movie, starts) =
+            discover_seekable(&mut reader, container, Some(bytes.len() as u64), opts)
+                .expect("discovery");
+        let read = calls.borrow().bytes;
+        (facts(specs, movie, &starts), read)
+    }
+
+    fn fragments_of(bytes: &[u8]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
+        let mut head = Vec::new();
+        let mut pairs: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut moof: Option<(u32, Vec<u8>)> = None;
+        for item in isobmff::BoxIter::new(bytes).filter_map(Result::ok) {
+            match item.four_cc() {
+                kind if kind == *b"moof" => {
+                    let tfhd = &item.bytes[32..];
+                    assert_eq!(&tfhd[4..8], b"tfhd", "one traf per fragment");
+                    let id = u32::from_be_bytes(tfhd[12..16].try_into().expect("id"));
+                    moof = Some((id, item.bytes.to_vec()));
+                }
+                kind if kind == *b"mdat" => {
+                    let (id, mut pair) = moof.take().expect("moof before mdat");
+                    pair.extend_from_slice(item.bytes);
+                    pairs.push((id, pair));
+                }
+                kind if kind == *b"ftyp" || kind == *b"moov" => head.extend_from_slice(item.bytes),
+                _ => {}
+            }
+        }
+        (head, pairs)
+    }
+
+    const FRAGMENT_FIXTURE: &str = "mp4/cmaf/av-frag.mp4";
+    const REPEATS: usize = 60;
+
+    #[test]
+    fn a_fragmented_file_is_discovered_from_its_first_fragments() {
+        let (head, pairs) = fragments_of(&test_fixtures::read(FRAGMENT_FIXTURE));
+        let mut image = head;
+        for _ in 0..REPEATS {
+            for (_, pair) in &pairs {
+                image.extend_from_slice(pair);
+            }
+        }
+        let opts = Opts::default();
+        let (whole, whole_read) = whole_pass(&image, Container::Mp4, &opts);
+        let (early, early_read) = discovery(&image, Container::Mp4, &opts);
+        assert_eq!(early, whole);
+        assert!(whole_read >= image.len() as u64);
+        assert!(
+            early_read * REPEATS as u64 <= whole_read,
+            "{early_read} bytes read of {whole_read}"
+        );
+    }
+
+    #[test]
+    fn tracks_in_separate_runs_of_fragments_are_discovered_as_a_whole_pass_does() {
+        let (head, pairs) = fragments_of(&test_fixtures::read(FRAGMENT_FIXTURE));
+        let first = pairs[0].0;
+        let mut image = head;
+        for (_, pair) in pairs.iter().filter(|(id, _)| *id == first) {
+            image.extend_from_slice(pair);
+        }
+        for (_, pair) in pairs.iter().filter(|(id, _)| *id != first) {
+            image.extend_from_slice(pair);
+        }
+        let opts = Opts::default();
+        let (whole, _) = whole_pass(&image, Container::Mp4, &opts);
+        let (early, _) = discovery(&image, Container::Mp4, &opts);
+        assert_eq!(early, whole);
+        assert_eq!(
+            early.2.matches("(2,").count(),
+            1,
+            "second track has a start"
+        );
+    }
+
+    #[test]
+    fn every_mp4_and_matroska_fixture_discovers_what_a_whole_pass_does() {
+        let opts = Opts::default();
+        let mut compared = 0;
+        let mut ended_early = 0;
+        for rel in [
+            "mp4/cmaf/av-frag.mp4",
+            "mp4/frag/h264-high.frag.mp4",
+            "mp4/frag/opus.frag.mp4",
+            "mkv/h264-aac.mkv",
+            "mkv/vp9-opus.webm",
+            "mkv/av1-opus.webm",
+            "mkv/ac3.mkv",
+        ] {
+            let bytes = test_fixtures::read(rel);
+            let container = detect_container(&bytes).expect("container");
+            let (whole, whole_read) = whole_pass(&bytes, container, &opts);
+            let (early, early_read) = discovery(&bytes, container, &opts);
+            assert_eq!(early, whole, "{rel}");
+            assert!(early_read <= whole_read, "{rel}");
+            ended_early += usize::from(early_read < whole_read);
+            compared += 1;
+        }
+        assert_eq!(compared, 7);
+        assert!(ended_early >= 1, "no fixture ended early");
+    }
+
+    #[test]
+    fn a_transport_stream_whose_track_changes_is_read_to_the_end() {
+        let bytes = test_fixtures::read("ts/h264-two-resolutions.ts");
+        let opts = Opts::default();
+        let (whole, whole_read) = whole_pass(&bytes, Container::MpegTs, &opts);
+        let (found, found_read) = discovery(&bytes, Container::MpegTs, &opts);
+        assert_eq!(found, whole);
+        assert_eq!(found_read, whole_read);
+        assert_eq!(found_read, bytes.len() as u64);
+    }
+
+    #[test]
+    fn a_window_over_the_file_cuts_its_reads_and_seeks_and_keeps_the_output() {
+        let bytes = test_fixtures::read(FRAGMENT_FIXTURE);
+        let opts = Opts::default();
+        let run = |windowed: bool| {
+            let (reader, calls) = counting(bytes.clone());
+            let mut sink = Sink { bytes: Vec::new() };
+            let len = Some(bytes.len() as u64);
+            if windowed {
+                let window = core::num::NonZeroUsize::new(READ_CHUNK_BYTES).expect("window");
+                let mut file = isobmff::driver::WindowReader::new(reader, window);
+                run_seekable(&mut file, Container::Mp4, len, &opts, &mut sink).expect("run");
+            } else {
+                let mut file = reader;
+                run_seekable(&mut file, Container::Mp4, len, &opts, &mut sink).expect("run");
+            }
+            let calls = calls.borrow();
+            (sink.bytes, calls.reads + calls.seeks)
+        };
+        let (plain_out, plain_calls) = run(false);
+        let (window_out, window_calls) = run(true);
+        assert_eq!(window_out, plain_out);
+        assert!(
+            window_calls * 4 <= plain_calls,
+            "{window_calls} calls windowed, {plain_calls} bare"
+        );
+    }
+}

@@ -87,7 +87,8 @@ lock to the next run of the same archive without releasing it.
 `fs::enforce_retention` prunes an archive no recorder writes any more.
 `fs::FsArchive` is the read half with its own parsed-playlist cache, bounded
 by the caller's `CacheLimits`, and a small index entry for every period, so a
-segment lookup reads at most one playlist however long the archive is.
+segment lookup reads at most one playlist however long the archive is. It
+lists the directory again only when that changed.
 
 ## Features
 
@@ -96,7 +97,8 @@ segment lookup reads at most one playlist however long the archive is.
 | `fs` | `fs::FsRecorder` (executes plans on `std::fs`), `fs::RecorderSlot` (the recorder's lock, backoff, handover and final flush), `fs::enforce_retention`, and `fs::FsArchive` (the read half plus a per-archive parsed-playlist cache bounded by the caller). Blocking. |
 
 The core is `std` but performs no I/O. No tokio, tracing, metrics, serde or
-JSON, and no clock reads: every instant is an argument.
+JSON, and no clock reads: every instant is an argument (with `fs`, the archive
+reader compares the directory's modification time with the system clock).
 
 ## Quick start
 

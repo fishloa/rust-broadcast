@@ -602,3 +602,45 @@ fn the_receiver_lists_the_paths_it_holds() {
     paths.sort_unstable();
     assert_eq!(paths, ["/live/a.m4s", "/live/b.m4s"]);
 }
+
+#[test]
+fn a_restart_after_a_refusal_sends_the_init_and_current_media_first_under_new_names() {
+    let mut s = sender();
+    s.on_init(Bytes::from_static(b"init"), at(0));
+    s.on_segment(seg(1), at(0));
+    let request = s.poll(at(0)).unwrap();
+    s.on_response(request.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
+    assert!(s.is_stopped());
+    s.on_segment(seg(2), at(1));
+    s.restart();
+    assert!(!s.is_stopped());
+    assert!(s.poll(at(2)).is_none(), "what waited before is forgotten");
+    s.on_init(Bytes::from_static(b"init"), at(3));
+    s.on_segment(seg(3), at(3));
+    let names = drain_ok(&mut s, at(3));
+    assert_eq!(names, ["init-2.init", "segment-3.m4s", "live.m3u8"]);
+    let playlist = s.render_playlist();
+    assert!(playlist.contains("init-2.init"), "{playlist}");
+    assert!(playlist.contains("#EXT-X-DISCONTINUITY"), "{playlist}");
+    assert!(!playlist.contains("segment-1.m4s"), "{playlist}");
+}
+
+#[test]
+fn a_restart_of_a_running_session_changes_nothing() {
+    let mut s = sender();
+    s.on_segment(seg(1), at(0));
+    s.restart();
+    assert_eq!(drain_ok(&mut s, at(0)), ["segment-0.m4s", "live.m3u8"]);
+}
+
+#[test]
+fn an_init_the_receiver_refused_is_sent_again_with_the_next_segment() {
+    let mut s = sender();
+    s.on_init(Bytes::from_static(b"init"), at(0));
+    let request = s.poll(at(0)).unwrap();
+    s.on_response(request.id, &ResponseHead::new(StatusCode::NOT_FOUND), at(0));
+    assert!(!s.is_stopped());
+    s.on_init(Bytes::from_static(b"init"), at(1));
+    let again = s.poll(at(1)).expect("the init goes up again");
+    assert!(name(&again).ends_with(".init"), "{}", name(&again));
+}
