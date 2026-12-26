@@ -309,13 +309,13 @@ pub mod oma_drm;
 pub mod onvif_export;
 pub mod operating_points;
 pub mod opus;
+#[cfg(doc)]
+pub mod pages;
 pub mod pcm;
 pub mod piff;
 pub mod plan;
 pub mod quicktime;
 pub mod reader;
-#[cfg(doc)]
-pub mod pages;
 pub mod region;
 pub mod registered;
 pub mod registry;

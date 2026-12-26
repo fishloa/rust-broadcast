@@ -376,10 +376,10 @@ pub mod descriptors;
 #[cfg(feature = "jiff")]
 pub mod epg;
 pub mod error;
-pub(crate) mod preset_units;
-pub mod quality_access_unit;
 #[cfg(doc)]
 pub mod pages;
+pub(crate) mod preset_units;
+pub mod quality_access_unit;
 mod registry_names;
 pub mod services;
 pub mod sub_table;
