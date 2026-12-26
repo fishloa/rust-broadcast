@@ -1869,31 +1869,31 @@ impl ProgramSegmenter {
                 follower.serve_at(declared(gap.level), declared(dts))
             }
             None => {
-                let ticks = declared(gap.ticks);
-                if let AnySegmenter::Fmp4(seg) = &self.seg
-                    && let Some(lasts) = self.leading_time(track_id, gap.ticks)
-                {
-                    let (_, open) = seg.next_sequence_numbers();
-                    *self.without_media.entry(open).or_default() += lasts;
-                }
-                self.seg
-                    .leave_gap(track_id, u64::try_from(ticks).unwrap_or(0))
+                let ticks = u64::try_from(declared(gap.ticks)).unwrap_or(0);
+                self.pass_time(track_id, ticks)
             }
         }
     }
 
-    /// `ticks` of the track the segments are timed by, or `None` for another.
-    fn leading_time(&self, track_id: TrackId, ticks: i64) -> Option<Duration> {
-        let tracks = &self.published_tracks;
-        let video = tracks.iter().find(|t| t.config.is_video());
-        let audio = || {
-            tracks
-                .iter()
-                .find(|t| t.config.audio_sample_rate().is_some())
-        };
-        let leads = video.or_else(audio).filter(|t| t.track_id == track_id)?;
-        let nanos = rescale_i64(ticks, leads.timescale, Timescale::NANOS, Rounding::Nearest);
-        Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+    /// The track has no media for `ticks` of its declared timescale.
+    fn pass_time(&mut self, track_id: TrackId, ticks: u64) -> transmux::Result<()> {
+        if let AnySegmenter::Fmp4(seg) = &self.seg
+            && let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id)
+        {
+            let moved = self.timescale_moves.get(&track_id);
+            let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
+            let nanos = rescale_u64(ticks, scale, Timescale::NANOS, Rounding::Nearest);
+            let (_, open) = seg.next_sequence_numbers();
+            *self.without_media.entry(open).or_default() += Duration::from_nanos(nanos);
+        }
+        self.seg.leave_gap(track_id, ticks)
+    }
+
+    /// The track whose durations are those of the segments.
+    fn timed_by(&self) -> Option<&TrackSpec> {
+        let mut tracks = self.published_tracks.iter();
+        let video = tracks.clone().find(|t| t.config.is_video());
+        video.or_else(|| tracks.find(|t| t.config.audio_sample_rate().is_some()))
     }
 
     /// Anchor the media timeline on `sample` and push it through the
@@ -1955,8 +1955,14 @@ impl ProgramSegmenter {
             }
         }
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(track_id, sample) {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
+            if matches!(e, transmux::Error::LimitExceeded(_))
+                && let Err(e) = self.pass_time(track_id, u64::from(lasts))
+            {
+                tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
+            }
         }
     }
 
