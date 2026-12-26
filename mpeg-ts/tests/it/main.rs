@@ -12,4 +12,5 @@ mod section_crc_ok;
 mod section_edge;
 mod section_reassembler_pusi_pointer;
 mod si_mux_api;
+mod transport_priority;
 mod tsduck_simux_oracle;

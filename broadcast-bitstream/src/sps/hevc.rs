@@ -1103,6 +1103,7 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         aspect_ratio: vui_colour.aspect_ratio,
         overscan_appropriate: vui_colour.overscan_appropriate,
         video_signal: vui_colour.video_signal,
+        hrd: vui_colour.hrd.take(),
     };
 
     Ok((
@@ -1132,13 +1133,18 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
 /// return the fixed-rate value for `HighestTid` (index `max_sub_layers_minus1`):
 /// `Some(elemental_duration_in_tc_minus1[HighestTid] + 1)` when
 /// `fixed_pic_rate_within_cvs_flag[HighestTid]` is 1 (inferred from
-/// `fixed_pic_rate_general_flag`), else `None`.
+/// `fixed_pic_rate_general_flag`), else `None`, with the CPBs of `HighestTid`.
 #[cfg(feature = "hevc")]
-pub(super) fn parse_hevc_hrd(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Option<u32>> {
+pub(super) fn parse_hevc_hrd(
+    r: &mut BitReader,
+    max_sub_layers_minus1: u8,
+) -> Result<(Option<u32>, HrdParameters)> {
     // commonInfPresentFlag == 1
     let nal_hrd = r.read_flag("nal_hrd_parameters_present_flag")?;
     let vcl_hrd = r.read_flag("vcl_hrd_parameters_present_flag")?;
     let mut sub_pic = false;
+    let mut bit_rate_scale = 0;
+    let mut cpb_size_scale = 0;
     if nal_hrd || vcl_hrd {
         sub_pic = r.read_flag("sub_pic_hrd_params_present_flag")?;
         if sub_pic {
@@ -1147,8 +1153,8 @@ pub(super) fn parse_hevc_hrd(r: &mut BitReader, max_sub_layers_minus1: u8) -> Re
             let _ = r.read_flag("sub_pic_cpb_params_in_pic_timing_sei_flag")?;
             let _ = r.read_bits(U5_BITS, "dpb_output_delay_du_length_minus1")?;
         }
-        let _ = r.read_bits(U4_BITS, "bit_rate_scale")?;
-        let _ = r.read_bits(U4_BITS, "cpb_size_scale")?;
+        bit_rate_scale = r.read_bits(U4_BITS, "bit_rate_scale")?;
+        cpb_size_scale = r.read_bits(U4_BITS, "cpb_size_scale")?;
         if sub_pic {
             let _ = r.read_bits(U4_BITS, "cpb_size_du_scale")?;
         }
@@ -1159,6 +1165,7 @@ pub(super) fn parse_hevc_hrd(r: &mut BitReader, max_sub_layers_minus1: u8) -> Re
 
     let max_idx = max_sub_layers_minus1 as usize;
     let mut result: Option<u32> = None;
+    let mut hrd = HrdParameters::default();
     for i in 0..=max_idx {
         let general = r.read_flag("fixed_pic_rate_general_flag")?;
         let within = if general {
@@ -1192,14 +1199,22 @@ pub(super) fn parse_hevc_hrd(r: &mut BitReader, max_sub_layers_minus1: u8) -> Re
             }
             cpb_cnt = cpb_cnt_minus1 + 1;
         }
-        if nal_hrd {
-            parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic)?;
-        }
-        if vcl_hrd {
-            parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic)?;
+        let scales = (bit_rate_scale, cpb_size_scale);
+        let nal = if nal_hrd {
+            Some(parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic, scales)?)
+        } else {
+            None
+        };
+        let vcl = if vcl_hrd {
+            Some(parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic, scales)?)
+        } else {
+            None
+        };
+        if i == max_idx {
+            hrd = HrdParameters { nal, vcl };
         }
     }
-    Ok(result)
+    Ok((result, hrd))
 }
 
 #[cfg(feature = "hevc")]
@@ -1207,17 +1222,26 @@ pub(super) fn parse_hevc_sub_layer_hrd(
     r: &mut BitReader,
     cpb_cnt: u64,
     sub_pic: bool,
-) -> Result<()> {
+    (bit_rate_scale, cpb_size_scale): (u64, u64),
+) -> Result<Vec<CpbSpec>> {
+    let mut cpbs = Vec::new();
     for _ in 0..cpb_cnt {
-        let _ = r.read_ue("bit_rate_value_minus1")?;
-        let _ = r.read_ue("cpb_size_value_minus1")?;
+        let bit_rate_value_minus1 = r.read_ue("bit_rate_value_minus1")?;
+        let cpb_size_value_minus1 = r.read_ue("cpb_size_value_minus1")?;
         if sub_pic {
             let _ = r.read_ue("cpb_size_du_value_minus1")?;
             let _ = r.read_ue("bit_rate_du_value_minus1")?;
         }
-        let _ = r.read_flag("cbr_flag")?;
+        let cbr = r.read_flag("cbr_flag")?;
+        cpbs.extend(CpbSpec::from_syntax(
+            bit_rate_value_minus1,
+            bit_rate_scale,
+            cpb_size_value_minus1,
+            cpb_size_scale,
+            cbr,
+        ));
     }
-    Ok(())
+    Ok(cpbs)
 }
 
 /// Walk the H.265 SPS syntax (ITU-T H.265 §7.3.2.2.1) from
@@ -1254,6 +1278,8 @@ pub(super) fn parse_hevc_sps_to_vui_timing(
 #[cfg(feature = "hevc")]
 #[derive(Default)]
 pub(super) struct HevcVuiColour {
+    /// `hrd_parameters()` of the VUI, when complete.
+    hrd: Option<HrdParameters>,
     /// `aspect_ratio_idc` (+ `sar_*` when `EXTENDED_SAR`).
     aspect_ratio: Option<AspectRatioIdc>,
     /// `overscan_appropriate_flag`, `None` when its flag is 0.
@@ -1446,7 +1472,9 @@ pub(super) fn read_hevc_vui(
         // vui_hrd_parameters_present_flag  u(1)
         let hrd_present = r.read_flag("vui_hrd_parameters_present_flag")?;
         let hrd_fixed = if hrd_present {
-            parse_hevc_hrd(r, sps_max_sub_layers_minus1)?
+            let (fixed, hrd) = parse_hevc_hrd(r, sps_max_sub_layers_minus1)?;
+            colour.hrd = Some(hrd);
+            fixed
         } else {
             None
         };
