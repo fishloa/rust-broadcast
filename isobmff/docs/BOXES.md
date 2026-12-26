@@ -9,7 +9,7 @@ What the [`isobmff`](https://github.com/fishloa/rust-broadcast/blob/main/isobmff
 
 - **1100** four-character codes and identifier values are typed, across 30 MP4 Registration Authority tables (`isobmff::coverage::mp4ra`, each with a proof in `tests/it/mp4ra.rs`).
 - **176** registry box types are in `isobmff::coverage::TYPED_BOXES`, each with a parse proof (`tests/it/coverage.rs`).
-- **1008** public structs and enums are declared in the crate; **131** of them carry fields or variants and have both a read and a write path.
+- **1008** public structs and enums are declared in the crate; **140** of them carry fields or variants and have both a read and a write path.
 - 58 typed codes are in no MP4RA table (a vendor or specification-only code); the pages mark each.
 - 13 codes are typed from the specification alone, because no real file carrying them was available: `ID32`, `av3a`, `avst`, `ccid`, `cstb`, `cuvv`, `cvru`, `evti`, `g719`, `lrcu`, `suep`, `v3cC`, `wmpi`.
 

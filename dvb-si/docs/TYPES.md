@@ -11,7 +11,7 @@ What the [`dvb-si`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/R
 - **246** descriptor types in total: 118 by `descriptor_tag`, 30 by `descriptor_tag_extension`, 24 MPEG-2 extension bodies, 21 in the AIT scope, 15 in the INT scope, 13 in the UNT scope, 3 in the RNT scope, 11 in the data-carousel scope and 11 private descriptors that a caller opts into by `private_data_specifier`.
 - **12** carousel and BIOP message types with both a read and a write path (DSM-CC sections, DSI/DII/DDB, BIOP messages, IOR).
 - **129** coded values are typed as enums with a `name()` label and `Display` (service types, stream types, running status, charsets, linkage types, and so on).
-- 14 of the table and descriptor types hold their whole body as bytes (the standard leaves it to another specification); each is marked in its row.
+- 16 of the table and descriptor types hold their whole body as bytes (the standard leaves it to another specification); each is marked in its row.
 
 | Page | Covers | Rows |
 |---|---|---|

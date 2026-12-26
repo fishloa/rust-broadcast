@@ -108,6 +108,12 @@ def split_top(body: str) -> list[str]:
     i = 0
     while i < len(body):
         c = body[i]
+        if c == "/" and body.startswith("//", i):
+            j = body.find("\n", i)
+            j = len(body) if j == -1 else j
+            cur.append(body[i:j])
+            i = j
+            continue
         if c in "<([{":
             depth += 1
         elif c in ">)]}":
