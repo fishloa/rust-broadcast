@@ -438,7 +438,11 @@ impl Session {
             self.drain_source();
             self.settle_buffer();
         }
-        self.events.pop_front()
+        let event = self.events.pop_front();
+        if matches!(event, Some(Event::Sample { .. })) {
+            self.encoding_refused = false;
+        }
+        event
     }
 
     /// Response callback; `now` is the host clock when the response head arrived.
@@ -455,13 +459,11 @@ impl Session {
         }
         self.now_us = now_us;
         if status.is_success() {
-            match crate::content_encoding::refused(headers) {
-                Some(encoding) if self.is_pull_conn(conn) => {
-                    self.refuse_encoded(conn, encoding, now);
-                    return;
-                }
-                Some(_) => {}
-                None => self.encoding_refused = false,
+            if let Some(encoding) = crate::content_encoding::refused(headers)
+                && self.is_pull_conn(conn)
+            {
+                self.refuse_encoded(conn, encoding, now);
+                return;
             }
         }
         if let Some(h) = self.adaptive.as_mut() {

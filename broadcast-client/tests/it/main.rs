@@ -3,6 +3,7 @@
 mod support;
 
 mod audit_1484;
+mod content_encoding;
 mod audit_1484_sources;
 mod audit_1492;
 mod audit_1492_hls;
