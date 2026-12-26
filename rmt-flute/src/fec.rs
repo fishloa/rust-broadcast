@@ -1,10 +1,10 @@
 //! FEC Building Block — Block Partitioning Algorithm (RFC 5052 §9.1).
 //!
-//! RFC 5052 §9 says FEC Schemes and CDPs should prefer these algorithms over
-//! scheme- or protocol-specific ones where fitting, and defines exactly one
-//! concrete *algorithm*: how to split an `L`-octet
-//! transport object into `N` source blocks of near-equal length,
-//! given a maximum source block length `B` (symbols) and an encoding symbol
+//! RFC 5052 §9 asks FEC Schemes and CDPs to use these algorithms rather than
+//! scheme- or protocol-specific ones where appropriate, and defines exactly
+//! one concrete *algorithm*: how to split an `L`-octet
+//! transport object into `N` source blocks of equal length as far as the
+//! arithmetic allows, given a maximum source block length `B` (symbols) and an encoding symbol
 //! length `E` (octets). [`SourceBlockPartition`] is that algorithm — see
 //! `private/specs-verified/ietf/rmt-flute/fec.md` §5/§9 for the full transcription and for why this module
 //! stops there rather than reproducing any FEC-scheme-specific FEC Payload ID
