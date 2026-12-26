@@ -1060,12 +1060,19 @@ struct Front {
     at: Option<Instant>,
 }
 
-/// What a Part or Segment was asked for by, and what decrypts the answer.
+/// What a Part or Segment was asked for by, and what reads the answer.
 #[derive(PartialEq, Eq)]
 struct Asked {
     url: Url,
     byte_range: Option<ByteRange>,
+    read_by: ReadBy,
+}
+
+/// What decrypts a Part or Segment, and its Media Initialization Section.
+#[derive(PartialEq, Eq)]
+struct ReadBy {
     key: Option<(Url, [u8; BLOCK_LEN])>,
+    init: Option<(Url, Option<ByteRange>)>,
 }
 
 impl core::fmt::Debug for Asked {
@@ -1362,9 +1369,9 @@ pub struct HlsClient {
     withdrawn: BTreeMap<ResourceId, Asked>,
     /// When a restart last asked for a number by another URI.
     renamed_at: Option<Instant>,
-    /// What was asked for again because the last restart withdrew it.
+    /// The Segments asked for again because the last restart withdrew them.
     asked_again: BTreeSet<ResourceId>,
-    /// The longest time between two renames in which media asked for again did not come.
+    /// The time between two renames in which a Segment asked for again did not come.
     outpaced: Option<Duration>,
 }
 
@@ -1609,19 +1616,24 @@ impl HlsClient {
 
     fn asked(&self, id: ResourceId) -> Option<Asked> {
         let (url, byte_range) = self.resource_requests.get(&id)?.clone();
-        let crypto = resource_msn(&id).and_then(|msn| self.segment_crypto.get(&msn));
-        let key = crypto.and_then(|c| Some((self.key_urls.get(&c.key_id)?.clone(), c.iv)));
+        let msn = resource_msn(&id)?;
+        let crypto = self.segment_crypto.get(&msn);
+        let slot = self.msn_init.get(&msn).and_then(|id| self.inits.get(id));
         Some(Asked {
             url,
             byte_range,
-            key,
+            read_by: ReadBy {
+                key: crypto.and_then(|c| Some((self.key_urls.get(&c.key_id)?.clone(), c.iv))),
+                init: slot.map(|slot| (slot.url.clone(), slot.byte_range)),
+            },
         })
     }
 
     /// Keep in [`Self::withdrawn`] only the fetches whose number the new timeline asks for by
     /// another name, and none when names changed lately too: they change with every playlist.
     /// Names that change again before what was withdrawn for the last change came would keep
-    /// all media out: from then on an answer by an older name is good, unless its key changed.
+    /// all media out: from then on an answer by an older name is good, unless its key or its
+    /// `EXT-X-MAP` changed. Only a Segment shows it: a Part is late whenever it is slow.
     fn settle_withdrawn(&mut self, target_duration: u32, now: Option<Instant>) {
         let mut withdrawn = core::mem::take(&mut self.withdrawn);
         let late = withdrawn.keys().any(|id| self.asked_again.contains(id));
@@ -1638,13 +1650,20 @@ impl HlsClient {
         }
         let mut outpaced = elapsed.is_some() && elapsed <= self.outpaced;
         if late {
-            self.outpaced = self.outpaced.max(elapsed);
+            self.outpaced = elapsed;
             outpaced = true;
         }
         if outpaced {
-            withdrawn.retain(|id, was| self.asked(*id).is_some_and(|asked| asked.key != was.key));
+            withdrawn.retain(|id, was| {
+                self.asked(*id)
+                    .is_some_and(|asked| asked.read_by != was.read_by)
+            });
         }
-        self.asked_again = withdrawn.keys().copied().collect();
+        self.asked_again = withdrawn
+            .keys()
+            .filter(|id| matches!(id, ResourceId::Segment { .. }))
+            .copied()
+            .collect();
         self.withdrawn = withdrawn;
     }
 
