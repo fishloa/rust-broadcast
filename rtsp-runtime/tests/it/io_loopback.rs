@@ -260,6 +260,28 @@ async fn tls_full_session_over_loopback() {
     );
 }
 
+/// The key inside the committed PKCS#8 file is a PKCS#1 one, as an `RSA PRIVATE KEY` PEM holds it.
+#[cfg(feature = "tls")]
+#[tokio::test]
+async fn an_identity_takes_a_pkcs1_key() {
+    use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots, TlsServerConfig};
+    const PKCS8_RSA_HEADER_LEN: usize = 26;
+
+    let cert_der = test_fixtures::read("tls/localhost-cert.der");
+    let pkcs1 = test_fixtures::read("tls/localhost-key.der")[PKCS8_RSA_HEADER_LEN..].to_vec();
+    let identity = TlsIdentity::new(vec![cert_der.clone()], pkcs1);
+    let server_config = TlsServerConfig::new(identity.clone());
+    let client_config =
+        TlsClientConfig::new(TlsRoots::Certificates(vec![cert_der])).with_client_identity(identity);
+    let (near, far) = tokio::io::duplex(1 << 16);
+    let (client, server) = tokio::join!(
+        rtsp_runtime::tls::connect(near, "localhost", &client_config),
+        rtsp_runtime::tls::accept(far, &server_config),
+    );
+    client.expect("client identity");
+    server.expect("server identity");
+}
+
 // ---------------------------------------------------------------------------
 // 5. A stray response for an abandoned request must not win over the real one.
 // ---------------------------------------------------------------------------
