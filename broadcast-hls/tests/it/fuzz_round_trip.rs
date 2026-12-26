@@ -129,3 +129,24 @@ fn an_absent_part_hold_back_parses_as_absent_and_a_low_one_is_raised() {
     let held = low.low_latency.expect("low latency").part_hold_back;
     assert_eq!(held.map(|h| h.get()), Some(6.0));
 }
+
+#[test]
+fn diagnostics_of_a_bad_report_and_a_dangling_tag_round_trip_in_one_order() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:2,\n#EXT-X-PRELOAD-HINT:TYPE=PART\n",
+    );
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:2,\n#EXT-X-RENDITION-REPORT:URI=\"x\",LAST-MSN=x\n",
+    );
+}
+
+/// The `hls_playlist` fuzz target's artifact, verbatim: a broken rendition
+/// report is kept in `extra_tags` and reported, while a dangling `#EXTINF`
+/// stays with the open segment; rendering moves the kept report into the
+/// header, so the two diagnostics' wire order swaps.
+#[test]
+fn the_hls_playlist_fuzz_artifact_round_trips() {
+    let bytes: &[u8] = b"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n#EXT-X-ME271.mp4\n#EXT-X-PART:DURATION=2.00004,INDEPENDENT=YES,URI=\"filePart272.0.mp4DURATION=0.50001,URI=\"filePart272.1.mp4\"\n#EXTINF:2.50005,\x01\x00\x00\x00\x00\x00\x00\x00uence272.mp4\n#ON=2.00004,I\x01\x00\x00\x00\x00\x00\x00\x0fNDEPENDENT=Y\x00\x00\x00\x00\x00\x00\x00\x1ami\x05Roll274.0.mp4\"\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"midRoll274.1.mp4\"\n#EXT-X-RENDITION-REPORT:URI\x01-=\"/1M/LL-HLS.m3u8\",LAST-MSN=274,LAST-PART=1\n";
+    let text = core::str::from_utf8(bytes).expect("artifact is UTF-8");
+    assert_round_trips(text);
+}

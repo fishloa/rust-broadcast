@@ -1023,7 +1023,7 @@ impl MediaPlaylist {
             })
         };
 
-        diagnostics.sort_by_key(|diagnostic| diagnostic.line_no);
+        diagnostics.sort_by(|a, b| (a.kind.name(), a.line_no).cmp(&(b.kind.name(), b.line_no)));
 
         if !reports_at_own_edge.is_empty() {
             let listed = skip
