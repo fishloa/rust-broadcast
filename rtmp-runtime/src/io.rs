@@ -168,7 +168,7 @@ struct Driver<S, T: RtmpSession> {
     /// Started when a servicing wait leaves bytes unwritten, so a peer that
     /// never reads cannot hold the connection past `timeouts.write`; kept here
     /// because the waiting future is cancelled and recreated by the caller.
-    stall: Option<Pin<Box<Sleep>>>,
+    stall: Option<Instant>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
@@ -266,6 +266,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
         if self.closed {
             return Err(closed_error());
         }
+        let mut timer: Option<Pin<Box<Sleep>>> = None;
         let result = poll_fn(|cx| {
             loop {
                 match Pin::new(&mut self.framed).poll_next(cx) {
@@ -286,6 +287,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
             match Pin::new(&mut self.framed).poll_flush(cx) {
                 Poll::Ready(Ok(())) => {
                     self.stall = None;
+                    timer = None;
                     if until_flushed {
                         Poll::Ready(Ok(()))
                     } else {
@@ -295,10 +297,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
                 Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
                 Poll::Pending => {
                     let write = self.timeouts.write;
-                    let stall = self.stall.get_or_insert_with(|| {
-                        Box::pin(tokio::time::sleep_until(Instant::now() + write))
-                    });
-                    match stall.as_mut().poll(cx) {
+                    let deadline = *self.stall.get_or_insert_with(|| Instant::now() + write);
+                    let timer =
+                        timer.get_or_insert_with(|| Box::pin(tokio::time::sleep_until(deadline)));
+                    match timer.as_mut().poll(cx) {
                         Poll::Ready(()) => Poll::Ready(Err(timed_out("write"))),
                         Poll::Pending => Poll::Pending,
                     }
