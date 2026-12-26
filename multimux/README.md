@@ -3,7 +3,16 @@
 [![Crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux)
 [![docs.rs](https://img.shields.io/docsrs/multimux)](https://docs.rs/multimux)
 
-Multi-input, multi-output live repackaging HTTP origin. It builds tokio+axum servers over `media-plane` trunks and cursors, drives RTSP, RTMP, SRT, HLS, DASH and Smooth ingest sessions, and renders HLS/DASH/Smooth manifests from segment summaries. The `multimux-cli` binary consumes it; this crate is `std` only and defines no wire format.
+Multi-input, multi-output live repackaging HTTP origin. It builds tokio+axum servers over `media-plane` trunks and cursors, drives RTSP, RTMP, SRT, HLS, DASH and Smooth ingest sessions, and renders HLS/DASH/Smooth manifests from segment summaries. The crate also ships the `multimux` program (feature `cli`); this crate is `std` only and defines no wire format.
+
+## Install the program
+
+```bash
+cargo install multimux
+multimux --rtsp rtsp://cam.local/stream --name cam1
+```
+
+Flags, config files and examples: [the program's guide](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PROGRAM.md).
 
 ## Quickstart
 
@@ -45,7 +54,14 @@ Support: `error`, `registry`, `prometheus`, `redact`.
 
 ## Features
 
-`tls` (default) for `rtsps://` sources and `rtsps://` and `rtmps://` push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them; `whip` and `whep` for WebRTC ingest and playback.
+All four are on by default, so `cargo install multimux` gives the whole program. A program that embeds the library takes `default-features = false` and names what it needs.
+
+| Feature | Adds |
+|---|---|
+| `cli` | the `multimux` program: command line and logging subscriber (`clap`, `tracing-subscriber`) |
+| `tls` | `rtsps://` sources, `rtsps://` and `rtmps://` push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them |
+| `whip` | the WHIP input (WebRTC ingest) |
+| `whep` | the WHEP output (WebRTC playback) |
 
 ## Spec citations
 

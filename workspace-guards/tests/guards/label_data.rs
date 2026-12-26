@@ -4,12 +4,11 @@
 
 use crate::label::{Crate, Matcher, Scope};
 
-/// Members with no `src/lib.rs` (pure binaries: `dvb-tools`, `multimux-cli`) or no
+/// Members with no `src/lib.rs` (pure binaries: `dvb-tools`) or no
 /// public enums in `src/` (`dvb-stream`: async stream adapters + a stats struct;
 /// `test-alloc`, `test-fixtures`: shared test helpers).
 pub const EXEMPT: &[&str] = &[
     "dvb-tools",
-    "multimux-cli",
     "dvb-stream",
     "isobmff-tokio",
     // A worked example of extending `isobmff` from outside: two private wire
@@ -197,6 +196,14 @@ pub const TABLE: &[Crate] = &[
             // Data-carrying ADT: one substream's channel-coded, A-JOC or
             // object syntax (TS 103 190-2 §6.2.1.6), not a spec label.
             "Ac4SubstreamKind",
+            // Data-carrying ADTs of the same TOC: which speakers or objects a
+            // substream carries (§6.2.1.10, §6.2.1.11), a trim configuration
+            // and a downmix path with its gain (§6.2.8), not spec labels.
+            "Ac4BedObjectAssignment",
+            "Ac4BedAssignment",
+            "Ac4ObjectAssignment",
+            "Ac4TrimConfig",
+            "Ac4DownmixGain",
             // Data-carrying ADT: one AV1 `OBU_METADATA` payload as the
             // CLL, MDCV or ITU-T T.35 body it carries (AV1 §5.8.1), not a
             // spec label.
@@ -956,6 +963,7 @@ pub const TABLE: &[Crate] = &[
         skip: &[
             // errors + dispatch wrappers / tag enums
             "Error",
+            "Ac4Dsi",
             "AnyDescriptor",
             "AnyAitDescriptor",
             "AnyIntDescriptor",
@@ -992,6 +1000,13 @@ pub const TABLE: &[Crate] = &[
             "LinkageData",
             "FormatSpecifier",
             "IdSelector",
+            // Typed content or the bytes that do not parse, of the Muxcode and
+            // MPEG-4 audio extension descriptors.
+            "MuxCodeTable",
+            "AudioConfig",
+            // The selector of a `data_broadcast_descriptor`, one payload type
+            // per `data_broadcast_id`.
+            "Selector",
             "CridLocation",
             "DepthRangeBody",
             "ImageIconBody",

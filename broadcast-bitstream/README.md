@@ -58,7 +58,7 @@ assert_eq!(iter_annexb_nals(&back).count(), 3);
 ## What it does
 
 - Video: H.264, H.265 and H.266 NAL units, sequence parameter sets, H.264 and H.265 slice headers, interlace and HDR facts; AV1 OBUs and headers; VP9 frame headers and superframes; MPEG-2 video sequence headers.
-- Audio: AAC (`AudioSpecificConfig`, ADTS), AC-3/E-AC-3, AC-4, DTS core, MPEG-H MHAS, MPEG-1/2/2.5 audio frame headers.
+- Audio: AAC (`AudioSpecificConfig`, ADTS), AC-3/E-AC-3, AC-4 (sync frames, the whole table of contents and the `ac4_dsi_v1` record, read and written), DTS core, MPEG-H MHAS, MPEG-1/2/2.5 audio frame headers.
 - Stream formats: Annex B scanning and conversion, an incremental access-unit splitter, RFC 6381 codec strings, ATSC A/53 captions, AFD and bar data.
 - With feature `isobmff`: `avcC`, `hvcC`, `vvcC` and audio configuration boxes built from parameter sets.
 - Damaged input does not stop a splitter: it carries on and records what it skipped as a `ParseFinding`.
@@ -68,12 +68,23 @@ The module-by-module list is in [docs/MODULES.md](https://github.com/fishloa/rus
 ## What it does not do
 
 - It never decodes or encodes samples.
-- Most parsers have no serializer. This version is facts-only for those, a recorded exception to the workspace round-trip rule (see [docs/FACTS-ONLY.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md)). `AudioSpecificConfig`, `Hdr10PlusMetadata`, AV1 OBU headers and the VP9 superframe index have byte-exact serializers.
+- Most parsers have no serializer. This version is facts-only for those, a recorded exception to the workspace round-trip rule (see [docs/FACTS-ONLY.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md)). These can be written: `AudioSpecificConfig`, ADTS headers, AC-4 sync frames, tables of contents and `dac4` records, HDR10 and HDR10+ SEI messages, AV1 OBU headers, the VP9 superframe index.
 - It does not read containers. Box syntax is `isobmff`; transport streams are `mpeg-ts`.
 
 ## Standards
 
-Cited in the module documentation of each parser: ITU-T H.264, H.265, H.266 and H.262; ISO/IEC 14496-3 (AAC), 11172-3 and 13818-3 (MPEG audio), 23008-3 (MHAS); ETSI TS 102 366 (AC-3, E-AC-3), TS 103 190-1 and -2 (AC-4), TS 102 114 (DTS); AOMedia AV1 1.0.0 with Errata 1; VP9 bitstream specification v0.6 (de facto); SMPTE ST 2094-40 (HDR10+); RFC 6381. Editions and clauses per module: [docs/STANDARDS.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md).
+| Standard | What you can use |
+|---|---|
+| H.264, H.265 | NAL units, access units, parameter sets, slice header facts, picture timing and HDR messages |
+| H.266 | NAL units, access units, sequence parameter set |
+| MPEG-2 video (H.262) | Sequence header and extensions, picture user data |
+| AV1, VP9 | OBUs and superframes, sequence and frame headers, tile positions |
+| AAC, AC-3, E-AC-3, AC-4, DTS, MPEG-1/2 audio | Frame headers, cutting into frames, decoder configuration |
+| MPEG-H audio | Packets and the configuration packet as bytes |
+| HDR10, HDR10+, AFD and bar data, ATSC A/53 captions | Metadata carried beside the pictures |
+| RFC 6381 | Codec strings for `avc1`, `hvc1`, `vvc1`, `mp4a` |
+
+Editions, what can be read and written, and what is still missing: [docs/STANDARDS.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md).
 
 ## Feature flags
 

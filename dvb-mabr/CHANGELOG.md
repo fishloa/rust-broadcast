@@ -4,6 +4,9 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `to_xml` refuses a character outside the XML 1.0 `Char` production in an attribute value or text node with `Error::XmlWrite(WriteRefusal::InvalidChar)`, instead of returning a document its own parser rejects (#5216).

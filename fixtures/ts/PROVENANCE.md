@@ -416,3 +416,21 @@ padding-only tracks 9-10 and 12-13's neighbour); the rest lose the padding sampl
   summary line identical.
 
 The private `demux-baseline.txt` is re-pinned in the private repo for the same change.
+
+## `h264-two-aac-tones.ts`, `h264-only-testsrc.ts`, `aac-only-tone.ts`
+
+Made with ffmpeg 8.1.2 from its own test sources, own work, MIT OR Apache-2.0 (#5276): 20 s of
+160x120 H.264 Main at 25 fps with a key frame every second, and two mono AAC-LC tracks a player test
+can tell apart by pitch: 440 Hz (`eng`) and 1500 Hz (`fra`). The other two files are its video and
+its first audio track alone.
+
+```
+ffmpeg -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 \
+  -f lavfi -i sine=frequency=1500:sample_rate=48000 -map 0 -map 1 -map 2 -t 20 \
+  -c:v libx264 -profile:v main -preset veryfast -b:v 40k -maxrate 60k -bufsize 60k \
+  -g 25 -keyint_min 25 -sc_threshold 0 -bf 0 -pix_fmt yuv420p -c:a aac -b:a 40k \
+  -metadata:s:a:0 language=eng -metadata:s:a:1 language=fra \
+  -flags +bitexact -fflags +bitexact h264-two-aac-tones.ts
+ffmpeg -i h264-two-aac-tones.ts -map 0:v -c copy -flags +bitexact -fflags +bitexact h264-only-testsrc.ts
+ffmpeg -i h264-two-aac-tones.ts -map 0:a:0 -c copy -flags +bitexact -fflags +bitexact aac-only-tone.ts
+```

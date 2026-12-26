@@ -17,15 +17,15 @@
 //! carry on and record what they skipped as a [`ParseFinding`] in a
 //! [`Findings`] list. This version is facts-only for the types that do not
 //! yet carry a serializer, a recorded exception to the workspace round-trip
-//! rule; [`AudioSpecificConfig`] and [`Hdr10PlusMetadata`] already
-//! round-trip.
+//! rule. What can be written, and what each structure still lacks, is in
+//! [`pages::editions`].
 //!
 //! # Reference pages
 //!
 //! - [`pages::examples`]: broadcast-bitstream examples
 //! - [`pages::facts_only`]: The facts-only exception
 //! - [`pages::modules`]: what each module holds
-//! - [`pages::editions`]: the standards and editions cited
+//! - [`pages::editions`]: what is read and written of each standard, and what is missing
 //!
 //! # Quickstart
 //!
@@ -168,7 +168,8 @@
 //!
 //! Audio: [`aac_asc`] (`AudioSpecificConfig` and ADTS, `aac`),
 //! [`ac3_syncframe`] (AC-3/E-AC-3 syncframes, `ac3`), [`ac4_syncframe`]
-//! (AC-4 sync frames, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
+//! (AC-4 sync frames, `ac4`), [`ac4_toc`] and [`ac4_dsi`] (the AC-4 table of
+//! contents, read and written, and its DSI, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
 //! (MPEG-H Audio Stream packets, `mpegh`), [`mpeg_audio`] (MPEG-1/2/2.5
 //! audio frame headers, `mpeg-audio`), [`frame`] (the shared audio sync
 //! walk).

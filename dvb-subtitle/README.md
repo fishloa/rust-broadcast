@@ -39,13 +39,15 @@ stream analysers and head-end tooling.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI EN 300 743, Digital Video Broadcasting (DVB); Subtitling systems | V1.6.1 (2018-10), checked against `private/specs-md/INDEX.md` | §6.2 PES data field (Table 3: `data_identifier` 0x20, `subtitle_stream_id` 0x00, end marker 0xFF) | Full | Trailing bytes after the last segment are kept for byte-exact round-trip; a truncated segment is reported, not refused |
-| | | §7.2.0 generic segment, Table 7 `SegmentType`; §7.2.1 display definition (0x14) with `DisplayWindow`; §7.2.2 page composition (0x10) with `PageState`; §7.2.3 region composition (0x11) with `CharacterPixelCodes`; §7.2.4 CLUT definition (0x12) (Y/Cr/Cb per ITU-R BT.601 studio range, T max + 1 transparent); §7.2.6 end of display set (0x80); stuffing (0xFF) | Full | `conformance()` reports the EN 300 743 shall rules as `broadcast_core::damage::Damage` |
-| | | §7.2.5 object data (0x13): 2/4/8-bit pixel-data sub-blocks, map tables, character strings, progressive pixel block header | Partial | Progressive pixel data is typed-opaque (compressed bytes); pixel runs are decoded on request, no rendering |
-| | | §7.2.7 disparity signalling (0x15), §7.2.8 alternative CLUT (0x16) with typed `ClutParameters` | Full | |
-| | | §5 decoder model (§5.1 page state machine, §5.2 memory, §5.3 cumulative, §5.4 rendering), §9 depth reductions, §10 defaults, §7.2.5 progressive pixel block | Partial | `decoder` module: display-set collection, epoch state machine and RGBA region output; progressive blocks inflate behind `std`; disparity signalling is parsed but not applied. PMT subtitling descriptor is in `dvb-si` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 300 743 V1.6.1 (2018-10) §6.2 | The PES data field: `data_identifier` 0x20, `subtitle_stream_id` 0x00, the segments, the end marker 0xFF (Table 3) | both | nothing (trailing bytes after the last segment are kept for byte-exact round-trip; a truncated segment is reported, not refused) |
+| ETSI EN 300 743 V1.6.1 §7.2.0 to §7.2.4, §7.2.6 | Generic segment header and segment types (Table 7), display definition with display window, page composition with page state, region composition with character pixel codes, CLUT definition (Y/Cr/Cb studio range), end of display set, stuffing | both | nothing; `conformance()` reports the shall rules as `broadcast_core::damage::Damage` |
+| ETSI EN 300 743 V1.6.1 §7.2.5 | Object data: 2, 4 and 8-bit pixel-data sub-blocks, map tables, character strings, the header of a progressive pixel block; pixel runs decode on request | both | The compressed bytes of a progressive pixel block stay bytes in the segment (the `decoder` module inflates them behind `std`) |
+| ETSI EN 300 743 V1.6.1 §7.2.7, §7.2.8 | Disparity signalling and the alternative CLUT with typed `ClutParameters` | both | nothing |
+| ETSI EN 300 743 V1.6.1 §5, §9, §10 | The `decoder` module: display-set collection, page state machine and epochs, memory and cumulative construction rules, region bitmaps as RGBA, default CLUTs and depth reductions | read | Disparity is parsed and not applied; no clock is read, so this is not a player |
+
+By design: no PMT `subtitling_descriptor` (it is in `dvb-si`). Segment types with no typed implementation parse as `AnySegment::Unknown`.
 
 Segment types with no typed implementation parse as `AnySegment::Unknown`;
 a recognised type whose typed parse fails becomes `AnySegment::Malformed`.

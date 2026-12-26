@@ -23,13 +23,14 @@
 //! (TSDuck parses TextConfig itself), `ODUpdate`, `timed_metadata_extension`,
 //! `JXS_video_descriptor`, and the three section types.
 
+use broadcast_bitstream::aac_asc::AudioObjectType;
 use broadcast_core::{Parse, Serialize};
 use dvb_si::descriptors::evc_video::EvcVideoDescriptor;
 use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
 use dvb_si::descriptors::mpeg2_ext_codecs::{ConfigurationType, MediaTypeIdc};
 use dvb_si::descriptors::mpeg2_ext_hevc::HevcTileSubstreamDetail;
 use dvb_si::descriptors::mpeg2_extension::{Mpeg2ExtensionBody, Mpeg2ExtensionDescriptor};
-use dvb_si::descriptors::mpeg4_audio_extension::Mpeg4AudioExtensionDescriptor;
+use dvb_si::descriptors::mpeg4_audio_extension::{AudioConfig, Mpeg4AudioExtensionDescriptor};
 use dvb_si::descriptors::mvc_operation_point::MvcOperationPointDescriptor;
 use dvb_si::descriptors::stereoscopic::{
     Mpeg2StereoscopicVideoFormatDescriptor, StereoscopicProgramInfoDescriptor,
@@ -164,7 +165,17 @@ fn top_level_descriptors_match_tsduck_values() {
 
     let d: Mpeg4AudioExtensionDescriptor = rt(&get(0x2E, None));
     assert_eq!(d.audio_profile_level_indications, [0x2F, 0x30]);
-    assert_eq!(d.audio_specific_config.as_deref(), Some(&[0x12, 0x10][..]));
+    let AudioConfig::Typed(asc) = d.typed_audio_specific_config() else {
+        panic!("{:?}", d.typed_audio_specific_config())
+    };
+    assert_eq!(asc.audio_object_type(), AudioObjectType::AacLc);
+    assert_eq!(asc.effective_sampling_frequency(), Some(44_100));
+    let built = Mpeg4AudioExtensionDescriptor::with_audio_specific_config(
+        d.audio_profile_level_indications.clone(),
+        &asc,
+    )
+    .unwrap();
+    assert_eq!(built, d);
 
     let d: VvcVideoDescriptor = rt(&get(0x39, None));
     assert_eq!(d.profile_idc, 1);

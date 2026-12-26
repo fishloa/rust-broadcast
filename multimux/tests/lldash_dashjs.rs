@@ -412,26 +412,11 @@ async fn dashjs_plays_on_after_a_gap_of_the_video() {
             .with_segment_capacity(test_harness::values::nz(64))
             .with_part_capacity(test_harness::values::nz(1 << 10)),
     );
-    let sound = hls_runtime::server::AudioRenditionDecl {
-        group_id: "aud".into(),
-        name: "Audio".into(),
-        language: "und".into(),
-        default: true,
-        autoselect: true,
-        channels: None,
-        uri: "audio/a0.m3u8".into(),
-        characteristics: Vec::new(),
-    };
     let config = RouteConfig::default()
         .with_target_duration(TARGET_DURATION)
         .with_part_target(Duration::from_millis(u64::from(PART_TARGET_MS)))
         .with_window_segments(GAP_WINDOW_SEGMENTS);
-    let first = transmux::audio_profile::AudioTrackSelector::Index(0);
-    let route = Arc::new(
-        RouteHandle::new(config)
-            .with_audio_renditions(vec![sound])
-            .with_audio_rendition_sources(vec![first]),
-    );
+    let route = Arc::new(RouteHandle::new(config));
     let program = media_plane::ProgramId::new(0);
     route.publish_program(program, Arc::clone(&trunk));
     route.set_track_specs(

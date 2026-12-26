@@ -26,16 +26,21 @@ Typical users: `multimux`'s `whip` and `whep` features, a WebRTC test client, an
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| IETF RFC 9725 WHIP | RFC 9725 (private repo: `private/specs-verified/ietf/specs/rfc9725_whip.txt`; `private/specs-verified/ietf/webrtc-runtime/whip-rfc9725.md`) | §4 offer POST (201), Trickle ICE and ICE restart PATCH (`application/trickle-ice-sdpfrag`, `If-Match`; a missing `If-Match` is `428`), DELETE, `Link` ICE servers, Bearer | Full for signalling | The server resource enforces content type and entity tags |
-| draft-ietf-wish-whep | -04 (`private/specs-verified/ietf/webrtc-runtime/whep-draft-04.md`; not in the vendored index) | Offer POST, counter-offer (406 then PATCH `application/sdp`), 409 no publisher, PATCH, DELETE | Full for signalling | A draft; later revisions are not tracked |
-| IETF RFC 8840 / RFC 8839 (Trickle ICE SDP fragments) | RFC 8840 §4.4 / RFC 8839 §5.1 | `sdp::fragment_prelude` renders the prelude; `ice_fragment` parses and validates trickle and restart fragments and renders the restart answer | Typed | `ice_fragment::{parse_fragment, validate_trickle, validate_restart, plan_restart, render_restart_fragment}`; no lossy passthrough |
-| IETF RFC 8445 ICE, RFC 8489 STUN | RFC 8445, RFC 8489 (transcribed in `docs/`) | `media`: host and server-reflexive candidates, connectivity checks, `restart_ice` | Partial | No TURN relay. Verified with RFC 5769 STUN vectors |
-| IETF RFC 5764 DTLS-SRTP, RFC 8122 fingerprints | RFC 5764 (transcribed) | `media`: DTLS handshake, SRTP key export, fingerprint pinning, rekey (`needs_rekey`, `rekey`) | Full for a single flow | Peer must match the SDP `a=fingerprint` |
-| IETF RFC 3711 SRTP | RFC 3711 (transcribed) | `media`: SRTP/SRTCP protect and unprotect, 2^31 packet key lifetime | Full | Verified with the RFC 3711 Appendix B vectors |
-| IETF RFC 5761 RTP/RTCP mux | RFC 5761 (transcribed) | `media`: demultiplexing STUN, DTLS, RTP and RTCP on one port | Full | |
-| IETF RFC 6750 Bearer | not vendored, unverified here | Bearer token on requests | Full | Origin-scoped |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF RFC 9725, WHIP | Offer POST (201), Trickle ICE and ICE restart PATCH (`application/trickle-ice-sdpfrag`, `If-Match`; a missing `If-Match` is `428`), DELETE, `Link` ICE servers, Bearer (§4); the server resource checks the content type and entity tag of a PATCH | client and server | Following a 307 redirect (§4.5, reported as an HTTP error); the content type of the offer POST is not checked (§4.2); answers to GET and to OPTIONS for CORS; a restart is known by `If-Match: *` only, not by new credentials (§4.3.3); the SDP answer built here takes one H.264 video section and has no BUNDLE group and no `rtcp-mux-only` (§4.4.1) |
+| draft-ietf-wish-whep -04 (a draft; later revisions are not tracked) | Offer POST, counter-offer (406, then PATCH `application/sdp`), 409 when there is no publisher, PATCH, DELETE | client and server | What is missing for WHIP; the player does not report `valid-until` of a counter-offer or `Retry-After` of a 409, and cannot DELETE before it has answered a counter-offer; answers to HEAD; a trickle PATCH without `If-Match` is accepted; anything added after revision -04 |
+| IETF RFC 8840 §4.4, RFC 8839 §5.1 | Trickle ICE SDP fragments: the prelude, parsing and validating trickle and restart fragments, planning and rendering the restart answer (`ice_fragment`, `sdp::fragment_prelude`) | both | none known (not compared with the text) |
+| IETF RFC 8445, RFC 8489 | ICE and STUN in `media`: host and server-reflexive candidates, connectivity checks, `restart_ice`; checked with the RFC 5769 STUN vectors | client and server | TURN relay candidates; TCP candidates, mDNS names, more than one local address; ICE lite |
+| IETF RFC 5764 | DTLS-SRTP in `media`: DTLS handshake with the profile `SRTP_AES128_CM_HMAC_SHA1_80`, SRTP key export, rekey (`needs_rekey`, `rekey`) | client and server | The other SRTP profiles and the MKI (§4.1); a rekey started by the passive side; more than one flow |
+| IETF RFC 8122 | Pinning of the peer certificate to the SDP `a=fingerprint` (SHA-256) in `media` | check | none known (not compared with the text) |
+| IETF RFC 3711 | SRTP and SRTCP protect and unprotect in `media`, with AES-CM and HMAC-SHA1; checked with the Appendix B vectors | both | The AES-f8 and NULL ciphers, the MKI, key derivation rates other than 0; at 2^31 packets `needs_rekey` reports the end of the key, but packets are still protected with it |
+| IETF RFC 5761 | Telling STUN, DTLS, RTP and RTCP apart on one port in `media` (§4) | read | nothing; by design: RTCP packet types above 223 are taken for RTP, because marked RTP packets of payload types 96 to 126 look the same |
+| IETF RFC 6750 | Bearer token in the `Authorization` header (§2.1), sent to the origin of the endpoint only | client | The error a server gives in `WWW-Authenticate` is not reported (§3) |
+
+Rules used: SDP offers and answers are built and read through `sdp` and `offer`; the `media` rows rest on the external `rtc-*` crates, which this crate drives.
+
+By design: no HTTP, sockets, TLS or media coding in the core; no simulcast, SVC or data channels.
 
 ## Checked against outside implementations
 

@@ -26,8 +26,15 @@ seg-1-INSTANCE-3.m4s
     <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" par="4:3">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="1" width="640" height="480" sar="1:1">
-        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="init-$RepresentationID$-INSTANCE-1.mp4" media="seg-$RepresentationID$-$Number$.m4s"/>
+      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="8592" width="640" height="480" sar="1:1">
+        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="8112" audioSamplingRate="44100">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
+        <SegmentTemplate timescale="44100" duration="44100" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
     </AdaptationSet>
   </Period>
@@ -67,8 +74,15 @@ seg-1-INSTANCE-5.m4s
     <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" par="4:3">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="1" width="640" height="480" sar="1:1">
-        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="init-$RepresentationID$-INSTANCE-1.mp4" media="seg-$RepresentationID$-$Number$.m4s"/>
+      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="8592" width="640" height="480" sar="1:1">
+        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="8112" audioSamplingRate="44100">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
+        <SegmentTemplate timescale="44100" duration="44100" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
     </AdaptationSet>
   </Period>
@@ -114,8 +128,15 @@ seg-1-INSTANCE-8.m4s
     <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" par="4:3">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="1" width="640" height="480" sar="1:1">
-        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="init-$RepresentationID$-INSTANCE-1.mp4" media="seg-$RepresentationID$-$Number$.m4s"/>
+      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="8592" width="640" height="480" sar="1:1">
+        <SegmentTemplate timescale="90000" duration="90000" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="12056" audioSamplingRate="44100">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
+        <SegmentTemplate timescale="44100" duration="44100" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
     </AdaptationSet>
   </Period>
@@ -123,8 +144,15 @@ seg-1-INSTANCE-8.m4s
     <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" par="4:3">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="1" width="640" height="480" sar="1:1">
-        <SegmentTemplate timescale="90000" presentationTimeOffset="363000" duration="90000" startNumber="6" initialization="init-$RepresentationID$-INSTANCE-1.mp4" media="seg-$RepresentationID$-$Number$.m4s"/>
+      <Representation id="1" mimeType="video/mp4" codecs="avc1.420029" bandwidth="8592" width="640" height="480" sar="1:1">
+        <SegmentTemplate timescale="90000" presentationTimeOffset="363000" duration="90000" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
+      <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="12056" audioSamplingRate="44100">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
+        <SegmentTemplate timescale="44100" presentationTimeOffset="177870" duration="44100" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s"/>
       </Representation>
     </AdaptationSet>
   </Period>

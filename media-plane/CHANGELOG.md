@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
 - `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 - `ProgramSegmenter` brings audio and video back together when one of them had a gap (#5260). It put the first sample after the gap where the last one before it ended, so everything after came early against the other tracks, for good: by 10 s after 10 s without video. It now reads the source's own decode times. When a track and another one have gone on beside each other for 2 s after a step, neither with a new one, and they are more than 0.4 s apart by then, the time the track lost is left out in it: in fMP4, in a separate audio rendition and in TS, for the video at its next key frame. Until then the media stays where it was put before this change, and so does what is never certain: a wrong time stamp, jitter, a step that the whole source takes, a track whose times are wrong from one sample on. The segment in which time is left out lasts that much longer; in a separate rendition or once its last sample is published the next fragment starts later. A stream without a gap comes out byte for byte as before.
 - `SegmentEntry::without_media` (`with_time_without_media`): the part of a segment's duration for which the track that times it had no media (#5260).
