@@ -411,9 +411,26 @@ mod tests {
     fn what_is_left_out_is_all_that_is_between_the_tracks() {
         let mut rig = Rig::playing();
         rig.one(VIDEO, 100..500);
-        assert!(rig.one(AUDIO, 103..200).is_empty(), "0.3 s");
-        assert_eq!(rig.one(AUDIO, 202..300), [(222, 500)]);
+        for at in 0..100 {
+            assert_eq!(rig.at(AUDIO, 103.7 + f64::from(at), true), 0, "0.37 s");
+        }
+        assert_eq!(rig.one(AUDIO, 205..300), [(225, 500)]);
         assert!(rig.one(AUDIO, 300..400).is_empty());
+    }
+
+    /// Nothing says which of them is wrong when a track slips a little again and again.
+    #[test]
+    fn a_step_of_less_than_a_tenth_of_a_second_is_no_gap() {
+        let mut rig = Rig::playing();
+        rig.one(VIDEO, 100..500);
+        for n in 0..300 {
+            let slipped = 0.8 * f64::from(n / 30);
+            assert_eq!(
+                rig.at(AUDIO, 100.0 + f64::from(n) + slipped, true),
+                0,
+                "{n}"
+            );
+        }
     }
 
     #[test]

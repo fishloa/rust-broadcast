@@ -335,7 +335,7 @@ fn times(media: &Collected, video: bool) -> Vec<f64> {
 
 fn serve(output: Output, media: &Collected, delivery: Delivery) -> Served {
     let arrivals = in_order(media, delivery.audio_late_s);
-    serve_arrivals(output, media, arrivals, delivery.live)
+    serve_arrivals(output, media, arrivals, delivery.live, config(output))
 }
 
 fn serve_arrivals(
@@ -343,6 +343,7 @@ fn serve_arrivals(
     media: &Collected,
     arrivals: Vec<(f64, usize, Sample)>,
     live: bool,
+    config: SegmenterConfig,
 ) -> Served {
     let (main, writer) = trunk();
     let (audio, _audio_writer) = trunk();
@@ -351,7 +352,7 @@ fn serve_arrivals(
     let mut cursor = main.subscribe_segments();
     let mut audio_cursor = audio.subscribe_segments();
     let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
+        ProgramSegmenter::try_new_with_siblings(&main, config, &siblings, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
     let init = segmenter.init_segment();
     let audio_init = segmenter
@@ -663,6 +664,27 @@ fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
 }
 
+/// A rendition of its own is put in its place to the sample, also when it is declared in another
+/// timescale than the source has: HE-AAC states twice the rate of its core.
+#[test]
+fn audio_in_its_own_rendition_is_exactly_in_its_place_after_a_gap() {
+    use transmux::audio_profile::{AudioProfile, AudioProfileOverride, AudioTrackSelector};
+    let he_aac = AudioProfileOverride {
+        track: AudioTrackSelector::Index(0),
+        audio_profile: AudioProfile::HeAac,
+    };
+    let media = source(55.0);
+    let (gapped, _) = with_gaps(&media, [0.0, 10.0]);
+    for declared in [Vec::new(), vec![he_aac]] {
+        let arrivals = in_order(&gapped, 0.0);
+        let config = config(Output::SplitAudio).with_audio_profiles(declared.clone());
+        let served = serve_arrivals(Output::SplitAudio, &gapped, arrivals, true, config);
+        let audio = moved(&gapped.tracks[AUDIO], &served.out[AUDIO]);
+        let (at, moved) = audio.last().expect("audio");
+        assert!(moved.abs() < 0.002, "{declared:?}: {moved:+.4} s at {at}");
+    }
+}
+
 /// The timeline of both tracks moves by `jump_s` at [`GAP_AT_S`]; the samples arrive as if it had not.
 fn jumped(
     media: &Collected,
@@ -715,7 +737,7 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
                     }
                 }
                 let (jumped, arrivals) = jumped(&media, base, jump_s, audio_late_s);
-                let served = serve_arrivals(output, &jumped, arrivals, true);
+                let served = serve_arrivals(output, &jumped, arrivals, true, config(output));
                 let left = after_jump(&jumped, &served, jump_s);
                 let marks = served.segments.iter().filter(|s| s.1).count();
                 if left.iter().any(|l| l.abs() > 0.1) || marks != 1 {
