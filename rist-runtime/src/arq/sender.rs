@@ -14,9 +14,9 @@
 //! rebuilding the actual RTP packet is the caller's job.
 //!
 //! §5.3.4 flags that a single Range-Based request field can nominally
-//! demand up to 65536 retransmissions (`Additional = 0xFFFF`) and states an
-//! implementation "must be prepared to throttle/reject this rather than
-//! attempt it literally" — [`super::MAX_RANGE_EXPANSION`] is this engine's
+//! demand up to 65536 retransmissions (`Additional = 0xFFFF`) and requires an
+//! implementation to be ready to throttle or reject this rather than carry it
+//! out literally — [`super::MAX_RANGE_EXPANSION`] is this engine's
 //! throttle: any range beyond that many entries is truncated rather than
 //! expanded literally.
 //!

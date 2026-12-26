@@ -1,7 +1,7 @@
 //! 40-bit MJD + BCD UTC timestamp field — ETSI EN 300 468 Annex C.
 //!
-//! The "16 bits giving the 16 LSBs of MJD followed by 24 bits coded as 6
-//! digits in 4-bit BCD" encoding used by the UNT `scheduling_descriptor`
+//! The 40-bit encoding (the 16 low bits of the MJD, then six digits in 4-bit
+//! BCD) used by the UNT `scheduling_descriptor`
 //! (ETSI TS 102 006 §9.5.2.9 Table 31) and the RNT RAR descriptors (ETSI
 //! TS 102 323 §5.3.5/§5.3.6 Tables 12/13), as well as the TDT/TOT/EIT. The
 //! value keeps the wire bytes (a non-decimal BCD nibble from a sloppy sender

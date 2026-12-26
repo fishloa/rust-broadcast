@@ -2202,8 +2202,8 @@ mod tests {
         assert_eq!(b, p.try_to_bytes().unwrap(), "byte-identical round trip");
     }
 
-    /// §8.8.7.1 says of `default-base-is-moof`: "if base-data-offset-present
-    /// is 1, this flag is ignored". A `tfhd` carrying both is therefore
+    /// §8.8.7.1 says `default-base-is-moof` has no effect when
+    /// base-data-offset-present is 1. A `tfhd` carrying both is therefore
     /// well-formed (merely redundant), so it must parse and re-serialise
     /// byte-identically — a parser is liberal here, and a rewrite must not
     /// quietly drop the redundant bit.

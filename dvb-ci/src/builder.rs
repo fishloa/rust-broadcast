@@ -4,8 +4,8 @@
 //! The host extracts the PMT, strips every descriptor that is not a
 //! `CA_descriptor()` (ISO/IEC 13818-1 §2.6.16, tag `0x09`), and keeps the
 //! surviving CA descriptors at programme and elementary-stream level (per
-//! `ca-pmt.md` field notes: "Only CA_descriptors are present; all other
-//! descriptors are removed from the PMT by the host"). Each surviving descriptor
+//! `ca-pmt.md` field notes: the host has stripped every descriptor except the
+//! CA_descriptors from the PMT). Each surviving descriptor
 //! loop is prefixed with a `ca_pmt_cmd_id` byte.
 //!
 //! The filtered descriptor bytes do not exist as a contiguous slice in the

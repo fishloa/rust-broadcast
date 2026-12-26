@@ -221,8 +221,8 @@ impl ChunkAssembler {
 
     /// Update the chunk size in effect for subsequent chunks (called on
     /// receipt of a Set Chunk Size protocol control message, §5.4.1). Per
-    /// `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` §3's transcription of §5.4.1 ("Default max chunk size
-    /// is 128; SHOULD be ≥ 128, MUST be ≥ 1"), 128 is only a `SHOULD` for a
+    /// `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` §3's transcription of §5.4.1 (a default maximum
+    /// chunk size of 128, at least 128 as a SHOULD and at least 1 as a MUST), 128 is only a `SHOULD` for a
     /// *sender* choosing what to announce — a peer that announces (and
     /// then frames its own chunks at) a smaller value is still wire-legal,
     /// and this side must parse at whatever size the peer actually

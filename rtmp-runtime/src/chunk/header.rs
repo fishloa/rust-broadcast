@@ -228,8 +228,8 @@ pub(super) fn needs_extended_timestamp(field: u32) -> bool {
 #[non_exhaustive]
 pub enum MessageHeader {
     /// Type 0 (§5.3.1.2.1, 11 bytes on the wire before any Extended
-    /// Timestamp). MUST be used at the start of a chunk stream and whenever
-    /// the stream timestamp goes backward.
+    /// Timestamp). It is mandatory first in a chunk stream and whenever the
+    /// stream timestamp moves backward.
     Type0 {
         /// Absolute timestamp of the message (already resolved from any
         /// Extended Timestamp).
@@ -260,9 +260,9 @@ pub enum MessageHeader {
         /// resolved from any Extended Timestamp).
         timestamp_delta: Duration,
     },
-    /// Type 3 (§5.3.1.2.4, 0 bytes). Stream id, message length, message type
-    /// id, and timestamp delta are all inherited from the preceding chunk on
-    /// the same csid.
+    /// Type 3 (§5.3.1.2.4, 0 bytes). The stream id, message length, message
+    /// type id and timestamp delta all carry over from the prior chunk on the
+    /// same csid.
     Type3,
 }
 

@@ -9,8 +9,8 @@ use broadcast_core::bits::{BitReader, BitWriter};
 
 use crate::error::{BitResultExt, Error, Result};
 
-/// Largest value a `Plex`-coded symbol may hold (RDD 29 §3.4: "symbols to be
-/// Plex encoded shall have a value less than or equal to `0xFFFFFFFE`").
+/// Largest value a `Plex`-coded symbol may hold (RDD 29 §3.4: a Plex-encoded
+/// symbol is at most `0xFFFFFFFE`).
 pub const PLEX_MAX_VALUE: u64 = 0xFFFF_FFFE;
 
 /// Read a `Plex(start_width)`-coded unsigned integer.

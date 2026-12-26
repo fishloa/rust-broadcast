@@ -403,3 +403,38 @@ fn descriptor_loop_is_typed_and_keeps_unknown_bytes() {
         scte35_splice::descriptors::AnySpliceDescriptor::Unknown { tag: 0xC0, .. }
     ));
 }
+
+/// A whole `splice_info_section` carrying an unknown descriptor whose
+/// `descriptor_length` is 255 (Table 17 limits typed descriptors to 254, but an
+/// unknown descriptor is opaque and must be written back byte for byte).
+#[test]
+fn unknown_descriptor_of_length_255_round_trips_in_a_whole_section() {
+    let mut loop_bytes = vec![0xC0u8, 255];
+    loop_bytes.extend((0..255u16).map(|i| (i % 251) as u8));
+    let section = SpliceInfoSection::new_clear(
+        AnyCommand::SpliceNull(SpliceNull),
+        SpliceDescriptorLoop::new(&loop_bytes),
+    );
+    let wire = section.try_to_bytes().expect("serialize");
+    let parsed = SpliceInfoSection::parse(&wire).expect("parse");
+    assert_eq!(parsed.try_to_bytes().expect("re-serialize"), wire);
+
+    let clear = parsed.clear.as_ref().expect("clear section");
+    assert_eq!(clear.descriptor_loop.raw(), &loop_bytes[..]);
+
+    let entries: Vec<_> = clear
+        .descriptor_loop
+        .entries()
+        .map(|e| e.expect("framed loop"))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!((entries[0].tag, entries[0].body.len()), (0xC0, 255));
+
+    let typed: Vec<_> = parsed.descriptors().collect();
+    assert_eq!(typed.len(), 1);
+    assert!(matches!(
+        typed[0].as_ref().unwrap(),
+        scte35_splice::descriptors::AnySpliceDescriptor::Unknown { tag: 0xC0, body }
+            if body.len() == 255
+    ));
+}

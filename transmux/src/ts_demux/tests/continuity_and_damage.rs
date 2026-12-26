@@ -152,11 +152,10 @@ fn legal_duplicate_same_cc_and_identical_payload_emits_nothing() {
         "legal duplicate must not emit InputDegraded, got {degraded:?}"
     );
 }
-/// ITU-T H.222.0 §2.4.3.3: "In transport streams, duplicate packets may be
-/// sent as two, and only two, consecutive transport stream packets of the
-/// same PID… In duplicate packets each byte of the original packet shall be
-/// duplicated, with the exception that in the program clock reference
-/// fields, if present, a valid value shall be encoded." The decoder shall
+/// ITU-T H.222.0 §2.4.3.3: a duplicate is allowed as exactly two consecutive
+/// transport stream packets of one PID, and it copies the original packet byte
+/// for byte, allowing a PCR field it carries to hold a freshly encoded valid
+/// value. The decoder shall
 /// discard the duplicate — the demux used to detect it for the CC check and
 /// then feed it to the reassembler anyway, so the PES contained those 184
 /// bytes twice and every access unit was corrupt.

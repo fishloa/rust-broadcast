@@ -540,7 +540,7 @@ fn a_notice_has_to_fit_the_session() {
     }
 }
 
-/// §13.5.1: "with the timescale that was used by the server in the PLAY response", although the client
+/// §13.5.1: in the timescale the server used in the PLAY response, although the client
 /// reads others as well.
 #[test]
 fn an_end_is_in_the_format_of_the_play_answer() {
@@ -737,8 +737,8 @@ fn a_server_without_a_clock_cannot_say_everything() {
 
 // --- No connection ----------------------------------------------------------
 
-/// §10.2: "A server that attempts to send a request to a client that has no connection currently to the
-/// server SHALL discard the request." It does not come up later either, when there is one.
+/// §10.2: a server that would send a request to a client with no open connection to it must
+/// discard that request. It does not come up later either, when there is one.
 #[test]
 fn a_request_without_a_connection_is_never_sent() {
     let mut bench = with_clock();

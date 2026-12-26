@@ -5,9 +5,9 @@
 //! The pre-processor of §5.0 filters the subtitle stream to the segments whose
 //! `page_id` is the composition or ancillary page signalled in the subtitling
 //! descriptor. A display set is the segments of one service carried in PES
-//! packets with the same PTS (§5.1.2: "all of the segments of a single display
-//! set shall be carried in one (or more) PES packets that have the same PTS
-//! value"), ending with its `end_of_display_set_segment` (§7.2.6) or when a
+//! packets with the same PTS (§5.1.2 requires the segments of one display
+//! set to travel in one or more PES packets sharing one PTS value), ending
+//! with its `end_of_display_set_segment` (§7.2.6) or when a
 //! PES carries a different PTS.
 //!
 //! "Different PTS" is an inequality, not "a larger PTS": §8.3 lets the PTS

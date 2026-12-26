@@ -212,10 +212,9 @@ pub fn encode_hamming_8_4(nibble: u8) -> u8 {
 
 /// The C12/C13/C14 "National Option Character Subset" selector (ETSI
 /// EN 300 706 Table 2, page header control bits) — decoded per Table 32's
-/// first group (`0000XXX`, "Latin 0"), which clause 15.1 states is the
-/// interpretation at presentation Level 1 ("the national option sub-set in
-/// use on the page is defined by the C12, C13 and C14 control bits in the
-/// page header alone").
+/// first group (`0000XXX`, "Latin 0"), which clause 15.1 gives as the
+/// Level 1 interpretation: the C12, C13 and C14 control bits of the page
+/// header alone choose the national option sub-set in use.
 ///
 /// [`latin_g0_char`] applies the Table 36 substitutions of the option in
 /// force; a [`NationalOption::Reserved`] value substitutes nothing.
@@ -626,11 +625,10 @@ pub struct PageAssembler {
     rows: [Option<RowCodes>; DISPLAY_ROWS],
 }
 
-/// One completed transmission of the tracked page (EN 300 706 §7.2.1): "The
-/// transmission of a given page begins with, and includes, its page header
-/// packet. It is terminated by and excludes the next page header packet
-/// having the same magazine address in parallel transmission mode, or any
-/// magazine address in serial transmission mode."
+/// One completed transmission of the tracked page (EN 300 706 §7.2.1): it
+/// starts at and includes the page's page header packet, and ends before the
+/// next page header packet — of the same magazine in parallel mode, of any
+/// magazine in serial mode — which is not part of it.
 ///
 /// The rows are the page as it stood at the end of that transmission — the
 /// header that terminates it has not been applied, so an erase-page C4 on
@@ -694,8 +692,8 @@ impl PageAssembler {
     ///
     /// # Which C11 decides the mode
     ///
-    /// Table 2 states "The same setting shall be used for all page headers in
-    /// the service", so the serial/parallel mode is taken from C11 of the
+    /// Table 2 requires one setting across every page header of the service,
+    /// so the serial/parallel mode is taken from C11 of the
     /// header that began the tracked page's transmission. A header whose
     /// address bytes do not decode as a packet address cannot be attributed to
     /// any magazine and is ignored.
@@ -732,8 +730,8 @@ impl PageAssembler {
     /// §7.2.1: in parallel transmission mode (C11 = 0) a page is terminated
     /// by the next page header having the same magazine address; in serial
     /// mode (C11 = 1) by the next page header of any magazine. The mode is
-    /// C11 of the header that began the tracked page's transmission (Table 2:
-    /// "The same setting shall be used for all page headers in the service").
+    /// C11 of the header that began the tracked page's transmission (Table 2
+    /// keeps one setting for all page headers of a service).
     fn push_header(
         &mut self,
         magazine: u8,
@@ -978,8 +976,8 @@ const MOSAIC_MIDDLE_RIGHT_BIT: u8 = 0x08;
 const MOSAIC_LOWER_LEFT_BIT: u8 = 0x10;
 const MOSAIC_LOWER_RIGHT_BIT: u8 = 0x40;
 /// G1 mosaic code bit 6, which marks a character adoptable as the held mosaic
-/// (Table 26, 1/E: "the most recent mosaics character with bit 6 = '1' in its
-/// code on that row").
+/// (Table 26, 1/E: the latest mosaics character on the row whose code has
+/// bit 6 set).
 const MOSAIC_HELD_BIT: u8 = 0x20;
 
 /// How the six blocks of a G1 mosaic are drawn, per the mosaic graphic
@@ -1172,11 +1170,11 @@ struct CellStyle {
     mosaic: bool,
     mosaic_layout: MosaicLayout,
     hold_mosaics: bool,
-    /// The "Held-Mosaic" character of EN 300 706 §12.2 (1/E): the most recent
-    /// mosaics character with bit 6 = '1' in its code on the row, kept in the
-    /// contiguous or separated form it was displayed in. `None` stands for the
-    /// SPACE it is reset to at the start of each row, on a change of
-    /// alphanumeric/mosaics mode and on a change of size.
+    /// The "Held-Mosaic" character of EN 300 706 §12.2 (1/E): the latest
+    /// mosaics character on the row whose code has bit 6 set, kept in the
+    /// contiguous or separated form it was shown in. `None` stands for the
+    /// SPACE it resets to when each row begins, when alphanumeric/mosaics
+    /// mode changes and when the size changes.
     held_mosaic: Option<(MosaicBlocks, MosaicLayout)>,
     /// The size setting in force (normal or double height at Levels 1 and
     /// 1.5); a change of size resets the held mosaic, reinforcing the existing
@@ -1361,10 +1359,10 @@ fn apply_attribute(state: &mut CellStyle, code: u8, attribute: SpacingAttribute)
 }
 
 /// Rows (0-based indices) whose transmitted characters are ignored because
-/// the row above carries a double-height character (Table 26, 0/D: "the row
-/// below normal height characters on that row is displayed with the same
-/// local background colour and no foreground data. Any transmitted Level 1
-/// characters and attributes for the lower row are ignored").
+/// the row above carries a double-height character (Table 26, 0/D: the lower
+/// row of such a row shows the row's local background colour and no
+/// foreground data, and Level 1 characters or attributes sent for that lower
+/// row are ignored).
 fn double_height_suppressed_rows(rows: &[Option<RowCodes>; DISPLAY_ROWS]) -> [bool; DISPLAY_ROWS] {
     let mut suppressed = [false; DISPLAY_ROWS];
     for (index, codes) in rows.iter().enumerate() {
@@ -1445,10 +1443,10 @@ fn column_of(col: usize) -> u8 {
 /// The displayed cells of one row in column order, with Table 26 applied.
 ///
 /// A spacing attribute's action (Set-At or Set-After) applies to the whole
-/// row, including the parts outside a box: on a boxed page a Start Box "defines
-/// the start of an area that is to be boxed into the normal video picture.
-/// Characters outside this area are not displayed, but changes in display
-/// mode, colour, height etc., will affect the boxed area" (Table 26, 0/B).
+/// row, including the parts outside a box: on a boxed page a Start Box marks
+/// where an area begins that is boxed into the normal video picture;
+/// characters outside that area are not shown, while display changes such as
+/// mode, colour or height still affect the boxed area (Table 26, 0/B).
 /// Only which cells are displayed depends on the box. The Start Box itself
 /// opens the box (Set-After: its own cell is outside it) and the End Box closes
 /// it (Set-After: its own cell is the last inside it).
@@ -1532,13 +1530,11 @@ fn displayed_cells(
 
 /// What an attribute cell displays: a space in the style then in force, or,
 /// under Hold Mosaics, the held mosaic — the mosaic character displayed in
-/// place of the space (Table 26, 1/E: "A mosaic character from the G1 set
-/// (referred to as the 'Held-Mosaic' character) is displayed in place of the
-/// character 'SPACE' corresponding to a control character. Substitution only
-/// takes place in mosaics mode when Hold Mosaics mode is in force"). The
-/// held mosaic is the most recent mosaics character with bit 6 = '1' in its
-/// code on the row, "always displayed in its original contiguous or separated
-/// form regardless of the mode prevailing at the time of substitution"
+/// place of the space (Table 26, 1/E: in mosaics mode with Hold Mosaics on, a
+/// G1 mosaic character, the Held-Mosaic, takes the place of the SPACE of a
+/// control character). The held mosaic is the latest mosaics character on the
+/// row whose code has bit 6 set, and keeps the contiguous or separated form
+/// it was shown in, whatever mode prevails when it is substituted
 /// (Table 26, 1/E; Annex G.3.3: 1/A Separated shows the held 3/9 contiguous).
 fn attribute_cell(state: &CellStyle) -> StyledCell {
     if state.hold_mosaics

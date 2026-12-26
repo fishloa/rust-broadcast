@@ -13,10 +13,10 @@
 //! type's [`crate::traits::DescriptorDef::TAG`].
 //!
 //! Tag 0x5F is the DVB-SI `private_data_specifier_descriptor` (ETSI EN 300 468
-//! §6.2.31) reused verbatim: TS 102 809 §5.3.4.7 and Table 38 (note 2) say "the
-//! DVB SI private data specifier descriptor is defined for use in the
-//! Application Information Table to introduce private descriptors" and TS 102
-//! 727 (its AIT allocation table, note 2) repeats it, so AIT dispatches to the same
+//! §6.2.31) reused verbatim: TS 102 809 §5.3.4.7 and Table 38 (note 2) place
+//! the DVB-SI private data specifier descriptor in the Application Information
+//! Table to introduce private descriptors, and TS 102 727 (its AIT allocation
+//! table, note 2) says the same, so AIT dispatches to the same
 //! [`PrivateDataSpecifierDescriptor`](crate::descriptors::private_data_specifier::PrivateDataSpecifierDescriptor).
 //!
 //! [`parse_ait_loop`] lazily walks a raw AIT descriptor loop (the

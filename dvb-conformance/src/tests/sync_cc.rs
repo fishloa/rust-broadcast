@@ -127,8 +127,8 @@ fn cc_same_cc_different_payload_is_error() {
 }
 #[test]
 fn cc_double_duplicate_is_error() {
-    // §2.4.3.3: "duplicate packets may be sent as two, and only two,
-    // consecutive transport stream packets of the same PID" — a THIRD
+    // §2.4.3.3: a transport stream may repeat a packet only once, as the very
+    // next packet of the same PID — a THIRD
     // repeat of the same (CC, payload) pair is itself an error, even though
     // each individual repeat is byte-identical.
     let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);

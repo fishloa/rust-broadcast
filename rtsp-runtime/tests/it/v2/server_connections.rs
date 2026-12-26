@@ -305,8 +305,8 @@ fn a_few_large_requests_fill_the_queue_too() {
     assert!(bench.stopped.is_empty());
 }
 
-/// §12 across connections: "the processing of the request MUST also have been finished before
-/// processing the next request from the same agent".
+/// §12 across connections: a request must be fully processed before the next request of the
+/// same agent is processed.
 #[test]
 fn requests_in_one_session_wait_for_each_other_over_two_connections() {
     let mut bench = Bench::connected();
@@ -566,7 +566,7 @@ fn a_binding_goes_with_its_connection() {
     assert_eq!((got.status, got.session()), (200, Some(&*other)));
 }
 
-/// "A binding MUST NOT be created, if the request failed to create an RTSP session."
+/// No binding is created when a request failed to create an RTSP session.
 #[test]
 fn a_pipeline_whose_setup_fails_has_no_session() {
     let mut bench = Bench::connected();

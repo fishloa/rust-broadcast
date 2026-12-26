@@ -32,12 +32,12 @@
 //! - `aspect_ratio_idc` absent (no VUI, or `aspect_ratio_info_present_flag`
 //!   0) is inferred 0 (unspecified): [`DisplayGeometry::aspect_ratio`] is
 //!   `None`.
-//! - "When `aspect_ratio_idc` is equal to 0 or `sar_width` is equal to 0 or
-//!   `sar_height` is equal to 0, the sample aspect ratio shall be considered
-//!   unspecified": [`AspectRatioIdc::sample_aspect_ratio`] is `None`, never a
+//! - With `aspect_ratio_idc` 0, `sar_width` 0 or `sar_height` 0 the sample
+//!   aspect ratio counts as unspecified:
+//!   [`AspectRatioIdc::sample_aspect_ratio`] is `None`, never a
 //!   `0:0` sentinel.
-//! - H.265 §E.3.1: values 17..=254 are reserved and "decoders shall interpret"
-//!   them "as equivalent to the value 0". H.264 marks the same range reserved
+//! - H.265 §E.3.1: values 17..=254 are reserved and decoders are to read
+//!   them as equivalent to the value 0. H.264 marks the same range reserved
 //!   without that sentence; this crate applies the H.265 rule to both.
 //! - Two broadcasters code a 720x576 16:9 picture as `16:11` (idc 4, Table
 //!   E-1 NOTE 1: horizontal overscan) and as `64:45` (Extended_SAR). Both are
@@ -53,7 +53,7 @@ use broadcast_bitstream::facts::{
 use broadcast_bitstream::sps::SpsDisplayFacts;
 
 /// The spec's inferred `video_format` when `video_signal_type_present_flag`
-/// is 0 (H.264 §E.2.1: "shall be inferred to be equal to 5").
+/// is 0 (H.264 §E.2.1 gives this field the inferred value 5).
 pub const INFERRED_VIDEO_FORMAT: u8 = 5;
 
 /// The spec's inferred `video_full_range_flag` when absent (H.264 §E.2.1: "= 0").

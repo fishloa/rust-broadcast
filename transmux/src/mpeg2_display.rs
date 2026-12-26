@@ -10,9 +10,9 @@
 //!
 //! - ETSI TS 101 154 §B.6.1 / A/53 Part 4 §6.2.3-6.2.4 (`private/specs-verified/mpeg/transmux/codec/afd-bar-data.md`
 //!   §4.4): AFD and bar data ride in `extension_and_user_data(2)` (after the
-//!   picture header); they "remain in effect until the next sequence_header()
-//!   or until a new AFD"; after `sequence_header()` the area of interest
-//!   reverts to the sequence's own aspect (`afd = None`, not
+//!   picture header); they stay in effect until the next `sequence_header()`
+//!   or a new AFD; a `sequence_header()` resets the area of interest to
+//!   the sequence's own aspect (`afd = None`, not
 //!   `SameAsCodedFrame`); a new AFD without bar data clears bar data.
 //! - H.262 §6.2.2.1 / §6.2.2.3 / §6.2.2.4 for the sequence syntax (parsed by
 //!   [`broadcast_bitstream::h262`]).
