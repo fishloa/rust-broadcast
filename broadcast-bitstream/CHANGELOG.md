@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `timecode`: the H.265 time code SEI message (payloadType 136, §D.2.27/§D.3.27): `TimeCodeSei::parse` and `time_codes_from_hevc_sei_nal` return each stated `ClockTimestamp` (frame count, seconds/minutes/hours when present, `CountingType` of Table D.11, discontinuity and dropped-count flags, signed time offset); a damaged message is a finding and costs only itself (#5283).
+
 - MPEG-2 video (`h262`): `SequenceHeaderGeometry::sequence_extension` (`SequenceExtension`: `profile`/`level` as `Mpeg2Profile`/`Mpeg2Level` from Tables 8-1 to 8-3, `progressive_sequence`, `chroma_format` as `ChromaFormat`; H.262 §6.2.2.3), `parse_picture_at` (`PictureHeader`: `temporal_reference`, `PictureCodingType`, and `PictureCodingExtension` with `picture_structure`, `top_field_first`, `repeat_first_field`, `progressive_frame`; §6.2.3, §6.2.3.1) and `find_group_of_pictures_header`/`parse_group_of_pictures_at` (`GroupOfPicturesHeader`: `GopTimeCode` of Table 6-11, `closed_gop`, `broken_link`; §6.2.2.6) (#5283).
 
 - H.266 SPS: `VvcSpsInfo::timing` (`VvcTiming`: `num_units_in_tick` and `time_scale` of `general_timing_hrd_parameters()`, the highest sub-layer's `elemental_duration_in_tc`, and `picture_rate()` as an exact fraction when the picture interval is fixed; H.266 §7.3.5.1, §7.3.5.2, §7.4.6), `VvcColourDescription::full_range` (`vui_full_range_flag`) and `VvcSpsInfo::vui_aspect_ratio` (`VvcAspectRatio`: the wire `vui_aspect_ratio_idc` and the extended SAR; the table that names the other codes is H.274, not held, so no ratio is derived) (#5283).
