@@ -3,10 +3,15 @@
 ## [Unreleased]
 ### Added
 
+- `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
+
+### Fixed
+- A closed output pipe ends the tool quietly with success instead of panicking in `println!` (#5277).
 - `check_dash_mpd`: `dash-period-id-duplicate` (Error), two Periods with the same `@id`. It was a `dash-parse-error`, and the rest of the MPD was not checked (#5258).
 
 ### Changed
 
+- **Scripts see a change:** `media-doctor check`, `check-hls` and `check-dash` now exit 1 when the report holds an error, `--json` included (the report is still printed in full first); they exited 0 whatever they found. A tool failure (unreadable input) still exits 1 with an `error:` line on stderr. `watch` and its exporter are unchanged (#5277).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
 ## [0.20.2] - 2026-12-19
