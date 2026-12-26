@@ -803,9 +803,6 @@ pub struct Link {
     outbound_retransmits: VecDeque<OutboundData>,
     /// First transmissions, in sequence order.
     outbound_data: VecDeque<OutboundData>,
-    /// Retransmissions that come too late for the receiver's play time, sent when nothing else
-    /// waits.
-    outbound_late: VecDeque<OutboundData>,
     /// `None` without Too-Late Packet Drop: then every retransmission is waited for.
     too_late: Option<TooLate>,
     next_message_number: u32,
@@ -888,7 +885,6 @@ impl Link {
             outbound_control: Vec::new(),
             outbound_retransmits: VecDeque::new(),
             outbound_data: VecDeque::new(),
-            outbound_late: VecDeque::new(),
             too_late: setup
                 .params
                 .flags
@@ -990,7 +986,7 @@ impl Link {
     }
 
     fn data_queued(&self) -> usize {
-        self.outbound_retransmits.len() + self.outbound_data.len() + self.outbound_late.len()
+        self.outbound_retransmits.len() + self.outbound_data.len() + self.sender.overdue_count()
     }
 
     /// The submission time of a packet that is `age` old at `now_us`, if the link is that old.
@@ -1005,18 +1001,14 @@ impl Link {
     /// threshold can no longer be played, so its room goes to newer packets. Run when a newer
     /// packet comes or the window has no room for one, never for the last packets of a stream.
     fn drop_too_late_sent(&mut self, now_us: u64) {
-        let Some(cutoff) = self
-            .too_late
-            .and_then(|too_late| self.submitted_before(now_us, too_late.dropped_after))
-        else {
+        let Some(cutoff) = self.too_late.and_then(|too_late| {
+            // What cannot have been acknowledged yet is not given up on.
+            let age = too_late.dropped_after.max(self.sender.ack_wait());
+            self.submitted_before(now_us, age)
+        }) else {
             return;
         };
         let dropped = self.sender.drop_too_late(cutoff, self.first_unsent());
-        while let Some(data) = self.outbound_late.front()
-            && self.sender.submitted_at(data.seq).is_none()
-        {
-            self.outbound_late.pop_front();
-        }
         self.counts.send_dropped = self
             .counts
             .send_dropped
@@ -1430,18 +1422,15 @@ impl Link {
     }
 
     /// The next DATA datagram for the wire: a retransmission before any first transmission
-    /// (§4.8.2), unless it would arrive too late to be played.
+    /// (§4.8.2), unless it would arrive too late to be played or no NAK asks for it.
     fn next_data(&mut self, now_us: Option<u64>) -> Option<Vec<u8>> {
-        let late_before = self
-            .too_late
-            .zip(now_us)
-            .and_then(|(too_late, now_us)| self.submitted_before(now_us, too_late.yields_after));
+        let late_before = now_us.and_then(|now_us| self.late_before(now_us));
         while let Some(data) = self.outbound_retransmits.pop_front() {
             let Some(submitted_at) = self.sender.submitted_at(data.seq) else {
                 continue;
             };
             if late_before.is_some_and(|cutoff| submitted_at < cutoff) {
-                self.outbound_late.push_back(data);
+                self.sender.defer(data.seq);
                 continue;
             }
             self.sender.on_retransmit_sent(data.seq);
@@ -1450,13 +1439,14 @@ impl Link {
         if let Some(data) = self.outbound_data.pop_front() {
             return Some(data.bytes);
         }
-        while let Some(data) = self.outbound_late.pop_front() {
-            if self.sender.submitted_at(data.seq).is_some() {
-                self.sender.on_retransmit_sent(data.seq);
-                return Some(data.bytes);
-            }
-        }
-        None
+        let now = now_us.map(|now_us| self.elapsed(now_us));
+        self.sender.next_overdue(now)
+    }
+
+    /// Packets submitted before this instant come too late to be played (§4.6).
+    fn late_before(&self, now_us: u64) -> Option<Instant> {
+        self.too_late
+            .and_then(|too_late| self.submitted_before(now_us, too_late.yields_after))
     }
 
     /// Process one datagram from the peer at `now`, returning what it delivered.
@@ -1652,7 +1642,6 @@ impl Link {
     fn drain(&mut self, now_us: u64, batch: &mut Batch) {
         self.outbound_control.clear();
         self.outbound_retransmits.clear();
-        self.outbound_late.clear();
         self.outbound_data.clear();
         let due = self.tsbpd.tick(self.elapsed(now_us));
         self.release(&due, batch);
@@ -1804,14 +1793,15 @@ impl Link {
             self.drop_too_late_sent(now_us);
         }
         let queue_cap = usize::try_from(self.max_flow_window).unwrap_or(usize::MAX);
-        for (seq, bytes) in self.sender.tick_sent(now, self.first_unsent()) {
+        let (first_unsent, late_before) = (self.first_unsent(), self.late_before(now_us));
+        for (seq, bytes) in self.sender.tick_reported(now, first_unsent, late_before) {
             self.livecc.on_data_packet(
                 u64::try_from(bytes.len().saturating_sub(SRT_HEADER_LEN)).unwrap_or(u64::MAX),
             );
             // Retransmissions are capped at the negotiated flow window: a NAK naming the whole
             // send buffer must not turn into an unbounded queue (#2819). A dropped retransmission
             // stays in the sender's loss list and is offered again by a later tick.
-            if self.data_queued() < queue_cap {
+            if self.outbound_retransmits.len() + self.outbound_data.len() < queue_cap {
                 self.outbound_retransmits
                     .push_back(OutboundData { seq, bytes });
             } else {

@@ -286,3 +286,50 @@ fn rendezvous_rejects_a_peer_advertising_zero_mtu_or_flow_window() {
         assert!(rejected && !connected, "connected={connected}");
     }
 }
+
+/// Only the Initiator's requests carry a Stream ID; the Responder's answer does not.
+#[test]
+fn the_responder_does_not_send_its_stream_id() {
+    use srt_runtime::packet::ExtensionType;
+    let peer = |id, cookie| {
+        RendezvousHandshake::new(
+            id,
+            cookie,
+            crate::handshake_config().with_stream_id(Some(format!("{id:x}"))),
+            srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        )
+    };
+    let mut sides = [
+        peer(PEER_A_SOCKET_ID, PEER_A_COOKIE),
+        peer(PEER_B_SOCKET_ID, PEER_B_COOKIE),
+    ];
+    let mut inbox = [Vec::new(), Vec::new()];
+    let mut with_stream_id = [0, 0];
+    for from in 0..2 {
+        let sent = sides[from].start().expect("start");
+        inbox[1 - from].push(sent);
+    }
+    for _ in 0..10 {
+        for to in 0..2 {
+            for bytes in core::mem::take(&mut inbox[to]) {
+                let packet = ControlPacket::parse(&bytes).expect("a control packet");
+                if let ControlPacket::Handshake(hp) = &packet {
+                    let has = hp
+                        .extensions
+                        .iter()
+                        .any(|b| b.ext_type == ExtensionType::Sid);
+                    with_stream_id[1 - to] += usize::from(has);
+                }
+                for out in sides[to].feed(&packet).expect("feed") {
+                    if let HandshakeOutput::Send(bytes) = out {
+                        inbox[1 - to].push(bytes);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(sides[0].role(), Some(RendezvousRole::Responder));
+    assert_eq!(sides[0].state(), RendezvousHandshakeState::Connected);
+    assert_eq!(with_stream_id[0], 0);
+    assert!(with_stream_id[1] > 0);
+}

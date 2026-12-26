@@ -115,6 +115,10 @@ pub struct Sender {
     /// Sequence numbers the receiver has reported lost (via NAK), pending
     /// retransmission (rules 16, 18).
     pending_retransmit: BTreeSet<u32>,
+    /// Sequence numbers to retransmit when nothing else waits to be sent: no
+    /// NAK asks for them, or they come too late to be played.
+    #[cfg(feature = "link")]
+    overdue: BTreeSet<u32>,
     rtt: RttEstimator,
     /// Work counter for the buffer lookups (one increment per buffer entry
     /// probed or visited while resolving a NAK range or a retransmit) — the
@@ -134,6 +138,26 @@ pub struct Sender {
     rexmit_count: u32,
 }
 
+/// The wire bytes of `sent` once more (rule 18: the `R` flag set, the resend
+/// counter incremented).
+fn retransmission(sent: &mut SentPacket, dest_socket_id: u32) -> Option<Vec<u8>> {
+    let pkt = DataPacket {
+        seq_number: sent.seq,
+        position: PacketPosition::Solo,
+        in_order: true,
+        key_flag: sent.key_flag,
+        retransmitted: true,
+        message_number: sent.message_number,
+        timestamp: sent.timestamp,
+        dest_socket_id: SocketId::from_wire(dest_socket_id),
+        data: &sent.payload,
+    };
+    let mut buf = alloc::vec![0u8; pkt.serialized_len()];
+    pkt.serialize_into(&mut buf).ok()?;
+    sent.resend_count = sent.resend_count.saturating_add(1);
+    Some(buf)
+}
+
 impl Sender {
     /// A fresh sender addressing `dest_socket_id` (the peer's SRT Socket ID,
     /// carried in every packet header, §3), held to the caller's `bounds`.
@@ -142,6 +166,8 @@ impl Sender {
             dest_socket_id,
             buffer: VecDeque::new(),
             pending_retransmit: BTreeSet::new(),
+            #[cfg(feature = "link")]
+            overdue: BTreeSet::new(),
             rtt: RttEstimator::new(),
             lookup_steps: 0,
             bounds,
@@ -151,14 +177,19 @@ impl Sender {
         }
     }
 
-    /// The current retransmission timeout (`srt-livecc.md` L3259, L3270).
-    fn rto(&self) -> Duration {
-        let base = self
-            .rtt
+    /// The time within which an acknowledgement is expected (`srt-livecc.md`
+    /// L3259).
+    pub(crate) fn ack_wait(&self) -> Duration {
+        self.rtt
             .rtt()
             .saturating_add(self.rtt.rtt_var().saturating_mul(RTO_RTT_VAR_WEIGHT))
-            .saturating_add(FULL_ACK_PERIOD.saturating_mul(RTO_SYN_WEIGHT));
-        base.saturating_mul(self.rexmit_count)
+            .saturating_add(FULL_ACK_PERIOD.saturating_mul(RTO_SYN_WEIGHT))
+    }
+
+    /// The current retransmission timeout (`srt-livecc.md` L3259, L3270).
+    fn rto(&self) -> Duration {
+        self.ack_wait()
+            .saturating_mul(self.rexmit_count)
             .saturating_add(FULL_ACK_PERIOD)
     }
 
@@ -370,28 +401,103 @@ impl Sender {
     /// Once the retransmission timeout has expired (see the module doc), every
     /// still-unacknowledged packet joins the pending set first.
     pub fn tick(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
-        self.tick_sent(now, None)
+        if self.timed_out(now) {
+            self.pending_retransmit
+                .extend(self.buffer.iter().map(|sent| sent.seq));
+        }
+        self.drain_pending(now)
     }
 
-    /// [`Self::tick`] for a caller whose first transmissions wait in a queue: the packets from
-    /// `first_unsent` on have not left it, so the timeout does not retransmit them.
-    pub(crate) fn tick_sent(
-        &mut self,
-        now: Instant,
-        first_unsent: Option<u32>,
-    ) -> Vec<(u32, Vec<u8>)> {
+    /// Whether the retransmission timeout has expired at `now`, counting it.
+    fn timed_out(&mut self, now: Instant) -> bool {
         if self.ack_progress_at.is_none() && !self.buffer.is_empty() {
             self.restart_retransmit_timer(Some(now));
         }
-        if self.next_deadline().is_some_and(|at| now >= at) {
-            self.pending_retransmit.extend(
-                self.buffer
-                    .iter()
-                    .map(|sent| sent.seq)
-                    .take_while(|&seq| first_unsent.is_none_or(|unsent| seq::seq_lt(seq, unsent))),
-            );
+        let expired = self.next_deadline().is_some_and(|at| now >= at);
+        if expired {
             self.rexmit_count = self.rexmit_count.saturating_add(1);
         }
+        expired
+    }
+
+    /// [`Self::tick`] for a link that sends new data all the time. It returns what a NAK asked
+    /// for, which goes before new data (§4.8.2). What only the timeout suggests is offered by
+    /// [`Self::next_overdue`]: a NAK follows for a packet that is really missing, so new data does
+    /// not wait for it.
+    ///
+    /// The packets from `first_unsent` on wait for their first transmission. Of the others the
+    /// timeout takes those submitted from `late_before` on, or all when none is.
+    #[cfg(feature = "link")]
+    pub(crate) fn tick_reported(
+        &mut self,
+        now: Instant,
+        first_unsent: Option<u32>,
+        late_before: Option<Instant>,
+    ) -> Vec<(u32, Vec<u8>)> {
+        if self.timed_out(now) {
+            let sent = |packet: &&SentPacket| {
+                first_unsent.is_none_or(|unsent| seq::seq_lt(packet.seq, unsent))
+            };
+            let in_time =
+                |packet: &&SentPacket| late_before.is_none_or(|at| packet.submitted_at >= at);
+            let any_in_time = self.buffer.iter().take_while(sent).any(|p| in_time(&p));
+            self.overdue.extend(
+                self.buffer
+                    .iter()
+                    .take_while(sent)
+                    .filter(|packet| !any_in_time || in_time(packet))
+                    .map(|packet| packet.seq),
+            );
+        }
+        let round_trip = self
+            .rtt
+            .rtt()
+            .saturating_sub(self.rtt.rtt_var().saturating_mul(RTO_RTT_VAR_WEIGHT));
+        for seq in core::mem::take(&mut self.pending_retransmit) {
+            let Some(idx) = self.index_of(seq) else {
+                continue;
+            };
+            let sent = &self.buffer[idx];
+            let last_sent_at = sent.last_retransmit_at.unwrap_or(sent.submitted_at);
+            // The peer cannot have missed this copy yet: its next periodic NAK tells.
+            if sent.queued_retransmit || now.saturating_duration_since(last_sent_at) >= round_trip {
+                self.pending_retransmit.insert(seq);
+            }
+        }
+        self.drain_pending(now)
+    }
+
+    /// Put a retransmission taken from [`Self::tick_reported`] behind everything else.
+    #[cfg(feature = "link")]
+    pub(crate) fn defer(&mut self, seq: u32) {
+        self.on_retransmit_sent(seq);
+        self.overdue.insert(seq);
+    }
+
+    /// How many packets [`Self::next_overdue`] has to offer.
+    #[cfg(feature = "link")]
+    pub(crate) fn overdue_count(&self) -> usize {
+        self.overdue.len()
+    }
+
+    /// The oldest packet to retransmit when nothing else waits, sent at `now`.
+    #[cfg(feature = "link")]
+    pub(crate) fn next_overdue(&mut self, now: Option<Instant>) -> Option<Vec<u8>> {
+        let oldest = self.buffer.front()?.seq;
+        let seq = self
+            .overdue
+            .range(oldest..)
+            .next()
+            .or_else(|| self.overdue.first())
+            .copied()?;
+        self.overdue.remove(&seq);
+        let idx = self.index_of(seq)?;
+        let sent = &mut self.buffer[idx];
+        sent.last_retransmit_at = now.or(sent.last_retransmit_at);
+        retransmission(sent, self.dest_socket_id)
+    }
+
+    fn drain_pending(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
         let mut seqs: Vec<u32> = core::mem::take(&mut self.pending_retransmit)
             .into_iter()
             .collect();
@@ -415,27 +521,14 @@ impl Sender {
                 still_pending.insert(seq);
                 continue;
             }
-            sent.queued_retransmit = true;
             sent.last_retransmit_at = Some(now);
-            sent.resend_count = sent.resend_count.saturating_add(1);
-            let pkt = DataPacket {
-                seq_number: sent.seq,
-                position: PacketPosition::Solo,
-                in_order: true,
-                key_flag: sent.key_flag,
-                retransmitted: true,
-                message_number: sent.message_number,
-                timestamp: sent.timestamp,
-                dest_socket_id: SocketId::from_wire(self.dest_socket_id),
-                data: &sent.payload,
-            };
-            let mut buf = alloc::vec![0u8; pkt.serialized_len()];
             // Built from an already-buffered (so in-range) packet: cannot fail,
             // but a failure drops this retransmit rather than panicking.
-            if pkt.serialize_into(&mut buf).is_ok() {
-                out.push((seq, buf));
-            } else {
-                sent.queued_retransmit = false;
+            if let Some(bytes) = retransmission(sent, self.dest_socket_id) {
+                sent.queued_retransmit = true;
+                #[cfg(feature = "link")]
+                self.overdue.remove(&seq);
+                out.push((seq, bytes));
             }
         }
         self.pending_retransmit = still_pending;
@@ -460,6 +553,7 @@ impl Sender {
             && first_unsent.is_none_or(|unsent| seq::seq_lt(front.seq, unsent))
         {
             self.pending_retransmit.remove(&front.seq);
+            self.overdue.remove(&front.seq);
             self.buffer.pop_front();
             dropped += 1;
         }
@@ -497,9 +591,10 @@ impl Sender {
         {
             return None;
         }
-        let advanced = self
-            .acked_to
-            .is_none_or(|acked| seq::seq_gt(last_ack_seq.value(), acked));
+        let advanced = !self.buffer.is_empty()
+            && self
+                .acked_to
+                .is_none_or(|acked| seq::seq_gt(last_ack_seq.value(), acked));
         if advanced {
             self.acked_to = Some(last_ack_seq.value());
         }
@@ -511,6 +606,8 @@ impl Sender {
         {
             if let Some(freed) = self.buffer.pop_front() {
                 self.pending_retransmit.remove(&freed.seq); // rule 17
+                #[cfg(feature = "link")]
+                self.overdue.remove(&freed.seq);
             }
         }
         // Also when nothing was freed: what this acknowledges may have been
@@ -592,6 +689,67 @@ mod tests {
         assert_eq!(dp.seq_number, 5);
         assert!(!dp.retransmitted);
         assert_eq!(dp.data, b"hello");
+    }
+
+    fn full_ack(last_ack_seq: u32, rtt_us: u32) -> AckPacket {
+        AckPacket {
+            ack_number: AckNumber::from_wire(1),
+            timestamp: SrtTimestamp::ZERO,
+            dest_socket_id: SocketId::from_wire(PEER),
+            cif: AckCif::Full {
+                last_ack_seq: sn(last_ack_seq),
+                rtt_us,
+                rtt_var_us: 0,
+                avail_buf_size: 0,
+                pkt_recv_rate: 0,
+                est_link_capacity: 0,
+                recv_rate_bps: 0,
+            },
+        }
+    }
+
+    #[cfg(feature = "link")]
+    #[test]
+    fn an_ack_of_dropped_packets_restarts_the_timeout() {
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
+        for seq in 0..3 {
+            s.on_data(seq, seq + 1, b"x", Instant::from_millis(u64::from(seq)))
+                .unwrap();
+        }
+        assert!(s.tick(Instant::from_millis(2)).is_empty());
+        assert_eq!(s.drop_too_late(Instant::from_millis(2), None), 2);
+        let before = s.next_deadline().unwrap();
+        s.on_ack(&full_ack(1, 100_000), Instant::from_millis(200));
+        let after = s.next_deadline().unwrap();
+        assert!(after > before, "{before:?} {after:?}");
+        s.on_ack(&full_ack(1, 100_000), Instant::from_millis(250));
+        assert!(s.next_deadline().unwrap() <= after, "no progress");
+    }
+
+    /// A NAK cannot know yet of a copy sent less than a round trip ago.
+    #[cfg(feature = "link")]
+    #[test]
+    fn a_nak_asks_for_a_packet_once_in_a_round_trip() {
+        const RTT_MS: u64 = 200;
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
+        s.on_data(0, 1, b"x", Instant::ZERO).unwrap();
+        for _ in 0..100 {
+            s.on_ack(&full_ack(0, RTT_MS as u32 * 1_000), Instant::ZERO);
+        }
+        let raw = nak_bytes(&[LossListEntry::Single(sn(0))]);
+        let ControlPacket::Nak(nak) = ControlPacket::parse(&raw).unwrap() else {
+            panic!("expected NAK");
+        };
+        let mut resent_at = Vec::new();
+        for ms in (0..2 * RTT_MS + 50).step_by(10) {
+            let now = Instant::from_millis(ms);
+            s.on_nak(&nak);
+            for (seq, _) in s.tick_reported(now, None, None) {
+                s.on_retransmit_sent(seq);
+                resent_at.push(ms);
+            }
+        }
+        assert_eq!(resent_at, [RTT_MS, 2 * RTT_MS]);
     }
 
     #[test]

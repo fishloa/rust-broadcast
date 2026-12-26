@@ -748,7 +748,6 @@ impl RendezvousHandshake {
                     PeerHsExt::HsReq(msg) => {
                         self.peer_hs_msg = Some(msg);
                         self.peer_limits = Some((hp.mtu, hp.max_flow_window_size));
-                        self.peer_stream_id = peer_stream_id(hp);
                         #[cfg(feature = "crypto")]
                         if let Some(rejected) = self.accept_peer_crypto(hp) {
                             return Ok(rejected);
