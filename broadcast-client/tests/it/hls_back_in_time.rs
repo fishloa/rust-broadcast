@@ -569,7 +569,7 @@ fn restarts_with_new_keys_in_a_row_never_decrypt_by_the_wrong_one() {
         let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
             let t = now / SEC;
             let restarts = (t.clamp(100, 140) - 100) / 5;
-            let encoder = if restarts % 2 == 0 { "s" } else { "n" };
+            let encoder = if restarts.is_multiple_of(2) { "s" } else { "n" };
             Answer::Body(keyed(50 + t / SEG_S, encoder))
         });
         println!(
