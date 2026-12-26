@@ -1345,12 +1345,12 @@ async fn a_reload_of_a_bad_file_is_bad_request_and_keeps_the_running_configurati
         .expect("routes")
         .push(serde_json::json!({
             "name": "srt",
-            "input": { "type": "srt", "listen": "127.0.0.1:0", "passphrase": "S3CRET" },
+            "input": { "type": "srt", "listen": "127.0.0.1:0", "pass_phrase": "S3CRET" },
         }));
     for (file, reason) in [
         (
             unknown_key.to_string(),
-            "unknown key `routes[1].input.passphrase`: multimux has no SRT encryption",
+            "unknown key `routes[1].input.pass_phrase`: did you mean `passphrase`?",
         ),
         ("{".to_string(), "EOF while parsing an object"),
     ] {

@@ -29,6 +29,7 @@ fn config(bind: SocketAddr, srt_listen: SocketAddr) -> Config {
             damage_policy: Default::default(),
             name: "cam".to_string(),
             input: InputSpec::Srt {
+                encryption: Default::default(),
                 socket: crate::config::UdpSocketSpec::default(),
                 listen: Some(srt_listen.to_string()),
                 remote: None,
