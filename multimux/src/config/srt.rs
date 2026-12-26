@@ -1,5 +1,6 @@
 //! The encryption settings of an SRT endpoint.
 
+use crate::redact::HIDDEN;
 use broadcast_client::srt::{SrtEncryption, SrtKeyLength};
 use serde::Deserialize;
 use srt_runtime::HandshakeConfig;
@@ -8,8 +9,6 @@ use srt_runtime::packet::EncryptionField;
 
 /// The passphrase lengths libsrt takes (`SRTO_PASSPHRASE`), in bytes.
 const PASSPHRASE_BYTES: std::ops::RangeInclusive<usize> = 10..=79;
-
-const HIDDEN: &str = "***";
 
 /// `pbkeylen` of AES-128, which is also what libsrt uses when none is set.
 const AES_128_KEY_BYTES: u8 = 16;

@@ -786,6 +786,13 @@ impl PacerSpec {
     }
 }
 
+fn hidden_auth<S: serde::Serializer>(
+    _: &Option<AuthSpec>,
+    json: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    json.serialize_str(crate::redact::HIDDEN)
+}
+
 /// JSON shape is untagged — either
 /// `{ "username": "...", "password": "..." }` or
 /// `{ "bearer_token": "..." }`.
@@ -835,6 +842,7 @@ impl std::fmt::Debug for AuthSpec {
 pub struct DashifPushSpec {
     /// The publishing point URL (`http` or `https`). Userinfo in it is used
     /// as Basic/Digest credentials, as `auth` would be.
+    #[serde(serialize_with = "crate::redact::serialize_destination")]
     pub url: String,
     /// The media playlist's name without its extension (default `"media"`).
     #[serde(default)]
@@ -845,8 +853,12 @@ pub struct DashifPushSpec {
     pub delete_after_secs: Option<f64>,
     /// Credentials answering the receiver's challenge (DASH-IF ingest §5.2
     /// items 6-7: Basic or Digest from a password, or a Bearer token).
-    /// Never written back out.
-    #[serde(default, skip_serializing)]
+    /// Serialized as `***`.
+    #[serde(
+        default,
+        serialize_with = "hidden_auth",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auth: Option<AuthSpec>,
     /// A TLS client certificate for mutual authentication (§5.2 items 6-7).
     #[serde(default)]
@@ -864,6 +876,7 @@ pub struct DashifPushSpec {
 #[non_exhaustive]
 pub struct DashifCmafPushSpec {
     /// The publishing point URL (`http` or `https`).
+    #[serde(serialize_with = "crate::redact::serialize_destination")]
     pub url: String,
     /// `streams` (the default: no manifest; every object of a track goes to
     /// `Streams(<track>.cmf?)`, §6.2 items 2 and 9; the naming the DASH-IF
@@ -872,9 +885,13 @@ pub struct DashifCmafPushSpec {
     /// `<track>/init.mp4` and `<track>/<number>.m4s`, §6.2 item 16).
     #[serde(default)]
     pub naming: CmafPushNaming,
-    /// Credentials answering the receiver's challenge. Never written back
-    /// out.
-    #[serde(default, skip_serializing)]
+    /// Credentials answering the receiver's challenge. Serialized as
+    /// `***`.
+    #[serde(
+        default,
+        serialize_with = "hidden_auth",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auth: Option<AuthSpec>,
     /// A TLS client certificate for mutual authentication.
     #[serde(default)]
@@ -3207,6 +3224,7 @@ impl Route {
         self.validate_audio_rendition_sources(playlist_name)?;
         self.validate_audio_profiles()?;
         self.validate_route_name()?;
+        self.validate_no_placeholder()?;
         let holds_objects = matches!(self.input, InputSpec::DashifInterface2 { .. });
         if holds_objects && !self.outputs.is_empty() {
             return Err(invalid(
@@ -3237,6 +3255,46 @@ impl Route {
         self.validate_unique_paths(playlist_name)?;
         self.validate_dvr()?;
         self.input.validate()
+    }
+
+    /// A URL or plug-in parameters read back from the admin API or a log hold
+    /// a placeholder where the secret was, and would run without it.
+    fn validate_no_placeholder(&self) -> Result<()> {
+        use crate::redact::{HIDDEN, PLACEHOLDER_REFUSED, holds_placeholder};
+        let refuse = |field, found: bool| match found {
+            true => Err(invalid(field, PLACEHOLDER_REFUSED)),
+            false => Ok(()),
+        };
+        match &self.input {
+            InputSpec::Rtsp { url, .. }
+            | InputSpec::TsHttp { url, .. }
+            | InputSpec::HlsPull { url, .. }
+            | InputSpec::DashPull { url, .. }
+            | InputSpec::SmoothPull { url, .. } => {
+                refuse(ConfigField::RoutesInputUrl, holds_placeholder(url))?;
+            }
+            InputSpec::Custom { params, .. } => {
+                refuse(ConfigField::RoutesInput, *params == HIDDEN)?;
+            }
+            _ => {}
+        }
+        for kind in &self.outputs {
+            let url = match kind {
+                OutputKind::SrtPush { url, .. }
+                | OutputKind::RtmpPush { url, .. }
+                | OutputKind::RtspPush { url, .. }
+                | OutputKind::UdpPush { url, .. } => url,
+                OutputKind::DashifPush(spec) => &spec.url,
+                OutputKind::DashifCmafPush(spec) => &spec.url,
+                OutputKind::Custom { params, .. } => {
+                    refuse(ConfigField::RoutesOutputs, *params == HIDDEN)?;
+                    continue;
+                }
+                _ => continue,
+            };
+            refuse(ConfigField::RoutesOutputsUrl, holds_placeholder(url))?;
+        }
+        Ok(())
     }
 
     /// Every media path this route's outputs mount under `/{name}/`, plus the

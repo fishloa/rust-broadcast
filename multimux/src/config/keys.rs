@@ -447,6 +447,10 @@ impl Shape {
                 .enumerate()
                 .try_for_each(|(n, value)| item.check(value, place.below(Step::Item(n))));
         }
+        let hidden = json.as_str() == Some(crate::redact::HIDDEN);
+        if hidden && matches!(self, Shape::Secret | Shape::Forms(_) | Shape::Plugin) {
+            return Err(format!("`{place}` {}", crate::redact::PLACEHOLDER_REFUSED));
+        }
         if let Some(wanted) = self.wants_other_than(json) {
             return Err(format!("`{place}` must be {wanted}"));
         }

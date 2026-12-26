@@ -1104,7 +1104,9 @@ pub struct RouteStatus {
     /// `"dash_pull"`, `"smooth_pull"`, `"rtmp"`, or `"custom"`) — never the
     /// input's own fields (which may carry a credential).
     pub input_kind: &'static str,
-    /// This route's configured outputs.
+    /// This route's configured outputs. Serialized without a secret: a push
+    /// URL as `scheme://host[:port]/<redacted>`, a passphrase, a login and a
+    /// plug-in's `params` as `***`.
     pub outputs: Vec<OutputKind>,
     /// This route's current [`crate::route::HealthState`], as its
     /// [`crate::route::RouteHandle::health`] label

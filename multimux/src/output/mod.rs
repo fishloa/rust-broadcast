@@ -101,6 +101,7 @@ pub enum OutputKind {
     #[serde(rename = "srt_push")]
     SrtPush {
         /// Destination URL of the SRT listener that receives this output.
+        #[serde(serialize_with = "crate::redact::serialize_destination")]
         url: String,
         #[serde(default)]
         /// Container format to push; omitted means the route's default push format.
@@ -124,6 +125,7 @@ pub enum OutputKind {
     #[serde(rename = "rtmp_push")]
     RtmpPush {
         /// Destination URL of the RTMP server that receives this output.
+        #[serde(serialize_with = "crate::redact::serialize_destination")]
         url: String,
         #[serde(default)]
         /// Container format to push; omitted means the route's default push format.
@@ -142,6 +144,7 @@ pub enum OutputKind {
     #[serde(rename = "rtsp_push")]
     RtspPush {
         /// Destination URL of the RTSP server that receives this output.
+        #[serde(serialize_with = "crate::redact::serialize_destination")]
         url: String,
         #[serde(default)]
         /// Container format to push; omitted means the route's default push format.
@@ -170,6 +173,7 @@ pub enum OutputKind {
     UdpPush {
         /// Destination URL: `udp://host:port` (raw TS) or `rtp://host:port`
         /// (RFC 2250 RTP; RTCP sender reports go to `port + 1`, RFC 3550 §11).
+        #[serde(serialize_with = "crate::redact::serialize_destination")]
         url: String,
         #[serde(default)]
         /// Container format to push; omitted means the route's default push format.
@@ -210,8 +214,9 @@ pub enum OutputKind {
         /// Selects the registered factory in
         /// [`crate::registry::SchemeRegistry`] that builds this output.
         type_tag: String,
-        /// Opaque config passed to the registered factory verbatim.
-        #[serde(default)]
+        /// Opaque config passed to the registered factory verbatim. Serialized
+        /// as `***`, because it may hold a secret.
+        #[serde(default, serialize_with = "crate::redact::serialize_params")]
         params: serde_json::Value,
     },
     /// WHEP (draft-ietf-wish-whep) egress (issue #743): accepts an inbound

@@ -604,6 +604,12 @@ admin listener is ever bound, no admin route ever exists.
   credential as equivalent to shell access on the box; the origin logs a
   warning at startup.
 
+- **No answer holds a secret.** A push URL is shown as
+  `scheme://host[:port]/<redacted>` when it has a path, query or login, and a
+  `passphrase`, a push's `auth` and a plug-in's `params` as `***`; of an input
+  only the kind is shown. A route that is sent back with such a placeholder is
+  refused with `400`, so read a route here and keep its secrets elsewhere.
+
 ### Endpoints
 
 | Method | Path | |
