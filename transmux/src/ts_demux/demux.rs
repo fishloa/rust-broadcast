@@ -101,7 +101,9 @@ use super::*;
 ///   track's timeline was re-anchored and its timestamps *do* jump at this
 ///   point: a live audio track's frame-exact clock drifted past a threshold
 ///   (splice, encoder restart), or any track's decode timestamp stepped
-///   backwards. The event is per track (`track` names the one that stepped),
+///   backwards. One audio stamp a second or more away from a track that the
+///   program's PCRs still run with is left out, with only the damage report;
+///   when the next stamp agrees with it, the track is re-anchored there. The event is per track (`track` names the one that stepped),
 ///   so a multi-track break publishes one event per affected track, each with
 ///   the packet that began the new time base, and a
 ///   `DamageKind::TimelineRepaired` report beside it (issue #4196).
