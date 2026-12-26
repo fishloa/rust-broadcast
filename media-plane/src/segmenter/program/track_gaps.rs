@@ -154,7 +154,7 @@ impl TrackGaps {
 
     /// The time that `id` has to leave out before `sample`.
     pub(super) fn before(&mut self, id: TrackId, sample: &Sample) -> Option<Gap> {
-        let beside = self.beside(id).map(|t| (t.level_us(), t.end_us()));
+        let beside = self.beside(id).map(Track::level_us);
         let track = self.tracks.get_mut(&id)?;
         let at = sample.timing.and_then(|t| t.dts())?;
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
@@ -162,7 +162,7 @@ impl TrackGaps {
             // No segmenter takes a picture before the first key frame.
             None if track.is_video && !sample.flags.is_sync => return None,
             None => {
-                track.level = beside.map_or(0, |(level, _)| track.ticks(level));
+                track.level = beside.map_or(0, |level| track.ticks(level));
                 track.anchored = track.level;
                 let starts = self.starts.get_or_insert(track.us(at));
                 track.off_us = *starts - track.us(at) - track.us(track.level);
@@ -185,11 +185,6 @@ impl TrackGaps {
         }
         track.measured = lasts > 0;
         track.end = Some(at.saturating_add(i64::from(lasts)));
-        if let Some((level_us, end_us)) = beside
-            && (track.level_us() - level_us).abs() <= STEP_US
-        {
-            track.ahead_us = track.ahead_us.max(track.end_us() - end_us);
-        }
         let mut gap = None;
         if track.owes > 0 && (!track.is_video || sample.flags.is_sync) {
             let ticks = std::mem::take(&mut track.owes);
@@ -200,8 +195,32 @@ impl TrackGaps {
             });
             track.anchored = track.level;
         }
+        self.measure_ahead(id);
         self.settle(id);
         gap
+    }
+
+    /// How far the others are ahead when `came` has had a sample: while it has
+    /// none they run ahead of it without a wrong time.
+    fn measure_ahead(&mut self, came: TrackId) {
+        let Some((level_us, end_us, is_video)) = self
+            .tracks
+            .get(&came)
+            .map(|t| (t.level_us(), t.end_us(), t.is_video))
+        else {
+            return;
+        };
+        let has_video = self.tracks.values().any(|t| t.is_video && t.end.is_some());
+        for (id, track) in &mut self.tracks {
+            let compared = is_video || track.is_video || !has_video;
+            if *id != came
+                && compared
+                && track.end.is_some()
+                && (track.level_us() - level_us).abs() <= STEP_US
+            {
+                track.ahead_us = track.ahead_us.max(track.end_us() - end_us);
+            }
+        }
     }
 
     /// The track to compare `id` with: the video, or without one the first that has media.
