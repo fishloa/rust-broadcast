@@ -493,6 +493,7 @@ pub enum RtmpPushError {
     Io(#[from] std::io::Error),
     /// The server ended the publish: an error status, an `_error` or a close.
     #[error("RTMP server ended the publish: {code}{}", description_suffix(.description))]
+    #[non_exhaustive]
     Server {
         /// The status code, cleaned for a log line.
         code: String,

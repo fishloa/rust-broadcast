@@ -295,9 +295,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
                 Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
                 Poll::Pending => {
                     let write = self.timeouts.write;
-                    let stall = self
-                        .stall
-                        .get_or_insert_with(|| Box::pin(tokio::time::sleep(write)));
+                    let stall = self.stall.get_or_insert_with(|| {
+                        Box::pin(tokio::time::sleep_until(Instant::now() + write))
+                    });
                     match stall.as_mut().poll(cx) {
                         Poll::Ready(()) => Poll::Ready(Err(timed_out("write"))),
                         Poll::Pending => Poll::Pending,
