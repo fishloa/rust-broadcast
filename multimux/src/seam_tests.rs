@@ -100,6 +100,10 @@ pub mod dashif_interface2_e2e;
 pub mod dashif_cmaf_push_e2e;
 
 #[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_after_refusal;
+
+#[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod dispatch_ingest;
 

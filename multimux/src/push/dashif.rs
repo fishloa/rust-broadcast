@@ -23,8 +23,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::DashifPushSpec;
-use crate::push::{RefusalBackoff, RefusalStep};
 use crate::defaults::TRUNK_WAKE_CAP;
+use crate::push::{RefusalBackoff, RefusalStep};
 use crate::source::damage_log::DamageLog;
 
 /// The media playlist name when the config gives none.

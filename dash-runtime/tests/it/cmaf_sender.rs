@@ -431,11 +431,7 @@ fn a_restart_after_a_refusal_starts_the_session_again() {
         s.on_header("v", Bytes::from_static(b"hv"), at(0));
         s.on_header("a", Bytes::from_static(b"ha"), at(0));
         let probe = s.poll(at(0)).unwrap();
-        s.on_response(
-            probe.id,
-            &ResponseHead::new(StatusCode::FORBIDDEN),
-            at(0),
-        );
+        s.on_response(probe.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
         assert!(s.is_stopped());
         s.on_segment("v", Bytes::from_static(b"old"), SEG, at(1));
         s.restart();
