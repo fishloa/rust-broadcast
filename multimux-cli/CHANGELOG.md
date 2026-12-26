@@ -14,6 +14,7 @@ All notable changes to `multimux-cli` will be documented in this file.
 ### Fixed
 
 - `--rtsp-push rtsps://...` runs over TLS with the server's certificate verified; it went out over plain TCP (#5227, in `multimux`).
+- `--rtmp-push rtmps://...` runs over TLS with the server's certificate verified (#5248, in `multimux`); it never connected.
 
 ## [0.22.0] - 2026-12-19
 ### Changed

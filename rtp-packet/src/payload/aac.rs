@@ -58,9 +58,9 @@ const SAMPLING_FREQUENCIES: [u32; 13] = [
 const AOT_AAC_LC: u64 = 2;
 const AOT_SBR: u64 = 5;
 const AOT_PS: u64 = 29;
-const MAX_STEREO_CHANNEL_CONFIGURATION: u64 = 2;
-/// Channel configuration 6: five main channels and an LFE.
-const MAX_FIVE_CHANNEL_CONFIGURATION: u64 = 6;
+const STEREO_CHANNEL_CONFIGURATION: u64 = 2;
+/// Five main channels and an LFE (ISO/IEC 14496-3:2009 Table 1.19).
+const SURROUND_CHANNEL_CONFIGURATION: u64 = 6;
 const RATE_24_KHZ: u32 = 24_000;
 const RATE_48_KHZ: u32 = 48_000;
 const RATE_96_KHZ: u32 = 96_000;
@@ -107,8 +107,8 @@ fn profile_level_id(config_hex: &str) -> Option<u8> {
     };
     let levels = match read(CHANNEL_CONFIGURATION_BITS)? {
         0 => return None,
-        ..=MAX_STEREO_CHANNEL_CONFIGURATION => profile.stereo,
-        ..=MAX_FIVE_CHANNEL_CONFIGURATION => profile.five_channel,
+        ..=STEREO_CHANNEL_CONFIGURATION => profile.stereo,
+        ..=SURROUND_CHANNEL_CONFIGURATION => profile.five_channel,
         _ => return None,
     };
     levels

@@ -133,6 +133,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     };
     for url in &cli.srt_push {
         out.push(OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: multimux::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
@@ -141,6 +142,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     }
     for url in &cli.rtmp_push {
         out.push(OutputKind::RtmpPush {
+            tls: Default::default(),
             url: url.clone(),
             format: None,
             reconnect: None,

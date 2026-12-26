@@ -89,7 +89,7 @@ pub struct RtspTransportConfig {
     /// (live-edge preset unless overridden; the route's `pacer` keys win).
     pub pacer: crate::push::pacer::PacerSpec,
     /// See [`Self::with_tls`].
-    pub(crate) tls_files: crate::config::RtspTlsSpec,
+    pub(crate) tls_files: crate::config::TlsClientSpec,
     /// How an `rtsps://` server is verified, in place of `tls_files`.
     #[cfg(feature = "tls")]
     pub(crate) tls: Option<rtsp_runtime::tls::TlsClientConfig>,
@@ -119,7 +119,7 @@ pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 impl Default for RtspTransportConfig {
     fn default() -> Self {
         Self {
-            tls_files: crate::config::RtspTlsSpec::default(),
+            tls_files: crate::config::TlsClientSpec::default(),
             credentials: None,
             timeouts: crate::source::default_timeouts(),
             pacer: crate::push::pacer::PacerSpec::live_edge(),
@@ -165,7 +165,7 @@ impl RtspTransportConfig {
     /// The files are read for each connection; the default is the platform
     /// trust store and no client certificate.
     #[must_use]
-    pub fn with_tls(mut self, tls: crate::config::RtspTlsSpec) -> Self {
+    pub fn with_tls(mut self, tls: crate::config::TlsClientSpec) -> Self {
         self.tls_files = tls;
         self
     }
@@ -293,7 +293,7 @@ async fn connect_tls(
     };
     let tls = match &config.tls {
         Some(tls) => tls.clone(),
-        None => crate::source::client_host::rtsps_config(&config.tls_files)
+        None => crate::source::client_host::tls_client_config(&config.tls_files)
             .map_err(|(_, reason)| RtspConnectError::TlsFiles(reason))?,
     };
     Ok(PushClient::Tls(Box::new(
