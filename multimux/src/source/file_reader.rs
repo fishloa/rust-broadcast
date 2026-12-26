@@ -918,7 +918,7 @@ async fn run_streaming_file_route(
                     Err(error) => return error,
                 };
                 file = next.file;
-                if container == StreamContainer::Mp4 {
+                if reads_by_range(container) {
                     driver.session_mut().rewound();
                 } else {
                     let read = match read_chunk(path, &mut file, &mut buffer).await {
@@ -1059,6 +1059,9 @@ impl media_plane::ingress::IngestSession for StreamingFileIngest {
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod playout_tests {
     use super::*;
+
+    /// The 0.6 s Matroska fixture, played just past two passes.
+    const MATROSKA_TWO_PASSES: std::time::Duration = std::time::Duration::from_millis(1_800);
 
     /// I8/SP1.4: dropping a [`SpawnedReader`] CANCELS the run rather than
     /// detaching it — the task must not keep playing a file forever after its
@@ -1433,6 +1436,35 @@ mod playout_tests {
         assert!(
             outcome.is_err(),
             "a looping paced route sleeps between samples instead of spinning"
+        );
+    }
+
+    /// A looped Matroska file is rewound by absolute byte range like an MP4,
+    /// not re-fed from the start: the route plays past the end of the first
+    /// pass instead of failing there and restarting.
+    #[tokio::test]
+    async fn a_looped_matroska_route_plays_past_the_end_of_its_first_pass() {
+        let path = test_fixtures::path("mkv/hevc-aac.mkv");
+        let route = std::sync::Arc::new(crate::route::RouteHandle::new(
+            crate::route::RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_millis(500))
+                .with_part_target(std::time::Duration::from_millis(100))
+                .with_window_segments(8),
+        ));
+        let outcome = tokio::time::timeout(
+            MATROSKA_TWO_PASSES,
+            run_file_source(
+                path.to_str().expect("utf8 fixture path"),
+                true,
+                8,
+                media_plane::ts_session::test_support::handshake(),
+                &route,
+            ),
+        )
+        .await;
+        assert!(
+            outcome.is_err(),
+            "the route ended during its second pass: {outcome:?}"
         );
     }
 }
