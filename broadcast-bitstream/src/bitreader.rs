@@ -201,14 +201,19 @@ impl BitReader {
         if n == 0 {
             return Ok(0);
         }
-        let mut reader =
-            broadcast_core::bits::BitReader::starting_at(self.data.as_slice(), self.bit_pos)
-                .map_err(|_| self.short(n, what))?;
-        let val = reader
-            .read_bits(u32::try_from(n).map_err(|_| self.short(n, what))?, "val")
-            .map_err(|_| self.short(n, what))?;
-        self.bit_pos = reader.bits_read();
-        Ok(val)
+        let data = self.data.as_slice();
+        let mut value = 0u64;
+        let mut left = n;
+        while left > 0 {
+            let available = u8::BITS as usize - self.bit_pos % u8::BITS as usize;
+            let take = left.min(available);
+            let bits = (data[self.bit_pos / u8::BITS as usize] >> (available - take))
+                & (u8::MAX >> (u8::BITS as usize - take));
+            value = (value << take) | u64::from(bits);
+            self.bit_pos += take;
+            left -= take;
+        }
+        Ok(value)
     }
 
     /// Running out of data with `n` bits wanted from the current position:
@@ -237,11 +242,45 @@ impl BitReader {
         Ok(())
     }
 
+    /// Bit position just past the terminating 1-bit and the count of leading
+    /// zeros, only when a complete valid `ue(v)` is present; every other case
+    /// is left to the bit-exact error path of [`Self::read_ue`].
+    fn scan_ue_prefix(&self) -> Option<(usize, usize)> {
+        let data = self.data.as_slice();
+        let total = data.len() * u8::BITS as usize;
+        let mut pos = self.bit_pos;
+        let mut zeros = 0usize;
+        while pos < total && zeros <= u32::BITS as usize {
+            let offset = pos % u8::BITS as usize;
+            let rest = data[pos / u8::BITS as usize] << offset;
+            if rest != 0 {
+                let run = rest.leading_zeros() as usize;
+                zeros += run;
+                pos += run + 1;
+                return (zeros <= u32::BITS as usize && pos + zeros <= total)
+                    .then_some((pos, zeros));
+            }
+            let skipped = u8::BITS as usize - offset;
+            zeros += skipped;
+            pos += skipped;
+        }
+        None
+    }
+
     /// Parse `ue(v)` — unsigned integer Exp-Golomb-coded syntax element.
     ///
     /// H.264 §9.1: leadingZeroBits (count of zero bits before the first 1-bit),
     /// then read that many bits as the unsigned value `codeNum`.
     pub fn read_ue(&mut self, what: &'static str) -> Result<u64> {
+        if let Some((terminator_end, leading_zero_bits)) = self.scan_ue_prefix() {
+            self.bit_pos = terminator_end;
+            let info = if leading_zero_bits == 0 {
+                0
+            } else {
+                self.read_bits(leading_zero_bits, what)?
+            };
+            return Ok((1u64 << leading_zero_bits) - 1 + info);
+        }
         // H.264 §9.1 / H.265 §9.2.2: a `ue(v)` is a leadingZeroBits run
         // terminated by a 1-bit — with no bits left there is no codeNum to
         // decode, so EOF must be an error. Returning `Ok(0)` here does not
@@ -472,5 +511,199 @@ mod tests {
             r.read_ue("huge ue"),
             Err(crate::error::Error::InvalidValue(..))
         ));
+    }
+
+    /// The definition, bit by bit (H.264 §7.2 `u(n)`, §9.1 `ue(v)`), with the
+    /// error and the cursor each failure leaves.
+    struct Spec<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+
+    impl Spec<'_> {
+        fn bit(&self) -> Option<u64> {
+            let byte = *self.data.get(self.pos / 8)?;
+            Some(u64::from(byte >> (7 - self.pos % 8)) & 1)
+        }
+
+        fn short(&self, n: usize) -> Error {
+            Error::BufferTooShort(BufferTooShort::new(
+                (self.pos + n).div_ceil(8),
+                self.data.len(),
+                "w",
+            ))
+        }
+
+        fn bits(&mut self, n: usize) -> Result<u64> {
+            if n > 64 {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "w",
+                    n as u64,
+                    "field wider than 64 bits",
+                )));
+            }
+            if self.pos + n > self.data.len() * 8 {
+                return Err(self.short(n));
+            }
+            let mut value = 0;
+            for _ in 0..n {
+                value = (value << 1) | self.bit().unwrap();
+                self.pos += 1;
+            }
+            Ok(value)
+        }
+
+        fn ue(&mut self) -> Result<u64> {
+            if self.bit().is_none() {
+                return Err(self.short(1));
+            }
+            let mut zeros = 0usize;
+            while self.bits(1)? == 0 {
+                zeros += 1;
+                if zeros > 32 {
+                    return Err(Error::InvalidValue(InvalidValue::new(
+                        "w",
+                        zeros as u64,
+                        "ue(v) with more than 32 leading zero bits",
+                    )));
+                }
+                if self.bit().is_none() {
+                    return Err(self.short(1));
+                }
+            }
+            if self.pos + zeros > self.data.len() * 8 {
+                return Err(self.short(zeros));
+            }
+            Ok((1u64 << zeros) - 1 + self.bits(zeros)?)
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    fn assert_same_reads(data: &[u8], offset: usize, widths: &[usize]) {
+        let mut reader = BitReader::from_rbsp(data, "w").unwrap();
+        let mut spec = Spec { data, pos: offset };
+        reader.bit_pos = offset;
+        let want = spec.ue();
+        assert_eq!(reader.read_ue("w"), want, "ue {data:02x?} @{offset}");
+        assert_eq!(reader.bit_pos, spec.pos, "ue pos {data:02x?} @{offset}");
+
+        let mut spec = Spec { data, pos: offset };
+        reader.bit_pos = offset;
+        let want = spec.ue().map(|code| {
+            if code & 1 == 0 {
+                -((code >> 1) as i64)
+            } else {
+                ((code + 1) >> 1) as i64
+            }
+        });
+        assert_eq!(reader.read_se("w"), want, "se {data:02x?} @{offset}");
+        assert_eq!(reader.bit_pos, spec.pos, "se pos {data:02x?} @{offset}");
+
+        for &width in widths {
+            let mut spec = Spec { data, pos: offset };
+            reader.bit_pos = offset;
+            let want = spec.bits(width);
+            assert_eq!(
+                reader.read_bits(width, "w"),
+                want,
+                "u({width}) {data:02x?} @{offset}"
+            );
+            assert_eq!(
+                reader.bit_pos, spec.pos,
+                "u({width}) pos {data:02x?} @{offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_match_the_definition_over_random_data_offsets_and_widths() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..400 {
+            let len = (rng.next() % 24) as usize + 1;
+            let mut data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            if rng.next().is_multiple_of(2) {
+                for byte in &mut data {
+                    if !rng.next().is_multiple_of(3) {
+                        *byte = 0;
+                    }
+                }
+            }
+            for offset in 0..=len * 8 {
+                assert_same_reads(&data, offset, &[0, 1, 7, 8, 9, 31, 32, 33, 63, 64, 65]);
+            }
+        }
+    }
+
+    #[test]
+    fn codes_with_up_to_forty_leading_zeros_match_the_definition_at_every_cut() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        for zeros in 0..=40usize {
+            for _ in 0..8 {
+                let info_bits = zeros;
+                let mut bits: Vec<bool> = vec![false; zeros];
+                bits.push(true);
+                for _ in 0..info_bits {
+                    bits.push(rng.next() % 2 == 1);
+                }
+                for lead in 0..9usize {
+                    let mut all = vec![rng.next() % 2 == 1; lead];
+                    all.extend(&bits);
+                    all.extend([true, false, true]);
+                    let mut bytes = vec![0u8; all.len().div_ceil(8)];
+                    for (i, bit) in all.iter().enumerate() {
+                        if *bit {
+                            bytes[i / 8] |= 0x80 >> (i % 8);
+                        }
+                    }
+                    for cut in 1..=bytes.len() {
+                        for offset in 0..=lead {
+                            assert_same_reads(&bytes[..cut], offset, &[0, 1, zeros, 8]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escaped_input_reads_like_the_definition_over_its_unescaped_bytes() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        for _ in 0..300 {
+            let len = (rng.next() % 20) as usize + 1;
+            let escaped: Vec<u8> = (0..len)
+                .map(|_| match rng.next() % 4 {
+                    0 => 0,
+                    1 => 3,
+                    _ => rng.next() as u8,
+                })
+                .collect();
+            let rbsp = crate::rbsp::unescape(&escaped);
+            if rbsp.is_empty() {
+                continue;
+            }
+            let mut reader = BitReader::with_unescape(&escaped, "w").unwrap();
+            let mut spec = Spec {
+                data: &rbsp,
+                pos: 0,
+            };
+            loop {
+                let want = spec.ue();
+                assert_eq!(reader.read_ue("w"), want);
+                assert_eq!(reader.bit_pos, spec.pos);
+                if want.is_err() {
+                    break;
+                }
+            }
+        }
     }
 }
