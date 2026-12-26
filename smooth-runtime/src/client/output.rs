@@ -57,7 +57,8 @@ impl_spec_display!(ManifestFault);
 pub enum Dropped {
     /// A manifest fetch or parse failed and will be retried.
     Manifest(ManifestFault),
-    /// A live fragment kept failing and was skipped.
+    /// A live fragment kept failing, or left the live manifest before it was fetched, and was
+    /// skipped, with any after it that playback jumped over.
     Fragment {
         /// The stream it belonged to.
         stream: StreamId,

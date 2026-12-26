@@ -18,8 +18,6 @@ const RETRY_SEED: u64 = 0x5EED_2471;
 /// Window size for comparing every value a repeated header carries.
 const PAIR_WINDOW: usize = 2;
 
-const IDENTITY_CODING: &str = "identity";
-const HEADER_CONTENT_ENCODING: &str = "content-encoding";
 const HEADER_CONTENT_LENGTH: &str = "content-length";
 const HEADER_CONTENT_RANGE: &str = "content-range";
 
@@ -226,12 +224,7 @@ impl TsHttpPolicy {
     }
 
     fn is_identity_coded(headers: &HeaderMap) -> bool {
-        Self::header_values(headers, HEADER_CONTENT_ENCODING)
-            .iter()
-            .flat_map(|v| v.split(','))
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .all(|t| t.eq_ignore_ascii_case(IDENTITY_CODING))
+        crate::content_encoding::declared(headers).is_none()
     }
 
     fn finite_and_expected(status: StatusCode, headers: &HeaderMap) -> (bool, u64) {

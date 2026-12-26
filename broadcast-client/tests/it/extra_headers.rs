@@ -111,7 +111,11 @@ fn extra_headers_not_sent_cross_origin() {
     let other = one(&mut s, 0);
     assert_eq!(other.url, "http://other.test/live.ts");
     assert_eq!(other.header("x-trace"), None);
-    assert!(other.headers.is_empty(), "{:?}", other.headers);
+    assert_eq!(
+        other.headers,
+        vec![("accept-encoding".to_string(), "identity".to_string())],
+        "only the session's own header crosses the origin"
+    );
 
     let playlist = format!(
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
@@ -125,7 +129,10 @@ fn extra_headers_not_sent_cross_origin() {
     h.run_to_end();
     let cdn = h.requests_to(CDN_SEG_URL);
     assert_eq!(cdn.len(), 1);
-    assert!(cdn[0].headers.is_empty(), "{:?}", cdn[0].headers);
+    assert_eq!(
+        cdn[0].headers,
+        vec![("accept-encoding".to_string(), "identity".to_string())]
+    );
     assert!(
         h.requests_to(TS_SEG0_URL)[0]
             .headers
@@ -213,7 +220,10 @@ fn extra_headers_order_preserved() {
     let mut s = ts_probe::open(TS_URL, config);
     let req = one(&mut s, 0);
     let names: Vec<&str> = req.headers.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(names, vec!["x-b", "x-a", "x-c", "cookie"]);
+    assert_eq!(
+        names,
+        vec!["x-b", "x-a", "x-c", "cookie", "accept-encoding"]
+    );
 }
 
 /// The same name at two spellings is two different header names once the response is a typed

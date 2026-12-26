@@ -30,6 +30,7 @@ pub(crate) mod driver;
 pub mod file_reader;
 pub mod hls_pull;
 pub(crate) mod pull_target;
+pub(crate) mod quiet_failures;
 pub use pull_target::{PullKind, PullRoute};
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod damage_log_tests;
@@ -45,9 +46,13 @@ mod segment_tests;
 /// iteration.
 pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
 pub(crate) mod client_host;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod pull_jump_tests;
 pub mod smooth_pull;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod smooth_pull_golden;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod smooth_pull_outage;
 pub(crate) mod split_audio;
 pub(crate) mod split_subtitle;
 pub mod srt;
