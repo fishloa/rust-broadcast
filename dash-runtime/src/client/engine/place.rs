@@ -88,6 +88,17 @@ impl Place {
         }
     }
 
+    /// Whether `segment` starts where this one ends on the same timeline, to
+    /// within the share of a segment that times may be inexact by.
+    pub(super) fn leads_to(&self, segment: &SegmentRef) -> bool {
+        let clocks = self.clocks(segment);
+        let length = clocks.of_a(i128::from(self.duration_ticks));
+        self.period_start_us == segment.period_start_us
+            && self.timeline_offset == segment.timeline_offset
+            && self.until(segment).saturating_sub(length).saturating_abs()
+                <= length / SAME_SEGMENT_SHARE
+    }
+
     /// Whether the media of this segment ends at `end`, to within a tick.
     pub(super) fn ends_at(&self, end: u64, timescale: Timescale) -> bool {
         self.timescale == timescale
@@ -96,6 +107,12 @@ impl Place {
                 .saturating_add(self.duration_ticks)
                 .abs_diff(end)
                 <= 1
+    }
+
+    /// From the presentation start, in microseconds.
+    pub(super) fn presented_us(&self) -> i128 {
+        self.period_start_us
+            .saturating_add(self.start().as_micros())
     }
 
     /// From the Period start.

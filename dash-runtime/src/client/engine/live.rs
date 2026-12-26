@@ -157,6 +157,10 @@ impl Lag {
 }
 
 impl Live {
+    pub(super) fn waits(&self, id: &ResourceId) -> bool {
+        self.early.get(id).is_some_and(|e| e.retry_at.is_some())
+    }
+
     pub(super) fn bookkeeping(&self) -> usize {
         self.early.len() + self.missing_seen.len()
     }
@@ -991,6 +995,29 @@ impl DashClient {
         self.delay(longest).min(self.dash.max_doubt).max(longest)
     }
 
+    /// Whether lane `li` of a live presentation is ahead of another one, whose
+    /// oldest segment has not come, by more than [`DashConfig::max_doubt`],
+    /// and behind the live edge, so that it would run on.
+    pub(super) fn runs_ahead(&self, pi: usize, li: usize, now: Instant) -> bool {
+        let lanes = &self.periods[pi].lanes;
+        let next = lanes[li].current().filter(|r| r.joined).and_then(|r| {
+            let next = r.plan.as_ref()?.get(r.next_issue).ok()?;
+            next.map(|s| (Place::of(&s).presented_us(), available_from(&s)))
+        });
+        let (Some((next, Some(from))), Some(utc)) = (next, self.utc_now(now)) else {
+            return false;
+        };
+        let most = span_micros(self.dash.max_doubt);
+        utc.saturating_sub(from) > most
+            && lanes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != li)
+                .filter_map(|(_, l)| l.queue.iter().find_map(|s| s.id))
+                .filter_map(|id| self.reqs.get(&id)?.segment)
+                .any(|(place, _)| next.saturating_sub(place.presented_us()) > most)
+    }
+
     /// When a clock reading contradicted by the segments served since `since`
     /// is followed after all: once the segment after them has left the
     /// time-shift buffer, so waiting for the clock to be corrected can no
@@ -1428,6 +1455,10 @@ impl DashClient {
                             .map(|a| i128_from_i64(a.as_microsecond()).saturating_add(margin));
                         return match first {
                             Some(a) if a > utc => Candidate::Wait(a),
+                            _ if !self.period_open(pi, now) => {
+                                self.periods[pi].lanes[li].skip_to_end();
+                                Candidate::Idle
+                            }
                             _ => {
                                 self.force_refresh(now);
                                 self.request_resync(now);
@@ -1514,6 +1545,7 @@ impl DashClient {
         lane.expired_run = 0;
         if let Some(rep) = lane.reps.last_mut() {
             rep.joined = false;
+            rep.next_issue = 0;
         }
         push_marker(lane);
     }
@@ -1528,6 +1560,7 @@ impl DashClient {
             && let Some(lane) = self.periods.get_mut(pi).and_then(|p| p.lanes.get_mut(li))
         {
             lane.expired_run = 0;
+            lane.failing = false;
         }
     }
 
@@ -1539,6 +1572,9 @@ impl DashClient {
         id: ResourceId,
         failure: Failure,
     ) -> Result<FailureClass> {
+        if let Some((pi, li, _)) = self.rep_loc.get(&id.rep()).copied() {
+            self.periods[pi].lanes[li].failing = true;
+        }
         let status = status_of(failure);
         if matches!(
             status,
@@ -1873,7 +1909,7 @@ impl DashClient {
         let timings = period_timings(mpd);
         let mut moves: Vec<(usize, usize)> = Vec::new();
         for (pi, run) in self.periods.iter().enumerate() {
-            if run.finished {
+            if run.finished && pi + 1 < self.periods.len() {
                 continue;
             }
             let start_of = |i: usize| timings.get(i).and_then(|t| t.start).map(duration_micros);
@@ -1893,8 +1929,10 @@ impl DashClient {
                         start.saturating_sub(run.start_us).saturating_abs()
                     })
                 });
+            let later = || (0..mpd.periods.len()).any(|i| start_of(i) > Some(run.start_us));
             match found {
                 Some(ni) => moves.push((pi, ni)),
+                None if run.finished && !later() => {}
                 None => return false,
             }
         }
@@ -2193,9 +2231,13 @@ impl DashClient {
                 if rep.joined {
                     rep.next_issue = rep.last.map_or(0, |last| last.next_in(&p.plan));
                 }
-                let empty = p.plan.is_empty();
+                let first = p.plan.get(0).ok().flatten();
+                let missed = rep
+                    .last
+                    .zip(first)
+                    .is_some_and(|(last, first)| !last.leads_to(&first));
                 rep.plan = Some(p.plan);
-                rep.joined && !empty && !unreached && rep.next_issue == 0 && rep.last.is_some()
+                rep.joined && !unreached && rep.next_issue == 0 && missed
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);
@@ -2972,7 +3014,7 @@ mod live_decision_tests {
         let utc = wall_us() + (3 + 2) * 2 * SEC + 10 * SEC;
         c.expire_before_request(0, 0, utc);
         let (next, joined, run, _, _) = lane_state(&c);
-        assert_eq!(next, 3);
+        assert_eq!(next, 0, "a lane that rejoins has no place");
         assert!(!joined, "nothing was skipped, so the lane rejoins");
         assert_eq!(run, 0);
     }
@@ -3048,7 +3090,7 @@ mod live_decision_tests {
         let class = c.expired_segment(mono(0), id, utc);
         assert_eq!(class, FailureClass::Expired);
         let (next, joined, run, last, _) = lane_state(&c);
-        assert_eq!(next, 5, "the cursor is not moved");
+        assert_eq!(next, 0, "a lane that rejoins has no place");
         assert!(!joined, "the lane rejoins");
         assert_eq!(run, 0);
         assert_eq!(last, None);
