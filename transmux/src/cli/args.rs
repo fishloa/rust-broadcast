@@ -189,32 +189,12 @@ pub struct Args {
     #[arg(long = "decrypt")]
     pub decrypt: bool,
 
-    /// Encrypt the output with this scheme (`cenc` or `cbcs`), using the one
-    /// content key given by `--key`, `--key-file` or `--key-env`. The output
-    /// must be CMAF, HLS, LL-HLS or DASH; a container with no carriage for
-    /// common encryption is refused.
-    #[cfg(feature = "cenc")]
-    #[arg(long = "encrypt", value_name = "SCHEME", conflicts_with = "decrypt")]
-    pub encrypt: Option<EncryptSchemeArg>,
-
     /// A content key as `<16-byte-KID-hex>:<16-byte-key-hex>` (repeatable), for
     /// `--decrypt` or `--encrypt`. An argument is visible to other users of the
     /// machine; prefer `--key-file` or `--key-env`.
     #[cfg(feature = "cenc")]
     #[arg(long = "key", value_name = "KID:KEY")]
     pub keys: Vec<String>,
-
-    /// A file of content keys, one `<KID-hex>:<key-hex>` per line (blank lines
-    /// and lines starting with `#` are skipped); repeatable.
-    #[cfg(feature = "cenc")]
-    #[arg(long = "key-file", value_name = "PATH")]
-    pub key_files: Vec<PathBuf>,
-
-    /// The name of an environment variable holding content keys as
-    /// `<KID-hex>:<key-hex>`, several separated by commas; repeatable.
-    #[cfg(feature = "cenc")]
-    #[arg(long = "key-env", value_name = "VAR")]
-    pub key_envs: Vec<String>,
 
     /// Map a data track's container identity for the output (repeatable):
     /// `ts:<stream_type>[:<descriptors-hex>]`,
@@ -252,11 +232,8 @@ impl fmt::Debug for Args {
         #[cfg(feature = "cenc")]
         {
             d.field("decrypt", &self.decrypt);
-            d.field("encrypt", &self.encrypt);
             let redacted_keys: Vec<String> = self.keys.iter().map(|s| redact_key_spec(s)).collect();
             d.field("keys", &redacted_keys);
-            d.field("key_files", &self.key_files);
-            d.field("key_envs", &self.key_envs);
         }
         d.finish()
     }
@@ -278,6 +255,33 @@ pub(crate) fn redact_key_spec(spec: &str) -> String {
     } else {
         format!("<{}-byte argument>", spec.len())
     }
+}
+
+/// The encryption and key-source flags of the `transmux` command, flattened
+/// beside [`Args`] by the binary and taken by [`run_with`]; [`run`] decrypts
+/// and packages exactly as before.
+#[cfg(feature = "cenc")]
+#[derive(Debug, Clone, Default, clap::Args)]
+#[non_exhaustive]
+pub struct EncryptArgs {
+    /// Encrypt the output with this scheme (`cenc` or `cbcs`), using the one
+    /// content key given by `--key`, `--key-file` or `--key-env`. The output
+    /// must be CMAF, HLS, LL-HLS or DASH; a container with no carriage for
+    /// common encryption is refused.
+    #[arg(long = "encrypt", value_name = "SCHEME", conflicts_with = "decrypt")]
+    pub encrypt: Option<EncryptSchemeArg>,
+
+    /// A file of content keys, one `<KID-hex>:<key-hex>` per line (blank lines
+    /// and lines starting with `#` are skipped); repeatable. For `--decrypt` or
+    /// `--encrypt`.
+    #[arg(long = "key-file", value_name = "PATH")]
+    pub key_files: Vec<PathBuf>,
+
+    /// The name of an environment variable holding content keys as
+    /// `<KID-hex>:<key-hex>`, several separated by commas; repeatable. For
+    /// `--decrypt` or `--encrypt`.
+    #[arg(long = "key-env", value_name = "VAR")]
+    pub key_envs: Vec<String>,
 }
 
 /// The protection schemes `--encrypt` offers.

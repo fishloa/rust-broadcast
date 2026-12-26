@@ -11,11 +11,25 @@
 #[cfg(feature = "cli")]
 fn main() -> std::process::ExitCode {
     use clap::Parser;
-    use transmux::cli::{Args, run};
+    use transmux::cli::Args;
+
+    #[derive(Parser)]
+    #[command(name = "transmux", version, about, long_about = None)]
+    struct Cli {
+        #[command(flatten)]
+        args: Args,
+        #[cfg(feature = "cenc")]
+        #[command(flatten)]
+        extra: transmux::cli::EncryptArgs,
+    }
 
     broadcast_common::cli_pipe::quiet_on_closed_pipe();
-    let args = Args::parse();
-    match run(args) {
+    let cli = Cli::parse();
+    #[cfg(feature = "cenc")]
+    let outcome = transmux::cli::run_with(cli.args, cli.extra);
+    #[cfg(not(feature = "cenc"))]
+    let outcome = transmux::cli::run(cli.args);
+    match outcome {
         Ok((container, format)) => {
             eprintln!("transmux: {container} → {format}");
             std::process::ExitCode::SUCCESS

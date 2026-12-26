@@ -1294,6 +1294,27 @@ fn resolve_format(args: &Args) -> CliResult<OutputFormat> {
 /// Stream the input through the hub and write the output(s) as they arrive.
 /// Returns the detected container + chosen format for the caller to report.
 pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
+    run_impl(
+        args,
+        #[cfg(feature = "cenc")]
+        EncryptArgs::default(),
+    )
+}
+
+/// [`run`] with the encryption and key-source flags of [`EncryptArgs`].
+///
+/// # Errors
+/// Whatever [`run`] reports, and an unreadable key source, a wrong number of
+/// keys for `--encrypt`, or an output with no carriage for encryption.
+#[cfg(feature = "cenc")]
+pub fn run_with(args: Args, extra: EncryptArgs) -> CliResult<(Container, OutputFormat)> {
+    run_impl(args, extra)
+}
+
+fn run_impl(
+    args: Args,
+    #[cfg(feature = "cenc")] extra: EncryptArgs,
+) -> CliResult<(Container, OutputFormat)> {
     let format = resolve_format(&args)?;
     let mut data_identity = DataIdentityMap::new();
     for argument in &args.data_identity {
@@ -1313,12 +1334,12 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
     let from_stdin = in_path == Path::new(STDIN_INPUT);
     let to_stdout = args.output == Path::new(STDIN_INPUT);
     #[cfg(feature = "cenc")]
-    let encryption = match args.encrypt {
+    let encryption = match extra.encrypt {
         Some(scheme) => {
             if from_stdin {
                 return Err(CliError::EncryptNeedsFileInput);
             }
-            Some(decrypt_keys::encryption(scheme, &args, format)?)
+            Some(decrypt_keys::encryption(scheme, &args, &extra, format)?)
         }
         None => None,
     };
@@ -1341,7 +1362,7 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
 
     #[cfg(feature = "cenc")]
     let keys = if args.decrypt {
-        Some(decrypt_keys::key_map(&decrypt_keys::all_specs(&args)?)?)
+        Some(decrypt_keys::key_map(&decrypt_keys::all_specs(&args, &extra)?)?)
     } else {
         None
     };
@@ -1417,9 +1438,12 @@ mod decrypt_keys {
 
     /// Every key specification the arguments name: `--key`, the lines of each
     /// `--key-file` and the entries of each `--key-env` variable.
-    pub(super) fn all_specs(args: &super::Args) -> CliResult<Vec<String>> {
+    pub(super) fn all_specs(
+        args: &super::Args,
+        extra: &super::EncryptArgs,
+    ) -> CliResult<Vec<String>> {
         let mut specs = args.keys.clone();
-        for path in &args.key_files {
+        for path in &extra.key_files {
             let text = read_file_bounded_string(path, KEY_FILE_LIMIT).map_err(|error| {
                 CliError::KeySource(format!("cannot read {}: {error}", path.display()))
             })?;
@@ -1430,7 +1454,7 @@ mod decrypt_keys {
                     .map(str::to_owned),
             );
         }
-        for name in &args.key_envs {
+        for name in &extra.key_envs {
             let value = std::env::var(name).map_err(|_| {
                 CliError::KeySource(format!("environment variable {name} is not set"))
             })?;
@@ -1450,6 +1474,7 @@ mod decrypt_keys {
     pub(super) fn encryption(
         scheme: super::EncryptSchemeArg,
         args: &super::Args,
+        extra: &super::EncryptArgs,
         format: OutputFormat,
     ) -> CliResult<CencEncryptStage> {
         if !matches!(
@@ -1458,7 +1483,7 @@ mod decrypt_keys {
         ) {
             return Err(CliError::EncryptOutput(format.name()));
         }
-        let specs = all_specs(args)?;
+        let specs = all_specs(args, extra)?;
         let [spec] = specs.as_slice() else {
             return Err(CliError::EncryptKeyCount(specs.len()));
         };
