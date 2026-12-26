@@ -142,6 +142,22 @@ pub const GROUPING_TYPE_UDES: u32 = u32::from_be_bytes(*b"udes");
 pub const GROUPING_TYPE_OINF: u32 = u32::from_be_bytes(*b"oinf");
 /// Grouping type `'trif'` (ISO/IEC 14496-15:2017 10.3).
 pub const GROUPING_TYPE_TRIF: u32 = u32::from_be_bytes(*b"trif");
+/// Grouping type `'rap '` (VisualRandomAccessEntry) — ISO/IEC 14496-12:2026 §10.4.
+pub const GROUPING_TYPE_RAP: u32 = u32::from_be_bytes(*b"rap ");
+/// Grouping type `'tele'` (TemporalLevelEntry) — ISO/IEC 14496-12:2026 §10.5.
+pub const GROUPING_TYPE_TELE: u32 = u32::from_be_bytes(*b"tele");
+/// Grouping type `'sap '` (SAPEntry) — ISO/IEC 14496-12:2026 §10.6.
+pub const GROUPING_TYPE_SAP: u32 = u32::from_be_bytes(*b"sap ");
+/// Grouping type `'edrp'` (VisualEdrapEntry) — ISO/IEC 14496-12:2026 §10.11.
+pub const GROUPING_TYPE_EDRP: u32 = u32::from_be_bytes(*b"edrp");
+/// Grouping type `'alst'` (AlternativeStartupEntry) — ISO/IEC 14496-12:2026 §10.3.
+pub const GROUPING_TYPE_ALST: u32 = u32::from_be_bytes(*b"alst");
+/// Grouping type `'it35'` (T35SampleGroupEntry) — ISO/IEC 14496-12:2026 §10.13.
+pub const GROUPING_TYPE_IT35: u32 = u32::from_be_bytes(*b"it35");
+/// Grouping type `'esgh'` (EssentialDescriptionsHierarchyEntry) — ISO/IEC 14496-12:2026 §10.12.
+pub const GROUPING_TYPE_ESGH: u32 = u32::from_be_bytes(*b"esgh");
+/// Grouping type `'rash'` (RateShareEntry) — ISO/IEC 14496-12:2026 §10.2.
+pub const GROUPING_TYPE_RASH: u32 = u32::from_be_bytes(*b"rash");
 
 /// Bytes of an `'eqiv'` entry: `time_offset` + `timescale_multiplier`.
 const EQIV_ENTRY_LEN: usize = 4;
@@ -162,12 +178,14 @@ const SECOND_U16_OFFSET: usize = core::mem::size_of::<u16>();
 
 // ---------------------------------------------------------------------------
 
+mod group_entries;
 mod mapping;
 mod prft;
 mod sbgp;
 mod sgpd;
 mod subs;
 mod subs_v2;
+pub use group_entries::*;
 pub use mapping::*;
 pub use prft::*;
 pub use sbgp::*;
