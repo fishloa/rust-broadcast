@@ -13,10 +13,14 @@ fn main() -> std::process::ExitCode {
     use clap::Parser;
     use transmux::cli::{Args, run};
 
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     let args = Args::parse();
     match run(args) {
         Ok((container, format)) => {
             eprintln!("transmux: {container} → {format}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(transmux::cli::CliError::Io(e)) if broadcast_common::cli_pipe::is_closed_pipe(&e) => {
             std::process::ExitCode::SUCCESS
         }
         Err(e) => {

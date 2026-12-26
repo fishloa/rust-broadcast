@@ -236,6 +236,7 @@ fn init_tracing() {
 
 #[tokio::main]
 async fn main() {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     init_tracing();
     if let Err(e) = run().await {
         eprintln!("error: {e}");

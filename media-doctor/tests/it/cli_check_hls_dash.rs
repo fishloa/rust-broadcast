@@ -159,3 +159,19 @@ fn a_warning_fails_only_under_warnings_as_errors() {
     assert_eq!(findings_json(&strict), ["warning"]);
     assert_eq!(strict.status.code(), Some(1));
 }
+
+/// The report of `check` goes to a reader that closes the pipe: the run ends
+/// quietly instead of panicking in `println!`.
+#[test]
+fn a_closed_output_pipe_ends_quietly() {
+    let path = test_fixtures::path("hls/bad-extinf.m3u8");
+    let out = test_fixtures::process::output_with_closed_stdout(
+        Command::new(env!("CARGO_BIN_EXE_media-doctor"))
+            .args(["check-hls", "--input"])
+            .arg(&path),
+    )
+    .expect("media-doctor binary must run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+}

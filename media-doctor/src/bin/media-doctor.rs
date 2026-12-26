@@ -89,6 +89,7 @@ const DASH_PARSE_LIMITS: broadcast_dash::limits::Limits =
         .with_max_segment_urls(MPD_BYTES as usize);
 
 fn main() {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     let cli = Cli::parse();
     match cli {
         Cli::Check(args) => {

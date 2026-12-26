@@ -15,6 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+broadcast-common   = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std"] }
 multimux           = { path = "../multimux", version = "0.25.0" }
 tokio              = { version = "1", features = ["rt-multi-thread", "macros"] }
 clap               = { workspace = true, features = ["derive"] }

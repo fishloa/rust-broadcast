@@ -9,6 +9,7 @@ All notable changes to `multimux-cli` will be documented in this file.
 
 ### Fixed
 
+- A closed output pipe ends the tool quietly with success instead of panicking (`broadcast_common::cli_pipe`, #5277).
 - `--rtsp-push rtsps://...` runs over TLS with the server's certificate verified; it went out over plain TCP (#5227, in `multimux`).
 
 ## [0.22.0] - 2026-12-19
