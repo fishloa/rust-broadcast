@@ -19,7 +19,7 @@ struct Reason {
 pub(crate) struct SrtRefusalLog {
     route: String,
     refusals: watch::Receiver<ListenerRefusals>,
-    reasons: [Reason; 3],
+    reasons: Vec<Reason>,
     next_summary: Instant,
 }
 
@@ -42,10 +42,10 @@ impl SrtRefusalLog {
         Self {
             route,
             refusals,
-            reasons: [
+            reasons: vec![
                 reason(unsecure, |refusals| refusals.unsecure),
                 reason("the caller has another passphrase", |refusals| {
-                    refusals.bad_secret
+                    refusals.mismatched
                 }),
                 reason(
                     "no answer: too many wrong passphrases from this address",
@@ -116,7 +116,7 @@ mod tests {
                 tokio::time::sleep(REFUSED_CALLER_LOG_INTERVAL / 100).await;
                 told.send_modify(|refusals| {
                     refusals.unsecure += 10;
-                    refusals.bad_secret += 1;
+                    refusals.mismatched += 1;
                     refusals.last_peer = "192.0.2.7:9".parse().ok();
                 });
             }
@@ -137,7 +137,7 @@ mod tests {
                 .iter()
                 .filter(|line| line.contains(reason))
                 .filter_map(|line| line.split("count=").nth(1)?.split(' ').next()?.parse().ok())
-                .fold(0, |sum, n: u64| sum + n)
+                .sum::<u64>()
         };
         assert_eq!(count("does not encrypt"), 3000);
         assert_eq!(count("another passphrase"), 300);

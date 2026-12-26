@@ -513,7 +513,8 @@ fn load(route: &str) -> Result<Config, String> {
 fn srt_encryption_keys_are_read_beside_the_others_and_checked() {
     let longest = "x".repeat(79);
     let too_long = "x".repeat(80);
-    let endpoints: [(fn(&str) -> String, &str, &str); 3] = [
+    type Endpoint = (fn(&str) -> String, &'static str, &'static str);
+    let endpoints: [Endpoint; 3] = [
         (srt_input, r#""listen": "0.0.0.0:9000""#, "routes.input"),
         (srt_input, r#""remote": "h:9000""#, "routes.input"),
         (srt_push, r#""url": "srt://h:9000""#, "routes.outputs[]"),

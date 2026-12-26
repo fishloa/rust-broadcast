@@ -2,6 +2,7 @@
 //! on the wire by a relay and against libsrt's `srt-live-transmit`. The libsrt
 //! tests skip loudly without the tool and fail under `SRT_REQUIRE_LIBSRT=1`.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead as _;
 use std::net::SocketAddr;
@@ -100,10 +101,10 @@ impl Wire {
                 let Ok((n, caller)) = front.recv_from(&mut buffer).await else {
                     continue;
                 };
-                if !backs.contains_key(&caller) {
+                if let Entry::Vacant(new) = backs.entry(caller) {
                     let back = Arc::new(UdpSocket::bind(LOOPBACK).await.expect("bind"));
                     back.connect(listener).await.expect("connect");
-                    backs.insert(caller, Arc::clone(&back));
+                    new.insert(Arc::clone(&back));
                     let (front, seen) = (Arc::clone(&front), Arc::clone(&seen));
                     answers.spawn(async move {
                         let mut buffer = vec![0u8; 2048];

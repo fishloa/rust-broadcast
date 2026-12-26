@@ -65,16 +65,16 @@ async fn refused(
 async fn a_listener_tells_why_it_refused_a_caller() {
     let (reason, seen) = refused(Some(PASSPHRASE), None).await;
     assert_eq!(reason, RejectionReason::Unsecure);
-    assert!(seen.unsecure > 0 && seen.bad_secret == 0, "{seen:?}");
+    assert!(seen.unsecure > 0 && seen.mismatched == 0, "{seen:?}");
     assert!(seen.last_peer.is_some_and(|peer| peer.ip().is_loopback()));
 
     let (reason, seen) = refused(Some(PASSPHRASE), Some("another passphrase")).await;
     assert_eq!(reason, RejectionReason::BadSecret);
-    assert!(seen.bad_secret > 0 && seen.unsecure == 0, "{seen:?}");
+    assert!(seen.mismatched > 0 && seen.unsecure == 0, "{seen:?}");
 
     let (reason, seen) = refused(None, Some(PASSPHRASE)).await;
     assert_eq!(reason, RejectionReason::Unsecure);
-    assert!(seen.unsecure > 0 && seen.bad_secret == 0, "{seen:?}");
+    assert!(seen.unsecure > 0 && seen.mismatched == 0, "{seen:?}");
 }
 
 /// Forwards between one caller and `listener`, with every DATA packet of the caller marked as sent

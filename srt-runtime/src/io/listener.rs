@@ -31,7 +31,7 @@ pub struct ListenerRefusals {
     /// listener has a passphrase, or it asked for encryption and this listener has none.
     pub unsecure: u64,
     /// Refused as [`RejectionReason::BadSecret`]: the caller's passphrase is another one.
-    pub bad_secret: u64,
+    pub mismatched: u64,
     /// Left without an answer, because the caller's address had used up
     /// [`ListenerLimits::key_failures_per_peer`].
     pub unanswered: u64,
@@ -633,7 +633,7 @@ impl ListenerCore {
                     self.pending.remove(&src);
                     match reason {
                         RejectionReason::BadSecret => {
-                            self.note_refusal(src, |refusals| &mut refusals.bad_secret);
+                            self.note_refusal(src, |refusals| &mut refusals.mismatched);
                         }
                         RejectionReason::Unsecure => {
                             self.note_refusal(src, |refusals| &mut refusals.unsecure);
