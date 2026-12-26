@@ -327,6 +327,8 @@ pub enum ConfigField {
     MaxConcurrentRequestsPerIp,
     /// The config field `signalling_read_timeout_secs` failed validation.
     SignallingReadTimeoutSecs,
+    /// The config field `signalling_establish_timeout_secs` failed validation.
+    SignallingEstablishTimeoutSecs,
     /// The config field `dvr` failed validation.
     Dvr,
     /// The config field `healthy_connection_secs` failed validation.
@@ -481,6 +483,7 @@ impl ConfigField {
             Self::H2IdleTimeoutSecs => "h2_idle_timeout_secs",
             Self::MaxConcurrentRequestsPerIp => "max_concurrent_requests_per_ip",
             Self::SignallingReadTimeoutSecs => "signalling_read_timeout_secs",
+            Self::SignallingEstablishTimeoutSecs => "signalling_establish_timeout_secs",
             Self::Dvr => "dvr",
             Self::HealthyConnectionSecs => "healthy_connection_secs",
             Self::BlockingWaitTimeoutSecs => "blocking_wait_timeout_secs",

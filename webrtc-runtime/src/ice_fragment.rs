@@ -46,6 +46,10 @@ pub const ICE_UFRAG_LEN: usize = 8;
 /// 128 bits of randomness) — what [`plan_restart`] asks its token source for.
 pub const ICE_PWD_LEN: usize = 24;
 
+/// Longest `ice-ufrag` and longest `ice-pwd` a peer may signal
+/// (RFC 8839 §5.4: `4*256ice-char` and `22*256ice-char`).
+pub const MAX_ICE_CREDENTIAL_CHARS: usize = 256;
+
 /// The ICE information of a fragment (RFC 8840 §4.4): the candidates to add,
 /// the end-of-candidates marker, and the generation (the ICE credentials)
 /// they belong to.
@@ -128,7 +132,8 @@ pub fn validate_trickle(fragment: &IceFragment, remote_ufrag: &str) -> Result<()
 
 /// The credentials an ICE-restart fragment (RFC 9725 §4.3.2) must carry: the
 /// peer's new `(ice-ufrag, ice-pwd)`, which must differ from its current
-/// ufrag — otherwise nothing restarted. An empty credential is refused
+/// ufrag — otherwise nothing restarted. An empty credential, or one over
+/// [`MAX_ICE_CREDENTIAL_CHARS`], is refused
 /// because the transport would refuse it after the `200` has gone out
 /// (RFC 9725 §4.3.3: an unsatisfiable restart is an error, never an
 /// acknowledgement the media task then drops).
@@ -140,6 +145,13 @@ pub fn validate_restart(
         (Some(u), Some(p)) if u.is_empty() || p.is_empty() => Err(invalid(
             "restart fragment has an empty ice-ufrag or ice-pwd",
         )),
+        (Some(u), Some(p))
+            if u.len() > MAX_ICE_CREDENTIAL_CHARS || p.len() > MAX_ICE_CREDENTIAL_CHARS =>
+        {
+            Err(invalid(
+                "restart fragment has an ice-ufrag or ice-pwd over 256 characters (RFC 8839 section 5.4)",
+            ))
+        }
         (Some(u), Some(p)) if u != current_remote_ufrag => Ok((u.clone(), p.clone())),
         (Some(_), Some(_)) => Err(invalid("restart fragment reuses the current ice-ufrag")),
         _ => Err(invalid("restart fragment needs both ice-ufrag and ice-pwd")),
@@ -384,5 +396,20 @@ mod tests {
         let token = |len: usize| "k".repeat(len);
         assert!(plan_restart(same.as_bytes(), "oldufrag", &[], token).is_err());
         assert!(plan_restart(b"a=ice-ufrag:new\r\n", "old", &[], token).is_err());
+    }
+
+    #[test]
+    fn a_restart_credential_over_256_characters_is_refused() {
+        let restart = |ufrag: usize, pwd: usize| {
+            let fragment = IceFragment {
+                ufrag: Some("u".repeat(ufrag)),
+                pwd: Some("p".repeat(pwd)),
+                ..IceFragment::default()
+            };
+            validate_restart(&fragment, "old")
+        };
+        assert!(restart(256, 256).is_ok());
+        assert!(restart(257, 24).is_err());
+        assert!(restart(4, 257).is_err());
     }
 }

@@ -11,6 +11,7 @@ fn test_bounds() -> MediaTransportBounds {
     MediaTransportBounds {
         epoch: Instant::now(),
         max_remote_candidates: MAX_REMOTE_CANDIDATES,
+        max_remote_candidates_per_ip: 2 * MAX_REMOTE_CANDIDATES,
         timer_floor: core::time::Duration::from_millis(1),
         replay_window: MIN_REPLAY_WINDOW,
         max_consecutive_bad_dtls_records: 8,
@@ -35,6 +36,11 @@ fn transport_presets_pin_the_server_and_headend_values() {
     let headend = MediaTransportBounds::for_profile(Profile::Headend, epoch);
     assert_eq!(headend.max_remote_candidates, 256);
     assert_eq!(headend.replay_window, 512);
+    assert_eq!(
+        Profile::ALL
+            .map(|p| MediaTransportBounds::for_profile(p, epoch).max_remote_candidates_per_ip),
+        [8, 14, 20, 20]
+    );
 }
 
 #[test]
@@ -45,6 +51,7 @@ fn transport_caps_grow_with_the_profile() {
         let l = MediaTransportBounds::for_profile(p, epoch);
         [
             l.max_remote_candidates,
+            l.max_remote_candidates_per_ip,
             l.replay_window,
             l.max_consecutive_bad_dtls_records,
         ]
@@ -114,6 +121,16 @@ fn a_bound_that_cannot_work_is_refused_when_the_transport_is_built() {
         }),
         Some(Error::Media(MediaError::InvalidBounds {
             field: "max_remote_candidates",
+            ..
+        }))
+    ));
+    assert!(matches!(
+        refused(MediaTransportBounds {
+            max_remote_candidates_per_ip: 0,
+            ..test_bounds()
+        }),
+        Some(Error::Media(MediaError::InvalidBounds {
+            field: "max_remote_candidates_per_ip",
             ..
         }))
     ));
@@ -578,7 +595,7 @@ fn add_remote_candidate_enforces_max_cap() {
         "every candidate past the cap must be rejected, not silently dropped"
     );
     assert_eq!(
-        mt.remote_candidate_count, MAX_REMOTE_CANDIDATES,
+        mt.check_targets, MAX_REMOTE_CANDIDATES,
         "the transport's admitted remote-candidate count must never exceed the cap"
     );
 }
@@ -622,7 +639,7 @@ fn add_remote_candidate_honours_a_smaller_configured_cap() {
         rejected, 2,
         "every candidate past the configured cap must be rejected"
     );
-    assert_eq!(mt.remote_candidate_count, small_cap);
+    assert_eq!(mt.check_targets, small_cap);
 }
 
 // -----------------------------------------------------------------------
@@ -1554,6 +1571,21 @@ fn transport_with_certificate(
     certificate: Certificate,
     cap: usize,
 ) -> MediaTransport {
+    transport_within(
+        config,
+        certificate,
+        MediaTransportBounds {
+            max_remote_candidates: cap,
+            ..test_bounds()
+        },
+    )
+}
+
+fn transport_within(
+    config: MediaTransportConfig,
+    certificate: Certificate,
+    bounds: MediaTransportBounds,
+) -> MediaTransport {
     let digest = parse_fingerprint_value(&config.remote_fingerprint).unwrap();
     MediaTransport::with_certificate(
         config,
@@ -1561,11 +1593,7 @@ fn transport_with_certificate(
         certificate,
         test_crypto(),
         test_now(),
-        MediaTransportBounds {
-            max_remote_candidates: cap,
-            timer_floor: core::time::Duration::from_millis(1),
-            ..test_bounds()
-        },
+        bounds,
     )
     .unwrap()
 }
@@ -1608,6 +1636,13 @@ fn peer_flight_with_p224_certificate_is_refused_by_curve_name() {
 }
 
 fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {
+    loopback_pair_within(MediaTransportBounds {
+        max_remote_candidates: cap,
+        ..test_bounds()
+    })
+}
+
+fn loopback_pair_within(bounds: MediaTransportBounds) -> LoopbackPair {
     let a_addr = reserve_loopback_addr();
     let b_addr = reserve_loopback_addr();
     let cert_a =
@@ -1618,7 +1653,7 @@ fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {
             .unwrap();
     let fp_a = sha256_fingerprint(cert_a.certificate[0].as_ref());
     let fp_b = sha256_fingerprint(cert_b.certificate[0].as_ref());
-    let mut a = transport_with_certificate(
+    let mut a = transport_within(
         MediaTransportConfig {
             local_addr: a_addr,
             local_ice_ufrag: "loopa0ufrag".into(),
@@ -1631,9 +1666,9 @@ fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {
             remote_fingerprint: format!("sha-256 {fp_b}"),
         },
         cert_a,
-        cap,
+        bounds,
     );
-    let mut b = transport_with_certificate(
+    let mut b = transport_within(
         MediaTransportConfig {
             local_addr: b_addr,
             local_ice_ufrag: "loopb0ufrag".into(),
@@ -1646,7 +1681,7 @@ fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {
             remote_fingerprint: format!("sha-256 {fp_a}"),
         },
         cert_b,
-        cap,
+        bounds,
     );
     a.add_remote_candidate(&b.local_candidates()[0]).unwrap();
     b.add_remote_candidate(&a.local_candidates()[0]).unwrap();
@@ -1971,8 +2006,8 @@ fn ice_restart_renominates_a_pair_and_keeps_the_dtls_srtp_session() {
     pair.a.restart_ice(a_u, a_p, b_u, b_p, t0).unwrap();
     pair.b.restart_ice(b_u, b_p, a_u, a_p, t0).unwrap();
     assert_eq!(
-        pair.a.remote_candidate_count, 0,
-        "the remote budget restarts"
+        pair.a.check_targets, 1,
+        "the budget is the session's and goes on over a restart"
     );
     let (cand_a, cand_b) = (
         pair.a.local_candidates()[0].clone(),
@@ -2712,4 +2747,496 @@ fn unauthenticated_stun_from_new_addresses_does_not_consume_the_cap() {
         pair.b.known_remote_addrs.contains(&new_peer_addr),
         "the peer's genuine check from a new address must still be admitted"
     );
+}
+
+/// Every datagram `transport` sends while its timers run for `span`, with nobody answering.
+fn unanswered_datagrams(
+    transport: &mut MediaTransport,
+    from: stage::Instant,
+    span: Duration,
+) -> Vec<Datagram> {
+    let end = from.checked_add(span).unwrap();
+    let mut sent = Vec::new();
+    let mut now = from;
+    loop {
+        while let Some(datagram) = transport.poll_transmit() {
+            sent.push(datagram);
+        }
+        let Some(due) = transport.next_deadline().map(|at| transport.stamp_of(at)) else {
+            return sent;
+        };
+        now = due.max(now.checked_add(Duration::from_millis(1)).unwrap());
+        if now > end {
+            return sent;
+        }
+        transport.on_deadline(now);
+    }
+}
+
+fn reflexive_line(index: usize, target: SocketAddr) -> String {
+    format!(
+        "{index} 1 udp 1 {} {} typ srflx raddr 9.9.9.9 rport {}",
+        target.ip(),
+        target.port(),
+        index + 1
+    )
+}
+
+const VICTIM: &str = "203.0.113.5:4000";
+
+/// #5184: candidates that name one address in many ways are one check target.
+#[test]
+fn a_hundred_candidates_naming_one_address_are_checked_as_one() {
+    let victim: SocketAddr = VICTIM.parse().unwrap();
+    let checks_for = |candidates: usize| {
+        let mut transport =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
+        for i in 0..candidates {
+            transport
+                .add_remote_candidate(&reflexive_line(i, victim))
+                .expect("a repeated address is not an error");
+        }
+        let sent = unanswered_datagrams(&mut transport, test_now(), Duration::from_secs(60));
+        assert!(sent.iter().all(|d| d.peer == victim));
+        sent.len()
+    };
+    let one = checks_for(1);
+    assert!(one > 0);
+    assert_eq!(checks_for(MAX_REMOTE_CANDIDATES), one);
+}
+
+/// #5184: an ICE restart does not give the peer new check targets to spend.
+#[test]
+fn restarts_share_one_budget_of_check_targets() {
+    let mut transport =
+        MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).unwrap();
+    let mut targets = 0;
+    let mut now = test_now();
+    for restart in 0..20 {
+        for port in 0..50u16 {
+            let victim = SocketAddr::from(([203, 0, 113, 5], 4000 + port));
+            let _ = transport.add_remote_candidate(&reflexive_line(usize::from(port), victim));
+        }
+        let sent = unanswered_datagrams(&mut transport, now, Duration::from_secs(5));
+        targets += sent.iter().map(|d| d.peer).collect::<HashSet<_>>().len();
+        now = now.checked_add(Duration::from_secs(5)).unwrap();
+        transport
+            .restart_ice(
+                &format!("local{restart:04}"),
+                "localicepassword1234567",
+                &format!("remote{restart:04}"),
+                "remoteicepassword123456",
+                now,
+            )
+            .unwrap();
+    }
+    assert_eq!(targets, MAX_REMOTE_CANDIDATES);
+}
+
+/// #5184: RFC 8839 section 5.4 ends an ICE credential at 256 characters.
+#[test]
+fn remote_credentials_over_the_grammar_are_refused() {
+    let build = |ufrag: usize, pwd: usize| {
+        let mut config = test_config(SetupRole::Passive);
+        config.remote_ice_ufrag = "u".repeat(ufrag);
+        config.remote_ice_pwd = "p".repeat(pwd);
+        MediaTransport::new(config, test_now(), test_bounds())
+    };
+    assert!(build(257, 24).is_err());
+    assert!(build(4, 257).is_err());
+    let mut transport = build(256, 256).expect("the longest the grammar allows");
+    let mut restart = |ufrag: usize, pwd: usize| {
+        transport.restart_ice(
+            "localufrag1",
+            "localicepassword1234567",
+            &"u".repeat(ufrag),
+            &"p".repeat(pwd),
+            test_now(),
+        )
+    };
+    assert!(restart(257, 24).is_err());
+    assert!(restart(4, 257).is_err());
+    assert!(restart(256, 256).is_ok());
+}
+
+/// What a browser signals for one generation: IPv4 and IPv6 host candidates of two interfaces on
+/// one network with their TCP twins, a stable and a temporary IPv6 address each, reflexive ones of
+/// two STUN servers through a NAT that gives each its own port, and the relays of one TURN server
+/// reached over UDP, TCP and TLS from both interfaces. `works` is where the peer really is: the
+/// last relay, or a host address.
+fn browser_candidates(generation: u16, works: SocketAddr) -> Vec<String> {
+    let port = |base: u16, n: u16| base + generation * 100 + n;
+    let mut lines = Vec::new();
+    for interface in 0..2u16 {
+        let host = port(40_000, interface);
+        lines.push(format!(
+            "1 1 udp 2122260223 192.0.2.{} {host} typ host",
+            interface + 1
+        ));
+        lines.push(format!(
+            "2 1 tcp 1518280447 192.0.2.{} 9 typ host tcptype active",
+            interface + 1
+        ));
+        for suffix in ["a", "b"] {
+            lines.push(format!(
+                "3 1 udp 2122262783 2001:db8::{suffix}{interface} {host} typ host"
+            ));
+            lines.push(format!(
+                "4 1 tcp 1518283007 2001:db8::{suffix}{interface} 9 typ host tcptype active"
+            ));
+        }
+        for stun in 0..2u16 {
+            let mapped = port(50_000, 2 * interface + stun);
+            lines.push(format!(
+                "5 1 udp 1686052607 198.51.100.1 {mapped} typ srflx raddr 192.0.2.1 rport {host}"
+            ));
+        }
+        for transport in 0..3u16 {
+            let relayed = port(55_000, 3 * interface + transport);
+            lines.push(format!(
+                "6 1 udp 41885439 {TURN} {relayed} typ relay raddr 198.51.100.1 rport {host}"
+            ));
+        }
+    }
+    if works.ip().to_string() == TURN {
+        lines.pop();
+    }
+    lines.push(format!(
+        "7 1 udp 41885438 {} {} typ relay raddr 198.51.100.1 rport 1",
+        works.ip(),
+        works.port()
+    ));
+    lines
+}
+
+const TURN: &str = "198.51.100.9";
+
+/// The bounds a server runs with.
+fn server_bounds() -> MediaTransportBounds {
+    MediaTransportBounds::for_profile(broadcast_core::Profile::Server, Instant::now())
+}
+
+/// A browser connects under a server's bounds and then changes network `changes` times, each
+/// time reachable at `works`.
+fn browser_session(changes: u16, works: fn(u16) -> SocketAddr) {
+    let mut pair = loopback_pair_within(server_bounds());
+    pair.a_addr = works(0);
+    for line in browser_candidates(0, pair.a_addr) {
+        pair.b.add_remote_candidate(&line).unwrap();
+    }
+    pump_until_both_complete(&mut pair, Duration::from_secs(8));
+    assert_eq!(pair.b.selected_remote_addr(), Some(pair.a_addr));
+    let mut now = test_now();
+    for generation in 1..=changes {
+        pair.a_addr = works(generation);
+        now = now.checked_add(Duration::from_secs(20)).unwrap();
+        let (a_u, a_p) = (format!("neta{generation:04}"), "neta-ice-password-0000000");
+        let (b_u, b_p) = (format!("netb{generation:04}"), "netb-ice-password-0000000");
+        pair.a.restart_ice(&a_u, a_p, &b_u, b_p, now).unwrap();
+        pair.b.restart_ice(&b_u, b_p, &a_u, a_p, now).unwrap();
+        let from_b = pair.b.local_candidates()[0].clone();
+        pair.a.add_remote_candidate(&from_b).unwrap();
+        for line in browser_candidates(generation, pair.a_addr) {
+            pair.b.add_remote_candidate(&line).unwrap();
+        }
+        let end = now.checked_add(Duration::from_secs(8)).unwrap();
+        while now < end {
+            while let Some(d) = pair.a.poll_transmit() {
+                pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap();
+            }
+            while let Some(d) = pair.b.poll_transmit() {
+                if d.peer == pair.a_addr {
+                    pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+                }
+            }
+            now = now.checked_add(Duration::from_millis(50)).unwrap();
+            pair.a.on_deadline(now);
+            pair.b.on_deadline(now);
+        }
+        assert_eq!(
+            pair.b.selected_remote_addr(),
+            Some(pair.a_addr),
+            "generation {generation} must connect"
+        );
+    }
+}
+
+/// #5184: the budgets leave room for a real browser over four network changes.
+#[test]
+fn a_browser_with_many_candidates_connects_and_survives_network_changes() {
+    browser_session(4, |generation| {
+        SocketAddr::from(([10, 0, 0, 7], 61_000 + generation))
+    });
+}
+
+/// #5184: the relays of one TURN server share its address; the last of six works, on the first
+/// network and after two changes.
+#[test]
+fn a_viewer_behind_a_turn_server_with_many_allocations_connects() {
+    browser_session(2, |generation| {
+        SocketAddr::new(TURN.parse().unwrap(), 62_000 + generation)
+    });
+}
+
+/// #5184: the ports of one IPv4 address, or the addresses of one IPv6 /64, are checked up to the
+/// caller's number over the session, restarts included; the rest are ignored, other hosts are not
+/// affected.
+#[test]
+fn one_host_gets_a_bounded_number_of_check_targets() {
+    let v4 = |n: u16| SocketAddr::from(([203, 0, 113, 5], 4000 + n));
+    let v6 = |n: u16| SocketAddr::from(([0x2001, 0xdb8, 0, 1, 0, 0, 0, n], 4000));
+    let per_ip = server_bounds().max_remote_candidates_per_ip;
+    for host in [&v4 as &dyn Fn(u16) -> SocketAddr, &v6] {
+        let mut transport =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), server_bounds())
+                .unwrap();
+        let mut offered = 0;
+        for restart in 0..3u16 {
+            for _ in 0..100 {
+                offered += 1;
+                transport
+                    .add_remote_candidate(&reflexive_line(usize::from(offered), host(offered)))
+                    .expect("a candidate past the limit is ignored, not an error");
+            }
+            assert_eq!(transport.check_targets, per_ip);
+            transport
+                .restart_ice(
+                    &format!("local{restart:04}"),
+                    "localicepassword1234567",
+                    &format!("remote{restart:04}"),
+                    "remoteicepassword123456",
+                    test_now(),
+                )
+                .unwrap();
+        }
+        let check =
+            authenticated_binding_request("local0002", "remote0002", "localicepassword1234567");
+        transport
+            .handle_datagram(host(offered + 1), &check, test_now())
+            .unwrap();
+        assert_eq!(
+            transport.check_targets, per_ip,
+            "a learned address counts too"
+        );
+        let elsewhere = SocketAddr::from(([203, 0, 113, 6], 4000));
+        transport
+            .add_remote_candidate(&reflexive_line(1, elsewhere))
+            .unwrap();
+        assert_eq!(transport.check_targets, per_ip + 1);
+    }
+}
+
+/// #5184: one 8 KB offer that names 100 ports of a host with the longest ufrag seen draws less
+/// than ten times its size.
+#[test]
+fn a_hundred_ports_of_one_host_draw_a_bounded_number_of_bytes() {
+    let mut config = test_config(SetupRole::Passive);
+    config.remote_ice_ufrag = "u".repeat(250);
+    let mut transport = MediaTransport::new(config, test_now(), server_bounds()).unwrap();
+    let mut offer_bytes = 0;
+    for n in 0..100u16 {
+        let line = reflexive_line(
+            usize::from(n),
+            SocketAddr::from(([203, 0, 113, 5], 4000 + n)),
+        );
+        offer_bytes += line.len()
+            + "a=candidate:
+"
+            .len();
+        transport.add_remote_candidate(&line).unwrap();
+    }
+    let sent = unanswered_datagrams(&mut transport, test_now(), Duration::from_secs(60));
+    let sent_bytes: usize = sent.iter().map(|d| d.bytes.len()).sum();
+    println!(
+        "{offer_bytes} B of candidates: {} checks, {sent_bytes} B",
+        sent.len()
+    );
+    assert!(sent_bytes < 10 * offer_bytes, "{sent_bytes} B");
+}
+
+/// A STUN message with extra attributes, keyed with `pwd`.
+fn stun_with(setters: Vec<Box<dyn rtc_stun::message::Setter>>, pwd: &str) -> Vec<u8> {
+    let crypto = test_crypto();
+    let mut setters = setters;
+    setters.push(Box::new(
+        MessageIntegrity::new_short_term_integrity_with_provider(pwd.to_string(), crypto.crypto()),
+    ));
+    setters.push(Box::new(rtc_stun::fingerprint::FINGERPRINT));
+    let mut message = Message::new();
+    message.build(&setters).unwrap();
+    message.raw
+}
+
+/// A check from A (the controlling side) to B, nominating its pair or not.
+fn check_from_a(nominates: bool) -> Vec<u8> {
+    let mut setters: Vec<Box<dyn rtc_stun::message::Setter>> = vec![
+        Box::new(rtc_stun::message::BINDING_REQUEST),
+        Box::new(rtc_stun::message::TransactionId::new()),
+        Box::new(TextAttribute::new(
+            ATTR_USERNAME,
+            "loopb0ufrag:loopa0ufrag".to_string(),
+        )),
+    ];
+    if nominates {
+        setters.push(Box::new(
+            rtc_ice::attributes::use_candidate::UseCandidateAttr::new(),
+        ));
+    }
+    stun_with(setters, "loopb-ice-password-0000000")
+}
+
+/// Take everything B wants sent; answer the checks that go to `answering`.
+fn answer_checks_at(pair: &mut LoopbackPair, answering: SocketAddr, now: stage::Instant) {
+    while let Some(d) = pair.b.poll_transmit() {
+        let mut request = Message::new();
+        if d.peer != answering
+            || request.unmarshal_binary(&d.bytes).is_err()
+            || request.typ.class != CLASS_REQUEST
+        {
+            continue;
+        }
+        let answer = stun_with(
+            vec![
+                Box::new(rtc_stun::message::BINDING_SUCCESS),
+                Box::new(request.transaction_id),
+            ],
+            "loopa-ice-password-0000000",
+        );
+        pair.b.handle_datagram(answering, &answer, now).unwrap();
+    }
+}
+
+/// #5184: a check alone does not make an address the one media goes to; the peer's nomination of a
+/// checked address does, with no ICE restart, and the agent keeps the session up there.
+#[test]
+fn media_follows_a_new_nomination_and_nothing_less() {
+    let mut pair = loopback_pair();
+    pump_until_both_complete(&mut pair, Duration::from_secs(8));
+    let first = pair.a_addr;
+    let second: SocketAddr = "127.0.0.1:58010".parse().unwrap();
+    let mut now = test_now();
+    while pair.b.poll_transmit().is_some() {}
+    assert_eq!(pair.b.selected_remote_addr(), Some(first));
+
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(second, &check_from_a(false), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "a checked address nobody nominated"
+    );
+
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(second, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+        pair.b
+            .handle_datagram(first, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, first, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "the peer still nominates the selected pair"
+    );
+
+    let unanswered: SocketAddr = "127.0.0.1:58011".parse().unwrap();
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(unanswered, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "a nominated address that never answered a check"
+    );
+
+    pair.b
+        .handle_datagram(second, &check_from_a(true), now)
+        .unwrap();
+    answer_checks_at(&mut pair, second, now);
+    pair.b
+        .handle_datagram(second, &check_from_a(false), now)
+        .unwrap();
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+
+    let protected = pair.a.encrypt_rtp(&rtp_test_packet(9)).unwrap();
+    let events = pair.b.handle_datagram(second, &protected, now).unwrap();
+    assert!(
+        matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 9),
+        "{events:?}"
+    );
+
+    let end = now.checked_add(Duration::from_secs(90)).unwrap();
+    let mut failed = false;
+    while now < end {
+        answer_checks_at(&mut pair, second, now);
+        pair.b
+            .handle_datagram(second, &check_from_a(false), now)
+            .unwrap();
+        now = now.checked_add(Duration::from_millis(500)).unwrap();
+        failed |= pair.b.on_deadline(now).iter().any(
+            |e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Failed),
+        );
+    }
+    answer_checks_at(&mut pair, second, now);
+    assert!(!failed);
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+    assert_eq!(
+        pair.b
+            .ice
+            .get_selected_candidate_pair()
+            .map(|(_, remote)| remote.addr()),
+        Some(second),
+        "the agent keeps consent on the address in use"
+    );
+}
+
+/// #5184: the peer may settle on another pair while DTLS is still under way; the handshake goes
+/// on at the new address.
+#[test]
+fn a_nomination_during_the_handshake_moves_the_handshake() {
+    let mut pair = loopback_pair();
+    let mut now = test_now();
+    let mut flights = 0;
+    for _ in 0..100 {
+        while let Some(d) = pair.a.poll_transmit() {
+            flights += usize::from(d.bytes[0] >= DEMUX_DTLS_MIN);
+            pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap();
+        }
+        if flights >= 2 {
+            break;
+        }
+        while let Some(d) = pair.b.poll_transmit() {
+            pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+        }
+        now = now.checked_add(Duration::from_millis(50)).unwrap();
+        pair.a.on_deadline(now);
+        pair.b.on_deadline(now);
+    }
+    assert_eq!(flights, 2, "B has the ClientHello with its cookie");
+    while let Some(d) = pair.b.poll_transmit() {
+        pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+    }
+    assert!(pair.b.srtp_write.is_none(), "the handshake is not over");
+    let second: SocketAddr = "127.0.0.1:58012".parse().unwrap();
+    for _ in 0..2 {
+        pair.b
+            .handle_datagram(second, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+    pair.a_addr = second;
+    pump_until_both_complete(&mut pair, Duration::from_secs(20));
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
 }

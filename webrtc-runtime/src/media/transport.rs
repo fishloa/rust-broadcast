@@ -1,8 +1,8 @@
 //! [`MediaTransport`] — see the `media` module doc for the full picture.
 
 use broadcast_core::stage;
-use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use rtc_dtls::extension::extension_use_srtp::SrtpProtectionProfile;
 use rtc_ice::agent::agent_config::AgentConfig;
 use rtc_ice::agent::{Agent as IceAgent, Event as IceAgentEvent};
 use rtc_ice::candidate::candidate_host::CandidateHostConfig;
+use rtc_ice::candidate::candidate_pair::CandidatePairState;
 use rtc_ice::candidate::candidate_server_reflexive::CandidateServerReflexiveConfig;
 use rtc_ice::candidate::{CandidateConfig, CandidateType, unmarshal_candidate};
 use rtc_ice::mdns::MulticastDnsMode;
@@ -24,7 +25,7 @@ use rtc_shared::{EcnCodepoint, TaggedBytesMut, TransportContext, TransportProtoc
 use rtc_srtp::context::Context as SrtpContext;
 use rtc_srtp::option::{srtcp_replay_protection, srtp_replay_protection};
 use rtc_srtp::protection_profile::ProtectionProfile;
-use rtc_stun::attributes::ATTR_USERNAME;
+use rtc_stun::attributes::{ATTR_USE_CANDIDATE, ATTR_USERNAME};
 use rtc_stun::integrity::MessageIntegrity;
 use rtc_stun::message::{CLASS_REQUEST, METHOD_BINDING, Message};
 use rtc_stun::textattrs::TextAttribute;
@@ -34,6 +35,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::error::MediaError;
+use crate::ice_fragment::MAX_ICE_CREDENTIAL_CHARS;
 use crate::media::gather::StunGather;
 
 // ---------------------------------------------------------------------------
@@ -362,6 +364,27 @@ const TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER: usize = MAX_REMOTE_CANDIDATES;
 /// Headend: the widest set admitted.
 const TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND: usize = 256;
 
+/// UDP check targets one browser has on one IP address in one ICE generation, counted at the
+/// busiest: a TURN server that relays for two network interfaces over UDP, TCP and TLS each. The
+/// other shared addresses hold fewer: a NAT has four (two interfaces, two STUN servers, a port for
+/// each), an IPv6 /64 four host candidates (two interfaces, a stable and a temporary address).
+const TARGETS_PER_IP_PER_GENERATION: usize = 6;
+/// Source ports a NAT may give the peer's own checks that no candidate named.
+const LEARNED_TARGETS_PER_IP: usize = 2;
+
+/// Embedded: one generation, no network change. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_EMBEDDED: usize =
+    TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Device: two generations, one network change.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_DEVICE: usize =
+    2 * TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Server: three generations, two network changes behind the same address.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER: usize =
+    3 * TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Headend: the same; the number is what a browser sends, not what the host can hold.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_HEADEND: usize =
+    TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER;
+
 /// Embedded: a short timer floor. No run-time cost: a timing or retry count.
 const TRANSPORT_TIMER_FLOOR_EMBEDDED: Duration = Duration::from_millis(5);
 /// Device: a normal event-loop floor.
@@ -400,8 +423,16 @@ pub struct MediaTransportBounds {
     /// The `Instant` a caller's [`stage::Instant`] counts from. `rtc-ice` needs `std::time::Instant`,
     /// so the transport bridges the caller's `now` against this origin; it reads no clock itself.
     pub epoch: Instant,
-    /// The cap on admitted remote ICE candidates.
+    /// The remote addresses one transport ever sends connectivity checks to: distinct candidate
+    /// addresses and addresses learned from the peer's own checks together, over the whole
+    /// session. An ICE restart does not start it over, so what a peer can have sent to addresses
+    /// it only names stays bounded (RFC 8445 §19.5.1).
     pub max_remote_candidates: usize,
+    /// How many of those may be on one IP address (ports of it), over the whole session; the
+    /// addresses of one IPv6 /64 count as one. Bounds what a peer can have sent to one host it
+    /// only names. Further candidates on that address are ignored, and so are checks from ports
+    /// of it not seen before.
+    pub max_remote_candidates_per_ip: usize,
     /// The minimum between two consecutive [`MediaTransport::on_deadline`] calls (see
     /// [`MediaTransport::timer_floor`]).
     pub timer_floor: Duration,
@@ -429,6 +460,12 @@ impl MediaTransportBounds {
                 TRANSPORT_MAX_REMOTE_CANDIDATES_DEVICE,
                 TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER,
                 TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND,
+            ),
+            max_remote_candidates_per_ip: profile.select(
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_EMBEDDED,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_DEVICE,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_HEADEND,
             ),
             timer_floor: profile.select(
                 TRANSPORT_TIMER_FLOOR_EMBEDDED,
@@ -465,6 +502,16 @@ impl MediaTransportBounds {
         self
     }
 
+    /// Replace [`Self::max_remote_candidates_per_ip`].
+    #[must_use]
+    pub const fn with_max_remote_candidates_per_ip(
+        mut self,
+        max_remote_candidates_per_ip: usize,
+    ) -> Self {
+        self.max_remote_candidates_per_ip = max_remote_candidates_per_ip;
+        self
+    }
+
     /// Replace [`Self::timer_floor`].
     #[must_use]
     pub const fn with_timer_floor(mut self, timer_floor: Duration) -> Self {
@@ -490,8 +537,9 @@ impl MediaTransportBounds {
     }
 
     /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
-    /// [`MediaTransport::on_deadline`] spinning a core, and `max_remote_candidates == 0` drops
-    /// every datagram from every peer so ICE can never complete.
+    /// [`MediaTransport::on_deadline`] spinning a core, and a zero `max_remote_candidates`
+    /// or `max_remote_candidates_per_ip` drops every datagram from every peer so ICE can never
+    /// complete.
     ///
     /// # Errors
     ///
@@ -506,6 +554,12 @@ impl MediaTransportBounds {
         if self.max_remote_candidates == 0 {
             return Err(MediaError::InvalidBounds {
                 field: "max_remote_candidates",
+                rule: "must be at least 1",
+            });
+        }
+        if self.max_remote_candidates_per_ip == 0 {
+            return Err(MediaError::InvalidBounds {
+                field: "max_remote_candidates_per_ip",
                 rule: "must be at least 1",
             });
         }
@@ -888,11 +942,20 @@ pub struct MediaTransport {
     /// ICE agent, DTLS config/certificate, SRTP contexts), resolved once from
     /// the feature-selected default at construction.
     crypto_provider: Arc<dyn RTCCryptoProvider>,
-    /// Remote candidates admitted so far via [`Self::add_remote_candidate`],
-    /// capped at [`Self::max_remote_candidates`]. `rtc-ice`'s `IceAgent`
-    /// keeps its own remote-candidate list privately (no public getter), so
-    /// this is the only place that count is observable from here.
-    remote_candidate_count: usize,
+    /// Check targets spent over the whole session, ICE restarts included:
+    /// one for each address that entered [`Self::known_remote_addrs`] and
+    /// each candidate the agent took. Capped at
+    /// [`Self::max_remote_candidates`].
+    check_targets: usize,
+    /// The UDP ones of [`Self::check_targets`] by [`host_of`] their address,
+    /// each at most [`Self::max_remote_candidates_per_ip`].
+    check_targets_of: HashMap<IpAddr, usize>,
+    /// An address other than the selected one that the peer nominated, with
+    /// the nominating check: see [`Self::follow_nomination`].
+    rival: Option<Nomination>,
+    /// A nomination this transport already follows and the agent does not
+    /// yet: see [`Self::move_agent`].
+    unapplied: Option<Nomination>,
     /// This transport's own monotonic epoch: the `Instant` a caller's
     /// [`stage::Instant`] counts from. Every public entry point converts the
     /// caller's `now` with [`Self::instant_at`] and converts a deadline back
@@ -909,8 +972,10 @@ pub struct MediaTransport {
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
-    /// Every distinct remote `SocketAddr` already counted toward
-    /// [`Self::max_remote_candidates`]: the address of each explicitly added
+    /// [`MediaTransportBounds::max_remote_candidates_per_ip`].
+    max_remote_candidates_per_ip: usize,
+    /// Every distinct remote `SocketAddr` of the current ICE generation, each
+    /// one check target and no more: the address of each explicitly added
     /// remote candidate ([`Self::add_remote_candidate`]) plus every new source
     /// address whose STUN check proved it came from the peer (see
     /// [`Self::check_is_authenticated`]) and that [`Self::handle_stun_datagram`]
@@ -949,6 +1014,25 @@ pub struct MediaTransport {
     stuck_timer: bool,
 }
 
+/// What counts as one host when its ports are counted: an IPv4 address, or the /64 of an IPv6 one,
+/// since a single host has the whole prefix to choose addresses from (RFC 4291 §2.5.1).
+fn host_of(addr: SocketAddr) -> IpAddr {
+    match addr.ip().to_canonical() {
+        IpAddr::V4(ip) => IpAddr::V4(ip),
+        IpAddr::V6(ip) => {
+            let [a, b, c, d, ..] = ip.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+    }
+}
+
+/// The peer's check that nominated the pair with the remote address `peer`
+/// (`USE-CANDIDATE`, RFC 8445 §7.1.2).
+struct Nomination {
+    peer: SocketAddr,
+    check: Vec<u8>,
+}
+
 /// The `Instant` a caller's [`stage::Instant`] names, counted from this transport's `epoch`. A caller
 /// whose `now` precedes the epoch has no representable instant; it clamps to the epoch, which only
 /// makes an overdue timer fire at once.
@@ -964,6 +1048,20 @@ fn stamp_at(epoch: Instant, at: Instant) -> stage::Instant {
 
 fn media_err(ctx: &'static str, error: impl core::fmt::Display) -> Error {
     Error::Media(MediaError::Other(format!("{ctx}: {error}")))
+}
+
+/// Refuses remote ICE credentials longer than the grammar allows: every check
+/// sent carries the ufrag, so its length multiplies what a peer can have sent.
+fn check_remote_credentials(ufrag: &str, pwd: &str) -> Result<(), Error> {
+    if ufrag.len() > MAX_ICE_CREDENTIAL_CHARS || pwd.len() > MAX_ICE_CREDENTIAL_CHARS {
+        return Err(media_err(
+            "remote ice credentials",
+            format!(
+                "longer than the {MAX_ICE_CREDENTIAL_CHARS} characters of RFC 8839 section 5.4"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn build_ice_agent(
@@ -1068,7 +1166,8 @@ impl MediaTransport {
     /// [`parse_remote_fingerprint`] for producing one from an SDP body), if
     /// `config.local_setup` is [`SetupRole::ActPass`] (never a role a
     /// concrete transport can be built with — see
-    /// [`MediaTransportConfig::local_setup`]), or if certificate generation
+    /// [`MediaTransportConfig::local_setup`]), if a remote ICE credential is
+    /// longer than [`MAX_ICE_CREDENTIAL_CHARS`], or if certificate generation
     /// or ICE/DTLS setup fails.
     pub fn new(
         config: MediaTransportConfig,
@@ -1164,6 +1263,7 @@ impl MediaTransport {
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
         bounds.validate().map_err(Error::Media)?;
+        check_remote_credentials(&config.remote_ice_ufrag, &config.remote_ice_pwd)?;
         let epoch = bounds.epoch;
         let now = instant_at(epoch, now);
         let is_client = config.local_setup == SetupRole::Active;
@@ -1216,9 +1316,13 @@ impl MediaTransport {
             retired_srtp_read: None,
             gather,
             crypto_provider,
-            remote_candidate_count: 0,
+            check_targets: 0,
+            check_targets_of: HashMap::new(),
+            rival: None,
+            unapplied: None,
             epoch,
             max_remote_candidates: bounds.max_remote_candidates,
+            max_remote_candidates_per_ip: bounds.max_remote_candidates_per_ip,
             timer_floor: bounds.timer_floor,
             replay_window: bounds.replay_window,
             max_consecutive_bad_dtls_records: bounds.max_consecutive_bad_dtls_records,
@@ -1255,38 +1359,68 @@ impl MediaTransport {
         self.local_setup
     }
 
+    /// The remote address of the candidate pair ICE selected (RFC 8445
+    /// §8.1.1), which passed a connectivity check: the one place to send
+    /// media. `None` until a pair is selected and after the peer closed the
+    /// DTLS association. It changes when the peer nominates another pair, so
+    /// read it for each datagram.
+    #[must_use]
+    pub fn selected_remote_addr(&self) -> Option<SocketAddr> {
+        self.selected_pair_addr
+    }
+
     /// Add a remote ICE candidate (the candidate-attribute body, e.g. from
     /// `a=candidate:<this>` in the remote's SDP or a Trickle-ICE fragment).
+    ///
+    /// A candidate naming an address already checked adds nothing: checks go
+    /// to an address once, however many candidates name it. Nor does one past
+    /// [`MediaTransportBounds::max_remote_candidates_per_ip`].
     ///
     /// # Errors
     ///
     /// Also returns [`Error::Media`] once
-    /// [`MediaTransportBounds::max_remote_candidates`] remote candidates
-    /// have already been admitted (RFC 8445 §6.1.2.5) — every candidate past
+    /// [`MediaTransportBounds::max_remote_candidates`] addresses have been
+    /// admitted in this session (RFC 8445 §6.1.2.5) — every new address past
     /// the cap is rejected, never silently dropped.
     pub fn add_remote_candidate(&mut self, candidate: &str) -> Result<(), Error> {
-        if self.remote_candidate_count >= self.max_remote_candidates {
-            let cap = self.max_remote_candidates;
-            return Err(Error::Media(MediaError::Other(format!(
-                "remote candidate count exceeds the {cap}-candidate cap (RFC 8445 §6.1.2.5)"
-            ))));
-        }
         let c = unmarshal_candidate(candidate).map_err(|e| {
             Error::Media(MediaError::Other(format!(
                 "unmarshal remote candidate {candidate:?}: {e}"
             )))
         })?;
-        // Counted here, before the `rtc-ice` call: this bounds the number of
-        // candidates handed to the agent's connectivity-check machinery
-        // regardless of whether the agent itself treats one as a duplicate
-        // or otherwise filters it (`rtc-ice` 0.20.0 keeps its own remote
-        // candidate list privately, so this is the only cap available).
-        self.remote_candidate_count += 1;
-        self.known_remote_addrs.insert(c.addr());
-        self.ice
+        let addr = c.addr();
+        let udp = c.network_type().is_udp();
+        if self.known_remote_addrs.contains(&addr) || (udp && !self.host_has_room(addr)) {
+            return Ok(());
+        }
+        if self.check_targets >= self.max_remote_candidates {
+            let cap = self.max_remote_candidates;
+            return Err(Error::Media(MediaError::Other(format!(
+                "remote candidate count exceeds the {cap}-candidate cap (RFC 8445 §6.1.2.5)"
+            ))));
+        }
+        let taken = self
+            .ice
             .add_remote_candidate(c)
             .map_err(|e| Error::Media(MediaError::Other(format!("add remote candidate: {e}"))))?;
+        if taken {
+            self.check_targets += 1;
+            if udp {
+                self.spend_on_host(addr);
+            }
+        }
         Ok(())
+    }
+
+    fn host_has_room(&self, addr: SocketAddr) -> bool {
+        self.check_targets_of
+            .get(&host_of(addr))
+            .is_none_or(|spent| *spent < self.max_remote_candidates_per_ip)
+    }
+
+    fn spend_on_host(&mut self, addr: SocketAddr) {
+        self.known_remote_addrs.insert(addr);
+        *self.check_targets_of.entry(host_of(addr)).or_default() += 1;
     }
 
     /// ICE restart (RFC 8445 §9, as driven by RFC 9725 §4.3.2 / RFC 8840):
@@ -1298,7 +1432,8 @@ impl MediaTransport {
     /// candidates are kept (the socket is unchanged); the caller adds the
     /// peer's new remote candidates afterwards with
     /// [`Self::add_remote_candidate`], whose
-    /// [`MediaTransportBounds::max_remote_candidates`] budget starts over.
+    /// [`MediaTransportBounds::max_remote_candidates`] budget goes on: it is
+    /// the session's, not the generation's.
     ///
     /// `local_ufrag`/`local_pwd` are the credentials this side now
     /// advertises; `remote_ufrag`/`remote_pwd` are the peer's new ones.
@@ -1306,7 +1441,8 @@ impl MediaTransport {
     /// # Errors
     ///
     /// [`Error::Media`] if a credential is empty or too short for RFC 8445
-    /// §5.4 (a `ufrag` of at least 24 bits, a `pwd` of at least 128 bits).
+    /// §5.4 (a `ufrag` of at least 24 bits, a `pwd` of at least 128 bits), or
+    /// a remote one is longer than [`MAX_ICE_CREDENTIAL_CHARS`].
     /// The transport is left unchanged on error.
     pub fn restart_ice(
         &mut self,
@@ -1322,6 +1458,7 @@ impl MediaTransport {
                 "ice restart: remote ufrag/pwd must not be empty".to_string(),
             )));
         }
+        check_remote_credentials(remote_ufrag, remote_pwd)?;
         self.ice
             .generate_restart_credentials(local_ufrag.to_string(), local_pwd.to_string())
             .map_err(|e| {
@@ -1337,8 +1474,9 @@ impl MediaTransport {
                     "ice restart remote credentials: {e}"
                 )))
             })?;
-        self.remote_candidate_count = 0;
         self.known_remote_addrs.clear();
+        self.rival = None;
+        self.unapplied = None;
         Ok(())
     }
 
@@ -1353,7 +1491,7 @@ impl MediaTransport {
             });
         }
         if let Some(msg) = self.dtls.poll_transmit() {
-            let peer = match (self.dtls_peer, self.selected_pair_addr) {
+            let peer = match (self.dtls_association(), self.selected_pair_addr) {
                 (Some(key), Some(selected)) if msg.transport.peer_addr == key => selected,
                 _ => msg.transport.peer_addr,
             };
@@ -1581,27 +1719,30 @@ impl MediaTransport {
     /// [`Self::known_remote_addrs`] slot, so a datagram from anyone who does
     /// not hold the negotiated password cannot consume the peer's budget.
     fn check_is_authenticated(&self, data: &[u8]) -> bool {
-        let Some(remote) = self.ice.get_remote_credentials() else {
-            return false;
-        };
+        self.peer_check(data).is_some()
+    }
+
+    /// `data` as a check [`Self::check_is_authenticated`] accepts: whether it
+    /// nominates its pair. `None` for anything else.
+    fn peer_check(&self, data: &[u8]) -> Option<bool> {
+        let remote = self.ice.get_remote_credentials()?;
         let local = self.ice.get_local_credentials();
         let mut message = Message::new();
         if message.unmarshal_binary(data).is_err()
             || message.typ.method != METHOD_BINDING
             || message.typ.class != CLASS_REQUEST
         {
-            return false;
+            return None;
         }
-        let Ok(username) = TextAttribute::get_from_as(&message, ATTR_USERNAME) else {
-            return false;
-        };
-        username.text == format!("{}:{}", local.ufrag, remote.ufrag)
+        let username = TextAttribute::get_from_as(&message, ATTR_USERNAME).ok()?;
+        let authentic = username.text == format!("{}:{}", local.ufrag, remote.ufrag)
             && MessageIntegrity::check(
                 &mut message,
                 local.pwd.as_bytes(),
                 self.crypto_provider.crypto(),
             )
-            .is_ok()
+            .is_ok();
+        authentic.then(|| message.contains(ATTR_USE_CANDIDATE))
     }
 
     fn handle_stun_datagram(
@@ -1636,14 +1777,27 @@ impl MediaTransport {
         // address is subject to the cap, and only a check the agent would
         // accept may consume a slot.
         if !self.known_remote_addrs.contains(&peer) {
-            if self.known_remote_addrs.len() >= self.max_remote_candidates {
+            if self.check_targets >= self.max_remote_candidates || !self.host_has_room(peer) {
                 return Ok(());
             }
             if self.check_is_authenticated(data) {
-                self.known_remote_addrs.insert(peer);
+                self.check_targets += 1;
+                self.spend_on_host(peer);
             }
         }
 
+        self.feed_agent(now, peer, data, events)?;
+        self.follow_nomination(now, peer, data)?;
+        self.apply_nomination(now, peer, events)
+    }
+
+    fn feed_agent(
+        &mut self,
+        now: Instant,
+        peer: SocketAddr,
+        data: &[u8],
+        events: &mut Vec<MediaEvent>,
+    ) -> Result<(), Error> {
         let tagged = TaggedBytesMut {
             now,
             transport: TransportContext {
@@ -1669,6 +1823,117 @@ impl MediaTransport {
         Ok(())
     }
 
+    /// Whether a check this side sent to `peer` was answered.
+    fn pair_is_valid(&self, now: Instant, peer: SocketAddr) -> bool {
+        let remotes = self.ice.get_remote_candidates();
+        self.ice
+            .get_candidate_pairs_stats(now)
+            .iter()
+            .filter(|pair| pair.state == CandidatePairState::Succeeded)
+            .any(|pair| {
+                remotes
+                    .iter()
+                    .any(|c| c.id() == pair.remote_candidate_id && c.addr() == peer)
+            })
+    }
+
+    /// Follow a controlling peer that nominates another pair than the
+    /// selected one without an ICE restart, as browsers do when a better path
+    /// opens or the first one dies. `rtc-ice` keeps the first nomination.
+    ///
+    /// A browser may nominate several pairs at once while it settles, and goes
+    /// on nominating the one it uses. So the move needs a second check from
+    /// the nominated address with no nomination of the selected one in
+    /// between, and an answered check of our own to it.
+    fn follow_nomination(
+        &mut self,
+        now: Instant,
+        peer: SocketAddr,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        let Some(selected) = self.selected_pair_addr else {
+            return Ok(());
+        };
+        if self.ice.role() || self.ice.get_selected_candidate_pair().is_none() {
+            return Ok(());
+        }
+        let Some(nominates) = self.peer_check(data) else {
+            return Ok(());
+        };
+        if peer == selected {
+            if nominates {
+                self.rival = None;
+            }
+            return Ok(());
+        }
+        match self.rival.take_if(|rival| rival.peer == peer) {
+            Some(rival) if self.pair_is_valid(now, peer) => {
+                self.move_agent(now, rival)?;
+                self.on_pair_selected(now, peer)
+            }
+            Some(rival) => {
+                self.rival = Some(rival);
+                Ok(())
+            }
+            None => {
+                if nominates {
+                    self.rival = Some(Nomination {
+                        peer,
+                        check: data.to_vec(),
+                    });
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Make the agent's selected pair the one of `nomination`, so its consent
+    /// checks and its failure timer watch the address in use. The agent only
+    /// selects anew after a restart; this one keeps both sides' credentials,
+    /// so the peer sees nothing of it. The nomination is applied once the
+    /// agent has an answer from the address again
+    /// ([`Self::apply_nomination`]).
+    fn move_agent(&mut self, now: Instant, nomination: Nomination) -> Result<(), Error> {
+        let local = self.ice.get_local_credentials().clone();
+        let remote = self.ice.get_remote_credentials().cloned();
+        let candidate = self
+            .ice
+            .get_remote_candidates()
+            .iter()
+            .find(|c| c.addr() == nomination.peer)
+            .cloned();
+        let (Some(remote), Some(candidate)) = (remote, candidate) else {
+            return Ok(());
+        };
+        self.ice
+            .generate_restart_credentials(local.ufrag, local.pwd)
+            .and_then(|()| self.ice.apply_restart(now, true))
+            .and_then(|()| self.ice.set_remote_credentials(remote.ufrag, remote.pwd))
+            .and_then(|()| self.ice.add_remote_candidate(candidate))
+            .map_err(|e| media_err("follow nominated pair", e))?;
+        self.unapplied = Some(nomination);
+        Ok(())
+    }
+
+    fn apply_nomination(
+        &mut self,
+        now: Instant,
+        peer: SocketAddr,
+        events: &mut Vec<MediaEvent>,
+    ) -> Result<(), Error> {
+        if self.ice.get_selected_candidate_pair().is_some() {
+            self.unapplied = None;
+            return Ok(());
+        }
+        if !self.pair_is_valid(now, peer) {
+            return Ok(());
+        }
+        match self.unapplied.take_if(|nomination| nomination.peer == peer) {
+            Some(nomination) => self.feed_agent(now, peer, &nomination.check, events),
+            None => Ok(()),
+        }
+    }
+
     /// ICE nominated a pair whose remote address is `remote` (RFC 8445 §6.2.1). RFC 5764 §5's
     /// identity check is only meaningful against the peer ICE actually nominated, so its
     /// address becomes the only source DTLS and media are accepted from, and where outbound
@@ -1677,18 +1942,21 @@ impl MediaTransport {
     /// live association there without a second handshake.
     fn on_pair_selected(&mut self, now: Instant, remote: SocketAddr) -> Result<(), Error> {
         self.selected_pair_addr = Some(remote);
-        if self.srtp_write.is_some() {
+        if self.srtp_write.is_some() || self.dtls.get_connections_keys().next().is_some() {
             return Ok(());
         }
         self.maybe_start_active_dtls(now, remote)
     }
 
     /// The address the DTLS endpoint keys the live association under: the one it was
-    /// established with, which a later nomination of another address does not change.
-    fn dtls_association_key(&self, peer: SocketAddr) -> SocketAddr {
+    /// started with, which a later nomination of another address does not change.
+    fn dtls_association(&self) -> Option<SocketAddr> {
         self.dtls_peer
-            .filter(|_| self.srtp_write.is_some())
-            .unwrap_or(peer)
+            .or_else(|| self.dtls.get_connections_keys().next().copied())
+    }
+
+    fn dtls_association_key(&self, peer: SocketAddr) -> SocketAddr {
+        self.dtls_association().unwrap_or(peer)
     }
 
     /// [`SetupRole::Active`]: once ICE nominates a candidate pair (the

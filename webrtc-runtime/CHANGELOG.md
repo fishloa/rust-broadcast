@@ -3,6 +3,23 @@
 All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
+### Added
+
+- `MediaTransport::selected_remote_addr`: the remote address of the candidate pair ICE selected, the one place to send media (#5184).
+- `MediaTransportBounds::max_remote_candidates_per_ip` (`with_max_remote_candidates_per_ip`; 8 Embedded, 14 Device, 20 Server and Headend): how many addresses checked over a session may be ports of one IP address, an IPv6 /64 counting as one (#5184). Further ones are ignored. The most a browser has on one address is six at a time, the relays of one TURN server over UDP, TCP and TLS from two interfaces; 20 holds them for a connection and two network changes.
+- `ice_fragment::MAX_ICE_CREDENTIAL_CHARS`: 256, the longest `ice-ufrag` and `ice-pwd` (RFC 8839 section 5.4).
+
+### Changed
+
+- `MediaTransportBounds::max_remote_candidates` counts the addresses checked over the whole session: an ICE restart no longer starts it over (#5184). Candidates that only repeat an address, and those the ICE agent ignores (TCP active, mDNS), do not count.
+
+### Fixed
+
+- What a peer can have sent to addresses it only names is bounded (#5184): candidates that name one address are one check target, one budget holds for the session with its ICE restarts, and a remote ICE credential over 256 characters is refused (`MediaTransport::new`, `restart_ice`, `ice_fragment::validate_restart`). A request of 8.2 KB drew 454 KB of STUN checks at an address of the sender's choice.
+- `media::SocketDemux` keeps a session's current and previous ufrag instead of every one its ICE restarts introduced: 800000 restarts held 155 MB (#5184).
+- `MediaTransport` follows a controlling peer that nominates another candidate pair without an ICE restart, as browsers do on a network change: DTLS and SRTP move to the new address once it answered a check of ours and the peer no longer nominates the old one, also in the middle of a DTLS handshake. Datagrams from the new address were dropped until the session timed out.
+
+- `offer::ParsedOffer::parse` reads the `a=rtpmap` lines once instead of once for each payload type of the `m=` line (#5184): a 64 KiB offer made for it took 334 ms.
 
 ## [0.12.1] - 2026-12-17
 ### Changed

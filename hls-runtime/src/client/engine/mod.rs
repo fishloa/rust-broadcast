@@ -59,6 +59,9 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// client SHOULD NOT choose a segment that starts less than three target
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
+/// Segments by which a wholly older view has to move on to be a live timeline of
+/// its own: the distance a client starts from the end of one (RFC 8216 §6.3.3).
+const OLDER_VIEW_SEGMENTS: u64 = 3;
 
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
@@ -90,6 +93,8 @@ const CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER: usize = 4096;
 /// Headend: the full diagnostic history.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16 << 10;
 
+/// Every profile: a cached live playlist is at most 2 minutes behind.
+const CLIENT_MAX_COPY_LAG: Duration = Duration::from_secs(120);
 /// Embedded: a short reload cap. No run-time cost: a timing or retry count.
 const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the usual player reload cap.
@@ -226,6 +231,11 @@ pub struct ClientBounds {
     /// Longest the non-blocking reload cadence may wait, however large the
     /// untrusted `EXT-X-TARGETDURATION` says the target duration is.
     pub max_reload_wait: Duration,
+    /// The most a cached copy of a live playlist may be behind the newest one, in media
+    /// time, and the longest the client waits for older playlists to catch up, by its waits
+    /// between the reloads: after that it joins what it is given, behind an
+    /// [`Output::Discontinuity`].
+    pub max_copy_lag: Duration,
     /// The non-blocking reload cadence is the Target Duration divided by this
     /// (RFC 8216 section 4.3.3.1 allows no more than one reload per Target
     /// Duration).
@@ -304,6 +314,7 @@ impl ClientBounds {
                 CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER,
                 CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND,
             ),
+            max_copy_lag: CLIENT_MAX_COPY_LAG,
             max_reload_wait: profile.select(
                 CLIENT_MAX_RELOAD_WAIT_EMBEDDED,
                 CLIENT_MAX_RELOAD_WAIT_DEVICE,
@@ -398,6 +409,13 @@ impl ClientBounds {
     #[must_use]
     pub const fn with_max_reported_diagnostics(mut self, max_reported_diagnostics: usize) -> Self {
         self.max_reported_diagnostics = max_reported_diagnostics;
+        self
+    }
+
+    /// Replace [`Self::max_copy_lag`].
+    #[must_use]
+    pub const fn with_max_copy_lag(mut self, max_copy_lag: Duration) -> Self {
+        self.max_copy_lag = max_copy_lag;
         self
     }
 
@@ -916,7 +934,8 @@ enum Continuity {
     Lagging,
     /// The same stream, but a view wholly *older* than the previous window
     /// (nothing in common): its segments are skipped, never delivered behind
-    /// what was already delivered.
+    /// what was already delivered, until it proves to be a timeline of its own
+    /// (see [`HlsClient::waits_out_older_copy`]).
     OlderWindow,
     /// A different stream: an origin restart.
     Restart,
@@ -930,6 +949,45 @@ fn program_date_time(seg: &MediaSegment) -> Option<broadcast_hls::ProgramDateTim
 /// [`program_date_time`] as milliseconds since the Unix epoch.
 fn program_date_time_ms(seg: &MediaSegment) -> Option<i64> {
     program_date_time(seg).map(|pdt| pdt.timestamp().as_millisecond())
+}
+
+/// A segment duration in whole milliseconds; zero for one no clock can hold.
+fn duration_ms(duration: DecimalSeconds) -> u64 {
+    Duration::try_from_secs_f64(duration.get())
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+/// The date of segment `at`, as milliseconds since the Unix epoch, from the nearest dated
+/// segment of the playlist and the durations between the two (RFC 8216 §4.3.2.6).
+fn segment_date_ms(playlist: &MediaPlaylist, at: usize) -> Option<i64> {
+    let segments = &playlist.segments;
+    let span = |range: core::ops::Range<usize>| {
+        let total = segments
+            .get(range)?
+            .iter()
+            .map(|s| duration_ms(s.duration))
+            .fold(0, u64::saturating_add);
+        i64::try_from(total).ok()
+    };
+    let (dated, date) = segments
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| Some((i, program_date_time_ms(s)?)))
+        .min_by_key(|(i, _)| i.abs_diff(at))?;
+    if dated <= at {
+        date.checked_add(span(dated..at)?)
+    } else {
+        date.checked_sub(span(at..dated)?)
+    }
+}
+
+/// A run of older views: where the numbers of the first ended, and the reload waits so far.
+#[derive(Debug, Clone, Copy)]
+struct OlderViews {
+    from: broadcast_hls::MediaSequence,
+    waited: Duration,
 }
 
 /// Why a Part/Segment was given up on, as the report of its loss names it.
@@ -1185,6 +1243,8 @@ pub struct HlsClient {
     /// forbids it ever decreasing, so a smaller one is an origin restart
     /// (see [`Self::restart_after_regression`]).
     last_media_sequence: Option<broadcast_hls::MediaSequence>,
+    /// The older views received in a row (see [`Self::waits_out_older_copy`]).
+    older_views: Option<OlderViews>,
     /// The `EXTINF` duration each segment declared, so the media its bytes
     /// actually carry can be compared with it once demuxed.
     segment_durations: BTreeMap<broadcast_hls::MediaSequence, DecimalSeconds>,
@@ -1383,6 +1443,7 @@ impl HlsClient {
             end_emitted: false,
             last_full_playlist: None,
             last_media_sequence: None,
+            older_views: None,
             segment_durations: BTreeMap::new(),
             duration_spans: BTreeMap::new(),
             draining_msn: None,
@@ -1778,6 +1839,11 @@ impl HlsClient {
                 // Media Sequence Number has jumped over segments: nothing
                 // requests them, so they are lost and reported here.
                 Continuity::Continues => self.report_media_sequence_gap(playlist)?,
+                // What a live copy lists before the newest window was asked for
+                // when it was listed, or passed over at the join.
+                Continuity::Lagging if !playlist.endlist => {
+                    lag_floor = self.last_media_sequence;
+                }
                 Continuity::Lagging => {}
             }
         }
@@ -2059,6 +2125,9 @@ impl HlsClient {
                 msn: playlist.msn,
                 segments: playlist.segments.len(),
             })?;
+        if self.waits_out_older_copy(&playlist, next_msn)? {
+            return Ok(());
+        }
         let mut first_error: Option<Error> = None;
         let lag_floor = self.plan_join_and_lag(&playlist)?;
         self.playlist_maps = self.map_entries(&playlist, text, next_msn);
@@ -2089,6 +2158,90 @@ impl HlsClient {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    /// Whether a wholly older view is a copy of the timeline held: the time between its last
+    /// segment and the first one held is the media time of the segments missing between them,
+    /// to within one segment, and no more than [`ClientBounds::max_copy_lag`]. Such a view
+    /// catches up by itself. An origin that restarted took its numbers back without taking its
+    /// clock back as far, or the reverse.
+    fn is_copy(&self, older: &MediaPlaylist) -> bool {
+        let Some(held) = &self.last_full_playlist else {
+            return false;
+        };
+        let last = older.segments.len().saturating_sub(1);
+        let (Some(from_ms), Some(to_ms), Some(from)) = (
+            segment_date_ms(older, last),
+            segment_date_ms(held, 0),
+            older.msn.checked_add(index_u64(last)),
+        ) else {
+            return false;
+        };
+        let durations = || {
+            let segments = older.segments.iter().chain(&held.segments);
+            segments.map(|s| duration_ms(s.duration))
+        };
+        let (Some(shortest), Some(longest)) = (durations().min(), durations().max()) else {
+            return false;
+        };
+        let (Some(missing), Ok(gap)) = (
+            held.msn.checked_distance_from(from),
+            u64::try_from(to_ms.saturating_sub(from_ms)),
+        ) else {
+            return false;
+        };
+        gap.saturating_add(longest) >= missing.saturating_mul(shortest)
+            && gap <= missing.saturating_mul(longest).saturating_add(longest)
+            && Duration::from_millis(gap) <= self.bounds.max_copy_lag
+    }
+
+    /// Whether a live `playlist` ending before `next_msn` is a wholly older view
+    /// ([`Continuity::OlderWindow`]) to be left alone: nothing of it is taken, the
+    /// view already held stays the one later playlists are compared with, and the
+    /// next reload is queued.
+    ///
+    /// A cache hands out older copies ([`Self::is_copy`]) until it catches up. An
+    /// older view that is no copy and has itself moved on by [`OLDER_VIEW_SEGMENTS`] is
+    /// an origin that restarted with an earlier date, and is joined like any other
+    /// restart. So is whatever is still older once older views have been received in a
+    /// row for [`ClientBounds::max_copy_lag`], by the waits between the reloads.
+    fn waits_out_older_copy(
+        &mut self,
+        playlist: &MediaPlaylist,
+        next_msn: broadcast_hls::MediaSequence,
+    ) -> Result<bool> {
+        let continuity = self.continuity(playlist);
+        let older = matches!(continuity, Continuity::OlderWindow | Continuity::Lagging);
+        if playlist.endlist || !older {
+            self.older_views = None;
+            return Ok(false);
+        }
+        let wait = reload_wait(playlist.target_duration, &self.bounds);
+        let views = self.older_views.get_or_insert(OlderViews {
+            from: next_msn,
+            waited: Duration::ZERO,
+        });
+        views.waited = views.waited.saturating_add(wait);
+        let expired = views.waited > self.bounds.max_copy_lag;
+        if continuity == Continuity::Lagging && !expired {
+            return Ok(false);
+        }
+        let copy = self.is_copy(playlist);
+        let moved_on = self.older_views.as_mut().is_some_and(|views| {
+            if copy || next_msn < views.from {
+                views.from = next_msn;
+            }
+            next_msn
+                .checked_distance_from(views.from)
+                .is_some_and(|moved| moved >= OLDER_VIEW_SEGMENTS)
+        });
+        if moved_on || expired {
+            self.restart_after_regression()?;
+            return Ok(false);
+        }
+        self.ensure_playlist_reload();
+        self.pending_actions.push_back(Action::Wait(wait));
+        Ok(true)
     }
 
     /// Queue a reload that does not ask for a delta, because the delta just
@@ -4438,8 +4591,8 @@ impl HlsClient {
             // A URI the previous window lists under another number.
             return Continuity::Restart;
         }
-        let new_last = new.segments.iter().rev().find_map(program_date_time_ms);
-        let prev_first = prev.segments.iter().find_map(program_date_time_ms);
+        let new_last = segment_date_ms(new, new.segments.len().saturating_sub(1));
+        let prev_first = segment_date_ms(prev, 0);
         match (new_last, prev_first) {
             (Some(end), Some(start)) if end < start => Continuity::OlderWindow,
             _ => Continuity::Restart,
@@ -4492,6 +4645,7 @@ impl HlsClient {
         self.resource_requests.clear();
         self.resource_failures.clear_all();
         self.last_media_sequence = None;
+        self.older_views = None;
         self.outstanding_fetches = 0;
         self.issued.clear();
         self.retry_queue.clear();

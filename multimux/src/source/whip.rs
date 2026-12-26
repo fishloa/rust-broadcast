@@ -603,7 +603,13 @@ pub(crate) async fn serve_for_test_with_read_load_timeout_and_policy(
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
 ) {
-    serve_read_load_inner(read, handshake_timeout, DEFAULT_WHIP_MAX_SESSIONS).await
+    serve_read_load_inner(
+        read,
+        handshake_timeout,
+        DEFAULT_WHIP_MAX_SESSIONS,
+        SignallingLimits::for_profile(broadcast_core::Profile::Server),
+    )
+    .await
 }
 
 /// [`serve_for_test_with_read_load`] with an explicit concurrent-session cap
@@ -621,6 +627,25 @@ pub(crate) async fn serve_for_test_with_read_load_and_max_sessions(
         crate::source::default_timeouts().read_idle,
         NEVER_DUE_BUDGET,
         max_sessions,
+        SignallingLimits::for_profile(broadcast_core::Profile::Server),
+    )
+    .await
+}
+
+/// [`serve_for_test_with_read_load`] with explicit signalling limits (test-only).
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_signalling(
+    signalling: SignallingLimits,
+) -> (
+    std::net::SocketAddr,
+    WhipRouteShared,
+    tokio_util::sync::CancellationToken,
+) {
+    serve_read_load_inner(
+        crate::source::default_timeouts().read_idle,
+        NEVER_DUE_BUDGET,
+        DEFAULT_WHIP_MAX_SESSIONS,
+        signalling,
     )
     .await
 }
@@ -638,6 +663,7 @@ async fn serve_read_load_inner(
     read: Duration,
     handshake_timeout: Duration,
     max_sessions: usize,
+    signalling: SignallingLimits,
 ) -> (
     std::net::SocketAddr,
     WhipRouteShared,
@@ -646,7 +672,8 @@ async fn serve_read_load_inner(
     use std::num::NonZeroUsize;
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let mut route = WhipRoute::with_listener("cam", listener, max_sessions);
+    let mut route =
+        WhipRoute::with_listener("cam", listener, max_sessions).with_signalling_limits(signalling);
     route.timeouts.read_idle = read;
     let route = Arc::new(route);
     let infra = route.ensure_infra().await.expect("ensure_infra");
@@ -1099,8 +1126,9 @@ async fn whip_post_inner(
             slot.disarm();
             // Wake the run loop so it drains this admission at once (I2),
             // instead of waiting out a fixed poll interval a steady publish
-            // load starves.
-            state.admit_notify.notify_waiters();
+            // load starves. `notify_one` stores a permit, so an admission that
+            // lands while the loop is busy is not lost (#5184).
+            state.admit_notify.notify_one();
             Ok(crate::webrtc_session::to_axum(response))
         }
         Err(rejected) => {
@@ -1537,6 +1565,8 @@ enum ReadOutcome {
     /// The session resource was `DELETE`d (RFC 9725 section 4.2): the session
     /// ends now, through the same release-then-reap path as any other end.
     Terminated,
+    /// The publisher closed its DTLS association (`close_notify`).
+    Closed,
     /// A `PATCH` queued trickled candidates: the session stays live, and the
     /// next [`read_one`] applies them before it reads on.
     Control,
@@ -1553,6 +1583,8 @@ struct ReadDone {
     /// floor is measured from the real previous fire, never from "now"
     /// (issue #1150).
     last_fire: Option<stage::Instant>,
+    /// The DTLS handshake completed during this read.
+    handshake_done: bool,
 }
 
 type BoxedRead = Pin<Box<dyn Future<Output = ReadDone> + Send>>;
@@ -1674,6 +1706,7 @@ fn read_one<S: DatagramIo>(
                 media,
                 outcome: ReadOutcome::Terminated,
                 last_fire,
+                handshake_done: false,
             };
         }
         let ops_now = clock_at(&media);
@@ -1705,15 +1738,21 @@ fn read_one<S: DatagramIo>(
                 media,
                 outcome,
                 last_fire: Some(now),
+                handshake_done: false,
             };
         }
 
+        let mut handshake_done = false;
         let outcome = tokio::select! {
             received = socket.recv_from(&mut buf) => match received {
                 Ok((n, peer)) => {
                     match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             flush_transmit(&mut media, socket.as_ref()).await;
+                            handshake_done = events
+                                .iter()
+                                .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));
+                            let closed = events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed));
                             let mut unserialisable = 0u64;
                             let wire: Vec<Vec<u8>> = events
                                 .into_iter()
@@ -1731,7 +1770,11 @@ fn read_one<S: DatagramIo>(
                             shared
                                 .rtp_packets
                                 .fetch_add(wire.len() as u64, Ordering::Relaxed);
-                            ReadOutcome::Events { wire, unserialisable }
+                            if closed {
+                                ReadOutcome::Closed
+                            } else {
+                                ReadOutcome::Events { wire, unserialisable }
+                            }
                         }
                         // A per-datagram failure is NOT session-fatal; an
                         // unauthenticated datagram is logged and skipped.
@@ -1778,6 +1821,7 @@ fn read_one<S: DatagramIo>(
             media,
             outcome,
             last_fire,
+            handshake_done,
         }
     })
 }
@@ -1839,23 +1883,27 @@ const OUTCOMES_PER_SESSION: usize = 4;
 /// The idle bound is measured from the last datagram that carried media (the
 /// session's own clock, set at admission), so a timer wake or a trickle
 /// `PATCH` never extends it and a vanished publisher is reaped by inactivity
-/// alone.
+/// alone. Until the DTLS handshake completes the session also ends at
+/// `establish_timeout`, so an offer nobody followed up frees its slot early.
 async fn run_session<S: DatagramIo>(
     id: SessionId,
     socket: Arc<S>,
     mut media: MediaTransport,
     control: Arc<SessionControl>,
     shared: ReadShared,
+    establish_timeout: Duration,
     read_timeout: Duration,
     tx: mpsc::Sender<(SessionId, ReadOutcome)>,
 ) {
     let mut last_input = clock_instant();
     let mut last_fire = None;
+    let mut establish_by = media.stamp_of(last_input).checked_add(establish_timeout);
     loop {
         let idle_deadline = media
             .stamp_of(last_input)
             .checked_add(read_timeout)
             .unwrap_or(stage::Instant::ZERO);
+        let idle_deadline = establish_by.map_or(idle_deadline, |by| by.min(idle_deadline));
         let done = read_one(
             Arc::clone(&socket),
             media,
@@ -1867,6 +1915,9 @@ async fn run_session<S: DatagramIo>(
         .await;
         media = done.media;
         last_fire = done.last_fire;
+        if done.handshake_done {
+            establish_by = None;
+        }
         let outcome = done.outcome;
         match &outcome {
             ReadOutcome::Timer | ReadOutcome::Control => continue,
@@ -1982,8 +2033,13 @@ pub(crate) async fn run_whip_with_clock(
                         admitted.finish(id);
                         advance(&mut admitted, id, route_handle).await;
                     }
+                    ReadOutcome::Closed => {
+                        tracing::info!("whip: session ended by the publisher (DTLS close_notify)");
+                        admitted.finish(id);
+                        advance(&mut admitted, id, route_handle).await;
+                    }
                     ReadOutcome::TimedOut => {
-                        tracing::warn!("whip: session idle past read timeout");
+                        tracing::warn!("whip: session idle past its establish or read timeout");
                         admitted.finish(id);
                         advance(&mut admitted, id, route_handle).await;
                     }
@@ -2052,6 +2108,7 @@ pub(crate) async fn run_whip_with_clock(
                     media,
                     control,
                     ReadShared::of(&infra),
+                    route.signalling.establish_timeout,
                     read_timeout,
                     outcomes_tx.clone(),
                 )),
