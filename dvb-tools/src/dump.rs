@@ -5,12 +5,16 @@
 //! for each section is pretty-printed via `serde_json`.
 use std::process::ExitCode;
 
+use broadcast_bitstream::ac4_dsi::Ac4DsiPresentation;
+use broadcast_bitstream::ac4_toc::ChannelMode;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
+use dvb_si::descriptors::extension::{Ac4, Ac4Dsi, ExtensionBody};
 use dvb_si::descriptors::{
     AnyDescriptor, DescriptorLoop, DescriptorRegistry, PDS_EACEM, PDS_NORDIG,
 };
 use dvb_si::tables::AnyTableSection;
 
+use crate::content;
 use crate::util::PacketReader;
 
 /// Label for an `AnyTableSection` — the macro-generated `name()`, with the
@@ -20,6 +24,63 @@ fn table_name(table: &AnyTableSection<'_>) -> String {
         AnyTableSection::Unknown { table_id, .. } => format!("UNKNOWN(0x{table_id:02X})"),
         t => t.name().to_string(),
     }
+}
+
+/// The AC-4 descriptor's channel mode and dialogue enhancement, then one line for each
+/// presentation of its typed `ac4_dsi`.
+fn ac4_lines(ac4: &Ac4<'_>) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let (Some(mode), Some(de)) = (ac4.ac4_channel_mode, ac4.ac4_dialog_enhancement_enabled) {
+        lines.push(format!("channel_mode {mode}, dialogue_enhancement {de}"));
+    }
+    match ac4.dsi() {
+        Ac4Dsi::Typed(dsi) => lines.extend(dsi.presentations().iter().enumerate().map(
+            |(index, presentation)| {
+                format!("presentation {index}: {}", ac4_presentation(presentation))
+            },
+        )),
+        Ac4Dsi::Unparsed { bytes, error } => {
+            lines.push(format!(
+                "ac4_dsi not typed ({} bytes): {error}",
+                bytes.len()
+            ));
+        }
+        _ => {}
+    }
+    lines
+}
+
+fn ac4_presentation(presentation: &Ac4DsiPresentation) -> String {
+    let Ac4DsiPresentation::V1(presentation) = presentation else {
+        return "of a version that is not typed".into();
+    };
+    let layout = match presentation.channel() {
+        Some(channel) => ChannelMode::from_ch_mode(channel.ch_mode()).map_or_else(
+            || format!("ch_mode {}", channel.ch_mode()),
+            |m| m.to_string(),
+        ),
+        None => "objects".into(),
+    };
+    let mut languages: Vec<String> = Vec::new();
+    for tag in presentation
+        .substream_groups()
+        .iter()
+        .flat_map(|group| group.substreams())
+        .filter_map(|substream| substream.content_type())
+        .map(|content| content.language_tag().escape_ascii().to_string())
+    {
+        if !tag.is_empty() && !languages.contains(&tag) {
+            languages.push(tag);
+        }
+    }
+    let mut text = layout;
+    if !languages.is_empty() {
+        text.push_str(&format!(", language {}", languages.join(" ")));
+    }
+    if presentation.de_indicator() == Some(true) {
+        text.push_str(", dialogue enhancement");
+    }
+    text
 }
 
 /// Print one indented line per descriptor in `loop_`, decoded through `reg`
@@ -36,6 +97,16 @@ fn print_descriptors(loop_: &DescriptorLoop<'_>, reg: &DescriptorRegistry, inden
                     _ => d.name().to_string(),
                 };
                 println!("{indent}desc {label}");
+                for line in content::lines(&d) {
+                    println!("{indent}  {line}");
+                }
+                if let AnyDescriptor::Extension(ext) = &d
+                    && let ExtensionBody::Ac4(ac4) = &ext.body
+                {
+                    for line in ac4_lines(ac4) {
+                        println!("{indent}  {line}");
+                    }
+                }
             }
             Err(e) => println!("{indent}desc <parse error: {e}>"),
         }
@@ -137,4 +208,38 @@ pub fn run(path: &str, json: bool) -> ExitCode {
         s.malformed_packets
     );
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `dac4` record GPAC writes for the committed AC-4 stream.
+    const GPAC_DAC4: &str = "209a01600000001fffffffe0010ef9000009000011ca02000011c080";
+
+    fn lines(dsi: Option<&[u8]>) -> Vec<String> {
+        let mode = dvb_si::descriptors::extension::Ac4ChannelMode::Multichannel;
+        ac4_lines(&Ac4::new(
+            true,
+            dsi.is_some(),
+            Some(true),
+            Some(mode),
+            dsi,
+            &[],
+        ))
+    }
+
+    #[test]
+    fn a_real_record_shows_the_layout_of_its_presentation() {
+        let lines = lines(Some(&test_fixtures::hex_bytes(GPAC_DAC4)));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].ends_with("dialogue_enhancement true"), "{lines:?}");
+        assert_eq!(lines[1], "presentation 0: 5.1, dialogue enhancement");
+    }
+
+    #[test]
+    fn a_record_that_does_not_parse_says_so_and_an_absent_one_nothing() {
+        assert!(lines(Some(&[0x20]))[1].starts_with("ac4_dsi not typed (1 bytes)"));
+        assert_eq!(lines(None).len(), 1);
+    }
 }

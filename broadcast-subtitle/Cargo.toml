@@ -21,7 +21,7 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-f
 broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 dvb-subtitle     = { path = "../dvb-subtitle", version = "0.11.1", default-features = false }
 dvb-vbi          = { path = "../dvb-vbi", version = "0.10.1", default-features = false, features = ["teletext"] }
-dvb-si           = { path = "../dvb-si", version = "17.4.0", default-features = false }
+dvb-si           = { path = "../dvb-si", version = "17.5.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 
 [dev-dependencies]
@@ -29,7 +29,7 @@ test-fixtures = { path = "../test-fixtures" }
 mpeg-ts  = { path = "../mpeg-ts", version = "0.12.2" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
 # PMT subtitling descriptors in the capture golden tests.
-dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
+dvb-si = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts"] }
 # CLI parsing for the `dump_events` and `first_show_pam` examples.
 clap = { workspace = true, features = ["derive"] }
 test-alloc = { path = "../test-alloc" }

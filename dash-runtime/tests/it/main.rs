@@ -67,6 +67,7 @@ mod live_periods;
 mod live_refresh;
 mod live_sampler;
 mod live_soak;
+mod live_time_goes_back;
 mod live_world;
 mod mpd_fixtures;
 mod no_clock_guard;

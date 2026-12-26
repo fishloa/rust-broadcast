@@ -36,7 +36,7 @@ use crate::facts::{
 };
 #[cfg(feature = "hevc")]
 use crate::nal::HEVC_NAL_HEADER_LEN;
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 use alloc::vec::Vec;
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 use broadcast_core::error::InvalidValue;
@@ -58,6 +58,9 @@ pub use avc::*;
 #[cfg(feature = "hevc")]
 pub use hevc::*;
 
+#[cfg(any(feature = "h264", feature = "hevc"))]
+use crate::hrd::{CpbSpec, HrdParameters};
+
 /// The display-relevant facts of an SPS that [`AvcSpsInfo`]/[`HevcSpsInfo`]
 /// carry only in part: the coded size before cropping, the output rectangle,
 /// the H.265 default display window and the VUI aspect ratio, overscan and
@@ -72,6 +75,7 @@ pub struct SpsDisplayFacts {
     pub(crate) aspect_ratio: Option<AspectRatioIdc>,
     pub(crate) overscan_appropriate: Option<bool>,
     pub(crate) video_signal: Option<VideoSignalType>,
+    pub(crate) hrd: Option<HrdParameters>,
 }
 
 #[cfg(any(feature = "h264", feature = "hevc"))]
@@ -115,6 +119,13 @@ impl SpsDisplayFacts {
     /// 0 or the VUI was truncated.
     pub fn video_signal(&self) -> Option<VideoSignalType> {
         self.video_signal
+    }
+
+    /// The CPB bit rate and size the VUI `hrd_parameters()` states (H.264
+    /// §E.2.2, H.265 §E.3.2), `None` when the VUI carries no HRD or ends
+    /// before it is complete.
+    pub fn hrd(&self) -> Option<&HrdParameters> {
+        self.hrd.as_ref()
     }
 }
 

@@ -8,7 +8,7 @@ Editions are read from the module documentation of each parser. A row says which
 |---|---|---|---|---|
 | `aac_asc` | ISO/IEC 14496-3 | 2001, subpart 1 | §1.5.1.1, §1.6.2.1 Table 1.8, §1.6.3.3-4 | Partial: the decoder-config record and ADTS header |
 | `ac3_syncframe` | ETSI TS 102 366 | as cited in module (version not stated) | §4.3, Annex E | Partial: syncframe information, splitters, CRC |
-| `ac4_syncframe`, `ac4_dsi` | ETSI TS 103 190-1; TS 103 190-2 | V1.4.1; V1.3.1 | Annex G, Annex E (Table E.1, E.4); Annex E.6-E.11 | Partial: sync frame, timing and DSI fields |
+| `ac4_syncframe`, `ac4_toc`, `ac4_dsi` | ETSI TS 103 190-1; TS 103 190-2 | V1.4.1; V1.3.1 | Annex G, §4.2.3 (`ac4_toc()`), Annex E (Table E.1, E.4); §6.2.1 (`ac4_toc()`), Annex E.6-E.11 | Partial: sync frame, table of contents, timing and DSI fields; no substream content |
 | `dts_core` | ETSI TS 102 114 | as cited in module | §5.3, §5.4, Tables 5-1 to 5-7 | Partial: core frame header |
 | `mhas` | ISO/IEC 23008-3; ETSI TS 101 154 | Clause 14; V2.10.1 §6.8.3 | MHAS packet framing | Partial: packet walk and `mpegh3daConfig()` location |
 | `mpeg_audio` | ISO/IEC 11172-3; ISO/IEC 13818-3 | as cited in module | §2.4.1.3, §2.4.2.3, §2.4.3.1 | Partial: frame header |

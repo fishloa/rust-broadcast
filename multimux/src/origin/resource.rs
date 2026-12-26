@@ -32,6 +32,12 @@
 //! lookups below. LL-HLS itself never triggers this path: its playlist never
 //! advertises an in-progress segment's whole-segment URI (RFC 8216bis
 //! §4.4.4.9), so a well-behaved client never requests one.
+//!
+//! # One track of a resource
+//!
+//! `track-{track_id}-{name}` is the resource `{name}` with one of its tracks
+//! ([`crate::origin::track`]): whole, in progress and of a replaced program
+//! alike.
 
 use std::sync::Arc;
 
@@ -41,6 +47,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use broadcast_core::ids::TrackId;
 use broadcast_hls::PartIndex;
 use futures_util::stream;
 use hls_runtime::server::{HlsBody, HlsOrigin, HlsRequest, InProgressSegment, ResourceFile};
@@ -49,6 +56,7 @@ use media_plane::trunk::Trunk;
 
 use crate::http::{self};
 use crate::origin::limit;
+use crate::origin::track;
 use crate::route::{ProgramServing, RouteHandle};
 
 pub(crate) const MP4_CONTENT_TYPE: &str = "video/mp4";
@@ -175,6 +183,13 @@ async fn dynamic_file(
         Ok(serving) => serving,
         Err(resp) => return *resp,
     };
+    let (asked, name) = track::split_name(&file);
+    let asked = asked.filter(|_| route.container() == transmux::Container::Fmp4);
+    let file = if asked.is_some() {
+        name.to_owned()
+    } else {
+        file
+    };
     // Route to a sibling audio origin when the filename's leading track id
     // matches one of them (issue #1428 slice 2b).
     let mut container = route.container();
@@ -225,9 +240,9 @@ async fn dynamic_file(
         }
     };
     let mut resp = match http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-        let seq = segment_sequence(&ll_hls, &file, container);
-        let body = present_segment(&trunk, &serving.spliced, seq, body);
-        resource_body_response(&headers, body, container, &file)
+        served_resource(
+            &serving, &trunk, &ll_hls, &headers, body, container, &file, asked,
+        )
     }) {
         // A resource that resolved NotFound might still be a whole-segment
         // filename the chunked-transfer path (issue #721) can serve while
@@ -243,6 +258,7 @@ async fn dynamic_file(
                 Arc::clone(&trunk),
                 container,
                 &file,
+                asked,
                 route.blocking_wait(),
             )
             .await
@@ -253,10 +269,11 @@ async fn dynamic_file(
                 }
                 return resp;
             }
-            let mut resp = match retained_resource(&serving, &headers, &file, container).await {
-                Some(resp) => resp,
-                None => StatusCode::NOT_FOUND.into_response(),
-            };
+            let mut resp =
+                match retained_resource(&serving, &headers, &file, container, asked).await {
+                    Some(resp) => resp,
+                    None => StatusCode::NOT_FOUND.into_response(),
+                };
             if let Some(value) = priority_value.clone() {
                 resp.headers_mut().insert("priority", value);
             }
@@ -280,6 +297,7 @@ async fn retained_resource(
     headers: &HeaderMap,
     file: &str,
     container: transmux::Container,
+    asked: Option<TrackId>,
 ) -> Option<Response> {
     for retained in serving.retained_servings() {
         let trunk = retained.trunk();
@@ -296,13 +314,49 @@ async fn retained_resource(
         .await;
         if matches!(resp, media_plane::egress::EgressResponse::Ready { .. }) {
             return Some(http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-                let seq = segment_sequence(&retained.ll_hls(), file, container);
-                let body = present_segment(&trunk, &retained.spliced, seq, body);
-                resource_body_response(headers, body, container, file)
+                let ll_hls = retained.ll_hls();
+                served_resource(
+                    &retained, &trunk, &ll_hls, headers, body, container, file, asked,
+                )
             }));
         }
     }
     None
+}
+
+/// `body`, which `file` names, as served: a whole segment with its events, or
+/// the one track `asked` of it. The events go with the video, whose
+/// `AdaptationSet` declares them.
+fn served_resource(
+    serving: &ProgramServing,
+    trunk: &Trunk,
+    ll_hls: &HlsOrigin,
+    headers: &HeaderMap,
+    body: HlsBody,
+    container: transmux::Container,
+    file: &str,
+    asked: Option<TrackId>,
+) -> Response {
+    let seq = segment_sequence(ll_hls, file, container);
+    let mut with_events = seq;
+    if let (Some(track), Some(seq)) = (asked, seq) {
+        let specs = serving.track_specs_at(seq);
+        let Some(spec) = specs.iter().find(|spec| spec.track_id == track) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        with_events = (!spec.config.is_audio()).then_some(seq);
+    }
+    let body = present_segment(trunk, &serving.spliced, with_events, body);
+    let body = match (body, asked) {
+        (HlsBody::Resource(bytes), Some(track)) => {
+            match serving.track_segments.select(track, file, &bytes) {
+                Some(bytes) => HlsBody::Resource(bytes),
+                None => return StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+        (body, _) => body,
+    };
+    resource_body_response(headers, body, container, file)
 }
 
 fn resource_body_response(
@@ -407,6 +461,7 @@ async fn stream_in_progress_segment(
     trunk: Arc<Trunk>,
     container: transmux::Container,
     file: &str,
+    asked: Option<TrackId>,
     wait: std::time::Duration,
 ) -> Option<Response> {
     let segment = serving
@@ -414,6 +469,11 @@ async fn stream_in_progress_segment(
         .stream_in_progress_segment(&HlsRequest::Resource {
             name: file.to_owned(),
         })?;
+    if let Some(track) = asked
+        && !serving.track_specs().iter().any(|s| s.track_id == track)
+    {
+        return None;
+    }
     // Abuse/malformed-request bound (see `SEGMENT_ABUSE_FUTURE_BOUND`) --
     // checked before ever registering a blocking wait.
     let ext = container.segment_extension();
@@ -427,13 +487,14 @@ async fn stream_in_progress_segment(
         return None;
     }
 
-    let first = fetch_part(&serving, &trunk, part(0), wait).await;
+    let first = fetch_part(&serving, &trunk, part(0), asked, wait).await;
     let first_bytes = first?;
 
     let cursor = PartCursor {
         serving,
         trunk,
         segment,
+        asked,
         ext: ext.to_owned(),
         wait,
         next_index: 1,
@@ -443,15 +504,23 @@ async fn stream_in_progress_segment(
         if let Some(bytes) = cursor.pending_first.take() {
             return Some((Ok::<_, std::io::Error>(bytes), cursor));
         }
-        let name = cursor
-            .segment
-            .part_name(PartIndex::new(cursor.next_index), &cursor.ext);
-        match fetch_part(&cursor.serving, &cursor.trunk, name, cursor.wait).await {
-            Some(bytes) => {
-                cursor.next_index += 1;
-                Some((Ok(bytes), cursor))
+        loop {
+            let name = cursor
+                .segment
+                .part_name(PartIndex::new(cursor.next_index), &cursor.ext);
+            let bytes = fetch_part(
+                &cursor.serving,
+                &cursor.trunk,
+                name,
+                cursor.asked,
+                cursor.wait,
+            )
+            .await?;
+            cursor.next_index += 1;
+            let track_has_no_sample = bytes.is_empty();
+            if !track_has_no_sample {
+                return Some((Ok(bytes), cursor));
             }
-            None => None,
         }
     });
 
@@ -470,13 +539,14 @@ async fn fetch_part(
     serving: &Arc<ProgramServing>,
     trunk: &Arc<Trunk>,
     name: String,
+    asked: Option<TrackId>,
     wait: std::time::Duration,
 ) -> Option<bytes::Bytes> {
     let resp = http::resolve_blocking(
         trunk,
         serving.warms(),
         &serving.ll_hls(),
-        HlsRequest::Resource { name },
+        HlsRequest::Resource { name: name.clone() },
         wait,
         BlockingRequestGuard::new,
     )
@@ -485,7 +555,10 @@ async fn fetch_part(
         media_plane::egress::EgressResponse::Ready {
             body: hls_runtime::server::HlsBody::Resource(bytes),
             ..
-        } => Some(bytes),
+        } => match asked {
+            Some(track) => serving.track_segments.select(track, &name, &bytes),
+            None => Some(bytes),
+        },
         _ => None,
     }
 }
@@ -495,6 +568,7 @@ struct PartCursor {
     serving: Arc<ProgramServing>,
     trunk: Arc<Trunk>,
     segment: InProgressSegment,
+    asked: Option<TrackId>,
     ext: String,
     wait: std::time::Duration,
     /// The 0-based index of the next part to fetch once `pending_first` is

@@ -168,7 +168,8 @@
 //!
 //! Audio: [`aac_asc`] (`AudioSpecificConfig` and ADTS, `aac`),
 //! [`ac3_syncframe`] (AC-3/E-AC-3 syncframes, `ac3`), [`ac4_syncframe`]
-//! (AC-4 sync frames, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
+//! (AC-4 sync frames, `ac4`), [`ac4_toc`] and [`ac4_dsi`] (the AC-4 table of
+//! contents, read and written, and its DSI, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
 //! (MPEG-H Audio Stream packets, `mpegh`), [`mpeg_audio`] (MPEG-1/2/2.5
 //! audio frame headers, `mpeg-audio`), [`frame`] (the shared audio sync
 //! walk).
@@ -220,6 +221,8 @@ struct ReadmeDoctests;
 #[cfg(feature = "aac")]
 pub mod aac_asc;
 #[cfg(feature = "ac3")]
+pub mod ac3_levels;
+#[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
 pub mod ac4_dsi;
@@ -256,6 +259,8 @@ pub mod hdr10plus;
 #[cfg(feature = "hevc")]
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
+pub mod hrd;
+#[cfg(any(feature = "h264", feature = "hevc"))]
 mod id_table;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;
@@ -273,6 +278,8 @@ pub mod rfc6381;
 #[cfg(feature = "h264")]
 pub mod slice_header;
 pub mod sps;
+#[cfg(feature = "hevc")]
+pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
 pub mod vp9;

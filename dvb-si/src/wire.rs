@@ -4,6 +4,7 @@
 //! buffer is reported as [`Error::BufferTooShort`] instead of panicking.
 
 use crate::error::{Error, Result};
+use broadcast_core::wire::Reader;
 
 /// Size in bytes of a big-endian `u16` field.
 pub(crate) const U16_LEN: usize = core::mem::size_of::<u16>();
@@ -36,6 +37,16 @@ pub(crate) fn be_u32(bytes: &[u8], off: usize, what: &'static str) -> Result<u32
             ),
         )),
     }
+}
+
+/// The run announced by a one-byte length, as a reader of its own.
+pub(crate) fn sized_run<'a>(
+    r: &mut Reader<'a>,
+    length_field: &'static str,
+    run: &'static str,
+) -> Result<Reader<'a>> {
+    let len = usize::from(r.u8(length_field)?);
+    Ok(Reader::new(r.bytes(len, run)?))
 }
 
 #[cfg(test)]

@@ -14,4 +14,5 @@ mod properties;
 mod remux_real;
 mod scrambled;
 mod si_forwarding;
+mod transport_priority;
 mod tsduck_oracle;

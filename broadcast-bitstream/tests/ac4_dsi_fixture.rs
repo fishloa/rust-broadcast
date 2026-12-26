@@ -19,6 +19,8 @@ const DAC4_ORACLE: &str = "20a401400000001fffffffe0010ff880000042000002501000000
 /// The `dac4` box body of `gpac-ac4.mp4` (GPAC built it from `ac4-channel.ac4`'s
 /// TOC; see `fixtures/ts/ac4/PROVENANCE.md`).
 const GPAC_DAC4: &str = "209a01600000001fffffffe0010ef9000009000011ca02000011c080";
+/// What [`Ac4DsiV1::from_toc`] builds from each frame of `ac4-channel.ac4`.
+const BUILT_DAC4: &str = "209a01600000001fffffffe0010ef9000009000011e501000008e000";
 
 #[test]
 fn oracle_dac4_parses_and_re_serializes_byte_exact() {
@@ -121,4 +123,19 @@ fn a_toc_presentation_that_is_not_version_1_is_not_emitted() {
     let bytes = dsi.to_bytes().unwrap();
     let again = Ac4DsiV1::parse(&bytes).expect("the built DSI parses back");
     assert_eq!(again, *dsi);
+}
+
+/// The records built from every frame of the real stream, as they were before
+/// `Ac4Toc` held the whole table of contents.
+#[test]
+fn the_dsi_of_every_real_frame_is_what_it_was() {
+    let es = test_fixtures::read("ts/ac4/ac4-channel.ac4");
+    let expected = test_fixtures::hex_bytes(BUILT_DAC4);
+    let frames = split_syncframes(&es);
+    assert_eq!(frames.len(), 88);
+    for (i, frame) in frames.iter().enumerate() {
+        let toc = Ac4Toc::parse(frame.raw_frame()).expect("a TOC");
+        let built = Ac4DsiV1::from_toc(&toc).into_dsi().to_bytes();
+        assert_eq!(built.expect("serializes"), expected, "frame {i}");
+    }
 }

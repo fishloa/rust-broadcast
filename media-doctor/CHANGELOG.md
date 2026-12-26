@@ -6,8 +6,8 @@
 - `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
 
 ### Fixed
-
 - A closed output pipe ends the tool quietly with success instead of panicking in `println!` (#5277).
+- `check_dash_mpd`: `dash-period-id-duplicate` (Error), two Periods with the same `@id`. It was a `dash-parse-error`, and the rest of the MPD was not checked (#5258).
 
 ### Changed
 

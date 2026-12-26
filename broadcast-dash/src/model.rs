@@ -9,6 +9,7 @@
 //! `private/specs-verified/dash/23009-1-2026/`. The fifth-edition transcription
 //! stays beside it in `private/specs-verified/dash/23009-1/`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use broadcast_core::impl_spec_display;
@@ -1055,6 +1056,9 @@ pub struct AdaptationSet {
     pub subsegment_starts_with_sap: Option<u8>,
     /// `@startWithSAP`.
     pub start_with_sap: Option<u8>,
+    /// `@selectionPriority` (5.3.7.2); `None` when absent (the schema default
+    /// is `1`, a higher number is preferred).
+    pub selection_priority: Option<u32>,
     /// `@bitstreamSwitching`.
     pub bitstream_switching: Option<bool>,
     /// Common attributes.
@@ -1355,6 +1359,17 @@ impl Mpd {
     #[must_use]
     pub fn has_preselections(&self) -> bool {
         self.periods.iter().any(|p| !p.preselections.is_empty())
+    }
+
+    /// Whether two Periods have the same `@id`, which Table 4 wants unique
+    /// (5.3.2): only their place in time tells them apart.
+    #[must_use]
+    pub fn has_repeated_period_id(&self) -> bool {
+        let mut ids = BTreeSet::new();
+        self.periods
+            .iter()
+            .filter_map(|p| p.id.as_deref())
+            .any(|id| !ids.insert(id))
     }
 
     /// Whether the MPD declares a `PatchLocation`.

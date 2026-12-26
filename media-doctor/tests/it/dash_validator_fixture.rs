@@ -139,6 +139,19 @@ fn non_monotonic_timeline_detected() {
     );
 }
 
+#[test]
+fn two_periods_of_one_id_are_one_finding_and_the_rest_is_checked() {
+    let text = r#"<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" mediaPresentationDuration="PT1M">
+  <Period id="p" duration="PT30S" /><Period id="p" />
+</MPD>"#;
+    let mut report = Report::with_cap(10_000);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
+    assert_eq!(findings(&report, "dash-period-id-duplicate").len(), 1);
+    assert_eq!(findings(&report, "dash-period-no-adaptation-sets").len(), 2);
+    assert!(findings(&report, "dash-parse-error").is_empty());
+}
+
 /// Empty Period (no AdaptationSets) → `dash-period-no-adaptation-sets`.
 #[test]
 fn empty_period_detected() {
