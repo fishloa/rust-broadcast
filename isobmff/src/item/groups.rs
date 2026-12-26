@@ -247,8 +247,12 @@ impl EntityToGroupBox {
         self
     }
 
-    /// Keep a typed body after the entity list.
+    /// Keep a typed body after the entity list; the PreselectionGroup body
+    /// sets the box flags its fields name (ISO/IEC 14496-12:2026 §8.15.4.1.3).
     pub fn with_body(mut self, body: &crate::image_groups::ImageGroupBody) -> Result<Self> {
+        if let crate::image_groups::ImageGroupBody::Preselection(group) = body {
+            self.flags = group.flags();
+        }
         let mut trailing = alloc::vec![0u8; body.serialized_len()];
         body.serialize_into(&mut trailing)?;
         self.trailing = trailing;
