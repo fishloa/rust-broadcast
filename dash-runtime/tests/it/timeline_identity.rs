@@ -52,8 +52,8 @@ enum Event {
     Pause,
     /// The MPD is answered 503 for four segments.
     MpdOutage,
-    /// Every seventh segment is answered 503 three times, longer than the MPD
-    /// refresh takes.
+    /// Every seventh segment is answered 503 four times, until the window has
+    /// moved.
     SegmentErrors,
     /// One segment is never served.
     Hole,
@@ -327,7 +327,7 @@ impl Origin for Packager {
         if self.case.event == Event::SegmentErrors && index.is_multiple_of(7) && {
             let times = self.refused.entry(format!("{rep}/{index}")).or_default();
             *times += 1;
-            *times <= 3
+            *times <= 4
         } {
             return Outcome::Resp(HttpResp::status(503));
         }
