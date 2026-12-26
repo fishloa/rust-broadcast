@@ -96,7 +96,7 @@ impl<'a> ScopedReader<'a> {
     }
 
     /// `message` followed by [`position`](Self::position), as
-    /// [`message_at`](crate::xml_chars::message_at) writes it.
+    /// [`message_at`] writes it.
     #[must_use]
     pub fn message_at(&self, message: &str) -> String {
         message_at(&self.reader, message)
