@@ -192,6 +192,8 @@ broadcast_core::impl_spec_display!(AdaptationFieldControl);
 
 /// ISO/IEC 13818-1 §2.4.3.3: transport header byte 1 bit 7 = tei (Transport Error Indicator).
 const TEI_MASK: u8 = 0x80;
+/// ISO/IEC 13818-1 §2.4.3.2: the transport header is 4 bytes.
+const TS_HEADER_LEN: usize = 4;
 /// ISO/IEC 13818-1 §2.4.3.3: byte 1 bit 6 = pusi (Payload Unit Start Indicator).
 const PUSI_MASK: u8 = 0x40;
 /// ISO/IEC 13818-1 §2.4.3.3: byte 1 bit 5 = `transport_priority`.
@@ -405,7 +407,7 @@ impl TsHeader {
     /// that passes a packet on takes the bit from
     /// [`transport_priority`](Self::transport_priority).
     #[must_use]
-    pub fn to_bytes_with_priority(&self, transport_priority: bool) -> [u8; 4] {
+    pub fn to_bytes_with_priority(&self, transport_priority: bool) -> [u8; TS_HEADER_LEN] {
         let mut b = self.to_bytes();
         if transport_priority {
             b[TEI_PUSI_PID_HI_OFFSET] |= TRANSPORT_PRIORITY_MASK;

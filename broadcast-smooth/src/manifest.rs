@@ -663,9 +663,9 @@ pub struct StreamIndex {
     /// `StreamIndex@QualityLevels` — the advertised quality-level count.
     pub quality_levels: Option<u32>,
     /// `StreamIndex@MaxWidth`, the largest video sample width in pixels.
-    pub max_width: Option<u32>,
+    pub width: Option<u32>,
     /// `StreamIndex@MaxHeight`, the largest video sample height in pixels.
-    pub max_height: Option<u32>,
+    pub height: Option<u32>,
     /// `StreamIndex@DisplayWidth`, the suggested display width in pixels.
     pub display_width: Option<u32>,
     /// `StreamIndex@DisplayHeight`, the suggested display height in pixels.
@@ -973,8 +973,8 @@ impl StreamIndex {
             chunks: None,
             quality_levels: None,
             timescale: None,
-            max_width: None,
-            max_height: None,
+            width: None,
+            height: None,
             display_width: None,
             display_height: None,
             parent_stream: None,
@@ -1363,8 +1363,8 @@ fn parse_stream_index(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Strea
         chunks,
         quality_levels,
         timescale,
-        max_width,
-        max_height,
+        width: max_width,
+        height: max_height,
         display_width,
         display_height,
         parent_stream,
@@ -1517,10 +1517,10 @@ impl StreamIndex {
         if let Some(timescale) = self.timescale {
             attrs.push((ATTR_TIMESCALE, timescale.get().to_string()));
         }
-        if let Some(width) = self.max_width {
+        if let Some(width) = self.width {
             attrs.push((ATTR_MAX_WIDTH, width.to_string()));
         }
-        if let Some(height) = self.max_height {
+        if let Some(height) = self.height {
             attrs.push((ATTR_MAX_HEIGHT, height.to_string()));
         }
         if let Some(width) = self.display_width {
