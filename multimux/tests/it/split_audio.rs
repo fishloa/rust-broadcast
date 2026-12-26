@@ -2276,7 +2276,7 @@ async fn run_on(route: &Arc<RouteHandle>, trunk: &Arc<Trunk>, sources: &[Source]
 
 /// After a source reconnect the video's first segment starts at the time its
 /// number derives (`(N - 1)` target durations), and the audio rendition's
-/// first segment starts within one audio frame of it.
+/// first segment starts as much later as the source's first audio does.
 #[tokio::test]
 async fn split_audio_after_a_source_reconnect_starts_at_the_number_derived_time() {
     let sources = h264_aac();
@@ -2333,7 +2333,7 @@ async fn split_audio_after_a_source_reconnect_starts_at_the_number_derived_time(
     let video_secs = video_tfdt as f64 / video_ts;
     let tolerance = aac.max_frame_secs() + 0.001;
     assert!(
-        (audio_secs - video_secs.max(first_audio_rel)).abs() <= tolerance,
+        (audio_secs - video_secs - first_audio_rel).abs() <= tolerance,
         "audio {audio_secs:.6} s is not aligned with video {video_secs:.6} s"
     );
     let (_, video_next) = first_tfdt(&rig.ok(&video.segments[1].uri).await);
