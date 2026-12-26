@@ -106,6 +106,8 @@ pub(crate) struct HlsSource {
     reported: BTreeSet<&'static str>,
     fatal: bool,
     reserved_id_reported: bool,
+    /// The last playlist was a delta the core refused, and the full one it asked for has not come.
+    delta_refused: bool,
     dropped_reported: crate::report_once::ReportOnce<TrackId>,
     skipped_reported: crate::report_once::ReportOnce<(Option<u32>, String)>,
     skipped_kind: Option<ErrorKind>,
@@ -172,6 +174,7 @@ impl HlsSource {
             reported: BTreeSet::new(),
             fatal: false,
             reserved_id_reported: false,
+            delta_refused: false,
             dropped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_kind: None,
@@ -625,7 +628,7 @@ impl HlsSource {
 
     fn deliver_now(&mut self, purpose: Purpose, body: &[u8], retry_url: Option<String>, now: u64) {
         let result = match purpose {
-            Purpose::Playlist => self.client.on_playlist(body),
+            Purpose::Playlist => self.client.on_playlist_at(body, Instant::from_micros(now)),
             Purpose::Resource(id) => self.client.on_resource(id, body),
             Purpose::Key(_) => Ok(()),
         };
@@ -643,10 +646,16 @@ impl HlsSource {
         self.drain_outputs();
         if delivered {
             if purpose == Purpose::Playlist {
+                self.delta_refused = false;
                 self.purge_unrequested();
                 self.release_ready(now);
             }
         } else {
+            if matches!(&result, Err(CoreError::DeltaNotMergeable { .. }))
+                && !core::mem::replace(&mut self.delta_refused, true)
+            {
+                return;
+            }
             if purpose == Purpose::Resource(ResourceId::Init)
                 && matches!(&result, Err(CoreError::InitUndecodable))
             {

@@ -36,6 +36,9 @@ use broadcast_net::backoff::RetryLimit;
 use broadcast_net::failures::{Attempts, Failure, FailureCounter, Verdict, verdict};
 use broadcast_net::weighted_queue::WeightedQueue;
 
+mod history;
+use history::History;
+
 fn output_weight(output: &Output) -> usize {
     match output {
         Output::Samples { samples, .. } => transmux::samples_weight(samples),
@@ -95,6 +98,14 @@ const CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16 << 10;
 
 /// Every profile: a cached live playlist is at most 2 minutes behind.
 const CLIENT_MAX_COPY_LAG: Duration = Duration::from_secs(120);
+/// Embedded: [`CLIENT_MAX_COPY_LAG`] of half-second segments.
+const CLIENT_MAX_REMEMBERED_SEGMENTS_EMBEDDED: usize = 256;
+/// Device: the same.
+const CLIENT_MAX_REMEMBERED_SEGMENTS_DEVICE: usize = 256;
+/// Server: the same for segments of an eighth of a second, about 100 KiB a client.
+const CLIENT_MAX_REMEMBERED_SEGMENTS_SERVER: usize = 1024;
+/// Headend: the same.
+const CLIENT_MAX_REMEMBERED_SEGMENTS_HEADEND: usize = 1024;
 /// Embedded: a short reload cap. No run-time cost: a timing or retry count.
 const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the usual player reload cap.
@@ -236,6 +247,11 @@ pub struct ClientBounds {
     /// between the reloads: after that it joins what it is given, behind an
     /// [`Output::Discontinuity`].
     pub max_copy_lag: Duration,
+    /// Most segments remembered after they left a live playlist, a few machine words each,
+    /// and none for longer than [`Self::max_copy_lag`] of media. By them an older copy of a
+    /// playlist without dates is told from an origin that restarted; zero takes every such
+    /// playlist for a restart.
+    pub max_remembered_segments: usize,
     /// The non-blocking reload cadence is the Target Duration divided by this
     /// (RFC 8216 section 4.3.3.1 allows no more than one reload per Target
     /// Duration).
@@ -315,6 +331,12 @@ impl ClientBounds {
                 CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND,
             ),
             max_copy_lag: CLIENT_MAX_COPY_LAG,
+            max_remembered_segments: profile.select(
+                CLIENT_MAX_REMEMBERED_SEGMENTS_EMBEDDED,
+                CLIENT_MAX_REMEMBERED_SEGMENTS_DEVICE,
+                CLIENT_MAX_REMEMBERED_SEGMENTS_SERVER,
+                CLIENT_MAX_REMEMBERED_SEGMENTS_HEADEND,
+            ),
             max_reload_wait: profile.select(
                 CLIENT_MAX_RELOAD_WAIT_EMBEDDED,
                 CLIENT_MAX_RELOAD_WAIT_DEVICE,
@@ -416,6 +438,13 @@ impl ClientBounds {
     #[must_use]
     pub const fn with_max_copy_lag(mut self, max_copy_lag: Duration) -> Self {
         self.max_copy_lag = max_copy_lag;
+        self
+    }
+
+    /// Replace [`Self::max_remembered_segments`].
+    #[must_use]
+    pub const fn with_max_remembered_segments(mut self, max_remembered_segments: usize) -> Self {
+        self.max_remembered_segments = max_remembered_segments;
         self
     }
 
@@ -566,12 +595,16 @@ const KEY_SEPARATOR: u8 = 0xff;
 /// A 64-bit FNV-1a digest of a diagnostic's kind and line text: the memory of
 /// what was already reported holds eight bytes per entry whatever the line.
 fn diagnostic_key(kind: &str, line: &str) -> u64 {
-    kind.bytes()
+    fnv(kind
+        .bytes()
         .chain(core::iter::once(KEY_SEPARATOR))
-        .chain(line.bytes())
-        .fold(FNV_OFFSET_BASIS, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
-        })
+        .chain(line.bytes()))
+}
+
+fn fnv(bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(FNV_OFFSET_BASIS, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+    })
 }
 
 /// [`StreamingTsDemux`] with a `Debug` impl (the transmux type has none), so
@@ -1245,6 +1278,14 @@ pub struct HlsClient {
     last_media_sequence: Option<broadcast_hls::MediaSequence>,
     /// The older views received in a row (see [`Self::waits_out_older_copy`]).
     older_views: Option<OlderViews>,
+    /// The segments that left the live window.
+    history: History,
+    /// Whether the full playlist being read is an old list by [`Self::history`].
+    old_list: bool,
+    /// When the last full playlist came, for a caller that gives the time.
+    last_view_at: Option<Instant>,
+    /// A reload has failed since the last full playlist.
+    view_missed: bool,
     /// The `EXTINF` duration each segment declared, so the media its bytes
     /// actually carry can be compared with it once demuxed.
     segment_durations: BTreeMap<broadcast_hls::MediaSequence, DecimalSeconds>,
@@ -1444,6 +1485,10 @@ impl HlsClient {
             last_full_playlist: None,
             last_media_sequence: None,
             older_views: None,
+            history: History::default(),
+            old_list: false,
+            last_view_at: None,
+            view_missed: false,
             segment_durations: BTreeMap::new(),
             duration_spans: BTreeMap::new(),
             draining_msn: None,
@@ -1501,6 +1546,7 @@ impl HlsClient {
             .and_then(|v| v.uri.clone())
             .ok_or(Error::NoSuchVariant { index })?;
         self.restart_after_regression()?;
+        self.history = History::default();
         self.pending_actions.clear();
         self.playlist_url = url.clone();
         self.base_override = None;
@@ -1756,13 +1802,30 @@ impl HlsClient {
         self.pending_outputs.pop_front()
     }
 
-    /// Feed a freshly fetched Media Playlist response.
+    /// [`Self::on_playlist_at`] for a caller without a clock: the reload waits stand for the
+    /// time between two playlists, and a reload that failed ([`Self::on_failure`]) makes it
+    /// unknown.
+    ///
+    /// # Errors
+    /// As [`Self::on_playlist_at`].
+    pub fn on_playlist(&mut self, bytes: &[u8]) -> Result<()> {
+        self.feed_playlist(bytes, None)
+    }
+
+    /// Feed a freshly fetched Media Playlist response that arrived at `now`.
+    ///
+    /// The time since the last one tells an older copy of a playlist without dates from an
+    /// origin that restarted while nothing was heard of it.
     ///
     /// # Errors
     /// [`Error::PlaylistNotUtf8`] / [`Error::PlaylistParse`] on malformed
     /// input.
-    pub fn on_playlist(&mut self, bytes: &[u8]) -> Result<()> {
-        let outcome = self.accept_playlist(bytes);
+    pub fn on_playlist_at(&mut self, bytes: &[u8], now: Instant) -> Result<()> {
+        self.feed_playlist(bytes, Some(now))
+    }
+
+    fn feed_playlist(&mut self, bytes: &[u8], now: Option<Instant>) -> Result<()> {
+        let outcome = self.accept_playlist(bytes, now);
         if outcome.is_ok() {
             self.playlist_failures.reset();
         }
@@ -1818,6 +1881,7 @@ impl HlsClient {
         }
 
         self.prune(&playlist);
+        self.remember_departed(Some(&playlist));
         self.last_full_playlist = Some(playlist);
         self.pump_fetch_slots();
     }
@@ -2079,7 +2143,31 @@ impl HlsClient {
         self.publish_damage(damage)
     }
 
-    fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
+    /// Move what the held view lists and `next` does not into [`Self::history`].
+    fn remember_departed(&mut self, next: Option<&MediaPlaylist>) {
+        if let Some(held) = self.last_full_playlist.take() {
+            self.history.depart(
+                &held,
+                next,
+                self.bounds.max_copy_lag,
+                self.bounds.max_remembered_segments,
+            );
+        }
+    }
+
+    /// The time since the last full playlist, now that `playlist` is one; `None` when
+    /// nobody knows it.
+    fn hear_view(&mut self, playlist: &MediaPlaylist, now: Option<Instant>) -> Option<Duration> {
+        let missed = core::mem::replace(&mut self.view_missed, false);
+        let last = core::mem::replace(&mut self.last_view_at, now);
+        match (now, last) {
+            (Some(now), Some(last)) => Some(now.saturating_duration_since(last)),
+            _ if missed => None,
+            _ => Some(reload_wait(playlist.target_duration, &self.bounds)),
+        }
+    }
+
+    fn accept_playlist(&mut self, bytes: &[u8], now: Option<Instant>) -> Result<()> {
         let text = core::str::from_utf8(bytes)?;
         if self.accept_master_playlist(text)? {
             return Ok(());
@@ -2125,6 +2213,11 @@ impl HlsClient {
                 msn: playlist.msn,
                 segments: playlist.segments.len(),
             })?;
+        let unheard = self.hear_view(&playlist, now);
+        self.old_list = !playlist.endlist
+            && self.last_full_playlist.as_ref().is_some_and(|held| {
+                playlist.msn < held.msn && self.history.lists(&playlist, held, unheard)
+            });
         if self.waits_out_older_copy(&playlist, next_msn)? {
             return Ok(());
         }
@@ -2200,7 +2293,8 @@ impl HlsClient {
     /// view already held stays the one later playlists are compared with, and the
     /// next reload is queued.
     ///
-    /// A cache hands out older copies ([`Self::is_copy`]) until it catches up. An
+    /// A cache hands out older copies ([`Self::is_copy`], or [`History::lists`] when there
+    /// are no dates to go by) until it catches up. An
     /// older view that is no copy and has itself moved on by [`OLDER_VIEW_SEGMENTS`] is
     /// an origin that restarted with an earlier date, and is joined like any other
     /// restart. So is whatever is still older once older views have been received in a
@@ -2226,7 +2320,7 @@ impl HlsClient {
         if continuity == Continuity::Lagging && !expired {
             return Ok(false);
         }
-        let copy = self.is_copy(playlist);
+        let copy = self.old_list || self.is_copy(playlist);
         let moved_on = self.older_views.as_mut().is_some_and(|views| {
             if copy || next_msn < views.from {
                 views.from = next_msn;
@@ -3231,6 +3325,7 @@ impl HlsClient {
     /// ([`Self::skip_resource`]), so a retry is never starved by later
     /// segments taking the slot.
     pub fn on_abandoned(&mut self, id: Option<ResourceId>) {
+        self.view_missed |= id.is_none();
         if let Some(id) = id {
             self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
             match id {
@@ -4506,6 +4601,7 @@ impl HlsClient {
     ///    equal or higher number is a restart.
     /// 3. When the media sequence number *went backwards* with **no** shared
     ///    number (the new window is wholly older, or a restart):
+    ///    - a window [`History::lists`] recognises is a wholly older copy;
     ///    - a URI that the previous window listed under a *different* number
     ///      is a restart (names reused under new numbering);
     ///    - else, with `PROGRAM-DATE-TIME` on both sides, a new window that
@@ -4515,8 +4611,11 @@ impl HlsClient {
     ///
     /// **Residual, undetectable cases** (documented, not guessed at): a CDN
     /// edge lagging by a whole window behind an origin that carries *no*
-    /// `PROGRAM-DATE-TIME` and whose segment names are all new reads as a
-    /// restart (one spurious `Discontinuity` and a re-join); and an origin
+    /// `PROGRAM-DATE-TIME`, with a window never seen before, reads as a
+    /// restart (one spurious `Discontinuity` and a re-join); an origin that
+    /// restarts among numbers remembered, with the same names and durations and a
+    /// whole window at once, reads as an older copy until it passes the window held or
+    /// [`ClientBounds::max_copy_lag`] is over; and an origin
     /// restarting to a *higher*, non-overlapping number with consistent
     /// discontinuity sequence and no `PROGRAM-DATE-TIME` reads as the client
     /// having fallen behind.
@@ -4581,6 +4680,9 @@ impl HlsClient {
         // 3. Regressed.
         if overlap {
             return Continuity::Lagging;
+        }
+        if self.old_list {
+            return Continuity::OlderWindow;
         }
         let old_uris: BTreeSet<&str> = prev.segments.iter().map(|s| s.uri.as_str()).collect();
         if new
@@ -4650,7 +4752,7 @@ impl HlsClient {
         self.issued.clear();
         self.retry_queue.clear();
         self.deferred = None;
-        self.last_full_playlist = None;
+        self.remember_departed(None);
         self.inits.clear();
         self.init_target = None;
         self.announced_init = None;

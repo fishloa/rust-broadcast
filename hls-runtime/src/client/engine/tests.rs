@@ -19,6 +19,7 @@ fn tests_bounds() -> ClientBounds {
         max_reported_diagnostics: 4096,
         max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
         max_copy_lag: Duration::from_secs(120),
+        max_remembered_segments: 256,
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
         max_outstanding_resource_fetches: NonZeroUsize::MAX,
@@ -2370,4 +2371,49 @@ fn map_content_key_separates_ambiguous_components() {
         )],
     };
     assert_ne!(map_content_key(&split), map_content_key(&embedded));
+}
+
+// Issue #5222: what is remembered of a live window is bounded in entries and in media, however
+// long the names and however often the list jumps, and a restart far below is remembered again.
+#[test]
+fn the_history_of_a_live_window_stays_within_its_bounds() {
+    const MAX: usize = 16;
+    let lag = Duration::from_secs(20);
+    let limits = test_harness::limits::hls();
+    let list = |first: u64, count: u64, secs: &str| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+        );
+        for n in first..first + count {
+            text.push_str(&format!("#EXTINF:{secs},\n{}{n}.ts\n", "x".repeat(500)));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let mut history = History::default();
+    let mut held = list(1_000, 6, "2.0");
+    for step in 0..2_000u64 {
+        let next = match step % 4 {
+            0 => list(1_000 + step, 6, "2.0"),
+            1 => list(step, 100, "0.0"),
+            2 => list(5_000 - step, 3, "0.1"),
+            _ => list(900 + step, 40, "2.0"),
+        };
+        history.depart(&held, Some(&next), lag, MAX);
+        assert!(history.len() <= MAX, "{}", history.len());
+        held = next;
+    }
+    for first in 0..100 {
+        let next = list(first, 6, "2.0");
+        history.depart(&held, Some(&next), lag, MAX);
+        held = next;
+    }
+    assert_eq!(history.len(), 11, "20 s of 2 s segments");
+    let soon = Some(Duration::from_secs(1));
+    assert!(history.lists(&list(90, 6, "2.0"), &held, soon));
+    assert!(!history.lists(&list(90, 6, "2.1"), &held, soon));
+    assert!(!history.lists(&list(80, 6, "2.0"), &held, soon));
+
+    let mut nothing = History::default();
+    nothing.depart(&held, None, lag, 0);
+    assert_eq!(nothing.len(), 0);
 }
