@@ -475,13 +475,14 @@ fn a_number_template_without_start_number_counts_from_one_in_every_mpd() {
     assert_eq!(without.video, play(case, true).video);
 }
 
+/// A long window, so that the new numbers are ones already played.
 #[test]
 fn numbers_that_start_again_from_one_are_new_segments() {
     let case = Case {
         media: Media::Number,
         entries: Entries::Runs,
         event: Event::NumbersRestart,
-        window: 8,
+        window: 200,
         refresh_ms: SEG_MS,
     };
     assert_whole(&format!("{case:?}"), &play(case, true), 0);
