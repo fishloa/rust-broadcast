@@ -180,7 +180,7 @@ async fn the_receiver_route_answers_with_the_engines_statuses_and_serves_what_it
             &vec![0; (1 << 20) + 1],
         )
         .await;
-    assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(big.status(), StatusCode::BAD_REQUEST);
 
     let delete = rig.send(reqwest::Method::DELETE, "/live/a.m4s", b"").await;
     assert_eq!(delete.status(), StatusCode::OK);
@@ -189,7 +189,7 @@ async fn the_receiver_route_answers_with_the_engines_statuses_and_serves_what_it
 }
 
 #[tokio::test]
-async fn a_body_over_the_limit_is_413_whether_it_is_compressed_or_streamed() {
+async fn a_body_over_the_limit_is_400_whether_it_is_compressed_or_streamed() {
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use std::io::Write;
@@ -206,7 +206,7 @@ async fn a_body_over_the_limit_is_413_whether_it_is_compressed_or_streamed() {
         .send()
         .await
         .unwrap();
-    assert_eq!(compressed.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(compressed.status(), StatusCode::BAD_REQUEST);
     let chunks = (0..5).map(|_| Ok::<_, std::io::Error>(vec![0u8; 1 << 19]));
     let streamed = rig
         .client
@@ -217,7 +217,7 @@ async fn a_body_over_the_limit_is_413_whether_it_is_compressed_or_streamed() {
         .send()
         .await
         .unwrap();
-    assert_eq!(streamed.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(streamed.status(), StatusCode::BAD_REQUEST);
     let torn = rig
         .client
         .put(format!("{}/live/torn.m4s", rig.base))
@@ -599,10 +599,10 @@ async fn review_m10_a_full_store_answers_507_after_the_body() {
     assert_eq!(second.status(), StatusCode::INSUFFICIENT_STORAGE);
 }
 
-/// Review m10: a chunked body over the cap is 413 without a
-/// `Content-Length` to refuse it early (#5228: it was 400).
+/// Review m10: a chunked body over the cap is 400 without a
+/// `Content-Length` to refuse it early.
 #[tokio::test]
-async fn review_m10_a_chunked_body_over_the_cap_is_413() {
+async fn review_m10_a_chunked_body_over_the_cap_is_400() {
     let rig = start(None, |_| Vec::new());
     let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
     let chunks = (0..17).map(|_| Ok::<_, std::io::Error>(bytes::Bytes::from(vec![0u8; 64 << 10])));
@@ -615,7 +615,7 @@ async fn review_m10_a_chunked_body_over_the_cap_is_413() {
         .send()
         .await
         .unwrap();
-    assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(big.status(), StatusCode::BAD_REQUEST);
 }
 
 /// Review M9: bodies in flight share one byte budget per route (the

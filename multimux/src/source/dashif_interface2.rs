@@ -228,17 +228,6 @@ async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body
     response
 }
 
-/// The engine's status, except that an object over the byte limit is `413` here: the listener
-/// states a body over its limit as such, whatever its framing or `Content-Encoding`.
-fn status_of(refusal: &dash_runtime::ingest::interface2::receiver::Refusal) -> StatusCode {
-    match refusal {
-        dash_runtime::ingest::interface2::receiver::Refusal::ObjectTooLarge(_) => {
-            StatusCode::PAYLOAD_TOO_LARGE
-        }
-        other => other.status(),
-    }
-}
-
 async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Response {
     let writes = matches!(*req.method(), Method::PUT | Method::POST | Method::DELETE);
     let verifier = if writes {
@@ -277,7 +266,7 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
     };
     match admission {
         Err(refusal) => {
-            let mut response = status_of(&refusal).into_response();
+            let mut response = refusal.status().into_response();
             if refusal.status() == StatusCode::METHOD_NOT_ALLOWED {
                 response
                     .headers_mut()
@@ -306,7 +295,7 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             };
             let id = match begun {
                 Ok(id) => id,
-                Err(refusal) => return drained(req, status_of(&refusal).into_response()).await,
+                Err(refusal) => return drained(req, refusal.status().into_response()).await,
             };
             let limit = state.config.limits().max_object_bytes;
             let read = tokio::time::timeout(
@@ -334,7 +323,12 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
                         .into_response(),
                 ),
                 Ok(Err(ReadBodyError::TooLarge)) => {
-                    Some(StatusCode::PAYLOAD_TOO_LARGE.into_response())
+                    tracing::warn!(
+                        route = &*state.route,
+                        limit = state.config.limits().max_object_bytes,
+                        "dashif interface-2: object over max_object_bytes refused (400, ingest v1.3 5.3 item 5e)",
+                    );
+                    Some(StatusCode::BAD_REQUEST.into_response())
                 }
                 Ok(Err(ReadBodyError::Broken)) | Err(_) => {
                     Some(StatusCode::BAD_REQUEST.into_response())
@@ -360,7 +354,7 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
                     log_stored(&state.route, &path, &stored);
                     stored.status().into_response()
                 }
-                Err(refusal) => status_of(&refusal).into_response(),
+                Err(refusal) => refusal.status().into_response(),
             }
         }
         Ok(Admission::Delete { path }) => {

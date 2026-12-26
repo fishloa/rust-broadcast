@@ -535,11 +535,13 @@ pub enum ErrorKind {
         field: &'static str,
     },
     /// An HTTP pull asked for `Accept-Encoding: identity` and the server answered with another
-    /// `Content-Encoding`: the answer is refused whole, never read as media, a playlist or a
-    /// manifest, and the request is retried like any other server fault. Reported once per run
-    /// of such answers, non-fatal; the session goes on when the server stops compressing. A host
-    /// whose HTTP client decodes the body itself removes `Content-Encoding` from the headers it
-    /// passes to [`crate::Session::on_response`].
+    /// `Content-Encoding` and a body that really is in it (a gzip or zstd header, or bytes that
+    /// do not begin like a playlist, manifest or media): the answer is refused whole, never read
+    /// as media, a playlist or a manifest, and the request is retried like any other server
+    /// fault. Reported once per run of such answers, non-fatal; the session goes on when the
+    /// server stops compressing. A body that begins like what was asked for is read as it is,
+    /// whatever the header says (the host decoded it); if it then fails to parse, this error
+    /// precedes the parse failure and names the declared coding.
     ContentEncoding {
         /// The first coding other than `identity`, lower-case (`gzip` for `x-gzip`).
         encoding: String,
@@ -845,6 +847,23 @@ impl Event {
     }
 }
 
+impl Event {
+    /// A failure to read a playlist, manifest, init section or stream: what a body the session
+    /// took for plain but that is really encoded ends in.
+    pub(crate) fn is_unreadable_body(&self) -> bool {
+        matches!(
+            self,
+            Self::Error {
+                kind: ErrorKind::MpdParse { .. }
+                    | ErrorKind::PlaylistParse { .. }
+                    | ErrorKind::InitDecodeFailed
+                    | ErrorKind::UnsupportedContainer { .. },
+                ..
+            } | Self::Status(Status::DemuxError { .. })
+        )
+    }
+}
+
 impl ErrorKind {
     /// `true` when the error ended the connection the session was reading from, so a host that
     /// owns reconnection (rather than letting the session rebuild the link) should treat the
@@ -961,12 +980,13 @@ pub enum Action {
         /// URL to request.
         url: url::Url,
         /// Headers to send. A pull that sets no `Accept-Encoding` of its own sends
-        /// `Accept-Encoding: identity`, and the session refuses a 2xx answer whose
-        /// `Content-Encoding` is anything else ([`ErrorKind::ContentEncoding`]); it never
-        /// decompresses. A host whose HTTP client decompresses (or that sets its own
-        /// `Accept-Encoding`) must remove `Content-Encoding` from the headers it passes to
-        /// [`crate::Session::on_response`] once it has decoded the body, or turn the client's
-        /// decompression off. A request resuming a transfer closed for inactivity (see
+        /// `Accept-Encoding: identity`; a host may drop or replace it (a browser forbids a
+        /// script to set it, an HTTP client may add its own) and nothing depends on it. The
+        /// session never decompresses and does not trust `Content-Encoding` alone: a 2xx answer
+        /// that declares a coding is read from the first bytes of its body, refused when they
+        /// are really gzip, zstd or otherwise not what was asked for ([`ErrorKind::ContentEncoding`]),
+        /// and played as it is when a decoding host left the header on text or media it already
+        /// decoded. A resume or range answer is judged the same way. A request resuming a transfer closed for inactivity (see
         /// [`Config::segment_inactivity_timeout`]) carries its own `Range` and `If-Range`
         /// headers here and a `byte_range` of `None`; send them as given.
         headers: http::HeaderMap,

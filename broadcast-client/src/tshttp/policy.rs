@@ -224,7 +224,7 @@ impl TsHttpPolicy {
     }
 
     fn is_identity_coded(headers: &HeaderMap) -> bool {
-        crate::content_encoding::refused(headers).is_none()
+        crate::content_encoding::declared(headers).is_none()
     }
 
     fn finite_and_expected(status: StatusCode, headers: &HeaderMap) -> (bool, u64) {
