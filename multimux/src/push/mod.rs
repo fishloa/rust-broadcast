@@ -660,6 +660,58 @@ impl ReconnectEngine {
     }
 }
 
+/// What an HTTP push whose receiver refused its credentials does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefusalStep {
+    /// Keep going without requests for this long.
+    Wait(Duration),
+    /// The wait is over: start the session again.
+    Resume,
+    /// The reconnect policy's attempts are used up.
+    GiveUp,
+}
+
+/// The reconnect policy of an HTTP push (`dashif_push`, `dashif_cmaf_push`)
+/// whose session stopped on a 401 or 403: the same [`ReconnectEngine`] the
+/// RTSP, RTMP and SRT pushes back off with.
+#[derive(Debug)]
+pub(crate) struct RefusalBackoff {
+    engine: ReconnectEngine,
+    waiting: bool,
+}
+
+impl RefusalBackoff {
+    pub(crate) fn new(policy: broadcast_net::backoff::ReconnectPolicy) -> Self {
+        Self {
+            engine: ReconnectEngine::new(policy),
+            waiting: false,
+        }
+    }
+
+    /// Called on every turn of the push loop while its session is stopped.
+    pub(crate) fn on_stopped(&mut self) -> RefusalStep {
+        if !self.waiting {
+            self.waiting = true;
+            self.engine.on_disconnect();
+            if self.engine.is_failed() {
+                return RefusalStep::GiveUp;
+            }
+        }
+        if self.engine.should_connect() {
+            self.waiting = false;
+            self.engine.on_connect();
+            RefusalStep::Resume
+        } else {
+            RefusalStep::Wait(self.engine.time_until_retry())
+        }
+    }
+
+    /// How many consecutive refusals the current series has counted.
+    pub(crate) fn attempts(&self) -> u32 {
+        self.engine.attempts()
+    }
+}
+
 /// The counters a push task keeps, for observability/health.
 #[derive(Debug, Default)]
 pub struct PushMetrics {

@@ -11,7 +11,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 mod catchup;
 mod floor;
@@ -1452,6 +1452,10 @@ pub struct ArchiveReads {
     pub media: u64,
     /// Bytes read from them.
     pub media_bytes: u64,
+    /// Times the archive directory was listed.
+    pub listings: u64,
+    /// Files and directories whose status was asked for.
+    pub statuses: u64,
 }
 
 #[derive(Default)]
@@ -1460,6 +1464,8 @@ struct Reads {
     playlist_bytes: AtomicU64,
     media: AtomicU64,
     media_bytes: AtomicU64,
+    listings: AtomicU64,
+    statuses: AtomicU64,
 }
 
 fn count(counter: &AtomicU64, by: usize) {
@@ -1520,8 +1526,8 @@ impl FsArchive {
     /// [`ReadError::Io`] when the archive directory exists but cannot be
     /// listed: an unlistable archive is never reported as an empty one.
     pub fn scan(&self) -> Result<ArchiveScan, ReadError> {
-        let periods = self.periods()?;
-        Ok(self.scan_periods(periods))
+        let periods = self.listing()?;
+        Ok(self.scan_periods(&periods))
     }
 
     /// The readable segments of the newest periods that cover the trailing
@@ -1542,11 +1548,10 @@ impl FsArchive {
         let Some(window) = window.filter(|w| !w.is_zero()) else {
             return self.scan();
         };
-        let mut periods = self.periods()?;
         let mut chosen = Vec::new();
         let mut covered = Duration::ZERO;
         let mut seen_any = false;
-        while let Some(period) = periods.pop() {
+        for &period in self.listing()?.iter().rev() {
             chosen.push(period);
             if let Ok(playlist) = self.load(period, Demand::Walk) {
                 let mut durations = playlist.segments.iter().rev().map(|s| s.duration);
@@ -1564,14 +1569,14 @@ impl FsArchive {
             }
         }
         chosen.sort_unstable();
-        Ok(self.scan_periods(chosen))
+        Ok(self.scan_periods(&chosen))
     }
 
-    fn scan_periods(&self, periods: Vec<PeriodNum>) -> ArchiveScan {
+    fn scan_periods(&self, periods: &[PeriodNum]) -> ArchiveScan {
         let mut scan = ArchiveScan::default();
         let mut owner: BTreeMap<SegmentSeq, PeriodNum> = BTreeMap::new();
         let mut based = false;
-        for period in periods {
+        for &period in periods {
             match self.load(period, Demand::Walk) {
                 Ok(playlist) => {
                     if !core::mem::replace(&mut based, true) {
@@ -1616,10 +1621,8 @@ impl FsArchive {
             return (*base, true);
         }
         let mut running = 0u64;
-        for older in self.periods().unwrap_or_default() {
-            if older >= period {
-                break;
-            }
+        let listed = self.listing().unwrap_or_default();
+        for &older in listed.iter().take_while(|older| **older < period) {
             if let Ok(earlier) = self.contents(older) {
                 if let Some(base) = earlier.discontinuities_before {
                     running = base;
@@ -1655,7 +1658,7 @@ impl FsArchive {
     /// As [`Self::scan`]; [`ReadError::Playlist`] when the newest period's
     /// playlist cannot be read.
     pub fn discontinuity_total(&self) -> Result<u64, ReadError> {
-        for period in self.periods()?.into_iter().rev() {
+        for &period in self.listing()?.iter().rev() {
             match self.contents(period) {
                 Ok(contents) => {
                     let (base, _) =
@@ -1677,7 +1680,9 @@ impl FsArchive {
     /// Otherwise the newest periods are tried first, and of a period not read
     /// before only the head of the playlist is read when that shows it starts
     /// above `seq`. A number in no period reads each period not read before
-    /// once, to know that none is damaged.
+    /// once, to know that none is damaged. After that the periods found readable
+    /// that start above `seq` are not looked at again for it, so the cost of a
+    /// lookup does not follow the number of periods.
     ///
     /// A lookup has three outcomes. `Ok(Some(_))`: found. `Ok(None)`: `seq`
     /// is provably in no period, so it is above every readable period and
@@ -1705,7 +1710,10 @@ impl FsArchive {
         }
         let mut unread = Vec::new();
         let mut unreadable: Option<(PeriodNum, ReadError)> = None;
-        for period in self.periods()?.into_iter().rev() {
+        self.listing()?;
+        let mut below = None;
+        while let Some(period) = self.next_to_look_at(seq, below) {
+            below = Some(period);
             if self.first_seq(period).is_some_and(|first| first > seq) {
                 unread.push(period);
                 continue;
@@ -1738,6 +1746,10 @@ impl FsArchive {
             Some((_, error)) => Err(error),
             None => Ok(None),
         }
+    }
+
+    fn next_to_look_at(&self, seq: SegmentSeq, below: Option<PeriodNum>) -> Option<PeriodNum> {
+        self.lock_cache().next_to_look_at(seq, below)
     }
 
     fn holds(&self, period: PeriodNum, seq: SegmentSeq) -> Held {
@@ -1816,6 +1828,7 @@ impl FsArchive {
     }
 
     fn playlist_stamp(&self, period: PeriodNum) -> Result<Stamp, PlaylistError> {
+        count(&self.reads.statuses, 1);
         match fs::metadata(self.dir.join(layout::playlist_file_name(period))) {
             Ok(metadata) => Ok(Stamp::of(&metadata)),
             Err(error) => {
@@ -1831,7 +1844,7 @@ impl FsArchive {
     fn learn(&self, period: PeriodNum, stamp: Stamp, known: Known) {
         let listing_due = self.lock_cache().learn(period, stamp, known);
         if listing_due {
-            let _ = self.periods();
+            let _ = self.listing();
         }
     }
 
@@ -1898,6 +1911,8 @@ impl FsArchive {
             playlist_bytes: self.reads.playlist_bytes.load(Ordering::Relaxed),
             media: self.reads.media.load(Ordering::Relaxed),
             media_bytes: self.reads.media_bytes.load(Ordering::Relaxed),
+            listings: self.reads.listings.load(Ordering::Relaxed),
+            statuses: self.reads.statuses.load(Ordering::Relaxed),
         }
     }
 
@@ -1982,7 +1997,10 @@ impl FsArchive {
         if self.period(period)?.closed {
             return Ok(true);
         }
-        Ok(self.periods()?.into_iter().any(|later| later > period))
+        Ok(self
+            .listing()?
+            .last()
+            .is_some_and(|newest| *newest > period))
     }
 
     /// The init bytes of `period`: the span its first fMP4 segment names.
@@ -2027,7 +2045,7 @@ impl FsArchive {
     /// could be too low and a restart would reuse them. Only a playlist that
     /// vanished between the listing and the read (evicted) is skipped.
     pub fn seq_floor(&self) -> Result<SeqFloor, ReadError> {
-        for period in self.periods()?.into_iter().rev() {
+        for &period in self.listing()?.iter().rev() {
             match self.period(period) {
                 Ok(playlist) => {
                     if let Some(seq) = playlist.segments.iter().map(|s| s.seq).max() {
@@ -2101,17 +2119,32 @@ impl FsArchive {
     /// The numbers of the periods whose playlists exist, ascending. A missing
     /// archive directory is an empty archive.
     ///
+    /// The directory is listed again only when its modification time is not
+    /// the one of the last listing: a playlist created or removed by any
+    /// process changes it. A listing taken so soon after a change that the
+    /// next one could leave the same time is not reused.
+    ///
     /// # Errors
     ///
     /// As [`Self::scan`].
     pub fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
+        Ok(self.listing()?.to_vec())
+    }
+
+    fn listing(&self) -> Result<Arc<[PeriodNum]>, ReadError> {
+        count(&self.reads.statuses, 1);
+        let directory = match fs::metadata(&self.dir) {
+            Ok(metadata) => Stamp::of(&metadata),
+            Err(e) => return self.no_listing(e),
+        };
+        if let Some(listed) = self.lock_cache().listed(directory) {
+            return Ok(listed);
+        }
+        let settled = directory.is_settled_at(SystemTime::now());
+        count(&self.reads.listings, 1);
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.lock_cache().retain_listed(&[]);
-                return Ok(Vec::new());
-            }
-            Err(e) => return Err(ReadError::Io { kind: e.kind() }),
+            Err(e) => return self.no_listing(e),
         };
         let mut periods = Vec::new();
         for entry in entries {
@@ -2125,8 +2158,19 @@ impl FsArchive {
             }
         }
         periods.sort_unstable();
-        self.lock_cache().retain_listed(&periods);
+        let periods: Arc<[PeriodNum]> = periods.into();
+        self.lock_cache()
+            .retain_listed(&periods, settled.then_some(directory));
         Ok(periods)
+    }
+
+    fn no_listing(&self, error: std::io::Error) -> Result<Arc<[PeriodNum]>, ReadError> {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(ReadError::Io { kind: error.kind() });
+        }
+        let none: Arc<[PeriodNum]> = Arc::default();
+        self.lock_cache().retain_listed(&none, None);
+        Ok(none)
     }
 
     fn lock_cache(&self) -> MutexGuard<'_, Cache> {
