@@ -280,10 +280,12 @@ no refresh and no availability gating (A.2: "static is a subset of the same beha
 - Update rules enforced (5.4.1): `MPD@id`/`Period@id`/`AdaptationSet@id` continuity, `Representation@id` equivalence assumed, `availabilityStartTime` and `Period@start` unchanged. A changed AST, a removed current Period, or the
   `urn:mpeg:dash:reset:2016` descriptor (5.4.2) is an MPD RESET: `Output::Discontinuity`, drop the plan, rejoin at the live edge (departure from 5.4.2's "keep playing the old MPD as long as possible", documented).
   A Representation or set that disappears is re-selected within its Period (section 5.1) and re-announced.
-- Segment identity across refreshes (`client/engine/place.rs`, #5252): a segment is known by its place on the Period's timeline (media time minus `@presentationTimeOffset`, with its timescale), not by its `$Number$`. The number is
-  counted from `@startNumber`, 1 when absent (5.3.9.5.3), so a rolling `SegmentTimeline` without the attribute gives every segment another number in each MPD; it only fills URLs. A new plan is entered at the first segment after the last
-  one requested: the one with the same media time on the same timescale if listed, else by the exact Period-relative start, where two timescales may differ by less than a tick of the coarser one. `ResourceId::Segment::number` names a request, not a
+- Segment identity across refreshes (`client/engine/place.rs`, #5252): a segment is known by its place on the presentation timeline (`Period@start` plus media time minus `@presentationTimeOffset`, with its timescale), not by its `$Number$`. The number is
+  counted from `@startNumber`, 1 when absent (5.3.9.5.3), so a rolling `SegmentTimeline` without the attribute gives every segment another number in each MPD; it only fills URLs. A new plan is entered after the segment that is the last one requested:
+  the one at the same presentation time (within a tick of the coarser timescale); else the one with the same media time on the same timescale (an MPD that corrects the Period start or the offset alone); else the nearest one, when it starts no more than half
+  the last segment's duration away (packagers restate times a tick or more off). Without such a segment the plan is entered at the first later one. A request sent again takes its URL from the MPD held then. `ResourceId::Segment::number` names a request, not a
   position: the `$Number$` while it grows, else one more than the last request of that Representation, so no two segments share an id.
+- A Representation switch goes on with the first segment that has not ended at the switch point; at the live edge, where every listed one has, the next refresh brings it.
 - MPD URL for updates: first `Location`, else the redirect target, else the original (A.11); `BaseURL` never applies to MPD requests (A.11).
 - MPD patch (5.15) is not used: `PatchLocation` is ignored and the whole MPD refetched; `Notice::PatchIgnored` once.
 - Dynamic -> static (IOP 4.6.4): the new MPD ends the presentation; the plan closes at the last segment, `EndOfStream` follows its delivery.

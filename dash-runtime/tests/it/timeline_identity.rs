@@ -22,11 +22,13 @@ use dash_runtime::client::Output;
 
 const SEG_MS: u64 = 2_000;
 const PLAYED_SEGMENTS: u64 = 60;
+const SWITCHES: u64 = 10;
 const JOINED_AFTER: usize = 210;
 const CHANGE_AT: usize = JOINED_AFTER + 25;
 const REBASED_MS: u64 = 7_000_000;
 const VIDEO: &str = "V";
 const AUDIO: &str = "A";
+const COARSE: &str = "W";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Media {
@@ -63,6 +65,23 @@ enum Event {
     MediaOrigin,
     /// `S@n` on every run.
     RunNumbers,
+    /// Every media time is this many ticks later from here on.
+    Later(u64),
+    /// Every other MPD states every media time one tick later.
+    Jitter,
+    /// The media time origin and `@presentationTimeOffset` move by three
+    /// segments, so that old times name other segments of the window.
+    MediaOriginInWindow,
+    /// `Period@start` and `@presentationTimeOffset` move together; the media
+    /// times stay.
+    PeriodStart,
+    /// Segments of 5 s and 0.2 s in turn, stated as in `Jitter`.
+    Unequal,
+    /// Segment Sequences: `S@k` of 2.
+    Sequences,
+    /// Two Representations; the coarse clock of the second cannot write the
+    /// 2.002 s of a segment exactly.
+    TwoClocks,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,7 +104,8 @@ struct Packager {
     start_number: bool,
     segs: Vec<Seg>,
     pool: Pool,
-    listed_from: usize,
+    names: BTreeMap<String, usize>,
+    mpds: u64,
     refused: BTreeSet<String>,
 }
 
@@ -99,6 +119,9 @@ impl Packager {
                 }
                 let dur_ms = match case.event {
                     Event::Varied => 1_200 + (i as u64 * 7 % 5) * 400,
+                    Event::Unequal if i.is_multiple_of(2) => 5_000,
+                    Event::Unequal => 200,
+                    Event::TwoClocks => 2_002,
                     _ => SEG_MS,
                 };
                 let start_ms = at;
@@ -111,7 +134,8 @@ impl Packager {
             start_number,
             segs,
             pool: Pool::load(),
-            listed_from: 0,
+            names: BTreeMap::new(),
+            mpds: 0,
             refused: BTreeSet::new(),
         }
     }
@@ -137,19 +161,56 @@ impl Packager {
         match self.case.event {
             Event::Timescale if self.changed(at_ms) => (1_000, 0),
             Event::MediaOrigin if self.changed(at_ms) => (timescale, REBASED_MS),
+            Event::MediaOriginInWindow if self.changed(at_ms) => (timescale, 3 * SEG_MS),
             _ => (timescale, 0),
         }
     }
 
-    fn template(&self, timescale: u64, at_ms: u64, first: usize, end: usize) -> String {
+    fn period_start(&self, at_ms: u64) -> u64 {
+        match self.case.event {
+            Event::PeriodStart if self.changed(at_ms) => 50 * SEG_MS,
+            _ => 0,
+        }
+    }
+
+    fn template(
+        &mut self,
+        rep: &str,
+        timescale: u64,
+        at_ms: u64,
+        first: usize,
+        end: usize,
+    ) -> String {
         let (timescale, origin) = self.clock(timescale, at_ms);
-        let ticks = |ms: u64| ms * timescale / 1_000;
+        let late = match self.case.event {
+            Event::Later(ticks) if self.changed(at_ms) => ticks,
+            Event::Jitter | Event::Unequal => self.mpds % 2,
+            _ => 0,
+        };
+        let ticks = |ms: u64| (ms * timescale).div_ceil(1_000);
+        let time = |ms: u64| ticks(origin + ms) + late;
+        for i in first..(end + 20).min(self.segs.len()) {
+            let name = match self.case.media {
+                Media::Time => time(self.segs[i].start_ms),
+                Media::Number if self.start_number || self.case.event == Event::RunNumbers => {
+                    self.number(i, at_ms) as u64
+                }
+                Media::Number => (i - first + 1) as u64,
+            };
+            self.names.insert(format!("{rep}/{name}"), i);
+        }
+        let (sequence, sub) = match self.case.event {
+            Event::Sequences => (" k=\"2\"", "_$SubNumber$"),
+            _ => ("", ""),
+        };
+        let one_by_one =
+            self.case.entries == Entries::OnePerSegment || self.case.event == Event::TwoClocks;
         let mut entries = String::new();
         let mut i = first;
         while i < end {
             let seg = self.segs[i];
             let mut run = 1;
-            while self.case.entries != Entries::OnePerSegment
+            while !one_by_one
                 && i + run < end
                 && self.segs[i + run].dur_ms == seg.dur_ms
                 && self.segs[i + run].start_ms == seg.start_ms + run as u64 * seg.dur_ms
@@ -167,9 +228,9 @@ impl Packager {
                 String::new()
             };
             entries.push_str(&format!(
-                "<S t=\"{}\"{number} d=\"{}\" r=\"{repeat}\"/>",
-                ticks(origin + seg.start_ms),
-                ticks(seg.dur_ms)
+                "<S t=\"{}\"{number} d=\"{}\" r=\"{repeat}\"{sequence}/>",
+                time(seg.start_ms),
+                time(seg.start_ms + seg.dur_ms) - time(seg.start_ms),
             ));
             i += run;
         }
@@ -183,48 +244,44 @@ impl Packager {
             Media::Number => "$Number$",
         };
         format!(
-            "<SegmentTemplate timescale=\"{timescale}\" presentationTimeOffset=\"{}\"{number} media=\"seg/$RepresentationID$/{media}.m4s\" initialization=\"seg/$RepresentationID$/init.mp4\"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>",
-            ticks(origin)
+            "<SegmentTemplate timescale=\"{timescale}\" presentationTimeOffset=\"{}\"{number} media=\"seg/$RepresentationID$/{media}{sub}.m4s\" initialization=\"seg/$RepresentationID$/init.mp4\"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>",
+            ticks(origin + self.period_start(at_ms))
         )
     }
 
     fn mpd(&mut self, at_ms: u64) -> String {
         let end = self.complete(at_ms);
         let first = end.saturating_sub(self.case.window);
-        self.listed_from = first;
+        self.mpds += 1;
+        let two = self.case.event == Event::TwoClocks;
         let depth = (at_ms - self.segs[first].start_ms) as f64 / 1e3;
-        let set = |id: u32, kind: &str, rep: &str, codecs: &str, timescale: u64| {
+        let mut set = |id: u32, kind: &str, codecs: &str, reps: &[(&str, u64)]| {
+            let reps: String = reps
+                .iter()
+                .map(|(rep, timescale)| {
+                    format!(
+                        "<Representation id=\"{rep}\" codecs=\"{codecs}\" bandwidth=\"62440\">{}</Representation>",
+                        self.template(rep, *timescale, at_ms, first, end)
+                    )
+                })
+                .collect();
             format!(
-                "<AdaptationSet id=\"{id}\" contentType=\"{kind}\" mimeType=\"{kind}/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\"><Representation id=\"{rep}\" codecs=\"{codecs}\" bandwidth=\"62440\">{}</Representation></AdaptationSet>",
-                self.template(timescale, at_ms, first, end)
+                "<AdaptationSet id=\"{id}\" contentType=\"{kind}\" mimeType=\"{kind}/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\">{reps}</AdaptationSet>"
             )
         };
+        let video: &[(&str, u64)] = match two {
+            true => &[(VIDEO, 90_000), (COARSE, 50)],
+            false => &[(VIDEO, 90_000)],
+        };
+        let sets = set(0, "video", "avc1.4d400d", video)
+            + &set(1, "audio", "mp4a.40.2", &[(AUDIO, 48_000)]);
         format!(
-            "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"dynamic\" availabilityStartTime=\"{}\" publishTime=\"{}\" minimumUpdatePeriod=\"PT{}S\" timeShiftBufferDepth=\"PT{depth}S\" suggestedPresentationDelay=\"PT6S\" minBufferTime=\"PT2S\" maxSegmentDuration=\"PT3S\"><Period id=\"P0\" start=\"PT0S\">{}{}</Period><UTCTiming schemeIdUri=\"urn:mpeg:dash:utc:http-xsdate:2014\" value=\"{UTC_XSDATE}\"/></MPD>",
+            "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"dynamic\" availabilityStartTime=\"{}\" publishTime=\"{}\" minimumUpdatePeriod=\"PT{}S\" timeShiftBufferDepth=\"PT{depth}S\" suggestedPresentationDelay=\"PT6S\" minBufferTime=\"PT2S\" maxSegmentDuration=\"PT3S\"><Period id=\"P0\" start=\"PT{}S\">{sets}</Period><UTCTiming schemeIdUri=\"urn:mpeg:dash:utc:http-xsdate:2014\" value=\"{UTC_XSDATE}\"/></MPD>",
             xs_datetime_ms(AST_US),
             xs_datetime_ms(AST_US + at_ms as i64 * 1_000),
             self.case.refresh_ms as f64 / 1e3,
-            set(0, "video", VIDEO, "avc1.4d400d", 90_000),
-            set(1, "audio", AUDIO, "mp4a.40.2", 48_000),
+            self.period_start(at_ms) as f64 / 1e3,
         )
-    }
-
-    fn index_of(&self, rep: &str, name: u64, at_ms: u64) -> Option<usize> {
-        if self.case.media == Media::Number {
-            if !self.start_number && self.case.event != Event::RunNumbers {
-                return Some(self.listed_from + usize::try_from(name).ok()?.checked_sub(1)?);
-            }
-            return (self.listed_from..self.segs.len())
-                .find(|i| self.number(*i, at_ms) as u64 == name);
-        }
-        let own = if rep == VIDEO { 90_000 } else { 48_000 };
-        let changed = self.clock(own, u64::MAX);
-        let played = JOINED_AFTER - 10..self.segs.len();
-        [(own, 0), changed].into_iter().find_map(|(ts, origin)| {
-            played
-                .clone()
-                .find(|i| (origin + self.segs[*i].start_ms) * ts / 1_000 == name)
-        })
     }
 }
 
@@ -247,7 +304,7 @@ impl Origin for Packager {
         let (Some(file), Some(rep)) = (parts.next(), parts.next()) else {
             return Outcome::Fail(Failure::Transport);
         };
-        let (init, pool) = if rep == VIDEO {
+        let (init, pool) = if rep != AUDIO {
             (&self.pool.video_init, &self.pool.video)
         } else {
             (&self.pool.audio_init, &self.pool.audio)
@@ -255,10 +312,12 @@ impl Origin for Packager {
         if file == "init.mp4" {
             return Outcome::Resp(HttpResp::ok(init.clone()));
         }
-        let index = file
-            .strip_suffix(".m4s")
-            .and_then(|n| n.parse().ok())
-            .and_then(|n| self.index_of(rep, n, at_ms))
+        let file = file.trim_end_matches(".m4s");
+        let (name, sub) = file.split_once('_').unwrap_or((file, "0"));
+        let index = self
+            .names
+            .get(&format!("{rep}/{name}"))
+            .copied()
             .filter(|i| *i < self.complete(at_ms))
             .filter(|i| self.case.event != Event::Hole || *i != CHANGE_AT);
         let Some(index) = index else {
@@ -271,7 +330,9 @@ impl Origin for Packager {
             return Outcome::Resp(HttpResp::status(503));
         }
         let mut answer = HttpResp::ok(pool[index % pool.len()].clone());
-        answer.last_modified = Some(index.to_string());
+        let partials = 1 + usize::from(self.case.event == Event::Sequences);
+        let sub: usize = sub.parse().expect("a sub-number");
+        answer.last_modified = Some((index * partials + sub).to_string());
         Outcome::Resp(answer)
     }
 }
@@ -315,7 +376,16 @@ fn play(case: Case, start_number: bool) -> Played {
         }
         answer
     }));
-    sim.run_for(PLAYED_SEGMENTS * SEG_MS * 1_000);
+    if case.event == Event::TwoClocks {
+        for switch in 1..=SWITCHES {
+            sim.run_for(PLAYED_SEGMENTS * SEG_MS * 1_000 / SWITCHES);
+            sim.client
+                .select_representation(switch as usize % 2)
+                .expect("the other Representation");
+        }
+    } else {
+        sim.run_for(PLAYED_SEGMENTS * SEG_MS * 1_000);
+    }
     let mut left = served.borrow().clone();
     let (mut video, mut audio) = (Vec::new(), Vec::new());
     for url in &sim.accepted_segments {
@@ -324,10 +394,10 @@ fn play(case: Case, start_number: bool) -> Played {
             .position(|(u, _)| u == url)
             .expect("an accepted segment was served");
         let (_, index) = left.remove(at);
-        if url.contains(&format!("/{VIDEO}/")) {
-            video.push(index);
-        } else {
+        if url.contains(&format!("/{AUDIO}/")) {
             audio.push(index);
+        } else {
+            video.push(index);
         }
     }
     video.sort_unstable();
@@ -364,7 +434,7 @@ fn repeated(indices: &[usize]) -> usize {
     indices.windows(2).filter(|w| w[1] == w[0]).count()
 }
 
-const EVENTS: [Event; 10] = [
+const EVENTS: [Event; 16] = [
     Event::None,
     Event::Varied,
     Event::Pause,
@@ -375,6 +445,12 @@ const EVENTS: [Event; 10] = [
     Event::Timescale,
     Event::MediaOrigin,
     Event::RunNumbers,
+    Event::Later(1),
+    Event::Jitter,
+    Event::MediaOriginInWindow,
+    Event::PeriodStart,
+    Event::Unequal,
+    Event::TwoClocks,
 ];
 
 fn assert_whole(what: &str, p: &Played, missing: usize) {
@@ -426,6 +502,12 @@ fn what_happens_to_a_packager_costs_the_same_with_and_without_start_number() {
         (Event::Timescale, 0),
         (Event::MediaOrigin, 0),
         (Event::RunNumbers, 0),
+        (Event::Later(1), 0),
+        (Event::Later(900), 0),
+        (Event::Jitter, 0),
+        (Event::MediaOriginInWindow, 0),
+        (Event::PeriodStart, 0),
+        (Event::TwoClocks, 0),
     ] {
         let case = Case {
             media: Media::Time,
@@ -452,6 +534,56 @@ fn segments_of_varied_length_play_as_with_start_number() {
     let without = play(case, false);
     assert_whole(&format!("{case:?}"), &without, 0);
     assert_eq!(without, play(case, true));
+}
+
+/// A short segment after a long one is another segment, however inexact the times.
+#[test]
+fn a_short_segment_after_a_long_one_is_played() {
+    let case = Case {
+        media: Media::Time,
+        entries: Entries::Runs,
+        event: Event::Unequal,
+        window: 12,
+        refresh_ms: SEG_MS,
+    };
+    for start_number in [true, false] {
+        let played = play(case, start_number);
+        assert_eq!((played.errors, played.fatal), (0, false), "{played:?}");
+        for indices in [&played.video, &played.audio] {
+            assert!(indices.len() > 40, "{indices:?}");
+            assert_eq!((lost(indices), repeated(indices)), (0, 0), "{indices:?}");
+        }
+    }
+}
+
+/// `$Number$` counts Partial Segments while `@startNumber` counts Sequences (5.3.9.7.2).
+#[test]
+fn live_segment_sequences_play_on() {
+    let case = Case {
+        media: Media::Number,
+        entries: Entries::Runs,
+        event: Event::Sequences,
+        window: 8,
+        refresh_ms: SEG_MS,
+    };
+    for start_number in [true, false] {
+        let played = play(case, start_number);
+        assert_whole("sequences", &played, 0);
+        assert!(played.video.len() as u64 >= 2 * PLAYED_SEGMENTS);
+    }
+}
+
+/// The number in the URL of a request sent again is the one the MPD held by then gives.
+#[test]
+fn a_number_without_start_number_is_looked_up_again_for_a_retry() {
+    let case = Case {
+        media: Media::Number,
+        entries: Entries::Runs,
+        event: Event::SegmentErrors,
+        window: 8,
+        refresh_ms: SEG_MS / 2,
+    };
+    assert_whole("retry", &play(case, false), 0);
 }
 
 /// 5.3.9.5.3: without `@startNumber` the first segment listed is number 1, so the URL says where

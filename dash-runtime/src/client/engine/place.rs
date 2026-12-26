@@ -12,8 +12,8 @@ use crate::address::SegmentPlan;
 use crate::address::plan::{SegmentRef, micros_to_signed};
 use crate::timing::availability::ticks_to_micros;
 
-/// A start this share of the last segment's duration away, or less, is the
-/// same segment written differently.
+/// A segment that starts no further away than the last one's duration divided
+/// by this is the same segment written differently.
 const SAME_SEGMENT_SHARE: i128 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,8 +25,8 @@ pub(super) struct Place {
     timescale: Timescale,
 }
 
-/// A distance between two segments on clocks `a` and `b`, in units of
-/// `1 / (a * b * 1 000 000)` seconds, exact.
+/// Two timescales, and exact lengths of time in units of
+/// `1 / (a * b * 1 000 000)` seconds.
 #[derive(Debug, Clone, Copy)]
 struct Clocks {
     a: i128,
@@ -131,7 +131,7 @@ impl Place {
                 .filter(|(_, s)| self.until(s).saturating_abs() <= bound(self, self.clocks(s)))
                 .map(|(i, _)| *i)
         };
-        within(|_, clocks| clocks.coarser_tick().saturating_sub(1))
+        within(|_, clocks| clocks.coarser_tick())
             .or_else(|| self.same_media_time_in(plan))
             .or_else(|| {
                 within(|place, clocks| {
@@ -196,6 +196,10 @@ mod tests {
         let xml = format!(
             r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1H"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="{timescale}" presentationTimeOffset="{pto}" media="$Time$.m4s"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
         );
+        plan_of(&xml)
+    }
+
+    fn plan_of(xml: &str) -> SegmentPlan {
         let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).unwrap();
         let bounds = crate::limits::AddressBounds {
             max_timeline_segments: 1_000,
@@ -242,5 +246,93 @@ mod tests {
         let seconds = plan(1_000, 0, 0, 5);
         let end = Place::end_of(&seconds.get(1).unwrap().unwrap());
         assert_eq!(end, place(&seconds, 2));
+    }
+
+    /// One Period of `S` entries, `(t, d)` in milliseconds.
+    fn period(start_ms: u64, pto: u64, entries: &[(u64, u64)]) -> SegmentPlan {
+        let entries: String = entries
+            .iter()
+            .map(|(t, d)| format!(r#"<S t="{t}" d="{d}"/>"#))
+            .collect();
+        let start = start_ms as f64 / 1e3;
+        let xml = format!(
+            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1H"><Period start="PT{start}S"><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="1000" presentationTimeOffset="{pto}" media="$Time$.m4s"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
+        );
+        plan_of(&xml)
+    }
+
+    fn grid(from: u64) -> Vec<(u64, u64)> {
+        (0..6).map(|n| (from + n * 2_000, 2_000)).collect()
+    }
+
+    #[test]
+    fn a_start_that_moves_by_less_than_half_a_segment_is_the_same_segment() {
+        let old = period(0, 0, &grid(10_000));
+        for (moved, next) in [(0, 3), (1, 3), (900, 3), (999, 3), (1_000, 2)] {
+            let new = period(0, 0, &grid(10_000 + moved));
+            assert_eq!(place(&old, 2).next_in(&new), next, "later by {moved}");
+        }
+        for moved in [1, 900, 999] {
+            let new = period(0, 0, &grid(10_000 - moved));
+            assert_eq!(place(&old, 2).next_in(&new), 3, "earlier by {moved}");
+        }
+    }
+
+    #[test]
+    fn segments_of_very_unequal_length_are_told_apart() {
+        let old = period(0, 0, &[(0, 10_000), (10_000, 40), (10_040, 10_000)]);
+        for moved in [0, 1, 15] {
+            let new = period(
+                0,
+                0,
+                &[
+                    (moved, 10_000),
+                    (10_000 + moved, 40),
+                    (10_040 + moved, 10_000),
+                ],
+            );
+            for index in 0..3 {
+                assert_eq!(place(&old, index).next_in(&new), index + 1, "{moved}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_last_segment_that_turns_out_shorter_does_not_hide_the_next() {
+        let old = period(0, 0, &[(0, 10_000)]);
+        for moved in [0, 1] {
+            let new = period(0, 0, &[(moved, 4_000), (4_000 + moved, 10_000)]);
+            assert_eq!(place(&old, 0).next_in(&new), 1, "{moved}");
+        }
+    }
+
+    #[test]
+    fn media_times_that_move_with_their_offset_name_the_same_presentation_time() {
+        let old = period(0, 0, &grid(10_000));
+        let new = period(0, 6_000, &grid(16_000));
+        assert_eq!(place(&old, 4).next_in(&new), 5);
+        let inexact = period(0, 5_999, &grid(16_000));
+        assert_eq!(place(&old, 4).next_in(&inexact), 5);
+    }
+
+    #[test]
+    fn a_period_that_moves_keeps_its_segments() {
+        let old = period(0, 0, &grid(10_000));
+        let with_offset = period(6_000, 6_000, &grid(10_000));
+        assert_eq!(place(&old, 4).next_in(&with_offset), 5);
+        for (start_ms, pto) in [(4_700, 0), (0, 4_700)] {
+            let media_only = period(start_ms, pto, &grid(10_000));
+            assert_eq!(place(&old, 4).next_in(&media_only), 5, "{start_ms} {pto}");
+        }
+    }
+
+    #[test]
+    fn a_switch_goes_on_with_the_segment_that_has_not_ended() {
+        let old = period(0, 0, &grid(0));
+        let last = old.get(5).unwrap().unwrap();
+        assert_eq!(Place::end_of(&last).index_in(&old), 6, "nothing left");
+        assert_eq!(place(&old, 3).index_in(&old), 3);
+        let longer = period(0, 0, &[(0, 6_001), (6_001, 2_000)]);
+        assert_eq!(place(&old, 3).index_in(&longer), 0, "1 ms is left to play");
     }
 }
