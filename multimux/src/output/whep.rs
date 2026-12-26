@@ -1909,6 +1909,37 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             .unwrap()
     }
 
+    /// The body cap is on the bytes that arrive: a body streamed without a length and one labelled
+    /// `gzip` are both `413` over the cap; nothing is decompressed.
+    #[tokio::test]
+    async fn the_body_cap_holds_for_a_streamed_and_a_labelled_offer() {
+        use tower::ServiceExt as _;
+
+        let cap = SignallingLimits::for_profile(broadcast_core::Profile::Server).max_body_bytes;
+        let (app, _active, _rx) = test_router(None, None, 64);
+        let chunks = (0..3).map(move |_| Ok::<_, std::io::Error>(vec![b'v'; cap / 2 + 1]));
+        let streamed = axum::http::Request::post("/whep")
+            .header("content-type", "application/sdp")
+            .body(axum::body::Body::from_stream(futures_util::stream::iter(
+                chunks,
+            )))
+            .unwrap();
+        assert_eq!(
+            app.oneshot(streamed).await.unwrap().status(),
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let (app, _active, _rx) = test_router(None, None, 64);
+        let labelled = axum::http::Request::post("/whep")
+            .header("content-type", "application/sdp")
+            .header("content-encoding", "gzip")
+            .body(axum::body::Body::from(vec![0u8; cap + 1]))
+            .unwrap();
+        assert_eq!(
+            app.oneshot(labelled).await.unwrap().status(),
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
     /// A WHEP router over `trunk` (or a trunk-less state when `trunk` is
     /// `None`) with `max_sessions`, for driving the handlers via `oneshot`.
     fn test_router(

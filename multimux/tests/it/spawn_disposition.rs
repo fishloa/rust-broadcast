@@ -80,6 +80,12 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "spawn_blocking DVR write; awaited inline",
     ),
     (
+        "testutil.rs",
+        "forward",
+        1,
+        "the loopback gzip proxy of a pull test; the test aborts the returned handle",
+    ),
+    (
         "source/client_host.rs",
         "perform",
         1,
@@ -270,6 +276,18 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "serve_fixture",
         1,
         "test server task; aborted at test end",
+    ),
+    (
+        "source/smooth_pull_outage.rs",
+        "a_smooth_route_plays_again_after_an_outage_longer_than_the_window",
+        1,
+        "test server task; aborted at test end",
+    ),
+    (
+        "source/smooth_pull_outage.rs",
+        "a_smooth_route_plays_again_after_an_outage_longer_than_the_window",
+        2,
+        "test pull task; cancelled and awaited at test end",
     ),
     (
         "source/dash_pull/tests.rs",

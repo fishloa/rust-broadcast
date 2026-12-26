@@ -175,6 +175,32 @@ report means: the default counts it and keeps ingesting, and `{"degraded":
 "fail"}` ends that input's run, which the supervisor restarts like any other
 input failure — the origin and its other routes carry on. The policy acts on the `hls_pull` and `smooth_pull` inputs; every other input (`whip` among them) counts and logs its reports, and a strict policy never ends one of them. WHIP packet loss is a degraded `media_unit_dropped` report like an RTSP one. A `dashif_push` output logs the segments it lost before upload the same way (first one at once, then a summary).
 
+## Push output status
+
+Every push output (`srt_push`, `rtmp_push`, `rtsp_push`, `udp_push`,
+`dashif_cmaf_push`, `dashif_push`) shows while it runs, not when it ends. The
+series are labelled `route`, `kind` (the output type) and `output` (the
+output's position in the route's `outputs`, from 0), so their number is set by
+the configuration and no label holds a URL, host, path or key.
+
+| Metric | Type | Extra label | Meaning |
+|---|---|---|---|
+| `multimux_push_output_state` | gauge | `state` | `1` for the state the output is in, `0` for the other four: `connecting` (not connected yet), `live`, `backing_off` (the target could not be reached or was lost; the next attempt waits or is in flight), `refused` (the target answered and refused: credentials, tracks, setup), `given_up` (the reconnect policy's attempts are used up) |
+| `multimux_push_output_units_sent_total` | counter | | samples delivered (for the DASH-IF pushes, the media objects uploaded: segments, and a CMAF track's header) |
+| `multimux_push_output_units_dropped_total` | counter | | samples dropped while disconnected, or segments given up or lost before upload |
+| `multimux_push_output_bytes_sent_total` | counter | | payload bytes delivered (for the DASH-IF pushes, the bodies of accepted requests) |
+| `multimux_push_output_reconnects_total` | counter | | connections made again after the first (for the DASH-IF pushes, recoveries after a failure or refusal) |
+
+A removed or replaced output leaves its series at `0` in every `state`, as every
+other multimux gauge does (the metrics facade cannot remove a series); a
+replacement output of the same position takes the series over.
+
+`GET /admin/routes` and `GET /admin/routes/{name}` carry the same per output as
+`push_outputs`: `output`, `kind`, `state`, `units_sent`, `units_dropped`,
+`bytes_sent`, `reconnects` and `last_error`, the last error's text with the
+destination's secrets removed. `/readyz` stays about live serving: a push
+output that is down does not make a route not ready.
+
 ## Reference
 
 ## Inputs

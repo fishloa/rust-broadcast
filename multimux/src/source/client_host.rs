@@ -418,6 +418,7 @@ pub(crate) struct SessionStep {
     stalled_seen: bool,
     finite: bool,
     media_watch: MediaWatch,
+    quiet: crate::source::quiet_failures::QuietFailures,
     transport_error: Option<String>,
     /// A refused datagram send or read reports an earlier datagram's ICMP error, so it counts
     /// against the attempt only while the session keeps the connection: the session's own close
@@ -504,6 +505,7 @@ impl SessionStep {
             stalled_seen: false,
             finite: false,
             media_watch: MediaWatch::default(),
+            quiet: Default::default(),
             transport_error: None,
             datagram_errors: BTreeMap::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -789,6 +791,7 @@ impl SessionStep {
                 Event::Tracks(_) | Event::Sample { .. } => {
                     self.media_seen = true;
                     if matches!(event, Event::Sample { .. }) {
+                        self.quiet.media();
                         let change = self.media_watch.on_media(self.now_us());
                         self.report_media(change);
                     }
@@ -805,6 +808,17 @@ impl SessionStep {
                 other => {
                     if let Some(class) = other.attempt_failure(self.labels.session_retries) {
                         verdict = verdict.max(Verdict::Failed(self.failure_error(class)));
+                    } else if self.labels.session_retries {
+                        self.quiet.note(self.labels.what, &other);
+                    } else if let Some(encoding) =
+                        crate::source::quiet_failures::refused_encoding(&other)
+                    {
+                        verdict = verdict.max(Verdict::Failed(MultimuxError::Connect {
+                            reason: format!(
+                                "{}: the server answered with Content-Encoding {encoding}",
+                                self.labels.what
+                            ),
+                        }));
                     }
                 }
             }
