@@ -3,6 +3,8 @@
 //! message still being reassembled (#5213). Real RTMP bytes from the play peer, virtual clock.
 
 use broadcast_client::{Event, StarveKind, Status};
+use rtmp_runtime::chunk::Message;
+use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::ChunkSize;
 use rtmp_runtime::message::{MessageTypeId, UserControl};
 use test_harness::rtmp_play_peer::{PeerConfig, Seen};
@@ -252,4 +254,126 @@ fn one_chunk_arriving_in_fragments_over_longer_than_the_reconnect_time_is_not_a_
     }
     assert_eq!(h.connects.len(), 1);
     assert!(h.samples().len() > samples, "the message completed");
+}
+
+fn raw(h: &mut RtmpHost, kind: MessageTypeId, stream: u32, body: &[u8]) {
+    let at = h.now as u32 / 1000;
+    let bytes = h
+        .peer
+        .as_mut()
+        .unwrap()
+        .raw_message(&Message {
+            chunk_stream_id: ChunkStreamId::new(7),
+            timestamp: Timestamp::from_millis(at),
+            message_type_id: kind,
+            message_stream_id: MessageStreamId::new(stream),
+            payload: body.to_vec(),
+        })
+        .unwrap();
+    h.send_to_session(&bytes);
+}
+
+#[test]
+fn media_the_session_drops_is_not_progress() {
+    let cases: [(&str, MessageTypeId, u32); 3] = [
+        ("Data AMF3", MessageTypeId::DataAmf3, 1),
+        (
+            "video on a stream that is not ours",
+            MessageTypeId::Video,
+            77,
+        ),
+        ("an unknown message type", MessageTypeId::Other(19), 1),
+    ];
+    for (label, kind, stream) in cases {
+        let mut h = host();
+        connect_and_play(&mut h);
+        h.play_all();
+        h.now = 0;
+        for s in 1..=29 {
+            h.now = s * SEC;
+            raw(&mut h, kind, stream, &[0x17; 8]);
+            assert_eq!(h.connects.len(), 1, "{label} {s}");
+        }
+        assert!(stalled(&h), "{label}: stalled long before 29 s");
+        h.now = STALL_RECONNECT;
+        raw(&mut h, kind, stream, &[0x17; 8]);
+        assert_eq!(h.connects.len(), 2, "{label}: reconnected at 30 s");
+    }
+}
+
+#[test]
+fn a_reconnected_session_counts_its_media_from_zero() {
+    let mut h = host();
+    connect_and_play(&mut h);
+    h.play_all();
+    h.now = 0;
+    h.advance_to(STALL_RECONNECT);
+    assert_eq!(h.connects.len(), 2);
+    assert!(h.peer.as_ref().is_some_and(|p| p.is_playing()));
+    let tags = fixture_tags();
+    let from = h.events.len();
+    let base = h.now;
+    for (kind, ts, body) in &tags[..WARM_TAGS] {
+        let bytes = h
+            .peer
+            .as_mut()
+            .unwrap()
+            .media((*kind).into(), *ts, body)
+            .unwrap();
+        h.now = base;
+        h.send_to_session(&bytes);
+    }
+    for (i, (kind, ts, body)) in tags[WARM_TAGS..WARM_TAGS + 8].iter().enumerate() {
+        h.now = base + (i as u64 + 1) * 4 * SEC;
+        let bytes = h
+            .peer
+            .as_mut()
+            .unwrap()
+            .media((*kind).into(), *ts, body)
+            .unwrap();
+        h.send_to_session(&bytes);
+    }
+    let stalled_again = h.events[from..].iter().any(|e| {
+        matches!(
+            e,
+            Event::Status(Status::Stalled { .. }) | Event::Starved(StarveKind::NoData)
+        )
+    });
+    assert!(
+        !stalled_again,
+        "the second connection delivered less than the first, steadily"
+    );
+    assert_eq!(h.connects.len(), 2);
+}
+
+#[test]
+fn a_connection_that_delivered_nothing_ends_without_a_demux_error() {
+    let mut h = host();
+    connect_and_play(&mut h);
+    h.play_all();
+    h.now = 0;
+    h.advance_to(STALL_RECONNECT);
+    assert_eq!(h.connects.len(), 2);
+    let from = h.events.len();
+    h.advance_to(STALL_RECONNECT + START_TIMEOUT);
+    assert_eq!(h.closes.len(), 2, "the empty attempt was given up");
+    let later: Vec<Status> = h.events[from..]
+        .iter()
+        .filter_map(|e| match e {
+            Event::Status(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !later
+            .iter()
+            .any(|s| matches!(s, Status::DemuxError { .. } | Status::Live)),
+        "{later:?}"
+    );
+    assert!(
+        !statuses(&h)
+            .iter()
+            .any(|s| matches!(s, Status::DemuxError { .. })),
+        "the first connection ended cleanly too"
+    );
 }
