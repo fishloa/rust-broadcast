@@ -1403,41 +1403,147 @@ mod tests {
         out
     }
 
-    /// The samples before a break and those after it are never in one segment,
-    /// and the mark is on the first segment of the new timeline.
-    #[test]
-    fn a_discontinuity_closes_the_open_segment() {
-        const SCALE: u32 = 1000;
-        let track = TrackId::new(1);
-        let mut seg = StreamingTsHlsSegmenter::new(
-            vec![aac_track(track, SCALE)],
+    const BREAK_SCALE: u32 = 1000;
+
+    fn break_segmenter(tracks: u32, policy: SegmentCutPolicy) -> StreamingTsHlsSegmenter {
+        StreamingTsHlsSegmenter::new(
+            (1..=tracks)
+                .map(|id| aac_track(TrackId::new(id), BREAK_SCALE))
+                .collect(),
             Duration::from_secs(10),
-            4,
+            8,
             crate::segmenter::test_pending_limits(),
-            test_timings(),
+            TsHlsTimings {
+                catch_up_hold: Duration::from_secs(3),
+                ..test_timings()
+            },
         )
         .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::AnyRap);
-        let sample =
-            |dts| Sample::new(vec![0; 8], Some(dts), Some(dts), Some(SCALE), true).expect("timing");
-        for dts in [50_000, 51_000] {
-            feed_sample(&mut seg, track, sample(dts));
+        .with_cut_policy(policy)
+    }
+
+    /// One-second samples of `track` at `seconds`; a negative one is not a
+    /// random-access point.
+    fn feed_seconds(seg: &mut StreamingTsHlsSegmenter, track: u32, seconds: &[i64]) {
+        for second in seconds {
+            let at = Some(second.abs() * i64::from(BREAK_SCALE));
+            let sample = Sample::new(vec![0; 8], at, at, Some(BREAK_SCALE), *second >= 0);
+            feed_sample(seg, TrackId::new(track), sample.expect("timing"));
         }
-        Stage::feed(
-            &mut seg,
-            MuxInput::Discontinuity { track: None },
-            Instant::ZERO,
-        )
-        .expect("discontinuity");
-        for dts in [0, 1_000, 2_000] {
-            feed_sample(&mut seg, track, sample(dts));
-        }
+    }
+
+    fn feed_break(seg: &mut StreamingTsHlsSegmenter, track: Option<u32>) {
+        let track = track.map(TrackId::new);
+        Stage::feed(seg, MuxInput::Discontinuity { track }, Instant::ZERO).expect("a break");
+    }
+
+    /// The seconds each segment lasts and whether it is marked.
+    fn finish_cuts(mut seg: StreamingTsHlsSegmenter) -> Vec<(u64, bool)> {
         Stage::finish(&mut seg).expect("finish");
-        let cut: Vec<(u64, bool)> = drain_segments(&mut seg)
+        drain_segments(&mut seg)
             .iter()
-            .map(|s| (s.summary.duration, s.summary.discontinuous))
-            .collect();
-        assert_eq!(cut, [(2_000, false), (3_000, true)]);
+            .map(|s| {
+                let seconds = s.summary.duration / u64::from(BREAK_SCALE);
+                (seconds, s.summary.discontinuous)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_break_closes_the_segment_before_it_and_marks_the_one_after() {
+        let mut seg = break_segmenter(1, SegmentCutPolicy::AnyRap);
+        feed_seconds(&mut seg, 1, &[50, 51]);
+        feed_break(&mut seg, None);
+        feed_seconds(&mut seg, 1, &[0, 1, 2]);
+        assert_eq!(finish_cuts(seg), [(2, false), (3, true)]);
+    }
+
+    /// A segment has to start with a picture that decodes on its own, so what
+    /// follows a break in the middle of a group stays with what was before it.
+    #[test]
+    fn a_break_between_random_access_points_is_marked_at_the_next_one() {
+        let mut seg = break_segmenter(1, SegmentCutPolicy::AnyRap);
+        feed_seconds(&mut seg, 1, &[50, 51]);
+        feed_break(&mut seg, None);
+        feed_seconds(&mut seg, 1, &[-1, -2, 3, 4]);
+        assert_eq!(finish_cuts(seg), [(4, false), (2, true)]);
+    }
+
+    #[test]
+    fn two_breaks_are_two_marks() {
+        let mut seg = break_segmenter(1, SegmentCutPolicy::AnyRap);
+        feed_seconds(&mut seg, 1, &[50, 51]);
+        feed_break(&mut seg, None);
+        feed_seconds(&mut seg, 1, &[0]);
+        feed_break(&mut seg, None);
+        feed_seconds(&mut seg, 1, &[90, 91]);
+        assert_eq!(finish_cuts(seg), [(2, false), (1, true), (2, true)]);
+    }
+
+    /// Each track reports the one break for itself.
+    #[test]
+    fn a_break_told_for_each_track_is_one_mark() {
+        for told in [[1, 2], [2, 1]] {
+            let mut seg = break_segmenter(2, SegmentCutPolicy::AnyRap);
+            for track in [1, 2] {
+                feed_seconds(&mut seg, track, &[50, 51]);
+            }
+            for track in told {
+                feed_break(&mut seg, Some(track));
+                feed_seconds(&mut seg, track, &[0, 1, 2]);
+            }
+            let cuts = finish_cuts(seg);
+            assert_eq!(cuts.iter().filter(|c| c.1).count(), 1, "{told:?}: {cuts:?}");
+        }
+    }
+
+    /// The closing segment waits for its audio, and the mark for the segment.
+    #[test]
+    fn audio_that_lags_a_break_stays_in_the_segment_it_belongs_to() {
+        let mut seg = break_segmenter(2, SegmentCutPolicy::AnyRap);
+        feed_seconds(&mut seg, 1, &[50, 51]);
+        feed_seconds(&mut seg, 2, &[50]);
+        feed_break(&mut seg, None);
+        feed_seconds(&mut seg, 1, &[0]);
+        assert!(
+            drain_segments(&mut seg).is_empty(),
+            "audio is a second short"
+        );
+        feed_seconds(&mut seg, 2, &[51, 0]);
+        let closed = drain_segments(&mut seg);
+        assert_eq!(closed.len(), 1);
+        assert!(!closed[0].summary.discontinuous);
+        assert_eq!(
+            closed[0]
+                .tracks
+                .iter()
+                .map(|t| t.samples)
+                .collect::<Vec<_>>(),
+            [2, 2]
+        );
+        assert_eq!(finish_cuts(seg), [(1, true)]);
+    }
+
+    /// A programme that gets a new track where its timeline breaks has one
+    /// mark for both; without a break the track keeps its own.
+    #[test]
+    fn a_new_track_at_a_break_is_one_mark() {
+        for (breaks, expect) in [
+            (false, vec![(3, false), (3, true)]),
+            (true, vec![(3, false), (2, false), (1, true)]),
+        ] {
+            let mut seg = break_segmenter(1, SegmentCutPolicy::AnyRap);
+            feed_seconds(&mut seg, 1, &[50, -51, -52]);
+            Stage::feed(&mut seg, MuxInput::Flush, Instant::ZERO).expect("flush");
+            feed_seconds(&mut seg, 1, &[53, -54]);
+            seg.add_track(aac_track(TrackId::new(9), BREAK_SCALE))
+                .expect("a new track");
+            if breaks {
+                feed_break(&mut seg, None);
+            }
+            feed_seconds(&mut seg, 1, &[if breaks { 0 } else { -55 }]);
+            assert_eq!(finish_cuts(seg), expect, "breaks: {breaks}");
+        }
     }
 
     #[test]
