@@ -1304,7 +1304,10 @@ impl Stage for StreamingTsHlsSegmenter {
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
             MuxInput::Discontinuity { .. } => {
-                if self.cut_policy != SegmentCutPolicy::IdrOnly {
+                if self.cut_policy != SegmentCutPolicy::IdrOnly
+                    && !self.pending_discontinuity
+                    && !self.tracks[self.anchor].pending.is_empty()
+                {
                     self.flush_inner()?;
                 }
                 self.mark_discontinuity();
