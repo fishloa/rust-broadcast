@@ -709,6 +709,39 @@ fn ts_audio_plays_on_while_joining_video_waits_for_its_key_frame() {
     }
 }
 
+/// The same with audio that is late: the video that waits is on the audio's timeline from its first
+/// frame on, not from its key frame on.
+#[test]
+fn ts_video_that_waits_beside_late_audio_is_in_step() {
+    const LATE_MS: i64 = 2_500;
+    let mut capture = capture();
+    for (at, index, _) in &mut capture.samples {
+        *at += if *index == 1 { LATE_MS } else { 0 };
+    }
+    capture.samples.sort_by_key(|(at, ..)| *at);
+    let keys = capture
+        .samples
+        .iter()
+        .filter(|s| s.1 == 0 && s.2.flags.is_sync);
+    let keys: Vec<i64> = keys.map(|s| s.0).collect();
+    let key = keys
+        .windows(2)
+        .find(|k| k[0] > 12_000 && k[1] - k[0] > 2_000);
+    let joins = key.expect("a long group")[0] + 100;
+    let sets = [(0, Some(VIDEO)), (6_300, None), (joins, Some(NEW_VIDEO))];
+    let served = serve_ts(&capture, &sets, config(Container::MpegTs, false));
+    let last = |index: usize| {
+        let of_track = capture
+            .samples
+            .iter()
+            .filter(|s| s.1 == index && s.0 < 25_000);
+        of_track.map(|s| s.0).max().expect("samples")
+    };
+    let source = last(0) - (last(1) - LATE_MS);
+    let output = served.video.last().expect("video") - served.audio.last().expect("audio");
+    assert!((source - output).abs() < 80, "{source} {output}");
+}
+
 /// A new video without an IDR picture, on a route that cuts on those: after the wait that the
 /// route allows it starts with another random-access point, and the audio has played on.
 #[test]

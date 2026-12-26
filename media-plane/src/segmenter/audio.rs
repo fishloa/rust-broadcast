@@ -852,6 +852,18 @@ mod follower_tests {
         assert!(follower.ahead.is_empty());
     }
 
+    /// What follows held audio is held behind it, however long the leader takes
+    /// to come to the jump.
+    #[test]
+    fn audio_after_the_held_one_does_not_overtake_it() {
+        let (mut follower, _) = following(test_limits());
+        follower.push(second(0), &LeaderDurations::new());
+        follower.push(second(1_000), &LeaderDurations::new());
+        follower.set_now(stage::Instant::from_millis(2_000_000));
+        follower.push(second(1_001), &LeaderDurations::new());
+        assert_eq!(follower.ahead.len(), 2);
+    }
+
     /// A source that keeps breaking its clock leaves a bounded number of breaks
     /// with a rendition whose audio never passes them.
     #[test]

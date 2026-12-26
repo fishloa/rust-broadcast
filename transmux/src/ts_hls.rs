@@ -982,7 +982,7 @@ impl StreamingTsHlsSegmenter {
     }
 
     /// Since when the track is on the timeline of `at`, a time on the source's
-    /// clock, by its own media.
+    /// clock.
     fn since(&self, idx: usize, at: f64) -> f64 {
         let hold = self.timings.catch_up_hold.as_secs_f64();
         match self.tracks[idx].source {
@@ -995,17 +995,17 @@ impl StreamingTsHlsSegmenter {
     /// later `at` is. Only a track on the same timeline counts: one whose media
     /// meets that of this track, however late one of the two is delivered. A
     /// track is not late but on another timeline when it starts before the end
-    /// of one of its kind that is gone: that time was played already.
+    /// of the one it replaces: that time was played already.
     fn beside(&self, idx: usize, at: f64) -> Option<(usize, f64)> {
         let hold = self.timings.catch_up_hold.as_secs_f64();
         let gap = self.target.as_secs_f64().max(hold);
-        let own_since = self.since(idx, at);
         let is_video = |t: &StreamTrackState| t.spec.config.is_video();
+        let own_since = self.since(idx, at);
         let own_kind = is_video(&self.tracks[idx]);
-        let gone = self.tracks.iter().filter(|t| t.gone && t.is_media());
-        let left = gone
-            .filter(|t| is_video(t) == own_kind)
-            .filter_map(|t| t.source.map(|(_, end)| end - hold))
+        let replaced = self.tracks.iter().enumerate();
+        let left = replaced
+            .filter(|(other, t)| (t.gone && is_video(t) == own_kind) || *other == idx)
+            .filter_map(|(_, t)| t.source.map(|(_, end)| end - hold))
             .filter(|left| at < *left)
             .fold(f64::INFINITY, f64::min);
         let others = self.tracks.iter().enumerate();
@@ -1019,19 +1019,12 @@ impl StreamingTsHlsSegmenter {
             .min_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
     }
 
-    /// Take note of where the source's clock has the track. One that joins is on
-    /// the timeline of the others for as long as they are.
+    /// Take note of where the source's clock has the track.
     fn note_source(&mut self, idx: usize, sample: &Sample) {
         let Some(at) = source_secs(sample, self.tracks[idx].spec.timescale) else {
             return;
         };
-        let mut since = self.since(idx, at);
-        if self.tracks[idx].joins
-            && let Some((other, _)) = self.beside(idx, at)
-            && let Some((others_since, _)) = self.tracks[other].source
-        {
-            since = since.min(others_since);
-        }
+        let since = self.since(idx, at);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let track = &mut self.tracks[idx];
         track.source = Some((since, at + track.secs(u64::from(lasts))));

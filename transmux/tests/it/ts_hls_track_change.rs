@@ -405,7 +405,50 @@ fn a_restarted_source_is_one_discontinuity() {
         let video = assert_in_step(&of(0), &source, [NEW_VIDEO, NEW_VIDEO], 6_000);
         let audio = assert_in_step(&of(1), &source, [NEW_AUDIO, NEW_AUDIO], 6_000);
         assert!((audio - video).abs() <= 60, "{jump_ms}: {audio} {video}");
+        let played = a1.play(0, 5_300).len() + a2.play(5_300, 14_000).len();
+        assert_eq!(of(1).len(), played, "{jump_ms}: all the audio");
     }
+}
+
+/// The source says that its clock breaks, and it goes back by less than what
+/// late audio may be behind: that is not audio played again.
+#[test]
+fn a_told_break_makes_no_audio_a_repetition() {
+    let (v1, a1) = main_sources();
+    let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
+    let mut seg = segmenter(
+        vec![v1.spec.clone(), a1.spec.clone()],
+        SegmentCutPolicy::AnyRap,
+    );
+    let before = sorted([v1.play(0, 6_000), a1.play(0, 6_000)].concat_events());
+    let mut out = run(&mut seg, before);
+    Stage::feed(
+        &mut seg,
+        MuxInput::Discontinuity { track: None },
+        Instant::ZERO,
+    )
+    .expect("a break");
+    let mut after = vec![
+        Event::Remove(5_200, VIDEO),
+        Event::Remove(5_200, AUDIO),
+        Event::Add(5_200, Box::new(v2.spec.clone())),
+        Event::Add(5_200, Box::new(a2.spec.clone())),
+    ];
+    for (new, at) in [(&v2, 6_000), (&a2, 6_000)] {
+        for event in new.play(at, 12_000) {
+            if let Event::Sample(at, id, mut sample) = event {
+                let timing = sample.timing.as_mut().expect("timing");
+                timing.shift(new.ticks(-800));
+                after.push(Event::Sample(at, id, sample));
+            }
+        }
+    }
+    out.extend(run(&mut seg, after));
+    finish(&mut seg);
+    out.extend(drain(&mut seg));
+    let played = a1.play(0, 12_000).len();
+    let heard = all(&out, false).len();
+    assert!(heard.abs_diff(played) <= 1, "{heard} of {played}");
 }
 
 /// A source that keeps changing its tracks does not use up the PIDs.
@@ -533,25 +576,62 @@ impl<const N: usize> Concat for [Vec<Event>; N] {
     }
 }
 
-/// The same, but the audio stays: it comes later than the video by more than the
-/// gap that is allowed, and the video that waits for its key frame has been on
-/// the audio's timeline all the time.
+/// The video goes for a while and comes back in the middle of a group, beside
+/// audio that is late.
 #[test]
-fn a_new_video_track_stays_in_step_with_late_audio() {
+fn a_video_track_that_joins_late_audio_is_in_step() {
     let (v1, a1) = main_sources();
     let v2 = renamed(&v1, NEW_VIDEO);
-    for behind in [1_300, 2_500] {
+    for behind in [500, 1_800] {
         let mut events = v1.play(0, 5_300);
         events.push(Event::Remove(5_300, VIDEO));
-        events.push(Event::Add(5_300, Box::new(v2.spec.clone())));
-        events.extend(v2.play(5_300, 14_000));
-        events.extend(late(a1.play(0, 14_000), behind));
+        events.push(Event::Add(9_100, Box::new(v2.spec.clone())));
+        events.extend(v2.play(9_100, 16_000));
+        events.extend(late(a1.play(0, 16_000), behind));
         let specs = vec![v1.spec.clone(), a1.spec.clone()];
         let out = segment(specs, SegmentCutPolicy::AnyRap, events);
-        let source = sorted([v2.play(6_000, 14_000), a1.play(0, 14_000)].concat_events());
-        let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], 6_000);
-        let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 6_000);
+        let source = sorted([v2.play(10_000, 16_000), a1.play(0, 16_000)].concat_events());
+        let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], 10_000);
+        let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 10_000);
         assert!((audio - video).abs() <= 60, "{behind}: {audio} {video}");
+    }
+}
+
+/// A source with a key frame seldom: the audio of the new set starts long after
+/// the new video did and long before its key frame, and there is one cut.
+#[test]
+fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
+    let (v1, a1) = main_sources();
+    let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
+    for (change, key) in [(4_300, 7_000), (6_300, 9_000)] {
+        for behind in [0, 1_300, 2_500] {
+            let mut events = v1.play(0, change);
+            events.extend(late(a1.play(0, change - behind), behind));
+            for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
+                events.push(Event::Remove(change, old));
+                events.push(Event::Add(change, Box::new(new.spec.clone())));
+            }
+            events.extend(
+                v2.play(change, 16_000)
+                    .into_iter()
+                    .map(|event| match event {
+                        Event::Sample(at, id, mut sample) => {
+                            sample.flags.is_sync &= at >= key;
+                            Event::Sample(at, id, sample)
+                        }
+                        other => other,
+                    }),
+            );
+            events.extend(late(a2.play(change, 16_000), behind));
+            let specs = vec![v1.spec.clone(), a1.spec.clone()];
+            let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+            let source = sorted([v2.play(key, 16_000), a2.play(change, 16_000)].concat_events());
+            let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], key);
+            let audio = assert_in_step(&all(&out, false), &source, [NEW_AUDIO; 2], change);
+            let case = format!("{change} {behind}");
+            assert!((audio - video).abs() <= 60, "{case}: {audio} {video}");
+            assert_eq!(marks(&out).len(), 1, "{case}");
+        }
     }
 }
 
@@ -608,18 +688,27 @@ fn replaced_audio_may_overlap_or_leave_a_gap() {
 #[test]
 fn a_video_track_that_comes_back_starts_with_a_key_frame() {
     let (v1, a1) = main_sources();
-    let mut events = v1.play(0, 5_300);
-    events.push(Event::Remove(5_300, VIDEO));
-    events.push(Event::Add(7_300, Box::new(v1.spec.clone())));
-    events.extend(v1.play(7_300, 14_000));
-    events.extend(a1.play(0, 14_000));
-    let specs = vec![v1.spec.clone(), a1.spec.clone()];
-    let out = segment(specs, SegmentCutPolicy::AnyRap, events);
-    assert_continuity(&out);
-    let source = sorted([v1.play(8_000, 14_000), a1.play(0, 14_000)].concat_events());
-    let video = assert_in_step(&all(&out, true), &source, [VIDEO; 2], 8_000);
-    let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 0);
-    assert!((audio - video).abs() <= 60, "{audio} {video}");
+    // While the segment it left is still open, and after that has closed.
+    for (back, key) in [(5_600, 6_000), (7_300, 8_000)] {
+        let mut events = v1.play(0, 5_300);
+        events.push(Event::Remove(5_300, VIDEO));
+        events.push(Event::Add(back, Box::new(v1.spec.clone())));
+        events.extend(v1.play(back, 14_000));
+        events.extend(a1.play(0, 14_000));
+        let specs = vec![v1.spec.clone(), a1.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        assert_continuity(&out);
+        let source = sorted([v1.play(key, 14_000), a1.play(0, 14_000)].concat_events());
+        let played = v1.play(0, 5_300).len() + v1.play(key, 14_000).len();
+        assert_eq!(
+            all(&out, true).len(),
+            played,
+            "{back}: from the key frame on"
+        );
+        let video = assert_in_step(&all(&out, true), &source, [VIDEO; 2], key);
+        let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 0);
+        assert!((audio - video).abs() <= 60, "{back}: {audio} {video}");
+    }
 }
 
 /// What every segment is stated to last adds up to what its media lasts, also

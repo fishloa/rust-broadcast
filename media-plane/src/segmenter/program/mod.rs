@@ -1781,7 +1781,6 @@ impl ProgramSegmenter {
                 }
             } else if matches!(item, SampleCursorItem::Discontinuity) {
                 self.reported_break = true;
-                self.played = None;
                 if let AnySegmenter::Ts(seg) = &mut self.seg {
                     seg.leave_timeline();
                 }
@@ -2022,7 +2021,6 @@ impl ProgramSegmenter {
     /// so nothing is also stamped on the segment that closes at the seam.
     /// `source` is where the new timeline starts in the source.
     fn record_break(&mut self, source: i64, timescale: Timescale) {
-        self.played = None;
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
