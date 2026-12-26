@@ -322,16 +322,6 @@ impl MediaPlaylist {
             .program_date_time
             .as_ref()
             .map(|pdt| format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}"));
-        for tag in &seg.pre_tags {
-            if pdt_line.as_ref() == Some(tag) {
-                continue;
-            }
-            s.push_str(tag);
-            s.push('\n');
-        }
-        if seg.discontinuous {
-            s.push_str("#EXT-X-DISCONTINUITY\n");
-        }
         // #EXT-X-MAP (RFC 8216bis §4.4.4.5) — emitted only when it
         // changes from the previous segment's map, since the tag
         // applies "until the next EXT-X-MAP or the end of the Playlist".
@@ -340,7 +330,31 @@ impl MediaPlaylist {
         } else {
             self.segments[i - 1].map.as_ref()
         };
+        let mut map_written = false;
+        for tag in &seg.pre_tags {
+            if pdt_line.as_ref() == Some(tag) {
+                continue;
+            }
+            if tag.starts_with(EXT_X_MAP_PREFIX) {
+                // a map line kept among the segment's tags (before its key
+                // lines) is written where it stood
+                if seg.map.as_ref() != prev_map
+                    && !map_written
+                    && let Some(map) = &seg.map
+                {
+                    push_map_line(&mut s, map)?;
+                    map_written = true;
+                }
+                continue;
+            }
+            s.push_str(tag);
+            s.push('\n');
+        }
+        if seg.discontinuous {
+            s.push_str("#EXT-X-DISCONTINUITY\n");
+        }
         if seg.map.as_ref() != prev_map
+            && !map_written
             && let Some(map) = &seg.map
         {
             push_map_line(&mut s, map)?;
@@ -578,6 +592,7 @@ impl MediaPlaylist {
         // so a fully-untagged input round-trips back to no tag rather than
         // gaining one (see `effective_version`/issue #871).
         let mut version: u8 = 0;
+        let mut saw_version = false;
         let mut target_duration: Option<u32> = None;
         let mut msn = MediaSequence::ZERO;
         let mut discontinuity_sequence: u64 = 0;
@@ -638,6 +653,11 @@ impl MediaPlaylist {
         let mut pending_program_date_time: Option<ProgramDateTime> = None;
         let mut diagnostics: Vec<ParseDiagnostic> = Vec::new();
         let mut started_date_ranges: BTreeSet<String> = BTreeSet::new();
+        // Where in `pending_pre_tags` the last EXT-X-MAP line stood, while the
+        // segment has had no key line after it yet: a key that comes after the
+        // map does not encrypt it (RFC 8216bis §4.4.4.4, §4.4.4.5), so the map
+        // line is kept among the segment's tags in its place.
+        let mut map_line_at: Option<usize> = None;
 
         for (idx, raw_line) in input.lines().enumerate() {
             let line_no = idx + 1;
@@ -665,6 +685,14 @@ impl MediaPlaylist {
             if line == "#EXTM3U" {
                 saw_extm3u = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
+                if saw_version {
+                    diagnostics.push(ParseDiagnostic {
+                        kind: ParseDiagnosticKind::DuplicateVersion,
+                        line_no,
+                        line: line.to_string(),
+                    });
+                }
+                saw_version = true;
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
                 target_duration = Some(parse_decimal_int(
@@ -730,7 +758,14 @@ impl MediaPlaylist {
                     pending_parts.len(),
                 ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
-                current_map = Some(SharedMap::new(parse_map_tag(rest, line_no, line)?));
+                let map = SharedMap::new(parse_map_tag(rest, line_no, line)?);
+                if !pending_pre_tags
+                    .iter()
+                    .any(|tag| tag.starts_with(EXT_X_KEY_PREFIX))
+                {
+                    map_line_at = Some(pending_pre_tags.len());
+                }
+                current_map = Some(map);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some(dangling) = pending_extinf_line.take() {
                     place_dangling_line(
@@ -921,6 +956,21 @@ impl MediaPlaylist {
                 // else is playlist-level and goes in the header block
                 // (audit BH-W5, issue #1111).
                 if is_segment_defining_tag(line) || options.is_segment_scoped(tag_name(line)) {
+                    if line.starts_with(EXT_X_KEY_PREFIX)
+                        && let Some(at) = map_line_at.take()
+                        && let Some(map) = &current_map
+                    {
+                        let mut rendered = String::new();
+                        push_map_line(&mut rendered, map)?;
+                        let rendered = rendered.trim_end_matches('\n').to_string();
+                        pending_pre_tags.insert(at, rendered);
+                        for tag in pending_trailing_tags
+                            .iter_mut()
+                            .filter(|t| t.pre_tag_index >= at)
+                        {
+                            tag.pre_tag_index += 1;
+                        }
+                    }
                     push_pre_tag(
                         line,
                         &mut pending_pre_tags,
@@ -966,6 +1016,7 @@ impl MediaPlaylist {
                     pre_tags: core::mem::take(&mut pending_pre_tags),
                     program_date_time: pending_program_date_time.take(),
                 });
+                map_line_at = None;
                 pending_extinf_line = None;
                 pending_byte_range_line = None;
             }

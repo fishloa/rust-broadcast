@@ -444,11 +444,39 @@ fn initial_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
     parts.join(&PARAMETER_SEPARATOR.to_string())
 }
 
-fn final_query(info: &UrlQueryInfo, mpd_query: Option<&str>, state: &State<'_>) -> String {
+/// Whether every `$` of `template` is closed: `$$` is an escape and the
+/// text between two other `$` is an identifier. An opening `$` with no closing
+/// `$` makes the template undefined (ISO/IEC 23009-1:2026 I.2.2.2).
+fn template_dollars_closed(template: &str) -> bool {
+    let mut rest = template;
+    while let Some(at) = rest.find('$') {
+        let tail = &rest[at + 1..];
+        if let Some(after) = tail.strip_prefix('$') {
+            rest = after;
+            continue;
+        }
+        let Some(end) = tail.find('$') else {
+            return false;
+        };
+        rest = &tail[end + 1..];
+    }
+    true
+}
+
+fn final_query(
+    info: &UrlQueryInfo,
+    mpd_query: Option<&str>,
+    state: &State<'_>,
+) -> Result<String, UrlQueryNotUnderstood> {
     let initial = initial_query(info, mpd_query);
     match info.query_template.as_deref() {
-        Some(template) => substitute_template(template, &initial, state),
-        None => initial,
+        Some(template) => {
+            if !template_dollars_closed(template) {
+                return Err(UrlQueryNotUnderstood);
+            }
+            Ok(substitute_template(template, &initial, state))
+        }
+        None => Ok(initial),
     }
 }
 
@@ -476,7 +504,7 @@ fn push_param(
     {
         return Err(UrlQueryNotUnderstood);
     }
-    let query = final_query(&param.query, mpd_query, state);
+    let query = final_query(&param.query, mpd_query, state)?;
     if query.is_empty() {
         return Ok(());
     }
@@ -640,7 +668,7 @@ pub(crate) fn mpd_final_query_for(
                 .as_deref()
                 .is_some_and(|t| t.split_whitespace().any(|k| k == include))
         })
-        .map(|p| final_query(&p.query, mpd_query, &no_state))
+        .and_then(|p| final_query(&p.query, mpd_query, &no_state).ok())
         .filter(|q| !q.is_empty())
 }
 

@@ -175,7 +175,6 @@ use alloc::vec::Vec;
 
 use core::time::Duration;
 
-use broadcast_common::hex::hex_encode;
 use broadcast_core::cenc::CencScheme;
 
 #[path = "lib/attributes.rs"]
@@ -251,7 +250,10 @@ pub fn cenc_ext_x_key(
         ),
         (
             String::from("KEYID"),
-            AttrValue::bare(format!("0x{}", hex_encode(kid)))?,
+            AttrValue::bare(format!(
+                "0x{}",
+                broadcast_common::hex::hex_encode_upper(kid)
+            ))?,
         ),
     ];
     render_attribute_list(&mut s, &attrs);
@@ -514,6 +516,9 @@ pub enum ParseDiagnosticKind {
     /// An `#EXT-X-RENDITION-REPORT` that cannot be read (RFC 8216bis
     /// §4.4.5.4), kept like an [`InvalidPreloadHint`](Self::InvalidPreloadHint).
     InvalidRenditionReport,
+    /// A second `#EXT-X-VERSION` in one playlist (RFC 8216bis §4.4.1.2): the
+    /// last one names the version, as for every tag that appears once.
+    DuplicateVersion,
 }
 
 impl ParseDiagnosticKind {
@@ -525,6 +530,7 @@ impl ParseDiagnosticKind {
             Self::DateRangeWithoutStartDate => "date_range_without_start_date",
             Self::InvalidPreloadHint => "invalid_preload_hint",
             Self::InvalidRenditionReport => "invalid_rendition_report",
+            Self::DuplicateVersion => "duplicate_version",
         }
     }
 }

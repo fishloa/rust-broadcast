@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `Descriptor::timescale` and `Descriptor::presentation_time_offset` (and `Dropped`, `Mpd::parse_with_dropped`): an `InbandEventStream` carries `EventStreamType`'s `@timescale` and `@presentationTimeOffset`, read and written instead of dropped (#5294). `parse_with_dropped` names every element and attribute of an MPD the model does not hold.
 - `AdaptationSet::selection_priority`: `@selectionPriority` is read and written (#5276); it was dropped.
 - `inherit::resolve_segment_info_borrowed`, `BorrowedSegmentInfo` and `Inherited`: the effective Segment information with the `SegmentTimeline`, the `SegmentURL` list, the template strings and the `Initialization`/`RepresentationIndex` URLs borrowed from the document, so a check that only reads them does not copy them for each Representation (#5179).
 

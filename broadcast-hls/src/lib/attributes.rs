@@ -673,9 +673,11 @@ pub(super) fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Resu
     })
 }
 
-/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
+/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal
+/// (RFC 8216bis §4.2: a hexadecimal-sequence is `0x` and digits of `[0-9]`
+/// and `[A-F]`).
 pub(super) fn render_iv(iv: &[u8; KEY_MATERIAL_LEN]) -> String {
-    format!("0x{}", hex_encode(iv))
+    format!("0x{}", broadcast_common::hex::hex_encode_upper(iv))
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).
@@ -686,7 +688,10 @@ pub(super) fn push_session_key_line(s: &mut String, sk: &SessionKey) -> Result<(
         s.push_str(&format!(",URI=\"{uri}\""));
     }
     if let Some(iv) = &sk.iv {
-        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
+        s.push_str(&format!(
+            ",IV=0x{}",
+            broadcast_common::hex::hex_encode_upper(iv)
+        ));
     }
     if let Some(kf) = &sk.keyformat {
         validate_quoted_string(kf, "EXT-X-SESSION-KEY KEYFORMAT")?;
@@ -1919,6 +1924,7 @@ pub struct TolerantMasterPlaylist {
     media: Vec<SourceMeta>,
     variants: Vec<SourceMeta>,
     iframe_variants: Vec<SourceMeta>,
+    diagnostics: Vec<ParseDiagnostic>,
 }
 
 impl TolerantMasterPlaylist {
@@ -1927,13 +1933,23 @@ impl TolerantMasterPlaylist {
         media: Vec<SourceMeta>,
         variants: Vec<SourceMeta>,
         iframe_variants: Vec<SourceMeta>,
+        diagnostics: Vec<ParseDiagnostic>,
     ) -> Self {
         Self {
             playlist,
             media,
             variants,
             iframe_variants,
+            diagnostics,
         }
+    }
+
+    /// Defects of the text that were tolerated (a second `#EXT-X-VERSION`,
+    /// RFC 8216bis §4.4.1.2, reported as
+    /// [`ParseDiagnosticKind::DuplicateVersion`]).
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ParseDiagnostic] {
+        &self.diagnostics
     }
 
     /// The typed model.

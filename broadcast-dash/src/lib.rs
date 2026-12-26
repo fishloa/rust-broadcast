@@ -144,6 +144,7 @@
 #![deny(missing_docs)]
 
 pub mod descriptors;
+pub mod dropped;
 pub mod duration;
 pub mod error;
 pub mod inherit;
@@ -155,6 +156,7 @@ pub mod utc_timing;
 mod write;
 pub mod xs_datetime;
 
+pub use dropped::Dropped;
 pub use error::{Limit, MpdError, Unsupported};
 pub use model::*;
 

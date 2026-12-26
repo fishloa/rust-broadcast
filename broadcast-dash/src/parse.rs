@@ -275,6 +275,8 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
             .map(|c| SupVideoInfo {
                 processing_info: opt_str(c, "processingInfo"),
             }),
+        timescale: opt_timescale(e)?,
+        presentation_time_offset: opt_u64(e, "presentationTimeOffset")?,
     })
 }
 
@@ -1178,6 +1180,30 @@ fn retains_service_description(
         })
 }
 
+impl Mpd {
+    /// Parse an MPD document and name what the model did not hold: every
+    /// element and attribute present in the document and absent from
+    /// [`Self::to_xml`]'s output of its model, as [`crate::Dropped`] names.
+    ///
+    /// # Errors
+    /// As [`ParseWith::parse_with`].
+    pub fn parse_with_dropped(
+        bytes: &[u8],
+        limits: &Limits,
+    ) -> Result<(Self, Vec<crate::Dropped>), MpdError> {
+        let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml)?;
+        let model = parse_root(&root, limits)?;
+        let dropped = match model.to_xml() {
+            Ok(xml) => match read_tree::<Ns>(xml.as_bytes(), NS_MPD_ROOT, &limits.xml) {
+                Ok(written) => crate::dropped::diff(&root, &written),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        Ok((model, dropped))
+    }
+}
+
 impl ParseWith<'_> for Mpd {
     type Limits = Limits;
     type Error = MpdError;
@@ -1189,82 +1215,87 @@ impl ParseWith<'_> for Mpd {
     /// core relies on, an exceeded bound, or an out-of-scope presentation type.
     fn parse_with(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
         let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml)?;
-        let mut ctx = Ctx {
-            limits,
-            features: MpdFeatures::default(),
-        };
-        let kind = match root.attr("type") {
-            None | Some("static") => PresentationType::Static,
-            Some("dynamic") => PresentationType::Dynamic,
-            Some("list") => PresentationType::List,
-            Some(other) => return Err(invalid("MPD@type", other)),
-        };
-        let mut periods = Vec::new();
-        for p in root.children_named("Period") {
-            check_count(periods.len() + 1, limits.max_periods, Limit::Periods)?;
-            if let Some(period) = period(p, &mut ctx)? {
-                periods.push(period);
-            }
-        }
-        let utc_timings = root
-            .children_named("UTCTiming")
-            .map(utc_timing)
-            .collect::<Result<Vec<_>, _>>()?;
-        let base = base_urls(&root, &mut ctx)?;
-        let service_descriptions = root
-            .children_named("ServiceDescription")
-            .map(service_description)
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut features = ctx.features;
-        features.inband_event_stream = retains_inband_event_stream(&periods);
-        features.service_description = retains_service_description(&service_descriptions, &periods);
-        let mpd_params = request_params(&root)?;
-        features.xlink_resolve_to_zero = retains_resolve_to_zero(&mpd_params, &periods);
-        Ok(Self {
-            id: opt_str(&root, "id"),
-            profiles: root
-                .attr("profiles")
-                .map(|p| {
-                    p.split(PROFILE_SEPARATOR)
-                        .map(|s| s.trim().to_owned())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            kind,
-            availability_start_time: opt_time(&root, "availabilityStartTime")?,
-            availability_end_time: opt_time(&root, "availabilityEndTime")?,
-            publish_time: opt_time(&root, "publishTime")?,
-            media_presentation_duration: opt_duration(&root, "mediaPresentationDuration")?,
-            minimum_update_period: opt_duration(&root, "minimumUpdatePeriod")?,
-            min_buffer_time: opt_duration(&root, "minBufferTime")?,
-            time_shift_buffer_depth: opt_duration(&root, "timeShiftBufferDepth")?,
-            suggested_presentation_delay: opt_duration(&root, "suggestedPresentationDelay")?,
-            max_segment_duration: opt_duration(&root, "maxSegmentDuration")?,
-            max_subsegment_duration: opt_duration(&root, "maxSubsegmentDuration")?,
-            base_urls: base,
-            locations: root
-                .children_named("Location")
-                .map(|l| Location {
-                    url: l.text.trim().to_owned(),
-                    service_location: opt_str(l, "serviceLocation"),
-                })
-                .collect(),
-            request_params: mpd_params,
-            patch_locations: root
-                .children_named("PatchLocation")
-                .map(patch_location)
-                .collect::<Result<Vec<_>, _>>()?,
-            service_descriptions,
-            utc_timings,
-            essential_properties: descriptors(&root, "EssentialProperty")?,
-            supplemental_properties: descriptors(&root, "SupplementalProperty")?,
-            content_steering: root
-                .child("ContentSteering")
-                .map(content_steering)
-                .transpose()?,
-            periods,
-            features,
-        })
+        parse_root(&root, limits)
     }
+}
+
+/// Parse an `MPD` element already read from its document.
+pub(crate) fn parse_root(root: &Elem<Ns>, limits: &Limits) -> Result<Mpd, MpdError> {
+    let mut ctx = Ctx {
+        limits,
+        features: MpdFeatures::default(),
+    };
+    let kind = match root.attr("type") {
+        None | Some("static") => PresentationType::Static,
+        Some("dynamic") => PresentationType::Dynamic,
+        Some("list") => PresentationType::List,
+        Some(other) => return Err(invalid("MPD@type", other)),
+    };
+    let mut periods = Vec::new();
+    for p in root.children_named("Period") {
+        check_count(periods.len() + 1, limits.max_periods, Limit::Periods)?;
+        if let Some(period) = period(p, &mut ctx)? {
+            periods.push(period);
+        }
+    }
+    let utc_timings = root
+        .children_named("UTCTiming")
+        .map(utc_timing)
+        .collect::<Result<Vec<_>, _>>()?;
+    let base = base_urls(root, &mut ctx)?;
+    let service_descriptions = root
+        .children_named("ServiceDescription")
+        .map(service_description)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut features = ctx.features;
+    features.inband_event_stream = retains_inband_event_stream(&periods);
+    features.service_description = retains_service_description(&service_descriptions, &periods);
+    let mpd_params = request_params(root)?;
+    features.xlink_resolve_to_zero = retains_resolve_to_zero(&mpd_params, &periods);
+    Ok(Mpd {
+        id: opt_str(root, "id"),
+        profiles: root
+            .attr("profiles")
+            .map(|p| {
+                p.split(PROFILE_SEPARATOR)
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        kind,
+        availability_start_time: opt_time(root, "availabilityStartTime")?,
+        availability_end_time: opt_time(root, "availabilityEndTime")?,
+        publish_time: opt_time(root, "publishTime")?,
+        media_presentation_duration: opt_duration(root, "mediaPresentationDuration")?,
+        minimum_update_period: opt_duration(root, "minimumUpdatePeriod")?,
+        min_buffer_time: opt_duration(root, "minBufferTime")?,
+        time_shift_buffer_depth: opt_duration(root, "timeShiftBufferDepth")?,
+        suggested_presentation_delay: opt_duration(root, "suggestedPresentationDelay")?,
+        max_segment_duration: opt_duration(root, "maxSegmentDuration")?,
+        max_subsegment_duration: opt_duration(root, "maxSubsegmentDuration")?,
+        base_urls: base,
+        locations: root
+            .children_named("Location")
+            .map(|l| Location {
+                url: l.text.trim().to_owned(),
+                service_location: opt_str(l, "serviceLocation"),
+            })
+            .collect(),
+        request_params: mpd_params,
+        patch_locations: root
+            .children_named("PatchLocation")
+            .map(patch_location)
+            .collect::<Result<Vec<_>, _>>()?,
+        service_descriptions,
+        utc_timings,
+        essential_properties: descriptors(root, "EssentialProperty")?,
+        supplemental_properties: descriptors(root, "SupplementalProperty")?,
+        content_steering: root
+            .child("ContentSteering")
+            .map(content_steering)
+            .transpose()?,
+        periods,
+        features,
+    })
 }

@@ -3692,17 +3692,7 @@ impl HlsOrigin {
         })
     }
 
-    fn collect_dateranges(&self, window: &WindowView) -> Vec<Vec<(String, String)>> {
-        window
-            .segments
-            .iter()
-            .map(|seg| self.dateranges_of(seg.sequence_number))
-            .collect()
-    }
-
-    /// The `EXT-X-DATERANGE` line and `ID` of each date range segment `seq`
-    /// brings to the playlist.
-    fn dateranges_of(&self, seq: SegmentSeq) -> Vec<(String, String)> {
+    fn dateranges_in_segment(&self, seq: SegmentSeq) -> Vec<(String, String)> {
         let Some(anchor) = self.trunk.time_anchor() else {
             return Vec::new();
         };
@@ -3710,11 +3700,63 @@ impl HlsOrigin {
         self.trunk
             .events_in_segment(seq)
             .iter()
-            .filter_map(|entry| {
-                let range = timeline.to_daterange(&entry.event).ok()?;
-                Some((range.to_tag_line().ok()?, range.id().to_string()))
-            })
+            .filter_map(|entry| daterange_pair(&timeline, &entry.event))
             .collect()
+    }
+
+    fn collect_dateranges(&self, window: &WindowView) -> Vec<Vec<(String, String)>> {
+        let Some(anchor) = self.trunk.time_anchor() else {
+            return window.segments.iter().map(|_| Vec::new()).collect();
+        };
+        let timeline = timed_metadata::Timeline::new(anchor);
+        let mut ranges: Vec<Vec<(String, String)>> = window
+            .segments
+            .iter()
+            .map(|segment| self.dateranges_in_segment(segment.sequence_number))
+            .collect();
+        let Some(first) = window.segments.front() else {
+            return ranges;
+        };
+        let window_start_media = first
+            .media_anchor
+            .or_else(|| self.trunk.segment_start_time(first.sequence_number))
+            .unwrap_or(first.start);
+        let window_start_ms = anchor.media_to_epoch_ms(window_start_media);
+        let mut kept: Vec<(String, String)> = Vec::new();
+        let window_start_next = match window_start_media.ticks_90khz().checked_add(1) {
+            Some(next) => timed_metadata::MediaTime::from_90khz_ticks(next),
+            None => timed_metadata::MediaTime::from_90khz_ticks(window_start_media.ticks_90khz()),
+        };
+        for entry in self.trunk.events_between(
+            timed_metadata::MediaTime::from_90khz_ticks(0),
+            window_start_next,
+        ) {
+            let Some((tag, id)) = daterange_pair(&timeline, &entry.event) else {
+                continue;
+            };
+            if ranges.iter().flatten().any(|(_, listed)| listed == &id)
+                || kept.iter().any(|(_, listed)| listed == &id)
+            {
+                continue;
+            }
+            let Some(end_ms) = daterange_end_ms(&timeline, &entry.event) else {
+                continue;
+            };
+            // An unknown end (neither DURATION nor END-DATE), like an end after
+            // the window's start, keeps the range listed (RFC 8216bis §4.4.5.1,
+            // §6.2.1).
+            if end_ms.is_none_or(|end| end > window_start_ms) {
+                kept.push((tag, id));
+            }
+        }
+        // The kept ranges belong to no segment in the window; they ride on
+        // the last entry (dropped by `media_extra_tags` only for an omitted
+        // segment), so they are listed in the delta update too, before the
+        // first kept segment.
+        if let Some(dest) = ranges.last_mut() {
+            dest.extend(kept);
+        }
+        ranges
     }
 
     /// The date ranges that left the playlist in the last `boundary_secs`
@@ -3746,7 +3788,7 @@ impl HlsOrigin {
             let Some(gone) = front.sequence_number.checked_sub(back as u32 + 1) else {
                 break;
             };
-            for (_, id) in self.dateranges_of(gone) {
+            for (_, id) in self.dateranges_in_segment(gone) {
                 let still_listed = listed.iter().flatten().any(|(_, other)| *other == id);
                 if !still_listed && !removed.contains(&id) {
                     removed.push(id);
@@ -4682,3 +4724,26 @@ pub fn playlist_reload_timeout(origin: &HlsOrigin, floor: Duration) -> Duration 
 
 #[cfg(test)]
 mod tests;
+
+fn daterange_pair(
+    timeline: &timed_metadata::Timeline,
+    event: &timed_metadata::TimedEvent,
+) -> Option<(String, String)> {
+    let range = timeline.to_daterange(event).ok()?;
+    Some((range.to_tag_line().ok()?, range.id().to_string()))
+}
+
+fn daterange_end_ms(
+    timeline: &timed_metadata::Timeline,
+    event: &timed_metadata::TimedEvent,
+) -> Option<Option<i64>> {
+    let range = timeline.to_daterange(event).ok()?;
+    let start_ms = range.start()?.timestamp().as_millisecond();
+    match (range.end(), range.duration()) {
+        (Some(end), _) => Some(Some(end.timestamp().as_millisecond())),
+        (None, Some(duration)) => {
+            Some(start_ms.checked_add((duration.get() * MILLIS_PER_SEC as f64).round() as i64))
+        }
+        (None, None) => Some(None),
+    }
+}

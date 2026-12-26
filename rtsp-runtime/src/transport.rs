@@ -176,8 +176,14 @@ pub struct TransportSpec {
     pub lower_transport: Option<LowerTransport>,
     /// `unicast` / `multicast`.
     pub delivery: Option<Delivery>,
-    /// `interleaved=lo[-hi]` — the `$`-framing channel pair (§10.12); one end means `hi = lo`.
+    /// `interleaved=lo[-hi]` — the `$`-framing channel pair (§10.12); one end means
+    /// `hi = lo`, and [`interleaved_single`](Self::interleaved_single) is then
+    /// `true`: the header names only the RTP channel, and RTCP goes on the first
+    /// available channel higher (§10.12).
     pub interleaved: Option<(u8, u8)>,
+    /// Whether the header named one interleaved channel only (`interleaved=6`),
+    /// so RTCP takes the first available channel higher (§10.12), not `hi`.
+    pub interleaved_single: bool,
     /// `client_port=lo[-hi]` — unicast RTP/RTCP port pair chosen by the client.
     pub client_port: Option<(u16, u16)>,
     /// `server_port=lo[-hi]` — unicast RTP/RTCP port pair chosen by the server.
@@ -320,13 +326,11 @@ impl TransportSpec {
         } else if is("source") {
             self.source = Some(value.unwrap_or_default());
         } else if is("interleaved") {
-            let r = lex::range(
-                need("interleaved")?,
-                CHANNEL_DIGITS,
-                u8::MAX.into(),
-                "interleaved",
-            )?;
+            let value = need("interleaved")?;
+            let single = !value.contains(lex::RANGE_SEP);
+            let r = lex::range(value, CHANNEL_DIGITS, u8::MAX.into(), "interleaved")?;
             self.interleaved = Some(pair_u8(r));
+            self.interleaved_single = single;
         } else if is("ttl") {
             let t = lex::range(need("ttl")?, TTL_DIGITS, u8::MAX.into(), "ttl")?;
             if t.0 != t.1 {
@@ -425,7 +429,11 @@ impl TransportSpec {
             });
         }
         if let Some((lo, hi)) = self.interleaved {
-            param(rng("interleaved", lo.into(), hi.into()));
+            if self.interleaved_single && lo == hi {
+                param(kv("interleaved", &lo.to_string()));
+            } else {
+                param(rng("interleaved", lo.into(), hi.into()));
+            }
         }
         if self.append {
             param("append".to_string());
