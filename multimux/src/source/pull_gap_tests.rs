@@ -153,15 +153,12 @@ impl Origin {
         (listed.contains(&number) && self.has(video, number)).then(|| chunk(number, video).cmaf().1)
     }
 
+    /// The fixture's fragments hold one second.
     fn smooth(&self, path: &str, listed: Range<i64>) -> Option<Vec<u8>> {
-        let to = |n: i64| u64::try_from(n).expect("positive");
+        let to = |n: i64| u64::try_from(n * CHUNK_S).expect("positive");
         let Some((stream, start)) = smooth_live::requested(path) else {
             let run = to(listed.start)..to(listed.end);
-            return Some(smooth_live::manifest(
-                &[run.clone(), run],
-                [to(CHUNK_S); 2],
-                true,
-            ));
+            return Some(smooth_live::manifest(&[run.clone(), run], [1; 2], true));
         };
         let number = i64::try_from(start / smooth_live::TICKS_PER_SECOND).ok()? / CHUNK_S;
         let video = stream == smooth_live::VIDEO;
@@ -247,6 +244,8 @@ struct Played {
     source: [Vec<f64>; 2],
     out: [Vec<f64>; 2],
     marks: usize,
+    /// The number and the bytes of every segment.
+    segments: Vec<(u64, Vec<u8>)>,
     route: Arc<RouteHandle>,
 }
 
@@ -299,6 +298,7 @@ async fn play(pull: Pull, container: Container, lost: [Range<i64>; 2]) -> Played
     let mut samples = None;
     let mut source = [Vec::new(), Vec::new()];
     let mut bytes = Vec::new();
+    let mut numbered = Vec::new();
     let mut marks = 0;
     loop {
         let ended = now_us >= end_us;
@@ -352,6 +352,8 @@ async fn play(pull: Pull, container: Container, lost: [Range<i64>; 2]) -> Played
                     };
                     marks += usize::from(entry.discontinuous);
                     bytes.extend_from_slice(&entry.bytes);
+                    let number = u64::from(entry.sequence_number.value());
+                    numbered.push((number, entry.bytes.to_vec()));
                 }
             }
             if !any {
@@ -395,6 +397,7 @@ async fn play(pull: Pull, container: Container, lost: [Range<i64>; 2]) -> Played
         source,
         out,
         marks,
+        segments: numbered,
         route,
     }
 }
@@ -442,14 +445,17 @@ const LOSSES: [(i64, i64); 8] = [
     (5, 2),
 ];
 
+/// No further apart than without a loss: the audio of the Smooth fixture's fragments lasts a little
+/// longer than they are apart.
 async fn assert_in_sync(pull: Pull) {
     for container in [Container::Fmp4, Container::MpegTs] {
-        for (video, audio) in [(5, 0), (0, 5), (5, 2)] {
+        let whole = drift(&play(pull, container, [LOST..LOST, LOST..LOST]).await);
+        for (video, audio) in [(5, 0), (0, 5), (5, 2), (2, 5)] {
             let lost = [LOST..LOST + video, LOST..LOST + audio];
             let after = drift(&play(pull, container, lost).await);
             assert!(
-                after.abs() < IN_SYNC_S,
-                "{pull:?} {container:?}, {video} and {audio} chunks lost: {after:+.3} s"
+                after.abs() < whole.abs() + IN_SYNC_S,
+                "{pull:?} {container:?}, {video} and {audio} chunks lost: {after:+.3} s, {whole:+.3} s without"
             );
         }
     }
@@ -518,6 +524,90 @@ async fn a_playlist_over_a_gap_in_one_track_has_no_findings() {
                 }
             }
             std::fs::write(dir.join("media.m3u8"), text).expect("write");
+        }
+    }
+}
+
+fn seconds(at: Option<Duration>) -> f64 {
+    at.unwrap_or_default().as_secs_f64()
+}
+
+/// The MPD gives every segment the time its media has, and its last segment is the last there is.
+#[tokio::test]
+async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
+    use broadcast_core::ParseWith;
+    use dash_runtime::server::DashFlavour;
+    let program = media_plane::ingress::ProgramId::new(0);
+    for (video, audio) in [(0, 0), (1, 0), (2, 0), (5, 0), (0, 5), (5, 2)] {
+        let lost = [LOST..LOST + video, LOST..LOST + audio];
+        let played = play(Pull::Hls, Container::Fmp4, lost).await;
+        let init = played.route.init_bytes(program).expect("init");
+        let starts: std::collections::BTreeMap<u64, f64> = played
+            .segments
+            .iter()
+            .map(|(number, bytes)| {
+                let media = [init.to_vec(), bytes.clone()].concat();
+                let media = media_from_mp4(&media, CollectMode::Seekable).expect("fMP4");
+                let track = media.tracks.iter().find(|t| t.spec.config.is_video());
+                let track = track.expect("video");
+                let scale = f64::from(track.spec.timescale.get());
+                (*number, dts(&track.samples[0]) as f64 / scale)
+            })
+            .collect();
+        let (last, _) = starts.last_key_value().expect("segments");
+        for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
+            let origin = jiff::Timestamp::from_second(UNIX_START_S).expect("a time");
+            let render = match flavour {
+                DashFlavour::Standard => crate::output::dash::render_mpd_at,
+                _ => crate::output::dash::render_ll_dash_mpd_at,
+            };
+            let xml = render(&played.route, origin).expect("an MPD");
+            let mpd =
+                broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash());
+            let mpd = mpd.expect("the MPD parses");
+            assert_eq!(mpd.periods.len() > 1, video > 0, "{video} {audio}:\n{xml}");
+            let mut end_s = 0.0;
+            for period in &mpd.periods {
+                let start_s = seconds(period.start);
+                assert!(
+                    (start_s - end_s).abs() < 0.001,
+                    "a hole between Periods:\n{xml}"
+                );
+                let template = period.adaptation_sets[0].representations[0]
+                    .segment
+                    .template
+                    .as_ref();
+                let multi = &template.expect("a template").multi;
+                let scale = f64::from(multi.base.effective_timescale().get());
+                let lasts_s = multi.duration.expect("a duration") as f64 / scale;
+                let offset_s = multi.base.presentation_time_offset.unwrap_or(0) as f64 / scale;
+                let first = multi.start_number.unwrap_or(1);
+                let until = match period.duration {
+                    Some(lasts) => start_s + lasts.as_secs_f64(),
+                    None => f64::INFINITY,
+                };
+                for (number, media_s) in starts.range(first..) {
+                    let shown_s = start_s + media_s - offset_s;
+                    if shown_s >= until - 0.001 {
+                        break;
+                    }
+                    let stated_s = start_s + (number - first) as f64 * lasts_s;
+                    assert!(
+                        (shown_s - stated_s).abs() < 0.05,
+                        "{number}: {shown_s} {stated_s}\n{xml}"
+                    );
+                    end_s = if number == last {
+                        stated_s + lasts_s
+                    } else {
+                        until
+                    };
+                }
+            }
+            let shown_s = starts[last] + CHUNK_S as f64;
+            assert!(
+                (end_s - shown_s).abs() < 0.05,
+                "the live edge: {end_s} {shown_s}\n{xml}"
+            );
         }
     }
 }

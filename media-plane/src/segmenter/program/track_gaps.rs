@@ -5,8 +5,8 @@
 //! reads the source's own decode times and says when a track must leave time out.
 //!
 //! One time stamp proves nothing: it may be wrong, and a step may be the whole source's, which takes
-//! no time. So a step forward counts only once the track has gone on from it for [`SURE_US`] beside
-//! another track that did not step meanwhile. By then a step of the whole source has left the two
+//! no time. So a step forward counts only once the track and another one have gone on beside each
+//! other for [`SURE_US`], neither with a step meanwhile. By then a step of the whole source has left the two
 //! together, and what is between them is what one lost and the other did not. A track whose times are
 //! wrong from one sample on also comes ahead of the other by as much, and is left alone. Until a gap
 //! is certain, and whenever it never is, the media stays where the segmenter puts it.
@@ -90,9 +90,10 @@ impl Track {
         self.us(self.level.saturating_add(self.owes))
     }
 
-    /// Whether the track has media without a step from `at_us` for [`SURE_US`].
-    fn goes_on(&self, at_us: i128) -> bool {
-        self.end.is_some() && self.us(self.since) <= at_us && self.end_us() >= at_us + SURE_US
+    /// Whether the two tracks have media beside each other without a step for [`SURE_US`].
+    fn goes_on_beside(&self, other: &Self) -> bool {
+        let from_us = self.us(self.since).max(other.us(other.since));
+        other.end.is_some() && self.end_us().min(other.end_us()) >= from_us + SURE_US
     }
 }
 
@@ -189,14 +190,13 @@ impl TrackGaps {
             let Some(track) = self.tracks.get(&id) else {
                 continue;
             };
-            let at_us = track.us(track.since);
             let over = self
                 .tracks
                 .iter()
-                .filter(|(other, t)| **other != id && t.goes_on(at_us))
+                .filter(|(other, t)| **other != id && track.goes_on_beside(t))
                 .map(|(_, t)| t)
                 .min_by_key(|t| !t.is_video);
-            let Some(over) = over.filter(|_| track.goes_on(at_us)) else {
+            let Some(over) = over else {
                 continue;
             };
             let apart_us = over.level_us() - track.level_us();

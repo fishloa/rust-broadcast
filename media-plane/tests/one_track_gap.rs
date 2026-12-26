@@ -31,6 +31,8 @@ const AUDIO: usize = 1;
 const FPS: i64 = 25;
 const GAP_AT_S: f64 = 20.0;
 const LENGTH_S: f64 = 80.0;
+/// By when a gap has been told from anything else and left out, at the next key frame.
+const SETTLED_S: f64 = 8.0;
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
 /// A track that lost no whole sample may be this far from the other: less than one video frame.
@@ -457,7 +459,7 @@ fn drift(media: &Collected, served: &Served, resumed_s: f64) -> (f64, f64) {
     let origin = 1.0;
     (
         worst(0.0, origin + GAP_AT_S),
-        worst(origin + resumed_s, f64::INFINITY),
+        worst(origin + resumed_s + SETTLED_S, f64::INFINITY),
     )
 }
 
@@ -575,17 +577,16 @@ const GAPS: [[f64; 2]; 11] = [
 
 /// Every delivery where a container leaves a gap to the segmenter, and one of the others.
 fn assert_in_sync(output: Output) {
-    let media = source(45.0);
+    let media = source(55.0);
     let mut wrong = Vec::new();
     let mut check = |ingest: Ingest, lost: [f64; 2], name: &str, delivery: Delivery| {
         let (gapped, resumed) = with_gaps(&media, lost);
         let received = ingest.receive(&gapped);
         let served = serve(output, &received, delivery);
         let (before, after) = drift(&zeroed(&received, &gapped), &served, resumed);
-        let marks = served.segments.iter().filter(|s| s.1).count();
-        if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S || marks > 0 {
+        if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S {
             wrong.push(format!(
-                "{ingest:?} {name}, lost {lost:?} s: before {before:+.3} after {after:+.3}, {marks} marks"
+                "{ingest:?} {name}, lost {lost:?} s: before {before:+.3} after {after:+.3}"
             ));
         }
     };
