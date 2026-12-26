@@ -26,11 +26,14 @@ struct Key {
 enum Shape {
     /// No object.
     Leaf,
+    /// A string that is a secret or may hold one.
+    Secret,
     /// A plug-in scheme's own configuration, which only its factory reads.
     Plugin,
-    /// One object. An enum written as a bare name, or as an object whose one
-    /// key is the name, is an object of its names.
+    /// One object.
     Object(Keys),
+    /// A bare name, or an object whose one key is the name.
+    Named(Keys),
     /// A list of one shape.
     List(&'static Shape),
     /// An object whose string `tag` selects the rest of its keys.
@@ -50,6 +53,10 @@ const fn leaf(name: &'static str) -> Key {
     key(name, Shape::Leaf)
 }
 
+const fn secret(name: &'static str) -> Key {
+    key(name, Shape::Secret)
+}
+
 const TYPE_TAG: &str = "type";
 const SCHEME_TAG: &str = "scheme";
 const CUSTOM: &str = "custom";
@@ -57,20 +64,20 @@ const SRT: &str = "srt";
 const SRT_PUSH: &str = "srt_push";
 
 const INPUT_AUTH: Shape = Shape::Forms(&[
-    &[&[leaf("username"), leaf("password")]],
-    &[&[leaf("bearer_token")]],
+    &[&[leaf("username"), secret("password")]],
+    &[&[secret("bearer_token")]],
 ]);
 
 const PLUGIN_KEYS: Keys = &[&[leaf("type_tag"), key("params", Shape::Plugin)]];
 
-const LOGIN_KEYS: Keys = &[&[leaf("username"), leaf("password")]];
+const LOGIN_KEYS: Keys = &[&[leaf("username"), secret("password")]];
 
 const OUTPUT_AUTH: Shape = Shape::Tagged {
     tag: SCHEME_TAG,
     variants: &[
         ("basic", LOGIN_KEYS),
         ("digest", LOGIN_KEYS),
-        ("bearer", &[&[leaf("token")]]),
+        ("bearer", &[&[secret("token")]]),
         (
             "forwarded",
             &[&[
@@ -83,7 +90,7 @@ const OUTPUT_AUTH: Shape = Shape::Tagged {
             "signed_url",
             &[&[key(
                 "keys",
-                Shape::List(&Shape::Object(&[&[leaf("kid"), leaf("secret")]])),
+                Shape::List(&Shape::Object(&[&[leaf("kid"), secret("secret")]])),
             )]],
         ),
         (CUSTOM, PLUGIN_KEYS),
@@ -99,7 +106,7 @@ const UDP_SOCKET: &[Key] = &[
     leaf("send_interface"),
 ];
 
-const PULL_KEYS: Keys = &[&[leaf("url"), key("auth", INPUT_AUTH)]];
+const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
 
 const INPUT: Shape = Shape::Tagged {
     tag: TYPE_TAG,
@@ -121,7 +128,7 @@ const INPUT: Shape = Shape::Tagged {
         (
             "dash_pull",
             &[&[
-                leaf("url"),
+                secret("url"),
                 key("auth", INPUT_AUTH),
                 leaf("allow_cross_origin"),
             ]],
@@ -129,7 +136,7 @@ const INPUT: Shape = Shape::Tagged {
         ("smooth_pull", PULL_KEYS),
         (
             "rtmp",
-            &[&[leaf("listen"), leaf("app"), leaf("stream_key")]],
+            &[&[leaf("listen"), leaf("app"), secret("stream_key")]],
         ),
         #[cfg(feature = "whip")]
         ("whip", &[&[leaf("listen")]]),
@@ -163,7 +170,7 @@ const INPUT: Shape = Shape::Tagged {
                 &[
                     leaf("listen"),
                     leaf("remote"),
-                    leaf("stream_id"),
+                    secret("stream_id"),
                     leaf("latency"),
                 ],
                 UDP_SOCKET,
@@ -177,7 +184,7 @@ const INPUT: Shape = Shape::Tagged {
 const DURATION: Shape = Shape::Object(&[&[leaf("secs"), leaf("nanos")]]);
 
 const PUSH: &[Key] = &[
-    leaf("url"),
+    secret("url"),
     leaf("format"),
     key(
         "reconnect",
@@ -211,7 +218,7 @@ const CLIENT_CERTIFICATE: Key = key(
     Shape::Object(&[&[leaf("certificate_pem_file"), leaf("private_key_pem_file")]]),
 );
 
-const OUTPUT: Shape = Shape::Object(&[&[
+const OUTPUT: Shape = Shape::Named(&[&[
     leaf("llhls"),
     leaf("dash"),
     leaf("ll_dash"),
@@ -228,7 +235,7 @@ const OUTPUT: Shape = Shape::Object(&[&[
     key(
         "dashif_push",
         Shape::Object(&[&[
-            leaf("url"),
+            secret("url"),
             leaf("playlist_name"),
             leaf("delete_after_secs"),
             key("auth", INPUT_AUTH),
@@ -239,7 +246,7 @@ const OUTPUT: Shape = Shape::Object(&[&[
     key(
         "dashif_cmaf_push",
         Shape::Object(&[&[
-            leaf("url"),
+            secret("url"),
             leaf("naming"),
             key("auth", INPUT_AUTH),
             CLIENT_CERTIFICATE,
@@ -250,7 +257,7 @@ const OUTPUT: Shape = Shape::Object(&[&[
     key("whep", Shape::Object(&[&[leaf("listen")]])),
 ]]);
 
-const AUDIO_TRACK: Shape = Shape::Object(&[&[leaf("index"), leaf("track_id")]]);
+const AUDIO_TRACK: Shape = Shape::Named(&[&[leaf("index"), leaf("track_id")]]);
 
 const DVR: Shape = Shape::Object(&[&[
     leaf("enabled"),
@@ -310,7 +317,7 @@ const ROUTE: Shape = Shape::Object(&[&[
     leaf("ts_hls_cut"),
     key(
         "ts_hls_idr_fallback",
-        Shape::Object(&[&[leaf("auto"), leaf("never"), leaf("targets")]]),
+        Shape::Named(&[&[leaf("auto"), leaf("never"), leaf("targets")]]),
     ),
     key(
         "damage_policy",
@@ -388,10 +395,25 @@ const PLUGIN_PARAMS: &str = "a plug-in scheme's own keys go inside `params`";
 pub(super) fn read_config(bytes: &[u8]) -> Result<super::Config, String> {
     let json: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     CONFIG.check(&json, Place::ROOT)?;
-    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    serde_json::from_slice(bytes).map_err(|e| without_value(&e.to_string()))
 }
 
-/// Refuse a key no route has, naming it and its place from the route down.
+/// serde's type and value errors without the value they quote: after the
+/// check above none is of a key that holds a secret, except for a key that is
+/// written twice, or an object that is written as a list.
+pub(crate) fn without_value(message: &str) -> String {
+    for error in ["invalid type", "invalid value", "unknown variant"] {
+        if let Some((before, quoted)) = message.split_once(error)
+            && let Some((_, expected)) = quoted.rsplit_once(", expected ")
+        {
+            return format!("{before}{error}, expected {expected}");
+        }
+    }
+    message.to_string()
+}
+
+/// Refuse a key no route has, or a secret of the wrong type, naming it and its
+/// place from the route down.
 pub(crate) fn check_route(route: &Value) -> Result<(), String> {
     ROUTE.check(route, Place::ROOT)
 }
@@ -416,6 +438,9 @@ impl Shape {
                 .enumerate()
                 .try_for_each(|(n, value)| item.check(value, place.below(Step::Item(n))));
         }
+        if let Some(wanted) = self.wants_other_than(json) {
+            return Err(format!("`{place}` must be {wanted}"));
+        }
         match self.object(json) {
             Some(object) => object.check(Place {
                 keys: object.keys,
@@ -425,13 +450,40 @@ impl Shape {
         }
     }
 
+    /// What `json` must be, when it is of another type and serde would quote
+    /// it. A `null` stands for an absent key.
+    fn wants_other_than(&self, json: &Value) -> Option<String> {
+        if json.is_null() {
+            return None;
+        }
+        let scalar = !json.is_object() && !json.is_array();
+        match self {
+            Shape::Leaf | Shape::Plugin => None,
+            Shape::Secret => (!json.is_string()).then(|| "a string".to_string()),
+            Shape::List(_) => (!json.is_array()).then(|| "a list".to_string()),
+            Shape::Object(_) | Shape::Tagged { .. } | Shape::Forms(_) => {
+                scalar.then(|| "an object".to_string())
+            }
+            Shape::Named(keys) => {
+                let known = json.as_str().is_some_and(|name| find(keys, name).is_some());
+                (scalar && !known).then(|| {
+                    let names = keys.iter().copied().flatten().map(|key| key.name);
+                    format!(
+                        "one of {}, or an object with one of them as its key",
+                        listed(names)
+                    )
+                })
+            }
+        }
+    }
+
     /// The object `json` is under this shape; `None` when it is none, or when
     /// it names a variant that does not exist, which serde reports.
     fn object<'a>(&self, json: &'a Value) -> Option<Object<'a>> {
         let map = json.as_object()?;
         let (keys, tag, variant) = match self {
-            Shape::Leaf | Shape::Plugin | Shape::List(_) => return None,
-            Shape::Object(keys) => (*keys, None, None),
+            Shape::Leaf | Shape::Secret | Shape::Plugin | Shape::List(_) => return None,
+            Shape::Object(keys) | Shape::Named(keys) => (*keys, None, None),
             Shape::Tagged { tag, variants } => {
                 let named = map.get(*tag)?.as_str()?;
                 let (variant, keys) = variants.iter().find(|(name, _)| *name == named)?;
@@ -494,8 +546,7 @@ impl Object<'_> {
         } else if let Some(known) = closest(&shown, self.known()) {
             format!("did you mean `{known}`?")
         } else {
-            let known: Vec<String> = self.known().map(|known| format!("`{known}`")).collect();
-            format!("the keys here are {}", known.join(", "))
+            format!("the keys here are {}", listed(self.known()))
         };
         let _ = write!(message, ": {hint}");
         message
@@ -587,6 +638,11 @@ impl std::fmt::Display for Place<'_> {
             Step::Item(n) => write!(f, "[{n}]"),
         }
     }
+}
+
+fn listed(names: impl Iterator<Item = &'static str>) -> String {
+    let names: Vec<String> = names.map(|name| format!("`{name}`")).collect();
+    names.join(", ")
 }
 
 fn find(keys: Keys, name: &str) -> Option<&'static Key> {

@@ -67,14 +67,14 @@ fn walk(shape: &Shape, path: &str, around: &dyn Fn(Value) -> Value, visit: &mut 
         }
     };
     match shape {
-        Shape::Leaf | Shape::Plugin => {}
+        Shape::Leaf | Shape::Secret | Shape::Plugin => {}
         Shape::List(item) => walk(
             item,
             &format!("{path}[0]"),
             &|value| around(json!([value])),
             visit,
         ),
-        Shape::Object(keys) => object(path.into(), None, keys, false, visit),
+        Shape::Object(keys) | Shape::Named(keys) => object(path.into(), None, keys, false, visit),
         Shape::Tagged { tag, variants } => {
             for (variant, keys) in *variants {
                 object(path.into(), Some((*tag, *variant)), keys, false, visit);
@@ -331,7 +331,7 @@ fn no_object_of_the_configuration_ignores_an_unknown_key() {
     let mut asked = 0;
     sites(&mut |site| {
         for key in site.keys.iter().copied().flatten() {
-            if !matches!(key.shape, Shape::Leaf) || site.forms {
+            if !matches!(key.shape, Shape::Leaf | Shape::Secret) || site.forms {
                 continue;
             }
             for value in [json!({PROBE: 0}), json!([{PROBE: 0}])] {
@@ -597,4 +597,103 @@ fn an_rtmps_push_is_refused_when_the_configuration_is_validated() {
     route("rtmp://h.example/live/key")
         .validate_standalone("media.m3u8")
         .expect("a plain target");
+}
+
+/// A secret of the wrong type is named with the type it must have, and not
+/// printed: every such key of the table, in every object that has it.
+#[test]
+fn a_secret_of_the_wrong_type_is_named_and_not_printed() {
+    let mut seen = BTreeSet::new();
+    let mut asked = 0;
+    sites(&mut |site| {
+        for key in site.keys.iter().copied().flatten() {
+            if !matches!(key.shape, Shape::Secret) {
+                continue;
+            }
+            for value in [
+                json!(90_210_777),
+                json!([90_210_777]),
+                json!({"a": 90_210_777}),
+            ] {
+                let document = site.document(key.name, value);
+                let message = read_config(document.to_string().as_bytes()).expect_err("a number");
+                assert_eq!(
+                    message,
+                    format!("`{}.{}` must be a string", site.path, key.name)
+                );
+            }
+            seen.insert(key.name);
+            asked += 1;
+        }
+    });
+    let secrets = [
+        "bearer_token",
+        "password",
+        "secret",
+        "stream_id",
+        "stream_key",
+        "token",
+        "url",
+    ];
+    assert_eq!(seen, secrets.into_iter().collect());
+    assert!(asked > 20, "only {asked} secrets were asked");
+}
+
+/// A secret written where an object or a list belongs is not printed either.
+#[test]
+fn a_string_in_place_of_an_object_or_a_list_is_not_printed() {
+    let mut asked = 0;
+    sites(&mut |site| {
+        for key in site.keys.iter().copied().flatten() {
+            if matches!(key.shape, Shape::Leaf | Shape::Secret | Shape::Plugin) {
+                continue;
+            }
+            for value in [
+                json!("S3CRET"),
+                json!(["S3CRET"]),
+                json!(["S3CRET", "S3CRET"]),
+            ] {
+                let document = site.document(key.name, value);
+                let message = read_config(document.to_string().as_bytes()).expect_err("no object");
+                assert!(!message.contains("S3CRET"), "{message}");
+                asked += 1;
+            }
+        }
+    });
+    assert!(asked > 60, "only {asked} values were asked");
+}
+
+#[test]
+fn a_secret_written_twice_or_in_a_list_is_not_printed() {
+    for config in [
+        r#"{"output_auth": {"scheme": "basic", "password": 90210777, "password": "x"}}"#,
+        r#"{"output_auth": ["basic", "u", 90210777]}"#,
+    ] {
+        let message = read_config(config.as_bytes()).expect_err("a bad secret");
+        assert!(!message.contains("90210777"), "{message}");
+    }
+    assert_eq!(
+        without_value("a: invalid type: string \"x, expected y\", expected u16 at line 3"),
+        "a: invalid type, expected u16 at line 3"
+    );
+}
+
+#[test]
+fn a_damage_disposition_is_read_in_both_spellings() {
+    use super::super::DispositionConfig::{Fail, Report};
+    for (text, wanted) in [
+        ("fail", Fail),
+        ("Fail", Fail),
+        ("report", Report),
+        ("Report", Report),
+    ] {
+        let config = json!({"routes": [{
+            "name": "a",
+            "input": {"type": "file", "path": "x.ts"},
+            "damage_policy": {"degraded": text},
+        }]});
+        let config = read_config(config.to_string().as_bytes()).expect("a configuration");
+        assert_eq!(config.routes[0].damage_policy.degraded, wanted);
+        assert_eq!(wanted.name(), text.to_lowercase());
+    }
 }

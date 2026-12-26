@@ -2345,10 +2345,12 @@ pub struct Route {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 pub enum DispositionConfig {
-    /// Continue and publish the report.
+    /// Continue and publish the report. `"Report"` is read too.
     #[default]
+    #[serde(rename = "report", alias = "Report")]
     Report,
-    /// End the run at the report.
+    /// End the run at the report. `"Fail"` is read too.
+    #[serde(rename = "fail", alias = "Fail")]
     Fail,
 }
 
@@ -2381,8 +2383,8 @@ impl DispositionConfig {
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Report => "Report",
-            Self::Fail => "Fail",
+            Self::Report => "report",
+            Self::Fail => "fail",
         }
     }
 }

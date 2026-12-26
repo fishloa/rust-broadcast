@@ -49,7 +49,8 @@ the same directory is the eight-source, seven-transport config with
 signed-URL egress and the admin API, and `broadcast-origin.md` walks through
 it.)
 
-Load and validate — **always both**, `from_json_file` does not validate:
+Load: `from_json_file` parses and validates. A config built any other way (in
+code, or with `serde_json`) needs `validate()`:
 
 ```rust
 use multimux::config::{Config, InputSpec};
@@ -308,8 +309,8 @@ wanted.
 
 ## Pitfalls
 
-- **`from_json_file` parses, it does not validate.** Call `config.validate()`
-  and propagate the error: it is where the secure-by-default rules live (an
+- **A config that does not come from `from_json_file` is not validated yet.**
+  Call `config.validate()` and propagate the error: it is where the secure-by-default rules live (an
   unauthenticated ingest listener on a non-loopback address needs
   `"allow_open_ingest": true`; `admin.bind` must differ from `bind`;
   `request_timeout_secs` must exceed 5.0; `ts_hls` cannot mix with the fMP4

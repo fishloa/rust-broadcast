@@ -286,6 +286,11 @@ async fn an_unknown_key_in_a_route_body_is_bad_request_naming_it() {
             serde_json::json!([{ "srt_push": { "url": "srt://h:1", "passphrase": "S3CRET" } }]),
             "unknown key `outputs[0].srt_push.passphrase`: multimux has no SRT encryption",
         ),
+        (
+            serde_json::json!({ "type": "rtmp", "listen": "127.0.0.1:0", "stream_key": ["S3CRET"] }),
+            serde_json::json!(["llhls"]),
+            "`input.stream_key` must be a string",
+        ),
     ] {
         let response = admin_json(
             &client,

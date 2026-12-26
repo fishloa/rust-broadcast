@@ -98,6 +98,7 @@ use broadcast_auth::{AuthResult, Verifier};
 use tokio::sync::watch;
 use tower::Service;
 
+use crate::config::keys::{check_route, without_value};
 use crate::config::{Config, Route};
 use crate::output::{Output, OutputKind};
 use crate::registry::SchemeRegistry;
@@ -1226,9 +1227,9 @@ async fn read_route(request: Request) -> Result<Route, String> {
     let Json(json) = Json::<serde_json::Value>::from_request(request, &())
         .await
         .map_err(|rejection| rejection.body_text())?;
-    crate::config::keys::check_route(&json)?;
+    check_route(&json)?;
     let Json(route) =
-        Json::<Route>::from_bytes(&bytes).map_err(|rejection| rejection.body_text())?;
+        Json::<Route>::from_bytes(&bytes).map_err(|e| without_value(&e.body_text()))?;
     Ok(route)
 }
 
