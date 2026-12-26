@@ -282,12 +282,15 @@ fn the_hdr10_fact_carries_the_typed_fields() {
         .expect("content light level");
     assert_eq!(c.max_content_light_level_cd_m2, 1000);
     assert_eq!(c.max_pic_average_light_level_cd_m2, 400);
-    // The report serializes with the facts and reads back the same.
-    let json = serde_json::to_string(&report).expect("serialize");
-    let back: Report = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back, report);
-    // A report without facts keeps its old JSON shape.
-    let plain = Report::with_cap(10);
-    let json = serde_json::to_string(&plain).expect("serialize");
-    assert!(!json.contains("facts"), "{json}");
+    #[cfg(feature = "serde")]
+    {
+        // The report serializes with the facts and reads back the same.
+        let json = serde_json::to_string(&report).expect("serialize");
+        let back: Report = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, report);
+        // A report without facts keeps its old JSON shape.
+        let plain = Report::with_cap(10);
+        let json = serde_json::to_string(&plain).expect("serialize");
+        assert!(!json.contains("facts"), "{json}");
+    }
 }
