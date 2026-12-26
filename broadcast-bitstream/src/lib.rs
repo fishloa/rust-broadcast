@@ -103,6 +103,13 @@
 //!   [`parse_avc_slice_header`]; no example yet.
 //! - Read interlace facts (`pic_struct`, scan type): [`avc_facts`],
 //!   [`hevc_facts`], [`PictureFacts`]; no example yet.
+//! - Cut a low-overhead AV1 stream into OBUs: [`LowOverheadObus`] (the one
+//!   walk behind [`walk_low_overhead`], [`metadata_obus`] and
+//!   [`sequence_colour_config`]); no example yet.
+//! - Read the clock timestamps of a time code or picture timing SEI:
+//!   [`timecode`] (`TimeCodeSei::parse`, `time_codes_from_hevc_sei_nal`,
+//!   `parse_avc_picture_timing`, `picture_timing_from_avc_sei_nal`); no example
+//!   yet.
 //! - Read HDR10+ dynamic metadata from an HEVC SEI:
 //!   [`Hdr10PlusMetadata::from_hevc_sei_nal`]; no example yet.
 //! - Read HDR10 static metadata (mastering display, content light level):
@@ -159,8 +166,9 @@
 //! [`slice_header`] (H.264 slice headers, `h264`), [`hevc_slice_header`]
 //! (H.265 slice segment headers, `hevc`), [`interlace`] (scan mode and
 //! per-picture field facts), [`user_data`] (AFD and bar data),
-//! [`mpeg2`] and [`h262`] (MPEG-2 video sequence header and extensions,
-//! `mpeg2`).
+//! [`timecode`] (the clock timestamps of the H.265 time code and H.264 picture
+//! timing SEI messages), [`mpeg2`] and [`h262`] (MPEG-2 video sequence header
+//! and extensions, `mpeg2`).
 //!
 //! HDR: [`hdr10plus`] (SMPTE ST 2094-40 model, parser and serializer,
 //! `hevc`), [`hdr`] (HDR10 static metadata and its SEI and box glue, `hevc` +
@@ -278,7 +286,7 @@ pub mod rfc6381;
 #[cfg(feature = "h264")]
 pub mod slice_header;
 pub mod sps;
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
@@ -311,9 +319,10 @@ pub use au::{AccessUnitSplitter, split_access_units};
 #[cfg(feature = "av1")]
 pub use av1::{
     Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameTracker,
-    FrameType, MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot,
-    SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo,
-    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+    FrameType, LowOverheadObus, MetadataType, Obu, ObuExtension, ObuHeader, ObuType,
+    OperatingPoint, RefSlot, SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo,
+    TileSpan, TimingInfo, classify_temporal_units, metadata_obus, read_leb128,
+    sequence_colour_config, walk_annex_b, walk_low_overhead, write_leb128,
 };
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;

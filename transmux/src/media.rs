@@ -711,8 +711,8 @@ impl HlsPackager {
         // non-muxable track before either packager runs, in the real
         // pipeline). Apple's HLS Authoring Specification requires an
         // `#EXT-X-MAP` on every fMP4 Media Segment even when it is
-        // self-initializing (mediastreamvalidator 1.25.36: "Each fMP4 Segment
-        // in a Media Playlist MUST have an EXT-X-MAP tag applied to it" —
+        // self-initializing (mediastreamvalidator 1.25.36 and RFC 8216bis: every
+        // fMP4 segment of a Media Playlist requires an `EXT-X-MAP` tag —
         // issue #870 caught this gap: no `#EXT-X-MAP` was emitted at all). The
         // Media Initialization Section is the leading `ftyp`+`moov` — exactly
         // `build_init_segment`'s output length — so every segment's
@@ -852,13 +852,16 @@ pub(crate) fn track_spec_from_track_info(
             spec = spec.with_unrecognised_protection(protection);
         }
     }
-    // Overlay container-level display geometry (pasp / colr nclx) from the
-    // sample entry onto the SPS-derived display — ISO/IEC 14496-12:2026
-    // §12.1.4.1 (pasp) / §12.1.5.1 (colr). AVC/HEVC entries only; see
-    // `overlay_sample_entry_display`.
+    // Overlay container-level display geometry (pasp / colr nclx) and the
+    // `mdcv` / `clli` HDR boxes from the sample entry onto the bitstream-derived
+    // display — ISO/IEC 14496-12:2026 §12.1.4.1 (pasp) / §12.1.5.1 (colr). AVC,
+    // HEVC and AV1 entries; see `overlay_sample_entry_display`.
     let spec = match typed {
         Some(SampleEntryVariant::Avc1(e)) => overlay_sample_entry_display(spec, &e.extra_boxes),
         Some(SampleEntryVariant::Hevc1(e)) => overlay_sample_entry_display(spec, &e.extra_boxes),
+        Some(SampleEntryVariant::Av01(e)) => {
+            overlay_sample_entry_display(spec, &av1_entry_extras(e))
+        }
         _ => spec,
     };
     Ok((spec, finding))
@@ -1023,7 +1026,8 @@ fn unprotected_by_default() -> isobmff::cenc::TrackEncryptionBox {
 }
 
 /// Overlay container-level display geometry (a `pasp` / `colr nclx` box found
-/// in an AVC/HEVC sample entry) onto an SPS-derived [`DisplayGeometry`].
+/// in an AVC, HEVC or AV1 sample entry) onto the bitstream-derived
+/// [`DisplayGeometry`].
 ///
 /// ISO/IEC 14496-12:2026 §12.1.4.1 (`pasp`) / §12.1.5.1 (`colr`)
 /// (private/specs-verified/mpeg/isobmff/sample-entry-ext.md): both boxes
@@ -1106,9 +1110,9 @@ pub(crate) fn overlay_sample_entry_geometry(
     // The display the SPS yielded, or (when it yielded none) one built from
     // the sample entry's own visual size.
     let (visual_w, visual_h) = match config {
-        CodecConfig::Avc { width, height, .. } | CodecConfig::Hevc { width, height, .. } => {
-            (u32::from(*width), u32::from(*height))
-        }
+        CodecConfig::Avc { width, height, .. }
+        | CodecConfig::Hevc { width, height, .. }
+        | CodecConfig::Av1 { width, height, .. } => (u32::from(*width), u32::from(*height)),
         _ => (0, 0),
     };
     let signalled_format = display
@@ -1152,9 +1156,9 @@ pub(crate) fn overlay_sample_entry_geometry(
     Some(display)
 }
 
-/// Overlay container-level display geometry from a `pasp` / `colr nclx` box
-/// found in an AVC/HEVC sample entry onto the SPS-derived
-/// [`TrackSpec::display`].
+/// Overlay container-level display geometry and the `mdcv` / `clli` HDR boxes
+/// from an AVC, HEVC or AV1 sample entry onto the bitstream-derived
+/// [`TrackSpec::display`] and [`TrackSpec::hdr`].
 fn overlay_sample_entry_display(
     mut spec: TrackSpec,
     extra_boxes: &[isobmff::box_support::OpaqueBox],
@@ -1188,8 +1192,28 @@ pub(crate) fn track_entry_inband_and_extras(
             e.codec_type == isobmff::codes::HEV1 || e.codec_type == isobmff::dovi::DVHE_FOURCC,
             e.extra_boxes.clone(),
         ),
+        SampleEntryVariant::Av01(e) => (false, av1_entry_extras(e)),
         _ => (false, Vec::new()),
     }
+}
+
+/// The `av01` sample entry's children other than the `av1C` config box, as
+/// [`OpaqueBox`]es for the display and HDR overlay (the entry keeps them in
+/// wire order as [`isobmff::sample_entries::SampleEntryChild`]s).
+fn av1_entry_extras(entry: &isobmff::av1::Av1SampleEntry) -> Vec<isobmff::box_support::OpaqueBox> {
+    let mut extras = Vec::new();
+    for child in &entry.children {
+        let isobmff::sample_entries::SampleEntryChild::Other(bytes) = child else {
+            continue;
+        };
+        if let Ok((item, _)) = isobmff::box_types::parse_box(bytes) {
+            extras.push(isobmff::box_support::OpaqueBox::new(
+                item.four_cc(),
+                item.body.to_vec(),
+            ));
+        }
+    }
+    extras
 }
 
 const PASP_FOURCC: [u8; 4] = isobmff::codes::PASP;
@@ -1322,8 +1346,8 @@ fn overlay_display_info(
 /// Prefers a `SamplingRateBox` (`srat`, ISO/IEC 14496-12:2026 §12.2.3.1) in the
 /// entry's config children over the entry's 16.16 fixed-point `samplerate`
 /// field: the box is present precisely when the rate does not fit that field
-/// (rates above 65535 Hz — 96 kHz, 192 kHz, …), and it "overrides the
-/// samplerate field and documents the actual sampling rate". Without it,
+/// (rates above 65535 Hz — 96 kHz, 192 kHz, …), and it overrides the
+/// `samplerate` field with the true sampling rate. Without it,
 /// `192000 << 16` reads back as 60928 Hz.
 fn entry_sampling_rate(samplerate_16_16: u32, config_boxes: &[OpaqueBox]) -> u32 {
     sampling_rate_override(config_boxes).unwrap_or(samplerate_16_16 >> u16::BITS)

@@ -195,11 +195,11 @@ fn need_u32(bytes: &[u8], what: &'static str) -> Result<u32> {
 pub enum LimitType {
     /// Peer SHOULD limit output to exactly the indicated window.
     Hard,
-    /// Peer SHOULD limit output to the indicated window or its current
-    /// limit, whichever is smaller.
+    /// Peer should cap output at the given window or its own current limit,
+    /// whichever is the smaller.
     Soft,
-    /// If the previous Limit Type was Hard, treat as Hard; otherwise
-    /// ignore this message.
+    /// Treated as Hard when the previous Limit Type was Hard; otherwise the
+    /// message is ignored.
     Dynamic,
 }
 
@@ -526,9 +526,9 @@ mod event_type {
 }
 
 /// A User Control Message event (§5.3, message type id 4; event-data
-/// formats per §6.7, spec §7.1.7). SHOULD use message stream id 0 and,
-/// over the chunk stream, csid 2. Effective on receipt; timestamps
-/// ignored.
+/// formats per §6.7, spec §7.1.7). The standard recommends message stream
+/// id 0 and chunk stream csid 2. It takes effect on receipt and its
+/// timestamps are ignored.
 ///
 /// `#[non_exhaustive]`: §6.7's event-type catalogue (event value 5 is
 /// already an unassigned gap) can grow; a new event type must not be a
@@ -536,9 +536,8 @@ mod event_type {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserControl {
-    /// Stream Begin (event 0, server→client): the stream is now
-    /// functional/usable. By default sent on stream id 0 right after a
-    /// successful `connect`.
+    /// Stream Begin (event 0, server→client): the stream can now be used.
+    /// Sent by default on stream id 0 directly after a successful `connect`.
     StreamBegin(u32),
     /// Stream EOF (event 1, server→client): playback requested on this
     /// stream has ended.

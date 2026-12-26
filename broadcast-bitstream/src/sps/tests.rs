@@ -871,8 +871,8 @@ mod hevc_tests {
 
     #[test]
     fn hevc_vps_layer_set_bound_is_exactly_1023() {
-        // Semantics: "The value of vps_num_layer_sets_minus1 shall be in the range of 0 to 1 023,
-        // inclusive" (private/specs-verified/mpeg/transmux/codec/hevc-vps-timing.md §2): 1023 parses, 1024 is rejected, with full
+        // Semantics: vps_num_layer_sets_minus1 ranges from 0 to 1 023 inclusive
+        // (private/specs-verified/mpeg/transmux/codec/hevc-vps-timing.md §2): 1023 parses, 1024 is rejected, with full
         // data present in both so only the bound decides.
         let ok = decode_hevc_vps_timing(&synth_vps(1023, 7, 9)).expect("1023 is in range");
         let t = ok.expect("timing present");

@@ -277,8 +277,7 @@ fn an_error_stays_what_it_is() {
     assert_eq!(bench.responses(1)[0].status, 404);
 }
 
-/// §18.27: "MUST NOT send a Last-Modified date that is later than the server's time of message
-/// origination".
+/// §18.27: a Last-Modified date may not lie after the server's message origination time.
 #[test]
 fn a_change_in_the_future_was_now() {
     let later = Validators::new().with_last_modified(date("2026-12-24T12:00:01Z"));

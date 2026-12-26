@@ -354,8 +354,8 @@ impl CallerHandshake {
         // §6.1.5: this Caller (the initiator) already holds the plaintext
         // SEK/Salt it generated itself — it does not need to unwrap
         // anything. It only needs the Listener's echo to *confirm* the
-        // Listener derived the same SEK (§6.1.5, "the responder echoes the
-        // same KM message back to prove it derived the same SEK"); a
+        // Listener derived the same SEK (§6.1.5: the responder returns the
+        // same KM message as proof it derived the same SEK); a
         // missing or mismatched echo means the Listener does not have (or
         // never confirmed) the SEK.
         #[cfg(feature = "crypto")]

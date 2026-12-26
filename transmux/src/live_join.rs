@@ -16,16 +16,16 @@
 //!
 //! - **IDR** ([`RapKind::Idr`]) is self-contained.
 //! - **H.264 recovery point** ([`RapKind::RecoveryPoint`]) is the open-GOP
-//!   random access point broadcast streams use instead; decoding from it "may
-//!   contain references to pictures not available in the decoded picture
-//!   buffer", and output is "correct or approximately correct" only from the
-//!   recovery point in output order — so it is **not necessarily
+//!   random access point broadcast streams use instead; decoding from it may
+//!   need pictures that are not in the decoded picture buffer, and output is
+//!   correct or approximately correct only from the recovery point in
+//!   output order — so it is **not necessarily
 //!   self-contained**. An SPS plus an I slice without either signal is the
 //!   pragmatic fallback ([`RapKind::SpsIntra`]).
 //! - **H.265 BLA / CRA** ([`RapKind::Bla`], [`RapKind::Cra`]): the first
 //!   picture of a join has `NoRaslOutputFlag` = 1, so the RASL pictures that
-//!   follow "can be non-correctly-decodable, as the RASL picture can contain
-//!   references to pictures that are not present in the bitstream" and are
+//!   follow may decode incorrectly, since a RASL picture can refer to
+//!   pictures absent from the bitstream, and are
 //!   dropped; RADL pictures reference only the IRAP and are kept. Reserved
 //!   IRAP types are not random-access points (decoders ignore them).
 //! - **H.266**: IDR and CRA; leading pictures are detected by presentation

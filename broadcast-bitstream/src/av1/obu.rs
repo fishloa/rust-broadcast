@@ -182,66 +182,118 @@ pub struct Obu<'a> {
     pub(super) frame_unit: usize,
 }
 
+/// A low-overhead AV1 bitstream (§5.2: every OBU carries
+/// `obu_has_size_field = 1` and its size as `leb128()`) cut into its OBUs in
+/// wire order.
+///
+/// This is the one low-overhead walk: [`walk_low_overhead`] adds the caller's
+/// limits on top, [`metadata_obus`] takes the metadata OBUs and the sequence
+/// header reader its first sequence header. Work is bounded by `bytes`; a
+/// malformed or truncated OBU ends the walk and is recorded in `findings`.
+pub struct LowOverheadObus<'a, 'f> {
+    bytes: &'a [u8],
+    at: usize,
+    units_started: usize,
+    findings: &'f mut Findings,
+}
+
+impl<'a, 'f> LowOverheadObus<'a, 'f> {
+    /// Cut `bytes` from its start.
+    pub(super) fn new(bytes: &'a [u8], findings: &'f mut Findings) -> Self {
+        Self {
+            bytes,
+            at: 0,
+            units_started: 0,
+            findings,
+        }
+    }
+}
+
+impl<'a> Iterator for LowOverheadObus<'a, '_> {
+    type Item = Obu<'a>;
+
+    fn next(&mut self) -> Option<Obu<'a>> {
+        if self.at >= self.bytes.len() {
+            return None;
+        }
+        let start = self.at;
+        let Ok(header) = ObuHeader::parse(&self.bytes[self.at..]) else {
+            self.findings.push(ParseFinding::obu(start));
+            self.at = self.bytes.len();
+            return None;
+        };
+        let after_header = self.at + header.serialized_len();
+        if !header.has_size_field {
+            self.findings.push(ParseFinding::obu(start));
+            self.at = self.bytes.len();
+            return None;
+        }
+        let Ok((size, _, after_size)) = read_leb128(self.bytes, after_header) else {
+            self.findings.push(ParseFinding::obu(start));
+            self.at = self.bytes.len();
+            return None;
+        };
+        let end = after_size.saturating_add(size as usize);
+        if end > self.bytes.len() {
+            self.findings.push(ParseFinding::obu(start));
+            self.at = self.bytes.len();
+            return None;
+        }
+        if header.obu_type == ObuType::TemporalDelimiter {
+            self.units_started += 1;
+        }
+        self.at = end;
+        Some(Obu {
+            header,
+            obu_size: size as usize,
+            payload: &self.bytes[after_size..end],
+            offset: start,
+            payload_offset: after_size,
+            temporal_unit: self.units_started.saturating_sub(1),
+            frame_unit: 0,
+        })
+    }
+}
+
+/// The payloads of the `OBU_METADATA` OBUs of a low-overhead AV1 bitstream
+/// (`obu_has_size_field = 1`, §5.2) — an AV1 sample in ISOBMFF/Matroska or the
+/// `configOBUs` of an `av1C` record (AV1-ISOBMFF Binding 1.3.0 §2.3.3).
+///
+/// A malformed or truncated OBU ends the walk and is recorded in `findings`.
+/// Work and allocation are bounded by `bytes`. The returned payloads are the
+/// bytes after the OBU header and size field ([`parse_metadata_obu`] input).
+pub fn metadata_obus<'a>(bytes: &'a [u8], findings: &mut Findings) -> Vec<&'a [u8]> {
+    LowOverheadObus::new(bytes, findings)
+        .filter(|obu| obu.header.obu_type == ObuType::Metadata)
+        .map(|obu| obu.payload)
+        .collect()
+}
+
 /// Walk a low-overhead bitstream (§5.2): every OBU carries `obu_has_size_field
-/// = 1` and its size as `leb128()`.
+/// = 1` and its size as `leb128()`, bounded by `limits`.
 pub fn walk_low_overhead<'a>(
     bytes: &'a [u8],
     limits: &Av1Limits,
     findings: &mut Findings,
 ) -> Vec<Obu<'a>> {
     let mut out = Vec::new();
-    let mut at = 0usize;
-    let mut units_started = 0usize;
-    while at < bytes.len() {
+    let mut obus = LowOverheadObus::new(bytes, findings);
+    while let Some(obu) = obus.next() {
         if out.len() >= limits.max_obus {
-            findings.push(ParseFinding::obu(at));
+            obus.findings.push(ParseFinding::obu(obu.offset));
             break;
         }
-        let start = at;
-        let Ok(header) = ObuHeader::parse(&bytes[at..]) else {
-            findings.push(ParseFinding::obu(at));
-            break;
-        };
-        at += header.serialized_len();
-        let (size, after_size) = if header.has_size_field {
-            match read_leb128(bytes, at) {
-                Ok((size, _, after)) => (size as usize, after),
-                Err(_) => {
-                    findings.push(ParseFinding::obu(start));
-                    break;
-                }
-            }
-        } else {
-            findings.push(ParseFinding::obu(start));
-            break;
-        };
-        let end = after_size.saturating_add(size);
-        if end > bytes.len() {
-            findings.push(ParseFinding::obu(start));
-            break;
-        }
-        if size > limits.max_obu_bytes {
-            findings.push(ParseFinding::obu(start));
-            at = end;
+        if obu.obu_size > limits.max_obu_bytes {
+            obus.findings.push(ParseFinding::obu(obu.offset));
             continue;
         }
-        if header.obu_type == ObuType::TemporalDelimiter {
-            if units_started >= limits.max_temporal_units {
-                findings.push(ParseFinding::obu(start));
-                break;
-            }
-            units_started += 1;
+        if obu.header.obu_type == ObuType::TemporalDelimiter
+            && obus.units_started > limits.max_temporal_units
+        {
+            obus.findings.push(ParseFinding::obu(obu.offset));
+            break;
         }
-        out.push(Obu {
-            header,
-            obu_size: size,
-            payload: &bytes[after_size..end],
-            offset: start,
-            payload_offset: after_size,
-            temporal_unit: units_started.saturating_sub(1),
-            frame_unit: 0,
-        });
-        at = end;
+        out.push(obu);
     }
     out
 }

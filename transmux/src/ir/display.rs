@@ -32,12 +32,12 @@
 //! - `aspect_ratio_idc` absent (no VUI, or `aspect_ratio_info_present_flag`
 //!   0) is inferred 0 (unspecified): [`DisplayGeometry::aspect_ratio`] is
 //!   `None`.
-//! - "When `aspect_ratio_idc` is equal to 0 or `sar_width` is equal to 0 or
-//!   `sar_height` is equal to 0, the sample aspect ratio shall be considered
-//!   unspecified": [`AspectRatioIdc::sample_aspect_ratio`] is `None`, never a
+//! - With `aspect_ratio_idc` 0, `sar_width` 0 or `sar_height` 0 the sample
+//!   aspect ratio counts as unspecified:
+//!   [`AspectRatioIdc::sample_aspect_ratio`] is `None`, never a
 //!   `0:0` sentinel.
-//! - H.265 §E.3.1: values 17..=254 are reserved and "decoders shall interpret"
-//!   them "as equivalent to the value 0". H.264 marks the same range reserved
+//! - H.265 §E.3.1: values 17..=254 are reserved and decoders are to read
+//!   them as equivalent to the value 0. H.264 marks the same range reserved
 //!   without that sentence; this crate applies the H.265 rule to both.
 //! - Two broadcasters code a 720x576 16:9 picture as `16:11` (idc 4, Table
 //!   E-1 NOTE 1: horizontal overscan) and as `64:45` (Extended_SAR). Both are
@@ -52,8 +52,14 @@ use broadcast_bitstream::facts::{
 };
 use broadcast_bitstream::sps::SpsDisplayFacts;
 
+/// AV1 `color_range` value stating full range (AV1 §5.5.2: `1` = full range).
+const AV1_FULL_RANGE: u8 = 1;
+/// The three AV1 colour codes when `color_description_present_flag` is 0 (or
+/// every one is `2`, unspecified; AV1 §5.5.2, §6.4.2): no colour is stated.
+const AV1_UNSPECIFIED_COLOUR: (u8, u8, u8) = (2, 2, 2);
+
 /// The spec's inferred `video_format` when `video_signal_type_present_flag`
-/// is 0 (H.264 §E.2.1: "shall be inferred to be equal to 5").
+/// is 0 (H.264 §E.2.1 gives this field the inferred value 5).
 pub const INFERRED_VIDEO_FORMAT: u8 = 5;
 
 /// The spec's inferred `video_full_range_flag` when absent (H.264 §E.2.1: "= 0").
@@ -184,8 +190,37 @@ impl DisplayGeometry {
                     .as_ref()?;
                 Self::from_mpeg2_es(&es.data).ok()
             }
+            CodecConfig::Av1 { config, .. } => Self::from_av1_config_obus(&config.config_obus),
             _ => None,
         }
+    }
+
+    /// Geometry of an AV1 `av1C` record's `configOBUs`: the `color_config()`
+    /// of its sequence header (AV1 §5.5.2) as the colour description. `None`
+    /// when the record has no sequence header, or one that does not decode.
+    /// AV1 states no sample aspect ratio, so `aspect_ratio` is `None`.
+    fn from_av1_config_obus(config_obus: &[u8]) -> Option<Self> {
+        let colour = broadcast_bitstream::av1::sequence_colour_config(
+            config_obus,
+            &mut broadcast_bitstream::Findings::new(),
+        )?;
+        let mut geometry = Self::new(0, 0, None);
+        let (primaries, transfer, matrix) = (
+            colour.color_primaries().code(),
+            colour.transfer_characteristics().code(),
+            colour.matrix_coefficients().code(),
+        );
+        let description = if (primaries, transfer, matrix) == AV1_UNSPECIFIED_COLOUR {
+            None
+        } else {
+            Some(ColourDescription::from_wire(primaries, transfer, matrix))
+        };
+        geometry.video_signal = Some(VideoSignalType::new(
+            VideoFormat::Component,
+            colour.color_range() == AV1_FULL_RANGE,
+            description,
+        ));
+        Some(geometry)
     }
 
     fn from_facts(f: SpsDisplayFacts) -> Self {

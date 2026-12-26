@@ -293,3 +293,23 @@ fn real_sdr_krone_omits_video_range() {
     let body = render(&origin);
     assert!(!body.contains("VIDEO-RANGE"), "body: {body}");
 }
+
+/// An AV1 track whose sequence header names BT.2020 primaries and the PQ
+/// transfer (`fixtures/video/av1-hdr10/svtav1-hdr10-64x64.mp4`, made by
+/// SVT-AV1; `ffprobe -select_streams v -show_entries
+/// stream=color_transfer` reports `smpte2084`) renders `VIDEO-RANGE=PQ` the
+/// same way an H.265 track with PQ in its VUI does.
+#[test]
+fn an_av1_track_with_pq_colour_renders_video_range_pq() {
+    let Some(data) =
+        test_fixtures::require_bytes("video/av1-hdr10/svtav1-hdr10-64x64.mp4", "video_range")
+    else {
+        return;
+    };
+    let media =
+        test_harness::collect::media_from_mp4(&data, test_harness::collect::CollectMode::Seekable)
+            .expect("demux");
+    let specs: Vec<TrackSpec> = media.tracks.into_iter().map(|t| t.spec).collect();
+    let body = video_range_of(&specs);
+    assert_eq!(range_attr(&body), Some("PQ"), "body: {body}");
+}

@@ -4,10 +4,9 @@
 //! rule are identical in every published version 2.5.1 … 3.2.2), scoped by
 //! PDS_NORDIG = 0x00000029. NorDig defines no tag 0x88 descriptor.
 //!
-//! Reserved bits: the spec states "All 'reserved' bits shall be set to '1'
-//! (observe, however, that the IRD shall be able to handle (neglect) future use
-//! of reserved bits)" for both versions, so both defaults are all ones and
-//! parse preserves any value. No archive capture carries a NorDig-scoped
+//! Reserved bits: the spec requires every `reserved` bit to be sent as 1 for
+//! both versions, while an IRD must tolerate later use of those bits, so both
+//! defaults are all ones and parse preserves any value. No archive capture carries a NorDig-scoped
 //! (PDS 0x29) LCD, so there is no real-capture evidence either way; see
 //! `private/specs-verified/dvb/dvb-si/reserved-bits-edition-audit.md` §12.2.
 //!
@@ -45,8 +44,8 @@ const SERVICE_LCN_LO_OFFSET: usize = 3;
 const LCN_HI_SHIFT: u16 = 8;
 
 /// Default of the 1-bit per-entry `reserved` of the v1 descriptor: `1`.
-/// NorDig Unified Requirements v3.2.2 §12.2.9.2, Table 12.12: "All 'reserved'
-/// bits shall be set to '1'" (same text in v2.5.1 … v3.2.2); the bit is
+/// NorDig Unified Requirements v3.2.2 §12.2.9.2, Table 12.12 requires every
+/// `reserved` bit to be sent as 1 (same rule in v2.5.1 … v3.2.2); the bit is
 /// preserved on parse.
 pub const V1_RESERVED_DEFAULT: ReservedOnes<V1_RESERVED_BITS> =
     ReservedOnes::<V1_RESERVED_BITS>::FILL;
@@ -199,8 +198,8 @@ const V2_LCN_MAX: u16 = ((V2_LCN_HI_MASK as u16) << 8) | 0xFF;
 
 /// Default of the 5-bit per-service `reserved` of the v2 descriptor: all ones
 /// (`0x1F`). NorDig Unified Requirements v3.2.2 §12.2.9.3, Table 12.14 (the
-/// field is named `reserved_future_use` there; "All 'reserved' bits shall be
-/// set to '1'", same text in v2.5.1 … v3.2.2); the bits are preserved on parse.
+/// field is named `reserved_future_use` there; every `reserved` bit is sent
+/// as 1, same rule in v2.5.1 … v3.2.2); the bits are preserved on parse.
 pub const V2_RESERVED_DEFAULT: ReservedOnes<V2_RESERVED_BITS> =
     ReservedOnes::<V2_RESERVED_BITS>::FILL;
 /// Width of the v2 per-service `reserved` field (5 bits).

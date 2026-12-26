@@ -469,12 +469,11 @@ impl<D: CaDevice> Driver<D> {
     /// Update (re-send) the `ca_pmt` for a programme already in the managed
     /// set, using `ca_pmt_list_management = update` (ETSI EN 50221 §8.4.3.4
     /// Table 25, `ca_pmt_list_management` value `0x05` "update"). EN 50221
-    /// p. 31: "the CA PMT of a programme already in the list is sent again
-    /// because the version_number or the current_next_indicator has changed.
-    /// ... Since the list management commands act only at the programme level,
-    /// any changes at the elementary stream level in an existing programme
-    /// must be signalled by an 'update' command with the complete elementary
-    /// stream list re-sent." The same page notes that re-sending `add` for an
+    /// p. 31: a programme already on the list gets its CA PMT again when the
+    /// version_number or the current_next_indicator changed; list management
+    /// acts at programme level only, so changing the elementary streams of an
+    /// existing programme needs an `update` command carrying the whole
+    /// elementary stream list again. The same page notes that re-sending `add` for an
     /// already-existing programme is already equivalent to `update`, so
     /// [`add_service`](Self::add_service) remains spec-conforming; this method
     /// exists as the explicit, clearer entry point for that case.
@@ -732,14 +731,14 @@ impl<D: CaDevice> Driver<D> {
     /// the interval elapses, rebuild and re-send, for every actively-managed
     /// service, a `list_management = update` **pair**:
     ///
-    /// 1. `cmd_id = query` (EN 50221 §8.4.3.5: "host expects a CA PMT Reply;
-    ///    application not allowed to start descrambling or MMI before a new
-    ///    CA PMT with `ok_descrambling`/`ok_mmi`") — solicits a fresh
+    /// 1. `cmd_id = query` (EN 50221 §8.4.3.5: the host awaits a CA PMT Reply
+    ///    and the application must not start descrambling or MMI until a new
+    ///    CA PMT arrives with `ok_descrambling`/`ok_mmi`) — solicits a fresh
     ///    `ca_pmt_reply` from a CAM that answers queries, surfacing as
     ///    [`Notification::CaPmtReply`] and, on a status change,
     ///    [`Notification::Entitlement`].
-    /// 2. `cmd_id = ok_descrambling` (§8.4.3.5: "host expects no answer; the
-    ///    application may start descrambling ... immediately"), sent
+    /// 2. `cmd_id = ok_descrambling` (§8.4.3.5: the host awaits no answer and
+    ///    the application may start descrambling at once), sent
     ///    unconditionally right after — so descrambling is never left barred
     ///    by the query above, whether or not the CAM answers it.
     ///
@@ -748,8 +747,8 @@ impl<D: CaDevice> Driver<D> {
     /// previously-selected programme, and §8.4.3.5's `query` bars
     /// descrambling until an `ok_descrambling` that was never sent — so
     /// descrambling silently stopped ~`interval` after it started. `update`
-    /// ("the CA PMT of a programme already in the list is sent again ...
-    /// List management commands act only at programme level", §8.4.3.4)
+    /// (sending the CA PMT of a listed programme again; list management acts
+    /// at programme level only, §8.4.3.4)
     /// never replaces the list, and the unconditional follow-up
     /// `ok_descrambling` guarantees the bar is always lifted even though
     /// `stack.rs`'s `descramble` already documents that a live

@@ -232,7 +232,7 @@ impl Referee {
             belief.id = got.session().map(str::to_owned);
             belief.is_managed = belief.id.is_some();
         }
-        // App. B.4: "A response code of 3rr will result in that the session being ended".
+        // App. B.4: a 3xx response code ends the session.
         if got.status == 302 && belief.id.is_some() {
             self.beliefs.remove(&key);
             return;

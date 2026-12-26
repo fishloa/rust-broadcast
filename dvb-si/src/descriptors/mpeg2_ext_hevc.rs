@@ -11,7 +11,7 @@
 //!
 //! `HEVC_subregion_descriptor` follows the printed syntax and §2.6.126: the
 //! inner `SubstreamOffset` loop runs `k < SubstreamCountMinus1[i]` times (the
-//! field is "the number of HEVC tile substreams to be appended", so the loop
+//! field counts the HEVC tile substreams to append, so the loop
 //! count is the field value), and the outer `N1` loop is implied by the
 //! descriptor size (it runs to the end of the body).
 //!

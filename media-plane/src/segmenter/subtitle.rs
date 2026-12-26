@@ -446,9 +446,9 @@ impl<D: CueDecoder> Core<D> {
     ///
     /// RFC 8216bis §3.1.4: a cue that has closed keeps its full start and end
     /// even where it extends outside the range. A cue still on screen has no
-    /// known end, which is the live case the section allows ("the cue time
-    /// range in each Segment MAY be limited to the WebVTT time range covered
-    /// by the Segment"), so its end is clamped to `end`; it is written again
+    /// known end, which is the live case the section allows (cue times in a
+    /// Segment may be limited to the WebVTT time range that Segment covers),
+    /// so its end is clamped to `end`; it is written again
     /// with the same start in each later range until it closes.
     fn render(&self, start: i64, end: i64) -> String {
         let mut cues: Vec<Cue> = Vec::new();

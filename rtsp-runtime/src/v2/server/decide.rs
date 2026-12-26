@@ -280,7 +280,7 @@ impl Server {
         })
     }
 
-    /// §21.1: "only allow the authenticated client creating the session to access that session". To
+    /// §21.1 allows only the authenticated client that created the session to reach it. To
     /// anybody else it is not there.
     fn is_open_to(&self, session: SessionHandle, requester: &Requester) -> bool {
         let ip = |requester: &Requester| requester.peer.ip().to_canonical();

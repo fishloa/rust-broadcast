@@ -1070,6 +1070,21 @@ impl Mp4Demux {
                             &sample.data,
                         );
                 }
+                if !mapped.spec.is_protected()
+                    && matches!(mapped.spec.config, CodecConfig::Av1 { .. })
+                {
+                    let mut findings = broadcast_bitstream::Findings::new();
+                    let mut hdr = mapped.spec.hdr.unwrap_or_default();
+                    hdr.absorb_av1_obus(&sample.data, &mut findings);
+                    if !hdr.is_empty() {
+                        mapped.spec.hdr = Some(hdr);
+                    }
+                    mapped.spec.hdr10plus =
+                        broadcast_bitstream::Hdr10PlusMetadata::av1_sample_carries_hdr10plus(
+                            &sample.data,
+                            &mut findings,
+                        );
+                }
                 mapped.live = true;
                 Some(mapped.spec.clone())
             }

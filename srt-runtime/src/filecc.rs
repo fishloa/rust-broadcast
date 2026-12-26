@@ -111,15 +111,15 @@ use crate::livecc::MaxBwConfig;
 /// 11) rather than redefined here.
 const RC_INTERVAL: Duration = FULL_ACK_PERIOD;
 
-/// `S` — "the SRT packet size (in terms of IP payload) in bytes. SRT treats
-/// 1500 bytes as a standard packet size." (`private/specs-verified/rules/srt-congestion.md`
-/// L3539-3540, verbatim). A different quantity from LiveCC's EWMA-derived
+/// `S` — the SRT packet size in bytes of IP payload; 1500 bytes is the
+/// conventional value (`private/specs-verified/rules/srt-congestion.md`
+/// L3539-3540). A different quantity from LiveCC's EWMA-derived
 /// `PktSize` — see the module doc's header note.
 const S_BYTES: f64 = 1500.0;
 
-/// Slow start's fixed `PKT_SND_PERIOD` — "1 microsecond ... in order to send
-/// packets as fast as possible, but not at an infinite rate"
-/// (`private/specs-verified/rules/srt-congestion.md` L3338-3340, verbatim; rule 6).
+/// Slow start's fixed `PKT_SND_PERIOD` — 1 microsecond, a pace as fast as
+/// possible without being infinite (`private/specs-verified/rules/srt-congestion.md`
+/// L3338-3340; rule 6).
 const SLOW_START_PKT_SND_PERIOD_US: f64 = 1.0;
 
 /// Slow start's initial `CWND_SIZE` — 16 packets (`private/specs-verified/rules/srt-congestion.md`
@@ -675,8 +675,8 @@ impl FileCc {
         }
     }
 
-    /// `DecRandom` — "a random number between 1 and the average number of
-    /// NAKs per congestion period (AvgNAKNum)", clamped to 1 if the draw is
+    /// `DecRandom` — a random value from 1 up to the average NAK count per
+    /// congestion period (AvgNAKNum), clamped to 1 if the draw is
     /// below 1 (rule 23). See the module doc for the PRNG source note.
     ///
     /// Rounded to the nearest whole number: Step 4's repeat-decrease gate

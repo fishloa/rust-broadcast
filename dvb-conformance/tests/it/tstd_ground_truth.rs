@@ -106,9 +106,9 @@ fn removal_pairs_each_access_unit_with_its_own_decode_time() {
     );
 }
 
-// (b) H.222.0 §2.4.2.7 / §2.14.3.1: "Underflow of EBn occurs for AVC access
-// unit An(j) when one or more bytes of An(j) are not present in EBn at the
-// decoding time tdn(j)." AU1 (1000 payload bytes declared by an exact
+// (b) H.222.0 §2.4.2.7 / §2.14.3.1: EBn underflows for AVC access unit
+// An(j) when at the decoding time tdn(j) at least one of its bytes has not
+// reached EBn. AU1 (1000 payload bytes declared by an exact
 // PES_packet_length, tdn 20 ms) has only its
 // first packet (14 header + 170 payload bytes) delivered at packet 9; the
 // other 830 payload bytes arrive in packets 140-144 (26 507 µs onwards). At
@@ -218,9 +218,10 @@ fn other_audio_bn_overflow_is_reported() {
     );
 }
 
-// H.222.0 §2.4.2.4: "Decoding times tdn(j + 1), tdn(j + 2), ... of access
-// units without encoded DTS or PTS fields which directly follow access unit
-// j may be derived from information in the elementary stream." One MPEG-1
+// H.222.0 §2.4.2.4: the T-STD may derive the decoding times tdn(j + 1),
+// tdn(j + 2), ... of access units that directly follow access unit j,
+// carrying no DTS or PTS field of their own, from information in the elementary
+// stream. One MPEG-1
 // audio PES carries three 576-byte Layer II frames (24 ms each) with PTS
 // 2700 (30 ms): tdn = 30, 54 and 78 ms. Its 14 + 1728 bytes take 10 packets.
 // The first 4 (14 + 722 bytes, so frame 1 is whole) arrive at packet 9; the
@@ -261,8 +262,8 @@ fn audio_frames_in_one_pes_are_removed_at_their_own_decoding_times() {
     );
 }
 
-// F1, H.222.0 §2.4.2.7: EBn underflows only when "one or more bytes of
-// An(j) are not present in EBn" at tdn(j). AVC video PES packets carry
+// F1, H.222.0 §2.4.2.7: EBn underflows only when at least one byte of
+// An(j) has not reached EBn at tdn(j). AVC video PES packets carry
 // PES_packet_length = 0, so an access unit's size is known only when the
 // next PES packet starts. AU1 (1000 payload bytes, tdn 20 ms) arrives whole
 // in packets 9-14 and no PES packet follows, while PCRs run on to packet 159

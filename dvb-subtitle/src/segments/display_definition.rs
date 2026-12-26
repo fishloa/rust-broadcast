@@ -90,9 +90,8 @@ const DDS_DIMENSION_RULE: &str =
 /// bottom).
 const DDS_WINDOW_ORDER_RULE: &str =
     "display_definition: display window minimum shall not exceed its maximum (Table 8)";
-/// `what` of the rule that the window lies inside the display (Table 8:
-/// "a window within the display resolution defined by display_width and
-/// display_height").
+/// `what` of the rule that the window lies inside the display (Table 8: it must
+/// stay within the display size that display_width and display_height give).
 const DDS_WINDOW_BOUNDS_RULE: &str =
     "display_definition: display window shall lie inside the display (Table 8)";
 /// `what` of non-empty bytes kept past the fixed fields (Table 8).

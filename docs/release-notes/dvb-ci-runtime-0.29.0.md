@@ -15,8 +15,8 @@ The mux is explicit about that now.
 
 The CI specs do not promise a one-for-one, in-order return of a slot PID's
 packets. Base EN 50221 states no packet order, and TS 103 205 §5.2 permits a
-watermarking or transcoding CICAM to "insert new TS packets, delete some of the
-input packets and/or change the contents of the input TS packets".
+watermarking or transcoding CICAM to insert new TS packets, delete some of the
+input packets, or change the contents of the input TS packets.
 
 0.28.0 counted every read-back as a delivery. A module returning *more* packets
 than it was given therefore advanced the drain past packets still in flight,

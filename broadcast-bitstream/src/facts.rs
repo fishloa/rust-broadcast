@@ -29,13 +29,12 @@
 //!
 //! # Semantics kept exactly
 //!
-//! - "When `aspect_ratio_idc` is equal to 0 or `sar_width` is equal to 0 or
-//!   `sar_height` is equal to 0, the sample aspect ratio shall be considered
-//!   unspecified": [`AspectRatioIdc::sample_aspect_ratio`] is `None`, never a
-//!   `0:0` sentinel.
-//! - H.265 §E.3.1: values 17..=254 are reserved and "decoders shall interpret"
-//!   them "as equivalent to the value 0". H.264 marks the same range reserved
-//!   without that sentence; this crate applies the H.265 rule to both.
+//! - With `aspect_ratio_idc` 0, `sar_width` 0 or `sar_height` 0 the sample
+//!   aspect ratio counts as unspecified: [`AspectRatioIdc::sample_aspect_ratio`]
+//!   is `None`, never a `0:0` sentinel.
+//! - H.265 §E.3.1: values 17..=254 are reserved, and decoders are to read
+//!   them as equivalent to the value 0. H.264 marks the same range reserved
+//!   without that rule; this crate applies the H.265 rule to both.
 //! - Two broadcasters code a 720x576 16:9 picture as `16:11` (idc 4, Table
 //!   E-1 NOTE 1: horizontal overscan) and as `64:45` (Extended_SAR). Both are
 //!   legitimate and are kept exactly as signalled, never normalised to each
@@ -325,8 +324,8 @@ impl PictureRect {
 /// losslessly ([`from_wire`](Self::from_wire) / [`code`](Self::code)).
 ///
 /// The rows 0..=5 are identical in both specs. H.264 defines 6 and 7 as
-/// `Reserved` with no interpretation; H.265 additionally says decoders "shall
-/// interpret the values 6 and 7 ... as equivalent to the value 5". This crate
+/// `Reserved` with no interpretation; H.265 additionally tells decoders to
+/// treat the values 6 and 7 as equivalent to the value 5. This crate
 /// names neither (H.264's label is only "Reserved"), so both are
 /// [`Reserved`](Self::Reserved). Unspecified is row 5.
 #[non_exhaustive]

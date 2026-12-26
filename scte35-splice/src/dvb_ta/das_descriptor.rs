@@ -62,7 +62,7 @@ pub enum EquivalentSegmentationType {
 
 const NIBBLE_SHIFT: u32 = 4;
 const DAS_TYPE_NIBBLE_OFFSET: usize = 2;
-const MAX_DAS_BODY_LEN: usize = u8::MAX as usize - core::mem::size_of::<u32>();
+const MAX_DAS_BODY_LEN: usize = u8::MAX as usize - 1 - core::mem::size_of::<u32>();
 
 impl EquivalentSegmentationType {
     /// Decode the 4-bit `equivalent_segmentation_type` field (only the low
@@ -299,15 +299,12 @@ impl DvbDasDescriptor<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "DvbDasDescriptor")?;
         let body_len = FIXED_BODY_LEN + self.upid.len();
-        // `descriptor_length` is a u8 covering `identifier(4) + body_len`.
-        // Max allowed body_len = 255 − 4 = 251; a longer upid would make
-        // `4 + body_len ≥ 256`, silently truncating the length byte.
         if body_len > MAX_DAS_BODY_LEN {
             return Err(Error::FieldOverflow(
                 broadcast_core::error::FieldOverflow::new(
                     "DVB_DAS_descriptor.descriptor_length",
                     (core::mem::size_of::<u32>() + body_len) as u64,
-                    u64::from(u8::MAX),
+                    crate::descriptors::header::MAX_DESCRIPTOR_LENGTH as u64,
                 ),
             ));
         }
@@ -416,11 +413,8 @@ mod tests {
         ));
     }
 
-    /// A UPID of 252 bytes would make `descriptor_length = 4 + 3 + 252 = 259`,
-    /// overflowing a u8. The serializer must reject this.
-    ///
-    /// Regression test for P1 overflow guard: verify this returns `Err` before
-    /// the fix is applied, and `Err` (with the correct variant) after.
+    /// A UPID of 252 bytes would make `descriptor_length = 4 + 3 + 252 = 259`.
+    /// The serializer must reject this.
     #[test]
     fn serialize_rejects_upid_too_long() {
         let long_upid = vec![0u8; 252];
@@ -433,20 +427,79 @@ mod tests {
             Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
                 "DVB_DAS_descriptor.descriptor_length",
                 259,
-                255
+                254
             ))
         );
     }
 
-    /// 248-byte upid is the largest valid size: `descriptor_length = 4 + 3 + 248 = 255 = u8::MAX`.
+    /// `descriptor_length` 254 is the largest the spec allows (§10.2.1,
+    /// Table 17): `4 + 3 + 247`. 255 is refused at every boundary.
     #[test]
-    fn serialize_accepts_max_valid_upid() {
-        let max_upid = vec![b'x'; 248];
+    fn serialize_accepts_descriptor_length_254_and_refuses_255() {
+        let max_upid = vec![b'x'; 247];
         let d = DvbDasDescriptor::new(0, 0, EquivalentSegmentationType::NoEquivalent, &max_upid);
         let bytes = d.try_to_bytes().unwrap();
-        assert_eq!(bytes[1], 255u8); // descriptor_length = 4 (identifier) + 3 (fixed) + 248 (upid)
+        assert_eq!(bytes[1], 254u8); // descriptor_length = 4 (identifier) + 3 (fixed) + 247 (upid)
         let back = DvbDasDescriptor::parse(&bytes).unwrap();
         assert_eq!(back.upid, max_upid.as_slice());
+
+        let over_upid = vec![b'x'; 248];
+        let over =
+            DvbDasDescriptor::new(0, 0, EquivalentSegmentationType::NoEquivalent, &over_upid);
+        assert_eq!(
+            over.serialize_into(&mut vec![0u8; over.serialized_len()]),
+            Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DVB_DAS_descriptor.descriptor_length",
+                    255,
+                    254
+                )
+            ))
+        );
+        assert_eq!(
+            over.try_to_bytes(),
+            Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DVB_DAS_descriptor.descriptor_length",
+                    255,
+                    254
+                )
+            ))
+        );
+    }
+
+    #[test]
+    fn serialize_accepts_descriptor_length_253() {
+        let upid = vec![b'x'; 246];
+        let d = DvbDasDescriptor::new(0, 0, EquivalentSegmentationType::NoEquivalent, &upid);
+        let bytes = d.try_to_bytes().unwrap();
+        assert_eq!(bytes[1], 253u8);
+        let back = DvbDasDescriptor::parse(&bytes).unwrap();
+        assert_eq!(back.upid, upid.as_slice());
+    }
+
+    /// Reading still accepts a wire descriptor whose `descriptor_length` is
+    /// the out-of-spec 255, and re-writing it is refused (§10.2.1).
+    #[test]
+    fn a_wire_descriptor_with_length_255_still_parses_but_does_not_write() {
+        let mut bytes =
+            DvbDasDescriptor::new(0, 0, EquivalentSegmentationType::NoEquivalent, &[b'x'; 247])
+                .try_to_bytes()
+                .unwrap();
+        bytes[1] = 255;
+        bytes.push(b'y');
+        let parsed = DvbDasDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.upid.len(), 248);
+        assert_eq!(
+            parsed.try_to_bytes(),
+            Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DVB_DAS_descriptor.descriptor_length",
+                    255,
+                    254
+                )
+            ))
+        );
     }
 
     /// R12-10: a reserved nibble of zero is written back as parsed (Table 1

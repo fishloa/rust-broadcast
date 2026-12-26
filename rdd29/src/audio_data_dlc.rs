@@ -88,8 +88,8 @@ impl<'a> Parse<'a> for AudioDataDlc<'a> {
             ))?;
         need_in(bytes, payload_end, "AudioDataDLC.payload")?;
         if payload_end != bytes.len() {
-            // §5.5.1: "DLCSize shall indicate the size in bytes of the
-            // remainder of the AudioDataDLC Element" — i.e. it must consume
+            // §5.5.1: DLCSize gives the byte size of the rest of the
+            // AudioDataDLC Element — i.e. it must consume
             // exactly the rest of this element's ElementSize-bounded body.
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(

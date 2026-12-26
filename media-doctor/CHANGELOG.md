@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Added
 
+- `TrackFactsCheck` (and `check_mp4_file`) report the header facts a track states as `Info` findings in the text report and `--json`: HDR (HLG, HDR10 static metadata, HDR10+ presence), video profile and level (`H.264 High profile, level 4.0`; H.265 and H.266 with tier), the field order of the picture (`interlaced, top field first`), a time code (`time code 12:23:29:10`), the AC-3 / E-AC-3 dialogue level and the HRD bit rate and buffer size (`stated bit rate 1.6 Mbit/s, buffer 0.1 MB (NAL HRD)`). The JSON report carries the same facts as typed fields beside the findings, in `facts` (`TrackFact`, `TrackFactValue`; names, numbers and units). A track that states none yields no finding (#5283).
+
 - `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
 
 ### Fixed
@@ -362,14 +364,14 @@
   2.3b exactly as the table defines them, on the difference between two
   consecutive PCR **values**, with no derived arrival clock at all:
 
-  - **2.3b `PCR_discontinuity_indicator_error`** — "The difference between
-    two consecutive PCR values (PCR_(i+1) - PCR_i) is outside the range of
-    0…100 ms without the discontinuity_indicator set" — is an **Error**, and
+  - **2.3b `PCR_discontinuity_indicator_error`** — a difference of two
+    consecutive PCR values (PCR_(i+1) - PCR_i) outside 0…100 ms with the
+    discontinuity_indicator clear — is an **Error**, and
     now covers a **backward** step as well as a forward one over 100 ms. The
     old code flagged only forward steps over 100 ms, so a PCR that ran
     backwards without signalling it was never reported.
-  - **2.3a `PCR_repetition_error`** — "Time interval between two consecutive
-    PCR values more than 100 ms" (Table 5.0b note 2: the 40 ms limitation was
+  - **2.3a `PCR_repetition_error`** — more than 100 ms between two consecutive
+    PCR values (Table 5.0b note 2: the 40 ms limitation was
     removed in 2005) — is reported at **Info**, once per PID for the worst
     step seen. A recorded file carries no arrival timing, so the PCR value
     step is the only evidence available and cannot support an Error; the
@@ -498,11 +500,10 @@
     elementary-stream payload slice between a same-CC pair, so a packet
     whose adaptation-field content changed (e.g. `splice_countdown` or
     OPCR) while the payload stayed identical was wrongly accepted as a
-    legal duplicate. Per §2.4.3.3 ("each byte of the original packet shall
-    be duplicated, with the exception that in the program clock reference
-    fields... a valid value shall be encoded"), only the PCR field is
-    exempt from byte-for-byte identity.
-  - **"Two, and only two" was never enforced.** An unbounded run of
+    legal duplicate. Under §2.4.3.3 a duplicate repeats the original byte
+    for byte, with only the PCR fields re-encoded to a valid value, so only
+    the PCR field is exempt from byte-for-byte identity.
+  - **The one-repeat-only rule was never enforced.** An unbounded run of
     byte-identical (PCR excepted) repeats on the same CC was silently
     accepted forever; the spec permits exactly one repeat, and a third
     consecutive one is itself flagged.

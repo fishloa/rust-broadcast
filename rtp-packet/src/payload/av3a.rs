@@ -21,10 +21,9 @@
 //! 109.3-2023 (PDF pp.128-129 Table A.6, p.131 semantics; transcription in
 //! `private/specs-verified/rtp/rtp-packet/av3a-aatf-frame-header.md`): the lossless (`audio_codec_id` 1) header
 //! carries `channel_number` as `{4; 8}` bits, and the only rule given is the
-//! semantics sentence "When audio_codec_id is 1 and the number of channels is
-//! less than 16, this field contains 4 bits. 0xf indicates extension, and others
-//! indicate the number of channels. When audio_codec_id is 1 and the number of
-//! channels is not less than 16, this field contains 8 bits." It does not say
+//! semantics: with audio_codec_id 1 the field is 4 bits when the channel
+//! count is below 16 (0xf marks an extension, other values the count), and
+//! 8 bits when the count is 16 or more. It does not say
 //! whether the 8-bit form replaces the nibble or follows a `0xf` nibble, what
 //! the 8-bit value encodes, or how a reader learns the channel count before
 //! reading the field that carries it (and `0xf` = 15 is itself "less than 16").

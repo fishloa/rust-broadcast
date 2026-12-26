@@ -329,8 +329,8 @@ pub(super) const ANNEXB_START_CODE: [u8; 4] = [0, 0, 0, 1];
 /// Ensure the first Annex B NAL of `au` is an AVC Access Unit Delimiter,
 /// prepending the canonical `00 00 00 01 09 F0` when it is not.
 ///
-/// H.222.0 §2.14.1 constrains an AVC stream carried in a transport stream: "Each
-/// AVC access unit shall contain an access unit delimiter NAL Unit", and H.264
+/// H.222.0 §2.14.1 constrains an AVC stream carried in a transport stream: every
+/// AVC access unit must carry an access unit delimiter NAL unit, and H.264
 /// §7.4.1.2.3 requires that AUD, when present, is the *first* NAL of the access
 /// unit. An IR sample sourced from fMP4/MKV/FLV/RTMP never carries one, and a
 /// `TsDemux`-sourced sample carries it only if the source stream did, so the
@@ -353,8 +353,8 @@ pub(super) fn ensure_avc_aud(mut au: Vec<u8>) -> Result<Vec<u8>> {
 /// Ensure the first Annex B NAL of `au` is an HEVC Access Unit Delimiter,
 /// prepending the canonical `00 00 00 01 46 01 50` when it is not.
 ///
-/// H.222.0 §2.17.1: "Each HEVC access unit shall contain an access unit
-/// delimiter NAL unit", which H.265 §7.4.2.4 requires to be the first NAL of
+/// H.222.0 §2.17.1: every HEVC access unit must carry an access unit
+/// delimiter NAL unit, which H.265 §7.4.2.4 requires to be the first NAL of
 /// the access unit. `pic_type` is 2 ("I only", H.265 Table 7-4) — any picture of
 /// an HEVC IR sample is an IRAP or a P/B slice, and `2` is the conservative
 /// value a decoder accepts for all of them.
@@ -380,8 +380,8 @@ pub(super) fn first_avc_nal_type(annexb: &[u8]) -> Option<u8> {
 /// Ensure the first Annex B NAL of `au` is a VVC Access Unit Delimiter,
 /// prepending one when it is not.
 ///
-/// H.222.0 clause 2.23.1: "Each VVC access unit shall contain an access unit
-/// delimiter NAL unit", the first NAL unit of the access unit (ITU-T H.266
+/// H.222.0 clause 2.23.1: every VVC access unit must carry an access unit
+/// delimiter NAL unit, the first NAL unit of the access unit (ITU-T H.266
 /// (V4) §7.4.2.x). `aud_irap_or_gdr_flag` follows the first VCL NAL unit of the
 /// sample (IDR, CRA or GDR types), with `aud_pic_type` 0 (I slices only) for
 /// such an access unit and 2 (any slice type, Table 7) otherwise.

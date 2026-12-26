@@ -651,9 +651,8 @@ fn baseline_profile_sdp_writes_no_trailer() {
 /// A B-frame stream must be packetised with each access unit's **PTS**, not
 /// its DTS (audit r04-W29).
 ///
-/// RFC 6184 §5.1: "The RTP timestamp is set to the sampling timestamp of the
-/// content", and receivers "SHOULD use the RTP timestamp for synchronizing the
-/// display process" — a presentation time. `fixtures/ts/h264/high.ts` is a real
+/// RFC 6184 §5.1: the RTP timestamp is the sampling instant of the content,
+/// and receivers synchronize the display process from it (a presentation time). `fixtures/ts/h264/high.ts` is a real
 /// B-frame encode (ffprobe: `has_b_frames=2`, 12 of its 15 samples carry a
 /// composition offset), so stamping the decode time gives a receiver a
 /// timestamp series that does not match presentation order at all. The oracle

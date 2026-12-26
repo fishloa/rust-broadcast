@@ -6,7 +6,7 @@
 //! DVB modulation system, via `interactive_network_id`,
 //! `modulation_system_type`, `modulation_system_id` and `PHY_stream_id`.
 //! `selector_length_flag`/`selector_flags`/`selector_length`/`selector_byte`
-//! "shall be encoded according to ETSI TS 102 606-2, clause 5.2.2.8" (not
+//! follow the encoding of ETSI TS 102 606-2, clause 5.2.2.8 (not
 //! transcribed in this workspace, so the selector content is kept opaque).
 //! INT platform and operational loops (Table 19).
 
