@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A long namespace URI in a manifest is no longer copied for every element and prefixed attribute below it, so memory and work follow the length of the manifest (#5214).
 
+### Fixed
+
+- An infinite `ImportedMPD@earliestResolutionTimeOffset` or `@maxPlayoutRate` is written as `INF`, as XML Schema spells it; it was written as `inf`, which readers refuse, this crate too (#5286).
+
 ## [0.5.1] - 2026-12-17
 ### Added
 
