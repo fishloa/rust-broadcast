@@ -972,9 +972,9 @@ pub fn pres_ch_mode(
 }
 
 /// The `superset()` of two `ch_mode` values: the lowest `ch_mode` that
-/// includes every channel both configurations carry (§6.3.3.1.27: "the
-/// returned ch_mode value indicates the lowest possible ch_mode which
-/// includes all channels present in the two provided ch_mode values").
+/// includes every channel both configurations carry (§6.3.3.1.27: the
+/// returned ch_mode value is the lowest ch_mode covering every channel of
+/// both inputs).
 fn superset_ch_mode(a: u8, b: u8) -> u8 {
     if a >= b { a } else { b }
 }
