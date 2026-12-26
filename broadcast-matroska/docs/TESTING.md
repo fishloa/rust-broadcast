@@ -1,6 +1,6 @@
 # broadcast-matroska: how the crate is tested
 
-Part of the [broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md).
+[broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md) · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md)
 
 The round-trip gate walks every committed fixture (`fixtures/mkv/*`, six files
 across H.264/HEVC, VP8/VP9 and Opus/Vorbis) to the end and re-serializes it

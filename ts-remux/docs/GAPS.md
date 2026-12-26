@@ -1,6 +1,6 @@
 # ts-remux: what it does not do
 
-Part of the [ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md).
+[ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md) · [docs.rs](https://docs.rs/ts-remux) · Other pages: [behaviour](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/BEHAVIOUR.md) · [cli](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md) · [limits and pacing](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/LIMITS-AND-PACING.md) · [verification](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md)
 
 - No **input clock recovery**: an input whose clock differs from the output's fills or drains its queue, and the overflow policy decides.
 - No **statistical multiplexing** or rate shaping: payloads are never inspected.

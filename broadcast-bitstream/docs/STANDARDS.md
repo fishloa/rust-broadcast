@@ -1,5 +1,7 @@
 # broadcast-bitstream: standards
 
+[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md)
+
 Editions are read from the module documentation of each parser. A row says which clauses the module cites, not that the whole standard is covered; each module parses the structures listed in [MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md) and no more. Status words are those of the [documentation standard](https://github.com/fishloa/rust-broadcast/blob/main/docs/DOC-STANDARD.md).
 
 | Module | Standard | Edition as cited | Clauses cited | Status |

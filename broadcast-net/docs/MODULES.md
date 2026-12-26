@@ -1,6 +1,6 @@
 # broadcast-net modules
 
-Part of the [broadcast-net README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/README.md).
+[broadcast-net README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/README.md) · [docs.rs](https://docs.rs/broadcast-net)
 
 | Module | What it is |
 |---|---|

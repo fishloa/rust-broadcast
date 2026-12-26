@@ -1,6 +1,6 @@
 # broadcast-matroska: coverage by module
 
-Part of the [broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md).
+[broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md) · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md)
 
 | Module | Elements |
 |---|---|

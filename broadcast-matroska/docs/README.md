@@ -1,5 +1,7 @@
 # broadcast-matroska docs
 
+[broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md) · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md)
+
 - [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md): modules and the elements each holds.
 - [TESTING.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md): the round-trip gate and the oracles.
 

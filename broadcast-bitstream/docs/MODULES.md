@@ -1,5 +1,7 @@
 # broadcast-bitstream: what each module holds
 
+[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md)
+
 The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md). Feature names are in `Cargo.toml`.
 
 - **AV1** (`av1`, `av1`) — `leb128()` and OBU headers with byte-exact

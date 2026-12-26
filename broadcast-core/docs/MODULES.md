@@ -1,5 +1,7 @@
 # broadcast-core modules
 
+[broadcast-core README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md) · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [stability](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/STABILITY.md)
+
 Every public module of `broadcast-core`, and what it holds. The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md).
 
 | Path | What it is |

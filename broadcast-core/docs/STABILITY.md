@@ -1,5 +1,7 @@
 # broadcast-core stability
 
+[broadcast-core README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md) · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/MODULES.md)
+
 This is `0.1`: the API is **not yet frozen**. It is meant to freeze at
 `1.0`, as the stable floor the wire-format crates build on. What `1.0` will
 promise:

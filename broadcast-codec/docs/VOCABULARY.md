@@ -1,6 +1,6 @@
 # broadcast-codec: the frame vocabulary
 
-Part of the [broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md).
+[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md) · [registry](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md)
 
 **This crate holds no codec.** It defines the vocabulary a decoder or encoder
 adapter exchanges with the rest of the workspace:

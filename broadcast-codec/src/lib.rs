@@ -16,6 +16,13 @@
 //! `no_std` + `alloc`, and its API is 0.x and expected to change while real
 //! codecs are brought through it.
 //!
+//! # Reference pages
+//!
+//! - [`pages::contract`]: the driving contract and configuration records
+//! - [`pages::gapless_trim`]: gapless trim
+//! - [`pages::registry`]: providers, selection, preferences, inventory
+//! - [`pages::vocabulary`]: the frame vocabulary
+//!
 //! # Quickstart
 //!
 //! Register a provider that offers a 16-bit PCM decoder, ask the registry for
@@ -249,3 +256,16 @@ pub use video::{
     ColourDescription, ContentLightLevel, ItuT35, MasteringDisplay, PixelFormat, VideoFrame,
     VideoPlane, VideoStorage,
 };
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/CONTRACT.md")]
+    pub mod contract {}
+    #[doc = include_str!("../docs/GAPLESS-TRIM.md")]
+    pub mod gapless_trim {}
+    #[doc = include_str!("../docs/REGISTRY.md")]
+    pub mod registry {}
+    #[doc = include_str!("../docs/VOCABULARY.md")]
+    pub mod vocabulary {}
+}

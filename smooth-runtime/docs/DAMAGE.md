@@ -1,6 +1,6 @@
 # smooth-runtime: damage reports
 
-Part of the [smooth-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md).
+[smooth-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md) · [docs.rs](https://docs.rs/smooth-runtime) · Other pages: [origin](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md)
 
 Every drop reaches the caller as `client::Output::Damage`, beside the
 `Output::Dropped`/`Output::Discontinuity` it already produced, and

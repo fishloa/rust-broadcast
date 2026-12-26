@@ -1,5 +1,7 @@
 # media-plane
 
+[media-plane README](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/README.md) · [docs.rs](https://docs.rs/media-plane)
+
 [![Crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane)
 [![docs.rs](https://img.shields.io/docsrs/media-plane)](https://docs.rs/media-plane)
 

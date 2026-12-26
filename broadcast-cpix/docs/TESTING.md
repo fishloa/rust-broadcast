@@ -1,6 +1,6 @@
 # broadcast-cpix: how the crate is tested
 
-Part of the [broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md).
+[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) · [decryption](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md) · [reader writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md)
 
 Tests parse every DASH-IF published test vector through `test-fixtures::private`
 and assert counts, system ids and decrypted key values against the upstream

@@ -1,6 +1,6 @@
 # broadcast-codec: providers, selection, preferences, inventory
 
-Part of the [broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md).
+[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md) · [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md)
 
 ## Providers and the registry
 

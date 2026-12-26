@@ -1,6 +1,6 @@
 # broadcast-cpix: content-key decryption and the key-to-KID binding
 
-Part of the [broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md).
+[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) · [reader writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md)
 
 The caller unwraps the 256-bit document key and the MAC key from
 `DeliveryData/DocumentKey` and `MACMethod/Key` with its RSA private key and

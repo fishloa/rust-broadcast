@@ -1,6 +1,6 @@
 # ts-remux: behaviour in detail
 
-Part of the [ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md).
+[ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md) · [docs.rs](https://docs.rs/ts-remux) · Other pages: [cli](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md) · [gaps](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/GAPS.md) · [limits and pacing](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/LIMITS-AND-PACING.md) · [verification](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md)
 
 - **Programme selection** per input: every programme, or a list of `program_number`s.
 - **An injective PID map**: an input PID is kept when it is free on the output, otherwise it is allocated from the caller's

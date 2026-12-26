@@ -1,6 +1,6 @@
 # broadcast-cpix: reader and writer behaviour
 
-Part of the [broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md).
+[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) · [decryption](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md)
 
 The reader accepts UTF-8 with/without a BOM and UTF-16LE/BE with a BOM.
 Every count is a caller-supplied bound; there is no `Limits::default()`.

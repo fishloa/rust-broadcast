@@ -1,6 +1,6 @@
 # smooth-runtime: the live origin (feature `server`)
 
-Part of the [smooth-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md).
+[smooth-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md) · [docs.rs](https://docs.rs/smooth-runtime) · Other pages: [damage](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/DAMAGE.md)
 
 `SmoothOrigin` is the server-side counterpart of `SmoothClient`: given a `media_plane::Trunk`, the program's published segments and track set, and its init segment, it
 

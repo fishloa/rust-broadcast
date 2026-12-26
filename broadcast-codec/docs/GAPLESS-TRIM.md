@@ -1,6 +1,6 @@
 # broadcast-codec: gapless trim
 
-Part of the [broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md).
+[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [registry](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md) · [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md)
 
 ## Gapless trim
 

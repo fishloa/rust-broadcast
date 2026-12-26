@@ -1,5 +1,7 @@
 # broadcast-bitstream examples
 
+[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md)
+
 Run with `cargo run -p broadcast-bitstream --example <name>`:
 
 - `split_annexb` and `annexb_to_avcc` take a real Annex B elementary stream,

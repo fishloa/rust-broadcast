@@ -14,6 +14,14 @@
 //! (feature `cli`) is one application of it. It does not recover input clocks,
 //! multiplex statistically, switch inputs seamlessly or verify T-STD.
 //!
+//! # Reference pages
+//!
+//! - [`pages::behaviour`]: behaviour in detail
+//! - [`pages::cli`]: the command-line tool
+//! - [`pages::gaps`]: what it does not do
+//! - [`pages::limits_and_pacing`]: pacing and queue limits
+//! - [`pages::verification`]: how the output is verified
+//!
 //! # Quickstart
 //!
 //! Remultiplex one capture to a 38 Mbit/s output with free pacing:
@@ -181,3 +189,18 @@ pub use config::{
 pub use error::{ConfigError, Error};
 pub use out::{Event, Out, TableKind};
 pub use remux::{Fed, Remux};
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/BEHAVIOUR.md")]
+    pub mod behaviour {}
+    #[doc = include_str!("../docs/CLI.md")]
+    pub mod cli {}
+    #[doc = include_str!("../docs/GAPS.md")]
+    pub mod gaps {}
+    #[doc = include_str!("../docs/LIMITS-AND-PACING.md")]
+    pub mod limits_and_pacing {}
+    #[doc = include_str!("../docs/VERIFICATION.md")]
+    pub mod verification {}
+}

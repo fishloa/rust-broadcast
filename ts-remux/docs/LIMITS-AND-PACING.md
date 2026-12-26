@@ -1,6 +1,6 @@
 # ts-remux: pacing and queue limits
 
-Part of the [ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md).
+[ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md) · [docs.rs](https://docs.rs/ts-remux) · Other pages: [behaviour](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/BEHAVIOUR.md) · [cli](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md) · [gaps](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/GAPS.md) · [verification](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md)
 
 `Pacing::Free` (files): the output clock is the slot index. A slot is released only when every input's last PCR lies beyond it, so the output depends on
 the data, not on how it was chunked or when you polled. `starving()` names the inputs to read next.

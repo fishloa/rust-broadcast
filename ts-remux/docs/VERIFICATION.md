@@ -1,6 +1,6 @@
 # ts-remux: how the output is verified
 
-Part of the [ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md).
+[ts-remux README](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/README.md) · [docs.rs](https://docs.rs/ts-remux) · Other pages: [behaviour](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/BEHAVIOUR.md) · [cli](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md) · [gaps](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/GAPS.md) · [limits and pacing](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/LIMITS-AND-PACING.md)
 
 Real captures only: two SPTS with every PID, programme number and `transport_stream_id` in common become one MPTS; a five-programme MPTS with five independent PCR clocks
 is cut to two programmes; a scrambled DVB-S capture (ECM in the ES loops, EMM in the CAT) keeps its payload and scrambling bits with ECM and EMM remapped; flagged and unflagged PCR

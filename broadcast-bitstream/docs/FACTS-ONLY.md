@@ -1,5 +1,7 @@
 # The facts-only exception
 
+[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md)
+
 This crate is **facts-only in this version**. [CRATE-ACCEPTANCE.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATE-ACCEPTANCE.md) requires
 a symmetric serializer and a byte-exact round trip for every parser; here that is
 waived for the types that do not already carry one, in writing, in
