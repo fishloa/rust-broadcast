@@ -6,9 +6,10 @@ use crate::common;
 use broadcast_net::failures::Failure;
 use common::checks::*;
 use common::scenario::*;
-use common::synth::{Addressing, parse_segment_url};
-use common::world::{HttpResp, Kind, MICROS, Outcome, Sim};
+use common::synth::{Addressing, MPD_URL, parse_segment_url};
+use common::world::{HttpResp, Kind, MICROS, Outcome, Sim, World};
 use dash_runtime::client::Output;
+use test_harness::dash::goes_back::{Change, GoesBack, SEGMENT_US, Served};
 
 const START: i64 = 130 * MICROS + 120_000;
 const WINDOW_S: i64 = 20;
@@ -27,9 +28,27 @@ const HOW: [How; 4] = [How::Status(404), How::Status(503), How::Lost, How::Hang]
 
 /// `lanes` fail for `outage` seconds.
 fn outage(addressing: Addressing, lanes: &'static [&'static str], outage: i64, how: How) -> Report {
+    outage_within(4, addressing, lanes, outage, how)
+}
+
+/// The same with `places` for segment requests.
+fn outage_within(
+    places: usize,
+    addressing: Addressing,
+    lanes: &'static [&'static str],
+    outage: i64,
+    how: How,
+) -> Report {
     let mut synth = with_utc(addressing);
     synth.tsb_us = Some(WINDOW_S * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
+    let geo = synth.geo();
+    let mut sim = Sim::new(
+        MPD_URL,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits().with_max_inflight_segments(places),
+        World::new(AST_US + START),
+        Box::new(synth),
+    );
     let down = AST_US + START + BEFORE * MICROS;
     let back = down + outage * MICROS;
     sim.fault = Some(Box::new(move |request, kind, at| {
@@ -128,28 +147,90 @@ fn a_stream_whose_fragments_fail_for_a_while_plays_again() {
     }
 }
 
-/// The failing segments and the finished ones queued behind them fill `max_inflight_segments`,
-/// which all streams share, and each segment given up is a discontinuity for all of them.
 #[test]
-#[ignore = "#5275: a stream that fails holds up the other one; the fix belongs in client/engine"]
 fn a_stream_whose_fragments_fail_leaves_the_other_alone() {
-    for (failing, other) in [(AUDIO, VIDEO), (VIDEO, AUDIO)] {
-        let lanes = LANES.into_iter().find(|lanes| *lanes == [failing]);
-        let lanes = lanes.expect("listed");
-        let report = outage(Addressing::Number, lanes, 60, How::Status(503));
-        let (pause, missing) = (report.longest_pause(other), report.missing(other));
-        let cuts = report.discontinuities();
-        println!("{other}: longest pause {pause} s, {missing} segments missing, {cuts} cuts");
-        assert!(pause <= FEW_SECONDS, "{other} paused for {pause} s");
-        assert_eq!(missing, 0, "{other}");
-        assert!(cuts <= 2, "{cuts} discontinuities");
+    for places in [1, 2, 3, 4, 16] {
+        for (failing, other) in [(AUDIO, VIDEO), (VIDEO, AUDIO)] {
+            let lanes = LANES.into_iter().find(|lanes| *lanes == [failing]);
+            let lanes = lanes.expect("listed");
+            for how in [How::Status(503), How::Status(404), How::Lost] {
+                let report = outage_within(places, Addressing::Number, lanes, 60, how);
+                let (pause, missing) = (report.longest_pause(other), report.missing(other));
+                let cuts = report.discontinuities();
+                let label = format!("{places} places, {failing} {how:?}");
+                println!("{label}: longest pause {pause} s, {missing} missing, {cuts} cuts");
+                assert!(
+                    pause <= FEW_SECONDS,
+                    "{label}: {other} paused for {pause} s"
+                );
+                assert_eq!(missing, 0, "{label}: {other}");
+                assert!(cuts <= 2, "{label}: {cuts} discontinuities");
+            }
+        }
+    }
+}
+
+/// Seconds without a sample of `audio` or video, over the whole of `sim`.
+fn longest_silence(sim: &mut Sim, served: &Served, audio: bool, seconds: i64) -> i64 {
+    let count = |served: &Served| served.borrow().iter().filter(|(a, _)| *a == audio).count();
+    let (mut longest, mut waited, mut seen) = (0, 0, count(served));
+    for _ in 0..seconds {
+        sim.run_for(MICROS as u64);
+        let now = count(served);
+        waited = if now > seen { 0 } else { waited + 1 };
+        longest = longest.max(waited);
+        seen = now;
+    }
+    longest
+}
+
+fn play_across_a_period(window: i64, late: i64, places: usize) -> (Sim, Served) {
+    let packager = GoesBack::new(AST_US, window, 320, Change::NextPeriod { late });
+    let served = packager.served.clone();
+    let sim = Sim::new(
+        MPD_URL,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits().with_max_inflight_segments(places),
+        World::new(AST_US + 300 * SEGMENT_US + 120_000),
+        Box::new(packager),
+    );
+    (sim, served)
+}
+
+/// The next Period starts only once the one before it is done, so the segments its failing
+/// stream has left are not all tried first.
+#[test]
+fn a_period_that_ends_while_a_stream_fails_is_left() {
+    for places in [1, 2, 4] {
+        let (mut sim, served) = play_across_a_period(200, 0, places);
+        sim.fault = Some(Box::new(move |request, _, at| {
+            let down = AST_US + 310 * SEGMENT_US..AST_US + 370 * SEGMENT_US;
+            (request.url.contains("/audio/") && request.url.ends_with(".m4s") && down.contains(&at))
+                .then(|| Outcome::Resp(HttpResp::status(503)))
+        }));
+        let silence = longest_silence(&mut sim, &served, false, 200);
+        println!("{places} places: {silence} s without video");
+        assert!(silence <= 20, "{places} places: {silence} s without video");
+        assert!(longest_silence(&mut sim, &served, true, 40) <= 10);
+        no_fatal(&sim);
+    }
+}
+
+/// The Period before it has left the MPD when the next one is announced.
+#[test]
+fn a_period_announced_after_the_window_of_the_last_one_is_played() {
+    for (window, late) in [(3, 5), (3, 10), (8, 4)] {
+        let (mut sim, served) = play_across_a_period(window, late, 4);
+        sim.run_for(200 * MICROS as u64);
+        let last = served.borrow().iter().map(|(_, s)| *s).max();
+        assert!(last > Some(390), "window {window}, late {late}: {last:?}");
+        no_fatal(&sim);
     }
 }
 
 /// A segment whose request timed out about when it left the window is given up as expired, with a
 /// discontinuity, and then asked for again and played: nothing is missing.
 #[test]
-#[ignore = "#5275: a discontinuity for a segment that is played; the fix belongs in client/engine"]
 fn a_stream_that_loses_nothing_has_no_discontinuity() {
     let report = outage(Addressing::TimelineTime, &[VIDEO], 10, How::Hang);
     let missing = [AUDIO, VIDEO].map(|lane| report.missing(lane));

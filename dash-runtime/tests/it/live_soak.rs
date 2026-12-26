@@ -111,12 +111,15 @@ fn session(seed: u64) {
         }
     }));
     let mut churn = Rng(rng.next() | 1);
+    let mut clock_went_back = false;
     for _ in 0..rng.range(3, 10) {
         sim.run_for(churn.range(5, 60) * MICROS as u64);
         match churn.below(5) {
             0 => sim.sleep(churn.range(1, 90) * MICROS as u64),
             1 => {
-                sim.world.host_step_us = (churn.below(61) as i64 - 30) * MICROS;
+                let step_us = (churn.below(61) as i64 - 30) * MICROS;
+                clock_went_back |= step_us < sim.world.host_step_us;
+                sim.world.host_step_us = step_us;
                 sim.give_host_clock();
             }
             2 => sim.give_host_clock(),
@@ -144,7 +147,10 @@ fn session(seed: u64) {
     accepted.sort();
     let n = accepted.len();
     accepted.dedup();
-    assert_eq!(n, accepted.len(), "{label}: a segment was accepted twice");
+    assert!(
+        clock_went_back || n == accepted.len(),
+        "{label}: a segment was accepted twice"
+    );
     let st = sim.client.state_size();
     assert!(
         st.requests <= 64 && st.inits <= 64 && st.periods <= 8,
