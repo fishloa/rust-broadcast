@@ -222,13 +222,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-More: [`examples/build_and_parse_pat.rs`](examples/build_and_parse_pat.rs),
-[`examples/list_services.rs`](examples/list_services.rs),
-[`examples/service_list.rs`](examples/service_list.rs) (channel list with LCNs),
-[`examples/epg_now_next.rs`](examples/epg_now_next.rs),
-[`examples/si_mux.rs`](examples/si_mux.rs),
-[`examples/carousel_module.rs`](examples/carousel_module.rs),
-[`examples/private_descriptor.rs`](examples/private_descriptor.rs)
+More: [`examples/build_and_parse_pat.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/build_and_parse_pat.rs),
+[`examples/list_services.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/list_services.rs),
+[`examples/service_list.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/service_list.rs) (channel list with LCNs),
+[`examples/epg_now_next.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/epg_now_next.rs),
+[`examples/si_mux.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/si_mux.rs),
+[`examples/carousel_module.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/carousel_module.rs),
+[`examples/private_descriptor.rs`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/examples/private_descriptor.rs)
 (`cargo run -p dvb-si --example <name>`), and the [`dvb-tools`](https://crates.io/crates/dvb-tools) CLI
 (`dvb-tools dump file.ts --json`) for a complete analyser built on this crate.
 
@@ -370,12 +370,12 @@ every layout are indexed in `private/specs-verified/dvb/dvb-si/`.
 
 ## Upgrading
 
-[`MIGRATION-4.0.md`](MIGRATION-4.0.md) (3.x → 4.0: `*Section` names, `AnyTableSection`,
-`table_section()`, multi-section collection), [`MIGRATION-3.1.md`](MIGRATION-3.1.md),
-[`MIGRATION-2.0.md`](MIGRATION-2.0.md); per-release detail in [`CHANGELOG.md`](CHANGELOG.md).
+[`MIGRATION-4.0.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/MIGRATION-4.0.md) (3.x → 4.0: `*Section` names, `AnyTableSection`,
+`table_section()`, multi-section collection), [`MIGRATION-3.1.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/MIGRATION-3.1.md),
+[`MIGRATION-2.0.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/MIGRATION-2.0.md); per-release detail in [`CHANGELOG.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/CHANGELOG.md).
 
 ## MSRV and licence
 
 MSRV **1.95.0** (the workspace `rust-version`; CI tests it). Licensed under either of MIT or
 Apache-2.0, at your option. The vendored TSDuck registry data in `registries/` is BSD-2-Clause
-(see [`registries/README.md`](registries/README.md)).
+(see [`registries/README.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/registries/README.md)).

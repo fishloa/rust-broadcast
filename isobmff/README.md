@@ -76,7 +76,7 @@ serialize round-trip is byte-identical.
 ## Coverage and evidence
 
 Typed-box registry, MP4RA partitions, tier evidence and unregistered codes:
-[isobmff/docs/COVERAGE.md](docs/COVERAGE.md). Codes marked *spec-only* are typed from a
+[isobmff/docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/COVERAGE.md). Codes marked *spec-only* are typed from a
 held final specification alone, with no real file available to verify them against.
 
 ## Spec citations
