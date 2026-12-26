@@ -31,7 +31,7 @@
 //! refuses a segment with a track its `Representation` does not name, so each
 //! audio and video track of such a program is an `AdaptationSet` of its own,
 //! whose resources (`track-{id}-init-1-….mp4`, `track-{id}-seg-1-<N>.m4s`) are
-//! that one track of the shared segments ([`crate::origin::track`]).
+//! that one track of the shared segments (`crate::origin::track`).
 //!
 //! A program whose segments hold one track is served as it is: one
 //! `Representation`, from the program's recorded

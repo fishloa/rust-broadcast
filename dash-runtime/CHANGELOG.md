@@ -12,7 +12,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
-- `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`TrackRates`); it was always `1` (#5276).
+- `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`; a host that serves single tracks calls `TrackRates::measure_tracks` for each segment); it was always `1` (#5276).
 - A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
 - Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).
 - A packager that comes back with another `@timescale`, or with another media time origin and `@presentationTimeOffset`, in the same Period no longer stops the presentation, and a `Period@start` that moves together with its times no longer stalls it (#5252).

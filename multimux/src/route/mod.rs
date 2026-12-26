@@ -1129,7 +1129,8 @@ impl ProgramServing {
         let parts = self.trunk.parts_in_segment(open);
         let duration = parts.iter().map(|part| part.duration).sum();
         let bytes: Vec<Bytes> = parts.into_iter().map(|part| part.bytes).collect();
-        rates.estimate(&bytes.concat(), duration);
+        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+        rates.estimate(&bytes.concat(), duration, &limits);
     }
 
     pub(crate) fn subtitle_servings(&self) -> Vec<SubtitleServing> {
@@ -1297,7 +1298,14 @@ impl ProgramServing {
     pub(crate) fn dash_window_segments(&self) -> Vec<DashWindowSegment> {
         {
             let mut cursor = self.dash_cursor.lock();
-            let mut items = std::iter::from_fn(|| cursor.poll());
+            let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+            let mut items = std::iter::from_fn(|| cursor.poll()).inspect(|item| {
+                if let media_plane::trunk::SegmentCursorItem::Segment(entry) = item {
+                    self.dash
+                        .rates()
+                        .measure_tracks(&entry.bytes, entry.duration, &limits);
+                }
+            });
             self.dash
                 .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
         }

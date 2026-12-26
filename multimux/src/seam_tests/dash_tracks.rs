@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
-use test_fixtures::process::{output_bounded, scratch_dir, tool_available};
+use test_fixtures::process::{output_bounded, scratch_dir, tool, tool_available};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4};
 
 use crate::support::listener::bind_tcp;
@@ -152,7 +152,7 @@ fn assert_decodes(name: &str, bytes: &[u8], kind: &str) {
     let dir = scratch_dir("dash-tracks");
     let file = dir.join("track.mp4");
     std::fs::write(&file, bytes).expect("write");
-    let mut command = std::process::Command::new("ffmpeg");
+    let mut command = std::process::Command::new(tool("ffmpeg"));
     command.args(["-v", "error", "-xerror", "-i"]);
     command.arg(&file).args(["-map", "0", "-f", "null", "-"]);
     let output = output_bounded(&mut command, DEADLINE).expect("ffmpeg");

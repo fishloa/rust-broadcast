@@ -542,12 +542,12 @@ mod tests {
             .render()
             .lines()
             .find(|l| {
-                l.starts_with(crate::prometheus::SOURCE_FAILURES_TOTAL) && l.contains("refused\"")
+                l.starts_with(crate::prometheus::SOURCE_FAILURES_TOTAL)
+                    && l.contains("route=\"refused\"")
             })
             .map(str::to_owned)
             .expect("the failure is counted");
         assert!(line.contains("cause=\"login_refused\""), "{line}");
-        assert!(line.contains("route=\"refused\""), "{line}");
 
         handle.set_health(crate::route::HealthState::Live);
         assert_eq!(handle.source_error(), None);

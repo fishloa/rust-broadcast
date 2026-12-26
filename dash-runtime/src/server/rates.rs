@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use broadcast_core::Profile;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::NANOS_PER_SEC;
 use broadcast_dash::Mpd;
+use isobmff::Limits;
 use isobmff::track_select::segment_track_sizes;
 
 use super::lock;
@@ -28,48 +28,47 @@ const SHORTEST_MEASURED_DIVISOR: u32 = 2;
 /// every MPD update (ISO/IEC 23009-1 §5.3.5.2: a client that buffered
 /// `@minBufferTime` can play on at this rate).
 #[derive(Debug, Default)]
-pub struct TrackRates(Mutex<Measured>);
+pub struct TrackRates(Mutex<Rates>);
+
+#[derive(Debug, Default, Clone)]
+struct Rates {
+    closed: Measured,
+    estimate: Measured,
+}
 
 #[derive(Debug, Default, Clone)]
 struct Measured {
     longest: Duration,
     whole: Option<u64>,
     tracks: BTreeMap<TrackId, u64>,
-    estimated: bool,
 }
 
 impl TrackRates {
-    /// Takes one closed segment into account.
-    pub fn measure(&self, segment: &[u8], duration: Duration) {
-        if segment.is_empty() || duration.is_zero() {
-            return;
-        }
-        let mut measured = lock(&self.0);
-        if measured.estimated {
-            *measured = Measured::default();
-        }
-        measured.add(segment, duration);
+    /// Takes one closed segment into account, as a whole.
+    pub(super) fn measure(&self, segment: &[u8], duration: Duration) {
+        lock(&self.0).closed.add(segment, duration);
     }
 
-    /// Takes the finished parts of the first segment into account, while no
-    /// segment has closed: an estimate the first closed segment replaces.
-    pub fn estimate(&self, parts: &[u8], duration: Duration) {
-        let mut measured = lock(&self.0);
-        let closed = measured.whole.is_some() && !measured.estimated;
-        if closed || parts.is_empty() || duration.is_zero() {
-            return;
-        }
-        *measured = Measured {
-            estimated: true,
-            ..Measured::default()
-        };
-        measured.add(parts, duration);
+    /// Takes the tracks of one closed segment into account, reading its
+    /// fragments under `limits`. The host calls it for every segment it hands
+    /// to [`DashState::drain`](super::DashState::drain) of a program whose
+    /// tracks it serves one by one.
+    pub fn measure_tracks(&self, segment: &[u8], duration: Duration, limits: &Limits) {
+        lock(&self.0).closed.add_tracks(segment, duration, limits);
+    }
+
+    /// Takes the finished parts of the first segment into account: an estimate
+    /// that stands until a segment closes.
+    pub fn estimate(&self, parts: &[u8], duration: Duration, limits: &Limits) {
+        let mut estimate = Measured::default();
+        estimate.add(parts, duration);
+        estimate.add_tracks(parts, duration, limits);
+        lock(&self.0).estimate = estimate;
     }
 
     /// Whether a closed segment was measured.
     pub fn is_measured(&self) -> bool {
-        let measured = lock(&self.0);
-        measured.whole.is_some() && !measured.estimated
+        lock(&self.0).closed.whole.is_some()
     }
 
     /// Goes on from the rates of the program this one replaces.
@@ -80,23 +79,39 @@ impl TrackRates {
 
     /// The highest rate of a whole segment, bits per second.
     pub fn whole(&self) -> Option<u64> {
-        lock(&self.0).whole
+        let rates = lock(&self.0);
+        rates.closed.whole.or(rates.estimate.whole)
     }
 
     /// The highest rate of `track`, bits per second.
     pub fn track(&self, track: TrackId) -> Option<u64> {
-        lock(&self.0).tracks.get(&track).copied()
+        let rates = lock(&self.0);
+        let of = |measured: &Measured| measured.tracks.get(&track).copied();
+        of(&rates.closed).or_else(|| of(&rates.estimate))
     }
 }
 
 impl Measured {
-    fn add(&mut self, segment: &[u8], duration: Duration) {
+    fn lasting(&mut self, duration: Duration) -> Duration {
         self.longest = self.longest.max(duration);
-        let lasting = duration.max(self.longest / SHORTEST_MEASURED_DIVISOR);
+        duration.max(self.longest / SHORTEST_MEASURED_DIVISOR)
+    }
+
+    fn add(&mut self, segment: &[u8], duration: Duration) {
+        if segment.is_empty() || duration.is_zero() {
+            return;
+        }
+        let lasting = self.lasting(duration);
         let whole = u64::try_from(segment.len()).unwrap_or(u64::MAX);
         raise(self.whole.get_or_insert(0), rate(whole, lasting));
-        let limits = isobmff::Limits::for_profile(Profile::Server);
-        for (track, bytes) in segment_track_sizes(segment, &limits).unwrap_or_default() {
+    }
+
+    fn add_tracks(&mut self, segment: &[u8], duration: Duration, limits: &Limits) {
+        if segment.is_empty() || duration.is_zero() {
+            return;
+        }
+        let lasting = self.lasting(duration);
+        for (track, bytes) in segment_track_sizes(segment, limits).unwrap_or_default() {
             raise(self.tracks.entry(track).or_default(), rate(bytes, lasting));
         }
     }
@@ -161,12 +176,13 @@ mod tests {
 
     #[test]
     fn a_closed_segment_replaces_the_estimate() {
+        let limits = Limits::for_profile(broadcast_core::Profile::Server);
         let rates = TrackRates::default();
-        rates.estimate(&[0; 900], SECOND);
+        rates.estimate(&[0; 900], SECOND, &limits);
         assert_eq!((rates.whole(), rates.is_measured()), (Some(7200), false));
         rates.measure(&[0; 100], SECOND);
         assert_eq!((rates.whole(), rates.is_measured()), (Some(800), true));
-        rates.estimate(&[0; 900], SECOND);
+        rates.estimate(&[0; 900], SECOND, &limits);
         assert_eq!(rates.whole(), Some(800));
     }
 }
