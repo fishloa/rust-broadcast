@@ -39,6 +39,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use broadcast_core::damage::{Damage, DamageError, DamageKind, DamagePolicy, Severity};
 use broadcast_core::ids::TrackId;
+use broadcast_core::impl_spec_display;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
@@ -139,6 +140,20 @@ pub enum Timeline {
     /// Both the decode time and the sequence number went back.
     StartsAgain,
 }
+
+impl Timeline {
+    /// The lowercase label of this relation.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Timeline::Continues => "continues",
+            Timeline::Jumps => "jumps",
+            Timeline::StartsAgain => "starts again",
+        }
+    }
+}
+
+impl_spec_display!(Timeline);
 
 /// The start of a segment, kept until its first `moof` is whole, for a host
 /// that must know the [`Timeline`] before it begins the segment
