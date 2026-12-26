@@ -144,3 +144,7 @@ pub use ebml::{ElementHeader, ElementId, VintSize};
 pub use error::{Error, Result};
 pub use limits::Limits;
 pub use matroska::Element;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
