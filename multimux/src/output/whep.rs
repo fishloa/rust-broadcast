@@ -298,6 +298,8 @@ struct ParsedWhepOffer {
     /// The offer's `a=setup` value (`"active"`/`"passive"`/`"actpass"`), if
     /// present — drives `webrtc_runtime::offer::negotiate_setup`.
     setup: Option<String>,
+    /// The SSRCs the offer names (`a=ssrc`), which always have a place.
+    ssrcs: Vec<u32>,
     /// The offer's other media sections, which the answer declines in place.
     declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
     /// The payload type this route will answer with: the first `m=video`
@@ -315,6 +317,7 @@ fn parse_whep_offer(offer: &str) -> Result<ParsedWhepOffer> {
     let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
         .map_err(|e| MultimuxError::Sdp(format!("whep: {e}").into()))?;
     Ok(ParsedWhepOffer {
+        ssrcs: parsed.announced_ssrcs().collect(),
         remote_ufrag: parsed.remote_ufrag,
         remote_pwd: parsed.remote_pwd,
         remote_fingerprint: parsed.remote_fingerprint,
@@ -722,7 +725,7 @@ async fn whep_post_inner(
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whep: build media transport: {e}"),
     })?;
-    media.announce_ssrcs(parsed.announced_ssrcs());
+    media.announce_ssrcs(parsed.ssrcs.iter().copied());
 
     let Some((attachment, inbound)) = shared.attach(&local_ice_ufrag, &local_ice_pwd) else {
         return Ok(axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response());
