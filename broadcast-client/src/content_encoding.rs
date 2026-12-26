@@ -16,6 +16,7 @@ use http::{HeaderMap, HeaderValue};
 const IDENTITY: &str = "identity";
 const X_GZIP: &str = "x-gzip";
 const GZIP: &str = "gzip";
+const ZSTD: &str = "zstd";
 const X_COMPRESS: &str = "x-compress";
 const COMPRESS: &str = "compress";
 
@@ -126,8 +127,10 @@ fn begins_like_media(bytes: &[u8]) -> Sniff {
 }
 
 /// Whether `body` (the bytes received so far) is in the `declared` coding. A gzip, zstd or (for
-/// `deflate`) zlib header says so; any other body is encoded when it does not begin like a
-/// playlist, manifest, TS, ISO BMFF, ID3, ADTS, WebVTT or the like. A body too short to tell is
+/// `deflate`) zlib header says so. A body declared gzip or zstd without that header was decoded by
+/// the host, whatever it holds (a key, an encrypted segment). Of any other coding, which has no
+/// header of its own, a body is encoded when it does not begin like a playlist, manifest, TS,
+/// ISO BMFF, ID3, ADTS, WebVTT or the like. A body too short to tell is
 /// [`Sniff::Undecided`] until more arrives.
 pub(crate) fn sniff(declared: &str, body: &[u8]) -> Sniff {
     let Some(&first) = body.first() else {
@@ -140,6 +143,9 @@ pub(crate) fn sniff(declared: &str, body: &[u8]) -> Sniff {
         || body.len() < GZIP_MAGIC.len() && GZIP_MAGIC.starts_with(body)
     {
         return Sniff::Undecided;
+    }
+    if declared == GZIP || declared == ZSTD {
+        return Sniff::Plain;
     }
     if declared == "deflate" {
         match body.get(1) {
@@ -171,6 +177,17 @@ mod tests {
             );
         }
         headers
+    }
+
+    #[test]
+    fn a_key_the_host_decoded_from_gzip_or_zstd_is_plain() {
+        let key = [
+            0x9E, 0x37, 0x79, 0xB9, 0x7F, 0x4A, 0x7C, 0x15, 1, 2, 3, 4, 5, 6, 7, 8,
+        ];
+        for coding in ["gzip", "zstd"] {
+            assert_eq!(sniff(coding, &key), Sniff::Plain, "{coding}");
+        }
+        assert_eq!(sniff("br", &key), Sniff::Encoded);
     }
 
     #[test]
@@ -256,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_scrambled_body_is_encoded_and_a_short_start_waits() {
-        for declared in ["br", "deflate", "gzip", "zstd"] {
+        for declared in ["br", "deflate"] {
             assert_eq!(sniff(declared, &scrambled(PLAYLIST)), Sniff::Encoded);
         }
         assert_eq!(sniff("br", b"#EX"), Sniff::Undecided);
