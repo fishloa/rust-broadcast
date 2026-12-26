@@ -409,13 +409,6 @@ impl TrackSet {
         jumps
     }
 
-    /// Are the steps of `id` known to be short?
-    pub(crate) fn is_dense(&self, id: u32) -> bool {
-        self.v
-            .iter()
-            .any(|t| t.id == id && t.short_steps >= DENSE_STEPS)
-    }
-
     /// Where `end` of `id` would be without the jumps of the track since the
     /// fill started. `None` without a jump.
     pub(crate) fn unjumped(&self, id: u32, end: Clock27) -> Option<Clock27> {

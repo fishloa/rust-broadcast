@@ -369,9 +369,7 @@ impl BufferController {
         } else {
             self.restart_pending_fill();
         }
-        if !self.media_ref.is_some_and(|r| self.tracks.is_dense(r)) {
-            self.media_ref = Some(track);
-        }
+        self.media_ref = Some(track);
     }
 
     /// A track taking over the PCR-less feed starts a fresh baseline: its
