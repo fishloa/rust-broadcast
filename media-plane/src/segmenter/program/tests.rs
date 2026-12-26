@@ -117,6 +117,7 @@ pub(crate) mod segmenter_tests {
             track_generation: trunk.track_generation(),
             published_tracks: trunk.tracks(),
             reported_break: false,
+            opened_by_break: BTreeSet::new(),
             realign: Realign::new(Some(test_timeline_jump()), 1),
             long_sample: None,
             usual_ticks: None,

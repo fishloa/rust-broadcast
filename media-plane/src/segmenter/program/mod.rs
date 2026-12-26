@@ -940,6 +940,8 @@ pub struct ProgramSegmenter {
     /// The source said that its timeline breaks: the next sample of the watched
     /// track opens the new one, whatever its time.
     reported_break: bool,
+    /// The segments that breaks opened, each until its first part is queued.
+    opened_by_break: BTreeSet<u32>,
     realign: Realign,
     /// A sample of the watched track that lasts longer than a jump, until the
     /// next one shows whether it does or the source's timeline jumped (a
@@ -1554,6 +1556,7 @@ impl ProgramSegmenter {
             track_generation,
             published_tracks,
             reported_break: false,
+            opened_by_break: BTreeSet::new(),
             realign: Realign::new(
                 config.timeline_jump,
                 config.limits.pending.max_samples.get(),
@@ -1974,6 +1977,11 @@ impl ProgramSegmenter {
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
+        if let AnySegmenter::Fmp4(seg) = &self.seg {
+            let (_, opened) = seg.next_sequence_numbers();
+            self.opened_by_break.insert(opened);
+            self.mark_renditions(opened);
+        }
         // The manifest discontinuity the players see is the same event in the
         // segmenter's own vocabulary; `pump` turns this into the report a host
         // that counts what viewers missed reads.
@@ -2375,14 +2383,18 @@ impl ProgramSegmenter {
         for (index, segment) in segments.iter().enumerate() {
             let seq = segment.segment_seq.value();
             self.remember_leader_duration(seq, segment.duration);
-            if segment.discontinuous || (index == 0 && self.mark_next_discontinuous) {
-                for follower in &mut self.followers {
-                    follower.mark_discontinuous(seq);
-                }
-                for follower in &mut self.subtitle_followers {
-                    follower.mark_discontinuous(seq);
-                }
+            if index == 0 && self.mark_next_discontinuous {
+                self.mark_renditions(seq);
             }
+        }
+    }
+
+    fn mark_renditions(&mut self, seq: u32) {
+        for follower in &mut self.followers {
+            follower.mark_discontinuous(seq);
+        }
+        for follower in &mut self.subtitle_followers {
+            follower.mark_discontinuous(seq);
         }
     }
 
@@ -2430,7 +2442,11 @@ impl ProgramSegmenter {
 
     /// Queue one part, converting it to the `Trunk`'s [`PartEntry`] shape.
     fn queue_part(&mut self, part: PartInfo) {
-        self.publish_without_blocking(PendingPublish::Part(part_entry(part)), self.now);
+        let discontinuous = self.opened_by_break.remove(&part.segment_seq);
+        self.publish_without_blocking(
+            PendingPublish::Part(part_entry(part).with_discontinuous(discontinuous)),
+            self.now,
+        );
     }
 
     /// Queue one closed segment, converting it to the `Trunk`'s

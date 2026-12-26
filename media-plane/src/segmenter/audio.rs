@@ -489,8 +489,10 @@ impl AudioFollower {
     }
 
     fn queue_part(&mut self, part: PartInfo) {
-        self.pending
-            .push_back(PendingPublish::Part(part_entry(part)));
+        let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&part.segment_seq);
+        self.pending.push_back(PendingPublish::Part(
+            part_entry(part).with_discontinuous(discontinuous),
+        ));
     }
 
     fn queue_segment(&mut self, bytes: Vec<u8>, seq: u32, duration: Duration) {

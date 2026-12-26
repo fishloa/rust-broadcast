@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use broadcast_client::{Action, Config, ConnId, Event, Session, SourceKind};
 use broadcast_common::clock33;
-use broadcast_core::damage::DamageKind;
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::ingress::{HandshakePolicy, IngestDriver};
@@ -39,6 +39,8 @@ const BEFORE: usize = 8;
 const AFTER: usize = 8;
 const WINDOW: usize = 32;
 const RING: usize = 1 << 14;
+/// What [`Rig::opened_only`] delivers of the new timeline.
+const OPENED_US: i64 = 1_200_000;
 const UNIX_START_S: i64 = 1_800_000_000;
 
 /// One closed group of pictures and the audio beside it, on the source's own timeline.
@@ -59,8 +61,13 @@ fn to_ticks(us: i64, timescale: u32) -> i64 {
     i64::try_from(i128::from(us) * i128::from(timescale) / i128::from(SECOND_US)).expect("fits")
 }
 
-/// The committed capture in chunks of about two seconds, each from a key frame to the next but one.
-fn chunks() -> Vec<Chunk> {
+/// The committed capture in chunks of about three seconds, each from a key frame to the next but one.
+fn chunks() -> &'static [Chunk] {
+    static CHUNKS: std::sync::OnceLock<Vec<Chunk>> = std::sync::OnceLock::new();
+    CHUNKS.get_or_init(cut_chunks)
+}
+
+fn cut_chunks() -> Vec<Chunk> {
     let media = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
     let video = media
         .tracks
@@ -227,11 +234,24 @@ struct Turn {
     jump_s: i64,
     /// How long the source gives nothing.
     silence_s: u64,
+    /// How much later the audio comes than the video beside it, for [`Pull::Events`].
+    audio_late_us: i64,
+}
+
+impl Turn {
+    const fn new(name: &'static str, jump_s: i64, silence_s: u64) -> Self {
+        Self {
+            name,
+            jump_s,
+            silence_s,
+            audio_late_us: 0,
+        }
+    }
 }
 
 struct Origin {
     pull: Pull,
-    chunks: Vec<Chunk>,
+    chunks: &'static [Chunk],
     turn: Turn,
 }
 
@@ -382,10 +402,11 @@ impl Origin {
             out.push_str(&format!(
                 "<AdaptationSet contentType=\"{mime}\" mimeType=\"{mime}/mp4\" \
                  segmentAlignment=\"true\" startWithSAP=\"1\"><Representation id=\"{id}\" \
-                 codecs=\"{codecs}\" bandwidth=\"90000\"><SegmentTemplate timescale=\"{scale}\" \
+                 codecs=\"{codecs}\" bandwidth=\"90000\"><SegmentTemplate startNumber=\"{}\" timescale=\"{scale}\" \
                  presentationTimeOffset=\"{}\" \
                  initialization=\"{id}-init.mp4\" media=\"{id}-$Time$.m4s\"><SegmentTimeline>\
                  {lines}</SegmentTimeline></SegmentTemplate></Representation></AdaptationSet>",
+                listed.start + 1,
                 to_ticks(zero_us, scale)
             ));
         }
@@ -454,7 +475,8 @@ struct Rig {
     now_us: u64,
     body: Option<ConnId>,
     sent: usize,
-    log: Vec<String>,
+    /// The delivery that brings the jump stops shortly after it.
+    opened_only: bool,
 }
 
 impl Rig {
@@ -505,7 +527,7 @@ impl Rig {
             now_us: 0,
             body: None,
             sent: 0,
-            log: Vec::new(),
+            opened_only: false,
         }
     }
 
@@ -513,8 +535,10 @@ impl Rig {
         Instant::from_micros(self.now_us)
     }
 
-    fn perform(&mut self) {
+    fn perform(&mut self) -> bool {
+        let mut any = false;
         while let Some(action) = self.session.poll(self.now()) {
+            any = true;
             match action {
                 Action::HttpRequest { conn, url, .. } => {
                     let headers = http::HeaderMap::new();
@@ -526,12 +550,6 @@ impl Rig {
                         continue;
                     }
                     let answer = self.origin.serve(url.as_str(), self.now_us);
-                    self.log.push(format!(
-                        "{} {} {}",
-                        self.now_us / 1000,
-                        url.path(),
-                        answer.as_ref().map_or(0, Vec::len)
-                    ));
                     let status = answer
                         .as_ref()
                         .map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
@@ -548,22 +566,11 @@ impl Rig {
                 other => panic!("not an action of this rig: {other:?}"),
             }
         }
+        any
     }
 
     async fn deliver(&mut self) {
         while let Some(event) = self.session.next_event() {
-            match &event {
-                Event::Discontinuity => self
-                    .log
-                    .push(format!("{} s discontinuity", self.now_us / SECOND_US)),
-                Event::Error { kind, .. } => self
-                    .log
-                    .push(format!("{} s {kind:?}", self.now_us / SECOND_US)),
-                Event::Status(status) => self
-                    .log
-                    .push(format!("{} s {status:?}", self.now_us / SECOND_US)),
-                _ => {}
-            }
             self.driver.feed(event, self.now());
         }
         advance_route(&mut self.driver, &self.route, &mut self.progress).await;
@@ -579,36 +586,64 @@ impl Rig {
                 (Pull::TsHttp, Some(conn)) => {
                     self.session.on_data(conn, &ts_of(&media), self.now());
                 }
-                (Pull::Events, _) => self.push_events(index, &media),
+                (Pull::Events, _) => self.push_events(index),
                 _ => {}
             }
         }
     }
 
-    /// The events of an engine that gives samples in time order.
-    fn push_events(&mut self, index: usize, media: &Collected) {
+    /// The events of an engine that gives samples in time order and reports the jump; around it the
+    /// audio comes [`Turn::audio_late_us`] later than the video beside it.
+    fn push_events(&mut self, index: usize) {
         let now = self.now();
         if index == 0 {
-            let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
+            let tracks = &self.origin.chunks[0].media.tracks;
+            let specs = tracks.iter().map(|t| t.spec.clone()).collect();
             self.driver.feed(Event::Tracks(specs), now);
         }
-        if index == BEFORE {
-            self.driver.feed(Event::Discontinuity, now);
-        }
-        let mut samples: Vec<(i64, TrackId, Sample)> = Vec::new();
-        for track in &media.tracks {
-            let scale = track.spec.timescale.get();
-            for s in &track.samples {
-                samples.push((to_us(dts(s), scale), track.spec.track_id, s.clone()));
+        let together = match index + 1 {
+            BEFORE => return,
+            next if next == BEFORE + 1 => BEFORE - 1..next,
+            next => index..next,
+        };
+        let mut samples: Vec<(i64, bool, TrackId, Sample)> = Vec::new();
+        for chunk in together {
+            let offset_us = self.origin.offset_us(chunk);
+            let media = self.origin.chunks[chunk].shifted(offset_us);
+            for track in &media.tracks {
+                let scale = track.spec.timescale.get();
+                let late_us = if index == BEFORE && !track.spec.config.is_video() {
+                    self.origin.turn.audio_late_us
+                } else {
+                    0
+                };
+                samples.extend(track.samples.iter().map(|sample| {
+                    let at = to_us(dts(sample), scale) - offset_us + late_us;
+                    (at, chunk == BEFORE, track.spec.track_id, sample.clone())
+                }));
             }
         }
         samples.sort_by_key(|(at, ..)| *at);
-        for (_, track, sample) in samples {
+        if self.opened_only && index == BEFORE {
+            let jump = self.origin.chunks[..BEFORE]
+                .iter()
+                .map(|c| c.duration_us)
+                .sum::<i64>();
+            let first = samples_start_us(&self.origin.chunks[0].media);
+            samples.retain(|(at, ..)| *at < first + jump + OPENED_US);
+        }
+        let mut reported = index != BEFORE;
+        for (_, after, track, sample) in samples {
+            if after && !reported {
+                reported = true;
+                self.driver.feed(Event::Discontinuity, now);
+            }
+            let join = None;
             self.driver.feed(
                 Event::Sample {
                     track,
                     sample,
-                    join: None,
+                    join,
                 },
                 now,
             );
@@ -618,10 +653,13 @@ impl Rig {
     async fn run(&mut self) {
         let end = self.origin.ready_us(BEFORE + AFTER - 1) + 20 * SECOND_US;
         while self.now_us < end {
-            for _ in 0..64 {
-                self.perform();
+            loop {
+                let any = self.perform();
                 self.push_live();
                 self.deliver().await;
+                if !any {
+                    break;
+                }
             }
             let next_chunk = (LISTED..BEFORE + AFTER)
                 .map(|i| self.origin.ready_us(i))
@@ -637,23 +675,33 @@ impl Rig {
     }
 }
 
-fn route(container: Container, archive: Option<&std::path::Path>) -> Arc<RouteHandle> {
-    let route = RouteHandle::new(
-        RouteConfig::default()
-            .with_target_duration(Duration::from_secs(2))
-            .with_part_target(Duration::from_millis(500))
-            .with_window_segments(WINDOW),
-    )
-    .with_container(container);
-    Arc::new(match archive {
-        Some(root) => route.with_dvr(
-            crate::dvr::DvrConfig::default()
-                .with_enabled(true)
-                .with_archive_root(root.to_string_lossy().into_owned())
-                .with_retention_periods(16),
-        ),
-        None => route,
-    })
+fn route(container: Container, archive: &std::path::Path, split_audio: bool) -> Arc<RouteHandle> {
+    let mut config = RouteConfig::default()
+        .with_target_duration(Duration::from_secs(2))
+        .with_part_target(Duration::from_millis(500))
+        .with_window_segments(WINDOW);
+    if split_audio {
+        let rendition = hls_runtime::server::AudioRenditionDecl {
+            uri: "audio.m3u8".into(),
+            characteristics: Vec::new(),
+            group_id: "audio".into(),
+            name: "audio".into(),
+            language: "und".into(),
+            channels: None,
+            default: true,
+            autoselect: true,
+        };
+        let source = transmux::audio_profile::AudioTrackSelector::Index(0);
+        config = config
+            .with_audio_renditions(vec![rendition])
+            .with_audio_rendition_sources(vec![source]);
+    }
+    let dvr = crate::dvr::DvrConfig::default()
+        .with_enabled(true)
+        .with_archive_root(archive.to_string_lossy().into_owned())
+        .with_retention_periods(16);
+    let route = RouteHandle::new(config).with_container(container);
+    Arc::new(route.with_dvr(dvr))
 }
 
 fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
@@ -670,106 +718,254 @@ fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
     ]
 }
 
-const TURNS: [Turn; 6] = [
-    Turn {
-        name: "none",
-        jump_s: 0,
-        silence_s: 0,
-    },
-    Turn {
-        name: "forward-8s",
-        jump_s: 8,
-        silence_s: 0,
-    },
-    Turn {
-        name: "forward-8s-after-8s",
-        jump_s: 8,
-        silence_s: 8,
-    },
-    Turn {
-        name: "back-8s",
-        jump_s: -8,
-        silence_s: 0,
-    },
-    Turn {
-        name: "forward-1h",
-        jump_s: 3_600,
-        silence_s: 0,
-    },
-    Turn {
-        name: "back-1h",
-        jump_s: -3_600,
-        silence_s: 0,
-    },
+const NONE: Turn = Turn::new("none", 0, 0);
+const FORWARD: Turn = Turn::new("forward 8 s", 8, 0);
+/// As much time passes as the timeline moves: from the sample times alone, lost media.
+const FORWARD_LATE: Turn = Turn::new("forward 8 s after 8 s", 8, 8);
+const BACK: Turn = Turn::new("back 8 s", -8, 0);
+const FORWARD_HOUR: Turn = Turn::new("forward 1 h", 3_600, 0);
+const BACK_HOUR: Turn = Turn::new("back 1 h", -3_600, 0);
+
+const ALL: &[(Turn, bool)] = &[
+    (NONE, false),
+    (FORWARD, true),
+    (FORWARD_LATE, true),
+    (BACK, true),
+    (FORWARD_HOUR, true),
+    (BACK_HOUR, true),
+];
+/// A Smooth list that goes back by less than `max_copy_lag` cannot be told from an old copy, so that
+/// engine plays on when the new timeline has caught up; and a list that goes on after a pause is no
+/// jump to it.
+const SMOOTH: &[(Turn, bool)] = &[
+    (NONE, false),
+    (FORWARD, true),
+    (FORWARD_LATE, false),
+    (BACK, false),
+    (FORWARD_HOUR, true),
+    (BACK_HOUR, true),
+];
+/// Every pull, and whether the route marks each turn.
+const CASES: [(Pull, &[(Turn, bool)]); 6] = [
+    (Pull::HlsTs, ALL),
+    (Pull::HlsMarked, ALL),
+    (Pull::Dash, ALL),
+    (Pull::Smooth, SMOOTH),
+    (Pull::TsHttp, ALL),
+    (Pull::Events, ALL),
 ];
 
-const PULLS: [Pull; 6] = [
-    Pull::Dash,
-    Pull::HlsTs,
-    Pull::HlsMarked,
-    Pull::Smooth,
-    Pull::TsHttp,
-    Pull::Events,
-];
+/// The longest distance between two key frames of the capture that are a segment target apart.
+const LONGEST_S: f64 = 3.1;
 
-#[tokio::test]
-async fn survey() {
-    let keep = std::env::var("JUMP_SURVEY").ok();
-    for container in [Container::Fmp4, Container::MpegTs] {
-        for pull in PULLS {
-            for turn in TURNS {
-                let scratch = test_fixtures::process::scratch_dir("jump-survey");
-                let route = route(container, Some(&scratch));
-                let mut rig = Rig::new(pull, turn, Arc::clone(&route));
-                rig.run().await;
-                let mut streams = std::collections::HashMap::new();
-                streams.insert("cam".to_string(), (route.clone(), outputs(container)));
-                let app = crate::origin::router(Arc::new(crate::origin::AppState::new(streams)));
-                let mut line = format!("{container:?} {pull:?} {}:", turn.name);
-                for name in [
-                    "media.m3u8",
-                    "manifest.mpd",
-                    "manifest-ll.mpd",
-                    "Manifest",
-                    "catchup.m3u8",
-                ] {
-                    let (status, body) =
-                        crate::testutil::get_bytes(&app, &format!("/cam/{name}")).await;
-                    if status != StatusCode::OK {
-                        line.push_str(&format!(" {name}={status}"));
-                        continue;
-                    }
-                    let text = String::from_utf8(body).expect("text");
-                    let marks = if name.ends_with("m3u8") {
-                        text.lines()
-                            .filter(|l| *l == "#EXT-X-DISCONTINUITY")
-                            .count()
-                    } else {
-                        text.matches("<Period ").count().saturating_sub(1)
-                    };
-                    let longest = text
-                        .lines()
-                        .filter_map(|l| {
-                            l.strip_prefix("#EXTINF:")?
-                                .trim_end_matches(',')
-                                .parse::<f64>()
-                                .ok()
-                        })
-                        .fold(0.0, f64::max);
-                    line.push_str(&format!(
-                        " {name}={marks}/n{}/max{longest:.2}",
-                        text.matches("#EXTINF").count()
-                    ));
-                    if let Some(root) = &keep {
-                        let dir = std::path::Path::new(root)
-                            .join(format!("{container:?}-{pull:?}-{}", turn.name));
-                        std::fs::create_dir_all(&dir).expect("dir");
-                        std::fs::write(dir.join(name), text).expect("write");
-                    }
+/// The last part before a key frame of this capture is short with and without a jump: its pictures
+/// are reordered, and a part ends where the reordering does.
+const SHORT_PART: &str = "hls-part-duration-range";
+
+struct Served {
+    app: axum::Router,
+}
+
+impl Served {
+    fn new(route: &Arc<RouteHandle>, container: Container) -> Self {
+        let mut streams = std::collections::HashMap::new();
+        streams.insert("cam".to_string(), (Arc::clone(route), outputs(container)));
+        Self {
+            app: crate::origin::router(Arc::new(crate::origin::AppState::new(streams))),
+        }
+    }
+
+    async fn text(&self, name: &str) -> String {
+        let (status, body) = crate::testutil::get_bytes(&self.app, &format!("/cam/{name}")).await;
+        assert_eq!(status, StatusCode::OK, "GET {name}");
+        String::from_utf8(body).expect("text")
+    }
+
+    async fn playlist(&self, name: &str) -> broadcast_hls::MediaPlaylist {
+        let text = self.text(name).await;
+        let limits = test_harness::limits::hls();
+        let mut report = media_doctor::Report::with_cap(100);
+        media_doctor::check_hls_playlist(&text, &mut report, &limits);
+        let findings = report.findings().iter();
+        let findings: Vec<_> = findings.filter(|f| f.rule_id != SHORT_PART).collect();
+        assert!(findings.is_empty(), "{name}: {findings:?}\n{text}");
+        broadcast_hls::MediaPlaylist::parse(&text, &limits).expect("the playlist parses")
+    }
+
+    /// With `JUMP_DUMP` set, writes there what a player would fetch, for `mediastreamvalidator` and
+    /// `ffprobe`.
+    async fn dump(&self, case: &str, playlists: &[&str]) {
+        let Ok(root) = std::env::var("JUMP_DUMP") else {
+            return;
+        };
+        let dir = std::path::Path::new(&root).join(case.replace(' ', "-"));
+        std::fs::create_dir_all(&dir).expect("dir");
+        for name in playlists {
+            let text = self.text(name).await;
+            for line in text.lines() {
+                let uri = line
+                    .split_once("URI=\"")
+                    .and_then(|(_, rest)| rest.split('"').next())
+                    .or_else(|| (!line.starts_with('#') && !line.is_empty()).then_some(line));
+                let Some(uri) = uri.filter(|_| !line.contains("PRELOAD-HINT")) else {
+                    continue;
+                };
+                let (status, bytes) =
+                    crate::testutil::get_bytes(&self.app, &format!("/cam/{uri}")).await;
+                if status == StatusCode::OK {
+                    std::fs::write(dir.join(uri), bytes).expect("write");
                 }
-                eprintln!("{line}\n    {:?}", rig.log);
+            }
+            std::fs::write(dir.join(name), text).expect("write");
+        }
+    }
+}
+
+fn marked(playlist: &broadcast_hls::MediaPlaylist) -> Vec<usize> {
+    let segments = playlist.segments.iter().enumerate();
+    segments
+        .filter(|(_, s)| s.discontinuous)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn assert_periods(case: &str, xml: &str, periods: usize) {
+    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses");
+    assert_eq!(mpd.periods.len(), periods, "{case}:\n{xml}");
+    let mut start = Duration::ZERO;
+    for period in &mpd.periods {
+        assert_eq!(period.start, Some(start), "{case}: a hole:\n{xml}");
+        start += period.duration.unwrap_or_default();
+    }
+}
+
+fn assert_smooth_goes_forward(case: &str, xml: &str) {
+    let manifest =
+        broadcast_smooth::SmoothManifest::parse(xml, test_harness::limits::smooth_limits())
+            .expect("the Manifest parses");
+    for stream in &manifest.streams {
+        let chunks = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks");
+        for pair in chunks.windows(2) {
+            assert!(pair[1].0 > pair[0].0, "{case}: {chunks:?}");
+        }
+    }
+}
+
+async fn assert_every_output(container: Container) {
+    for (pull, turns) in CASES {
+        for (turn, jumps) in turns {
+            let case = format!("{container:?} {pull:?} {}", turn.name);
+            let scratch = test_fixtures::process::scratch_dir("pull-jump");
+            let route = route(container, &scratch, false);
+            Rig::new(pull, *turn, Arc::clone(&route)).run().await;
+            let served = Served::new(&route, container);
+            served.dump(&case, &["media.m3u8"]).await;
+            let marks = usize::from(*jumps);
+            let media = served.playlist("media.m3u8").await;
+            let at = marked(&media);
+            assert_eq!(at.len(), marks, "{case}: marks at {at:?}");
+            for segment in &media.segments {
+                let lasts = segment.duration.get();
+                assert!(lasts <= LONGEST_S, "{case}: a segment of {lasts} s");
+            }
+            if let [at] = at[..]
+                && pull == Pull::Events
+            {
+                let before: i64 = chunks()[..BEFORE].iter().map(|c| c.duration_us).sum();
+                let before = before as f64 / SECOND_US as f64;
+                let played: f64 = media.segments[..at].iter().map(|s| s.duration.get()).sum();
+                assert!(
+                    (played - before).abs() < 0.05,
+                    "{case}: the mark is {played} s in, the jump {before} s"
+                );
+            }
+            let archived = served.playlist("catchup.m3u8").await;
+            assert_eq!(marked(&archived).len(), marks, "{case}: catch-up");
+            if container == Container::Fmp4 {
+                assert_periods(&case, &served.text("manifest.mpd").await, marks + 1);
+                assert_periods(&case, &served.text("manifest-ll.mpd").await, marks + 1);
+                assert_smooth_goes_forward(&case, &served.text("Manifest").await);
             }
         }
     }
-    let _ = DamageKind::TimelineRepaired;
+}
+
+#[tokio::test]
+async fn a_jump_is_marked_once_on_every_fmp4_output() {
+    assert_every_output(Container::Fmp4).await;
+}
+
+#[tokio::test]
+async fn a_jump_is_marked_once_on_every_ts_output() {
+    assert_every_output(Container::MpegTs).await;
+}
+
+/// The separate audio rendition carries the mark on the segment with the same number and has media
+/// in every one, whether its samples cross the jump with the video, before it or after it.
+#[tokio::test]
+async fn a_separate_audio_rendition_is_marked_at_the_same_segment() {
+    for turn in [NONE, FORWARD, FORWARD_LATE, BACK, FORWARD_HOUR, BACK_HOUR] {
+        for audio_late_us in [0, -800_000, 800_000] {
+            let turn = Turn {
+                audio_late_us,
+                ..turn
+            };
+            let case = format!("audio {} late {audio_late_us}", turn.name);
+            let scratch = test_fixtures::process::scratch_dir("pull-jump-audio");
+            let route = route(Container::Fmp4, &scratch, true);
+            Rig::new(Pull::Events, turn, Arc::clone(&route)).run().await;
+            let served = Served::new(&route, Container::Fmp4);
+            served
+                .dump(&case, &["master.m3u8", "media.m3u8", "audio.m3u8"])
+                .await;
+            let video = served.playlist("media.m3u8").await;
+            let audio = served.playlist("audio.m3u8").await;
+            assert_eq!(
+                marked(&video).len(),
+                usize::from(turn.jump_s != 0),
+                "{case}"
+            );
+            assert_eq!(audio.msn, video.msn, "{case}");
+            assert!(
+                audio.segments.len() + 1 >= video.segments.len(),
+                "{case}: {} audio segments",
+                audio.segments.len()
+            );
+            assert_eq!(marked(&audio), marked(&video), "{case}");
+            for (index, (audio, video)) in audio.segments.iter().zip(&video.segments).enumerate() {
+                let (lasts, beside) = (audio.duration.get(), video.duration.get());
+                assert!(!audio.gap, "{case}: audio segment {index} is a gap");
+                assert!(
+                    (lasts - beside).abs() < 0.1,
+                    "{case}: audio segment {index} lasts {lasts} s beside {beside} s"
+                );
+            }
+        }
+    }
+}
+
+/// A low-latency player has the first parts of the new timeline before their segment closes, so
+/// the mark is there with them.
+#[tokio::test]
+async fn the_mark_comes_with_the_first_part_of_the_new_timeline() {
+    let scratch = test_fixtures::process::scratch_dir("pull-jump-open");
+    let route = route(Container::Fmp4, &scratch, true);
+    let mut rig = Rig::new(Pull::Events, BACK, Arc::clone(&route));
+    let served = Served::new(&route, Container::Fmp4);
+    rig.now_us = rig.origin.ready_us(BEFORE);
+    rig.opened_only = true;
+    rig.push_live();
+    rig.deliver().await;
+    for name in ["media.m3u8", "audio.m3u8"] {
+        let playlist = served.playlist(name).await;
+        let open = playlist.open_segment.as_ref().expect("an open segment");
+        assert!(
+            marked(&playlist).is_empty(),
+            "{name}: the new segment is open"
+        );
+        assert!(open.discontinuous, "{name}");
+    }
 }

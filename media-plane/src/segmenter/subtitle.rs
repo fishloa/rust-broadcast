@@ -601,13 +601,18 @@ impl SubtitleFollower {
         for item in ready {
             match item {
                 Ready::Part(part) => {
-                    self.pending.push_back(PendingPublish::Part(PartEntry::new(
-                        part.body.into_bytes(),
-                        SegmentSeq::new(u32::try_from(part.msn.value()).unwrap_or(u32::MAX)),
-                        PartIndex::new(part.part_index.value()),
-                        part.duration,
-                        true,
-                    )));
+                    let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
+                    let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&seq);
+                    self.pending.push_back(PendingPublish::Part(
+                        PartEntry::new(
+                            part.body.into_bytes(),
+                            SegmentSeq::new(seq),
+                            PartIndex::new(part.part_index.value()),
+                            part.duration,
+                            true,
+                        )
+                        .with_discontinuous(discontinuous),
+                    ));
                 }
                 Ready::Segment(segment) => {
                     let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
