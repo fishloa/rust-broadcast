@@ -10,8 +10,8 @@
 //! # `rtsps://` (TLS)
 //!
 //! The session only ever exchanges plaintext bytes; the host performs the TLS handshake
-//! (trusting the public-CA `webpki-roots` bundle via
-//! `rtsp_runtime::io::default_tls_client_config`). Gated behind this crate's `tls` feature
+//! (trusting the operating system's store, or the route's own CA file, and presenting its client
+//! certificate: [`RtspRoute::with_tls`]). Gated behind this crate's `tls` feature
 //! (default-on); with it disabled, an `rtsps://` route fails with a clear error naming the
 //! missing feature, never falling back to an unencrypted socket (issue #804).
 
@@ -34,7 +34,21 @@ pub struct RtspKind;
 
 impl PullKind for RtspKind {
     const ROUTE: &'static str = "RtspRoute";
-    type Extra = ();
+    type Extra = crate::config::RtspTlsSpec;
+
+    fn debug_extra(extra: &Self::Extra) -> Vec<(&'static str, &dyn std::fmt::Debug)> {
+        vec![("tls", extra)]
+    }
+}
+
+impl PullRoute<RtspKind> {
+    /// Sets how an `rtsps://` server is verified and what is presented to it. The files are read
+    /// for each connection; the default is the platform trust store and no client certificate.
+    #[must_use]
+    pub fn with_tls(mut self, tls: crate::config::RtspTlsSpec) -> Self {
+        self.extra = tls;
+        self
+    }
 }
 
 impl crate::source::pull_target::PullDrive for RtspKind {
@@ -66,15 +80,11 @@ pub async fn run_rtsp(
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> MultimuxError {
-    run_rtsp_with(
-        route,
-        trunk_config,
-        handshake,
-        route_handle,
-        cancel,
-        TlsHost::default(),
-    )
-    .await
+    let tls = match TlsHost::from_files(&route.extra) {
+        Ok(tls) => tls,
+        Err(reason) => return MultimuxError::Connect { reason },
+    };
+    run_rtsp_with(route, trunk_config, handshake, route_handle, cancel, tls).await
 }
 
 pub(crate) async fn run_rtsp_with(

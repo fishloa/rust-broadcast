@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime)
 [![docs.rs](https://img.shields.io/docsrs/playout-runtime)](https://docs.rs/playout-runtime)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT)
 
 Sans-IO **linear channel playout** (issue
 [#748](https://github.com/fishloa/rust-broadcast/issues/748)): a schedule model
@@ -10,6 +10,13 @@ Sans-IO **linear channel playout** (issue
 sources, and the SCTE-35 `splice_insert()` emission points a transition implies.
 The [crate-root guide](https://docs.rs/playout-runtime) has the quickstart, the
 `How do I...` task index, the module map and feature flags.
+
+## Install
+
+```toml
+[dependencies]
+playout-runtime = "0.10"
+```
 
 ## What it does / what it does not
 
@@ -179,10 +186,10 @@ Depends on `broadcast-common`, `broadcast-core`, `ssai-runtime` (splice-point co
 
 - SCTE-35 `splice_insert()`: ANSI/SCTE 35 2023r1 section 9.7.3, transcribed at
   the private repo (`private/specs-verified/scte/scte35-splice/`).
-- Splice-point conditioning: [`ssai-runtime`](../ssai-runtime), issue #929.
+- Splice-point conditioning: [`ssai-runtime`](https://github.com/fishloa/rust-broadcast/blob/main/ssai-runtime/README.md), issue #929.
 
 ## MSRV and licence
 
 MSRV 1.95.0. Licensed under either of
-[Apache License, Version 2.0](../LICENSE-APACHE) or
-[MIT license](../LICENSE-MIT) at your option.
+[Apache License, Version 2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) at your option.

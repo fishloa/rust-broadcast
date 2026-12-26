@@ -1,93 +1,101 @@
 # broadcast-matroska
 
-[![license](https://img.shields.io/crates/l/broadcast-matroska.svg)](#license)
+[![crates.io](https://img.shields.io/crates/v/broadcast-matroska.svg)](https://crates.io/crates/broadcast-matroska)
+[![docs.rs](https://img.shields.io/docsrs/broadcast-matroska)](https://docs.rs/broadcast-matroska)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
+[![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](#msrv)
 
-EBML (RFC 8794) and Matroska/WebM (RFC 9559) **element syntax** plus the
-sans-IO reader and writer over it, `no_std` + `alloc`, depending on
-`broadcast-core`, `thiserror` and `bytes` (optional `serde`).
-
-This crate is the element layer below the `transmux` muxing hub: it parses and
-serializes the EBML element framing (Element IDs, Element Data Sizes including
-the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload
-types, and every Matroska master and leaf element, including the `SimpleBlock`
-and `Block` header with all four lacing forms. A piece-at-a-time `Reader`
-answers byte demands and yields one Cluster header, one Block or one metadata
-unit at a time; a `Writer` emits the EBML header, Tracks, Clusters, Cues and the
-`Info.Duration` patch. It never knows the media IR or a codec bitstream.
-
-A file read and rewritten through this crate comes back byte for byte: the
-encoded width of every size and integer is preserved, child order is the file's
-order, and an element the crate does not name keeps its id and payload.
-
-## Coverage
-
-| Module | Elements |
-|---|---|
-| `ebml::vint` | Element ID (1–4 octets), Element Data Size (1–8 octets, known and unknown) |
-| `ebml::header` | element header, the size-driven element walker |
-| `ebml::scalar` | unsigned/signed integer, float (4/8), string, UTF-8, date, binary |
-| `ebml::document` | the EBML header (`EBMLVersion`, `DocType`, `DocTypeVersion`, …) |
-| `ebml::global` | `Void`, `CRC-32` |
-| `matroska::ids` | every Matroska element ID, its EBML type and its parent (RFC 9559 §5, §27.1) |
-| `matroska::element` | `Segment`, `SeekHead`/`Seek`, `Info`, `Tracks`/`TrackEntry` (`Video` with `Colour`/`Projection`, `Audio`, `ContentEncodings`), `Cluster`, `Cues`, `Chapters`, `Tags`, `Attachments`, and the rest of the registry |
-| `matroska::block` | `SimpleBlock` / `Block` (track VINT, relative timestamp, flags, none/Xiph/EBML/fixed lacing) |
-| `matroska::accessors` | typed field accessors (`track_type`, `pixel_width`, `cluster_position`, …) |
-| `matroska::statistics`, `matroska::types` | typed tag statistics (`Tag::statistics`, `Tags::statistics_for_track`) and the value types they share |
-| `reader::TrackInfo` | per-track codec delay and seek pre-roll in nanoseconds and the `is_content_encrypted` flag beside the codec identity |
-| `reader` | sans-IO reader: `step`/`supply`, `Info`/`Tracks`/`Cues`, one Block frame at a time, Cues seeking |
-| `writer` | sans-IO writer: EBML header, unknown-size `Segment`, Clusters, Cues, `Info.Duration` patch |
-| `driver` | blocking `FileReader`/`ForwardReader` (feature `std`) |
-| `limits` | hostile-input caps (`Limits`) for depth, element size, child/track/lace/Cues/Cluster counts and reads |
-
-## Tests
-
-The round-trip gate walks every committed fixture (`fixtures/mkv/*`, six files
-across H.264/HEVC, VP8/VP9 and Opus/Vorbis) to the end and re-serializes it
-byte for byte, element by element. Differentially, the reader reproduces
-`origin/main`'s `transmux::WebmDemux` track/sample counts, timestamps and
-sample-byte hashes through both drivers at several supply sizes, and the writer
-reproduces `transmux::MkvMuxStage`'s output length and hash byte for byte; both
-goldens are recorded with PROVENANCE (`fixtures/mkv/golden/PROVENANCE.md`). The fixtures are genuine ffmpeg `-c copy`
-remuxes of committed captures (see `fixtures/mkv/PROVENANCE.md`), so ffmpeg is
-the independent oracle for the frame bytes; the element syntax is pinned to the
-RFC 9559 transcription loaded from the private repo at test time.
-
-## Install
+Reads and writes Matroska and WebM files (EBML, RFC 8794; Matroska, RFC 9559) one Cluster header and one Block at a time, without loading the file.
 
 ```toml
 [dependencies]
-broadcast-matroska = "0.2.1"
+broadcast-matroska = "0.2"
+broadcast-core = "0.1"
 ```
 
-The default `std` feature links `std` and enables the blocking drivers (it
-also forwards `std` to `bytes` and `serde`); without it the crate is `no_std` +
-`alloc`. The optional `serde` feature derives `serde::Serialize` on the element
-types.
+## Quick start
 
-## Spec citations
+Open a WebM file, list its tracks and read every frame (the path is a file from this repository's `fixtures/`; use your own):
 
-- **EBML**: RFC 8794 (`private/specs-verified/ietf/specs/rfc8794_ebml.txt`) —
-  §4 VINT, §5 Element ID, §6 Element Data Size, §7 element types, §8 document
-  structure, §11.2 the EBML header, §11.3 global elements.
-- **Matroska**: RFC 9559 (`private/specs-verified/ietf/specs/rfc9559_matroska.txt`)
-  — §5 element definitions, §6 Segment, §11 timestamps, §12 Block structure,
-  §27.1 the element-ID registry. The demux-relevant subset is transcribed at
-  `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md`.
+```rust
+use std::fs::File;
+
+use broadcast_matroska::driver::{DriverStep, FileReader};
+use broadcast_matroska::reader::Mode;
+use broadcast_matroska::Limits;
+
+let limits = Limits::for_profile(broadcast_core::Profile::Server).with_max_cues(1_000_000);
+let file = File::open("../fixtures/mkv/vp9-opus.webm")?;
+let mut driver = FileReader::new(file, Mode::Strict, limits)?;
+
+let mut codecs = Vec::new();
+let mut frame = Vec::new();
+let mut frames = 0;
+loop {
+    match driver.step()? {
+        DriverStep::Tracks { tracks, .. } => {
+            codecs.extend(tracks.iter().map(|track| track.codec_id().to_owned()));
+        }
+        DriverStep::Block(block) => {
+            driver.read_frame(&block, &mut frame)?;
+            frames += 1;
+        }
+        DriverStep::Done => break,
+        _ => {}
+    }
+}
+assert_eq!(codecs, ["V_VP9", "A_OPUS"]);
+assert!(frames > 0);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## What it does
+
+- Types every element of RFC 9559 (`Segment`, `SeekHead`, `Info`, `Tracks`, `Cluster`, `Cues`, `Chapters`, `Tags`, `Attachments`) and the `SimpleBlock`/`Block` header with all four lacing forms.
+- Round-trips: a file read and rewritten comes back byte for byte (encoded widths and child order are kept; an element the crate does not name stays `Unknown` with its id and payload).
+- `reader::Reader` is sans-IO (`step`/`supply`); it finds unknown-size `Segment` and `Cluster` boundaries by sibling id, seeks through the Cues, and reports what it skipped as a `Warning`.
+- `writer::Writer` emits the EBML header, an unknown-size `Segment`, `SeekHead`, `Info`, `Tracks`, Clusters, `Cues` and the `Info.Duration` patch as `Write` values.
+- With `std`, `driver::FileReader` (seekable) and `driver::ForwardReader` (no seeking back) answer the reader's demands.
+- Every count, depth and size is checked against the caller's `Limits` first.
+
+Module table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md). How it is tested: [docs/TESTING.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md).
+
+## What it does not do
+
+- It knows element syntax only: no media model, no codec bitstream, no decoding. `transmux` builds those on top.
+- It does not mux or demux by itself into a media IR; `transmux::MatroskaDemux` and `MkvMuxStage` do.
+- Encrypted content is flagged (`TrackInfo::is_content_encrypted`) but not decrypted.
+
+## Standards
+
+| Standard | Edition | Scope | Status |
+|---|---|---|---|
+| RFC 8794 EBML | as published | §4 to §8, §11.2, §11.3 | Partial: the clauses the module docs cite |
+| RFC 9559 Matroska | as published | §5, §6, §11, §12, §27.1 | Partial: the element registry and the demux and mux subset |
+
+Citations by clause: [docs/README.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md).
+
+## Feature flags
+
+| Feature | Default | Enables | Needs `std` |
+|---|---|---|---|
+| `std` | yes | The blocking `driver`; forwards `std` to `bytes`, `serde`, `thiserror`, `broadcast-core` | yes |
+| `serde` | no | `serde::Serialize` on the element types | no |
+
+Without `std` the crate is `no_std` + `alloc`; `broadcast-matroska` is in the CI bare-metal build list.
 
 ## Examples
 
-```text
-cargo run -p broadcast-matroska --example dump_elements -- fixtures/mkv/vp9-opus.webm
-cargo run -p broadcast-matroska --example list_tracks -- fixtures/mkv/vp9-opus.webm
-cargo run -p broadcast-matroska --example list_samples -- fixtures/mkv/vp9-opus.webm
-cargo run -p broadcast-matroska --example seek -- fixtures/mkv/vp9-opus.webm
-cargo run -p broadcast-matroska --example remux -- fixtures/mkv/vp9-opus.webm out.mkv
-```
+`dump_elements`, `list_tracks`, `list_samples`, `seek` and `remux`, for example `cargo run -p broadcast-matroska --example list_tracks -- fixtures/mkv/vp9-opus.webm`.
 
-The reader and writer are sans-IO and `no_std` + `alloc`: the caller feeds
-structure bytes and receives byte ranges, so neither ever holds the file. The
-`std` feature adds the blocking drivers and links `std`.
+## Related crates
 
-## License
+Depends on `broadcast-core`, `bytes` and `thiserror`. Used by `transmux`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
 
-MIT OR Apache-2.0.
+## MSRV
+
+Rust 1.95.0.
+
+## Licence
+
+MIT OR Apache-2.0, at your option.

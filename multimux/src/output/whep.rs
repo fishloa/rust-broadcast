@@ -171,6 +171,7 @@ pub struct WhepRoute {
     max_sessions: usize,
     media_sockets_per_ip: usize,
     signalling: SignallingLimits,
+    reconnect: crate::source::ReconnectPacing,
     /// A listener bound by the caller (SP7.1): a test binds `127.0.0.1:0`,
     /// reads the live address, and hands the listener in, so `run_whep` binds
     /// no port and never races reserve-then-rebind. Taken on the first
@@ -190,6 +191,7 @@ impl WhepRoute {
             max_sessions: DEFAULT_WHEP_MAX_SESSIONS,
             media_sockets_per_ip: crate::config::DEFAULT_WHEP_MEDIA_SOCKETS_PER_IP,
             signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
+            reconnect: crate::source::ReconnectPacing::default(),
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
     }
@@ -213,6 +215,7 @@ impl WhepRoute {
             max_sessions,
             media_sockets_per_ip: crate::config::DEFAULT_WHEP_MEDIA_SOCKETS_PER_IP,
             signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
+            reconnect: crate::source::ReconnectPacing::default(),
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(listener))),
         }
     }
@@ -244,11 +247,71 @@ impl WhepRoute {
         self
     }
 
+    /// How the waits between two attempts to listen grow, when the address
+    /// cannot be bound (another process has the port); overrides
+    /// [`ReconnectPacing::default`](crate::source::ReconnectPacing). Routes set
+    /// it from the configuration's `reconnect_*` keys, which pace every other
+    /// listener too.
+    #[must_use]
+    pub fn with_reconnect(mut self, reconnect: crate::source::ReconnectPacing) -> Self {
+        self.reconnect = reconnect;
+        self
+    }
+
+    /// The listener bound by the caller, or `listen` bound now, tried again
+    /// until it can be; `None` once `cancel` fires. `report` is told of every
+    /// failed attempt, and of the one that succeeds.
+    async fn bind(
+        &self,
+        cancel: &CancellationToken,
+        report: &ListenReport<'_>,
+    ) -> Option<TcpListener> {
+        let prebound = self.prebound.lock().take();
+        if prebound.is_some() {
+            report(None);
+            return prebound;
+        }
+        let crate::source::ReconnectPacing {
+            first_wait,
+            max_wait,
+            growth,
+            healthy,
+        } = self.reconnect;
+        let mut backoff = crate::Backoff::new(first_wait, max_wait, growth, healthy)
+            .inspect_err(|error| tracing::error!(%error, "whep: retry backoff has no schedule"))
+            .ok()?;
+        loop {
+            let error = match TcpListener::bind(&self.listen).await {
+                Ok(listener) => {
+                    report(None);
+                    return Some(listener);
+                }
+                Err(error) => error,
+            };
+            report(Some(&error));
+            let delay = backoff.next_delay();
+            tracing::warn!(
+                listen = %self.listen,
+                %error,
+                attempt = backoff.attempts(),
+                ?delay,
+                "whep: cannot listen; trying again after backoff"
+            );
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                () = cancel.cancelled() => return None,
+            }
+        }
+    }
+
     /// The configured `host:port` this route binds.
     pub fn listen(&self) -> &str {
         &self.listen
     }
 }
+
+/// Told why the output cannot listen, or `None` once it does.
+pub(crate) type ListenReport<'a> = dyn Fn(Option<&std::io::Error>) + Send + Sync + 'a;
 
 /// One admitted WHEP viewer, handed from the HTTP accept-pump to
 /// [`run_whep`]'s admission loop: the SDP exchange is already complete by
@@ -930,7 +993,7 @@ pub(crate) async fn serve_whep_run_for_test() -> (
     let sessions = tokio_util::task::TaskTracker::new();
     let run_sessions = sessions.clone();
     let handle = tokio::spawn(async move {
-        run_whep_with_tracker(&route, trunk, run_cancel, None, run_sessions).await;
+        run_whep_with_tracker(&route, trunk, run_cancel, None, run_sessions, &|_| {}).await;
     });
     (addr, sessions, handle, cancel)
 }
@@ -1435,7 +1498,8 @@ async fn run_whep_session_with_silence_timeout(
 /// cancelled — mirrors `crate::source::whip::run_whip`'s shape, but as an
 /// egress driver spawned once per configured `OutputKind::Whep` output
 /// (`crate::origin::spawn_whep_outputs`) rather than a supervised ingest
-/// task. Returns once `cancel` fires or the listen socket fails.
+/// task. Returns once `cancel` fires. An address that cannot be bound is tried
+/// again ([`WhepRoute::with_reconnect`]).
 pub async fn run_whep(
     route: &WhepRoute,
     trunk: Arc<Trunk>,
@@ -1448,11 +1512,12 @@ pub async fn run_whep(
         cancel,
         output_auth,
         tokio_util::task::TaskTracker::new(),
+        &|_| {},
     )
     .await
 }
 
-/// [`run_whep`] with a caller-supplied session [`TaskTracker`] (SP1.4): every
+/// [`run_whep`] with a caller-supplied `report` and session [`TaskTracker`] (SP1.4): every
 /// admitted viewer session is spawned on `sessions`, so a caller can observe
 /// the drain. `run_whep` passes a fresh tracker and the property is implicit in
 /// its return; the test harness passes one it keeps, to assert the drain.
@@ -1462,17 +1527,10 @@ pub(crate) async fn run_whep_with_tracker(
     cancel: CancellationToken,
     output_auth: Option<Arc<Verifier>>,
     sessions: tokio_util::task::TaskTracker,
+    report: &ListenReport<'_>,
 ) {
-    let prebound = route.prebound.lock().take();
-    let listener = match prebound {
-        Some(listener) => listener,
-        None => match TcpListener::bind(&route.listen).await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::error!(listen = %route.listen, error = %e, "whep: bind failed");
-                return;
-            }
-        },
+    let Some(listener) = route.bind(&cancel, report).await else {
+        return;
     };
     run_whep_on_probed_with_limits(
         listener,
@@ -1951,7 +2009,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         let run_cancel = cancel.clone();
         let run_sessions = sessions.clone();
         let handle = tokio::spawn(async move {
-            run_whep_with_tracker(&route, trunk, run_cancel, None, run_sessions).await;
+            run_whep_with_tracker(&route, trunk, run_cancel, None, run_sessions, &|_| {}).await;
         });
 
         // A real TCP connection to the bound port must reach the WHEP router

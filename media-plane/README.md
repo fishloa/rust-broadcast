@@ -1,11 +1,20 @@
 # media-plane
 
-[![Crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane)
+[![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane)
 [![docs.rs](https://img.shields.io/docsrs/media-plane)](https://docs.rs/media-plane)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
+[![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](#msrv)
 
-The ingress and egress spine of a live media origin. Protocol adapters dial or listen for sources, pass bytes through `ByteStage` work, and feed an `IngestSession`; demuxed samples, segments and timed events land in a per-program `Trunk` that egress consumers read through bounded cursors. It sits on `broadcast-core` and, under `std`, `transmux`, `timed-metadata` and `broadcast-hls`; `multimux` and `hls-runtime` build on it. It opens no sockets and muxes no containers.
+The hub of a live media origin: sources are read into a per-program `Trunk` (samples, segments, timed events), and any number of readers consume it through bounded cursors.
 
-## Quickstart
+```toml
+[dependencies]
+media-plane = "0.16"
+broadcast-core = "0.1"
+bytes = "1"
+```
+
+## Quick start
 
 Merge two byte sources into one bounded stream, then poll the messages in arrival order:
 
@@ -21,6 +30,15 @@ assert_eq!(&merge.poll().unwrap().0[..], b"ts-packet");
 assert_eq!(&merge.poll().unwrap().0[..], b"next-packet");
 ```
 
+## What it does
+
+- Defines the four-layer shape every protocol adapter plugs into: `Dialer` or `Listener`, then `ByteStage`s, then an `IngestSession` that demuxes, then a `TrunkWriter` into the `Trunk`.
+- A `Trunk` is bounded everywhere: its rings evict the oldest entry rather than block the writer, and a slow reader is told in-band (`Lagged`), never silently dropped. Writer cost grows with the number of cursors, one per distinct consumer.
+- Three egress shapes: `ServedEgress` (with `EgressResponse::Await` for blocking reload), `PushEgress` and `SegmentEgress`; tiered retention with DVR pinning.
+- `ProgramSegmenter` cuts a programme into LL-HLS or TS-HLS parts and segments.
+- `ByteMerge` reduces several byte sources to one, including ST 2022-7 hitless merging.
+- Bounded file inputs for TS, FLV, MP4, PS and Matroska (`StreamingFileSession`).
+
 ## How do I...
 
 - Observe raw bytes without blocking a source? `ByteTap`, `TapPoint`, `examples/byte_merge_observer.rs`.
@@ -33,19 +51,35 @@ assert_eq!(&merge.poll().unwrap().0[..], b"next-packet");
 - Read a bounded file input? `StreamingFileSession`, `FileInput`, `examples/file_stream_playout.rs`.
 - Reclaim old segments into storage? `RetentionDriver`, `SegmentSink`, `examples/segment_egress_retention.rs`.
 
-## Modules
+Layers, damage semantics and design notes: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md).
 
-Byte layer (`no_std` + `alloc`): `byte_merge`, `byte_stage`, `byte_tap`, `ids`.
-Ingress (`std`): `ingress`, `ts_session`, `file_source`, `file_stream`.
-Shared state (`std`): `trunk`, `publish_queue`, `retention`.
-Egress and segmentation (`std`): `egress`, `push_session`, `segmenter`.
+## What it does not do
 
-## Features
+- It opens no sockets and speaks no wire protocol; `rtsp-runtime`, `rtmp-runtime`, `srt-runtime` and `multimux` supply the `IngestSession` implementors.
+- It muxes no containers; that is `transmux`.
+- Only the byte layer (`byte_stage`, `byte_tap`, `byte_merge`, `ids`) is `no_std`. `Trunk` and everything above it need `std`.
+- It chooses no limit: capacities and timeouts come from the caller (`TrunkLimits::for_profile` is a preset).
 
-`std` (default) enables the trunk and everything above the byte layer; `test-support` supplies TS transport test builders; `serde` derives `Deserialize` for `TsHlsIdrFallback`.
+## Standards
 
-## Spec citations
+Architecture crate with no wire format. It touches ISO/IEC 13818-1 (90 kHz time base, Reference), SCTE 35, DASH `emsg` and HLS `EXT-X-DATERANGE` as `timed-metadata` events, and SMPTE ST 2022-7 through `st2022`. The table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md).
 
-Architecture crate, no wire fields of its own. Stored timestamps use the ISO/IEC 13818-1 90 kHz time base, teletext pages follow ETSI EN 300 468 §6.2.43, and event values come from `timed-metadata`.
+## Feature flags
 
-Full implementation coverage, damage semantics, design notes and MSRV/licence details: [docs/COVERAGE.md](docs/COVERAGE.md).
+| Feature | Default | Enables | Needs `std` |
+|---|---|---|---|
+| `std` | yes | `Trunk`, ingress, egress, retention, segmenter and their dependencies | yes |
+| `test-support` | no | `ts_session::test_support` builders for a host's tests; implies `std` | implies `std` |
+| `serde` | no | Nothing: a no-op kept for compatibility | no |
+
+## Related crates
+
+Depends on `broadcast-core`, `transmux`, `timed-metadata`, `broadcast-hls` and `st2022`. Used by `hls-runtime`, `multimux`, `smooth-runtime` (its `server` flag) and `compliance-probe`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+
+## MSRV
+
+Rust 1.95.0. The byte layer is in the CI bare-metal (`no_std`) build list.
+
+## Licence
+
+MIT OR Apache-2.0, at your option.

@@ -209,7 +209,7 @@ Each route names one ingest transport (`InputSpec`):
 
 | `type` | Transport | Notes |
 | --- | --- | --- |
-| `rtsp` | RTSP pull (DESCRIBE/SETUP/PLAY, interleaved TCP), via `rtsp-runtime` | optional `auth` |
+| `rtsp` | RTSP pull (DESCRIBE/SETUP/PLAY, interleaved TCP), via `rtsp-runtime` | optional `auth`; for `rtsps://`, optional `ca_certificate_pem_file` and `client_certificate` |
 | `rtp` | Raw RTP over UDP (uni/multicast) | needs an out-of-band SDP (inline or `@path`) for codec/fmtp |
 | `ts_udp` | MPEG-2 TS over UDP (uni/multicast) | track set comes from the in-band PMT — no SDP needed |
 | `ts_http` | MPEG-2 TS over a streaming HTTP GET (chunked/progressive) | optional `auth` |
@@ -222,7 +222,27 @@ Each route names one ingest transport (`InputSpec`):
 | `dashif_ingest` | **Push** ingest: binds a `listen` address and accepts DASH-IF Live Media Ingest (Interface-1, CMAF) POST/PUT from an encoder/packager | optional `auth`, `publishing_point`, `max_object_bytes`, `body_timeout_secs` — see [DASH-IF ingest](#dash-if-live-media-ingest) |
 | `whip` | **Push** ingest: binds a `listen` address and accepts WHIP (RFC 9725) publishers; H.264 video only (feature `whip`, ICE + DTLS-SRTP via `webrtc-runtime`) | see [WHIP / WHEP](#whip--whep-session-resources) |
 
-`rtsp` accepts `rtsps://` for RTSP over TLS. The push (listener-mode) inputs
+`rtsp` accepts `rtsps://` for RTSP over TLS. The server's certificate and name
+are always verified, against the operating system's trust store unless
+`ca_certificate_pem_file` names a PEM file of the CA certificates to trust for
+that server instead (a private CA, or the server's own self-signed
+certificate). `client_certificate` is presented to a server that asks for one.
+An `rtsp_push` output takes the same two keys:
+
+```json
+{ "name": "cam", "input": {
+    "type": "rtsp", "url": "rtsps://cam.example/stream",
+    "ca_certificate_pem_file": "/etc/multimux/ca.pem",
+    "client_certificate": { "certificate_pem_file": "/etc/multimux/client.pem",
+                            "private_key_pem_file": "/etc/multimux/client.key" } } }
+```
+
+The files are read when the configuration is checked, where one that cannot be
+used is an error, and again for each connection, so a renewed certificate is
+taken up at the next one. They are confined by `admin.allowed_roots`, and the
+keys are refused on an `rtsp://` URL.
+
+The push (listener-mode) inputs
 are `rtmp`, `whip` and `dashif_ingest`; each binds and accepts, and one stalled
 publisher does not block another. SRT can be either caller or listener.
 
@@ -275,9 +295,9 @@ unaffected):
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
 | `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; not encrypted: a `passphrase`, as a key or in the URL, is refused | `url` required |
 | `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
-| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
+| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store or `ca_certificate_pem_file`, presents `client_certificate` if set, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
-| `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
+| `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`); an address that cannot be bound is tried again (`reconnect_*` keys) and reported in `output_error`, `multimux_whep_listening` and `/readyz` | see [WHIP / WHEP](#whip--whep-session-resources) |
 
 `"llhls"`/`"dash"`/`"ll_dash"`/`"smooth"` all read the exact same segmented CMAF —
 ingest-once, many-outputs, no per-output re-mux — so a route can enable more
@@ -543,7 +563,8 @@ admin listener is ever bound, no admin route ever exists.
   Use a *different* credential from `output_auth` — the admin API can add
   and remove routes; media playback can only read them.
 - **Filesystem access is confineable.** An added route can name a local
-  `File` input, an `@path` SDP reference, or a DVR `archive_root`. Set
+  `File` input, an `@path` SDP reference, a DVR `archive_root`, or the
+  certificate and key files of an `rtsps://` input or a push output. Set
   `admin.allowed_roots` (a list of existing directories) to reject any route
   whose path resolves outside them; it is enforced for startup configs,
   `POST /admin/routes` and `POST /admin/reload`. Leaving it empty keeps the
@@ -760,6 +781,12 @@ program archive as it treats the default one; on a replace or reconnect each
 archive's recorder passes to the program of the same service, and a service
 missing from the successor's announcement is archived to its last segment
 and released.
+
+An archive that cannot be read when the route starts keeps only its own
+program from being recorded, until it can be read: `recording_error` in the
+admin route status, `multimux_dvr_archive_unreadable{route}` and the body of
+`/readyz` say so. A recorder that cannot be created while the route runs is the same
+state, with the gauge `multimux_dvr_recorder_uncreatable{route}`.
 
 The archive format is owned by the [`dvr-runtime`](../dvr-runtime) crate;
 multimux records through its `FsRecorder` and serves catch-up through its

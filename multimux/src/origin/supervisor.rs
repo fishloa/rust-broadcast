@@ -307,8 +307,12 @@ fn record_route_up(name: &str, state: HealthState) {
 /// deleted route as healthy.
 pub(crate) fn record_route_removed(name: &str) {
     record_route_up(name, HealthState::Failed);
-    metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => name.to_string())
-        .set(0.0);
+    for gauge in [
+        crate::prometheus::DVR_ARCHIVE_UNREADABLE,
+        crate::prometheus::DVR_RECORDER_UNCREATABLE,
+    ] {
+        metrics::gauge!(gauge, "route" => name.to_string()).set(0.0);
+    }
 }
 
 /// Bumps [`crate::prometheus::SOURCE_RECONNECTS_TOTAL`] for `name`: called
@@ -320,30 +324,50 @@ fn record_reconnect(name: &str) {
         .increment(1);
 }
 
-/// Waits until the DVR archive that could not be read when `route` started
-/// can be, reading it again at the pace of the route's archive lock retries;
-/// for ever when it is not in that state.
-async fn archive_repair(route: Arc<RouteHandle>, healthy: Duration) {
-    let pace = route
-        .dvr_config()
-        .filter(|_| route.recording_error().is_some())
-        .and_then(|config| {
-            Backoff::new(
-                Duration::from_millis(config.lock_retry_first_ms),
-                Duration::from_millis(config.lock_retry_max_ms),
-                DEFAULT_BACKOFF_FACTOR,
-                healthy,
-            )
-            .or_else(|_| Backoff::production_default(healthy))
-            .ok()
-        });
-    let Some(mut pace) = pace else {
-        return std::future::pending().await;
-    };
-    loop {
-        tokio::time::sleep(pace.next_delay()).await;
-        if route.retry_archive().await {
-            return;
+/// The retries of the DVR archives a route cannot record into.
+struct ArchiveRepair {
+    route: Arc<RouteHandle>,
+    pace: Backoff,
+    tried_at: Instant,
+}
+
+impl ArchiveRepair {
+    /// Paced as the route's archive lock retries are; `None` without DVR.
+    fn of(route: &Arc<RouteHandle>, healthy: Duration) -> Option<Self> {
+        let config = route.dvr_config()?;
+        let pace = Backoff::new(
+            Duration::from_millis(config.lock_retry_first_ms),
+            Duration::from_millis(config.lock_retry_max_ms),
+            DEFAULT_BACKOFF_FACTOR,
+            healthy,
+        )
+        .or_else(|_| Backoff::production_default(healthy))
+        .ok()?;
+        Some(Self {
+            route: Arc::clone(route),
+            pace,
+            tried_at: Instant::now(),
+        })
+    }
+
+    /// Waits until the source has to be opened again to record a program that
+    /// is not recorded; for ever while there is none. The pace goes on from
+    /// one repair to the next unless a healthy time lay between them.
+    async fn needs_reopen(repair: Option<Self>) -> Option<Self> {
+        let Some(mut repair) = repair else {
+            return std::future::pending().await;
+        };
+        loop {
+            repair.route.archive_fault().await;
+            if repair.tried_at.elapsed() >= repair.pace.healthy() {
+                repair.pace.reset();
+            }
+            tokio::time::sleep(repair.pace.next_delay()).await;
+            let reopen = repair.route.retry_archives().await;
+            repair.tried_at = Instant::now();
+            if reopen {
+                return Some(repair);
+            }
         }
     }
 }
@@ -414,8 +438,10 @@ pub async fn supervise_driver<F, Fut>(
     // Consecutive DESCRIBE-404 attempts, bounded like the auth path (issue
     // #1083, C3).
     let mut consecutive_describe_not_found: u32 = 0;
-    let mut unrecorded = route_handle.recording_error().is_some();
-    let mut repair = std::pin::pin!(archive_repair(route_handle.clone(), backoff.healthy()));
+    let mut repair = std::pin::pin!(ArchiveRepair::needs_reopen(ArchiveRepair::of(
+        &route_handle,
+        backoff.healthy()
+    )));
 
     loop {
         if cancel.is_cancelled() {
@@ -431,18 +457,21 @@ pub async fn supervise_driver<F, Fut>(
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => break,
-            r = attempt(route_handle.clone()) => Some(r),
-            () = &mut repair, if unrecorded => None,
+            r = attempt(route_handle.clone()) => Ok(r),
+            repaired = &mut repair => Err(repaired),
         };
         route_handle.release_all_publishers();
-        let Some(result) = result else {
-            tracing::info!(
-                "DVR archive is readable again; opening the source again to record above it"
-            );
-            unrecorded = false;
-            route_handle.set_health(HealthState::Reconnecting);
-            record_reconnect(&name);
-            continue;
+        let result = match result {
+            Ok(result) => result,
+            Err(repaired) => {
+                tracing::info!(
+                    "a DVR archive can be used again; opening the source again to record above it"
+                );
+                repair.set(ArchiveRepair::needs_reopen(repaired));
+                route_handle.set_health(HealthState::Reconnecting);
+                record_reconnect(&name);
+                continue;
+            }
         };
 
         if result.is_ok() && route_handle.health() == HealthState::Ended {
@@ -529,7 +558,7 @@ pub async fn supervise_driver<F, Fut>(
         );
         tokio::select! {
             () = tokio::time::sleep(delay) => {}
-            () = &mut repair, if unrecorded => unrecorded = false,
+            repaired = &mut repair => repair.set(ArchiveRepair::needs_reopen(repaired)),
             () = cancel.cancelled() => {
                 break;
             }

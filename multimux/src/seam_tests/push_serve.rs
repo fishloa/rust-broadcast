@@ -262,6 +262,7 @@ async fn an_rtsp_push_output_dials_its_destination() {
                     format: None,
                     reconnect: None,
                     pacer: None,
+                    tls: Default::default(),
                 },
             ],
         ),

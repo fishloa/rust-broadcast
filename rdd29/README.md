@@ -8,6 +8,13 @@ bed/object rendering metadata, `no_std` + `alloc`. The
 [crate-root guide](https://docs.rs/rdd29) has the quickstart and the
 `How do I...` task index.
 
+## Install
+
+```toml
+[dependencies]
+rdd29 = "0.10"
+```
+
 ## What it does / what it does not
 
 RDD 29 is the disclosure document for the frame-based Dolby Atmos bitstream
@@ -122,3 +129,7 @@ with `st337` (AES3 non-PCM bursts) and `st377-1` (MXF).
 ## Licence
 
 MIT OR Apache-2.0
+
+## MSRV
+
+Rust 1.95.0, shared by the workspace.
