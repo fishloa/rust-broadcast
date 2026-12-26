@@ -91,7 +91,7 @@ pub struct DeliveryJitter {
     discontinuity_us: u64,
     /// The last two steps of the media time; kept over a baseline reset, so a burst of a
     /// sparse clock is not one discontinuity after the other.
-    steps_us: [i128; 2],
+    steps_us: (i128, i128),
     origin: Option<Origin>,
     prev_raw: Option<u64>,
     unrolled_ticks: i128,
@@ -136,7 +136,7 @@ impl DeliveryJitter {
             interval_us,
             outlier_us: window_micros(cfg.outlier),
             discontinuity_us: window_micros(cfg.discontinuity),
-            steps_us: [0; 2],
+            steps_us: (0, 0),
             origin: None,
             prev_raw: None,
             unrolled_ticks: 0,
@@ -171,9 +171,9 @@ impl DeliveryJitter {
                 i128::from(pcr_signed_distance(prev, media.ticks())) / i128::from(TICKS_PER_US);
             let arrival_delta = i128::from(arrival_us.saturating_sub(last.as_micros()));
             let disc = i128::from(self.discontinuity_us);
-            let [one, two] = self.steps_us;
+            let (one, two) = self.steps_us;
             let is_spacing = media_delta <= one.min(two).saturating_mul(SPACING_SLACK);
-            self.steps_us = [two, media_delta.max(0)];
+            self.steps_us = (two, media_delta.max(0));
             if media_delta < -disc || (media_delta - arrival_delta > disc && !is_spacing) {
                 self.reset_baseline();
                 outcome = SampleOutcome::Discontinuity;
@@ -304,7 +304,7 @@ impl DeliveryJitter {
     pub fn reset(&mut self) {
         self.reset_baseline();
         self.hold.clear();
-        self.steps_us = [0; 2];
+        self.steps_us = (0, 0);
         self.pdv_last = 0;
     }
 
