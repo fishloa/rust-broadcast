@@ -1247,7 +1247,8 @@ pub struct MediaPlaylist {
     /// `#EXT-X-MEDIA-SEQUENCE`
     pub msn: MediaSequence,
     /// Defects the parser tolerated (see [`ParseDiagnostic`]): a parse artefact that is never
-    /// serialised, empty for a playlist built in code.
+    /// serialised, empty for a playlist built in code. Ordered by kind, then by the
+    /// reported line's position in the input.
     pub diagnostics: Vec<ParseDiagnostic>,
     /// `#EXT-X-DISCONTINUITY-SEQUENCE` (RFC 8216 §4.3.3.3) — the count of
     /// discontinuities that have already rolled off the front of a live
