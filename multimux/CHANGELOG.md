@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- The RTMP push reads its connection (#5227): it answers the server's pings and acknowledgement window while it sends and while the source delivers nothing, so a server that drops silent publishers no longer drops it (19 pings, 0 answers, 4 connections in 40 s before). A server error status (`NetStream.Publish.BadName`, `NetConnection.Connect.Closed` and the like), an `_error` or a close ends the connection at once and goes through the push's reconnect policy; the log carries the server's code and description with the stream key and credentials removed, control characters stripped and at most 200 characters. A server that sends much while the push sends much no longer stalls both until the write timeout. `PushTransport::service` (new, defaults to never resolving) is the hook the push loop races against its wait; `RtmpPushError::Server` is new.
+
 ### Changed
 
 - An RTMP ingest route hands its own timeouts to the server it binds (#5217); it built it with the defaults whatever the route was configured with. With the default configuration nothing changes (`ingest_read_timeout_secs` 30 s, handshake 10 s and write 10 s are the defaults it used; `connect` is not used by a server). An operator with a configured `ingest_read_timeout_secs` will notice: it now applies to a publishing session and is restarted only by media bytes (a frame still arriving included), so a publisher that sends only pings or unsupported messages (Data AMF3, shared objects, unknown types) after its media loses its session slot after that time instead of after 30 s or never, and **a publisher paused for longer than `ingest_read_timeout_secs` with its connection still open is dropped and has to reconnect**. A value above 30 s is now honoured; it was cut at 30 s.
