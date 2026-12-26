@@ -466,24 +466,19 @@ impl Sender {
             .rtt
             .rtt()
             .saturating_sub(self.rtt.rtt_var().saturating_mul(RTO_RTT_VAR_WEIGHT));
-        // The peer cannot have missed a copy sent less than a round trip ago, so
-        // that one waits; an ACK mostly comes first.
-        let mut early = BTreeSet::new();
         for seq in core::mem::take(&mut self.pending_retransmit) {
             let Some(idx) = self.index_of(seq) else {
                 continue;
             };
             let sent = &self.buffer[idx];
             let last_sent_at = sent.last_retransmit_at.unwrap_or(sent.submitted_at);
-            if now.saturating_duration_since(last_sent_at) < round_trip {
-                early.insert(seq);
-            } else {
+            // The peer cannot know yet that a copy sent less than a round trip ago
+            // is lost: its next periodic NAK asks again if it is.
+            if sent.queued_retransmit || now.saturating_duration_since(last_sent_at) >= round_trip {
                 self.pending_retransmit.insert(seq);
             }
         }
-        let due = self.drain_pending(now);
-        self.pending_retransmit.append(&mut early);
-        due
+        self.drain_pending(now)
     }
 
     /// Put a retransmission taken from [`Self::tick_reported`] behind everything else.
