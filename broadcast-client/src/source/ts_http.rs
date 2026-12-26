@@ -53,7 +53,7 @@ pub struct TsHttpSource {
     stalled: bool,
     failure_announced: bool,
     caller_actions: VecDeque<crate::tshttp::Action>,
-    last_pcr_27mhz: Option<u64>,
+    pcrs: PcrsOfRead,
     now: Instant,
     declared: Option<DeclaredStreams>,
     expected: BTreeMap<Pid, StreamKind>,
@@ -64,6 +64,28 @@ pub struct TsHttpSource {
     max_retry_after: Duration,
     max_refused_reason_bytes: usize,
     refused: Option<RefusedCapture>,
+}
+
+/// The PCRs one read carried. Programmes have clocks of their own, so only those of the PID seen
+/// last are kept.
+#[derive(Default)]
+struct PcrsOfRead {
+    pid: Option<Pid>,
+    ticks: Vec<u64>,
+}
+
+impl PcrsOfRead {
+    fn clear(&mut self) {
+        self.ticks.clear();
+    }
+
+    fn push(&mut self, pid: Option<Pid>, ticks: u64) {
+        if self.pid != pid {
+            self.ticks.clear();
+            self.pid = pid;
+        }
+        self.ticks.push(ticks);
+    }
 }
 
 impl TsHttpSource {
@@ -99,7 +121,7 @@ impl TsHttpSource {
             stalled: false,
             failure_announced: false,
             caller_actions: VecDeque::new(),
-            last_pcr_27mhz: None,
+            pcrs: PcrsOfRead::default(),
             now,
             declared: Some(DeclaredStreams::new(
                 hold_limits.si_gate_capacity,
@@ -125,9 +147,9 @@ impl TsHttpSource {
         self.url = url;
     }
 
-    /// Last PCR (27 MHz) observed during the current chunk's demux.
-    pub fn take_last_pcr(&mut self) -> Option<u64> {
-        self.last_pcr_27mhz.take()
+    /// The PCRs (27 MHz) of the current read, in order, of the PID that carried the last one.
+    pub fn pcrs(&self) -> &[u64] {
+        &self.pcrs.ticks
     }
 
     #[cfg(test)]
@@ -348,7 +370,7 @@ impl TsHttpSource {
     /// Data callback.
     pub fn on_data(&mut self, bytes: &[u8], now: Instant) {
         self.now = now;
-        self.last_pcr_27mhz = None;
+        self.pcrs.clear();
         if let Some(d) = self.declared.as_mut() {
             d.feed(bytes);
             if d.kinds() != &self.expected {
@@ -452,9 +474,12 @@ impl TsHttpSource {
             }
             crate::tshttp::Event::Demux(ev) => match *ev {
                 DemuxEvent::ClockReference {
-                    ticks, clock_hz, ..
+                    ticks,
+                    clock_hz,
+                    provenance,
+                    ..
                 } => {
-                    self.last_pcr_27mhz = Some(to_27mhz(ticks, clock_hz));
+                    self.pcrs.push(provenance.pid, to_27mhz(ticks, clock_hz));
                 }
                 DemuxEvent::Discontinuity { .. } => {
                     self.push_item(None);
