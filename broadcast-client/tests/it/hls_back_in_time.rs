@@ -128,7 +128,14 @@ fn play_over(
                 key_of(&url).to_vec()
             } else if url.path().ends_with(".enc.ts") {
                 run.delivered.push(number_of(&url));
-                encrypted(&url, &segment)
+                encrypted(
+                    &url,
+                    run.delivered
+                        .iter()
+                        .filter(|n| **n == number_of(&url))
+                        .count(),
+                    &segment,
+                )
             } else if url.path().ends_with(".ts") {
                 run.delivered.push(number_of(&url));
                 segment.clone()
@@ -166,13 +173,11 @@ fn key_of(url: &Url) -> [u8; 16] {
     [u8::from(url.path().contains("/n")); 16]
 }
 
-/// A segment under the key of its encoder; `bad*` never decrypts.
-fn encrypted(url: &Url, plain: &[u8]) -> Vec<u8> {
-    let key = if url.path().contains("bad") {
-        [7; 16]
-    } else {
-        key_of(url)
-    };
+/// A segment under the key of its encoder, asked for `times`; `bad*` never decrypts, `once*` not
+/// the first time.
+fn encrypted(url: &Url, times: usize, plain: &[u8]) -> Vec<u8> {
+    let damaged = url.path().contains("bad") || url.path().contains("once") && times == 1;
+    let key = if damaged { [7; 16] } else { key_of(url) };
     transmux::sample_aes::aes128_encrypt_segment(&key, &[0; 16], plain)
 }
 
@@ -539,13 +544,13 @@ fn a_restart_with_new_keys_fetches_again_what_is_on_its_way() {
 /// request window, are played.
 #[test]
 fn a_segment_that_never_decrypts_does_not_block_the_next() {
-    const BAD: [u64; 3] = [48, 49, 80];
+    const BAD: [(&str, u64); 3] = [("once", 48), ("bad", 49), ("bad", 80)];
     for latency_ms in [100, 1_500, 4_500] {
-        let run = |bad: &[u64]| {
+        let run = |bad: &[(&str, u64)]| {
             play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
                 let list = keyed(50 + now / SEC / SEG_S, "s");
-                Answer::Body(bad.iter().fold(list, |list, n| {
-                    list.replace(&format!("s{n}.enc"), &format!("bad{n}.enc"))
+                Answer::Body(bad.iter().fold(list, |list, (name, n)| {
+                    list.replace(&format!("s{n}.enc"), &format!("{name}{n}.enc"))
                 }))
             })
         };
@@ -589,4 +594,21 @@ fn edges_that_do_not_hold_requests_are_not_asked_in_a_loop() {
             assert!(stall_of(&run) <= 4, "{} s", stall_of(&run));
         }
     }
+}
+
+/// Nothing asks for a segment of a finished playlist again but the session itself.
+#[test]
+fn segments_that_waited_for_a_key_and_failed_once_are_all_played() {
+    let run = |failing: &[u64]| {
+        play_over([50, 100], hls_config(), 100, &mut |_, _| {
+            let list = keyed(50, "s") + "#EXT-X-ENDLIST\n";
+            Answer::Body(failing.iter().fold(list, |list, n| {
+                list.replace(&format!("s{n}.enc"), &format!("once{n}.enc"))
+            }))
+        })
+    };
+    let (healthy, run) = (run(&[]), run(&[45, 46, 47]));
+    println!("{} samples of {}", run.samples, healthy.samples);
+    assert!(healthy.samples > 0);
+    assert_eq!(run.samples, healthy.samples);
 }
