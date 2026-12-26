@@ -35,6 +35,15 @@
 //! transmission time of its first TS byte on the muxer's PCR schedule
 //! (RFC 2250 §2; ETSI TS 102 034 Annex A), mapped to RTP timestamps by
 //! [`transmux::rtp::Mp2tTransmissionClock`] — and nothing else.
+//!
+//! # `rtsps://` (TLS)
+//!
+//! An `rtsps://` target runs over TLS from the first byte
+//! ([`rtsp_runtime::AsyncRtspClient::connect_tls`]), on port 322 when the URL names none. The
+//! server's certificate is verified against the operating system's trust store and the URL's
+//! host, as for an `rtsps://` source; a refused certificate or a failed handshake fails the
+//! connect, never falling back to plain TCP. Without this crate's `tls` feature the target is
+//! refused when the configuration is read.
 
 use crate::push::PushTransport;
 use crate::push::pacer::TsPacer;
@@ -57,6 +66,9 @@ use crate::push::rtcp::SenderState;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 const INITIAL_SEQ: u16 = 0;
 
+/// The scheme of RTSP over TLS (IANA).
+pub(crate) const RTSPS_SCHEME: &str = "rtsps";
+
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";
 
@@ -76,6 +88,9 @@ pub struct RtspTransportConfig {
     /// Limits of the PCR pacer that schedule the release of each RTP row
     /// (live-edge preset unless overridden; the route's `pacer` keys win).
     pub pacer: crate::push::pacer::PacerSpec,
+    /// How an `rtsps://` server is verified; `None` is the platform trust store.
+    #[cfg(feature = "tls")]
+    pub(crate) tls: Option<rtsp_runtime::tls::TlsClientConfig>,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -105,6 +120,8 @@ impl Default for RtspTransportConfig {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
             pacer: crate::push::pacer::PacerSpec::live_edge(),
+            #[cfg(feature = "tls")]
+            tls: None,
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_wire: None,
         }
@@ -126,9 +143,8 @@ impl std::fmt::Debug for RtspTransportConfig {
 }
 
 impl RtspTransportConfig {
-    /// Set the IO timeouts (SP6.1). A caller that needs `rtsps://` TLS
-    /// termination outside this transport, or a tighter bound in a test,
-    /// overrides the defaults here.
+    /// Set the IO timeouts (SP6.1); `handshake` bounds the TLS handshake of
+    /// an `rtsps://` target.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
@@ -193,11 +209,100 @@ enum WriteStop {
     Error(RtspPushError),
 }
 
+/// The RTSP client of one push connection, over TCP (`rtsp://`) or TLS (`rtsps://`).
+enum PushClient {
+    Plain(rtsp_runtime::AsyncRtspClient<TcpStream>),
+    #[cfg(feature = "tls")]
+    Tls(rtsp_runtime::AsyncRtspClient<rtsp_runtime::tls::TlsClientStream<TcpStream>>),
+}
+
+impl PushClient {
+    async fn options(&mut self, uri: &str) -> rtsp_runtime::Result<ClientEvent> {
+        match self {
+            Self::Plain(client) => client.options(uri).await,
+            #[cfg(feature = "tls")]
+            Self::Tls(client) => client.options(uri).await,
+        }
+    }
+
+    async fn start_record(
+        &mut self,
+        url: &url::Url,
+        sdp: &str,
+        channel: u8,
+    ) -> rtsp_runtime::Result<()> {
+        match self {
+            Self::Plain(client) => client.start_record(url, sdp, channel).await,
+            #[cfg(feature = "tls")]
+            Self::Tls(client) => client.start_record(url, sdp, channel).await,
+        }
+    }
+
+    async fn send_interleaved(&mut self, channel: u8, payload: &[u8]) -> rtsp_runtime::Result<()> {
+        match self {
+            Self::Plain(client) => client.send_interleaved(channel, payload).await,
+            #[cfg(feature = "tls")]
+            Self::Tls(client) => client.send_interleaved(channel, payload).await,
+        }
+    }
+
+    async fn teardown(&mut self, uri: &str) -> rtsp_runtime::Result<ClientEvent> {
+        match self {
+            Self::Plain(client) => client.teardown(uri).await,
+            #[cfg(feature = "tls")]
+            Self::Tls(client) => client.teardown(uri).await,
+        }
+    }
+}
+
+/// The `host:port` `url` names, on its scheme's default port (554, or 322 for
+/// `rtsps`) when it gives none; `None` without a host.
+fn dial_address(url: &url::Url) -> Option<String> {
+    let host = url.host_str()?;
+    let default_port = if url.scheme() == RTSPS_SCHEME {
+        rtsp_runtime::RTSPS_DEFAULT_PORT
+    } else {
+        rtsp_runtime::RTSP_DEFAULT_PORT
+    };
+    Some(format!("{host}:{}", url.port().unwrap_or(default_port)))
+}
+
+#[cfg(feature = "tls")]
+async fn connect_tls(
+    url: &url::Url,
+    addr: &str,
+    config: &RtspTransportConfig,
+    io: rtsp_runtime::RtspClientIoConfig,
+) -> Result<PushClient, RtspConnectError> {
+    let server_name = match url.host() {
+        Some(url::Host::Ipv6(ip)) => ip.to_string(),
+        Some(host) => host.to_string(),
+        None => return Err(RtspConnectError::NoHost),
+    };
+    let tls = config
+        .tls
+        .clone()
+        .unwrap_or_else(rtsp_runtime::tls::TlsClientConfig::platform_roots);
+    Ok(PushClient::Tls(
+        rtsp_runtime::AsyncRtspClient::connect_tls(addr, &server_name, &tls, io).await?,
+    ))
+}
+
+#[cfg(not(feature = "tls"))]
+async fn connect_tls(
+    _url: &url::Url,
+    _addr: &str,
+    _config: &RtspTransportConfig,
+    _io: rtsp_runtime::RtspClientIoConfig,
+) -> Result<PushClient, RtspConnectError> {
+    Err(RtspConnectError::TlsNotBuilt)
+}
+
 /// The RTSP push transport: the rtsp-runtime async client adapter over an
-/// owned TCP connection (SP6.1).
+/// owned TCP or TLS connection (SP6.1).
 pub struct RtspTransport {
     /// The connected client, or `None` once closed.
-    client: Option<rtsp_runtime::AsyncRtspClient<TcpStream>>,
+    client: Option<PushClient>,
     channel: u8,
     /// The presentation URL (credentials stripped): OPTIONS/ANNOUNCE/RECORD.
     url: String,
@@ -264,12 +369,9 @@ impl PushTransport for RtspTransport {
         // A cannot-be-a-base URL (`rtsp:cam`, no `//host`) parses but names no
         // host; reject it rather than silently dialing 127.0.0.1 (the
         // fallback below) or panicking in `control_url`.
-        let Some(host) = parsed.host_str() else {
+        let Some(addr) = dial_address(&parsed) else {
             return Err(RtspPushError::Connect(RtspConnectError::NoHost));
         };
-        let host = host.to_string();
-        let port = parsed.port().unwrap_or(rtsp_runtime::RTSP_DEFAULT_PORT);
-        let addr = format!("{host}:{port}");
 
         // Config credentials win over the URL's own userinfo (the same
         // precedence the pull routes use).
@@ -299,12 +401,16 @@ impl PushTransport for RtspTransport {
         // Every IO the adapter performs is bounded by `config.timeouts`
         // (SP6.1, defect 4): the OPTIONS exchange below and every later
         // ANNOUNCE/SETUP/RECORD and interleaved write.
-        let mut client = rtsp_runtime::AsyncRtspClient::connect(
-            &addr,
-            rtsp_runtime::RtspClientIoConfig::new(session, config.timeouts),
-        )
-        .await
-        .map_err(|e| RtspPushError::Connect(e.into()))?;
+        let io = rtsp_runtime::RtspClientIoConfig::new(session, config.timeouts);
+        let mut client = if parsed.scheme() == RTSPS_SCHEME {
+            connect_tls(&parsed, &addr, config, io).await?
+        } else {
+            PushClient::Plain(
+                rtsp_runtime::AsyncRtspClient::connect(&addr, io)
+                    .await
+                    .map_err(|e| RtspPushError::Connect(e.into()))?,
+            )
+        };
 
         match client.options(&clean_url).await {
             Ok(ClientEvent::Response { status, .. }) if status.is_success() => {}
@@ -723,6 +829,9 @@ pub enum RtspConnectError {
     /// The URL userinfo could not be read as credentials.
     #[error(transparent)]
     Credentials(#[from] broadcast_auth::Error),
+    /// An `rtsps://` target in a build without this crate's `tls` feature.
+    #[error("rtsps needs multimux's `tls` feature, which this build does not have")]
+    TlsNotBuilt,
     /// An rtsp-runtime session/control-URL failure.
     #[error(transparent)]
     Rtsp(#[from] rtsp_runtime::Error),
@@ -795,6 +904,20 @@ mod tests {
             pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
             pending: None,
             teardown: None,
+        }
+    }
+
+    #[test]
+    fn a_target_without_a_port_dials_its_schemes_default() {
+        for (url, expected) in [
+            ("rtsps://relay.example/live", "relay.example:322"),
+            ("RTSPS://relay.example/live", "relay.example:322"),
+            ("rtsps://relay.example:554/live", "relay.example:554"),
+            ("rtsps://[::1]/live", "[::1]:322"),
+            ("rtsp://relay.example/live", "relay.example:554"),
+        ] {
+            let parsed = url::Url::parse(url).expect("test URL");
+            assert_eq!(dial_address(&parsed).as_deref(), Some(expected), "{url}");
         }
     }
 
@@ -1188,5 +1311,42 @@ mod tests {
             !msg.contains("  "),
             "error message must have no run of spaces: {msg:?}"
         );
+    }
+}
+
+#[cfg(all(test, not(feature = "tls")))]
+mod without_tls {
+    use super::*;
+
+    const URL: &str = "rtsps://operator:s3cret@127.0.0.1:1/live/key";
+
+    #[test]
+    fn an_rtsps_target_is_refused_when_the_configuration_is_read() {
+        let config: crate::config::Config = serde_json::from_value(serde_json::json!({
+            "routes": [{
+                "name": "cam",
+                "input": {"type": "ts_udp", "addr": "127.0.0.1:1"},
+                "outputs": [{"rtsp_push": {"url": URL}}],
+            }],
+        }))
+        .expect("the configuration parses");
+        let error = config
+            .validate()
+            .expect_err("no TLS in this build")
+            .to_string();
+        assert!(error.contains("`tls` feature"), "{error}");
+        assert!(!error.contains("s3cret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_rtsps_target_is_never_dialled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("rtsps://{}/live/key", listener.local_addr().unwrap());
+        assert!(matches!(
+            RtspTransport::connect(&url, &RtspTransportConfig::default()).await,
+            Err(RtspPushError::Connect(RtspConnectError::TlsNotBuilt))
+        ));
+        let dialled = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(dialled.is_err(), "nothing may be dialled");
     }
 }

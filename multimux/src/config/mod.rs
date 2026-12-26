@@ -1976,7 +1976,8 @@ fn validate_http_url(url: &str) -> Result<()> {
     }
 }
 
-/// An `rtsp_push` output URL: must parse, use the `rtsp`/`rtsps` scheme, and
+/// An `rtsp_push` output URL: must parse, use the `rtsp` scheme (or `rtsps`
+/// in a build with the `tls` feature), and
 /// name a host (a cannot-be-a-base URL such as `rtsp:cam` parses but has no
 /// authority, and the push transport cannot build a control URL or a dial
 /// address from it). Returns a plain reason string so the caller can attach
@@ -1989,7 +1990,11 @@ pub(crate) fn validate_rtsp_push_url(url: &str) -> std::result::Result<(), Strin
         )
     })?;
     match parsed.scheme() {
-        "rtsp" | "rtsps" => {}
+        "rtsp" => {}
+        crate::push::rtsp::RTSPS_SCHEME if cfg!(feature = "tls") => {}
+        crate::push::rtsp::RTSPS_SCHEME => {
+            return Err(crate::push::rtsp::RtspConnectError::TlsNotBuilt.to_string());
+        }
         other => return Err(format!("scheme must be rtsp or rtsps, got {other:?}")),
     }
     if parsed.host_str().is_none() {

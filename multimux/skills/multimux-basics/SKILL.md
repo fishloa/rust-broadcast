@@ -291,7 +291,7 @@ two registration points, via `register_output`/`register_auth`.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `tls` | on | `rtsps://` sources (rustls via `rtsp-runtime`) |
+| `tls` | on | `rtsps://` sources and push targets (rustls via `rtsp-runtime`) |
 | `whip` | off | WHIP ingest; pulls the ICE/DTLS-SRTP tree (`webrtc-runtime` `media`) |
 | `whep` | off | WHEP viewer egress (independent of `whip`) |
 
