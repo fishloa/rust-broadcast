@@ -51,6 +51,16 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_eac3": {"recipes": (("es", "eac3"), ("frames", "eac3"))},
     "broadcast_bitstream_frame": {"recipes": ES_AUDIO},
     "broadcast_bitstream_hdr10plus": {"recipes": (("sei_t35", ""),)},
+    "broadcast_bitstream_header_facts": {
+        "recipes": (
+            ("nal", "avc"),
+            ("nal", "hevc"),
+            ("es", "mpeg2v"),
+            ("frames", "ac3"),
+            ("frames", "eac3"),
+            ("sei_t35", ""),
+        ),
+    },
     "broadcast_bitstream_mhas": {"recipes": (("es", "mhas"),)},
     "broadcast_bitstream_mpeg_audio": {"recipes": (("frames", "mpega"), ("es", "mpega"))},
     "broadcast_bitstream_mpeg2": {"recipes": (("es", "mpeg2v"),)},
