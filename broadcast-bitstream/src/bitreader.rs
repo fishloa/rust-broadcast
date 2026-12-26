@@ -614,8 +614,15 @@ mod tests {
             let mut spec = Spec { data, pos: offset };
             reader.bit_pos = offset;
             let want = spec.bits(width);
-            assert_eq!(reader.read_bits(width, "w"), want, "u({width}) {data:02x?} @{offset}");
-            assert_eq!(reader.bit_pos, spec.pos, "u({width}) pos {data:02x?} @{offset}");
+            assert_eq!(
+                reader.read_bits(width, "w"),
+                want,
+                "u({width}) {data:02x?} @{offset}"
+            );
+            assert_eq!(
+                reader.bit_pos, spec.pos,
+                "u({width}) pos {data:02x?} @{offset}"
+            );
         }
     }
 
@@ -686,7 +693,10 @@ mod tests {
                 continue;
             }
             let mut reader = BitReader::with_unescape(&escaped, "w").unwrap();
-            let mut spec = Spec { data: &rbsp, pos: 0 };
+            let mut spec = Spec {
+                data: &rbsp,
+                pos: 0,
+            };
             loop {
                 let want = spec.ue();
                 assert_eq!(reader.read_ue("w"), want);

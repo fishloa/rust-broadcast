@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
 ### Changed
 
 - SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
+
 ### Added
 
 - `RtpStreamLimits::source` and `with_source` (`rtp_packet::SourceLimits`): when a source of another SSRC takes over a track and how much is held until then. The presets use RFC 3550 §A.1's `MIN_SEQUENTIAL` (2) packets and give up a silent source after 128 packets of others (#5153).
