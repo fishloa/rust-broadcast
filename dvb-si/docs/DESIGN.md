@@ -13,8 +13,7 @@
   typed, spec-named field, and re-emitted verbatim — so a sender that deviates from the edition
   still round-trips byte-identically, with no raw passthrough blob. Values built with `new(..)` /
   `Default` carry the governing edition's fill (ones for `reserved`, zeros for
-  `reserved_zero_future_use`, documented per-field exceptions). Evidence per field:
-  `private/specs-verified/dvb/dvb-si/reserved-bits-edition-audit.md`.
+  `reserved_zero_future_use`, documented per-field exceptions). The per-field evidence is kept with the project's spec transcriptions.
 - **Checked serializers.** A value wider than its wire field is `Error::FieldOverflow`, never
   masked into a different, valid-looking value. PIDs are `mpeg_ts::pid::Pid`.
 - **One dispatch list per namespace.** `AnyTableSection`, `AnyDescriptor`, `ExtensionBody` and

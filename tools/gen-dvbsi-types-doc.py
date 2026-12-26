@@ -141,14 +141,14 @@ def row(code: str, i, extra_note: str = "", name_override: str | None = None) ->
     name = md_escape(name_override or name_of(i))
     std = md_escape(cite_of(i))
     if it is None:
-        return f"| {code} | **{name}**<br>`{i.rust_type}`{('<br>' + md_escape('; '.join(notes))) if notes else ''} | not read by the generator | {std} |"
+        return f"| {code} | **{name}**<br>`{i.rust_type}`<br><sub>{std}</sub>{('<br>' + md_escape('; '.join(notes))) if notes else ''} | not read by the generator |"
     if it.deprecated:
         notes.append("type deprecated")
     ob = opaque_fields(it)
     if ob:
         notes.append("bytes kept: " + ", ".join(f"`{n}`" for n in ob))
-    what = f"**{name}**<br>{link(it)}<br>{rw(it)}" + ((" · " + md_escape("; ".join(notes))) if notes else "")
-    return f"| {code} | {what} | {fields_cell(it)} | {std} |"
+    what = f"**{name}**<br>{link(it)}<br>{rw(it)}" + ((" · " + md_escape("; ".join(notes))) if notes else "") + f"<br><sub>{std}</sub>"
+    return f"| {code} | {what} | {fields_cell(it)} |"
 
 
 def code_of(i) -> str:
@@ -170,9 +170,9 @@ def table_page(title, intro, header, rows):
     return "\n".join([f"# {title}", "", intro, ""]) + "\n" + gen(title.lower().replace(" ", "-"), "\n".join([header] + rows))
 
 
-H_TABLE = "| table_id | What it is | Fields | Standard |\n|---|---|---|---|"
-H_DESC = "| Tag | What it is | Fields | Standard |\n|---|---|---|---|"
-H_EXT = "| Extension tag | What it is | Fields | Standard |\n|---|---|---|---|"
+H_TABLE = "| table_id | What it is, standard | Fields |\n|---|---|---|"
+H_DESC = "| Tag | What it is, standard | Fields |\n|---|---|---|"
+H_EXT = "| Extension tag | What it is, standard | Fields |\n|---|---|---|"
 
 
 def carousel_items():

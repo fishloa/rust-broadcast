@@ -181,7 +181,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
         for m in re.finditer(r"^impl(?:<[^>{]*>)?\s+(\w+)(?:<[^>{]*>)?\s*(?:where[^{]*)?\{", text, re.M):
             end = match_close(text, m.end() - 1, "{", "}")
             body = text[m.end() : end]
-            for am in re.finditer(r"pub (?:const )?fn (\w+)\(\s*&?self\s*\)\s*->\s*([^{;]+?)\s*(?:where\b[^{;]*)?(?=[{;])", body):
+            for am in re.finditer(r"pub (?:const )?fn (\w+)\(\s*&?self\s*\)\s*->\s*([^{]+?)\s*(?:where\b[^{]*)?(?=\{)", body):
                 if not re.match(r"(serialize|to_|try_to|parse|into_|write|encode|as_bytes|fmt|clone|eq|hash|len$|is_empty|name$)", am.group(1)):
                     inh_acc.setdefault(m.group(1), []).append((am.group(1), re.sub(r"\s+", " ", am.group(2))))
             if re.search(r"pub (?:const )?fn parse\w*", body):
@@ -264,16 +264,18 @@ def module_doc_lines(path: Path) -> str:
 
 
 def md_escape(s: str) -> str:
+    s = re.sub(r"[,;]?\s*(?:see\s+)?`?private/[^\s`;)|]*`?", "", s)
     return s.replace("|", "\\|")
 
 
 ROUND_TRIP = re.compile(r"^(?:reserved\w*|bits|trailing|order)$")
 VARIANTS_SHOWN = 14
+WRAP_AT = 40
 TYPE_WORD = re.compile(r"\b([A-Z][A-Za-z0-9]*)\b")
 
 
 def render_type(ty: str, url_of) -> str:
-    ty = re.sub(r"\s+", " ", ty).strip()
+    ty = re.sub(r"(?:\b\w+::)+", "", re.sub(r"\s+", " ", ty).strip())
     out: list[str] = []
     pos = 0
     plain = ""
@@ -290,7 +292,12 @@ def render_type(ty: str, url_of) -> str:
     plain += ty[pos:]
     if plain:
         out.append("`" + plain + "`")
-    return md_escape("".join(out))
+    return md_escape("".join(x.replace("; ", "`; `") if x.startswith("`") and len(x) > 24 else x for x in out))
+
+
+def acc_line(name: str, ty: str, url_of) -> str:
+    sep = ":<br>&emsp;" if len(name) + len(ty) > WRAP_AT else ": "
+    return f"`{name}()`{sep}{render_type(ty, url_of)}"
 
 
 def field_lines(it: Item, url_of) -> tuple[list[str], list[str]]:
@@ -298,10 +305,11 @@ def field_lines(it: Item, url_of) -> tuple[list[str], list[str]]:
     secondary: list[str] = []
     if it.fields:
         for f in it.fields:
-            line = f"`{f.name}`: {render_type(f.ty, url_of)}" + (" (deprecated)" if f.deprecated else "")
+            sep = ":<br>&emsp;" if len(f.name) + len(f.ty) > WRAP_AT else ": "
+            line = f"`{f.name}`{sep}{render_type(f.ty, url_of)}" + (" (deprecated)" if f.deprecated else "")
             (secondary if ROUND_TRIP.match(f.name) else primary).append(line)
         if it.private_fields and it.accessors:
-            primary += [f"`{n}()`: {render_type(t, url_of)}" for n, t in it.accessors]
+            primary += [acc_line(n, t, url_of) for n, t in it.accessors]
     elif it.variants:
         shown = it.variants[:VARIANTS_SHOWN]
         extra = len(it.variants) - len(shown)
@@ -309,7 +317,7 @@ def field_lines(it: Item, url_of) -> tuple[list[str], list[str]]:
     elif it.tuple_fields:
         primary += [f"`.{n}`: {render_type(t, url_of)}" for n, t in enumerate(it.tuple_fields)]
     elif it.private_fields:
-        primary += [f"`{n}()`: {render_type(t, url_of)}" for n, t in it.accessors] or ["private fields, no accessors"]
+        primary += [acc_line(n, t, url_of) for n, t in it.accessors] or ["private fields, no accessors"]
     else:
         primary.append("no fields")
     return primary, secondary

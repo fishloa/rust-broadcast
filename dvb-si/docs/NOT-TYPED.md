@@ -8,16 +8,16 @@ Codes a standard allocates that `dvb-si` does not parse into typed fields yet. A
 
 9 codes.
 
-| Code | Namespace | Name | Standard | Why not | Read as (bytes kept) |
-|---|---|---|---|---|---|
-| 0x07 | table_id | IPMP_Control_Information_section | ITU-T H.222.0 (08/2023) | ISO/IEC 13818-11 | `AnyTableSection::Unknown` |
-| 0x0A | table_id | ISO/IEC 23001-10 quality access unit section | ITU-T H.222.0 (08/2023) | the Table 2-164 body is typed as `quality_access_unit::QualityAccessUnit`; the section header/CRC wrapper is not defined in the held H.222.0 text | `AnyTableSection::Unknown` |
-| 0x0B | table_id | ISO/IEC 23001-13 media orchestration access unit section | ITU-T H.222.0 (08/2023) | not yet implemented | `AnyTableSection::Unknown` |
-| 0x38–0x39 | table_id | DSM-CC sections | ISO/IEC 13818-6 | not yet implemented | `AnyTableSection::Unknown` |
-| 0x16 | descriptor_tag | ISO/IEC 13818-6 stream descriptor | ISO/IEC 13818-6 | Table 2-45 "19..26 defined in ISO/IEC 13818-6"; 13818-6 is not held by the project and no held source gives a layout for tag 0x16 | `AnyDescriptor::Unknown` |
-| 0x18 | descriptor_tag | NPT_endpoint_descriptor | ISO/IEC 13818-6 | layout in the TSDuck source only; 13818-6 is not held by the project, so it stays untyped | `AnyDescriptor::Unknown` |
-| 0x19 | descriptor_tag | stream_mode_descriptor | ISO/IEC 13818-6 | layout in the TSDuck source only; 13818-6 is not held by the project, so it stays untyped | `AnyDescriptor::Unknown` |
-| 0x29 | descriptor_tag | IPMP_descriptor | ISO/IEC 13818-11 | not yet implemented | `AnyDescriptor::Unknown` |
-| 0x08 | AIT descriptor | DVB-HTML_application_descriptor | ETSI TS 102 727 V1.1.1 | deferred: Table 86 loops `i<N1` over 16-bit application_id with N1 = appid_set_length, but the prose says appid_set_length "specifies the length of the list of application_ids" with no unit; a determinate reading needs a decision on the reading | `AnyAitDescriptor::Unknown` |
+| Code | Name, standard | Why not |
+|---|---|---|
+| 0x07<br>table_id | IPMP_Control_Information_section<br><sub>ITU-T H.222.0 (08/2023)</sub> | ISO/IEC 13818-11<br>read as `AnyTableSection::Unknown`, bytes kept |
+| 0x0A<br>table_id | ISO/IEC 23001-10 quality access unit section<br><sub>ITU-T H.222.0 (08/2023)</sub> | the Table 2-164 body is typed as `quality_access_unit::QualityAccessUnit`; the section header/CRC wrapper is not defined in the held H.222.0 text<br>read as `AnyTableSection::Unknown`, bytes kept |
+| 0x0B<br>table_id | ISO/IEC 23001-13 media orchestration access unit section<br><sub>ITU-T H.222.0 (08/2023)</sub> | not yet implemented<br>read as `AnyTableSection::Unknown`, bytes kept |
+| 0x38–0x39<br>table_id | DSM-CC sections<br><sub>ISO/IEC 13818-6</sub> | not yet implemented<br>read as `AnyTableSection::Unknown`, bytes kept |
+| 0x16<br>descriptor_tag | ISO/IEC 13818-6 stream descriptor<br><sub>ISO/IEC 13818-6</sub> | Table 2-45 "19..26 defined in ISO/IEC 13818-6"; 13818-6 is not held by the project and no held source gives a layout for tag 0x16<br>read as `AnyDescriptor::Unknown`, bytes kept |
+| 0x18<br>descriptor_tag | NPT_endpoint_descriptor<br><sub>ISO/IEC 13818-6</sub> | layout in the TSDuck source only; 13818-6 is not held by the project, so it stays untyped<br>read as `AnyDescriptor::Unknown`, bytes kept |
+| 0x19<br>descriptor_tag | stream_mode_descriptor<br><sub>ISO/IEC 13818-6</sub> | layout in the TSDuck source only; 13818-6 is not held by the project, so it stays untyped<br>read as `AnyDescriptor::Unknown`, bytes kept |
+| 0x29<br>descriptor_tag | IPMP_descriptor<br><sub>ISO/IEC 13818-11</sub> | not yet implemented<br>read as `AnyDescriptor::Unknown`, bytes kept |
+| 0x08<br>AIT descriptor | DVB-HTML_application_descriptor<br><sub>ETSI TS 102 727 V1.1.1</sub> | deferred: Table 86 loops `i<N1` over 16-bit application_id with N1 = appid_set_length, but the prose says appid_set_length "specifies the length of the list of application_ids" with no unit; a determinate reading needs a decision on the reading<br>read as `AnyAitDescriptor::Unknown`, bytes kept |
 
 <!-- END GENERATED: dvb-si-not-typed -->

@@ -38,8 +38,6 @@ Tables: `0x00` Program association table · `0x01` Conditional access table · `
 
 ## What it does — and what it does not
 
-**It does**
-
 - Parse and serialize every DVB SI table (NIT, BAT, SDT, EIT p/f + schedule, TDT, TOT, RST, ST,
   SAT, DIT, SIT), the MPEG-2 PSI tables (PAT, CAT, PMT, TSDT), and the DVB companion tables
   (AIT, UNT, INT, MPE / MPE-FEC / MPE-IFEC, container, RCT, CIT, RNT, protection message, DFIS).
@@ -53,11 +51,7 @@ Tables: `0x00` Program association table · `0x01` Conditional access table · `
   multi-section tables (`collect`), build an EPG (`epg::EpgStore`), and reassemble DSM-CC data and
   object carousels into modules and files (`carousel`).
 
-**Who uses it**: TS analysers and monitoring probes, set-top-box and middleware stacks, playout
-and multiplexers that must *emit* SI, EPG and channel-list tools, test-stream generators, and
-anything that needs to reason about a broadcast stream's signalling.
-
-**It deliberately does not**
+**It deliberately does not:**
 
 - Frame TS packets or reassemble/packetise sections itself — that is
   [`mpeg-ts`](https://crates.io/crates/mpeg-ts), which `dvb-si` uses.
@@ -68,9 +62,9 @@ anything that needs to reason about a broadcast stream's signalling.
   [`dvb-csa`](https://crates.io/crates/dvb-csa), [`dvb-ci`](https://crates.io/crates/dvb-ci).
 - Measure stream conformance (TR 101 290) — that is
   [`dvb-conformance`](https://crates.io/crates/dvb-conformance).
-- Guess. A field whose syntax lives in a standard that is not vendored stays a byte slice and is
-  documented as such; codes a standard allocates but the crate does not type are listed as
-  **Not implemented** in `private/specs-verified/dvb/dvb-si/COVERAGE.md`,
+- Guess. A field whose syntax lives in a standard the project does not hold stays a byte slice and is
+  documented as such; codes a standard allocates but the crate does not type are listed in
+  [NOT-TYPED.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md),
   never silently half-decoded.
 
 ## Quick start

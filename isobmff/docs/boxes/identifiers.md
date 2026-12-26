@@ -158,7 +158,7 @@ Typed as [`Brand`](https://docs.rs/isobmff/latest/isobmff/registered/enum.Brand.
 | `jp2` | JP2 file brand (Rec. ITU-T T.800 (06/2019) I.5.2) |  |
 | `jpeg` | JPEG image brand | ISO/IEC 23008-12:2025 |
 | `jpgs` | JPEG image sequence brand | ISO/IEC 23008-12:2025 |
-| `jxl` | JPEG XL container brand | libjxl and cjxl output; ISO/IEC 18181-2 not held, see private/specs-verified/jpeg-xl/isobmff/jxl-container-evidence.md |
+| `jxl` | JPEG XL container brand | libjxl and cjxl output; ISO/IEC 18181-2 not held |
 | `lhte` | L-HEVC tile-track explicit brand | ISO/IEC 14496-15:2017 |
 | `lhti` | L-HEVC tile-track implicit brand | ISO/IEC 14496-15:2017 |
 | `lmsg` | DASH last media segment brand | ISO/IEC 23009-1:2026 |

@@ -644,7 +644,7 @@ def box_row(kind, code, its, how, desc, m):
         car = carrying(it.name)
         fields = (f"selects the layout of {link(car[0])} (`{car[1].name}`)" if car else "no fields: names the type")
         what = f"**{md_escape(humanize(var))}**<br>value `{it.name}::{var}` of {link(it)}<br>identifier" + ("<br>" + md_escape("; ".join(notes)) if notes else "")
-        return f"| {cell_code(code)} | {what} | {fields} | {md_escape(standards_of(it))} |"
+        return f"| {cell_code(code)} | {what}<br><sub>{md_escape(standards_of(it))}</sub> | {fields} |"
     if it.deprecated:
         notes.append("type deprecated")
     tn = typing_note(it)
@@ -652,10 +652,10 @@ def box_row(kind, code, its, how, desc, m):
         notes.append(tn)
     tcell = " / ".join(link(i) for i in its)
     what = f"**{md_escape(box_name(it))}**<br>{tcell}<br>{rw(it)}" + (" · " + md_escape("; ".join(notes)) if notes else "")
-    return f"| {cell_code(code)} | {what} | {fields_cell(it)} | {md_escape(standards_of(it))} |"
+    return f"| {cell_code(code)} | {what}<br><sub>{md_escape(standards_of(it))}</sub> | {fields_cell(it)} |"
 
 
-HEADER = "| Code | What it is | Fields | Standard |\n|---|---|---|---|"
+HEADER = "| Code | What it is, standard | Fields |\n|---|---|---|"
 
 
 def render(m):
@@ -758,7 +758,7 @@ def render(m):
             b.append("")
             b.append(f"Identified by [`SampleGroupType`]({DOCS_RS}/registered/enum.SampleGroupType.html); a group's entry is typed where a type is named below.")
             b.append("")
-            b.append("| Code | What it is | Fields | Standard |\n|---|---|---|---|")
+            b.append("| Code | What it is, standard | Fields |\n|---|---|---|")
             for kind, code, its, how, desc in rows:
                 d, std = desc, ""
                 mm = re.match(r"(.*?)\s*\(([^()]*)\)\s*$", desc)
@@ -767,12 +767,12 @@ def render(m):
                 extra = "<br>typed from the specification only, no real file" if code in m["spec_only"] else ""
                 if its and how == "type":
                     it = its[0]
-                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>{link(it)}<br>{rw(it)}{extra} | {fields_cell(it)} | {md_escape(std)} |")
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>{link(it)}<br>{rw(it)}{extra}<br><sub>{md_escape(std)}</sub> | {fields_cell(it)} |")
                 elif its and how.startswith("variant"):
                     var = how.split(":", 1)[1]
-                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>value `{its[0].name}::{var}` of {link(its[0])}<br>identifier{extra} | selects the layout of the entry | {md_escape(std)} |")
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>value `{its[0].name}::{var}` of {link(its[0])}<br>identifier{extra}<br><sub>{md_escape(std)}</sub> | selects the layout of the entry |")
                 else:
-                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>identifier{extra} | the entry is read through the group-description box | {md_escape(std)} |")
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>identifier{extra}<br><sub>{md_escape(std)}</sub> | the entry is read through the group-description box |")
             b.append("")
         else:
             by_kind_rows = defaultdict(list)
