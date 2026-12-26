@@ -23,6 +23,7 @@ use broadcast_client::{
 };
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_core::units::NANOS_PER_MICRO;
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
@@ -112,7 +113,115 @@ pub(crate) struct EventIngest {
     tracker: ProgramTracker,
     known: BTreeMap<TrackId, TrackSpec>,
     stitch: Option<Stitcher>,
+    jumps: ReportedJumps,
 }
+
+/// Tells which of the session's [`Event::Discontinuity`] reports are jumps of a programme's
+/// timeline. The session also reports a new connection, a DASH Period boundary, and samples it had
+/// to skip, after which the timeline may go on where it was.
+///
+/// A report is a jump when the programme's watched track (video, or its first audio track) then
+/// moves by more than the thresholds the segmenter finds an unreported jump with. The segmenter
+/// allows a forward step for the time that passed, because lost media looks the same; the report
+/// settles that, so no time is allowed here.
+struct ReportedJumps {
+    thresholds: transmux::TimelineJumpConfig,
+    programs: BTreeMap<Option<transmux::ProgramNumber>, ProgramJumps>,
+}
+
+struct ProgramJumps {
+    detector: transmux::JumpDetector,
+    reported: Option<Report>,
+}
+
+/// A report whose jump has not been seen yet: the tracks of a source need not jump together.
+#[derive(Clone, Copy)]
+enum Report {
+    Fresh,
+    Until(i128),
+}
+
+impl ReportedJumps {
+    fn new() -> Self {
+        Self {
+            thresholds: transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Server),
+            programs: BTreeMap::new(),
+        }
+    }
+
+    fn set_tracks(&mut self, specs: &[TrackSpec]) {
+        let mut by_program: BTreeMap<_, Vec<TrackSpec>> = BTreeMap::new();
+        for spec in specs {
+            by_program
+                .entry(spec.program_number)
+                .or_default()
+                .push(spec.clone());
+        }
+        self.programs
+            .retain(|number, _| by_program.contains_key(number));
+        for (number, specs) in by_program {
+            self.programs
+                .entry(number)
+                .or_insert_with(|| ProgramJumps {
+                    detector: transmux::JumpDetector::new(Some(self.thresholds)),
+                    reported: None,
+                })
+                .detector
+                .on_tracks(&specs);
+        }
+    }
+
+    fn report(&mut self) {
+        for program in self.programs.values_mut() {
+            program.reported = Some(Report::Fresh);
+        }
+    }
+
+    /// Whether `sample` is the first of its programme's new timeline.
+    fn opens_timeline(&mut self, spec: &TrackSpec, sample: &transmux::Sample) -> bool {
+        let Some(program) = self.programs.get_mut(&spec.program_number) else {
+            return false;
+        };
+        let Some(pts) = sample.timing.and_then(|t| t.pts()) else {
+            return false;
+        };
+        if !program.detector.watches(spec.track_id) {
+            return false;
+        }
+        let jumped = program
+            .detector
+            .is_jump(spec.track_id, sample, None, SAME_INSTANT);
+        program
+            .detector
+            .record(spec.track_id, sample, None, SAME_INSTANT);
+        let at_us = rescale(
+            i128::from(pts),
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        );
+        let slack_us =
+            i128::try_from(self.thresholds.forward_slack.as_micros()).unwrap_or(i128::MAX);
+        match program.reported {
+            Some(_) if jumped => {
+                program.reported = None;
+                true
+            }
+            Some(Report::Fresh) => {
+                program.reported = Some(Report::Until(at_us.saturating_add(slack_us)));
+                false
+            }
+            Some(Report::Until(end_us)) if at_us > end_us => {
+                program.reported = None;
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The delivery time given to the detector for every sample, so that it allows none.
+const SAME_INSTANT: u64 = 0;
 
 impl EventIngest {
     pub(crate) fn new() -> Self {
@@ -121,6 +230,7 @@ impl EventIngest {
                 .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
             known: BTreeMap::new(),
             stitch: None,
+            jumps: ReportedJumps::new(),
         }
     }
 
@@ -168,17 +278,24 @@ impl Stage for EventIngest {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.set_tracks(&specs);
                 }
+                self.jumps.set_tracks(&specs);
                 self.tracks(specs);
             }
             Event::Sample {
                 track, mut sample, ..
             } => {
+                if let Some(spec) = self.known.get(&track)
+                    && self.jumps.opens_timeline(spec, &sample)
+                {
+                    self.tracker.discontinuity(track);
+                }
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.apply(track, std::slice::from_mut(&mut sample));
                 }
                 self.tracker.sample(track, sample);
             }
             Event::Discontinuity => {
+                self.jumps.report();
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.discontinuity();
                 }

@@ -257,6 +257,13 @@ impl JumpDetector {
         eligible.then_some(info)
     }
 
+    /// Whether `track` is one whose jumps [`Self::is_jump`] reports: a video
+    /// track, or without one the first rendered audio track.
+    #[must_use]
+    pub fn watches(&self, track: TrackId) -> bool {
+        self.watched(track, None).is_some()
+    }
+
     fn to_us(pts: i64, timescale: Timescale) -> i128 {
         rescale(
             i128::from(pts),
