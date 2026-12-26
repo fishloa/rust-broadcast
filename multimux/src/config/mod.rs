@@ -7,6 +7,8 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
+pub(crate) mod keys;
+
 use crate::dvr::DvrConfig;
 use crate::error::{ConfigField, MultimuxError, Result};
 use crate::output::OutputKind;
@@ -140,7 +142,7 @@ fn default_reconnect_growth() -> f64 {
 ///   crate. `params` is passed through unexamined to the registered factory.
 #[non_exhaustive]
 #[derive(Clone, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InputSpec {
     /// Pull a live RTSP source.
     Rtsp {
@@ -451,6 +453,7 @@ pub enum InputSpec {
 /// the input object. All optional; the defaults are the pre-SP1.6 behaviour
 /// except for the receive buffer, which is only requested when set.
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct UdpSocketSpec {
     /// Requested `SO_RCVBUF` in bytes (a request: the kernel may clamp or
@@ -670,6 +673,7 @@ impl UdpSocketSpec {
 /// [`crate::push::pacer_defaults`]. Absent keys keep the preset's value.
 #[non_exhaustive]
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq, Default, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct PacerSpec {
     /// `max_anchor_offset` in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -778,7 +782,7 @@ impl PacerSpec {
 /// `{ "bearer_token": "..." }`.
 #[non_exhaustive]
 #[derive(Clone, Deserialize, PartialEq)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum AuthSpec {
     /// Username/password, answered as Basic or Digest per the server's
     /// challenge.
@@ -817,6 +821,7 @@ impl std::fmt::Debug for AuthSpec {
 /// A `dashif_push` output (#4538): the publishing point and how the
 /// sender authenticates there.
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DashifPushSpec {
     /// The publishing point URL (`http` or `https`). Userinfo in it is used
@@ -846,6 +851,7 @@ pub struct DashifPushSpec {
 /// A `dashif_cmaf_push` output (#4882): the route's tracks uploaded as CMAF
 /// tracks to a DASH-IF Live Media Ingest Interface-1 receiving entity.
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DashifCmafPushSpec {
     /// The publishing point URL (`http` or `https`).
@@ -968,6 +974,7 @@ impl std::fmt::Debug for DashifPushSpec {
 
 /// A TLS client certificate and its private key, each a PEM file.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ClientCertificateSpec {
     /// The PEM file holding the certificate chain, leaf first.
@@ -1140,7 +1147,7 @@ pub(crate) fn validate_push_reconnect(policy: &ReconnectPolicy) -> Result<()> {
 /// "..." }` (see [`OutputAuthSpec::Forwarded`]).
 #[non_exhaustive]
 #[derive(Clone, Deserialize, PartialEq)]
-#[serde(tag = "scheme", rename_all = "snake_case")]
+#[serde(tag = "scheme", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OutputAuthSpec {
     /// HTTP Basic (RFC 7617) — credentials compared in constant time.
     Basic {
@@ -1250,6 +1257,7 @@ pub enum OutputAuthSpec {
 /// `OutputAuthSpec`'s other secret fields use — a plain config string, not a
 /// separately-encoded byte blob).
 #[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SignedUrlKeySpec {
     /// The key id a token's `kid` query parameter selects.
@@ -1511,6 +1519,7 @@ impl OutputAuthSpec {
 ///   before the process ever binds a socket. There is no way to start the
 ///   admin listener unauthenticated.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct AdminSpec {
     /// `host:port` the admin HTTP API binds. Must differ from
@@ -2243,6 +2252,7 @@ fn validate_sdp(sdp: &str) -> Result<()> {
 /// alongside an LL-HLS+DASH route for a browser audience — a single
 /// process-wide default couldn't express that).
 #[derive(Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Route {
     /// Served stream name (URL path segment).
     pub name: String,
@@ -2402,7 +2412,7 @@ broadcast_core::impl_spec_display!(DamageKindConfig);
 /// config format of its own.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DamagePolicyConfig {
     /// What every informational report means.
     pub informational: DispositionConfig,
@@ -2773,6 +2783,7 @@ impl Route {
         self.validate_push_format()?;
         self.validate_push_reconnect_policies()?;
         self.validate_srt_push_outputs()?;
+        self.validate_rtmp_push_outputs()?;
         self.validate_dashif_push_outputs()?;
         self.validate_push_destinations()?;
         self.validate_whep_listeners()?;
@@ -2842,6 +2853,26 @@ impl Route {
                 socket.to_srt_options(ConfigField::RoutesOutputsRecvBufferBytes)?;
                 crate::push::validate_srt_url(url)
                     .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// An `rtmp_push` to a TLS target, which the push has no TLS client for.
+    fn validate_rtmp_push_outputs(&self) -> Result<()> {
+        for kind in &self.outputs {
+            if let OutputKind::RtmpPush { url, .. } = kind
+                && rtmp_runtime::target::RtmpTarget::from_parts(url, "", "")
+                    .is_ok_and(|target| target.tls)
+            {
+                return Err(invalid(
+                    ConfigField::RoutesOutputsUrl,
+                    format!(
+                        "an rtmp_push output has no TLS and cannot push to {}: use an rtmp:// \
+                         destination, or rtmp:// to a local relay that adds the TLS",
+                        crate::redact::redact_destination(url)
+                    ),
+                ));
             }
         }
         Ok(())
@@ -4143,11 +4174,10 @@ impl Config {
                 reason: other.to_string(),
             },
         })?;
-        let cfg: Config =
-            serde_json::from_slice(&bytes).map_err(|e| MultimuxError::ConfigParse {
-                path: path.to_path_buf(),
-                reason: e.to_string(),
-            })?;
+        let cfg = keys::read_config(&bytes).map_err(|reason| MultimuxError::ConfigParse {
+            path: path.to_path_buf(),
+            reason,
+        })?;
         cfg.validate()?;
         Ok(cfg)
     }

@@ -1,0 +1,600 @@
+//! The key table against serde, both ways, and the messages it gives.
+
+use super::super::{AuthSpec, Config, InputSpec, Route, UdpSocketSpec, default_push_reconnect};
+use super::*;
+use crate::output::OutputKind;
+use serde_json::json;
+use std::collections::BTreeSet;
+
+const PROBE: &str = "__probe__";
+
+/// One object the table describes: its path, the tag that selects it, its
+/// keys, and how to build a configuration around it.
+struct Site<'a> {
+    path: String,
+    tag: Option<(&'static str, &'static str)>,
+    keys: Keys,
+    forms: bool,
+    around: &'a dyn Fn(Value) -> Value,
+}
+
+impl Site<'_> {
+    /// A configuration whose object here has this one key, and its tag.
+    fn document(&self, name: &str, value: Value) -> Value {
+        let mut map = Map::new();
+        if let Some((tag, variant)) = self.tag {
+            map.insert(tag.into(), variant.into());
+        }
+        map.insert(name.into(), value);
+        (self.around)(Value::Object(map))
+    }
+
+    fn names(&self) -> BTreeSet<String> {
+        self.keys
+            .iter()
+            .copied()
+            .flatten()
+            .map(|key| key.name.to_string())
+            .collect()
+    }
+}
+
+fn walk(shape: &Shape, path: &str, around: &dyn Fn(Value) -> Value, visit: &mut dyn FnMut(Site)) {
+    let object = |path: String, tag, keys: Keys, forms: bool, visit: &mut dyn FnMut(Site)| {
+        visit(Site {
+            path: path.clone(),
+            tag,
+            keys,
+            forms,
+            around,
+        });
+        for key in keys.iter().copied().flatten() {
+            let inside = |value: Value| {
+                let mut map = Map::new();
+                if let Some((tag, variant)) = tag {
+                    map.insert(tag.into(), variant.into());
+                }
+                map.insert(key.name.into(), value);
+                around(Value::Object(map))
+            };
+            let dot = if path.is_empty() { "" } else { "." };
+            walk(
+                &key.shape,
+                &format!("{path}{dot}{}", key.name),
+                &inside,
+                visit,
+            );
+        }
+    };
+    match shape {
+        Shape::Leaf | Shape::Plugin => {}
+        Shape::List(item) => walk(
+            item,
+            &format!("{path}[0]"),
+            &|value| around(json!([value])),
+            visit,
+        ),
+        Shape::Object(keys) => object(path.into(), None, keys, false, visit),
+        Shape::Tagged { tag, variants } => {
+            for (variant, keys) in *variants {
+                object(path.into(), Some((*tag, *variant)), keys, false, visit);
+            }
+        }
+        Shape::Forms(forms) => {
+            for keys in *forms {
+                object(path.into(), None, keys, true, visit);
+            }
+        }
+    }
+}
+
+fn sites(visit: &mut dyn FnMut(Site)) {
+    walk(&CONFIG, "", &|value| value, visit);
+}
+
+fn serde_says(document: &Value) -> String {
+    serde_json::from_value::<Config>(document.clone())
+        .err()
+        .map_or_else(|| "nothing".to_string(), |e| e.to_string())
+}
+
+fn backticked(text: &str) -> BTreeSet<String> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(String::from)
+        .collect()
+}
+
+fn serialized_keys(value: impl serde::Serialize) -> BTreeSet<String> {
+    let value = serde_json::to_value(value).expect("serializes");
+    value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// The table has the keys serde has. A new field of a configuration type
+/// fails here until the table has it, and a removed one until it is gone.
+#[test]
+fn the_table_has_exactly_the_keys_serde_accepts() {
+    let mut unlisted = BTreeSet::new();
+    let mut listed = 0;
+    sites(&mut |site| {
+        let said = serde_says(&site.document(PROBE, json!(0)));
+        match said.split_once(", expected ") {
+            Some((unknown, expected)) => {
+                assert!(unknown.contains(PROBE), "{}: {said}", site.path);
+                assert_eq!(backticked(expected), site.names(), "{}", site.path);
+                listed += 1;
+            }
+            None => {
+                let variant = site.tag.map_or("", |(_, variant)| variant);
+                unlisted.insert(format!("{} {variant}", site.path));
+            }
+        }
+    });
+    assert!(listed > 60, "only {listed} objects were compared");
+    let by_hand = [
+        "routes[0].audio_profiles[0] ",
+        "routes[0].audio_renditions[0] ",
+        "routes[0].closed_caption_overrides[0] ",
+        "routes[0].input rtp",
+        "routes[0].input srt",
+        "routes[0].input ts_udp",
+        "routes[0].input.auth ",
+        "routes[0].outputs[0].dashif_cmaf_push.auth ",
+        "routes[0].outputs[0].dashif_push.auth ",
+        "routes[0].outputs[0].rtmp_push.reconnect ",
+        "routes[0].outputs[0].rtmp_push.reconnect.backoff ",
+        "routes[0].outputs[0].rtsp_push.reconnect ",
+        "routes[0].outputs[0].rtsp_push.reconnect.backoff ",
+        "routes[0].outputs[0].srt_push ",
+        "routes[0].outputs[0].srt_push.reconnect ",
+        "routes[0].outputs[0].srt_push.reconnect.backoff ",
+        "routes[0].outputs[0].udp_push ",
+        "routes[0].outputs[0].udp_push.reconnect ",
+        "routes[0].outputs[0].udp_push.reconnect.backoff ",
+    ];
+    assert_eq!(
+        unlisted,
+        by_hand.into_iter().map(String::from).collect(),
+        "serde lists no keys for these; `the_objects_serde_lists_no_keys_for` compares them"
+    );
+}
+
+/// The objects whose keys serde does not list: a flattened or an untagged one,
+/// and types of other crates that ignore an unknown key.
+#[test]
+fn the_objects_serde_lists_no_keys_for() {
+    let table = |wanted: &str, variant: &str| {
+        let mut found = None;
+        sites(&mut |site| {
+            if site.path == wanted && site.tag.map_or("", |(_, v)| v) == variant {
+                found.get_or_insert_with(BTreeSet::new).extend(site.names());
+            }
+        });
+        found.unwrap_or_else(|| panic!("no {wanted} {variant}"))
+    };
+    let set =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+
+    assert_eq!(
+        table("routes[0].audio_renditions[0]", ""),
+        serialized_keys(hls_runtime::server::AudioRenditionDecl::default())
+    );
+    assert_eq!(
+        table("routes[0].closed_caption_overrides[0]", ""),
+        serialized_keys(hls_runtime::server::ClosedCaptionDecl::default())
+    );
+    let policy = default_push_reconnect();
+    assert_eq!(
+        table("routes[0].outputs[0].srt_push.reconnect", ""),
+        serialized_keys(&policy)
+    );
+    assert_eq!(
+        table("routes[0].outputs[0].srt_push.reconnect.backoff", ""),
+        serialized_keys(&policy.backoff)
+    );
+
+    let socket = serialized_keys(
+        UdpSocketSpec::default()
+            .with_send_ttl(1)
+            .with_send_interface("127.0.0.1".into()),
+    );
+    let with_socket = |own: &[&str]| -> BTreeSet<String> { &set(own) | &socket };
+    let read_input = |json: Value| serde_json::from_value::<InputSpec>(json).expect("an input");
+    let InputSpec::Rtp {
+        addr: _,
+        sdp: _,
+        multicast_group: _,
+        socket: _,
+    } = read_input(json!({"type": "rtp", "addr": "a", "sdp": "s"}))
+    else {
+        panic!("not rtp")
+    };
+    assert_eq!(
+        table("routes[0].input", "rtp"),
+        with_socket(&["addr", "sdp", "multicast_group"])
+    );
+    let InputSpec::TsUdp {
+        addr: _,
+        multicast_group: _,
+        socket: _,
+    } = read_input(json!({"type": "ts_udp", "addr": "a"}))
+    else {
+        panic!("not ts_udp")
+    };
+    assert_eq!(
+        table("routes[0].input", "ts_udp"),
+        with_socket(&["addr", "multicast_group"])
+    );
+    let InputSpec::Srt {
+        listen: _,
+        remote: _,
+        stream_id: _,
+        latency: _,
+        socket: _,
+    } = read_input(json!({"type": "srt"}))
+    else {
+        panic!("not srt")
+    };
+    assert_eq!(
+        table("routes[0].input", "srt"),
+        with_socket(&["listen", "remote", "stream_id", "latency"])
+    );
+
+    let read_output = |json: Value| serde_json::from_value::<OutputKind>(json).expect("an output");
+    let OutputKind::SrtPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        socket: _,
+    } = read_output(json!({"srt_push": {"url": "u"}}))
+    else {
+        panic!("not srt_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].srt_push", ""),
+        with_socket(&["url", "format", "reconnect"])
+    );
+    let OutputKind::UdpPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        socket: _,
+        datagram_packets: _,
+        pacer: _,
+    } = read_output(json!({"udp_push": {"url": "u"}}))
+    else {
+        panic!("not udp_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].udp_push", ""),
+        with_socket(&["url", "format", "reconnect", "datagram_packets", "pacer"])
+    );
+
+    let transmux::audio_profile::AudioProfileOverride {
+        track: _,
+        audio_profile: _,
+    } = serde_json::from_value(json!({"track": {"index": 0}, "audio_profile": "he-aac"}))
+        .expect("an override");
+    assert_eq!(
+        table("routes[0].audio_profiles[0]", ""),
+        set(&["track", "audio_profile"])
+    );
+
+    match serde_json::from_value(json!({"bearer_token": "t"})).expect("credentials") {
+        AuthSpec::Password {
+            username: _,
+            password: _,
+        }
+        | AuthSpec::Bearer { bearer_token: _ } => {}
+    }
+    assert_eq!(
+        table("routes[0].input.auth", ""),
+        set(&["username", "password", "bearer_token"])
+    );
+}
+
+/// Every input type, output name and auth scheme serde knows is in the table.
+#[test]
+fn the_table_has_every_variant_of_a_tagged_object() {
+    let expected = |document: Value| {
+        let said = serde_says(&document);
+        let (_, names) = said.split_once(", expected ").expect("a list of names");
+        backticked(names)
+    };
+    let of = |shape: &Shape| -> BTreeSet<String> {
+        let Shape::Tagged { variants, .. } = shape else {
+            panic!("not tagged")
+        };
+        variants.iter().map(|(name, _)| name.to_string()).collect()
+    };
+    assert_eq!(
+        expected(json!({"routes": [{"input": {"type": PROBE}}]})),
+        of(&INPUT)
+    );
+    assert_eq!(
+        expected(json!({"output_auth": {"scheme": PROBE}})),
+        of(&OUTPUT_AUTH)
+    );
+}
+
+/// The guard: no key of any configuration object may hold an object that
+/// ignores a key it does not know. One the table takes for a plain value is
+/// asked of serde, which must refuse the object as a whole or the key in it.
+#[test]
+fn no_object_of_the_configuration_ignores_an_unknown_key() {
+    let mut asked = 0;
+    sites(&mut |site| {
+        for key in site.keys.iter().copied().flatten() {
+            if !matches!(key.shape, Shape::Leaf) || site.forms {
+                continue;
+            }
+            for value in [json!({PROBE: 0}), json!([{PROBE: 0}])] {
+                let said = if UDP_SOCKET.iter().any(|socket| socket.name == key.name) {
+                    serde_json::from_value::<UdpSocketSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
+                } else {
+                    serde_says(&site.document(key.name, value))
+                };
+                assert!(
+                    [
+                        "unknown field",
+                        "unknown variant",
+                        "invalid type",
+                        "invalid value"
+                    ]
+                    .iter()
+                    .any(|refusal| said.starts_with(refusal)),
+                    "`{}` of {} {:?} is a plain value in the table, but serde reads an object \
+                     there and ignores the key {PROBE}: {said}",
+                    key.name,
+                    site.path,
+                    site.tag
+                );
+            }
+            asked += 1;
+        }
+    });
+    assert!(asked > 200, "only {asked} keys were asked");
+}
+
+#[test]
+fn an_unknown_key_is_refused_in_every_object_with_its_place_and_not_its_value() {
+    let mut objects = 0;
+    sites(&mut |site| {
+        let document = site.document("zzzqqq", json!("S3CRET"));
+        let message = CONFIG
+            .check(&document, Place::ROOT)
+            .expect_err("an unknown key");
+        let dot = if site.path.is_empty() { "" } else { "." };
+        assert!(
+            message.starts_with(&format!("unknown key `{}{dot}zzzqqq`: ", site.path)),
+            "{message}"
+        );
+        assert!(!message.contains("S3CRET"), "{message}");
+        assert!(
+            serde_json::from_slice::<Config>(document.to_string().as_bytes()).is_err(),
+            "serde alone took {document}"
+        );
+        objects += 1;
+    });
+    assert!(objects > 60, "only {objects} objects");
+}
+
+fn refusal(config: Value) -> String {
+    read_config(config.to_string().as_bytes()).expect_err("an unknown key")
+}
+
+fn input(input: Value) -> String {
+    refusal(json!({"routes": [{"name": "a", "input": input}]}))
+}
+
+fn output(output: Value) -> String {
+    refusal(json!({"routes": [{
+        "name": "a",
+        "input": {"type": "file", "path": "x.ts"},
+        "outputs": ["llhls", output],
+    }]}))
+}
+
+#[test]
+fn an_srt_passphrase_is_refused_with_the_fact_that_srt_is_not_encrypted() {
+    for (message, place) in [
+        (
+            input(
+                json!({"type": "srt", "listen": "127.0.0.1:9000", "passphrase": "S3CRET-S3CRET"}),
+            ),
+            "routes[0].input.passphrase",
+        ),
+        (
+            output(json!({"srt_push": {"url": "srt://h:9000", "passphrase": "S3CRET-S3CRET"}})),
+            "routes[0].outputs[1].srt_push.passphrase",
+        ),
+        (
+            output(json!({"srt_push": {"url": "srt://h:9000", "pass_phrase": "S3CRET-S3CRET"}})),
+            "routes[0].outputs[1].srt_push.pass_phrase",
+        ),
+    ] {
+        assert_eq!(message, format!("unknown key `{place}`: {SRT_IS_CLEAR}"));
+    }
+}
+
+#[test]
+fn a_message_names_the_right_key_or_the_right_place() {
+    let cases = [
+        (
+            input(json!({"type": "rtsp", "url": "rtsp://h/s", "auht": {"bearer_token": "S3CRET"}})),
+            "unknown key `routes[0].input.auht`: did you mean `auth`?",
+        ),
+        (
+            input(json!({"type": "rtsp", "url": "rtsp://h/s", "auth": {"token": "S3CRET"}})),
+            "unknown key `routes[0].input.auth.token`: did you mean `bearer_token`?",
+        ),
+        (
+            input(json!({"type": "rtsp", "url": "rtsp://h/s", "ingest_read_timeout_secs": 3})),
+            "unknown key `routes[0].input.ingest_read_timeout_secs`: `ingest_read_timeout_secs` \
+             belongs in the outermost object",
+        ),
+        (
+            refusal(json!({"routes": [{
+                "name": "a",
+                "input": {"type": "rtsp", "url": "rtsp://h/s"},
+                "auth": {"bearer_token": "S3CRET"},
+            }]})),
+            "unknown key `routes[0].auth`: `auth` belongs in `routes[0].input`",
+        ),
+        (
+            input(json!({"type": "file", "path": "x.ts", "outputs": ["dash"]})),
+            "unknown key `routes[0].input.outputs`: `outputs` belongs in `routes[0]`",
+        ),
+        (
+            input(json!({"type": "custom", "type_tag": "x", "api_key": "S3CRET"})),
+            "unknown key `routes[0].input.api_key`: a plug-in scheme's own keys go inside `params`",
+        ),
+        (
+            output(json!({"rtmp_push": {"url": "rtmp://h/a/k", "reconnect": {"backof": {}}}})),
+            "unknown key `routes[0].outputs[1].rtmp_push.reconnect.backof`: did you mean `backoff`?",
+        ),
+        (
+            input(json!({"type": "rtmp", "listen": "127.0.0.1:1", "zzz\n": 1})),
+            "unknown key `routes[0].input.zzz\\n`: the keys here are `type`, `listen`, `app`, \
+             `stream_key`",
+        ),
+    ];
+    for (message, expected) in cases {
+        assert_eq!(message, expected);
+    }
+}
+
+#[test]
+fn a_long_key_is_cut_in_the_message() {
+    let message = refusal(json!({"k".repeat(100_000): 1}));
+    assert!(message.starts_with(&format!("unknown key `{}`", "k".repeat(SHOWN_KEY_CHARS))));
+}
+
+#[test]
+fn both_forms_of_input_credentials_at_once_are_refused() {
+    let message = input(json!({"type": "rtsp", "url": "rtsp://h/s", "auth": {
+        "username": "u", "password": "S3CRET", "bearer_token": "S3CRET",
+    }}));
+    assert_eq!(
+        message,
+        "unknown key `routes[0].input.auth.bearer_token`: the keys here are `username`, `password`"
+    );
+}
+
+#[test]
+fn a_plug_in_scheme_gets_every_key_of_its_params() {
+    let params = json!({"passphrase": "p", "nested": [{"any": {"thing": 1}}], "type": "x"});
+    let custom = json!({"type_tag": "x", "params": params});
+    let mut custom_input = custom.clone();
+    custom_input["type"] = json!("custom");
+    let mut custom_auth = custom.clone();
+    custom_auth["scheme"] = json!("custom");
+    let config = json!({
+        "output_auth": custom_auth,
+        "routes": [{"name": "a", "input": custom_input, "outputs": [{"custom": custom}]}],
+    });
+    let config = read_config(config.to_string().as_bytes()).expect("a plug-in's keys are its own");
+    let route = &config.routes[0];
+    assert!(matches!(&route.input, InputSpec::Custom { params: p, .. } if *p == params));
+    assert!(matches!(&route.outputs[0], OutputKind::Custom { params: p, .. } if *p == params));
+    assert!(matches!(
+        &config.output_auth,
+        Some(super::super::OutputAuthSpec::Custom { params: p, .. }) if *p == params
+    ));
+}
+
+#[test]
+fn flattened_socket_keys_and_repeated_keys_read_as_before() {
+    let input: InputSpec = serde_json::from_value(json!({
+        "type": "srt", "remote": "h:9000", "latency": 200, "recv_buffer_bytes": 4096,
+        "reuse_address": true,
+    }))
+    .expect("an srt input with its socket keys");
+    let InputSpec::Srt { socket, .. } = input else {
+        panic!("not srt")
+    };
+    assert_eq!(socket.recv_buffer_bytes, Some(4096));
+    assert!(socket.reuse_address);
+    let twice = read_config(br#"{"bind": "a", "bind": "b"}"#).expect_err("a repeated key");
+    assert!(twice.starts_with("duplicate field `bind`"), "{twice}");
+}
+
+/// Every configuration the documents of the two crates print.
+#[test]
+fn the_configurations_in_the_documents_have_no_unknown_key() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut read = 0;
+    for file in [
+        "README.md",
+        "docs/COVERAGE.md",
+        "examples/broadcast-origin.md",
+        "skills/multimux-basics/SKILL.md",
+        "../multimux-cli/README.md",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).expect("a document");
+        for block in text.split("```json").skip(1) {
+            let block = block.split("```").next().expect("a block");
+            let mut json = String::new();
+            let mut rest = block;
+            while let Some((before, comment)) = rest.split_once("/*") {
+                json.push_str(before);
+                rest = comment.split_once("*/").expect("a closed comment").1;
+            }
+            json.push_str(rest);
+            if !json.trim_start().starts_with('{') {
+                json = format!("{{{json}}}");
+            }
+            let Ok(value) = serde_json::from_str::<Value>(&json) else {
+                assert!(block.contains("..."), "{file}: not JSON: {block}");
+                continue;
+            };
+            let outcome = if value.get("input").is_some() {
+                check_route(&value).and_then(|()| {
+                    serde_json::from_value::<Route>(value)
+                        .map(drop)
+                        .map_err(|e| e.to_string())
+                })
+            } else {
+                read_config(json.as_bytes()).map(drop)
+            };
+            outcome.unwrap_or_else(|e| panic!("{file}: {e}\n{block}"));
+            read += 1;
+        }
+    }
+    assert!(read >= 12, "only {read} configurations were read");
+}
+
+/// An `rtmps://` push had no TLS client and retried for ever.
+#[test]
+fn an_rtmps_push_is_refused_when_the_configuration_is_validated() {
+    let route = |url: &str| -> Route {
+        serde_json::from_value(json!({
+            "name": "a",
+            "input": {"type": "file", "path": "x.ts"},
+            "outputs": [{"rtmp_push": {"url": url}}],
+        }))
+        .expect("a route")
+    };
+    for url in ["rtmps://h.example/live/S3CRET", "RTMPS://h.example:8443"] {
+        let message = route(url)
+            .validate_standalone("media.m3u8")
+            .expect_err("no TLS")
+            .to_string();
+        assert!(
+            message.contains("an rtmp_push output has no TLS and cannot push to rtmps://h.example"),
+            "{message}"
+        );
+        assert!(!message.contains("S3CRET"), "{message}");
+    }
+    route("rtmp://h.example/live/key")
+        .validate_standalone("media.m3u8")
+        .expect("a plain target");
+}

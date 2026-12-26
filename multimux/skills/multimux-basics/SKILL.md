@@ -79,6 +79,13 @@ fields, not builder methods. The only `with_*` builders in this crate are
 `RouteConfig::with_*`/`RouteHandle::with_*` in `multimux/src/route/mod.rs`, plus
 `DvrConfig` field assignment in `multimux/src/dvr.rs`.)
 
+- **Unknown keys are errors** at every level, in a file and in
+  `POST /admin/routes`; the message names the key and its place
+  (``unknown key `routes[2].input.auht`: did you mean `auth`?``). A plug-in's
+  own keys go inside `params`, which multimux does not check.
+- **SRT is not encrypted**, as an input or as an `srt_push` output: there is no
+  key for a passphrase, and one is refused wherever it is written. `rtmp_push`
+  takes `rtmp://` only; an `rtmps://` target is refused.
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
