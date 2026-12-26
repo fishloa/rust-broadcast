@@ -2422,3 +2422,27 @@ fn the_history_of_a_live_window_stays_within_its_bounds() {
     nothing.depart(&held, None, lag, 0);
     assert_eq!(nothing.len(), 0);
 }
+
+#[test]
+fn a_window_longer_than_the_history_is_remembered_as_it_slides() {
+    let limits = test_harness::limits::hls();
+    let list = |first: u64| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+        );
+        for n in first..first + 40 {
+            text.push_str(&format!("#EXTINF:2.0,\ns{n}.ts\n"));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let mut history = History::default();
+    for first in 0..20 {
+        history.depart(
+            &list(first),
+            Some(&list(first + 1)),
+            Duration::from_secs(120),
+            16,
+        );
+    }
+    assert_eq!(history.len(), 16);
+}

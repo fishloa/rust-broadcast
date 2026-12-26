@@ -2,6 +2,7 @@
 //! undated playlist is told from an origin that restarted.
 
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
 use core::time::Duration;
 
 use broadcast_hls::{MediaPlaylist, MediaSegment, MediaSequence};
@@ -94,11 +95,12 @@ impl History {
                     .is_some_and(|at| at < index_u64(next.segments.len()))
             })
         };
-        let excess = held.segments.len().saturating_sub(max_segments);
-        for (msn, segment) in numbered(held).skip(excess) {
-            if still_listed(msn) {
-                continue;
-            }
+        let newest: Vec<_> = numbered(held)
+            .rev()
+            .filter(|(msn, _)| !still_listed(*msn))
+            .take(max_segments)
+            .collect();
+        for (msn, segment) in newest.into_iter().rev() {
             let identity = Identity::of(segment);
             if self
                 .departed
