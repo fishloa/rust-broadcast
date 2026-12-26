@@ -1,70 +1,112 @@
 # smooth-runtime
 
-Sans-IO Microsoft Smooth Streaming (MS-SSTR) engine, both ends: a pull client and a live origin behind the optional `server` feature.
+[![crates.io](https://img.shields.io/crates/v/smooth-runtime.svg)](https://crates.io/crates/smooth-runtime)
+[![docs.rs](https://img.shields.io/docsrs/smooth-runtime)](https://docs.rs/smooth-runtime)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
+[![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](#msrv)
 
-`SmoothClient` pulls; `server::SmoothOrigin` (feature `server`, off by default) serves. Both are sans-IO: the host performs the GETs the client asks for, and maps the origin's answers onto HTTP.
+Plays Microsoft Smooth Streaming (MS-SSTR) presentations to ordered, demuxed samples, and (feature `server`) serves one. It does no network I/O: your code performs each fetch the engine asks for.
 
-The [crate-root guide](https://docs.rs/smooth-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
-
-## The live origin (`server`, feature `server`)
-
-`SmoothOrigin` is the server-side counterpart of `SmoothClient`: given a `media_plane::Trunk`, the program's published segments and track set, and its init segment, it
-
-- renders the MS-SSTR client Manifest through `broadcast_smooth::SmoothManifest::live(..)`/`to_xml` (no hand-written XML),
-- resolves a fragment request (`QualityLevels(BITRATE)/Fragments(KIND=START)`) to that stream's re-muxed fragment bytes, with the `tfxd` the manifest advertises,
-- reports each track's `FourCC`, `CodecPrivateData` and parameters through `transmux::resolve_codec`, the resolver the packager uses, so the manifest never disagrees with the fragments.
-
-A second stream of a kind is named `TYPE_N` (`audio`, `audio_2`), subtitle tracks are a `text` `StreamIndex` with `Subtype="SUBT"`, and a track whose codec cannot be described (an AAC track with no `AudioSpecificConfig`) makes the Manifest a refusal rather than an empty `CodecPrivateData`.
-
-`resolve` answers `Ready`, `Await` (nothing to describe yet — wait on `Trunk::listen`), `BadRequest` (a track cannot be described) or `NotFound`; it never blocks, sleeps or reads a clock.
-
-## The pull client
-
-Sans-IO Microsoft Smooth Streaming (MS-SSTR) pull client: `SmoothClient` plays a static or live client manifest to ordered, demuxed samples. The manifest syntax is `broadcast-smooth`'s and the codec glue (init segment synthesis, fMP4 demux) is `transmux`'s; this crate decides what to fetch next and what the bytes mean.
-
-Use it to build a Smooth player or ingest without taking a dependency on an HTTP stack or an async runtime: the host performs the GETs the engine asks for, tells it the time, and reads back tracks, samples and typed outcomes. `broadcast-client` and `multimux` are both thin adapters over it.
-
-## What it does / what it does not
-
-**Does.**
-- Fetches and refreshes the manifest, asking the caller to retry a failed fetch ([`Output::Retry`]; the caller owns the wait) and reporting a 404/410 on it.
-- Refuses a manifest with a `Protection` element and a fragment carrying PIFF/CENC sample-encryption boxes, as typed fatal errors.
-- Matches each stream across a refresh by its full identity (`Type`, `Name`, `Url`), abandons one that stays missing, and reports a window that moved past the last fragment as a discontinuity. A list that ends in the past and names known chunk times is an older copy and is waited out; one that names none and keeps growing is a restarted timeline, joined at its live edge with a discontinuity.
-- Selects every video and audio stream up to the caller's `max_streams` and `max_chunks` (the first playable video and audio first), fetches at most `max_inflight_fragments` at once, with the video `QualityLevel` chosen by a caller-supplied `QualitySelector`.
-- Enumerates the `c` timeline, resolves fragment URLs and joins a live presentation a configurable number of fragments behind the edge, never before the DVR window.
-- Discovers each stream's wire track id from its first fragment, synthesizes the init segment from `CodecPrivateData`, announces one track per stream (ids `1..`), and rebases every fragment's samples onto its `tfxd` start.
-- Asks for a failed fragment to be retried (the caller owns the wait and any `Retry-After`); skips it with a discontinuity on a live presentation, ends a static one. A live fragment the manifest no longer lists is not asked for: the stream joins the live edge again.
-
-**Does not.**
-- Perform I/O, read a clock or sleep: every instant is a `broadcast_core::stage::Instant` argument (nanoseconds) and `next_deadline` says when to call back.
-- Decrypt, or play `text` streams. The origin renders text streams; the client does not play them.
-
-## Example
-
-```bash
-cargo run -p smooth-runtime --example play_static
-cargo run -p smooth-runtime --example play_live -- --look-ahead 0
+```toml
+[dependencies]
+smooth-runtime = "0.6"
+broadcast-core = "0.1"
+isobmff = "0.2"
+# for the quick start below:
+# broadcast-common = { version = "15", features = ["std"] }
 ```
 
-## Damage reports
+## Quick start
 
-Every drop reaches the caller as `client::Output::Damage`, beside the
-`Output::Dropped`/`Output::Discontinuity` it already produced, and
-`SmoothClientConfig::damage_policy` decides whether a report also ends the
-session (`SmoothError::Damage`).
+Play a static presentation from files, answering every request the client makes:
 
-Reported: a manifest that failed to fetch or parse (and will be retried), a
-fragment skipped after its retries, an unresolvable fragment URL, a stream that
-vanished from the refreshed manifest, a stream skipped because it is neither
-video nor audio or has no quality level, the streams left out over a limit, a stream timeline that could not be
-enumerated on a refresh, and a track that could not be set up. A fragment whose
-demux damage was already reported is not reported twice.
+```rust
+use broadcast_common::bounded::{Limit, read_file_bounded};
+use broadcast_core::stage::Instant;
+use smooth_runtime::{Action, Output, SmoothClient, SmoothClientConfig, SmoothTuning};
+use std::path::Path;
 
-What stays fatal: `<Protection>` (content this crate does not decrypt) and a
-manifest with no usable video or audio stream.
+let profile = broadcast_core::Profile::Server;
+let config = SmoothClientConfig::new(
+    "http://origin.example/Manifest",
+    isobmff::Limits::for_profile(profile),
+    SmoothTuning::for_profile(profile),
+);
+let mut client = SmoothClient::new(config);
 
-## Verification
+const RESPONSE: Limit = Limit::new("Smooth response file", 4 << 20);
+let now = Instant::from_micros(0);
+let (mut tracks, mut samples) = (0, 0);
+while !client.is_ended() {
+    while let Some(action) = client.poll(now) {
+        match action {
+            Action::FetchManifest { id, .. } => {
+                let manifest = read_file_bounded(Path::new("../fixtures/smooth/av/Manifest"), RESPONSE).unwrap();
+                client.on_manifest(id, &manifest, now);
+            }
+            Action::FetchFragment { id, url, .. } => {
+                let path = url.path().replace("%28", "(").replace("%29", ")");
+                let body = read_file_bounded(Path::new(&format!("../fixtures/smooth/av{path}")), RESPONSE).unwrap();
+                client.on_fragment(id, &body, now);
+            }
+            _ => {}
+        }
+    }
+    while let Some(output) = client.next_output() {
+        match output {
+            Output::Tracks(set) => tracks = set.len(),
+            Output::Sample { .. } => samples += 1,
+            Output::Fatal(error) => panic!("{error}"),
+            _ => {}
+        }
+    }
+}
+assert_eq!(tracks, 2);
+assert!(samples > 0);
+```
 
-Behaviour goldens of both former clients (`fixtures/golden/smooth/pull-*.txt`), engine tests over the committed `fixtures/smooth` fixtures, a no-clock source guard and a fuzz target (`smooth_client`).
+The files are from this repository's `fixtures/smooth/`. In an application the two `match` arms perform HTTP GETs. `Instant` is the caller's monotonic clock, and `next_deadline` says when to call back.
 
-License: MIT OR Apache-2.0
+## What it does
+
+- The pull client, `SmoothClient`: fetches and refreshes the manifest, selects streams and the video `QualityLevel` (through a caller `QualitySelector`), enumerates chunks, resolves fragment URLs, joins a live presentation a set number of fragments behind the edge, discovers each stream's track id from its first fragment, synthesizes the init segment from `CodecPrivateData`, and rebases each fragment's samples onto its `tfxd` start.
+- Retries and discontinuities: asks the caller to retry a failed fetch (`Output::Retry`; the caller owns the wait); skips a failed live fragment with a discontinuity, and ends a static presentation.
+- Every drop reaches the caller as `Output::Damage`; see [docs/DAMAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/DAMAGE.md).
+- The live origin, `server::SmoothOrigin` (feature `server`): renders the client manifest and resolves fragment requests from a `media_plane::Trunk`; see [docs/ORIGIN.md](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md).
+- Manifest syntax is `broadcast-smooth`; init segment and fMP4 demux come from `transmux`. `broadcast-client` and `multimux` are adapters over this crate.
+
+## What it does not do
+
+- It performs no I/O, reads no clock and sleeps never; every instant is an argument.
+- It refuses, as typed fatal errors, a manifest with a `Protection` element and a fragment with PIFF/CENC sample-encryption boxes. It does not decrypt.
+- The client does not play `text` streams (the origin renders them).
+- It chooses no limit or retry count: `SmoothTuning` and the `isobmff` limits come from the caller (`for_profile` presets are a starting point).
+
+## Standards
+
+| Standard | Edition | Scope | Status |
+|---|---|---|---|
+| MS-SSTR (Smooth Streaming) | as cited in `broadcast-smooth` | Client manifest and fragments | Partial: no protection, no text playback in the client |
+
+## Feature flags
+
+| Feature | Default | Enables | Needs `std` |
+|---|---|---|---|
+| `std` | yes | The standard library, forwarded to dependencies | yes |
+| `server` | no | The live origin and the `media-plane` dependency | implies `std` |
+
+## Examples and tests
+
+`cargo run -p smooth-runtime --example play_static` and `cargo run -p smooth-runtime --example play_live -- --look-ahead 0`. Tests: behaviour goldens of the two former clients (`fixtures/golden/smooth/pull-*.txt`), engine tests over `fixtures/smooth`, a no-clock source guard and the `smooth_client` fuzz target.
+
+## Related crates
+
+Depends on `broadcast-smooth`, `transmux`, `isobmff`, `broadcast-net`, `broadcast-core`, `broadcast-bitstream`; optional `media-plane`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+
+## MSRV
+
+Rust 1.95.0. Needs `std`.
+
+## Licence
+
+MIT OR Apache-2.0, at your option.
