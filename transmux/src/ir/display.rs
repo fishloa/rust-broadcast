@@ -52,6 +52,12 @@ use broadcast_bitstream::facts::{
 };
 use broadcast_bitstream::sps::SpsDisplayFacts;
 
+/// AV1 `color_range` value stating full range (AV1 §5.5.2: `1` = full range).
+const AV1_FULL_RANGE: u8 = 1;
+/// The three AV1 colour codes when `color_description_present_flag` is 0 (or
+/// every one is `2`, unspecified; AV1 §5.5.2, §6.4.2): no colour is stated.
+const AV1_UNSPECIFIED_COLOUR: (u8, u8, u8) = (2, 2, 2);
+
 /// The spec's inferred `video_format` when `video_signal_type_present_flag`
 /// is 0 (H.264 §E.2.1: "shall be inferred to be equal to 5").
 pub const INFERRED_VIDEO_FORMAT: u8 = 5;
@@ -184,8 +190,37 @@ impl DisplayGeometry {
                     .as_ref()?;
                 Self::from_mpeg2_es(&es.data).ok()
             }
+            CodecConfig::Av1 { config, .. } => Self::from_av1_config_obus(&config.config_obus),
             _ => None,
         }
+    }
+
+    /// Geometry of an AV1 `av1C` record's `configOBUs`: the `color_config()`
+    /// of its sequence header (AV1 §5.5.2) as the colour description. `None`
+    /// when the record has no sequence header, or one that does not decode.
+    /// AV1 states no sample aspect ratio, so `aspect_ratio` is `None`.
+    fn from_av1_config_obus(config_obus: &[u8]) -> Option<Self> {
+        let colour = broadcast_bitstream::av1::sequence_colour_config(
+            config_obus,
+            &mut broadcast_bitstream::Findings::new(),
+        )?;
+        let mut geometry = Self::new(0, 0, None);
+        let (primaries, transfer, matrix) = (
+            colour.color_primaries().code(),
+            colour.transfer_characteristics().code(),
+            colour.matrix_coefficients().code(),
+        );
+        let description = if (primaries, transfer, matrix) == AV1_UNSPECIFIED_COLOUR {
+            None
+        } else {
+            Some(ColourDescription::from_wire(primaries, transfer, matrix))
+        };
+        geometry.video_signal = Some(VideoSignalType::new(
+            VideoFormat::Component,
+            colour.color_range() == AV1_FULL_RANGE,
+            description,
+        ));
+        Some(geometry)
     }
 
     fn from_facts(f: SpsDisplayFacts) -> Self {

@@ -858,7 +858,12 @@ fn dolby_vision_hls(spec: &transmux::TrackSpec) -> Option<DolbyVisionHls> {
 /// Only a PQ stream is announced, since HDR10+ rides on an HDR10 base layer
 /// and HLS has no separate `VIDEO-RANGE` value for it.
 fn hdr10plus_supplemental_codecs(spec: &transmux::TrackSpec) -> Option<String> {
-    if !spec.hdr10plus || !matches!(spec.config, transmux::CodecConfig::Hevc { .. }) {
+    if !spec.hdr10plus
+        || !matches!(
+            spec.config,
+            transmux::CodecConfig::Hevc { .. } | transmux::CodecConfig::Av1 { .. }
+        )
+    {
         return None;
     }
     let transfer = spec

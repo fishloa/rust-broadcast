@@ -852,13 +852,16 @@ pub(crate) fn track_spec_from_track_info(
             spec = spec.with_unrecognised_protection(protection);
         }
     }
-    // Overlay container-level display geometry (pasp / colr nclx) from the
-    // sample entry onto the SPS-derived display — ISO/IEC 14496-12:2026
-    // §12.1.4.1 (pasp) / §12.1.5.1 (colr). AVC/HEVC entries only; see
-    // `overlay_sample_entry_display`.
+    // Overlay container-level display geometry (pasp / colr nclx) and the
+    // `mdcv` / `clli` HDR boxes from the sample entry onto the bitstream-derived
+    // display — ISO/IEC 14496-12:2026 §12.1.4.1 (pasp) / §12.1.5.1 (colr). AVC,
+    // HEVC and AV1 entries; see `overlay_sample_entry_display`.
     let spec = match typed {
         Some(SampleEntryVariant::Avc1(e)) => overlay_sample_entry_display(spec, &e.extra_boxes),
         Some(SampleEntryVariant::Hevc1(e)) => overlay_sample_entry_display(spec, &e.extra_boxes),
+        Some(SampleEntryVariant::Av01(e)) => {
+            overlay_sample_entry_display(spec, &av1_entry_extras(e))
+        }
         _ => spec,
     };
     Ok((spec, finding))
@@ -1106,9 +1109,9 @@ pub(crate) fn overlay_sample_entry_geometry(
     // The display the SPS yielded, or (when it yielded none) one built from
     // the sample entry's own visual size.
     let (visual_w, visual_h) = match config {
-        CodecConfig::Avc { width, height, .. } | CodecConfig::Hevc { width, height, .. } => {
-            (u32::from(*width), u32::from(*height))
-        }
+        CodecConfig::Avc { width, height, .. }
+        | CodecConfig::Hevc { width, height, .. }
+        | CodecConfig::Av1 { width, height, .. } => (u32::from(*width), u32::from(*height)),
         _ => (0, 0),
     };
     let signalled_format = display
@@ -1188,8 +1191,28 @@ pub(crate) fn track_entry_inband_and_extras(
             e.codec_type == isobmff::codes::HEV1 || e.codec_type == isobmff::dovi::DVHE_FOURCC,
             e.extra_boxes.clone(),
         ),
+        SampleEntryVariant::Av01(e) => (false, av1_entry_extras(e)),
         _ => (false, Vec::new()),
     }
+}
+
+/// The `av01` sample entry's children other than the `av1C` config box, as
+/// [`OpaqueBox`]es for the display and HDR overlay (the entry keeps them in
+/// wire order as [`isobmff::sample_entries::SampleEntryChild`]s).
+fn av1_entry_extras(entry: &isobmff::av1::Av1SampleEntry) -> Vec<isobmff::box_support::OpaqueBox> {
+    let mut extras = Vec::new();
+    for child in &entry.children {
+        let isobmff::sample_entries::SampleEntryChild::Other(bytes) = child else {
+            continue;
+        };
+        if let Ok((item, _)) = isobmff::box_types::parse_box(bytes) {
+            extras.push(isobmff::box_support::OpaqueBox::new(
+                item.four_cc(),
+                item.body.to_vec(),
+            ));
+        }
+    }
+    extras
 }
 
 const PASP_FOURCC: [u8; 4] = isobmff::codes::PASP;

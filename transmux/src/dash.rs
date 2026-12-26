@@ -769,7 +769,8 @@ impl DashPackager {
             height: None,
             sar: None,
             frame_rate: None,
-            hdr10plus: spec.hdr10plus && matches!(config, CodecConfig::Hevc { .. }),
+            hdr10plus: spec.hdr10plus
+                && matches!(config, CodecConfig::Hevc { .. } | CodecConfig::Av1 { .. }),
             dolby_vision_codecs: dolby_vision_companion_codecs(spec),
             audio_sampling_rate: None,
             audio_channels: None,

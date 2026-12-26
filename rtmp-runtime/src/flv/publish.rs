@@ -144,8 +144,12 @@ impl PublishTrack {
         let tag = if track_id == ExTrackId::DEFAULT {
             ExVideoTag::single(FrameType::VideoInfo, VideoPacketType::Metadata, track)
         } else {
+            // A `Multitrack` message's packet type is `Multitrack`; a
+            // `VideoInfo` frame type with it reads as a command frame, so the
+            // ignored FrameType of a `Metadata` frame is a keyframe here ("the
+            // FrameType flags ... should be ignored").
             ExVideoTag::new(
-                FrameType::VideoInfo,
+                FrameType::Keyframe,
                 VideoPacketType::Metadata,
                 ExVideoBody::Tracks(ExTracks::Multitrack {
                     multitrack_type: AvMultitrackType::OneTrack,
