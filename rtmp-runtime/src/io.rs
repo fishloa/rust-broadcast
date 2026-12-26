@@ -127,8 +127,13 @@ struct Driver<S, T: RtmpSession> {
     handshake_deadline: Option<Instant>,
     /// Armed when a wait starts and cleared only when a batch with events is handed
     /// out, so `read_idle` bounds a whole frame/batch, not each (possibly empty) chunk
-    /// a peer drips.
+    /// a peer drips. Once the media phase begins it is cleared only by media bytes (a
+    /// message still being reassembled included), never by an event or a ping.
     idle_deadline: Option<Instant>,
+    /// Set once an event begins the media phase: from then on `idle_deadline` restarts only
+    /// when media bytes arrive, not for any event or other traffic.
+    media_phase: bool,
+    media_mark: u64,
     timeouts: Timeouts,
 }
 
@@ -140,6 +145,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
             closed: false,
             handshake_deadline: Some(Instant::now() + timeouts.handshake),
             idle_deadline: None,
+            media_phase: false,
+            media_mark: 0,
             timeouts,
         }
     }
@@ -167,9 +174,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
                 if events.iter().any(T::is_eof) {
                     self.closed = true;
                 }
-                if !events.is_empty() {
+                if !events.is_empty() && !self.media_phase {
                     self.idle_deadline = None;
                 }
+                self.media_phase |= events.iter().any(T::starts_media);
                 return Ok(Some(events));
             }
             let read_idle = self.timeouts.read_idle;
@@ -194,6 +202,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
                     return Err(e);
                 }
                 Ok(Some(Ok(events))) => {
+                    let media = self.framed.codec().session().media_bytes();
+                    if self.media_phase && media > self.media_mark {
+                        self.idle_deadline = None;
+                    }
+                    self.media_mark = media;
                     let reply = self.framed.codec_mut().take_reply();
                     self.framed.write_buffer_mut().extend_from_slice(&reply);
                     self.ready = Some(events);
