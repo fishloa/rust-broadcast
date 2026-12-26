@@ -2,7 +2,7 @@
 
 **Release date:** 2026-08-10
 
-Initial release (issue #930, `docs/IDEAS.md` item #4). `compliance-probe` is a live probe over a `media-plane` `Trunk`/`ByteTap`: it drives `dvb-conformance`'s ETSI TR 101 290 indicators, a PCR-drift/jitter estimate, and SCTE-35 `splice_insert` cue-sanity checks, exporting everything through the `metrics` facade for a host process (e.g. `multimux`) to render as Prometheus. **It does not open a socket, run a background thread, or serve `/metrics` itself** — it is a library the host feeds and reads back through the metrics recorder the host already installed. `std` only. Not yet published — no `compliance-probe` version exists on crates.io and no `compliance-probe-v*` tag exists yet.
+Initial release (issue #930, `docs/history/IDEAS-2026-07.md` item #4). `compliance-probe` is a live probe over a `media-plane` `Trunk`/`ByteTap`: it drives `dvb-conformance`'s ETSI TR 101 290 indicators, a PCR-drift/jitter estimate, and SCTE-35 `splice_insert` cue-sanity checks, exporting everything through the `metrics` facade for a host process (e.g. `multimux`) to render as Prometheus. **It does not open a socket, run a background thread, or serve `/metrics` itself** — it is a library the host feeds and reads back through the metrics recorder the host already installed. `std` only. Not yet published — no `compliance-probe` version exists on crates.io and no `compliance-probe-v*` tag exists yet.
 
 ## What's in it
 

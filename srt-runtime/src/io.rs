@@ -84,7 +84,7 @@ use core::time::Duration;
 
 use bytes::Bytes;
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -222,6 +222,10 @@ pub struct IoConfig {
     pub close: CloseTimings,
     /// The LiveCC bandwidth cap each connection paces its DATA packets to.
     pub max_bw: MaxBwConfig,
+    /// Whether a connection that negotiated encryption refuses a DATA packet sent in the clear,
+    /// reporting it as damage, rather than delivering it. Anyone who can forge the peer's address
+    /// can send one.
+    pub refuse_cleartext: bool,
 }
 
 /// The bound on a closing sender's wait for ACKs.
@@ -382,6 +386,14 @@ impl IoConfig {
     #[must_use]
     pub fn with_max_bw(mut self, max_bw: MaxBwConfig) -> Self {
         self.max_bw = max_bw;
+        self
+    }
+
+    /// Refuse cleartext DATA on a connection that negotiated encryption (see
+    /// [`Self::refuse_cleartext`]).
+    #[must_use]
+    pub fn with_cleartext_refused(mut self) -> Self {
+        self.refuse_cleartext = true;
         self
     }
 }
@@ -746,6 +758,7 @@ struct ConnParams {
     send_channel_capacity: NonZeroUsize,
     deliver_channel_capacity: NonZeroUsize,
     max_bw: MaxBwConfig,
+    refuse_cleartext: bool,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
 }

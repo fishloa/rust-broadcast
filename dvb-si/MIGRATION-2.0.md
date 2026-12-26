@@ -183,9 +183,9 @@ See `CHANGELOG.md` for the complete 2.0.0 entry and the
 
 [`text::DvbText`]: https://docs.rs/dvb-si/latest/dvb_si/text/struct.DvbText.html
 [`text::LangCode`]: https://docs.rs/dvb-si/latest/dvb_si/text/struct.LangCode.html
-[`descriptors::AnyDescriptor`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/enum.AnyDescriptor.html
-[`descriptors::parse_loop`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/fn.parse_loop.html
-[`descriptors::DescriptorRegistry`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/struct.DescriptorRegistry.html
-[`tables::AnyTable`]: https://docs.rs/dvb-si/latest/dvb_si/tables/enum.AnyTable.html
-[`pid::Pid`]: https://docs.rs/dvb-si/latest/dvb_si/pid/struct.Pid.html
+[`descriptors::AnyDescriptor`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/any/enum.AnyDescriptor.html
+[`descriptors::parse_loop`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/any/fn.parse_loop.html
+[`descriptors::DescriptorRegistry`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/registry/struct.DescriptorRegistry.html
+[`tables::AnyTable`]: https://docs.rs/dvb-si/latest/dvb_si/tables/any/enum.AnyTableSection.html
+[`pid::Pid`]: https://docs.rs/mpeg-ts/latest/mpeg_ts/pid/struct.Pid.html
 [`demux::SiDemux`]: https://docs.rs/dvb-si/latest/dvb_si/demux/struct.SiDemux.html

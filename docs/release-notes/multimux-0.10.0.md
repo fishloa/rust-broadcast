@@ -62,7 +62,7 @@ between sources, a rebased shared timeline, and SCTE-35 ad-break signalling.
 left half-finished — the complexity was not earning its keep. Only the
 file-input capability shipped.
 
-`docs/superpowers/specs/2026-08-11-linear-playout-design.md` is marked
+`docs/history/specs/2026-08-11-linear-playout-design.md` is marked
 `SUPERSEDED` and carries a per-section table of what shipped and what did not.
 Its body is kept unedited, because the timeline-correctness reasoning is worth
 reading if scheduled playout is ever revisited.

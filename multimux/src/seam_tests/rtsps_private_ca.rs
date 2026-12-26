@@ -1,6 +1,6 @@
-//! An `rtsps://` pull and push of a server whose certificate a private CA
-//! issued and that asks for a client certificate (#5254), from the route's
-//! JSON to the first RTSP request the server reads.
+//! An `rtsps://` pull and push and an `rtmps://` push to a server whose
+//! certificate a private CA issued and that asks for a client certificate
+//! (#5254, #5248), from the route's JSON to the first request the server reads.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -17,6 +17,8 @@ use crate::support::shared_it::fixture_string;
 use crate::{ConfigField, MultimuxError};
 
 const DEADLINE: Duration = Duration::from_secs(30);
+/// The first RTMP message of a client, C0 and C1, whose random part may hold no line end.
+const RTMP_OPENING_BYTES: usize = 1537;
 
 struct Pki {
     dir: test_fixtures::process::Scratch,
@@ -110,7 +112,9 @@ impl Pki {
                 let mut byte = [0u8; 1];
                 let read = loop {
                     match tls.read_exact(&mut byte) {
-                        Ok(()) if byte == *b"\n" => break Ok(()),
+                        Ok(()) if byte == *b"\n" || line.len() == RTMP_OPENING_BYTES - 1 => {
+                            break Ok(());
+                        }
                         Ok(()) => line.push(byte[0]),
                         Err(error) => break Err(error.to_string()),
                     }
@@ -146,6 +150,14 @@ fn push(url: &str, keys: &Value) -> Route {
         .expect("route")
 }
 
+fn rtmp_push(url: &str, keys: &Value) -> Route {
+    let url = url.replacen("rtsp", "rtmp", 1);
+    let input = json!({"type": "file", "path": fixture_string("ts/h264-aac.ts"), "loop": true});
+    let output = json!({"rtmp_push": merged(json!({"url": url}), keys)});
+    serde_json::from_value(json!({"name": "out", "input": input, "outputs": ["llhls", output]}))
+        .expect("route")
+}
+
 async fn first_request(
     pki: &Pki,
     route: fn(&str, &Value) -> Route,
@@ -158,12 +170,12 @@ async fn first_request(
         .expect("join")
 }
 
-async fn reaches_the_server(route: fn(&str, &Value) -> Route) {
+async fn reaches_the_server(route: fn(&str, &Value) -> Route, expected: fn(&str) -> bool) {
     let pki = Pki::new();
     let request = first_request(&pki, route, &pki.keys())
         .await
         .expect("let in");
-    assert!(request.ends_with("RTSP/1.0"), "{request}");
+    assert!(expected(&request), "{request:?}");
 
     let mut no_certificate = pki.keys();
     no_certificate["client_certificate"] = Value::Null;
@@ -180,12 +192,18 @@ async fn reaches_the_server(route: fn(&str, &Value) -> Route) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pull_trusts_the_private_ca_and_presents_its_certificate() {
-    reaches_the_server(pull).await;
+    reaches_the_server(pull, |request| request.ends_with("RTSP/1.0")).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_push_trusts_the_private_ca_and_presents_its_certificate() {
-    reaches_the_server(push).await;
+    reaches_the_server(push, |request| request.ends_with("RTSP/1.0")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_rtmp_push_trusts_the_private_ca_and_presents_its_certificate() {
+    const RTMP_VERSION: char = '\u{3}';
+    reaches_the_server(rtmp_push, |opening| opening.starts_with(RTMP_VERSION)).await;
 }
 
 fn refused(route: Route) -> (ConfigField, String) {
@@ -210,6 +228,11 @@ fn files_that_cannot_be_used_are_refused_with_the_configuration() {
             ConfigField::RoutesOutputsCaCertificatePemFile,
             ConfigField::RoutesOutputsClientCertificate,
         ),
+        (
+            rtmp_push,
+            ConfigField::RoutesOutputsCaCertificatePemFile,
+            ConfigField::RoutesOutputsClientCertificate,
+        ),
     ] {
         Config::default()
             .with_routes(vec![route(RTSPS, &pki.keys())])
@@ -231,7 +254,10 @@ fn files_that_cannot_be_used_are_refused_with_the_configuration() {
         }
         let (field, reason) = refused(route("rtsp://localhost/live", &pki.keys()));
         assert_eq!(field, ca_field);
-        assert!(reason.contains("rtsps://"), "{reason}");
+        assert!(
+            reason.contains("rtsps://") || reason.contains("rtmps://"),
+            "{reason}"
+        );
     }
 }
 
@@ -282,6 +308,7 @@ fn the_files_stay_inside_the_allowed_roots() {
             ConfigField::RoutesInputCaCertificatePemFile,
         ),
         (push, ConfigField::RoutesOutputsCaCertificatePemFile),
+        (rtmp_push, ConfigField::RoutesOutputsCaCertificatePemFile),
     ] {
         let mut route = route("rtsps://localhost/live", &pki.keys());
         route.input = match route.input {

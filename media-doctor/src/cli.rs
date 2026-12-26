@@ -169,6 +169,18 @@ fn parse_timeout_ms(text: &str) -> Result<Duration, String> {
     Ok(Duration::from_millis(millis))
 }
 
+/// The exit-status flag of `check`, `check-hls` and `check-dash`, flattened
+/// beside their arguments by the binary. Every one of them exits 1 when the
+/// report holds an error.
+#[derive(clap::Args, Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct FailArgs {
+    /// Exit with status 1 when the report holds a warning too, not only an
+    /// error.
+    #[arg(long = "warnings-as-errors")]
+    pub warnings_as_errors: bool,
+}
+
 /// Top-level CLI.
 #[derive(clap::Parser, Debug)]
 #[command(

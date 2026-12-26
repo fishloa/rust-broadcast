@@ -11,31 +11,31 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         allow: &[
             (
                 "src/bin/ci-probe.rs",
-                148,
+                149,
                 "Timestamp::now",
                 "a CLI owns its wall clock when passing one into the sans-IO driver",
             ),
             (
                 "src/bin/ci-probe.rs",
-                171,
+                172,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
             (
                 "src/bin/ci-probe.rs",
-                173,
+                174,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
             (
                 "src/bin/ci-probe.rs",
-                193,
+                194,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
             (
                 "src/bin/ci-probe.rs",
-                196,
+                197,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
@@ -64,13 +64,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         allow: &[
             (
                 "src/trunk/mod.rs",
-                2100,
+                2098,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),
             (
                 "src/trunk/mod.rs",
-                2131,
+                2129,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),

@@ -201,6 +201,20 @@
 //!   23008-12:2025 clauses 6, 7, 8, 10 and 11, with Amendment 1 applied; AVIF
 //!   v1.2.0.
 //!
+//! # Reference pages
+//!
+//! Every typed box, sample entry, item property, sample group and codec
+//! configuration record, with its Rust type, fields and standard, is listed in
+//! [`pages::index`], by area in [`pages::movie_and_tracks`],
+//! [`pages::sample_tables`], [`pages::fragments`],
+//! [`pages::encryption`], [`pages::metadata`],
+//! [`pages::metadata_tracks`], [`pages::still_images`],
+//! [`pages::quicktime`], [`pages::hint_and_delivery`],
+//! [`pages::other_boxes`], [`pages::sample_entries`],
+//! [`pages::codec_config`], [`pages::sample_groups`],
+//! [`pages::identifiers`] and [`pages::not_typed`]. The same pages are
+//! in the repository under `isobmff/docs/`, generated from the source.
+//!
 //! # Coverage evidence
 //!
 //! The typed-box registry, MP4RA partitions and per-box fixture evidence live
@@ -295,6 +309,8 @@ pub mod oma_drm;
 pub mod onvif_export;
 pub mod operating_points;
 pub mod opus;
+#[cfg(doc)]
+pub mod pages;
 pub mod pcm;
 pub mod piff;
 pub mod plan;

@@ -286,6 +286,8 @@ $ media-doctor check-dash --input fixtures/dash/manifest.mpd
 No issues found.
 ```
 
+`check`, `check-hls` and `check-dash` exit 1 when the report holds an error (`--json` included; the report is printed first) and 0 otherwise; `--warnings-as-errors` makes a warning fail the run as well. An unreadable input is also exit 1, with an `error:` line on stderr.
+
 ### `watch`: live compliance probe (issue #665)
 
 ```console

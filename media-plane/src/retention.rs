@@ -1,7 +1,6 @@
 //! `Retention` and `SegmentSink` — the hot/cold archive policy layered on
-//! top of the segment log (plan step 3e;
-//! `docs/superpowers/plans/2026-07-26-media-plane-implementation.md` Step 3e,
-//! `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` §1.2/§3).
+//! top of the segment log
+//! (`docs/superpowers/specs/2026-07-26-media-plane-architecture.md` §1.2/§3).
 //!
 //! `#[cfg(feature = "std")]`, like [`crate::trunk`]/[`crate::egress`]: every
 //! type here is built directly on [`crate::Trunk`]'s pinning
@@ -28,7 +27,7 @@
 //! # The plan's `Tiered { hot, cold, cold_window }` sketch, and why only one
 //! field is actually new
 //!
-//! The implementation plan names three fields; this module adds exactly
+//! The architecture names three fields; this module adds exactly
 //! one new piece of state, `cold_window`, and says why the other two are not
 //! separate fields at all rather than silently dropping them:
 //!

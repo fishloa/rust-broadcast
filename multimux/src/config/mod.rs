@@ -8,12 +8,15 @@
 mod tests;
 
 pub(crate) mod keys;
+mod srt;
 
 use crate::dvr::DvrConfig;
 use crate::error::{ConfigField, MultimuxError, Result};
 use crate::output::OutputKind;
 use broadcast_auth::Credentials;
 use serde::Deserialize;
+pub(crate) use srt::SrtEncryptionKey;
+pub use srt::SrtEncryptionSpec;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -156,7 +159,7 @@ pub enum InputSpec {
         /// How an `rtsps://` server is verified and what is presented to it,
         /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
         #[serde(default, flatten)]
-        tls: RtspTlsSpec,
+        tls: TlsClientSpec,
     },
     /// Receive raw RTP over UDP (uni/multicast), depayloaded per an
     /// out-of-band SDP.
@@ -380,14 +383,12 @@ pub enum InputSpec {
     /// validation time. The track set comes from the stream's own in-band
     /// PMT, exactly like [`InputSpec::TsUdp`].
     ///
-    /// Encrypted SRT (`draft-sharabayko-srt-01` §6) is **out of scope**:
-    /// [`srt_runtime::io`] does not yet apply the SEK to decrypt DATA
-    /// payloads, so no passphrase field is exposed here — see
-    /// [`crate::source::srt`]'s module doc. In listener mode this means
-    /// **any Caller may publish** (only the first, per-route); a startup log
-    /// line warns every time a listener-mode SRT route is wired up.
-    /// [`Config::validate`] refuses a listener-mode route on a non-loopback
-    /// address unless [`Config::allow_open_ingest`] is set.
+    /// With a `passphrase` (see [`SrtEncryptionSpec`]) the stream is
+    /// encrypted, and a listener admits only a Caller that has the same one.
+    /// In listener mode without one **any Caller may publish** (only the
+    /// first, per-route): a startup log line warns of it, and
+    /// [`Config::validate`] refuses such a route on a non-loopback address
+    /// unless [`Config::allow_open_ingest`] is set.
     Srt {
         /// Listener bind address (e.g. `"0.0.0.0:9000"`) — mutually
         /// exclusive with `remote`.
@@ -416,6 +417,10 @@ pub enum InputSpec {
         /// granted size).
         #[serde(default, flatten)]
         socket: UdpSocketSpec,
+        /// The encryption of the link, as sibling keys (`passphrase`,
+        /// `pbkeylen`); omitted is an unencrypted link.
+        #[serde(default, flatten)]
+        encryption: SrtEncryptionSpec,
     },
     /// External input scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
@@ -781,6 +786,13 @@ impl PacerSpec {
     }
 }
 
+fn hidden_auth<S: serde::Serializer>(
+    _: &Option<AuthSpec>,
+    json: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    json.serialize_str(crate::redact::HIDDEN)
+}
+
 /// JSON shape is untagged — either
 /// `{ "username": "...", "password": "..." }` or
 /// `{ "bearer_token": "..." }`.
@@ -830,6 +842,7 @@ impl std::fmt::Debug for AuthSpec {
 pub struct DashifPushSpec {
     /// The publishing point URL (`http` or `https`). Userinfo in it is used
     /// as Basic/Digest credentials, as `auth` would be.
+    #[serde(serialize_with = "crate::redact::serialize_destination")]
     pub url: String,
     /// The media playlist's name without its extension (default `"media"`).
     #[serde(default)]
@@ -840,8 +853,12 @@ pub struct DashifPushSpec {
     pub delete_after_secs: Option<f64>,
     /// Credentials answering the receiver's challenge (DASH-IF ingest §5.2
     /// items 6-7: Basic or Digest from a password, or a Bearer token).
-    /// Never written back out.
-    #[serde(default, skip_serializing)]
+    /// Serialized as `***`.
+    #[serde(
+        default,
+        serialize_with = "hidden_auth",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auth: Option<AuthSpec>,
     /// A TLS client certificate for mutual authentication (§5.2 items 6-7).
     #[serde(default)]
@@ -859,6 +876,7 @@ pub struct DashifPushSpec {
 #[non_exhaustive]
 pub struct DashifCmafPushSpec {
     /// The publishing point URL (`http` or `https`).
+    #[serde(serialize_with = "crate::redact::serialize_destination")]
     pub url: String,
     /// `streams` (the default: no manifest; every object of a track goes to
     /// `Streams(<track>.cmf?)`, §6.2 items 2 and 9; the naming the DASH-IF
@@ -867,9 +885,13 @@ pub struct DashifCmafPushSpec {
     /// `<track>/init.mp4` and `<track>/<number>.m4s`, §6.2 item 16).
     #[serde(default)]
     pub naming: CmafPushNaming,
-    /// Credentials answering the receiver's challenge. Never written back
-    /// out.
-    #[serde(default, skip_serializing)]
+    /// Credentials answering the receiver's challenge. Serialized as
+    /// `***`.
+    #[serde(
+        default,
+        serialize_with = "hidden_auth",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auth: Option<AuthSpec>,
     /// A TLS client certificate for mutual authentication.
     #[serde(default)]
@@ -1006,8 +1028,9 @@ impl ClientCertificateSpec {
     }
 }
 
-/// The TLS side of an `rtsps://` pull or push, flattened into
-/// [`InputSpec::Rtsp`] and [`crate::output::OutputKind::RtspPush`]. The server
+/// The TLS side of an `rtsps://` pull or push or an `rtmps://` push, flattened
+/// into [`InputSpec::Rtsp`], [`crate::output::OutputKind::RtspPush`] and
+/// [`crate::output::OutputKind::RtmpPush`]. The server
 /// is always verified; without a CA file it is verified against the operating
 /// system's trust store. The files are read when the configuration is checked
 /// and again for each connection, so a renewed certificate is taken up by the
@@ -1015,7 +1038,7 @@ impl ClientCertificateSpec {
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
-pub struct RtspTlsSpec {
+pub struct TlsClientSpec {
     /// A PEM file of the CA certificates (or the server's own self-signed
     /// one) to trust for this server, in place of the system's trust store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1025,7 +1048,7 @@ pub struct RtspTlsSpec {
     pub client_certificate: Option<ClientCertificateSpec>,
 }
 
-impl RtspTlsSpec {
+impl TlsClientSpec {
     /// Trust the CA certificates in this PEM file instead of the system's.
     #[must_use]
     pub fn with_ca_certificate_pem_file(mut self, path: impl Into<String>) -> Self {
@@ -1040,51 +1063,71 @@ impl RtspTlsSpec {
         self
     }
 
-    fn files(&self) -> impl Iterator<Item = (&str, RtspTlsKey)> {
+    fn files(&self) -> impl Iterator<Item = (&str, TlsClientKey)> {
         let client = self
             .client_certificate
             .iter()
             .flat_map(ClientCertificateSpec::files);
         self.ca_certificate_pem_file
             .iter()
-            .map(|path| (path.as_str(), RtspTlsKey::CaCertificate))
-            .chain(client.map(|path| (path, RtspTlsKey::ClientCertificate)))
+            .map(|path| (path.as_str(), TlsClientKey::CaCertificate))
+            .chain(client.map(|path| (path, TlsClientKey::ClientCertificate)))
     }
 
-    /// Reads the files. Settings for a URL that is not `rtsps://` would be
-    /// ignored, so they are refused.
-    fn validate(&self, url: &str, field: fn(RtspTlsKey) -> ConfigField) -> Result<()> {
+    /// Reads the files. Settings for a URL that is not of the TLS `scheme`
+    /// would be ignored, so they are refused.
+    fn validate(
+        &self,
+        url: &str,
+        scheme: &str,
+        field: fn(TlsClientKey) -> ConfigField,
+    ) -> Result<()> {
         let Some((_, key)) = self.files().next() else {
             return Ok(());
         };
-        let rtsps =
-            url::Url::parse(url).is_ok_and(|url| url.scheme() == crate::push::rtsp::RTSPS_SCHEME);
-        if !rtsps {
-            return Err(invalid(field(key), "is for an rtsps:// URL only"));
+        if !url::Url::parse(url).is_ok_and(|url| url.scheme() == scheme) {
+            return Err(invalid(
+                field(key),
+                format!("is for an {scheme}:// URL only"),
+            ));
         }
-        crate::source::client_host::check_rtsps_files(self)
+        crate::source::client_host::check_tls_files(self)
             .map_err(|(key, reason)| invalid(field(key), reason))
     }
 }
 
-/// Which key of an [`RtspTlsSpec`] an error is about.
+/// Which key of an [`TlsClientSpec`] an error is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RtspTlsKey {
+pub(crate) enum TlsClientKey {
     CaCertificate,
     ClientCertificate,
 }
 
-fn input_tls_field(key: RtspTlsKey) -> ConfigField {
+fn input_srt_field(key: SrtEncryptionKey) -> ConfigField {
     match key {
-        RtspTlsKey::CaCertificate => ConfigField::RoutesInputCaCertificatePemFile,
-        RtspTlsKey::ClientCertificate => ConfigField::RoutesInputClientCertificate,
+        SrtEncryptionKey::Passphrase => ConfigField::RoutesInputPassphrase,
+        SrtEncryptionKey::Pbkeylen => ConfigField::RoutesInputPbkeylen,
     }
 }
 
-fn output_tls_field(key: RtspTlsKey) -> ConfigField {
+fn output_srt_field(key: SrtEncryptionKey) -> ConfigField {
     match key {
-        RtspTlsKey::CaCertificate => ConfigField::RoutesOutputsCaCertificatePemFile,
-        RtspTlsKey::ClientCertificate => ConfigField::RoutesOutputsClientCertificate,
+        SrtEncryptionKey::Passphrase => ConfigField::RoutesOutputsPassphrase,
+        SrtEncryptionKey::Pbkeylen => ConfigField::RoutesOutputsPbkeylen,
+    }
+}
+
+fn input_tls_field(key: TlsClientKey) -> ConfigField {
+    match key {
+        TlsClientKey::CaCertificate => ConfigField::RoutesInputCaCertificatePemFile,
+        TlsClientKey::ClientCertificate => ConfigField::RoutesInputClientCertificate,
+    }
+}
+
+fn output_tls_field(key: TlsClientKey) -> ConfigField {
+    match key {
+        TlsClientKey::CaCertificate => ConfigField::RoutesOutputsCaCertificatePemFile,
+        TlsClientKey::ClientCertificate => ConfigField::RoutesOutputsClientCertificate,
     }
 }
 
@@ -1705,7 +1748,7 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
     }
     for output in &route.outputs {
         let certificate = match output {
-            OutputKind::RtspPush { tls, .. } => {
+            OutputKind::RtspPush { tls, .. } | OutputKind::RtmpPush { tls, .. } => {
                 paths.extend(
                     tls.files()
                         .map(|(path, key)| (std::path::Path::new(path), output_tls_field(key))),
@@ -1896,6 +1939,7 @@ impl std::fmt::Debug for InputSpec {
                 stream_id,
                 latency,
                 socket,
+                encryption,
             } => f
                 .debug_struct("Srt")
                 .field("listen", listen)
@@ -1903,6 +1947,7 @@ impl std::fmt::Debug for InputSpec {
                 .field("stream_id", stream_id)
                 .field("latency", latency)
                 .field("socket", socket)
+                .field("encryption", encryption)
                 .finish(),
             InputSpec::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
@@ -1931,7 +1976,7 @@ impl InputSpec {
         match self {
             InputSpec::Rtsp { url, auth, tls } => {
                 validate_rtsp_url(url)?;
-                tls.validate(url, input_tls_field)?;
+                tls.validate(url, crate::push::rtsp::RTSPS_SCHEME, input_tls_field)?;
                 validate_auth(auth)
             }
             InputSpec::Rtp {
@@ -2020,9 +2065,13 @@ impl InputSpec {
                 listen,
                 remote,
                 socket,
+                encryption,
                 ..
             } => {
                 socket.to_srt_options(ConfigField::RoutesInputRecvBufferBytes)?;
+                encryption
+                    .resolve()
+                    .map_err(|(key, reason)| invalid(input_srt_field(key), reason))?;
                 validate_srt_endpoint(listen.as_deref(), remote.as_deref())
             }
             // Always structurally valid: the registered factory (resolved at
@@ -2050,7 +2099,8 @@ impl InputSpec {
 impl InputSpec {
     /// The `listen` address of an ingest listener that admits a publisher
     /// with no authentication: an RTMP route without a `stream_key`, a WHIP
-    /// route (no ingest auth), or a listener-mode SRT route (no passphrase).
+    /// route (no ingest auth), or a listener-mode SRT route without a
+    /// `passphrase`.
     /// `None` for every other input.
     pub(crate) fn open_ingest_listen(&self) -> Option<&str> {
         match self {
@@ -2071,8 +2121,9 @@ impl InputSpec {
             }
             InputSpec::Srt {
                 listen: Some(listen),
+                encryption,
                 ..
-            } => Some(listen),
+            } if !encryption.is_on() => Some(listen),
             _ => None,
         }
     }
@@ -2312,9 +2363,17 @@ fn validate_listen_addr(addr: &str) -> Result<()> {
     addr.parse::<SocketAddr>().map(|_| ()).map_err(|e| {
         invalid(
             ConfigField::RoutesInputListen,
-            format!("bad listen address {addr:?}: {e}"),
+            format!("bad listen address {:?}: {e}", shown_endpoint(addr)),
         )
     })
+}
+
+/// `addr` for an error: a query or userinfo written there may hold a secret.
+fn shown_endpoint(addr: &str) -> &str {
+    if addr.contains('@') {
+        return "<redacted>";
+    }
+    addr.split('?').next().unwrap_or_default()
 }
 
 /// A caller-mode SRT `remote` may be a hostname (`SrtSocket::connect` resolves
@@ -2326,9 +2385,15 @@ fn validate_host_port(addr: &str) -> Result<()> {
     srt_runtime::SrtUrl::parse_endpoint(addr)
         .map(|_| ())
         .map_err(|rejection| {
+            let shown = shown_endpoint(addr);
+            let hint = if addr.contains('?') {
+                "; settings are keys beside `remote`: `passphrase`, `stream_id`, `latency`"
+            } else {
+                ""
+            };
             invalid(
                 ConfigField::RoutesInputRemote,
-                format!("bad host:port {addr:?}: {rejection}"),
+                format!("bad host:port {shown:?}: {rejection}{hint}"),
             )
         })
 }
@@ -2992,30 +3057,38 @@ impl Route {
         // bad host/port/query surfaces as a config error (also on admin
         // add/reload), not when the push task first dials.
         for kind in &self.outputs {
-            if let OutputKind::SrtPush { url, socket, .. } = kind {
+            if let OutputKind::SrtPush {
+                url,
+                socket,
+                encryption,
+                ..
+            } = kind
+            {
                 socket.to_srt_options(ConfigField::RoutesOutputsRecvBufferBytes)?;
-                crate::push::validate_srt_url(url)
+                encryption
+                    .resolve()
+                    .map_err(|(key, reason)| invalid(output_srt_field(key), reason))?;
+                crate::push::validate_srt_url(url, encryption)
                     .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
             }
         }
         Ok(())
     }
 
-    /// An `rtmp_push` to a TLS target, which the push has no TLS client for.
+    /// The TLS side of an `rtmp_push`: an `rtmps://` target needs a build with
+    /// the `tls` feature.
     fn validate_rtmp_push_outputs(&self) -> Result<()> {
+        use rtmp_runtime::target::{RtmpTarget, SCHEME_RTMPS};
         for kind in &self.outputs {
-            if let OutputKind::RtmpPush { url, .. } = kind
-                && rtmp_runtime::target::RtmpTarget::from_parts(url, "", "")
-                    .is_ok_and(|target| target.tls)
-            {
-                return Err(invalid(
-                    ConfigField::RoutesOutputsUrl,
-                    format!(
-                        "an rtmp_push output has no TLS and cannot push to {}: use an rtmp:// \
-                         destination, or rtmp:// to a local relay that adds the TLS",
-                        crate::redact::redact_destination(url)
-                    ),
-                ));
+            if let OutputKind::RtmpPush { url, tls, .. } = kind {
+                let encrypted = RtmpTarget::from_parts(url, "", "").is_ok_and(|target| target.tls);
+                if encrypted && !cfg!(feature = "tls") {
+                    return Err(invalid(
+                        ConfigField::RoutesOutputsUrl,
+                        crate::push::rtmp::RtmpConnectError::TlsNotBuilt.to_string(),
+                    ));
+                }
+                tls.validate(url, SCHEME_RTMPS, output_tls_field)?;
             }
         }
         Ok(())
@@ -3063,7 +3136,7 @@ impl Route {
                 } => {
                     validate_rtsp_push_url(url)
                         .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
-                    tls.validate(url, output_tls_field)?;
+                    tls.validate(url, crate::push::rtsp::RTSPS_SCHEME, output_tls_field)?;
                     if let Some(spec) = pacer {
                         spec.resolve()?;
                     }
@@ -3151,6 +3224,7 @@ impl Route {
         self.validate_audio_rendition_sources(playlist_name)?;
         self.validate_audio_profiles()?;
         self.validate_route_name()?;
+        self.validate_no_placeholder()?;
         let holds_objects = matches!(self.input, InputSpec::DashifInterface2 { .. });
         if holds_objects && !self.outputs.is_empty() {
             return Err(invalid(
@@ -3181,6 +3255,46 @@ impl Route {
         self.validate_unique_paths(playlist_name)?;
         self.validate_dvr()?;
         self.input.validate()
+    }
+
+    /// A URL or plug-in parameters read back from the admin API or a log hold
+    /// a placeholder where the secret was, and would run without it.
+    fn validate_no_placeholder(&self) -> Result<()> {
+        use crate::redact::{HIDDEN, PLACEHOLDER_REFUSED, holds_placeholder};
+        let refuse = |field, found: bool| match found {
+            true => Err(invalid(field, PLACEHOLDER_REFUSED)),
+            false => Ok(()),
+        };
+        match &self.input {
+            InputSpec::Rtsp { url, .. }
+            | InputSpec::TsHttp { url, .. }
+            | InputSpec::HlsPull { url, .. }
+            | InputSpec::DashPull { url, .. }
+            | InputSpec::SmoothPull { url, .. } => {
+                refuse(ConfigField::RoutesInputUrl, holds_placeholder(url))?;
+            }
+            InputSpec::Custom { params, .. } => {
+                refuse(ConfigField::RoutesInput, *params == HIDDEN)?;
+            }
+            _ => {}
+        }
+        for kind in &self.outputs {
+            let url = match kind {
+                OutputKind::SrtPush { url, .. }
+                | OutputKind::RtmpPush { url, .. }
+                | OutputKind::RtspPush { url, .. }
+                | OutputKind::UdpPush { url, .. } => url,
+                OutputKind::DashifPush(spec) => &spec.url,
+                OutputKind::DashifCmafPush(spec) => &spec.url,
+                OutputKind::Custom { params, .. } => {
+                    refuse(ConfigField::RoutesOutputs, *params == HIDDEN)?;
+                    continue;
+                }
+                _ => continue,
+            };
+            refuse(ConfigField::RoutesOutputsUrl, holds_placeholder(url))?;
+        }
+        Ok(())
     }
 
     /// Every media path this route's outputs mount under `/{name}/`, plus the
@@ -4546,7 +4660,7 @@ impl Config {
                         format!(
                             "route {:?} accepts publishers with no authentication on the \
                              non-loopback address {listen:?}; bind a loopback address, set \
-                             an authentication knob (e.g. an RTMP stream_key), or set \
+                             an authentication knob (an RTMP stream_key, an SRT passphrase), or set \
                              allow_open_ingest to true to accept the risk",
                             r.name
                         ),

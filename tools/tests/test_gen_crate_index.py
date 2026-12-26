@@ -1,7 +1,6 @@
 """Drift guard for the generated workspace crate index.
 
-`tools/gen-crate-index.py` writes the crate tables in docs/CRATES.md and
-README.md from the manifests, ci.yml's no_std list and docs/crates-index.toml.
+`tools/gen-crate-index.py` writes the crate tables in docs/CRATES.md from the manifests, ci.yml's no_std list and docs/crates-index.toml.
 These tests fail when the committed files are stale, when a workspace member is
 not classified, and when the generator's own consistency checks stop biting.
 """
@@ -51,7 +50,6 @@ def _copy_inputs(tmp: pathlib.Path) -> pathlib.Path:
     (tmp / "docs").mkdir()
     for name in ("crates-index.toml", "CRATES.md"):
         shutil.copy(ROOT / "docs" / name, tmp / "docs" / name)
-    shutil.copy(ROOT / "README.md", tmp / "README.md")
     (tmp / ".github" / "workflows").mkdir(parents=True)
     shutil.copy(ROOT / ".github" / "workflows" / "ci.yml", tmp / ".github" / "workflows" / "ci.yml")
     for member in gen.workspace_members(ROOT):

@@ -13,4 +13,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "rtsp-runtime",
     },
+    Crate {
+        name: "test-harness",
+    },
 ];

@@ -3,13 +3,19 @@
 All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
+### Added
+
+- Features `tls`, `whip` and `whep`, all default, passing on to `multimux`: the installed program now runs a `whip` input and a `whep` output (#5274). `--no-default-features` builds without WebRTC and TLS.
+
 ### Changed
 
 - Builds against `multimux` 0.25 (`broadcast-client` 0.11).
 
 ### Fixed
 
+- A closed output pipe ends the tool quietly with success instead of panicking (`broadcast_common::cli_pipe`, #5277).
 - `--rtsp-push rtsps://...` runs over TLS with the server's certificate verified; it went out over plain TCP (#5227, in `multimux`).
+- `--rtmp-push rtmps://...` runs over TLS with the server's certificate verified (#5248, in `multimux`); it never connected.
 
 ## [0.22.0] - 2026-12-19
 ### Changed

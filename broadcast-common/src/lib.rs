@@ -196,6 +196,8 @@ pub mod bcd;
 pub mod ber;
 #[cfg(feature = "std")]
 pub mod bounded;
+#[cfg(feature = "std")]
+pub mod cli_pipe;
 pub mod clock33;
 pub mod crc32_mpeg2;
 pub mod erased;

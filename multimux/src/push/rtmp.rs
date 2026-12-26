@@ -14,6 +14,17 @@
 //! payloads (`transmux::flv_frame_payloads`) dispatched through
 //! `send_video`/`send_audio` — see `transmux::flv` for the tag-body layout this
 //! reuses.
+//!
+//! # `rtmps://` (TLS)
+//!
+//! An `rtmps://` target runs over TLS from the first byte, on port 443 when the
+//! URL names none, over the TLS client of `rtsp-runtime` that the `rtsps://`
+//! push uses: `rtmp-runtime` takes any stream
+//! ([`AsyncRtmpClient::from_stream`](rtmp_runtime::io::AsyncRtmpClient::from_stream))
+//! and has no TLS of its own. The server's certificate and name are verified; a
+//! refused certificate or a failed handshake fails the connect, never falling
+//! back to plain TCP. Without this crate's `tls` feature the target is refused
+//! when the configuration is read.
 
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_core::ids::TrackId;
@@ -21,6 +32,8 @@ use broadcast_core::stage::{Instant as StageTimestamp, Stage};
 use rtmp_runtime::flv::{PublishMessage, publish_open_with_color};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::target::RtmpTarget;
+use std::future::Future;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use transmux::CodecConfig;
 use transmux::RtmpMuxStage;
@@ -44,6 +57,11 @@ pub struct RtmpTransportConfig {
     /// 7, W17): the connect and handshake, and each outbound write. A test, or
     /// an operator with an unusually slow peer, overrides them here.
     pub timeouts: broadcast_net::timeouts::Timeouts,
+    /// See [`Self::with_tls`].
+    pub(crate) tls_files: crate::config::TlsClientSpec,
+    /// How an `rtmps://` server is verified, in place of `tls_files`.
+    #[cfg(feature = "tls")]
+    pub(crate) tls: Option<rtsp_runtime::tls::TlsClientConfig>,
 }
 
 /// Manual `Debug`: the stream key is a publish secret and never renders
@@ -61,10 +79,26 @@ impl RtmpTransportConfig {
     /// A publish target and the caller's IO bounds.
     #[must_use]
     pub fn new(target: RtmpTarget, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
-        Self { target, timeouts }
+        Self {
+            target,
+            timeouts,
+            tls_files: crate::config::TlsClientSpec::default(),
+            #[cfg(feature = "tls")]
+            tls: None,
+        }
     }
 
-    /// Set the IO timeouts (SP6.1).
+    /// Set how an `rtmps://` server is verified and what is presented to it.
+    /// The files are read for each connection; the default is the platform
+    /// trust store and no client certificate.
+    #[must_use]
+    pub fn with_tls(mut self, tls: crate::config::TlsClientSpec) -> Self {
+        self.tls_files = tls;
+        self
+    }
+
+    /// Set the IO timeouts (SP6.1); `handshake` bounds the TLS handshake of an
+    /// `rtmps://` target and, after it, the RTMP one.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
@@ -72,9 +106,77 @@ impl RtmpTransportConfig {
     }
 }
 
+/// The connection of a push: TCP, or TLS over it.
+trait Connection: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> Connection for T {}
+
+type PushClient = rtmp_runtime::io::AsyncRtmpClient<Box<dyn Connection>>;
+
+/// `work`, or a timeout error naming `what` after `limit`.
+async fn bounded<T>(
+    limit: std::time::Duration,
+    what: &'static str,
+    work: impl Future<Output = Result<T, RtmpConnectError>>,
+) -> Result<T, RtmpConnectError> {
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{what} timed out")).into())
+    })
+}
+
+async fn open(config: &RtmpTransportConfig) -> Result<Box<dyn Connection>, RtmpConnectError> {
+    let target = &config.target;
+    if target.tls && !cfg!(feature = "tls") {
+        return Err(RtmpConnectError::TlsNotBuilt);
+    }
+    let tcp = bounded(config.timeouts.connect, "connect", async {
+        let addresses = target.resolve().await?;
+        Ok(TcpStream::connect(&addresses[..]).await?)
+    })
+    .await?;
+    if target.tls {
+        bounded(
+            config.timeouts.handshake,
+            "TLS handshake",
+            encrypt(tcp, config),
+        )
+        .await
+    } else {
+        Ok(Box::new(tcp))
+    }
+}
+
+#[cfg(feature = "tls")]
+async fn encrypt(
+    tcp: TcpStream,
+    config: &RtmpTransportConfig,
+) -> Result<Box<dyn Connection>, RtmpConnectError> {
+    let server_name = match &config.target.host {
+        url::Host::Ipv6(ip) => ip.to_string(),
+        host => host.to_string(),
+    };
+    let tls = match &config.tls {
+        Some(tls) => tls.clone(),
+        None => crate::source::client_host::tls_client_config(&config.tls_files)
+            .map_err(|(_, reason)| RtmpConnectError::TlsFiles(reason))?,
+    };
+    let stream = rtsp_runtime::tls::connect(tcp, &server_name, &tls)
+        .await
+        .map_err(RtmpConnectError::Tls)?;
+    Ok(Box::new(stream))
+}
+
+#[cfg(not(feature = "tls"))]
+async fn encrypt(
+    _tcp: TcpStream,
+    _config: &RtmpTransportConfig,
+) -> Result<Box<dyn Connection>, RtmpConnectError> {
+    Err(RtmpConnectError::TlsNotBuilt)
+}
+
 /// The RTMP push transport: the rtmp-runtime async client adapter (SP6.1).
 pub struct RtmpTransport {
-    client: Option<rtmp_runtime::io::AsyncRtmpClient<TcpStream>>,
+    client: Option<PushClient>,
     /// Kept to blank the stream key out of any text the server sends back.
     stream_key: String,
     /// The connection's sample muxer: FLV tag framing, the RTMP chunk stream
@@ -140,10 +242,7 @@ fn publish_chunk_size() -> usize {
 }
 
 /// One opening message, chunk-stream-framed by the connection's own writer.
-fn encode_opening(
-    client: &mut rtmp_runtime::io::AsyncRtmpClient<TcpStream>,
-    message: &PublishMessage,
-) -> std::io::Result<Vec<u8>> {
+fn encode_opening(client: &mut PushClient, message: &PublishMessage) -> std::io::Result<Vec<u8>> {
     client.encode_publish_message(message)
 }
 
@@ -273,17 +372,18 @@ impl PushTransport for RtmpTransport {
 
         // Every IO the adapter performs is bounded (SP6.1, defect 4):
         // connect/handshake and each write by `config.timeouts` (audit run 7, W17).
-        let mut client =
-            rtmp_runtime::io::AsyncRtmpClient::connect(rtmp_runtime::io::RtmpClientConfig::new(
+        let connection = open(config).await?;
+        let mut client = PushClient::from_stream(
+            connection,
+            rtmp_runtime::io::RtmpClientConfig::new(
                 target,
                 rtmp_runtime::client::RtmpClientConfig::for_profile(
                     broadcast_core::Profile::Server,
                 )
                 .with_enhanced(Some(transmux::flv_publisher_caps())),
                 config.timeouts,
-            ))
-            .await
-            .map_err(|e| RtmpPushError::Connect(e.into()))?;
+            ),
+        );
         client
             .publish()
             .await
@@ -553,6 +653,17 @@ pub enum RtmpConnectError {
     /// The connect or publish handshake failed.
     #[error(transparent)]
     Handshake(#[from] std::io::Error),
+    /// An `rtmps://` target in a build without this crate's `tls` feature.
+    #[error("rtmps needs multimux's `tls` feature, which this build does not have")]
+    TlsNotBuilt,
+    /// The CA file or the client certificate of an `rtmps://` target cannot
+    /// be used.
+    #[error("{0}")]
+    TlsFiles(String),
+    /// The TLS handshake of an `rtmps://` target failed, a certificate that
+    /// is not trusted or is for another host included.
+    #[error(transparent)]
+    Tls(rtsp_runtime::Error),
 }
 
 /// Why an RTMP push failed at the protocol/encoding layer.
@@ -799,5 +910,47 @@ mod tests {
         let shown = format!("{transport:?}");
         assert!(shown.contains("RtmpTransport"), "{shown}");
         assert!(shown.contains("connected: false"), "{shown}");
+    }
+}
+
+#[cfg(all(test, not(feature = "tls")))]
+mod without_tls {
+    use super::*;
+
+    const URL: &str = "rtmps://operator:s3cret@127.0.0.1:1/live/key";
+
+    #[test]
+    fn an_rtmps_target_is_refused_when_the_configuration_is_read() {
+        let config: crate::config::Config = serde_json::from_value(serde_json::json!({
+            "routes": [{
+                "name": "cam",
+                "input": {"type": "ts_udp", "addr": "127.0.0.1:1"},
+                "outputs": [{"rtmp_push": {"url": URL}}],
+            }],
+        }))
+        .expect("the configuration parses");
+        let error = config
+            .validate()
+            .expect_err("no TLS in this build")
+            .to_string();
+        assert!(error.contains("`tls` feature"), "{error}");
+        assert!(!error.contains("s3cret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_rtmps_target_is_never_dialled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("rtmps://{}/live/key", listener.local_addr().unwrap());
+        let config = RtmpTransportConfig::new(
+            RtmpTarget::parse(&url).expect("target"),
+            crate::source::default_timeouts(),
+        );
+        assert!(matches!(
+            RtmpTransport::connect(&url, &config).await,
+            Err(RtmpPushError::Connect(RtmpConnectError::TlsNotBuilt))
+        ));
+        let dialled =
+            tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+        assert!(dialled.is_err(), "nothing may be dialled");
     }
 }

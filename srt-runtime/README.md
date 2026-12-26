@@ -34,7 +34,7 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 
 | Feature | Default | Description |
 |---|---|---|
-| `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`; the packet codecs and sans-IO engines are fully `no_std`. Also adds `url::SrtUrl`, the typed `srt://` URL (host/port, `streamid`, `latency`, `mode`, `passphrase`), which parses with the `url` crate. |
+| `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`; the packet codecs and sans-IO engines are fully `no_std`. Also adds `url::SrtUrl`, the typed `srt://` URL (host/port, `streamid`, `latency`, `mode`, `passphrase`, `pbkeylen`), which parses with the `url` crate. |
 | `serde` | no | `Serialize` on the public wire types. |
 | `crypto` | no | `crypto` (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1), `handshake_sm::CryptoConfig` key exchange in the handshake (a passphrase and a `key_schedule::KeySeed`: every connection's Salt and SEK are derived from the seed and a per-connection `ConnectionNonce`, never supplied raw), `km_refresh::KmRefreshThresholds` (the §6.1.6 KM Refresh schedule, run by the link). Std-only dependencies; secrets are wiped on drop and compared in constant time. |
 | `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std` and `link`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`, socket options (`SO_RCVBUF`, reuse) from the config's `UdpOptions` and the granted receive buffer from `recv_buffer_size`. Randomised ISN and socket id. |

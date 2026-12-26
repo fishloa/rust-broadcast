@@ -56,6 +56,7 @@ mod smooth_pull_outage;
 pub(crate) mod split_audio;
 pub(crate) mod split_subtitle;
 pub mod srt;
+mod srt_refusals;
 pub mod ts_http;
 pub mod ts_udp;
 pub mod udp;

@@ -9,7 +9,12 @@ remaining prose claims that drifted in #4797:
   optional dependency, which Cargo turns into an implicit feature);
 * a `no_std` claim about a crate must be backed by that crate's `#![no_std]`;
 * a crate count in a README must equal the count in docs/crates-index.toml;
-* three statements that were false on main must stay corrected.
+* three statements that were false on main must stay corrected;
+* docs/STANDARDS.md must agree with the generated coverage of `dvb-si` (the
+  table tools/gen-dvbsi-coverage.py writes into dvb-si/docs/STANDARDS.md) and of
+  `isobmff` (the box count isobmff/tests/it/coverage.rs holds
+  isobmff/docs/COVERAGE.md to);
+* the overview at the top of docs/PROTOCOLS.md must agree with its details.
 
 Pure Python (tomllib, 3.11+); no cargo and no network. Usage:
 
@@ -126,6 +131,122 @@ def has_nostd_attr(root: Path, crate: str) -> bool:
     return bool(NOSTD_ATTR_RE.search(source.read_text()[:16000]))
 
 
+def table_rows(text: str) -> list[list[str]]:
+    """The cells of every Markdown table row; an escaped pipe stays in its cell."""
+    return [
+        [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+        for line in text.splitlines()
+        if line.startswith("|")
+    ]
+
+
+def standard_numbers(cell: str) -> list[str]:
+    """`GY/T 420-2025, GY/T 422-2025` -> both numbers, without the year."""
+    parts = re.split(r",\s*|\s*\\\|\s*", cell)
+    return [re.sub(r"^Rec\. |-(?:19|20)\d\d$", "", part) for part in parts]
+
+
+def status_word(cell: str) -> str:
+    return re.split(r"[ (]", cell, maxsplit=1)[0]
+
+
+def check_standards_matrix(root: Path) -> list[str]:
+    """STANDARDS.md against the generated dvb-si and isobmff coverage.
+
+    A row shared by several crates states the status of all of them together, so
+    only a row of `dvb-si` alone must repeat the generated status; every
+    standard of the generated table must have a row that names the crate.
+    """
+    matrix_path = root / "docs" / "STANDARDS.md"
+    if not matrix_path.is_file():
+        return []
+    matrix = [
+        (cells[0], set(re.findall(BACKTICK, cells[3])), cells[4])
+        for cells in table_rows(matrix_path.read_text())
+        if len(cells) == 7
+    ]
+    problems = []
+    generated = (root / "dvb-si" / "docs" / "STANDARDS.md").read_text()
+    begin = generated.index("### Standards supported")
+    end = generated.index("<!-- END GENERATED", begin)
+    for cells in table_rows(generated[begin:end])[2:]:
+        for number in standard_numbers(cells[0]):
+            exact = re.compile(re.escape(number) + r"(?![\w.])")
+            rows = [r for r in matrix if exact.search(r[0]) and "dvb-si" in r[1]]
+            if not rows:
+                problems.append(f"docs/STANDARDS.md: no row with `dvb-si` for {number}")
+            for name, crates, status in rows:
+                if crates == {"dvb-si"} and status_word(status) != status_word(cells[4]):
+                    problems.append(
+                        f"docs/STANDARDS.md: {name} is `{status}`, "
+                        f"the generated dvb-si table says `{cells[4]}`"
+                    )
+    boxes = "ISO/IEC 14496-12:2026"
+    coverage = (root / "isobmff" / "docs" / "COVERAGE.md").read_text()
+    all_typed = bool(re.search(rf"\ball \d+ {re.escape(boxes)}\s+types\b", coverage))
+    rows = [r for r in matrix if r[0] == boxes and "isobmff" in r[1]]
+    if not rows:
+        problems.append(f"docs/STANDARDS.md: no row with `isobmff` for {boxes}")
+    for _, _, status in rows:
+        if (status_word(status) == "Full") != all_typed:
+            problems.append(
+                f"docs/STANDARDS.md: {boxes} is `{status}`, but isobmff/docs/COVERAGE.md "
+                f"{'says' if all_typed else 'does not say'} that all registered types are typed"
+            )
+    return problems
+
+
+GLANCE_WORDS = {
+    "engine": "yes",
+    "yes": "yes",
+    "part": "part",
+    "parts": "part",
+    "syntax": "messages only",
+    "no": "–",
+    "your": "your TLS",
+}
+# Client side, server side, encryption, multimux in, multimux out.
+GLANCE_COLUMNS = (1, 2, 5, 6, 7)
+
+
+def glance_word(cell: str) -> str | None:
+    """The overview's word for a detail cell, which starts with the word that decides it."""
+    if cell.startswith("`"):
+        return "yes"
+    first = re.match(r"\w+", cell)
+    return GLANCE_WORDS.get(first.group(0)) if first else None
+
+
+def check_protocols(root: Path) -> list[str]:
+    path = root / "docs" / "PROTOCOLS.md"
+    if not path.is_file():
+        return []
+    overview, _, details = path.read_text().partition("## Details\n")
+    shown = {}
+    for cells in table_rows(overview):
+        link = re.search(r"\]\(#([\w-]+)\)", cells[0])
+        if link:
+            shown[link.group(1)] = cells[1:]
+    expected = {}
+    for cells in table_rows(details):
+        row = re.search(r'<a id="([\w-]+)">', cells[0])
+        if row and len(cells) == 8:
+            expected[row.group(1)] = [glance_word(cells[i]) for i in GLANCE_COLUMNS]
+    problems = []
+    if not expected or list(shown) != list(expected):
+        problems.append(
+            "docs/PROTOCOLS.md: the overview and the details list different protocols: "
+            + ", ".join(sorted(set(shown) ^ set(expected)) or ["another order, or none"])
+        )
+    for name in shown.keys() & expected.keys():
+        if shown[name] != expected[name]:
+            problems.append(
+                f"docs/PROTOCOLS.md: overview row `{name}` says {shown[name]}, "
+                f"its details say {expected[name]}"
+            )
+    return problems
+
+
 def check(root: Path = ROOT) -> list[str]:
     index = read_index(root)
     crates = indexed_crates(index)
@@ -170,9 +291,9 @@ def check(root: Path = ROOT) -> list[str]:
                     )
 
     stale = [
-        ("README.md", "Sans-IO RTMP 1.0", "ingest (publish)", "publish and play"),
+        ("docs/CRATES.md", "Sans-IO RTMP 1.0", "ingest (publish)", "publish and play"),
         ("CLAUDE.md", "**dash-runtime**", "bounded MPD parser", "broadcast-dash"),
-        ("docs/migration-notes-downstream.md", "Status:", "Status: DRAFT", "Status: SHIPPED"),
+        ("docs/history/migration-notes-downstream.md", "Status:", "Status: DRAFT", "Status: SHIPPED"),
     ]
     for relative, marker, forbidden, required in stale:
         path = root / relative
@@ -183,7 +304,7 @@ def check(root: Path = ROOT) -> list[str]:
                 problems.append(
                     f"{relative}:{number}: expected `{required}`, not `{forbidden}`"
                 )
-    return problems
+    return problems + check_standards_matrix(root) + check_protocols(root)
 
 
 def main() -> int:

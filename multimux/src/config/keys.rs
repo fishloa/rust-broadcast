@@ -67,8 +67,6 @@ const fn secret(name: &'static str) -> Key {
 const TYPE_TAG: &str = "type";
 const SCHEME_TAG: &str = "scheme";
 const CUSTOM: &str = "custom";
-const SRT: &str = "srt";
-const SRT_PUSH: &str = "srt_push";
 
 const INPUT_AUTH: Shape = Shape::Forms(&[
     &[&[leaf("username"), secret("password")]],
@@ -113,6 +111,8 @@ const UDP_SOCKET: &[Key] = &[
     leaf("send_interface"),
 ];
 
+const SRT_ENCRYPTION: &[Key] = &[secret("passphrase"), leaf("pbkeylen")];
+
 const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
 
 const INPUT: Shape = Shape::Tagged {
@@ -120,7 +120,7 @@ const INPUT: Shape = Shape::Tagged {
     variants: &[
         (
             "rtsp",
-            &[&[secret("url"), key("auth", INPUT_AUTH)], RTSPS_TLS],
+            &[&[secret("url"), key("auth", INPUT_AUTH)], TLS_CLIENT],
         ),
         (
             "rtp",
@@ -175,7 +175,7 @@ const INPUT: Shape = Shape::Tagged {
             ]],
         ),
         (
-            SRT,
+            "srt",
             &[
                 &[
                     leaf("listen"),
@@ -184,6 +184,7 @@ const INPUT: Shape = Shape::Tagged {
                     leaf("latency"),
                 ],
                 UDP_SOCKET,
+                SRT_ENCRYPTION,
             ],
         ),
         (CUSTOM, PLUGIN_KEYS),
@@ -228,7 +229,7 @@ const CLIENT_CERTIFICATE: Key = key(
     Shape::Object(&[&[path("certificate_pem_file"), path("private_key_pem_file")]]),
 );
 
-const RTSPS_TLS: &[Key] = &[path("ca_certificate_pem_file"), CLIENT_CERTIFICATE];
+const TLS_CLIENT: &[Key] = &[path("ca_certificate_pem_file"), CLIENT_CERTIFICATE];
 
 const OUTPUT: Shape = Shape::Named(&[&[
     leaf("llhls"),
@@ -237,9 +238,12 @@ const OUTPUT: Shape = Shape::Named(&[&[
     leaf("smooth"),
     leaf("ts_hls"),
     leaf("catchup"),
-    key(SRT_PUSH, Shape::Object(&[PUSH, UDP_SOCKET])),
-    key("rtmp_push", Shape::Object(&[PUSH])),
-    key("rtsp_push", Shape::Object(&[PUSH, &[PACER], RTSPS_TLS])),
+    key(
+        "srt_push",
+        Shape::Object(&[PUSH, UDP_SOCKET, SRT_ENCRYPTION]),
+    ),
+    key("rtmp_push", Shape::Object(&[PUSH, TLS_CLIENT])),
+    key("rtsp_push", Shape::Object(&[PUSH, &[PACER], TLS_CLIENT])),
     key(
         "udp_push",
         Shape::Object(&[PUSH, UDP_SOCKET, &[leaf("datagram_packets"), PACER]]),
@@ -394,21 +398,65 @@ const CONTAINED_KEY_MIN: usize = 3;
 /// A misspelling changes at most one letter in this many.
 const LETTERS_PER_TYPO: usize = 3;
 
-const SRT_IS_CLEAR: &str = "multimux has no SRT encryption, neither for an `srt` input nor for an \
-     `srt_push` output: the stream would travel unencrypted. Remove the key and keep the link on a \
-     trusted network or inside a VPN";
-
-/// Names SRT implementations give the settings of its encryption.
-const SRT_ENCRYPTION_KEYS: [&str; 3] = ["passphrase", "pbkeylen", "encryption"];
-
 const PLUGIN_PARAMS: &str = "a plug-in scheme's own keys go inside `params`";
 
 /// Parse a whole configuration file.
 pub(super) fn read_config(bytes: &[u8]) -> Result<super::Config, String> {
     let json: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    missing_feature(&json)?;
     CONFIG.check(&json, Place::ROOT)?;
     serde_json::from_slice(bytes).map_err(|e| without_value(&e.to_string()))
 }
+
+/// Refuses a route this build has no code for, naming the Cargo feature that
+/// would add it, where the key table would only say the key is unknown.
+fn missing_feature(json: &Value) -> Result<(), String> {
+    let Some(routes) = json.get("routes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for (index, route) in routes.iter().enumerate() {
+        let input = route.get("input");
+        let input_type = input.and_then(|i| i.get("type")).and_then(Value::as_str);
+        let needs = |feature: &str, what: &str| {
+            Err(format!(
+                "routes[{index}]: {what} needs multimux's `{feature}` feature, which this build does not have"
+            ))
+        };
+        if !cfg!(feature = "whip") && input_type == Some("whip") {
+            return needs("whip", "the input `whip`");
+        }
+        if !cfg!(feature = "tls") {
+            let rtsps = |value: Option<&Value>| {
+                value.and_then(Value::as_str).is_some_and(|url| {
+                    url.get(..RTSPS_PREFIX.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(RTSPS_PREFIX))
+                })
+            };
+            if input_type == Some("rtsp") && rtsps(input.and_then(|i| i.get("url"))) {
+                return needs("tls", "an `rtsps://` input");
+            }
+            let outputs = route.get("outputs").and_then(Value::as_array);
+            for output in outputs.into_iter().flatten() {
+                if rtsps(output.get("rtsp_push").and_then(|o| o.get("url"))) {
+                    return needs("tls", "an `rtsps://` push output");
+                }
+            }
+        }
+        if !cfg!(feature = "whep") {
+            let outputs = route.get("outputs").and_then(Value::as_array);
+            if outputs
+                .into_iter()
+                .flatten()
+                .any(|o| o.get("whep").is_some())
+            {
+                return needs("whep", "the output `whep`");
+            }
+        }
+    }
+    Ok(())
+}
+
+const RTSPS_PREFIX: &str = "rtsps://";
 
 /// serde's type and value errors without the value they quote: after the
 /// check above none is of a key that holds a secret, except for a key that is
@@ -449,6 +497,10 @@ impl Shape {
                 .iter()
                 .enumerate()
                 .try_for_each(|(n, value)| item.check(value, place.below(Step::Item(n))));
+        }
+        let hidden = json.as_str() == Some(crate::redact::HIDDEN);
+        if hidden && matches!(self, Shape::Secret | Shape::Forms(_) | Shape::Plugin) {
+            return Err(format!("`{place}` {}", crate::redact::PLACEHOLDER_REFUSED));
         }
         if let Some(wanted) = self.wants_other_than(json) {
             return Err(format!("`{place}` must be {wanted}"));
@@ -546,11 +598,7 @@ impl Object<'_> {
         let shown = shown.escape_debug().to_string();
         let mut message = format!("unknown key `{}`", place.below(Step::Key(&shown)));
         let within = self.variant.or(place.name());
-        let hint = if matches!(within, Some(SRT | SRT_PUSH))
-            && closest(&shown, SRT_ENCRYPTION_KEYS.into_iter()).is_some()
-        {
-            SRT_IS_CLEAR.to_string()
-        } else if within == Some(CUSTOM) {
+        let hint = if within == Some(CUSTOM) {
             PLUGIN_PARAMS.to_string()
         } else if let Some(owner) = self
             .owner_below(name, place)

@@ -2,7 +2,7 @@
 name    = "rtmp-runtime"
 version = "0.14.2"
 edition = "2024"
-description = "Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish engine for both ends: a driveable ingest server state machine and a publish/play client over the handshake, chunk stream, AMF0, FLV and Enhanced RTMP v2 (E-RTMP) message layers; optional tokio socket adapter."
+description = "Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish and play engine: a driveable ingest server state machine and a publish/play client over the handshake, chunk stream, AMF0, FLV and Enhanced RTMP v2 (E-RTMP) message layers; optional tokio socket adapter."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords = ["rtmp", "ingest", "streaming", "flv", "live"]

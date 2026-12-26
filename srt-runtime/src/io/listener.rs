@@ -19,7 +19,24 @@ pub struct SrtListener {
     pub(super) unrouted_dropped: Arc<AtomicU64>,
     pub(super) overflow_dropped: Arc<AtomicU64>,
     pub(super) send_errors: Arc<AtomicU64>,
-    pub(super) key_requests_refused: Arc<AtomicU64>,
+    pub(super) refusals: watch::Receiver<ListenerRefusals>,
+}
+
+/// The handshakes a [`SrtListener`] refused over encryption ([`SrtListener::refusals`]). A caller
+/// that repeats its request is counted each time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ListenerRefusals {
+    /// Refused as [`RejectionReason::Unsecure`]: the caller asked for no encryption and this
+    /// listener has a passphrase, or it asked for encryption and this listener has none.
+    pub unsecure: u64,
+    /// Refused as [`RejectionReason::BadSecret`]: the caller's passphrase is another one.
+    pub mismatched: u64,
+    /// Left without an answer, because the caller's address had used up
+    /// [`ListenerLimits::key_failures_per_peer`].
+    pub unanswered: u64,
+    /// Where the last of them came from. A UDP source address can be forged.
+    pub last_peer: Option<std::net::SocketAddr>,
 }
 
 /// Owns the listener's background tasks. Dropped when the last of the
@@ -81,8 +98,8 @@ pub(super) struct ListenerCore {
     /// The KEKs of every handshake of this listener.
     pub(super) kek_cache: crate::crypto::KekCache,
     pub(super) key_failures: KeyFailures,
-    /// CONCLUSIONs left unanswered by `key_failures`.
-    pub(super) key_requests_refused: Arc<AtomicU64>,
+    /// Handshakes refused over encryption, for [`SrtListener::refusals`].
+    pub(super) refusals: watch::Sender<ListenerRefusals>,
     /// `false` once the handle is gone: no new handshakes are served, but the
     /// task keeps draining `unrouted_rx` so the routing pump (which accepted
     /// connections still depend on) is never starved into exiting.
@@ -242,7 +259,7 @@ impl SrtListener {
         let unrouted_dropped = Arc::new(AtomicU64::new(0));
         let overflow_dropped = Arc::new(AtomicU64::new(0));
         let send_errors = Arc::new(AtomicU64::new(0));
-        let key_requests_refused = Arc::new(AtomicU64::new(0));
+        let (refusals_tx, refusals) = watch::channel(ListenerRefusals::default());
         let life = Arc::new(ListenerLife {
             cancel: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -265,7 +282,7 @@ impl SrtListener {
             send_errors: Arc::clone(&send_errors),
             kek_cache: crate::crypto::KekCache::with_capacity(io.listener.max_pending),
             key_failures: KeyFailures::new(&io.listener),
-            key_requests_refused: Arc::clone(&key_requests_refused),
+            refusals: refusals_tx,
             accepting: true,
             last_pending_tick: Instant::now(),
         };
@@ -292,7 +309,7 @@ impl SrtListener {
             unrouted_dropped,
             overflow_dropped,
             send_errors,
-            key_requests_refused,
+            refusals,
         })
     }
 
@@ -322,7 +339,14 @@ impl SrtListener {
     /// ([`ListenerLimits::key_failures_per_peer`]): a caller with a wrong passphrase, or a flood
     /// of them.
     pub fn key_requests_refused(&self) -> u64 {
-        self.key_requests_refused.load(Ordering::Relaxed)
+        self.refusals.borrow().unanswered
+    }
+
+    /// The handshakes this listener refused over encryption, now and as they happen: await
+    /// [`changed`](watch::Receiver::changed) to be told of the next one, which ends with an error
+    /// when the listener does.
+    pub fn refusals(&self) -> watch::Receiver<ListenerRefusals> {
+        self.refusals.clone()
     }
 
     /// The receive buffer the kernel granted the listener's socket
@@ -508,6 +532,7 @@ impl ListenerCore {
                 let rejection = build_encryption_rejection(hp, 0, &self.config)?;
                 self.queue(src, rejection);
                 self.pending.remove(&src);
+                self.note_refusal(src, |refusals| &mut refusals.unsecure);
                 return Ok(());
             }
         }
@@ -535,7 +560,7 @@ impl ListenerCore {
                 return Ok(());
             }
             if !self.admits_key_request(src, hp) {
-                self.key_requests_refused.fetch_add(1, Ordering::Relaxed);
+                self.note_refusal(src, |refusals| &mut refusals.unanswered);
                 return Ok(());
             }
             let mut per_conn_config = self.config.clone();
@@ -606,6 +631,15 @@ impl ListenerCore {
                         self.key_failures.note(src, Instant::now());
                     }
                     self.pending.remove(&src);
+                    match reason {
+                        RejectionReason::BadSecret => {
+                            self.note_refusal(src, |refusals| &mut refusals.mismatched);
+                        }
+                        RejectionReason::Unsecure => {
+                            self.note_refusal(src, |refusals| &mut refusals.unsecure);
+                        }
+                        _ => {}
+                    }
                     return Err(Error::Rejected(reason));
                 }
                 HandshakeOutput::TimedOut => {
@@ -616,6 +650,18 @@ impl ListenerCore {
         }
 
         Ok(())
+    }
+
+    fn note_refusal(
+        &self,
+        src: std::net::SocketAddr,
+        count: fn(&mut ListenerRefusals) -> &mut u64,
+    ) {
+        self.refusals.send_modify(|refusals| {
+            let count = count(refusals);
+            *count = count.saturating_add(1);
+            refusals.last_peer = Some(src);
+        });
     }
 
     /// Whether the Key Material of a CONCLUSION may cost a derivation, when it costs one.
@@ -832,6 +878,7 @@ impl ListenerCore {
             send_channel_capacity: self.io.channels.send,
             deliver_channel_capacity: self.io.channels.deliver,
             max_bw: self.io.max_bw,
+            refuse_cleartext: self.io.refuse_cleartext,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
         });

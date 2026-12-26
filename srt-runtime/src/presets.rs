@@ -701,6 +701,7 @@ impl IoConfig {
             ),
             channels: ChannelCapacities::for_profile(profile),
             max_bw: IO_MAX_BW,
+            refuse_cleartext: false,
             close: CloseTimings::for_profile(profile),
         }
     }

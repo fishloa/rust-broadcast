@@ -20,7 +20,7 @@ srt://h:9000?latency=99999	err io error during srt url: latency must be an integ
 srt://h:9000?latency=notanumber	err io error during srt url: latency must be an integer number of milliseconds: InvalidInput
 srt://h:9000?mode=caller	ok addr=h:9000 stream_id=None latency_ms=None
 srt://h:9000?mode=listener	err io error during srt url: only mode=caller is supported for a push output: InvalidInput
-srt://h:9000?passphrase=secret	err io error during srt url: passphrase/encryption is not supported for a push output: InvalidInput
+srt://h:9000?passphrase=secret	err io error during srt url: a passphrase is not read from the URL; set it with the `passphrase` key beside `url`: InvalidInput
 srt://h:9000?unknownkey=value	ok addr=h:9000 stream_id=None latency_ms=None
 srt://h:9000/	ok addr=h:9000 stream_id=None latency_ms=None
 srt://h:9000?	ok addr=h:9000 stream_id=None latency_ms=None
