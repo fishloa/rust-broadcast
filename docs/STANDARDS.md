@@ -26,57 +26,58 @@ change a crate's coverage, update its row here in the same PR.
 | **Reference** | Used for constants, validation or semantics, not implemented as a wire format. |
 | **Not implemented** | Transcribed or planned, but no code. |
 
-**Where transcriptions live.** "Transcription" paths are the old public
-paths; every one of them is private-only now.
-
 ## ETSI / DVB
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
-| ETSI EN 300 468 | DVB Service Information | V1.20.1 (baseline V1.19.1 plus the delta) | `dvb-si` | Full | `dvb-si/docs/` (tables, descriptors, enums, text), `private/specs-verified/dvb/dvb-si/en300468-v1.20.1-delta.md` | Every allocated `table_id` (Table 2) and `descriptor_tag` (Table 12); Annex A text decoding. |
-| ETSI TS 102 006 | System Software Update (SSU) | V1.4.1 (2015-06; the vendored file is named `v01.07.01` but its title page says V1.4.1) | `dvb-si` | Full (UNT + SSU selectors) | `dvb-si/docs/` | UNT (table_id 0x4B), `data_broadcast_id` 0x000A selector, GroupInfoIndication. |
-| ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | `dvb-si` | Partial | `dvb-si/docs/` | INT (0x4C) and MPE sections. |
+| ETSI EN 300 468 | DVB Service Information | V1.20.1 (baseline V1.19.1 plus the delta) | `dvb-si` | Full | `private/specs-verified/dvb/dvb-si/` (tables, descriptors, enums, text), `private/specs-verified/dvb/dvb-si/en300468-v1.20.1-delta.md` | Every allocated `table_id` (Table 2) and `descriptor_tag` (Table 12); Annex A text decoding. |
+| ETSI TS 102 006 | System Software Update (SSU) | V1.4.1 (2015-06; the vendored file is named `v01.07.01` but its title page says V1.4.1) | `dvb-si` | Full (UNT + SSU selectors) | `private/specs-verified/dvb/dvb-si/` | UNT (table_id 0x4B), `data_broadcast_id` 0x000A selector, GroupInfoIndication. |
+| ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | MPE, MPE-FEC and INT (0x4C) sections, the time slicing and ECM repetition rate descriptors, the DII carousel descriptors. |
 | ETSI TR 101 202 | Data broadcasting implementation guidelines | V1.2.1 | `dvb-si` | Reference | `private/specs-verified/dvb/dvb-si/text/` | DVB profile semantics for the carousel; byte syntax is ISO/IEC 13818-6. |
-| ETSI TS 102 809 | Signalling of interactive applications (HbbTV AIT) | V1.3.1 | `dvb-si` | Partial | `dvb-si/docs/` | AIT (0x74) and protection message (0x7B). |
-| ETSI TS 102 323 | TV-Anytime carriage | V1.4.1 | `dvb-si` | Partial | `dvb-si/docs/` | RCT (0x76), CIT (0x77), RNT (0x79), container (0x75). |
-| ETSI TS 102 772 | MPE inter-burst FEC | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | MPE-IFEC section (0x7A). |
-| ETSI EN 303 560 | TTML subtitling systems | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | Downloadable font info table (0x7C) only. |
-| ETSI TS 102 727 | MHP 1.2.2 | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | `XAIT_location` descriptor only, plus the Table B.32 `table_id_extension` of the `table_id` 0x3D stream descriptor sections (B.2.4.3.5) and the stream event / NPT reference semantics (B.2.4.2). |
+| ETSI TS 102 809 | Signalling of interactive applications (HbbTV AIT) | V1.3.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | AIT (0x74) with its own descriptors, the protection message (0x7B) and its descriptor, the application signalling and service identifier descriptors. |
+| ETSI TS 102 323 | TV-Anytime carriage | V1.4.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | RCT (0x76), CIT (0x77), RNT (0x79), container (0x75), and the default authority, related content, TVA id and content identifier descriptors. |
+| ETSI TS 102 772 | MPE inter-burst FEC | V1.1.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | MPE-IFEC section (0x7A). |
+| ETSI EN 303 560 | TTML subtitling systems | V1.1.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | TTML subtitling descriptor and the downloadable font info table (0x7C). The subtitle documents themselves: `ttml-subtitle`. |
+| ETSI TS 102 727 | MHP 1.2.2 | V1.1.1 | `dvb-si` | Partial | `private/specs-verified/dvb/dvb-si/` | The DVB-J application and location descriptors of the AIT, `XAIT_location` and the XAIT PID descriptor; one allocated descriptor code is untyped. Also the Table B.32 `table_id_extension` of the `table_id` 0x3D stream descriptor sections (B.2.4.3.5) and the stream event / NPT reference semantics (B.2.4.2). |
+| ETSI TS 102 825-9 | CPCM (content protection and copy management) system adaptation | V1.2.1 | `dvb-si` | Full (every allocated code) | `private/specs-verified/dvb/dvb-si/` | The CPCM delivery signalling extension descriptor. |
+| ETSI TS 101 162 | Allocation of DVB identifiers | registry data from TSDuck, no edition | `dvb-si` | Partial | — | Names for CA system ids and private data specifiers. |
 | ETSI TR 101 211 | SI implementation guidelines | V1.9.1 | `dvb-si` | Reference | `private/specs-verified/dvb/dvb-si/text/tr_101_211/` | Running-status semantics, repetition rates. |
 | ETSI TS 101 154 | AV coding in broadcast/broadband | V2.6.1 (`cc-data` Table B.9); other crates: edition not recorded per crate (vendored: V2.6.1 (2019-09) and V2.10.1 (2026-05); the MHAS framing and the PAT/PMT 100 ms interval cite V2.10.1) | `cc-data`, `dvb-si`, `transmux`, `mpeg-ts`, `mpeg-pes`, `dvb-conformance`, `caption-convert` | Partial | `private/specs-verified/captions/cc-data/ts_101_154/b9-cc-data.md/` | `cc_data()` carriage; component/stream-type semantics elsewhere. |
-| ETSI TS 102 773 | DVB-T2 Modulator Interface (T2-MI) | V1.4.1 | `dvb-t2mi` | Full | `dvb-t2mi/docs/` | All packet types, individual addressing functions. |
-| ETSI EN 302 755 | DVB-T2 | V1.4.1 | `dvb-bbframe`, `dvb-t2mi` | Partial | `dvb-bbframe/docs/`, `dvb-t2mi/docs/` | BBHEADER, ISSY (Annex C), L1 signalling fields. Physical layer (modulation, FEC) is out of scope. |
-| ETSI EN 302 307-1 / -2 | DVB-S2 / DVB-S2X | V1.4.1 (2014) / -2 V1.4.1 (2024-08), both vendored | `dvb-bbframe` | Partial | `dvb-bbframe/docs/` | BBHEADER, MODCOD tables, CRC-8. Physical layer out of scope. |
+| ETSI TS 102 773 | DVB-T2 Modulator Interface (T2-MI) | V1.4.1 | `dvb-t2mi` | Full | `private/specs-verified/dvb/dvb-t2mi/` | All packet types, individual addressing functions. |
+| ETSI EN 302 755 | DVB-T2 | V1.4.1 | `dvb-bbframe`, `dvb-t2mi` | Partial | `private/specs-verified/dvb/dvb-bbframe/`, `private/specs-verified/dvb/dvb-t2mi/` | BBHEADER, ISSY (Annex C), L1 signalling fields. Physical layer (modulation, FEC) is out of scope. |
+| ETSI EN 302 307-1 / -2 | DVB-S2 / DVB-S2X | V1.4.1 (2014) / -2 V1.4.1 (2024-08), both vendored | `dvb-bbframe` | Partial | `private/specs-verified/dvb/dvb-bbframe/` | BBHEADER, MODCOD tables, CRC-8. Physical layer out of scope. |
 | ETSI TR 101 290 | Measurement guidelines for DVB systems | V1.4.1 (2020-06) | `dvb-conformance`, `compliance-probe`, `media-doctor` | Partial | `private/specs-verified/dvb/dvb-conformance/tr_101_290.md` | Priority 1 (1.1-1.6), priority 2 (2.1-2.3b, 2.5-2.6), priority 3 (3.1-3.10). Indicator 2.4 (PCR accuracy) not emitted. |
 | ETSI EN 300 743 | DVB subtitling | V1.6.1 | `dvb-subtitle` | Full (segments) | `private/specs-verified/dvb/dvb-subtitle/tables/en_300_743/` | Rendering is out of scope. |
 | ETSI EN 301 775 | VBI data carriage in DVB | V1.2.1 §4 | `dvb-vbi` | Full (§4 PES data field) | `private/specs-verified/dvb/dvb-vbi/vbi.md` | |
 | ETSI EN 300 472 | Teletext (ITU-R System B) in DVB | V1.4.1 | `dvb-vbi`, `dvb-si` | Partial | — | Carriage only. |
 | ETSI EN 300 706 | Enhanced Teletext | V1.2.1 | `timed-metadata` (`teletext`), `caption-convert` | Partial | `private/specs-verified/dvb/timed-metadata/teletext-subtitles.md` | Subtitle-page decode rules only. |
 | ETSI EN 300 231 / EN 300 294 | VPS / WSS | edition unverified | `dvb-vbi` | Partial | `private/specs-verified/dvb/dvb-vbi/vbi.md` | Data-unit framing. |
-| ETSI EN 50221 | Common Interface for conditional access | 1997 | `dvb-ci`, `dvb-ci-runtime` | Full (APDU/SPDU/TPDU + resources listed in the crate) | `private/specs-verified/dvb/dvb-ci/en_50221/`, `dvb-ci-runtime/docs/` | |
+| ETSI EN 50221 | Common Interface for conditional access | 1997 | `dvb-ci`, `dvb-ci-runtime` | Full (APDU/SPDU/TPDU + resources listed in the crate) | `private/specs-verified/dvb/dvb-ci/en_50221/`, `private/specs-verified/dvb/dvb-ci-runtime/` | |
 | ETSI TS 101 699 | Extensions to the Common Interface | V1.1.1 | `dvb-ci`, `dvb-ci-runtime` | Partial | `private/specs-verified/dvb/dvb-ci/ci_plus/` | |
 | ETSI TS 103 205 | Extensions to CI Plus | V1.4.1 | `dvb-ci` | Partial | `private/specs-verified/dvb/dvb-ci/ts_103_205/` | Multi-stream CA support. The CI Plus core specification is not transcribed. |
 | ETSI TS 100 289 | Scrambling control semantics | V1.1.1 (2011-09), vendored | `mpeg-ts`, `dvb-csa` | Reference | `private/specs-verified/mpeg/mpeg-ts/tables/scrambling_control.md` | |
 | DVB-CSA (CSA2) | Common Scrambling Algorithm | n/a (no public normative text) | `dvb-csa` | Full (cipher) | — | Validated against libdvbcsa known-answer vectors. |
-| ETSI TS 103 197 | DVB SimulCrypt head-end | V1.5.1 | `dvb-simulcrypt` | Partial | `dvb-simulcrypt/docs/` | Generic message, ECMG<->SCS, EMMG/PDG<->MUX, C(P)SIG<->(P)SIG. Other interfaces not implemented; CW/ECM/EMM payloads opaque. |
-| ETSI TS 103 769 | DVB multicast ABR | V1.2.1 clause 10 | `dvb-mabr` | Partial | `dvb-mabr/docs/` | Session-configuration XML only; architecture, reporting and transport clauses transcribed but not implemented. |
+| ETSI TS 103 197 | DVB SimulCrypt head-end | V1.5.1 | `dvb-simulcrypt` | Partial | `private/specs-verified/dvb/dvb-simulcrypt/` | Generic message, ECMG<->SCS, EMMG/PDG<->MUX, C(P)SIG<->(P)SIG. Other interfaces not implemented; CW/ECM/EMM payloads opaque. |
+| ETSI TS 103 769 | DVB multicast ABR | V1.2.1 clause 10 | `dvb-mabr` | Partial | `private/specs-verified/dvb/dvb-mabr/` | Session-configuration XML only; architecture, reporting and transport clauses transcribed but not implemented. |
 | ETSI TS 103 752-1 | DVB targeted advertising (binary SCTE 35 profile) | V1.2.1 | `scte35-splice` | Partial | `private/specs-verified/scte/scte35-splice/dvb_ta/` | |
 | ETSI TS 103 285 | MPEG-DASH profile for DVB | V1.4.1 | `transmux`, `multimux` | Reference | — | |
 | ETSI TS 102 366 | AC-3 / E-AC-3 | V1.4.1 | `transmux`, `dvb-si` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sync frame, `bsi()`, ISOBMFF Annex F boxes. No audio decoding. |
 | ETSI TS 103 190-1 / -2 | AC-4 | V1.4.1 / V1.3.1 | `dvb-si`, `broadcast-bitstream`, `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md` | Descriptor, `dac4` box, Annex G sync frames and the TS carriage (`stream_type` 0x06 on `private_stream_1`); `ac4_toc` not typed. |
 | ETSI TS 102 114 | DTS Coherent Acoustics | V1.6.1 | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/dts-core-frame.md` | Core frame header and ISOBMFF `ddts`. |
 | ETSI TS 102 034 | MPEG-2 TS services over IP | V2.1.1 | — | Reference | — | Vendored for `dvb-stream`/`multimux` context; not cited in code. |
-| NorDig Unified Requirements | Logical channel descriptors | v3.2.2 (2025-11), vendored (`nordig_unified_requirements_ird_v3_2_2_2025-11`; §12.2.9, Table 12.12, tags 0x83 and 0x87) | `dvb-si`, `dvb-tools` | Partial | — | LCD v1 and v2 private descriptors. |
-| EACEM / D-Book | Logical channel descriptor (tag 0x83) | not vendored; edition unverified | `dvb-si` | Partial | — | The shared EACEM/NorDig/D-Book layout of tag 0x83 only. |
+| NorDig Unified Requirements | Logical channel descriptors | v3.2.2 (2025-11), vendored (`nordig_unified_requirements_ird_v3_2_2_2025-11`; §12.2.9, Table 12.12, tags 0x83 and 0x87) | `dvb-si`, `dvb-tools` | Full (logical channel descriptors) | — | LCD v1 and v2 private descriptors. |
+| EACEM / D-Book | Logical channel descriptor (tag 0x83) | not vendored; edition unverified | `dvb-si` | Full (logical channel descriptor) | — | The shared EACEM/NorDig/D-Book layout of tag 0x83 only. |
 
 ## ISO/IEC and ITU-T
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
-| ISO/IEC 13818-1 = ITU-T H.222.0 | MPEG-2 Systems | H.222.0 (08/2023) for `mpeg-ts`; ISO/IEC 13818-1:2021 (06/2021) for `mpeg-pes`/`mpeg-ps` | `mpeg-ts`, `mpeg-pes`, `mpeg-ps`, `dvb-si`, `dvb-conformance`, `ts-fix`, `ts-remux`, `transmux`, `media-doctor` | Full for TS packet, adaptation field, PSI sections, PES, PS; Partial T-STD model | `mpeg-ts/docs/`, `private/specs-verified/mpeg/mpeg-pes/tables/iso_13818_1/2-21-pes-packet.md/`, `private/specs-verified/mpeg/mpeg-ps/tables/iso_13818_1/`, `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md` | MPEG-1 PS packs are rejected, not parsed. |
+| ISO/IEC 13818-1 = ITU-T H.222.0 | MPEG-2 Systems | H.222.0 (08/2023) for `mpeg-ts`; ISO/IEC 13818-1:2021 (06/2021) for `mpeg-pes`/`mpeg-ps` | `mpeg-ts`, `mpeg-pes`, `mpeg-ps`, `dvb-si`, `dvb-conformance`, `ts-fix`, `ts-remux`, `transmux`, `media-doctor` | Full for TS packet, adaptation field, PSI sections, PES, PS; Partial T-STD model | `private/specs-verified/mpeg/mpeg-ts/`, `private/specs-verified/mpeg/mpeg-pes/tables/iso_13818_1/2-21-pes-packet.md/`, `private/specs-verified/mpeg/mpeg-ps/tables/iso_13818_1/`, `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md` | MPEG-1 PS packs are rejected, not parsed. |
 | ISO/IEC 13818-6 | DSM-CC | edition unverified | `dvb-si`, `dvb-ci`, `transmux` | Partial | `private/specs-verified/dvb/dvb-si/text/iso_13818_6/` | Data/object carousel (DSI/DII/DDB, BIOP) and module reassembly. Stream descriptors 0x17 (NPT reference) and 0x1A (stream event) in `table_id` 0x3D sections, from the free ARIB STD-B24 vol. 3 Table 7-2, TS 102 727 and real captures, because the standard itself is not held; 0x16, 0x18 and 0x19 stay untyped. |
-| ISO/IEC 14496-12:2026 | ISO Base Media File Format | 2026 (eighth edition), verified | `transmux`, `container-probe`, `media-doctor`, `hls-runtime`, `broadcast-hls` | Partial | `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` | The boxes needed for fMP4/CMAF/progressive MP4 mux and demux. Paid text, private repo only. |
+| ISO/IEC 14496-12:2026 | ISO Base Media File Format | 2026 (eighth edition), verified | `isobmff` (the boxes); `transmux`, `container-probe`, `media-doctor`, `hls-runtime`, `broadcast-hls` (users) | Full (every registered box type) | `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` | Every box type of the registry is typed in `isobmff`, read and written; see [its coverage](../isobmff/docs/COVERAGE.md). `transmux` uses what reading and writing fragmented and progressive MP4 needs. Paid text, private repo only. |
 | ISO/IEC 14496-15:2017 | NAL-unit codecs in ISOBMFF | 2017 text (held, page images) for AVC, SVC, MVC and HEVC: `avcC`, `hvcC`, their sample entries, `lhvC`, tile and operating-point structures. Not held: the 2022 and 2024 editions (only publisher previews of contents and front matter). VVC (`vvcC`, `vvnC`, `vvc1`/`vvi1`, the VVC sample groups, track references and groups) is grounded on evidence, not on that edition: verified against GPAC and FFmpeg output (Bento4 for AVC and HEVC) and MPEG conformance files | `transmux`, `media-doctor` | Partial | `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-avc-hevc-config.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-format.md`, `private/specs-verified/mpeg/transmux/codec/avcC-hvcC-14496-15.md`, `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md` | `avcC`, `hvcC` typed from the 2017 text; `vvcC`, `vvnC` and the VVC sample entries typed from evidence; the VVC sample groups, track references and entity groups are named but their bodies are carried opaque. |
+| ISO/IEC 23008-12:2025 and Amendment 1 | HEIF, still images in ISOBMFF | 2025 | `isobmff` | Partial | `private/specs-verified/mpeg/heif/` | Clauses 6, 7, 8, 10 and 11: items, properties, derived images, groups, brands, regions and image sequences, read and written. |
+| AVIF | AV1 Image File Format | v1.2.0 | `isobmff` | Partial | — | The AV1 item properties and brands on top of HEIF. |
 | ISO/IEC 23000-22 | Multi-image application format (MIAF) | 2019 (1st ed.) and 2025 (2nd ed.) publisher previews only (contents); text not held | `isobmff` | Label-only | `private/specs-verified/de-facto/isobmff/miaf-v3c-identifiers.md` | MIAF brand codes from the MP4 Registration Authority's table; `miaf`, `MiPr`, `MiHB` also in real Apple files dumped by MP4Box and Bento4. Draft-only codes (`MiHD`, `MiHR`, `MiHH`, `MiHX`) are not typed. No MIAF constraint is checked; the branch/constraint code lives in `isobmff::image_brands`, which follows the held ISO/IEC 23008-12:2025 clause 10. |
 | ISO/IEC 23090-10 | V3C carriage | 2022 (1st ed.) publisher preview only (contents); text not held | `isobmff` | Label-only | `private/specs-verified/de-facto/isobmff/miaf-v3c-identifiers.md` | V3C codes (`v3nt`, `v3ct`/`v3va`/`v3vg`/`v3vo`, `vvvc`) from the MP4RA tables only (V3C-SYS); no tool, conformance file or real file in the tree. V3C boxes, entries and properties are untyped. |
 | ISO/IEC 23001-17 | Uncompressed video in ISOBMFF | 2024 (1st ed.) clause numbers from publisher preview only; text not held; layout single-source on GPAC 26.07 | `isobmff` | Partial | `private/specs-verified/de-facto/isobmff/uncv.md`, `private/specs/publisher-previews/iso_iec_23001-17_2024_ed1_preview.txt` | `uncv`, `cmpd`, `uncC`, `cpal`, `cpat`, `sbpm`, `cloc`, `fpac` parse and rewrite byte-identical against GPAC 26.07 `uncvg` files and `MP4Box -diso` dumps; no second tool or conformance file exists, so every field is single-source and no clause text is claimed. Other 23001-17 boxes are untyped. |
@@ -98,14 +99,14 @@ paths; every one of them is private-only now.
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
-| ANSI/SCTE 35 | Digital Program Insertion cueing | 2023r1 | `scte35-splice` (and consumers `timed-metadata`, `ssai-runtime`, `playout-runtime`, `media-doctor`, `compliance-probe`) | Full | `scte35-splice/docs/` | All splice commands and descriptors. |
+| ANSI/SCTE 35 | Digital Program Insertion cueing | 2023r1 | `scte35-splice` (and consumers `timed-metadata`, `ssai-runtime`, `playout-runtime`, `media-doctor`, `compliance-probe`) | Full | `private/specs-verified/scte/scte35-splice/` | All splice commands and descriptors. |
 | ANSI/SCTE 104 | Automation to compression API | 2023 | `scte104` | Full (messages + operations) | `private/specs-verified/scte/scte104/ansi_scte_104/` | |
 | ANSI/SCTE 214-1 | SCTE 35 in DASH (`emsg`) | 2024, `private/specs-verified/scte/dash/scte-214-1-2024.md` | `timed-metadata`, `isobmff`, `transmux`, `hls-runtime` | Partial | — | §7.7.1 inband events, §7.7.3 `emsg` carriage, scheme `urn:scte:scte35:2013:bin`; the 214-3 2015 rules moved here. |
 | ANSI/CTA-608-E | Line 21 data services | S-2019 | `cc-data` (`decode`), `caption-convert`, `timed-metadata` | Partial | `private/specs-verified/captions/cc-data/decode/cea608-decode.md` | Byte-pair decode model. |
 | ANSI/CTA-708-E | DTV closed captioning | S-2023 | `cc-data` (`decode`), `caption-convert`, `timed-metadata` | Partial | `private/specs-verified/captions/cc-data/decode/cea708-decode.md` | Service-block decode model. |
 | ATSC A/53 Part 4 | MPEG-2 video system characteristics (caption carriage) | 2009 | `transmux`, `cc-data` | Partial | `private/specs-verified/mpeg/transmux/codec/a53-caption-sei.md` | `GA94` user data / SEI extraction. |
 | ATSC A/342-3 | MPEG-H system | A/342-3:2025-10 (17 October 2025), vendored | `transmux` | Reference | `private/specs-verified/mpeg/transmux/codec/mpegh-atsc-a342-3.md` | |
-| ATSC A/331 | Signaling, delivery, synchronization and error protection | A/331:2026-04 (14 April 2026) vendored; `atsc3-route` code cites A/331:2025-06 | `atsc3`, `atsc3-route` | Partial (archived) | `atsc3/docs/` | LLS envelope and SLT; ROUTE header-extension constants, FEC payload IDs, codepoints. ATSC 3.0 work is abandoned. |
+| ATSC A/331 | Signaling, delivery, synchronization and error protection | A/331:2026-04 (14 April 2026) vendored; `atsc3-route` code cites A/331:2025-06 | `atsc3-route` | Partial (archived) | `private/specs-verified/atsc/atsc3/` | LLS envelope and SLT; ROUTE header-extension constants, FEC payload IDs, codepoints. ATSC 3.0 work is abandoned. |
 | ATSC A/321 | System discovery and signaling (bootstrap) | 2026-06 | — | Not implemented | `private/specs-verified/atsc/atsc3/a321-bootstrap.md` | Transcription only. |
 
 ## SMPTE, AES, EBU, VSF and Dolby
@@ -144,16 +145,16 @@ paths; every one of them is private-only now.
 | RFC 6184 / RFC 3640 | RTP payload for H.264 / MPEG-4 AAC | RFC | `transmux`, `multimux` | Partial | `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md` | |
 | RFC 7798 | RTP payload for H.265/HEVC | RFC | `rtp-packet`, `transmux`, `broadcast-client`, `multimux` | Partial | `private/specs-verified/rtp/hevc-rtp/rfc7798-extract.md` | Single, AP, FU and PACI packets, `a=fmtp` sprop-vps/sps/pps → `hvcC`, or in-band parameter sets. Not supported: decoding order numbers (`sprop-max-don-diff` > 0) and `tx-mode` MRST/MRMT, which the client refuses by name; the TSCI extension is not interpreted. |
 | RFC 4566 / RFC 8866 | SDP | RFC | `transmux`, `webrtc-runtime`, `multimux` | Reference | — | Built and parsed through the `sdp-types` crate, not hand-rolled. |
-| RFC 2326 | RTSP 1.0 | RFC | `rtsp-runtime` | Partial | `rtsp-runtime/docs/` | Client and server state machines (Appendix A), Transport/Session headers, interleaving, auth. Message codec via `rtsp-types`. |
+| RFC 2326 | RTSP 1.0 | RFC | `rtsp-runtime` | Partial | `private/specs-verified/rtp/rtsp-runtime/` | Client and server state machines (Appendix A), Transport/Session headers, interleaving, auth. Message codec via `rtsp-types`. |
 | RFC 7826 | RTSP 2.0 | RFC | `rtsp-runtime` (feature `rtsp2`) | Partial | `private/specs-verified/rtp/rtsp2/` | Client and server engines and typed header values (§4, §10, §12, §13, §17, §18, §20, App. B); requests of a server to its client are neither sent nor served, and the server does not expire sessions yet. SRTP profiles and MIKEY (App. C.1.4) are out of scope. |
 | RFC 7235 / RFC 7616 / RFC 2617 / RFC 6750 | HTTP auth: framework, Digest, Basic/Digest (legacy), Bearer | RFC | `broadcast-auth` | Partial | `private/specs-verified/rtp/rtsp-runtime/auth.md` | Basic and Digest via `http-auth`; Bearer; a reverse-proxy `forwarded` scheme. |
-| RFC 8216 / draft-pantos-hls-rfc8216bis | HTTP Live Streaming | RFC 8216 and draft -22 | `broadcast-hls`, `hls-runtime`, `transmux`, `timed-metadata`, `ssai-runtime`, `media-doctor` | Partial | `broadcast-hls/docs/` | Playlist syntax incl. LL-HLS, I-frames, interstitials (Appendix D). Known gaps are listed in the `broadcast-hls` crate docs. |
+| RFC 8216 / draft-pantos-hls-rfc8216bis | HTTP Live Streaming | RFC 8216 and draft -22 | `broadcast-hls`, `hls-runtime`, `transmux`, `timed-metadata`, `ssai-runtime`, `media-doctor` | Partial | `private/specs-verified/hls/` | Playlist syntax incl. LL-HLS, I-frames, interstitials (Appendix D). Known gaps are listed in the `broadcast-hls` crate docs. |
 | RFC 9725 | WHIP | RFC | `webrtc-runtime`, `multimux` | Full (signalling) | `private/specs-verified/ietf/webrtc-runtime/whip-rfc9725.md` | |
 | draft-ietf-wish-whep | WHEP | draft -04 | `webrtc-runtime`, `multimux` | Full (signalling, per the draft) | `private/specs-verified/ietf/webrtc-runtime/whep-draft-04.md` | |
-| RFC 8445 / 8489 / 5764 / 3711 / 5761 | ICE, STUN, DTLS-SRTP, SRTP, RTCP mux | RFC | `webrtc-runtime` (`media`) | Reference | `webrtc-runtime/docs/` | Implemented by the external `rtc-*` crates; transcribed for review. |
+| RFC 8445 / 8489 / 5764 / 3711 / 5761 | ICE, STUN, DTLS-SRTP, SRTP, RTCP mux | RFC | `webrtc-runtime` (`media`) | Reference | `private/specs-verified/ietf/webrtc-runtime/` | Implemented by the external `rtc-*` crates; transcribed for review. |
 | draft-sharabayko-srt | Secure Reliable Transport | draft -01 | `srt-runtime` | Partial | `private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt`, `private/specs-verified/rules/srt-*.md` | Packets, HSv5 handshake, ARQ, TSBPD, LiveCC/FileCC, encryption. |
-| RFC 4326 / RFC 5163 | ULE and its extension headers | RFC | `ule` | Full | `ule/docs/` | |
-| RFC 5651 / 5775 / 6726 / 5740 | LCT / ALC / FLUTE / NORM | RFC | `rmt-flute`, `atsc3-route` | Partial | `rmt-flute/docs/` | Header and packet formats; FDT XML is not parsed. |
+| RFC 4326 / RFC 5163 | ULE and its extension headers | RFC | `ule` | Full | `private/specs-verified/dvb/ule/` | |
+| RFC 5651 / 5775 / 6726 / 5740 | LCT / ALC / FLUTE / NORM | RFC | `rmt-flute`, `atsc3-route` | Partial | `private/specs-verified/ietf/rmt-flute/` | Header and packet formats; FDT XML is not parsed. |
 | RFC 5052 / RFC 6330 | FEC building block / RaptorQ | RFC | `rmt-flute`, `atsc3-route` | Partial | `private/specs-verified/ietf/rmt-flute/fec.md` | FEC payload IDs and OTI only; no FEC encoding or decoding. |
 | RFC 8794 / RFC 9559 | EBML / Matroska | RFC | `broadcast-matroska`, `transmux`, `container-probe` | Partial | `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md` | WebM demux/mux. |
 
@@ -174,9 +175,8 @@ paths; every one of them is private-only now.
 
 ## Chinese broadcast and AVS standards
 
-Acquisition, edition tracking and the discrepancies between sources are in
-CHINESE-STANDARDS.md. The PDFs and their Markdown are
-private.
+The PDFs, their Markdown and the notes on editions and on discrepancies between
+sources are in the private repository.
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
@@ -186,8 +186,8 @@ private.
 | T/AI 109.2 / GY/T 368 | AVS3 video coding | 2021 / 2023 | `transmux`, `dvb-si` | Partial | private | Sequence-header fields used for signalling. |
 | GY/T 420 | UHD A/V stream encapsulation and network transmission | 2025 | `dvb-si`, `transmux` | Partial | private | AVS2/AVS3 video descriptors; AVS2, AVS3 and Audio Vivid in ISOBMFF (Annex A.2-A.4). |
 | GY/T 299.1 | AVS2 video | 2016 | `dvb-si` | Reference | private | Field semantics for `AVS2_video_descriptor`. |
-| T/UWA 012.2 | UHD system layer (TS encapsulation) | 2023 | `dvb-si` | Partial | private | The older AVS3 video descriptor (tag 0x3E). |
+| T/UWA 012.2 | UHD system layer (TS encapsulation) | 2023 | `dvb-si` | Full (AVS3 video descriptor) | private | The older AVS3 video descriptor (tag 0x3E). |
 | T/UWA 005.1 / 005.2-1 (HDR Vivid) | HDR Vivid metadata | 2022 / 2026 | `dvb-si` | Label-only | private | Component-type labels only; the metadata itself is not parsed. |
-| GY/T 270 | DTV closed caption system | 2013 | `dvb-si` | Partial | private | China `caption_service_descriptor` (tag 0x86). |
-| GY/T 422 | TV multi-audio transmission | 2025 | `dvb-si` | Partial | private | The Chinese subset of the audio preselection descriptor. |
+| GY/T 270 | DTV closed caption system | 2013 | `dvb-si` | Full (caption service descriptor) | private | China `caption_service_descriptor` (tag 0x86). |
+| GY/T 422 | TV multi-audio transmission | 2025 | `dvb-si` | Full (audio preselection descriptor) | private | The Chinese subset of the audio preselection descriptor. |
 | GY/T 282 / GY/T 377 / GY/T 379 | Loudness requirements | 2014 / 2023 / 2023 | `broadcast-loudness` | Partial | private | Target profiles and monitoring helpers on top of BS.1770. |

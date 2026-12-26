@@ -72,3 +72,31 @@ fn a_read_error_is_reported_and_fails() {
         assert!(!out.stderr.is_empty(), "{sub} must say why");
     }
 }
+
+/// Every printing subcommand ends quietly, with success, when the reader goes
+/// away: the closed pipe is the consumer's choice, not a failure.
+#[test]
+fn every_subcommand_stops_quietly_when_stdout_closes() {
+    let capture = test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts");
+    for args in [
+        vec!["dump"],
+        vec!["dump", "--json"],
+        vec!["services"],
+        vec!["epg"],
+        vec!["pids"],
+    ] {
+        let out = test_fixtures::process::output_with_closed_stdout(
+            Command::new(env!("CARGO_BIN_EXE_dvb-tools"))
+                .args(&args)
+                .arg(&capture),
+        )
+        .expect("spawn dvb-tools");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "{args:?}: code {:?}; stderr: {stderr}",
+            out.status.code()
+        );
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+    }
+}

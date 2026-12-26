@@ -2,7 +2,9 @@
 
 Every crate in the `rust-broadcast` workspace: what it does, which standards it
 implements, whether it is `no_std`, whether it is on crates.io, and what it
-depends on. For the per-standard view (which crate implements ETSI EN 300 468,
+depends on. To find the crate for a task, start with
+[WHAT-TO-USE.md](WHAT-TO-USE.md); for network protocols see
+[PROTOCOLS.md](PROTOCOLS.md). For the per-standard view (which crate implements ETSI EN 300 468,
 RFC 3550, SMPTE ST 337, ...) see [STANDARDS.md](STANDARDS.md). For the rules
 each crate's own README follows, see [DOC-STANDARD.md](DOC-STANDARD.md).
 
@@ -13,45 +15,10 @@ editorial fields in [`crates-index.toml`](crates-index.toml). CI runs
 `python3 tools/gen-crate-index.py --check`, so the tables cannot drift from the
 code. To change a description, edit `crates-index.toml` (or the crate's
 `Cargo.toml`) and re-run the generator; do not edit the generated block by hand.
-
-## Which crate do I use?
-
-| I want to ... | Start with | Then |
-|---|---|---|
-| Read DVB service information (services, EPG, NIT, PMT) from a `.ts` file | [`dvb-si`](#dvb-si) (`SiDemux`) | [`dvb-tools`](#dvb-tools) for a ready-made CLI |
-| Split a transport stream into packets / PSI sections myself | [`mpeg-ts`](#mpeg-ts) | [`mpeg-pes`](#mpeg-pes) for PES and PTS/DTS |
-| Decode a DVB-T2 modulator feed (T2-MI) down to the inner TS | [`dvb-t2mi`](#dvb-t2mi) | [`dvb-bbframe`](#dvb-bbframe), then [`dvb-si`](#dvb-si) |
-| Read DVB-S2/S2X baseband frames | [`dvb-bbframe`](#dvb-bbframe) | |
-| Read or write a Program Stream (`.mpg`, `.vob`) | [`mpeg-ps`](#mpeg-ps) | [`transmux`](#transmux) to remux it |
-| Work out what container a file is | [`container-probe`](#container-probe) | |
-| Remux between TS, fMP4/CMAF, MP4, PS, WebM, FLV | [`transmux`](#transmux) | |
-| Package to HLS, LL-HLS, DASH, LL-DASH or Smooth | [`transmux`](#transmux) (segmenters) | [`broadcast-hls`](#broadcast-hls) for playlist syntax only |
-| Parse or write an `.m3u8` playlist | [`broadcast-hls`](#broadcast-hls) | |
-| Encrypt or decrypt CENC/CBCS content | [`transmux`](#transmux) (`cenc` feature) | |
-| Run a live origin: ingest RTSP/SRT/RTMP/TS/HLS and serve LL-HLS/DASH | [`multimux`](#multimux) or the [`multimux-cli`](#multimux-cli) binary | [`media-plane`](#media-plane) if you are building your own |
-| Speak RTSP as a client or server | [`rtsp-runtime`](#rtsp-runtime) | [`rtp-packet`](#rtp-packet) (RTP and its `rtcp` module) |
-| Accept an RTMP publish | [`rtmp-runtime`](#rtmp-runtime) | |
-| Send or receive SRT | [`srt-runtime`](#srt-runtime) | |
-| Pull LL-HLS, or serve it from your own server | [`hls-runtime`](#hls-runtime) | |
-| WHIP ingest / WHEP playback signalling | [`webrtc-runtime`](#webrtc-runtime) | |
-| Check a stream against ETSI TR 101 290 | [`dvb-conformance`](#dvb-conformance) | [`compliance-probe`](#compliance-probe) for a live metrics exporter |
-| Lint a TS / HLS / DASH / CMAF asset | [`media-doctor`](#media-doctor) | |
-| Repair a broken TS (continuity, PCR, PAT/PMT) | [`ts-fix`](#ts-fix) | |
-| Parse or build SCTE 35 ad cues | [`scte35-splice`](#scte35-splice) | [`timed-metadata`](#timed-metadata) to carry them in HLS/DASH |
-| Handle SCTE 104 from automation | [`scte104`](#scte104) | |
-| Server-side ad insertion | [`ssai-runtime`](#ssai-runtime) | [`timed-metadata`](#timed-metadata), [`scte35-splice`](#scte35-splice) |
-| Build a linear channel from a schedule | [`playout-runtime`](#playout-runtime) | |
-| Extract CEA-608/708 captions | [`cc-data`](#cc-data) | [`caption-convert`](#caption-convert) to get WebVTT/SRT |
-| Read DVB bitmap subtitles | [`dvb-subtitle`](#dvb-subtitle) | |
-| Read teletext, VPS or WSS from a DVB stream | [`dvb-vbi`](#dvb-vbi) | [`caption-convert`](#caption-convert) for teletext subtitles |
-| Parse or validate TTML / IMSC | [`ttml-subtitle`](#ttml-subtitle) | |
-| Talk to a CAM over the Common Interface | [`dvb-ci-runtime`](#dvb-ci-runtime) | [`dvb-ci`](#dvb-ci) for the wire codecs |
-| Scramble or descramble with DVB-CSA | [`dvb-csa`](#dvb-csa) | |
-| Speak the SimulCrypt head-end protocol | [`dvb-simulcrypt`](#dvb-simulcrypt) | |
-| Measure loudness (LUFS, LRA, true peak) | [`broadcast-loudness`](#broadcast-loudness) | |
-| Read MXF | [`st377-1`](#st377-1) | |
-| SDI ancillary data, LTC timecode, AES3 non-PCM, Dolby Atmos | [`st291`](#st291), [`st12-1`](#st12-1), [`st337`](#st337), [`rdd29`](#rdd29) | |
-| IP over TS (ULE), multicast file delivery (FLUTE/ALC/NORM) | [`ule`](#ule), [`rmt-flute`](#rmt-flute) | [`dvb-mabr`](#dvb-mabr) for DVB-MABR session config |
+Whether a crate is on crates.io cannot be read from the repository: it is the
+`crates_io` field of `crates-index.toml`, which
+`python3 tools/gen-crate-index.py --verify-live` compares with crates.io before
+every release ([RELEASE-AUDIT.md](RELEASE-AUDIT.md)).
 
 ## Outside the workspace
 
@@ -63,106 +30,97 @@ crates by version, not by path.
 
 | Package | What it does | Depends on (crates.io) | PyPI |
 |---|---|---|---|
-| [`dvb-si-py`](../bindings/python/) | PyO3/maturin bindings: `parse_section(bytes) -> dict`, plus `Demux` and `T2miDemux` classes. Read-only: parse, then serde JSON, then Python objects. | `dvb-si` 9, `dvb-t2mi` 9 | not found on PyPI under this name (checked 2026-10-16) |
+| [`dvb-si-py`](../bindings/python/) | PyO3/maturin bindings: `parse_section(bytes) -> dict`, plus `Demux` and `T2miDemux` classes. Read-only: parse, then serde JSON, then Python objects. | `dvb-si` 15, `dvb-t2mi` 15 | [`dvb-si-py`](https://pypi.org/project/dvb-si-py/) |
 
-It pins older majors of its Rust dependencies than the workspace currently
-builds (see the table above against the in-tree versions below).
-
-### Docs-only directories
-
-`cpix/` and `st2110/` were docs-only directories (now removed): they are **not crates**: no
-`Cargo.toml`, no `src/`, not workspace members, never published. Each holds a
-`docs/` tree of spec transcriptions so a future crate has cited groundwork:
-
-- DASH-IF CPIX 2.3 and the SPEKE API (DRM key exchange) live in the private repo (`private/specs-verified/dash/cpix/`).
-- SMPTE ST 2110-20 (video), -21 (traffic shaping), -30 (audio) live in the private repo (`private/specs-verified/smpte/st2110/`).
+It follows new versions of its Rust dependencies later than the workspace does:
+compare the table above with the in-tree versions below.
 
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**77 workspace members.** 62 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**77 workspace members.** 72 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
-| Crate | Domain | In-tree version | crates.io | `no_std` (CI) | Layer | Status |
+| Crate | What it does | In-tree version | crates.io | `no_std` (CI) | Layer | Status |
 |---|---|---|---|---|---|---|
-| [`broadcast-core`](#broadcast-core) | Foundation | 0.1.2 | [![crates.io](https://img.shields.io/crates/v/broadcast-core.svg)](https://crates.io/crates/broadcast-core) | no | 0 | on crates.io |
-| [`broadcast-codec`](#broadcast-codec) | Foundation | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-codec.svg)](https://crates.io/crates/broadcast-codec) | no | 1 | on crates.io |
-| [`broadcast-common`](#broadcast-common) | Foundation | 15.3.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-common.svg)](https://crates.io/crates/broadcast-common) | yes | 1 | on crates.io |
-| [`broadcast-bitstream`](#broadcast-bitstream) | Foundation | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream) | no | 2 | on crates.io |
-| [`broadcast-net`](#broadcast-net) | Foundation | 0.2.1 | — | yes | 3 | not on crates.io |
-| [`broadcast-auth`](#broadcast-auth) | Foundation | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-auth.svg)](https://crates.io/crates/broadcast-auth) | no | 4 | on crates.io |
-| [`mpeg-ts`](#mpeg-ts) | MPEG-2 TS / PES / PS framing | 0.12.2 | [![crates.io](https://img.shields.io/crates/v/mpeg-ts.svg)](https://crates.io/crates/mpeg-ts) | yes | 2 | on crates.io |
-| [`mpeg-pes`](#mpeg-pes) | MPEG-2 TS / PES / PS framing | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/mpeg-pes.svg)](https://crates.io/crates/mpeg-pes) | yes | 3 | on crates.io |
-| [`dvb-stream`](#dvb-stream) | MPEG-2 TS / PES / PS framing | 0.13.1 | [![crates.io](https://img.shields.io/crates/v/dvb-stream.svg)](https://crates.io/crates/dvb-stream) | no | 4 | on crates.io |
-| [`mpeg-ps`](#mpeg-ps) | MPEG-2 TS / PES / PS framing | 0.12.2 | [![crates.io](https://img.shields.io/crates/v/mpeg-ps.svg)](https://crates.io/crates/mpeg-ps) | yes | 4 | on crates.io |
-| [`dvb-bbframe`](#dvb-bbframe) | DVB service information, physical-layer framing and conformance | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-bbframe.svg)](https://crates.io/crates/dvb-bbframe) | yes | 2 | on crates.io |
-| [`dvb-si`](#dvb-si) | DVB service information, physical-layer framing and conformance | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-si.svg)](https://crates.io/crates/dvb-si) | yes | 3 | on crates.io |
-| [`dvb-t2mi`](#dvb-t2mi) | DVB service information, physical-layer framing and conformance | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-t2mi.svg)](https://crates.io/crates/dvb-t2mi) | yes | 3 | on crates.io |
-| [`dvb-conformance`](#dvb-conformance) | DVB service information, physical-layer framing and conformance | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-conformance.svg)](https://crates.io/crates/dvb-conformance) | yes | 4 | on crates.io |
-| [`dvb-simulcrypt`](#dvb-simulcrypt) | Common Interface, conditional access, scrambling, SimulCrypt | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-simulcrypt.svg)](https://crates.io/crates/dvb-simulcrypt) | yes | 1 | on crates.io |
-| [`dvb-csa`](#dvb-csa) | Common Interface, conditional access, scrambling, SimulCrypt | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-csa.svg)](https://crates.io/crates/dvb-csa) | yes | 3 | on crates.io |
-| [`dvb-ci`](#dvb-ci) | Common Interface, conditional access, scrambling, SimulCrypt | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci) | yes | 4 | on crates.io |
-| [`dvb-ci-runtime`](#dvb-ci-runtime) | Common Interface, conditional access, scrambling, SimulCrypt | 0.29.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci-runtime.svg)](https://crates.io/crates/dvb-ci-runtime) | no | 5 | on crates.io |
-| [`cc-data`](#cc-data) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
-| [`dvb-subtitle`](#dvb-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
-| [`dvb-vbi`](#dvb-vbi) | Subtitles, captions, teletext, VBI and ancillary data | 0.10.1 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
-| [`ttml-subtitle`](#ttml-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
-| [`broadcast-subtitle`](#broadcast-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.1.0 | — | yes | 4 | not on crates.io |
-| [`st291`](#st291) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
-| [`caption-convert`](#caption-convert) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
-| [`scte104`](#scte104) | Metadata and ad-insertion signalling | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
-| [`scte35-splice`](#scte35-splice) | Metadata and ad-insertion signalling | 9.2.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
-| [`timed-metadata`](#timed-metadata) | Metadata and ad-insertion signalling | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) | yes | 4 | on crates.io |
-| [`broadcast-matroska`](#broadcast-matroska) | Containers and adaptive streaming | 0.2.1 | — | yes | 1 | not on crates.io |
-| [`isobmff`](#isobmff) | Containers and adaptive streaming | 0.2.3 | [![crates.io](https://img.shields.io/crates/v/isobmff.svg)](https://crates.io/crates/isobmff) | yes | 1 | on crates.io |
-| [`broadcast-hls`](#broadcast-hls) | Containers and adaptive streaming | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-hls.svg)](https://crates.io/crates/broadcast-hls) | yes | 2 | on crates.io |
-| [`broadcast-smooth`](#broadcast-smooth) | Containers and adaptive streaming | 0.5.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-smooth.svg)](https://crates.io/crates/broadcast-smooth) | no | 2 | on crates.io |
-| [`isobmff-private-format`](#isobmff-private-format) | Containers and adaptive streaming | 0.1.0 | — | no | 2 | internal, `publish = false` |
-| [`isobmff-tokio`](#isobmff-tokio) | Containers and adaptive streaming | 0.2.0 | — | no | 2 | not on crates.io |
-| [`container-probe`](#container-probe) | Containers and adaptive streaming | 0.8.2 | [![crates.io](https://img.shields.io/crates/v/container-probe.svg)](https://crates.io/crates/container-probe) | yes | 3 | on crates.io |
-| [`transmux`](#transmux) | Containers and adaptive streaming | 0.35.4 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
-| [`broadcast-cpix`](#broadcast-cpix) | Live transport protocols | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-cpix.svg)](https://crates.io/crates/broadcast-cpix) | no | 2 | on crates.io |
-| [`broadcast-dash`](#broadcast-dash) | Live transport protocols | 0.5.1 | — | no | 2 | not on crates.io |
-| [`buffering-runtime`](#buffering-runtime) | Live transport protocols | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime) | yes | 2 | on crates.io |
-| [`rtp-packet`](#rtp-packet) | Live transport protocols | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/rtp-packet.svg)](https://crates.io/crates/rtp-packet) | yes | 3 | on crates.io |
-| [`rist-runtime`](#rist-runtime) | Live transport protocols | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime) | yes | 4 | on crates.io |
-| [`rtmp-runtime`](#rtmp-runtime) | Live transport protocols | 0.14.2 | [![crates.io](https://img.shields.io/crates/v/rtmp-runtime.svg)](https://crates.io/crates/rtmp-runtime) | yes | 4 | on crates.io |
-| [`srt-runtime`](#srt-runtime) | Live transport protocols | 0.14.1 | [![crates.io](https://img.shields.io/crates/v/srt-runtime.svg)](https://crates.io/crates/srt-runtime) | yes | 4 | on crates.io |
-| [`st2022`](#st2022) | Live transport protocols | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/st2022.svg)](https://crates.io/crates/st2022) | yes | 4 | on crates.io |
-| [`rtsp-runtime`](#rtsp-runtime) | Live transport protocols | 0.16.1 | [![crates.io](https://img.shields.io/crates/v/rtsp-runtime.svg)](https://crates.io/crates/rtsp-runtime) | no | 5 | on crates.io |
-| [`webrtc-runtime`](#webrtc-runtime) | Live transport protocols | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/webrtc-runtime.svg)](https://crates.io/crates/webrtc-runtime) | no | 5 | on crates.io |
-| [`dash-runtime`](#dash-runtime) | Live transport protocols | 0.9.2 | — | no | 7 | not on crates.io |
-| [`dvr-runtime`](#dvr-runtime) | Live transport protocols | 0.3.2 | — | no | 7 | not on crates.io |
-| [`hls-runtime`](#hls-runtime) | Live transport protocols | 0.18.2 | [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime) | yes | 7 | on crates.io |
-| [`smooth-runtime`](#smooth-runtime) | Live transport protocols | 0.6.2 | — | no | 7 | not on crates.io |
-| [`broadcast-client`](#broadcast-client) | Live transport protocols | 0.11.0 | — | no | 8 | not on crates.io |
-| [`ssai-runtime`](#ssai-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
-| [`dvb-tools`](#dvb-tools) | Servers, runtimes and tools | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
-| [`playout-runtime`](#playout-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
-| [`ts-remux`](#ts-remux) | Servers, runtimes and tools | 0.2.2 | — | yes | 4 | not on crates.io |
-| [`ts-fix`](#ts-fix) | Servers, runtimes and tools | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
-| [`media-doctor`](#media-doctor) | Servers, runtimes and tools | 0.20.2 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
-| [`media-plane`](#media-plane) | Servers, runtimes and tools | 0.16.2 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
-| [`compliance-probe`](#compliance-probe) | Servers, runtimes and tools | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
-| [`multimux`](#multimux) | Servers, runtimes and tools | 0.25.0 | [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux) | no | 9 | on crates.io |
-| [`multimux-cli`](#multimux-cli) | Servers, runtimes and tools | 0.23.0 | [![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli) | no | 10 | on crates.io |
-| [`rdd29`](#rdd29) | Professional media (SMPTE / AES / Dolby) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/rdd29.svg)](https://crates.io/crates/rdd29) | yes | 1 | on crates.io |
-| [`st337`](#st337) | Professional media (SMPTE / AES / Dolby) | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st337.svg)](https://crates.io/crates/st337) | yes | 1 | on crates.io |
-| [`st12-1`](#st12-1) | Professional media (SMPTE / AES / Dolby) | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st12-1.svg)](https://crates.io/crates/st12-1) | yes | 2 | on crates.io |
-| [`st377-1`](#st377-1) | Professional media (SMPTE / AES / Dolby) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/st377-1.svg)](https://crates.io/crates/st377-1) | yes | 2 | on crates.io |
-| [`rmt-flute`](#rmt-flute) | IP and multicast delivery over broadcast | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/rmt-flute.svg)](https://crates.io/crates/rmt-flute) | yes | 1 | on crates.io |
-| [`atsc3-route`](#atsc3-route) | IP and multicast delivery over broadcast | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/atsc3-route.svg)](https://crates.io/crates/atsc3-route) | yes | 2 | archived, on crates.io |
-| [`dvb-mabr`](#dvb-mabr) | IP and multicast delivery over broadcast | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr) | yes | 2 | on crates.io |
-| [`ule`](#ule) | IP and multicast delivery over broadcast | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/ule.svg)](https://crates.io/crates/ule) | yes | 3 | on crates.io |
-| [`broadcast-loudness`](#broadcast-loudness) | Measurement | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-loudness.svg)](https://crates.io/crates/broadcast-loudness) | yes | 1 | on crates.io |
-| [`mp4-emsg`](#mp4-emsg) | Internal test helpers (never published) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/mp4-emsg.svg)](https://crates.io/crates/mp4-emsg) | no | 0 | archived, on crates.io |
-| [`rtcp-packet`](#rtcp-packet) | Internal test helpers (never published) | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/rtcp-packet.svg)](https://crates.io/crates/rtcp-packet) | no | 0 | archived, on crates.io |
-| [`test-alloc`](#test-alloc) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
-| [`tshttp-runtime`](#tshttp-runtime) | Internal test helpers (never published) | 0.3.0 | [![crates.io](https://img.shields.io/crates/v/tshttp-runtime.svg)](https://crates.io/crates/tshttp-runtime) | no | 0 | archived, on crates.io |
-| [`workspace-guards`](#workspace-guards) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
-| [`test-fixtures`](#test-fixtures) | Internal test helpers (never published) | 0.1.0 | — | no | 1 | internal, `publish = false` |
-| [`test-harness`](#test-harness) | Internal test helpers (never published) | 0.1.0 | — | no | 9 | internal, `publish = false` |
+| [`broadcast-core`](#broadcast-core) | Frozen contract: Parse/Serialize, the Stage contract, checked field widths, bit I/O, shared errors, the checked wire cursor, damage report, timescale and the CENC scheme identity. | 0.1.2 | [![crates.io](https://img.shields.io/crates/v/broadcast-core.svg)](https://crates.io/crates/broadcast-core) | no | 0 | on crates.io |
+| [`broadcast-codec`](#broadcast-codec) | Codec seam: raw frame types, object-safe sans-IO Decoder/Encoder traits, and the registry that chooses among providers; holds no codec. | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-codec.svg)](https://crates.io/crates/broadcast-codec) | no | 1 | on crates.io |
+| [`broadcast-common`](#broadcast-common) | CRC-32/MPEG-2, BCD/time/hex/base64 codecs, modular and 33-bit clock arithmetic, KLV/BER, bounded reads and the bounded XML reader. | 15.3.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-common.svg)](https://crates.io/crates/broadcast-common) | yes | 1 | on crates.io |
+| [`broadcast-bitstream`](#broadcast-bitstream) | Codec bitstream parsers: exp-Golomb/RBSP reader, NAL classification, Annex B conversion, access units, parameter sets, slice headers, interlace and HDR facts below the muxing hub. | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream) | no | 2 | on crates.io |
+| [`broadcast-net`](#broadcast-net) | Runtime foundation: retry/reconnect schedules, timeouts, ABR choice, UDP options, byte spans and HTTP range/Date/URL helpers. | 0.2.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-net.svg)](https://crates.io/crates/broadcast-net) | yes | 3 | on crates.io |
+| [`broadcast-auth`](#broadcast-auth) | Shared HTTP/RTSP auth: Basic/Digest/Bearer client credentials and a server-side challenge+verify Verifier. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-auth.svg)](https://crates.io/crates/broadcast-auth) | no | 4 | on crates.io |
+| [`mpeg-ts`](#mpeg-ts) | MPEG-2 TS packets, adaptation field, PCR, PSI section reassembly + packetisation, resync. | 0.12.2 | [![crates.io](https://img.shields.io/crates/v/mpeg-ts.svg)](https://crates.io/crates/mpeg-ts) | yes | 2 | on crates.io |
+| [`mpeg-pes`](#mpeg-pes) | PES depacketization and 33-bit PTS/DTS, with a per-PID PES assembler. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/mpeg-pes.svg)](https://crates.io/crates/mpeg-pes) | yes | 3 | on crates.io |
+| [`dvb-stream`](#dvb-stream) | Async/tokio stream adapters: SI sections and T2-MI events from files, TCP or UDP multicast. | 0.13.1 | [![crates.io](https://img.shields.io/crates/v/dvb-stream.svg)](https://crates.io/crates/dvb-stream) | no | 4 | on crates.io |
+| [`mpeg-ps`](#mpeg-ps) | MPEG-2 Program Stream: pack header (42-bit SCR), system header, program stream map. | 0.12.2 | [![crates.io](https://img.shields.io/crates/v/mpeg-ps.svg)](https://crates.io/crates/mpeg-ps) | yes | 4 | on crates.io |
+| [`dvb-bbframe`](#dvb-bbframe) | DVB-S2 / S2X / T2 BBFRAME headers and user-packet extraction (NM and HEM). | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-bbframe.svg)](https://crates.io/crates/dvb-bbframe) | yes | 2 | on crates.io |
+| [`dvb-si`](#dvb-si) | DVB Service Information + MPEG-2 PSI: every table and descriptor, DSM-CC carousel, Annex A text, SiDemux. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-si.svg)](https://crates.io/crates/dvb-si) | yes | 3 | on crates.io |
+| [`dvb-t2mi`](#dvb-t2mi) | DVB-T2 Modulator Interface (T2-MI): all packet types and a feed-and-iterate pump. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-t2mi.svg)](https://crates.io/crates/dvb-t2mi) | yes | 3 | on crates.io |
+| [`dvb-conformance`](#dvb-conformance) | ETSI TR 101 290 transport-stream conformance monitor (priority 1, 2 and 3 indicators). | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-conformance.svg)](https://crates.io/crates/dvb-conformance) | yes | 4 | on crates.io |
+| [`dvb-simulcrypt`](#dvb-simulcrypt) | DVB SimulCrypt head-end message framing: generic TLV message plus ECMG<->SCS and EMMG/PDG<->MUX registries. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-simulcrypt.svg)](https://crates.io/crates/dvb-simulcrypt) | yes | 1 | on crates.io |
+| [`dvb-csa`](#dvb-csa) | DVB Common Scrambling Algorithm (CSA2) block + stream cipher, with a bitsliced batch path. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-csa.svg)](https://crates.io/crates/dvb-csa) | yes | 3 | on crates.io |
+| [`dvb-ci`](#dvb-ci) | DVB Common Interface (EN 50221) APDUs, session/transport PDUs, CI Plus extensions, CA_PMT builder. | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci) | yes | 4 | on crates.io |
+| [`dvb-ci-runtime`](#dvb-ci-runtime) | EN 50221 driver runtime: device I/O, TPDU/SPDU poll loop, resource state machines, CAM hot-plug. | 0.29.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci-runtime.svg)](https://crates.io/crates/dvb-ci-runtime) | no | 5 | on crates.io |
+| [`cc-data`](#cc-data) | Closed-caption cc_data() carriage: typed CEA-608/708 triplets, 608/708 split, optional decode. | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
+| [`dvb-subtitle`](#dvb-subtitle) | DVB bitmap subtitling segments (page/region/CLUT/object/DDS/disparity) and pixel-data sub-blocks. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
+| [`dvb-vbi`](#dvb-vbi) | VBI data in DVB PES (VPS, WSS, closed captioning, teletext, monochrome samples) plus the EN 300 706 teletext page decode. | 0.10.1 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
+| [`ttml-subtitle`](#ttml-subtitle) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
+| [`broadcast-subtitle`](#broadcast-subtitle) | Timed subtitle events for a player: DVB bitmap and teletext subtitles as Show/Clear events. | 0.1.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-subtitle.svg)](https://crates.io/crates/broadcast-subtitle) | yes | 4 | on crates.io |
+| [`st291`](#st291) | SMPTE ST 291-1 ancillary (ANC) data packets over ST 2038 (TS/PES) and RFC 8331 / ST 2110-40 (RTP). | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
+| [`caption-convert`](#caption-convert) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
+| [`scte104`](#scte104) | SCTE 104 automation-to-compression messages: single/multiple operation messages and the DPI operations. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
+| [`scte35-splice`](#scte35-splice) | SCTE 35 splice_info_section: every splice command and descriptor, segmentation tables, builders. | 9.2.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
+| [`timed-metadata`](#timed-metadata) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) | yes | 4 | on crates.io |
+| [`broadcast-matroska`](#broadcast-matroska) | EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax: the typed element tree, blocks and all lacing forms, no_std. | 0.2.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-matroska.svg)](https://crates.io/crates/broadcast-matroska) | yes | 1 | on crates.io |
+| [`isobmff`](#isobmff) | ISO/IEC 14496-12:2026 (ISO BMFF) box syntax plus the sans-IO MP4 reader and writers: sample tables, fragments, CENC boxes, emsg, typed metadata, private-box registry. | 0.2.3 | [![crates.io](https://img.shields.io/crates/v/isobmff.svg)](https://crates.io/crates/isobmff) | yes | 1 | on crates.io |
+| [`broadcast-hls`](#broadcast-hls) | HLS (M3U8) playlist syntax: media/master playlists, LL-HLS tags, I-frame variants, CENC/CBCS EXT-X-KEY. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-hls.svg)](https://crates.io/crates/broadcast-hls) | yes | 2 | on crates.io |
+| [`broadcast-smooth`](#broadcast-smooth) | Microsoft Smooth Streaming (MS-SSTR) client Manifest: typed model with parse and serialize. | 0.5.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-smooth.svg)](https://crates.io/crates/broadcast-smooth) | no | 2 | on crates.io |
+| [`isobmff-private-format`](#isobmff-private-format) | Worked example: one private ISO BMFF box and one private sample entry registered with `isobmff` from outside the crate. | 0.1.0 | — | no | 2 | internal, `publish = false` |
+| [`isobmff-tokio`](#isobmff-tokio) | Async (tokio) driver over the isobmff sans-IO MP4 reader. | 0.2.0 | [![crates.io](https://img.shields.io/crates/v/isobmff-tokio.svg)](https://crates.io/crates/isobmff-tokio) | no | 2 | on crates.io |
+| [`container-probe`](#container-probe) | Container-format detection over a byte prefix, with scored evidence and an explicit Ambiguous verdict. | 0.8.2 | [![crates.io](https://img.shields.io/crates/v/container-probe.svg)](https://crates.io/crates/container-probe) | yes | 3 | on crates.io |
+| [`transmux`](#transmux) | Any-to-any container remux hub: TS/fMP4/PS/WebM/FLV/RTMP in, CMAF/MP4/TS/HLS/DASH/LL-*/Smooth out. | 0.35.4 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
+| [`broadcast-cpix`](#broadcast-cpix) | DASH-IF CPIX 2.3 content-key document model, bounded reader, canonical writer and key decryptor. | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-cpix.svg)](https://crates.io/crates/broadcast-cpix) | no | 2 | on crates.io |
+| [`broadcast-dash`](#broadcast-dash) | MPEG-DASH (ISO/IEC 23009-1) manifest syntax: the MPD model, its bounded parser, the SegmentTemplate grammar and the xs:duration reader. | 0.5.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-dash.svg)](https://crates.io/crates/broadcast-dash) | no | 2 | on crates.io |
+| [`buffering-runtime`](#buffering-runtime) | Sans-IO live-TS playout buffer controller: jitter measurement, stall memory, start/pause/resume decisions. | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime) | yes | 2 | on crates.io |
+| [`rtp-packet`](#rtp-packet) | RTP fixed header, CSRC list, generic header extension, RTCP SR/RR/SDES/BYE/APP, Generic NACK and compound packets, RTP payload formats (H.264, AAC-hbr, KLV, MP2T) and a reorder buffer; optional RFC 8285 extensions and AV3A payload. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/rtp-packet.svg)](https://crates.io/crates/rtp-packet) | yes | 3 | on crates.io |
+| [`rist-runtime`](#rist-runtime) | RIST Simple Profile RTCP messages and retransmission engine, and the Main Profile tunnel with pre-shared-key encryption. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime) | yes | 4 | on crates.io |
+| [`rtmp-runtime`](#rtmp-runtime) | Sans-IO RTMP 1.0 publish and play engine, both server and client: handshake, chunk stream, AMF0 commands. | 0.14.2 | [![crates.io](https://img.shields.io/crates/v/rtmp-runtime.svg)](https://crates.io/crates/rtmp-runtime) | yes | 4 | on crates.io |
+| [`srt-runtime`](#srt-runtime) | SRT packet codecs, HSv5 handshake (caller/listener/rendezvous), ARQ, TSBPD, LiveCC/FileCC, optional crypto. | 0.14.1 | [![crates.io](https://img.shields.io/crates/v/srt-runtime.svg)](https://crates.io/crates/srt-runtime) | yes | 4 | on crates.io |
+| [`st2022`](#st2022) | SMPTE ST 2022-6 HBRMT (SDI over IP) RTP payload header and the ST 2022-7 seamless switching merger. | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/st2022.svg)](https://crates.io/crates/st2022) | yes | 4 | on crates.io |
+| [`rtsp-runtime`](#rtsp-runtime) | Sans-IO RTSP 1.0 and 2.0 client and server engines, interleaved RTP/RTCP, Basic/Digest/Bearer client auth. | 0.16.1 | [![crates.io](https://img.shields.io/crates/v/rtsp-runtime.svg)](https://crates.io/crates/rtsp-runtime) | no | 5 | on crates.io |
+| [`webrtc-runtime`](#webrtc-runtime) | Sans-IO WHIP + WHEP HTTP signalling: SDP offer/answer, Trickle ICE, ICE restart, session lifecycle. | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/webrtc-runtime.svg)](https://crates.io/crates/webrtc-runtime) | no | 5 | on crates.io |
+| [`dash-runtime`](#dash-runtime) | Sans-IO MPEG-DASH player over broadcast-dash's MPD model and parser: segment addressing, UTC clock, live-edge arithmetic and a client for static and dynamic presentations. | 0.9.2 | [![crates.io](https://img.shields.io/crates/v/dash-runtime.svg)](https://crates.io/crates/dash-runtime) | no | 7 | on crates.io |
+| [`dvr-runtime`](#dvr-runtime) | Sans-IO DVR archive: one append-only HLS playlist per period over one media file, a plan-based roll/retention writer, catch-up read planning and an optional blocking std::fs adapter. | 0.3.2 | [![crates.io](https://img.shields.io/crates/v/dvr-runtime.svg)](https://crates.io/crates/dvr-runtime) | no | 7 | on crates.io |
+| [`hls-runtime`](#hls-runtime) | Sans-IO HLS and Low-Latency HLS client and origin engines; the caller makes every request. | 0.18.2 | [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime) | yes | 7 | on crates.io |
+| [`smooth-runtime`](#smooth-runtime) | Sans-IO Smooth Streaming client engine: manifest refresh, stream selection, chunk plans, track discovery, retry, live join and discontinuity. | 0.6.2 | [![crates.io](https://img.shields.io/crates/v/smooth-runtime.svg)](https://crates.io/crates/smooth-runtime) | no | 7 | on crates.io |
+| [`broadcast-client`](#broadcast-client) | One sans-IO client session that plays HLS, DASH, Smooth, RTSP, RTMP, SRT, and MPEG-TS over HTTP, UDP or RTP. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-client.svg)](https://crates.io/crates/broadcast-client) | no | 8 | on crates.io |
+| [`ssai-runtime`](#ssai-runtime) | Sans-IO SCTE 35 server-side ad insertion core with HLS Interstitials rendering. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
+| [`dvb-tools`](#dvb-tools) | DVB stream analyzer CLI: dump / services / epg / pids / t2mi. | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
+| [`playout-runtime`](#playout-runtime) | Sans-IO linear channel playout: schedule model, transition planning, SCTE 35 splice_insert emission points. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
+| [`ts-remux`](#ts-remux) | MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot. | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/ts-remux.svg)](https://crates.io/crates/ts-remux) | yes | 4 | on crates.io |
+| [`ts-fix`](#ts-fix) | MPEG-2 TS repair/remux engine and CLI: continuity, PID filter, PAT/PMT regen, stuffing, PCR restamp. | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
+| [`media-doctor`](#media-doctor) | Media diagnostics: lint-style TS checks, HLS/DASH/fMP4/CMAF validation, optional Prometheus endpoint and CLI. | 0.20.2 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
+| [`media-plane`](#media-plane) | The live-origin spine: dialers/listeners, byte stages, ingest sessions and the Trunk ring hub with DVR retention. | 0.16.2 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
+| [`compliance-probe`](#compliance-probe) | Live TR 101 290 + PCR-drift + SCTE 35 cue-sanity probe over a media-plane Trunk, exported as metrics. | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
+| [`multimux`](#multimux) | Multi-input, multi-output just-in-time repackaging HTTP origin (tokio + axum). | 0.25.0 | [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux) | no | 9 | on crates.io |
+| [`multimux-cli`](#multimux-cli) | The multimux command-line binary: JSON multi-route config or a single-route RTSP quick start. | 0.23.0 | [![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli) | no | 10 | on crates.io |
+| [`rdd29`](#rdd29) | SMPTE RDD 29 Dolby Atmos bitstream: frame/element framing plus bed/object metadata. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/rdd29.svg)](https://crates.io/crates/rdd29) | yes | 1 | on crates.io |
+| [`st337`](#st337) | SMPTE ST 337 non-PCM audio/data burst framing over AES3. | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st337.svg)](https://crates.io/crates/st337) | yes | 1 | on crates.io |
+| [`st12-1`](#st12-1) | SMPTE ST 12-1 Linear Timecode: the 80-bit LTC codeword. | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st12-1.svg)](https://crates.io/crates/st12-1) | yes | 2 | on crates.io |
+| [`st377-1`](#st377-1) | SMPTE ST 377-1 MXF: KLV, partition/primer packs, structural metadata, OP1a packages, random index pack. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/st377-1.svg)](https://crates.io/crates/st377-1) | yes | 2 | on crates.io |
+| [`rmt-flute`](#rmt-flute) | ALC/LCT/FLUTE/NORM multicast object-delivery wire formats. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/rmt-flute.svg)](https://crates.io/crates/rmt-flute) | yes | 1 | on crates.io |
+| [`atsc3-route`](#atsc3-route) | ARCHIVED (maintenance only): ATSC 3.0 ROUTE header-extension constants, FEC payload IDs, codepoint table. | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/atsc3-route.svg)](https://crates.io/crates/atsc3-route) | yes | 2 | archived, on crates.io |
+| [`dvb-mabr`](#dvb-mabr) | DVB multicast ABR session-configuration XML parser/serializer. | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr) | yes | 2 | on crates.io |
+| [`ule`](#ule) | ULE: IP over MPEG-2 TS (SNDU framing, extension headers, TS de-fragmentation). | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/ule.svg)](https://crates.io/crates/ule) | yes | 3 | on crates.io |
+| [`broadcast-loudness`](#broadcast-loudness) | EBU R 128 / ITU-R BS.1770-5 loudness: integrated, momentary, short-term, LRA, true peak. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-loudness.svg)](https://crates.io/crates/broadcast-loudness) | yes | 1 | on crates.io |
+| [`mp4-emsg`](#mp4-emsg) | Deprecated tombstone: the emsg box moved to isobmff::emsg. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/mp4-emsg.svg)](https://crates.io/crates/mp4-emsg) | no | 0 | archived, on crates.io |
+| [`rtcp-packet`](#rtcp-packet) | Deprecated tombstone: RTCP packets moved to rtp_packet::rtcp. | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/rtcp-packet.svg)](https://crates.io/crates/rtcp-packet) | no | 0 | archived, on crates.io |
+| [`test-alloc`](#test-alloc) | Counting/capping GlobalAlloc wrappers for allocation-bound tests. | 0.1.0 | — | no | 0 | internal, `publish = false` |
+| [`tshttp-runtime`](#tshttp-runtime) | Deprecated tombstone: TS-over-HTTP moved to broadcast_client::Session. | 0.3.0 | [![crates.io](https://img.shields.io/crates/v/tshttp-runtime.svg)](https://crates.io/crates/tshttp-runtime) | no | 0 | archived, on crates.io |
+| [`workspace-guards`](#workspace-guards) | Workspace-wide lexical source guards with per-crate data tables. | 0.1.0 | — | no | 0 | internal, `publish = false` |
+| [`test-fixtures`](#test-fixtures) | Shared loader for the workspace fixtures/ directory, plus deadline-bounded external-tool process helpers. | 0.1.0 | — | no | 1 | internal, `publish = false` |
+| [`test-harness`](#test-harness) | Shared test harnesses for workspace integration tests (DASH loopback simulator, RTMP play peer, fmp4_split). | 0.1.0 | — | no | 9 | internal, `publish = false` |
 
 ### Foundation
 
@@ -198,12 +156,12 @@ Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, wrap-safe modular counters, SDP media sections and the bounded XML reader. no_std + alloc.
 - **Version (in-tree):** 15.3.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 48 workspace crates
+- **Used by (workspace):** 50 workspace crates
 - **Links:** [README](../broadcast-common/README.md) · [CHANGELOG](../broadcast-common/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-common) · [docs.rs](https://docs.rs/broadcast-common)
 
 #### broadcast-bitstream
 
-The codec-bitstream layer, so a project that only splits, classifies or describes video does not take the muxing hub: the owning exp-Golomb/RBSP reader over `broadcast_core::bits`, NAL classification with its own `NalCodec`/`AvcNalUnitType`/`HevcNalUnitType`, key-frame/IRAP/random-access detection, the SEI walk and ATSC A/53 caption extraction, Annex B and length-prefixed NAL iteration/conversion, and the incremental `AccessUnitSplitter` whose open-NAL bound is the caller's. The SPS/VUI decoders and coded picture facts, the H.264 slice-header/PPS parsers and the field-pair classifier, the per-access-unit interlace facts, the HDR10+ ST 2094-40 model with its serializer and the HDR10 static metadata SEI codec all live here too, plus the ISOBMFF codec-configuration glue (`avcC` construction, RFC 6381 strings) behind the optional `isobmff` feature. Facts-only in this version (recorded exception in `docs/CRATE-ACCEPTANCE.md`); the audio parsers follow. `no_std`+`alloc`, depends only on `broadcast-core`, `thiserror` and `memchr` (plus optional `serde`/`isobmff`). Published.
+The codec-bitstream layer, so a project that only splits, classifies or describes video does not take the muxing hub: the owning exp-Golomb/RBSP reader over `broadcast_core::bits`, NAL classification with its own `NalCodec`/`AvcNalUnitType`/`HevcNalUnitType`, key-frame/IRAP/random-access detection, the SEI walk and ATSC A/53 caption extraction, Annex B and length-prefixed NAL iteration/conversion, and the incremental `AccessUnitSplitter` whose open-NAL bound is the caller's. The SPS/VUI decoders and coded picture facts, the H.264 slice-header/PPS parsers and the field-pair classifier, the per-access-unit interlace facts, the HDR10+ ST 2094-40 model with its serializer and the HDR10 static metadata SEI codec all live here too, plus the ISOBMFF codec-configuration glue (`avcC` construction, RFC 6381 strings) behind the optional `isobmff` feature. Facts-only in this version (recorded exception in `docs/CRATE-ACCEPTANCE.md`); the audio parsers follow. `no_std`+`alloc`, depends only on `broadcast-core`, `thiserror` and `memchr` (plus optional `serde`/`isobmff`).
 
 - **Standards:** ITU-T H.264 §7.3/§7.4/§9.1 (incl. §7.3.2.2 PPS and §7.3.3 slice header), ITU-T H.265 §7.3/§7.4/§9.2.2, H.264/H.265 Annex D/E (pic_timing, VUI); ISO/IEC 14496-15:2017 §4.3.3 and §5.3.3.1.2 (length-prefix conversion, avcC); SMPTE ST 2094-40 (HDR10+); ITU-T H.265 D.2.28/D.2.35 (mdcv/clli); ATSC A/53 Part 4 (caption SEI)
 - **Cargo description:** Codec bitstream parsers for rust-broadcast: the exp-Golomb/RBSP bit reader, NAL classification, SPS/slice/interlace facts, HDR metadata, AAC AudioSpecificConfig and ADTS, AC-3/E-AC-3, AC-4, DTS core, MHAS framing, the MPEG-2 video sequence header and the MPEG-1/2/2.5 audio frame header, plus the AFD and bar data the video codecs carry, AV1 OBU and frame headers and VP9 frame headers and superframes. Parses facts only; holds no decoder. no_std + alloc.
@@ -218,10 +176,10 @@ The policy and network vocabulary that the sans-IO runtimes, clients and the ori
 
 - **Standards:** RFC 9110 (Range, Content-Range, HTTP-date), RFC 3986 reference resolution; policy vocabulary otherwise
 - **Cargo description:** Runtime foundation for the rust-broadcast network crates: retry and reconnect schedules, connection timeouts, ABR variant choice, UDP socket options, the HTTP Range header, HTTP range, Date and URL helpers. No wire format.
-- **Version (in-tree):** 0.2.1 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
+- **Version (in-tree):** 0.2.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash)
 - **Used by (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`dvb-stream`](#dvb-stream), [`dvr-runtime`](#dvr-runtime), [`hls-runtime`](#hls-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`rtmp-runtime`](#rtmp-runtime), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`test-harness`](#test-harness), [`webrtc-runtime`](#webrtc-runtime)
-- **Links:** [README](../broadcast-net/README.md) · [CHANGELOG](../broadcast-net/CHANGELOG.md) · [docs + spec pointer](../broadcast-net/docs/)
+- **Links:** [README](../broadcast-net/README.md) · [CHANGELOG](../broadcast-net/CHANGELOG.md) · [docs + spec pointer](../broadcast-net/docs/) · [crates.io](https://crates.io/crates/broadcast-net) · [docs.rs](https://docs.rs/broadcast-net)
 
 #### broadcast-auth
 
@@ -432,10 +390,10 @@ One event API over the format decoders: `SubtitleSource` picks one subtitle serv
 
 - **Standards:** ETSI EN 300 743 V1.6.1 (DVB subtitles, through dvb-subtitle); ETSI EN 300 706 V1.2.1 via ETSI EN 301 775 V1.2.1 (teletext, through dvb-vbi); ETSI EN 300 468 V1.20.1 Tables 26 and 102 (descriptor selection)
 - **Cargo description:** Timed subtitle events for a player: DVB bitmap (ETSI EN 300 743) and teletext (ETSI EN 300 706 / EN 301 775) subtitles as Show/Clear display events.
-- **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Version (in-tree):** 0.1.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-subtitle`](#dvb-subtitle), [`dvb-vbi`](#dvb-vbi)
 - **Used by (workspace):** none
-- **Links:** [README](../broadcast-subtitle/README.md) · [CHANGELOG](../broadcast-subtitle/CHANGELOG.md)
+- **Links:** [README](../broadcast-subtitle/README.md) · [CHANGELOG](../broadcast-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-subtitle) · [docs.rs](https://docs.rs/broadcast-subtitle)
 
 #### st291
 
@@ -502,14 +460,14 @@ Container detection, any-to-any remuxing (fMP4/CMAF/TS/PS/WebM/FLV), HLS/DASH/Sm
 
 #### broadcast-matroska
 
-Parses and serializes the EBML element framing (Element IDs, Element Data Sizes including the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload types, and every Matroska master and leaf element, including the `SimpleBlock`/`Block` header with none, Xiph, EBML and fixed-size lacing, plus typed field accessors. The encoded width of every size and integer and the file's field order are preserved, so a file read and rewritten through it comes back byte for byte. It knows element syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-common`. The reader and writer that move `transmux` off its hand-written WebM code are later slices. Not yet published.
+Parses and serializes the EBML element framing (Element IDs, Element Data Sizes including the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload types, and every Matroska master and leaf element, including the `SimpleBlock`/`Block` header with none, Xiph, EBML and fixed-size lacing, plus typed field accessors. The encoded width of every size and integer and the file's field order are preserved, so a file read and rewritten through it comes back byte for byte. It knows element syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`.
 
 - **Standards:** RFC 8794 (EBML); RFC 9559 (Matroska)
 - **Cargo description:** EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax with a sans-IO reader and writer, no_std.
-- **Version (in-tree):** 0.2.1 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
+- **Version (in-tree):** 0.2.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)
-- **Links:** [README](../broadcast-matroska/README.md) · [CHANGELOG](../broadcast-matroska/CHANGELOG.md) · [docs + spec pointer](../broadcast-matroska/docs/)
+- **Links:** [README](../broadcast-matroska/README.md) · [CHANGELOG](../broadcast-matroska/CHANGELOG.md) · [docs + spec pointer](../broadcast-matroska/docs/) · [crates.io](https://crates.io/crates/broadcast-matroska) · [docs.rs](https://docs.rs/broadcast-matroska)
 
 #### isobmff
 
@@ -561,10 +519,10 @@ Wraps an `AsyncRead + AsyncSeek` source, answers the `isobmff` reader's structur
 
 - **Standards:** ISO/IEC 14496-12:2026 (via `isobmff`)
 - **Cargo description:** Async (tokio) driver over the isobmff sans-IO MP4 reader.
-- **Version (in-tree):** 0.2.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
+- **Version (in-tree):** 0.2.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
 - **Used by (workspace):** [`multimux`](#multimux)
-- **Links:** [README](../isobmff-tokio/README.md) · [CHANGELOG](../isobmff-tokio/CHANGELOG.md)
+- **Links:** [README](../isobmff-tokio/README.md) · [CHANGELOG](../isobmff-tokio/CHANGELOG.md) · [crates.io](https://crates.io/crates/isobmff-tokio) · [docs.rs](https://docs.rs/isobmff-tokio)
 
 #### container-probe
 
@@ -609,10 +567,10 @@ The read side of DASH, kept below the container hub: a bounded, namespace-aware 
 
 - **Standards:** ISO/IEC 23009-1:2026 (5.3, 5.7, 5.8, Annex B, Annex I); ETSI TS 103 285 (DVB DASH extensions); W3C XML Schema 1.1 Part 2 (xs:duration, xs:dateTime)
 - **Cargo description:** MPEG-DASH (ISO/IEC 23009-1) manifest syntax: the MPD model, its bounded parser, the SegmentTemplate substitution grammar and the xs:duration reader. Parsing only, no client.
-- **Version (in-tree):** 0.5.1 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
+- **Version (in-tree):** 0.5.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`broadcast-net`](#broadcast-net), [`dash-runtime`](#dash-runtime), [`media-doctor`](#media-doctor), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)
-- **Links:** [README](../broadcast-dash/README.md) · [CHANGELOG](../broadcast-dash/CHANGELOG.md)
+- **Links:** [README](../broadcast-dash/README.md) · [CHANGELOG](../broadcast-dash/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-dash) · [docs.rs](https://docs.rs/broadcast-dash)
 
 #### buffering-runtime
 
@@ -638,9 +596,9 @@ Spec-complete parse and serialize of the RTP packet header and its extension and
 
 #### rist-runtime
 
-Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter.
+Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. The `tunnel` module is the Main Profile GRE tunnel endpoint, with pre-shared-key encryption behind the `psk` feature; DTLS and EAP-SRP are not implemented. No socket adapter.
 
-- **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1
+- **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); VSF TR-06-2:2024 (Main Profile tunnel, §5 and §7); RFC 4585 §6.2.1
 - **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs and sans-IO NACK/ARQ engine, plus the Main Profile (VSF TR-06-2:2024) GRE tunnel, PSK encryption and bonding; no_std.
 - **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
@@ -652,7 +610,7 @@ Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `
 Server-side publish session engine (`connect` -> `createStream` -> `publish`) and a client that plays from a server (`ClientMode::Play`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. The core is `no_std` + `alloc` with default features off.
 
 - **Standards:** Adobe RTMP 1.0 (Dec 2012); AMF0
-- **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish engine for both ends: a driveable ingest server state machine and a publish/play client over the handshake, chunk stream, AMF0, FLV and Enhanced RTMP v2 (E-RTMP) message layers; optional tokio socket adapter.
+- **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish and play engine: a driveable ingest server state machine and a publish/play client over the handshake, chunk stream, AMF0, FLV and Enhanced RTMP v2 (E-RTMP) message layers; optional tokio socket adapter.
 - **Version (in-tree):** 0.14.2 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)
@@ -682,9 +640,9 @@ Parses and serializes the HBRMT payload header that carries uncompressed SDI ove
 
 #### rtsp-runtime
 
-Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds a sans-IO RTSP 2.0 (RFC 7826) client engine and its typed headers; there is no 2.0 server. Requires `std`.
+Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; they have no socket adapter. Requires `std`.
 
-- **Standards:** RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth
+- **Standards:** RFC 7826 (RTSP 2.0, feature `rtsp2`); RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth
 - **Cargo description:** Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter.
 - **Version (in-tree):** 0.16.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net), [`buffering-runtime`](#buffering-runtime)
@@ -704,25 +662,25 @@ WHIP ingest and WHEP egress session establishment as state machines over `http` 
 
 #### dash-runtime
 
-The player on top of `broadcast-dash` (the MPD model and parser live there): a lazy Segment plan (SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase + sidx) with availability windows, a UTC clock fed by UTCTiming measurements, PeriodStart and live-edge arithmetic, and Representation selection. `DashClient` plays static and dynamic MPDs (SegmentTemplate/Timeline/List, on-demand `sidx`, multiple Periods with continuity) to ordered `Mp4Demux` samples, with typed failure classes and an origin pin; live adds a clock ladder (UTCTiming, host clock, response Date), join at the presentation delay, availability gating, MPD refresh and reset, and early/expired/missing classification. No I/O and no clock reads: every instant is an argument. Not yet published.
+The player on top of `broadcast-dash` (the MPD model and parser live there): a lazy Segment plan (SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase + sidx) with availability windows, a UTC clock fed by UTCTiming measurements, PeriodStart and live-edge arithmetic, and Representation selection. `DashClient` plays static and dynamic MPDs (SegmentTemplate/Timeline/List, on-demand `sidx`, multiple Periods with continuity) to ordered `Mp4Demux` samples, with typed failure classes and an origin pin; live adds a clock ladder (UTCTiming, host clock, response Date), join at the presentation delay, availability gating, MPD refresh and reset, and early/expired/missing classification. No I/O and no clock reads: every instant is an argument.
 
 - **Standards:** ISO/IEC 23009-1:2026 (5.3, 5.6, 5.8.5.7, Annex A, Annex I); DASH-IF IOP v4.3 (live timing); ETSI TS 103 285 (BaseURL priority)
 - **Cargo description:** Sans-IO MPEG-DASH (ISO/IEC 23009-1): MPD model and parser, segment addressing, UTC clock and live-edge arithmetic, a client for static and dynamic presentations (Alternative MPD events, CMCD, MPD lists), and DASH-IF Live Media Ingest. No I/O, no clock reads.
-- **Version (in-tree):** 0.9.2 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
+- **Version (in-tree):** 0.9.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`container-probe`](#container-probe), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`transmux`](#transmux)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness)
-- **Links:** [README](../dash-runtime/README.md) · [CHANGELOG](../dash-runtime/CHANGELOG.md) · [docs + spec pointer](../dash-runtime/docs/)
+- **Links:** [README](../dash-runtime/README.md) · [CHANGELOG](../dash-runtime/CHANGELOG.md) · [docs + spec pointer](../dash-runtime/docs/) · [crates.io](https://crates.io/crates/dash-runtime) · [docs.rs](https://docs.rs/dash-runtime)
 
 #### dvr-runtime
 
-The one owner of the DVR on-disk format. A period is a media file (`pN.m4s`/`pN.ts`, fMP4 init at its head) plus an HLS Media Playlist (`pN.m3u8`, `EVENT`, one append per segment, closed with `ENDLIST`), with a playlist-level archive marker and a per-segment timing tag; every line is rendered and parsed by `broadcast-hls`. `ArchiveWriter` is sans-IO: it returns a plan of storage operations and commits only when the host reports success, so a failed roll changes nothing. The `read` module parses one period (torn-line rule, sequence/uri/range/map validation) and plans catch-up over the archive plus the live tail. `recover` rescans an fMP4 period's init and fragments. Feature `fs` adds the blocking `FsRecorder` and `FsArchive` (with its own bounded parsed-playlist cache). No clock reads, no serde, no JSON. Not yet published.
+The one owner of the DVR on-disk format. A period is a media file (`pN.m4s`/`pN.ts`, fMP4 init at its head) plus an HLS Media Playlist (`pN.m3u8`, `EVENT`, one append per segment, closed with `ENDLIST`), with a playlist-level archive marker and a per-segment timing tag; every line is rendered and parsed by `broadcast-hls`. `ArchiveWriter` is sans-IO: it returns a plan of storage operations and commits only when the host reports success, so a failed roll changes nothing. The `read` module parses one period (torn-line rule, sequence/uri/range/map validation) and plans catch-up over the archive plus the live tail. `recover` rescans an fMP4 period's init and fragments. Feature `fs` adds the blocking `FsRecorder` and `FsArchive` (with its own bounded parsed-playlist cache). No clock reads, no serde, no JSON.
 
 - **Standards:** RFC 8216 / RFC 8216bis (HLS Media Playlist, DATERANGE, vendor tags); ETSI EN 300 468 (EIT present/following, via dvb-si)
 - **Cargo description:** Sans-IO DVR archive: the on-disk period format (an append-only HLS media playlist per period plus one media file), the writer's roll and retention state machine that returns a plan of storage operations, catch-up read planning, and typeless recovery. No I/O unless the `fs` feature is on, no clock reads.
-- **Version (in-tree):** 0.3.2 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
+- **Version (in-tree):** 0.3.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`dvb-si`](#dvb-si), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`multimux`](#multimux)
-- **Links:** [README](../dvr-runtime/README.md) · [CHANGELOG](../dvr-runtime/CHANGELOG.md) · [docs + spec pointer](../dvr-runtime/docs/)
+- **Links:** [README](../dvr-runtime/README.md) · [CHANGELOG](../dvr-runtime/CHANGELOG.md) · [docs + spec pointer](../dvr-runtime/docs/) · [crates.io](https://crates.io/crates/dvr-runtime) · [docs.rs](https://docs.rs/dvr-runtime)
 
 #### hls-runtime
 
@@ -737,25 +695,25 @@ A caller-driven LL-HLS playback client (blocking reload, part prefetch, fMP4 dem
 
 #### smooth-runtime
 
-The one Smooth pull client that `broadcast-client` and `multimux` both adapt: `SmoothClient` is driven with `poll`, `on_manifest`, `on_fragment` and `on_failure` and drained with `next_output`. It owns manifest fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a refresh, stream and quality selection, chunk enumeration, fragment URL resolution, first-fragment track-id discovery, the synthetic init segment, the `tfxd` timestamp base, the encrypted-fragment probe, retry with backoff, live join look-ahead inside the DVR window and discontinuity handling. Manifest syntax is `broadcast-smooth`'s and the codec glue is `transmux`'s. No I/O and no clock reads: every instant is an argument. Not yet published.
+The one Smooth pull client that `broadcast-client` and `multimux` both adapt: `SmoothClient` is driven with `poll`, `on_manifest`, `on_fragment` and `on_failure` and drained with `next_output`. It owns manifest fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a refresh, stream and quality selection, chunk enumeration, fragment URL resolution, first-fragment track-id discovery, the synthetic init segment, the `tfxd` timestamp base, the encrypted-fragment probe, retry with backoff, live join look-ahead inside the DVR window and discontinuity handling. Manifest syntax is `broadcast-smooth`'s and the codec glue is `transmux`'s. No I/O and no clock reads: every instant is an argument.
 
 - **Standards:** MS-SSTR (Microsoft Open Specifications), client Manifest and fragment responses (transcription in the private repo)
 - **Cargo description:** Sans-IO Smooth Streaming (MS-SSTR) engine: a pull client (manifest fetch/refresh, stream/quality selection, chunk enumeration, fragment URLs, init/tfxd handling, retry/backoff, live join) and a live origin that renders the client Manifest and serves fragments from a media-plane Trunk. No I/O, no clock reads.
-- **Version (in-tree):** 0.6.2 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
+- **Version (in-tree):** 0.6.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net), [`broadcast-smooth`](#broadcast-smooth), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`transmux`](#transmux)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness)
-- **Links:** [README](../smooth-runtime/README.md) · [CHANGELOG](../smooth-runtime/CHANGELOG.md) · [docs + spec pointer](../smooth-runtime/docs/)
+- **Links:** [README](../smooth-runtime/README.md) · [CHANGELOG](../smooth-runtime/CHANGELOG.md) · [docs + spec pointer](../smooth-runtime/docs/) · [crates.io](https://crates.io/crates/smooth-runtime) · [docs.rs](https://docs.rs/smooth-runtime)
 
 #### broadcast-client
 
-Bytes-in/actions-out client session: auth layer, redirects, and TS-over-HTTP (`tshttp` module: reconnect/backoff, start and stall timers, 404/410 events), HLS (hls-runtime), DASH (dash-runtime) and RTSP (rtsp-runtime, RTP interleaved over TCP) sources. Caller-supplied monotonic microseconds plus an optional host UTC anchor (`set_wall_clock`) for live DASH, no I/O, std.
+Bytes-in/actions-out client session: auth layer, redirects, and TS-over-HTTP (`tshttp` module: reconnect/backoff, start and stall timers, 404/410 events), HLS (hls-runtime), DASH (dash-runtime), Smooth (smooth-runtime), RTSP (rtsp-runtime, RTP interleaved over TCP), RTMP play (rtmp-runtime), SRT caller (srt-runtime) and MPEG-TS over UDP or RTP sources. Caller-supplied monotonic time plus an optional host UTC anchor (`set_wall_clock`) for live DASH, no I/O, std.
 
 - **Standards:** none (implementation-defined policy; requirements from zenith-tv player)
 - **Cargo description:** Generic sans-IO client session: auth, redirects, and TS-over-HTTP, HLS, DASH, Smooth, RTMP, RTSP, UDP/RTP and SRT sources.
-- **Version (in-tree):** 0.11.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 8
+- **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 8
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`buffering-runtime`](#buffering-runtime), [`dash-runtime`](#dash-runtime), [`dvb-si`](#dvb-si), [`hls-runtime`](#hls-runtime), [`isobmff`](#isobmff), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`transmux`](#transmux)
 - **Used by (workspace):** [`multimux`](#multimux), [`test-harness`](#test-harness)
-- **Links:** [README](../broadcast-client/README.md) · [CHANGELOG](../broadcast-client/CHANGELOG.md) · [docs + spec pointer](../broadcast-client/docs/)
+- **Links:** [README](../broadcast-client/README.md) · [CHANGELOG](../broadcast-client/CHANGELOG.md) · [docs + spec pointer](../broadcast-client/docs/) · [crates.io](https://crates.io/crates/broadcast-client) · [docs.rs](https://docs.rs/broadcast-client)
 
 ### Servers, runtimes and tools
 
@@ -779,7 +737,7 @@ Command-line analyzer over the DVB crates: dump changed SI sections (optionally 
 - **Standards:** see dvb-si, dvb-t2mi
 - **Cargo description:** Command-line DVB stream analyzer (dump / services / epg / pids / t2mi) over the rust-broadcast crates.
 - **Version (in-tree):** 17.4.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 4
-- **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-t2mi`](#dvb-t2mi), [`mpeg-ts`](#mpeg-ts)
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-t2mi`](#dvb-t2mi), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
 - **Links:** [README](../dvb-tools/README.md) · [CHANGELOG](../dvb-tools/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-tools)
 
@@ -800,10 +758,10 @@ A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one 
 
 - **Standards:** ISO/IEC 13818-1 (H.222.0); ETSI EN 300 468; ETSI TS 101 154
 - **Cargo description:** MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PSI/SI and PCR recomputed from the output slot (ISO/IEC 13818-1, ETSI EN 300 468).
-- **Version (in-tree):** 0.2.2 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Version (in-tree):** 0.2.2 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
-- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md) · [docs + spec pointer](../ts-remux/docs/)
+- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md) · [docs + spec pointer](../ts-remux/docs/) · [crates.io](https://crates.io/crates/ts-remux) · [docs.rs](https://docs.rs/ts-remux)
 
 #### ts-fix
 
@@ -851,7 +809,7 @@ Runs beside a live stream and exports `dvb-conformance` indicators, a PCR drift/
 
 #### multimux
 
-Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS or catch-up, or push it out over SRT/RTMP/RTSP. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Requires `std`.
+Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Requires `std`.
 
 - **Standards:** Composes the live and container crates (RTSP, RTP, SRT, RTMP, HLS, DASH, Smooth, WHIP/WHEP)
 - **Cargo description:** Multi-input (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file), multi-output (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin (library: tokio + axum), with shared output auth and an external scheme plugin registry.
@@ -862,12 +820,12 @@ Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push 
 
 #### multimux-cli
 
-Runs a `multimux` origin. The quick-start flags accept RTSP input and LL-HLS/DASH output (plus push shorthands); every other input and output kind is reachable through `--config`.
+Runs a `multimux` origin. The quick-start flags accept RTSP input and LL-HLS/DASH output (plus shorthands for the push outputs); every other input and output kind is reachable through `--config`.
 
 - **Standards:** see multimux
 - **Cargo description:** CLI for multimux — a config-driven, multi-input/multi-output (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file -> LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin.
 - **Version (in-tree):** 0.23.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 10
-- **Depends on (workspace):** [`multimux`](#multimux)
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`multimux`](#multimux)
 - **Used by (workspace):** none
 - **Links:** [README](../multimux-cli/README.md) · [CHANGELOG](../multimux-cli/CHANGELOG.md) · [crates.io](https://crates.io/crates/multimux-cli)
 
@@ -982,9 +940,9 @@ K-weighting at any non-zero sample rate (coefficients derived by bilinear transf
 - **Used by (workspace):** none
 - **Links:** [README](../broadcast-loudness/README.md) · [CHANGELOG](../broadcast-loudness/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-loudness) · [docs.rs](https://docs.rs/broadcast-loudness)
 
-### Internal test helpers (never published)
+### Internal test helpers and retired crates
 
-`publish = false` dev-dependencies shared by the workspace's test suites.
+The archived crates here are empty: each keeps its crates.io page as a pointer to the crate that replaced it. The rest are `publish = false` dev-dependencies shared by the workspace's test suites.
 
 #### mp4-emsg
 

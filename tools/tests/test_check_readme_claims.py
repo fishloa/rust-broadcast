@@ -35,9 +35,11 @@ def ws(tmp_path):
     (tmp_path / "CLAUDE.md").write_text(
         "- **dash-runtime** over `broadcast-dash`'s MPD model and parser.\n"
     )
-    (tmp_path / "docs" / "migration-notes-downstream.md").write_text(
+    (tmp_path / "docs" / "history").mkdir()
+    (tmp_path / "docs" / "history" / "migration-notes-downstream.md").write_text(
         "Status: SHIPPED\n"
     )
+    (tmp_path / "docs" / "CRATES.md").write_text("Sans-IO RTMP 1.0 publish and play engine\n")
     (tmp_path / "rtmp-runtime").mkdir()
     (tmp_path / "rtmp-runtime" / "Cargo.toml").write_text('[package]\nname = "rtmp-runtime"\n')
     (tmp_path / "rtmp-runtime" / "README.md").write_text("Both ends.\n")
@@ -70,11 +72,11 @@ def test_nostd_claim_needs_crate_root_attribute(ws):
 
 
 def test_stale_statements_fail(ws):
-    (ws / "README.md").write_text(
+    (ws / "docs" / "CRATES.md").write_text(
         "[`rtmp-runtime`](rtmp-runtime/) | Sans-IO RTMP 1.0 ingest (publish) engine\n"
     )
     (ws / "CLAUDE.md").write_text("- **dash-runtime** bounded MPD parser\n")
-    (ws / "docs" / "migration-notes-downstream.md").write_text("Status: DRAFT\n")
+    (ws / "docs" / "history" / "migration-notes-downstream.md").write_text("Status: DRAFT\n")
     problems = claims.check(ws)
     assert len(problems) == 3, problems
     assert any("expected `publish and play`" in p for p in problems)
@@ -86,3 +88,84 @@ def test_wrong_crate_count_is_reported(ws):
     readme = ws / "README.md"
     readme.write_text(readme.read_text().replace("1 crate |", "12 crates |"))
     assert any("crate count 12" in p for p in claims.check(ws))
+
+
+_ROW = "| {} | Title | Edition | {} | {} | — | Notes |\n"
+
+
+def _matrix(ws, *rows, boxes="all 3 ISO/IEC 14496-12:2026 types"):
+    (ws / "dvb-si" / "docs").mkdir(parents=True)
+    (ws / "dvb-si" / "docs" / "STANDARDS.md").write_text(
+        "### Standards supported\n\n| Standard | Title | Edition | Scope | Status |\n|---|---|---|---|---|\n"
+        "| ETSI EN 301 192 | t | e | s | Full (29/29 allocated codes) |\n"
+        "| GY/T 420-2025, GY/T 422-2025 | t | e | s | Full (scoped) |\n"
+        "<!-- END GENERATED: x -->\n"
+    )
+    (ws / "isobmff" / "docs").mkdir(parents=True)
+    (ws / "isobmff" / "docs" / "COVERAGE.md").write_text(f"Typed 4 of 3 types: {boxes} plus one.\n")
+    (ws / "docs" / "STANDARDS.md").write_text("".join(_ROW.format(*row) for row in rows))
+    return claims.check_standards_matrix(ws)
+
+
+_AGREEING = (
+    ("ETSI EN 301 192", "`dvb-si`", "Full (every allocated code)"),
+    ("GY/T 420", "`dvb-si`, `transmux`", "Partial"),
+    ("GY/T 422", "`dvb-si`", "Full (one descriptor)"),
+    ("ISO/IEC 14496-12:2026", "`isobmff`, `transmux`", "Full (boxes)"),
+)
+
+
+def test_an_agreeing_matrix_passes(ws):
+    assert _matrix(ws, *_AGREEING) == []
+
+
+@pytest.mark.parametrize(
+    ("index", "row", "expected"),
+    [
+        (0, ("ETSI EN 301 192", "`dvb-si`", "Partial"), "ETSI EN 301 192 is `Partial`"),
+        (2, ("GY/T 422", "`transmux`", "Full"), "no row with `dvb-si` for GY/T 422"),
+        (3, ("ISO/IEC 14496-12:2026", "`isobmff`", "Partial"), "ISO/IEC 14496-12:2026 is `Partial`"),
+        (3, ("ISO/IEC 14496-12:2026", "`transmux`", "Full"), "no row with `isobmff`"),
+    ],
+)
+def test_a_matrix_that_disagrees_is_reported(ws, index, row, expected):
+    rows = [*_AGREEING[:index], row, *_AGREEING[index + 1 :]]
+    problems = _matrix(ws, *rows)
+    assert len(problems) == 1 and expected in problems[0], problems
+
+
+def test_full_needs_every_registered_box(ws):
+    problems = _matrix(ws, *_AGREEING, boxes="2 ISO/IEC 14496-12:2026 types")
+    assert len(problems) == 1 and "does not say" in problems[0], problems
+
+
+def _protocols(ws, overview, details):
+    (ws / "docs" / "PROTOCOLS.md").write_text(f"{overview}\n## Details\n\n{details}")
+    return claims.check_protocols(ws)
+
+
+_DETAILS = (
+    '| <a id="srt"></a>**SRT** | engine: `A` | engine: `B` | c | s | yes: key | `srt` | no |\n'
+    '| <a id="rtp"></a>**RTP** | parts: `A` | syntax | c | s | your TLS | no | part: `x` |\n'
+)
+_SRT = "| [SRT](#srt) | yes | yes | yes | yes | – |\n"
+_RTP = "| [RTP](#rtp) | part | messages only | your TLS | – | part |\n"
+
+
+def test_an_agreeing_overview_passes(ws):
+    assert _protocols(ws, _SRT + _RTP, _DETAILS) == []
+
+
+@pytest.mark.parametrize(
+    ("overview", "expected"),
+    [
+        (_SRT.replace("| – |", "| yes |") + _RTP, "overview row `srt`"),
+        (_SRT + _RTP.replace("part |", "yes |", 1), "overview row `rtp`"),
+        (_SRT, "different protocols: rtp"),
+        (_RTP + _SRT, "another order"),
+        ("", "different protocols: rtp, srt"),
+    ],
+)
+def test_an_overview_that_disagrees_is_reported(ws, overview, expected):
+    problems = _protocols(ws, overview, _DETAILS)
+    assert len(problems) == 1 and expected in problems[0], problems

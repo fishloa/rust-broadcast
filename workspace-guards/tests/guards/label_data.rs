@@ -2152,6 +2152,7 @@ pub const TABLE: &[Crate] = &[
             // clap CLI argument enum (labels are the `--format` strings, owned by
             // `clap::ValueEnum`, not this convention)
             "FormatArg",
+            "EncryptSchemeArg",
             // data-carrying ADTs: every variant wraps a distinct structured payload
             // (a full sample-entry/box/config/value type), so a flat label would be
             // lossy — the typed variant *is* the label.

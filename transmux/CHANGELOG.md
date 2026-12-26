@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
+- The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
+
 ### Changed
 
 - SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
 
 ### Added
 
+- The `transmux` command encrypts: `--encrypt cenc|cbcs` with the one key of `--key`, `--key-file` or `--key-env`, through `CencEncryptStage`, to CMAF, HLS, LL-HLS and DASH; any other output is refused with a typed error before anything is written, and an unreadable key source names the source, never the key. `--decrypt` takes keys from the same three sources. The IV is drawn from the operating system (`getrandom`, behind `cli`) (#5277).
 - `nominal_frame_rate` reads the frame rate of a VVC track from its SPS HRD (`FrameRateBasis::Normative`, fixed picture interval only; two pictures to a frame when `sps_field_seq_flag` is 1) (#5283).
 - `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).

@@ -46,6 +46,24 @@ pub enum CliError {
     /// error message, `Display`, or (this enum derives `Debug`) a `dbg!`.
     #[error("invalid --key ({0}): expected <32-hex-KID>:<32-hex-key>")]
     BadKey(String),
+    /// A `--key-file` or `--key-env` could not be read. Names the source,
+    /// never the key material.
+    #[error("content keys: {0}")]
+    KeySource(String),
+    /// `--encrypt` needs exactly one content key.
+    #[error("--encrypt needs exactly one content key, got {0}")]
+    EncryptKeyCount(usize),
+    /// `--encrypt` was asked of an output with no carriage for common
+    /// encryption.
+    #[error("--encrypt cannot write {0}: use cmaf, hls, ll-hls or dash")]
+    EncryptOutput(&'static str),
+    /// `--encrypt` replays the input to settle the track set, so it cannot
+    /// read standard input.
+    #[error("--encrypt needs an input file, not standard input")]
+    EncryptNeedsFileInput,
+    /// The operating system gave no random bytes for the IV.
+    #[error("no random bytes for the encryption IV")]
+    NoRandomness,
     /// Progressive MP4 writes at offsets fixed by its sample plan, so its
     /// output must be a seekable file; standard output is not.
     #[error("progressive MP4 output must be a seekable file, not standard output")]

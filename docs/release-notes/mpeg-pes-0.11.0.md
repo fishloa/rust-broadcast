@@ -22,7 +22,7 @@ let mut assembler = mpeg_pes::PesAssembler::new(max_unit_size);
 
 ### Assembly cap and reserved bits
 
-`PesAssembler::new(max_unit_size)` is the only constructor; `Default` and `with_max_unit_size` are deleted. `ScramblingControl::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`, so an out-of-range value is refused when the arm is built and `to_bits` no longer masks it into a different value. Build it with `ScramblingControl::from_u8`, `from_bits` or `FieldValue::try_new` (#4632). See `docs/MIGRATION-UNRELEASED.md` section 1.
+`PesAssembler::new(max_unit_size)` is the only constructor; `Default` and `with_max_unit_size` are deleted. `ScramblingControl::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`, so an out-of-range value is refused when the arm is built and `to_bits` no longer masks it into a different value. Build it with `ScramblingControl::from_u8`, `from_bits` or `FieldValue::try_new` (#4632). See `docs/history/MIGRATION-2026-12.md` section 1.
 
 ### Wire contract, kinds and errors
 

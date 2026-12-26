@@ -88,6 +88,16 @@ impl Place {
         }
     }
 
+    /// Whether the media of this segment ends at `end`, to within a tick.
+    pub(super) fn ends_at(&self, end: u64, timescale: Timescale) -> bool {
+        self.timescale == timescale
+            && self
+                .media_time
+                .saturating_add(self.duration_ticks)
+                .abs_diff(end)
+                <= 1
+    }
+
     /// From the Period start.
     pub(super) fn start(&self) -> SignedDuration {
         micros_to_signed(ticks_to_micros(self.start_ticks, self.timescale))
