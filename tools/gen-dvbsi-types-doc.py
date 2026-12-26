@@ -23,7 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from typed_rustsrc import ROUND_TRIP, Item, field_lines, fields_cell as _fields_cell, md_escape, read_items  # noqa: E402
+from typed_rustsrc import ROUND_TRIP, words_of, Item, field_lines, fields_cell as _fields_cell, md_escape, read_items  # noqa: E402
 
 P = argparse.ArgumentParser()
 P.add_argument("--check", action="store_true")
@@ -94,12 +94,11 @@ def rw(it: Item) -> str:
 ACRONYMS = {"Hevc": "HEVC", "Vvc": "VVC", "Evc": "EVC", "Avc": "AVC", "Mpeg": "MPEG", "Mpeg2": "MPEG-2", "Av1": "AV1", "Ac3": "AC-3", "Ac4": "AC-4",
             "Eac3": "E-AC-3", "Dts": "DTS", "Aac": "AAC", "Ait": "AIT", "Sat": "SAT", "Nit": "NIT", "Sdt": "SDT", "Eit": "EIT", "Pmt": "PMT",
             "Pat": "PAT", "Cat": "CAT", "Tdt": "TDT", "Tot": "TOT", "Bat": "BAT", "Rst": "RST", "Ip": "IP", "Mac": "MAC", "Ssu": "SSU", "Drc": "DRC",
-            "Tva": "TVA", "Ipv6": "IPv6", "Ipv4": "IPv4", "Dvb": "DVB", "Hrd": "HRD", "Jxs": "JXS", "Lcevc": "LCEVC", "Ca": "CA", "Es": "ES", "Id": "ID", "Rnt": "RNT"}
+            "Tva": "TVA", "Mpegh3d": "MPEG-H 3D", "Af": "AF", "Mpeg2": "MPEG-2", "Mpeg4": "MPEG-4", "Avs2": "AVS2", "Avs3": "AVS3", "3d": "3D", "Tuwa": "T/UWA", "Ipv6": "IPv6", "Ipv4": "IPv4", "Dvb": "DVB", "Hrd": "HRD", "Jxs": "JXS", "Lcevc": "LCEVC", "Ca": "CA", "Es": "ES", "Id": "ID", "Rnt": "RNT"}
 
 
 def humanize(rust: str) -> str:
-    words = re.findall(r"[A-Z][a-z]+[0-9]*|[A-Z]+(?![a-z])|[0-9]+", rust)
-    out = [ACRONYMS.get(w, w) for w in words]
+    out = [ACRONYMS.get(w, w) for w in words_of(rust)]
     return " ".join([out[0]] + [w if w.isupper() or w in ACRONYMS.values() else w.lower() for w in out[1:]])
 
 

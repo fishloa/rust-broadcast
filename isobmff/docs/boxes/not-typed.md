@@ -11,7 +11,7 @@ The coverage tables count these codes, but no type in the crate reads or writes 
 
 | Code | Role | Where the code appears |
 |---|---|---|
-| `encv` | sample entry | named in module `cenc`, `init_segment`, where no type reads it |
+| `encv` | sample entry | protected visual entry: read as [`SampleEntryVariant::Unknown`](https://docs.rs/isobmff/latest/isobmff/init_segment/enum.SampleEntryVariant.html) (an `OpaqueBox`); its `sinf` child is typed through [`sinf_of_sample_entry`](https://docs.rs/isobmff/latest/isobmff/cenc/fn.sinf_of_sample_entry.html) and the cleartext entry it wraps through [`clear_sample_entry`](https://docs.rs/isobmff/latest/isobmff/cenc/fn.clear_sample_entry.html) |
 
 ## MP4 Registration Authority codes the crate does not type
 

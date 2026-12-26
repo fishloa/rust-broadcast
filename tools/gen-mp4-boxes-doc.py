@@ -27,7 +27,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typed_rustsrc import ROUND_TRIP, Item, blank_test_modules, fields_cell as _fields_cell, match_close, md_escape, module_doc_lines, module_of, read_items, render_type  # noqa: E402
+from typed_rustsrc import ROUND_TRIP, words_of, Item, blank_test_modules, fields_cell as _fields_cell, match_close, md_escape, module_doc_lines, module_of, read_items, render_type  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "isobmff" / "src"
@@ -407,7 +407,7 @@ def standards_of(it: Item) -> str:
 ACRONYMS = {"Avc": "AVC", "Hevc": "HEVC", "Vvc": "VVC", "Evc": "EVC", "Mpeg": "MPEG", "Av1": "AV1", "Vp9": "VP9", "Vp8": "VP8", "Ac3": "AC-3", "Ac4": "AC-4",
             "Ec3": "E-AC-3", "Dts": "DTS", "Aac": "AAC", "Cenc": "CENC", "Hdr": "HDR", "Jpeg": "JPEG", "Mp4": "MP4", "Mp4a": "MP4 audio", "Mp4v": "MP4 visual",
             "Mp4s": "MP4 systems", "Sdp": "SDP", "Rtp": "RTP", "Srtp": "SRTP", "Pat": "PAT", "Pmt": "PMT", "Ts": "TS", "Od": "OD", "Id": "ID", "Uri": "URI",
-            "Xml": "XML", "Url": "URL", "Uuid": "UUID", "Dash": "DASH", "Emsg": "Event Message", "Cvo": "CVO", "Pcm": "PCM", "Dvb": "DVB", "Drc": "DRC", "Atsc": "ATSC", "Hls": "HLS",
+            "Xml": "XML", "Url": "URL", "Uuid": "UUID", "Dash": "DASH", "Emsg": "Event Message", "Mpeg2": "MPEG-2", "Mpeg4": "MPEG-4", "Av3a": "AV3A", "J2k": "JPEG 2000", "J2k1": "JPEG 2000 (j2k1)", "Id3v2": "ID3v2", "V3c": "V3C", "Mp4a": "MP4 audio", "Mp4v": "MP4 visual", "Mp4s": "MP4 systems", "Avs2": "AVS2", "Tuwa": "T/UWA", "Lavs": "LAVS", "3d": "3D", "Mpegh3d": "MPEG-H 3D", "Threegpp": "3GPP", "Threegpp2": "3GPP2", "Fd": "FD", "Af": "AF", "Stereoscopic3d": "Stereoscopic 3D", "Ts": "TS", "Cvo": "CVO", "Pcm": "PCM", "Dvb": "DVB", "Drc": "DRC", "Atsc": "ATSC", "Hls": "HLS",
             "Camm": "CAMM", "Gpmf": "GPMF", "Avs": "AVS", "Avs3": "AVS3", "Iamf": "IAMF", "Opus": "Opus", "Flac": "FLAC", "Alac": "ALAC", "Cmaf": "CMAF",
             "Heif": "HEIF", "Avif": "AVIF", "Exif": "Exif", "Xmp": "XMP", "Oma": "OMA", "Drm": "DRM", "Mvc": "MVC", "Svc": "SVC", "Nalu": "NAL unit", "Mhas": "MHAS",
             "Iso": "ISO", "Qt": "QuickTime", "Cuvv": "CUVV", "Dovi": "Dolby Vision", "Hrd": "HRD", "Sei": "SEI", "Mdcv": "MDCV", "Clli": "CLLI", "Ipma": "IPMA",
@@ -415,16 +415,21 @@ ACRONYMS = {"Avc": "AVC", "Hevc": "HEVC", "Vvc": "VVC", "Evc": "EVC", "Mpeg": "M
 
 
 def humanize(rust: str, title: bool = True) -> str:
-    rust = rust.replace("ThreeGpp2", "Gpp2Three").replace("ThreeGpp", "3GPP")
-    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z]+[0-9]*|[0-9]+|[a-z]+[0-9]*", rust)
     out = []
-    for w in words:
+    for w in words_of(rust):
         w = ACRONYMS.get(w.capitalize() if w.islower() else w, w)
         out.append(w if (title or w.isupper()) else w.lower())
     return " ".join(out)
 
 
 NAME_END = re.compile(r"(?:Box|Entry|Atom|Record|Property|Group|Configuration|Header)$")
+
+
+CENC_DOCS = "https://docs.rs/isobmff/latest/isobmff/cenc"
+PROTECTED_ENTRY_NOTE = {
+    "encv": "protected visual entry: read as [`SampleEntryVariant::Unknown`](https://docs.rs/isobmff/latest/isobmff/init_segment/enum.SampleEntryVariant.html) (an `OpaqueBox`); its `sinf` child is typed through "
+            f"[`sinf_of_sample_entry`]({CENC_DOCS}/fn.sinf_of_sample_entry.html) and the cleartext entry it wraps through [`clear_sample_entry`]({CENC_DOCS}/fn.clear_sample_entry.html)",
+}
 
 
 def box_name(it: Item) -> str:
@@ -805,6 +810,7 @@ def render(m):
               "They are not counted as typed anywhere in these pages.", "", "| Code | Role | Where the code appears |", "|---|---|---|"]
         for kind, code, how in sorted(m["not_typed_codes"], key=lambda r: r[1].lower()):
             where = "only in the coverage table" if how == "identifier" else "named in module " + how[7:].replace(",", ", ") + ", where no type reads it"
+            where = PROTECTED_ENTRY_NOTE.get(code, where)
             b.append(f"| {cell_code(code)} | {KIND_LABEL[kind]} | {where} |")
         b.append("")
     b += ["## MP4 Registration Authority codes the crate does not type", "", "| MP4RA table | Codes | Typed | Held, not typed | Not held | Not an ISOBMFF structure |", "|---|---|---|---|---|---|"]

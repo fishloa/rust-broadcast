@@ -292,7 +292,7 @@ def render_type(ty: str, url_of) -> str:
     plain += ty[pos:]
     if plain:
         out.append("`" + plain + "`")
-    return md_escape("".join(x.replace("; ", "`; `") if x.startswith("`") and len(x) > 24 else x for x in out))
+    return md_escape("".join(x for x in out))
 
 
 def acc_line(name: str, ty: str, url_of) -> str:
@@ -329,3 +329,10 @@ def fields_cell(it: Item, url_of) -> str:
     if secondary:
         parts.append("<sub>round trip: " + ", ".join(secondary) + "</sub>")
     return "<br>".join(parts)
+
+
+WORD = re.compile(r"[A-Z]+(?![a-z0-9])|[A-Z][a-z]*(?:\d+[a-z]?)*|\d+[a-z]?|[a-z]+")
+
+
+def words_of(rust: str) -> list[str]:
+    return WORD.findall(rust.replace("MpegH3d", "Mpegh3d").replace("LAvs", "Lavs").replace("ThreeGpp2", "Threegpp2").replace("ThreeGpp", "Threegpp"))
