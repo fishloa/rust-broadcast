@@ -690,6 +690,11 @@ pub struct NaluMapRun {
 }
 
 /// `nalm`: NALUMapEntry (10.2.2).
+///
+/// The meaning of a `group_id` is not in this entry: it names an entry of the
+/// sample group description whose grouping type the `sbgp` box of type
+/// `nalm` gives in its `grouping_type_parameter` (for HEVC tiles `trif`,
+/// clause 10.3). `group_id` is kept as the `u16` the clause states.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -1045,6 +1050,10 @@ impl LayerInfoGroupEntry {
     }
 }
 /// `scnm`: ScalableNALUMapEntry (B.3.2).
+///
+/// Its `group_id` values name entries of the `scif` or `mvif` sample group
+/// description of the same track (Annex B.2.11); the entry carries no other
+/// dependency.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
