@@ -17,9 +17,10 @@ const TAG_AND_LENGTH_LEN: usize = 2;
 pub(crate) const IDENTIFIER_LEN: usize = core::mem::size_of::<u32>();
 
 /// Largest `descriptor_length` ANSI/SCTE 35 2023r1 §10.2.1 (Table 17) allows:
-/// descriptors are limited to 256 bytes, so the length byte reaches 254 at
-/// most and a leading 255 is outside the spec. Reading still accepts it.
-pub const MAX_DESCRIPTOR_LENGTH: usize = 254;
+/// descriptors are limited to 256 bytes, so the length byte reaches one less
+/// than `u8::MAX` at most and a leading 255 is outside the spec. Reading still
+/// accepts it.
+pub const MAX_DESCRIPTOR_LENGTH: usize = u8::MAX as usize - 1;
 
 /// Validate a splice_descriptor header and return `(identifier, body)` where
 /// `body` is the bytes after the identifier, bounded by `descriptor_length`.

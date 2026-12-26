@@ -62,8 +62,7 @@ pub enum EquivalentSegmentationType {
 
 const NIBBLE_SHIFT: u32 = 4;
 const DAS_TYPE_NIBBLE_OFFSET: usize = 2;
-const MAX_DAS_BODY_LEN: usize =
-    crate::descriptors::header::MAX_DESCRIPTOR_LENGTH - core::mem::size_of::<u32>();
+const MAX_DAS_BODY_LEN: usize = u8::MAX as usize - 1 - core::mem::size_of::<u32>();
 
 impl EquivalentSegmentationType {
     /// Decode the 4-bit `equivalent_segmentation_type` field (only the low
