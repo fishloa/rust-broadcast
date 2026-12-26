@@ -687,5 +687,5 @@ pub mod takeover;
 #[cfg(feature = "server")]
 pub use session::{
     DashifIngestConfig, DashifIngestLimits, DashifIngestSession, IngestObject, SegmentHandle,
-    SegmentMedia, SessionError,
+    SegmentMedia, SegmentStart, SessionError, Timeline,
 };

@@ -22,10 +22,10 @@ use crate::origin;
 use crate::route::RouteHandle;
 use crate::source::DriverProgress;
 use dash_runtime::ingest::session::SessionError;
-use dash_runtime::ingest::takeover::{Offer, Successor, Takeover, TakeoverTimings};
+use dash_runtime::ingest::takeover::{Offer, Posted, Successor, Takeover, TakeoverTimings};
 use dash_runtime::ingest::{
     DashifIngestConfig, DashifIngestSession, IngestError, IngestObject, ManifestFormat, ObjectKind,
-    SegmentHandle,
+    SegmentHandle, SegmentStart, Timeline,
 };
 use dash_runtime::ingest::{ManifestGrouping, RequestMeta, classify};
 
@@ -59,9 +59,10 @@ fn default_ingest() -> DashifIngestConfig {
     )
 }
 
-/// The longest a source that started again with other settings waits for the
-/// old one to be known gone: the library's preset, and no shorter than
-/// [`DEFAULT_BODY_TIMEOUT`], after which a dead upload is ended anyway.
+/// How long the running source must have been silent before one with other
+/// settings may take its place: the library's preset. It also bounds how long
+/// a connection that died without closing holds it, as a route has no
+/// `body_timeout_secs` unless its configuration sets one.
 const DEFAULT_TAKEOVER: TakeoverTimings =
     TakeoverTimings::for_profile(broadcast_core::Profile::Server);
 
@@ -543,22 +544,25 @@ struct HandlerState {
     next_upload: Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// The groupings of the presentations that may replace the running one, newest
-/// first ([`Takeover::groupings`]): their object names are taken too.
+/// The groupings whose object names are taken beside the running session's:
+/// those of the presentations that may replace it, newest first
+/// ([`Takeover::groupings`]), and of the one it replaced.
 #[derive(Clone, Default)]
-struct UpcomingGroupings(Arc<Mutex<Vec<ManifestGrouping>>>);
+struct OtherGroupings(Arc<Mutex<Vec<ManifestGrouping>>>);
 
-/// What `meta` is, by the object names of the presentations that may come and
-/// then by the running one's.
+/// What `meta` is by the object names of the running session, or else by the
+/// `others`.
 fn classify_request(
     meta: &RequestMeta<'_>,
-    upcoming: &[ManifestGrouping],
     running: Option<&ManifestGrouping>,
+    others: &[ManifestGrouping],
 ) -> Result<ObjectKind, IngestError> {
-    upcoming
-        .iter()
-        .find_map(|grouping| classify(meta, Some(grouping)).ok())
-        .map_or_else(|| classify(meta, running), Ok)
+    classify(meta, running).or_else(|refusal| {
+        others
+            .iter()
+            .find_map(|grouping| classify(meta, Some(grouping)).ok())
+            .ok_or(refusal)
+    })
 }
 
 /// The most manifests and headers that wait at once for the running source to
@@ -567,11 +571,23 @@ const MAX_WAITING_OBJECTS: usize = CHANNEL_CAPACITY;
 
 /// A header that waits until the running source is known to be gone.
 struct Waiting {
-    kind: ObjectKind,
-    bytes: Bytes,
+    posted: Posted,
     since: stage::Instant,
     until: stage::Instant,
     resp: oneshot::Sender<Result<(), SessionError>>,
+}
+
+/// One upload the pump has begun.
+enum OpenSegment {
+    Session(SegmentHandle),
+    /// Whose segment it is depends on its first fragment
+    /// ([`Takeover::is_open_question`]).
+    Undecided {
+        number: Option<u64>,
+        time: Option<u64>,
+        start: SegmentStart,
+        heard: stage::Instant,
+    },
 }
 
 /// The one task that owns a publishing point's session: every request reaches
@@ -582,12 +598,14 @@ struct Pump {
     handshake: HandshakePolicy,
     route: Arc<RouteHandle>,
     grouping: Arc<Mutex<Option<ManifestGrouping>>>,
-    upcoming: UpcomingGroupings,
+    others: OtherGroupings,
+    replaced: Option<ManifestGrouping>,
     driver: IngestDriver<TolerantSession>,
     progress: DriverProgress,
-    /// In-progress segment handles keyed by representation id (P3b).
-    uploads: Uploads<SegmentHandle>,
+    /// In-progress segments keyed by representation id (P3b).
+    uploads: Uploads<OpenSegment>,
     takeover: Takeover,
+    max_silence: std::time::Duration,
     waiting: Vec<Waiting>,
     start: tokio::time::Instant,
 }
@@ -599,7 +617,7 @@ impl Pump {
         handshake: HandshakePolicy,
         route_handle: Arc<RouteHandle>,
         grouping: Arc<Mutex<Option<ManifestGrouping>>>,
-        upcoming: UpcomingGroupings,
+        others: OtherGroupings,
     ) -> Self {
         let config = route.ingest;
         Pump {
@@ -609,10 +627,12 @@ impl Pump {
             handshake,
             route: route_handle,
             grouping,
-            upcoming,
+            others,
+            replaced: None,
             progress: DriverProgress::new(),
             uploads: Uploads::new(),
-            takeover: Takeover::new(config, route.takeover),
+            takeover: Takeover::new(route.takeover),
+            max_silence: route.takeover.max_silence,
             waiting: Vec::new(),
             start: tokio::time::Instant::now(),
         }
@@ -647,17 +667,19 @@ impl Pump {
 
     /// Let the handlers know the object names now taken; before the answer
     /// that lets the source send the next one.
-    fn share_upcoming(&self) {
-        let mut upcoming = self.upcoming.0.lock();
-        upcoming.clear();
-        upcoming.extend(self.takeover.groupings().cloned());
+    fn share_groupings(&self) {
+        let mut others = self.others.0.lock();
+        others.clear();
+        others.extend(self.takeover.groupings().cloned());
+        others.extend(self.replaced.clone());
     }
 
     async fn handle(&mut self, job: Job) {
         match job {
             Job::Whole { kind, bytes, resp } => {
+                let posted = Posted::read(kind, bytes, &self.config);
                 let now = self.now();
-                self.whole(kind, bytes, now, resp).await;
+                self.whole(posted, now, resp).await;
             }
             Job::Begin { kind, upload, resp } => {
                 let result = self.begin(kind, upload).await;
@@ -669,20 +691,7 @@ impl Pump {
                 bytes,
                 resp,
             } => {
-                let now = self.now();
-                let result = match self.uploads.get_mut(&rep_id, upload) {
-                    Some(handle) => {
-                        self.takeover.received(upload, now);
-                        let result = self
-                            .driver
-                            .session_mut()
-                            .inner
-                            .push_segment_bytes(handle, &bytes);
-                        self.advance().await;
-                        result
-                    }
-                    None => Err(IngestError::Internal.into()),
-                };
+                let result = self.chunk(&rep_id, upload, &bytes).await;
                 let _ = resp.send(result);
             }
             Job::Finish {
@@ -690,53 +699,37 @@ impl Pump {
                 upload,
                 resp,
             } => {
-                let result = match self.uploads.take(&rep_id, upload) {
-                    Some(handle) => {
-                        self.takeover.ended(upload, handle.media(), self.now());
-                        self.driver.session_mut().inner.finish_segment(handle)
-                    }
-                    None => Err(IngestError::Internal.into()),
-                };
+                let result = self.finish(&rep_id, upload).await;
                 self.advance().await;
                 let _ = resp.send(result);
             }
-            Job::Abort { rep_id, upload } => {
-                if let Some(handle) = self.uploads.take(&rep_id, upload) {
-                    self.takeover.ended(upload, handle.media(), self.now());
-                    if let Err(error) = self.driver.session_mut().inner.abort_segment(handle) {
-                        tracing::warn!(%error, "dashif-ingest: aborted segment refused");
-                    }
-                }
-            }
+            Job::Abort { rep_id, upload } => self.abort(&rep_id, upload),
         }
     }
 
     /// Answer a manifest, header or probe, or keep it until it can be.
     async fn whole(
         &mut self,
-        kind: ObjectKind,
-        bytes: Bytes,
+        posted: Posted,
         since: stage::Instant,
         resp: oneshot::Sender<Result<(), SessionError>>,
     ) {
         let now = self.now();
-        let offer = self.takeover.offer(&kind, &bytes, since, now);
-        self.share_upcoming();
+        let offer = self.takeover.offer(&posted, since, now);
+        self.share_groupings();
         let result = match offer {
-            Ok(Offer::Taken) => Ok(()),
-            Ok(Offer::Wait(until)) if self.waiting.len() < MAX_WAITING_OBJECTS => {
+            Offer::Taken => Ok(()),
+            Offer::Wait(until) if self.waiting.len() < MAX_WAITING_OBJECTS => {
                 self.waiting.push(Waiting {
-                    kind,
-                    bytes,
+                    posted,
                     since,
                     until,
                     resp,
                 });
                 return;
             }
-            Ok(Offer::Wait(_)) => Err(IngestError::Internal.into()),
-            Ok(_) => self.feed(kind, &bytes, now).await,
-            Err(error) => Err(error),
+            Offer::Wait(_) => Err(IngestError::Internal.into()),
+            _ => self.feed(&posted, now).await,
         };
         let _ = resp.send(result);
     }
@@ -745,21 +738,16 @@ impl Pump {
     async fn retry_waiting(&mut self) {
         for waiting in std::mem::take(&mut self.waiting) {
             if !waiting.resp.is_closed() {
-                self.whole(waiting.kind, waiting.bytes, waiting.since, waiting.resp)
+                self.whole(waiting.posted, waiting.since, waiting.resp)
                     .await;
             }
         }
     }
 
-    async fn feed(
-        &mut self,
-        kind: ObjectKind,
-        bytes: &Bytes,
-        now: stage::Instant,
-    ) -> Result<(), SessionError> {
+    async fn feed(&mut self, posted: &Posted, now: stage::Instant) -> Result<(), SessionError> {
         let object = IngestObject {
-            kind: kind.clone(),
-            bytes,
+            kind: posted.kind().clone(),
+            bytes: posted.body(),
         };
         self.driver.feed(object, stage::Instant::ZERO);
         let result = match self.driver.session_mut().take_last_error() {
@@ -768,7 +756,7 @@ impl Pump {
             None => Err(IngestError::Internal.into()),
         };
         if result.is_ok() {
-            self.takeover.accepted(&kind, bytes, now);
+            self.takeover.accepted(posted, now);
         }
         self.publish().await;
         result
@@ -785,12 +773,19 @@ impl Pump {
             return Err(IngestError::BadRequest.into());
         };
         let now = self.now();
-        if let Some(successor) = self.takeover.segment(&rep_id, now) {
-            self.replace(successor).await?;
-        }
-        self.share_upcoming();
+        self.end_dead_upload(&rep_id, now);
         if self.uploads.is_open(&rep_id) {
             return Err(IngestError::SegmentInProgress.into());
+        }
+        if self.takeover.is_open_question(&rep_id) {
+            let undecided = OpenSegment::Undecided {
+                number,
+                time,
+                start: SegmentStart::default(),
+                heard: now,
+            };
+            self.uploads.insert(rep_id, upload, undecided);
+            return Ok(());
         }
         let handle = self
             .driver
@@ -798,9 +793,114 @@ impl Pump {
             .inner
             .begin_segment(&rep_id, number, time)?;
         self.takeover.began(upload, &rep_id, now);
-        self.uploads.insert(rep_id, upload, handle);
+        self.uploads
+            .insert(rep_id, upload, OpenSegment::Session(handle));
         self.advance().await;
         Ok(())
+    }
+
+    /// End the open upload of `rep_id` when no byte has arrived on it for
+    /// [`TakeoverTimings::max_silence`]: its connection died without closing.
+    fn end_dead_upload(&mut self, rep_id: &str, now: stage::Instant) {
+        let Some((upload, open)) = self.uploads.open.get(rep_id) else {
+            return;
+        };
+        let upload = *upload;
+        let live = match open {
+            OpenSegment::Session(_) => self.takeover.is_live(upload, now),
+            OpenSegment::Undecided { heard, .. } => {
+                now.saturating_duration_since(*heard) < self.max_silence
+            }
+        };
+        if !live {
+            self.abort(rep_id, upload);
+        }
+    }
+
+    async fn chunk(&mut self, rep_id: &str, upload: u64, bytes: &[u8]) -> Result<(), SessionError> {
+        let now = self.now();
+        match self.uploads.get_mut(rep_id, upload) {
+            Some(OpenSegment::Session(_)) => self.push(rep_id, upload, bytes).await,
+            Some(OpenSegment::Undecided { start, heard, .. }) => {
+                *heard = now;
+                if start.push(bytes) || start.bytes().len() > self.config.max_buffered_object_bytes
+                {
+                    return self.decide(rep_id, upload).await;
+                }
+                Ok(())
+            }
+            None => Err(IngestError::Internal.into()),
+        }
+    }
+
+    async fn push(&mut self, rep_id: &str, upload: u64, bytes: &[u8]) -> Result<(), SessionError> {
+        let now = self.now();
+        if let Some(successor) = self.takeover.going_on(upload, now) {
+            self.replace(successor).await?;
+            self.share_groupings();
+        }
+        let Some(OpenSegment::Session(handle)) = self.uploads.get_mut(rep_id, upload) else {
+            return Err(IngestError::Internal.into());
+        };
+        let session = &mut self.driver.session_mut().inner;
+        let result = session.push_segment_bytes(handle, bytes);
+        self.takeover.received(upload, handle.timeline(), now);
+        self.advance().await;
+        result
+    }
+
+    /// Begin the segment whose start has been read, in the running session or
+    /// as the first one of the next.
+    async fn decide(&mut self, rep_id: &str, upload: u64) -> Result<(), SessionError> {
+        let Some(OpenSegment::Undecided {
+            number,
+            time,
+            start,
+            ..
+        }) = self.uploads.take(rep_id, upload)
+        else {
+            return Err(IngestError::Internal.into());
+        };
+        let now = self.now();
+        let session = &self.driver.session().inner;
+        let timeline: Option<Timeline> = session.timeline(rep_id, start.bytes());
+        if let Some(successor) = self.takeover.segment(rep_id, timeline, now) {
+            self.replace(successor).await?;
+        }
+        self.share_groupings();
+        let handle = self
+            .driver
+            .session_mut()
+            .inner
+            .begin_segment(rep_id, number, time)?;
+        self.takeover.began(upload, rep_id, now);
+        self.uploads
+            .insert(rep_id.to_string(), upload, OpenSegment::Session(handle));
+        self.push(rep_id, upload, start.bytes()).await
+    }
+
+    async fn finish(&mut self, rep_id: &str, upload: u64) -> Result<(), SessionError> {
+        if let Some(OpenSegment::Undecided { .. }) = self.uploads.get_mut(rep_id, upload) {
+            let decided = self.decide(rep_id, upload).await;
+            if decided.is_err() {
+                self.abort(rep_id, upload);
+                return decided;
+            }
+        }
+        let Some(OpenSegment::Session(handle)) = self.uploads.take(rep_id, upload) else {
+            return Err(IngestError::Internal.into());
+        };
+        self.takeover.ended(upload, handle.media(), self.now());
+        self.driver.session_mut().inner.finish_segment(handle)
+    }
+
+    fn abort(&mut self, rep_id: &str, upload: u64) {
+        if let Some(OpenSegment::Session(handle)) = self.uploads.take(rep_id, upload) {
+            self.takeover.ended(upload, handle.media(), self.now());
+            if let Err(error) = self.driver.session_mut().inner.abort_segment(handle) {
+                tracing::warn!(%error, "dashif-ingest: aborted segment refused");
+            }
+        }
     }
 
     /// End the running session and go on with a new one: its Trunk takes the
@@ -816,6 +916,7 @@ impl Pump {
         self.driver.finish();
         self.publish().await;
         crate::source::release_route(&self.driver, &self.route);
+        self.replaced = self.driver.session().inner.grouping();
         self.driver = new_driver(self.config, self.trunk_config, self.handshake);
         self.progress = DriverProgress::new();
 
@@ -829,8 +930,11 @@ impl Pump {
         for (representation_id, header) in successor.tracks {
             feed(ObjectKind::Header { representation_id }, &header)?;
         }
-        self.uploads.open.retain(|rep_id, (_, handle)| {
-            successor.unchanged.contains(rep_id) && session.resume_segment(handle).is_ok()
+        self.uploads.open.retain(|_, (upload, open)| match open {
+            OpenSegment::Session(handle) => {
+                successor.uploads.contains(upload) && session.resume_segment(handle).is_ok()
+            }
+            OpenSegment::Undecided { .. } => true,
         });
         self.advance().await;
         Ok(())
@@ -885,7 +989,7 @@ pub async fn run_dashif_ingest(
 
     let (tx, rx) = mpsc::channel::<Job>(CHANNEL_CAPACITY);
     let grouping = Arc::new(Mutex::new(None::<ManifestGrouping>));
-    let upcoming = UpcomingGroupings::default();
+    let others = OtherGroupings::default();
 
     let cancel = CancellationToken::new();
     let pump = Pump::new(
@@ -894,7 +998,7 @@ pub async fn run_dashif_ingest(
         handshake,
         Arc::clone(route_handle),
         Arc::clone(&grouping),
-        upcoming.clone(),
+        others.clone(),
     );
     let pump_handle = tokio::spawn(pump.run(rx));
 
@@ -912,7 +1016,7 @@ pub async fn run_dashif_ingest(
 
     let app = Router::new()
         .fallback(dashif_handler)
-        .layer(axum::Extension(upcoming))
+        .layer(axum::Extension(others))
         .with_state(state);
     let app = app.layer(tower_http::decompression::RequestDecompressionLayer::new());
 
@@ -1018,17 +1122,17 @@ async fn dashif_handler(
 
     // Early classification (body assumed non-empty) to decide whether this is
     // a streamed Segment object (P3b). Non-segment objects keep the buffered path.
-    let upcoming = req
+    let others = req
         .extensions()
-        .get::<UpcomingGroupings>()
+        .get::<OtherGroupings>()
         .cloned()
         .unwrap_or_default();
-    let upcoming_early = upcoming.0.lock().clone();
+    let others_early = others.0.lock().clone();
     let grouping_early = state.grouping.lock().clone();
     let mut early_meta = RequestMeta::new(ingest_method, &relative);
     early_meta.content_length = content_length;
     early_meta.chunked = chunked;
-    let early_kind = classify_request(&early_meta, &upcoming_early, grouping_early.as_ref()).ok();
+    let early_kind = classify_request(&early_meta, grouping_early.as_ref(), &others_early).ok();
     let segment = match early_kind {
         Some(kind @ dash_runtime::ingest::ObjectKind::Segment { .. }) => Some(kind),
         _ => None,
@@ -1241,9 +1345,9 @@ async fn dashif_handler(
         meta.body_empty = body_empty;
         let meta = meta.with_body(&body);
 
-        let upcoming = upcoming.0.lock().clone();
+        let others = others.0.lock().clone();
         let grouping = state.grouping.lock().clone();
-        let kind = match classify_request(&meta, &upcoming, grouping.as_ref()) {
+        let kind = match classify_request(&meta, grouping.as_ref(), &others) {
             Ok(k) => k,
             Err(e) => return e.status().into_response(),
         };

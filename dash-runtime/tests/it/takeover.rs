@@ -6,14 +6,16 @@ use std::time::Duration;
 use broadcast_core::Profile;
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
-use dash_runtime::ingest::takeover::{Offer, Successor, Takeover, TakeoverTimings};
+use dash_runtime::ingest::takeover::{Offer, Posted, Successor, Takeover, TakeoverTimings};
 use dash_runtime::ingest::{
-    DashifIngestSession, IngestObject, ManifestFormat, ObjectKind, SegmentMedia,
+    DashifIngestSession, IngestObject, ManifestFormat, ObjectKind, SegmentMedia, SegmentStart,
+    Timeline,
 };
 use transmux::FragmentTrackData;
 use transmux::pipeline::{build_init_segment, build_media_segment};
 
 const SEGMENT: Duration = Duration::from_secs(2);
+const MIN_SILENCE: Duration = Duration::from_secs(4);
 const MAX_SILENCE: Duration = Duration::from_secs(20);
 const MPD: ObjectKind = ObjectKind::Manifest(ManifestFormat::Dash);
 
@@ -61,7 +63,7 @@ fn header(id: &str) -> ObjectKind {
 }
 
 /// A source running since 0 with the given tracks, one two-second segment of
-/// each every two seconds, posted at once.
+/// each every two seconds, posted at once: gone after six seconds of silence.
 struct Rig {
     takeover: Takeover,
     old: Bytes,
@@ -70,12 +72,15 @@ struct Rig {
     uploads: u64,
 }
 
+use Timeline::{Continues, Jumps, StartsAgain};
+
 impl Rig {
     fn new() -> Rig {
         Rig {
             takeover: Takeover::new(
-                crate::common::ingest_config(),
-                TakeoverTimings::for_profile(Profile::Server).with_max_silence(MAX_SILENCE),
+                TakeoverTimings::for_profile(Profile::Server)
+                    .with_min_silence(MIN_SILENCE)
+                    .with_max_silence(MAX_SILENCE),
             ),
             old: init("ts/h264-aac.ts", true),
             new: init("ts/hevc/main.ts", true),
@@ -84,25 +89,17 @@ impl Rig {
         }
     }
 
-    fn header_of(&self, id: &str) -> Bytes {
-        if id == "a" {
-            self.audio.clone()
-        } else {
-            self.old.clone()
-        }
-    }
-
     fn running(ids: &[&str], until_ms: u64) -> Rig {
         let mut rig = Rig::new();
         rig.feed(&MPD, &mpd(ids, ""), 0);
         for id in ids {
-            let body = rig.header_of(id);
+            let body = if *id == "a" { &rig.audio } else { &rig.old }.clone();
             rig.feed(&header(id), &body, 0);
         }
         let mut at = 0;
         while at <= until_ms {
             for id in ids {
-                rig.post(id, at);
+                rig.post(id, Continues, at);
             }
             at += 2000;
         }
@@ -111,7 +108,8 @@ impl Rig {
 
     fn feed(&mut self, kind: &ObjectKind, body: &Bytes, at: u64) {
         assert_eq!(self.offer(kind, body, at), Offer::Running);
-        self.takeover.accepted(kind, body, ms(at));
+        let posted = Posted::read(kind.clone(), body.clone(), &crate::common::ingest_config());
+        self.takeover.accepted(&posted, ms(at));
     }
 
     fn offer(&mut self, kind: &ObjectKind, body: &Bytes, at: u64) -> Offer {
@@ -119,15 +117,15 @@ impl Rig {
     }
 
     fn offer_since(&mut self, kind: &ObjectKind, body: &Bytes, since: u64, at: u64) -> Offer {
-        self.takeover
-            .offer(kind, body, ms(since), ms(at))
-            .expect("a readable object")
+        let posted = Posted::read(kind.clone(), body.clone(), &crate::common::ingest_config());
+        self.takeover.offer(&posted, ms(since), ms(at))
     }
 
-    fn begin(&mut self, id: &str, at: u64) -> (u64, Option<Successor>) {
-        let successor = self.takeover.segment(id, ms(at));
+    fn begin(&mut self, id: &str, timeline: Timeline, at: u64) -> (u64, Option<Successor>) {
+        let successor = self.takeover.segment(id, Some(timeline), ms(at));
         self.uploads += 1;
         self.takeover.began(self.uploads, id, ms(at));
+        self.takeover.received(self.uploads, Some(timeline), ms(at));
         (self.uploads, successor)
     }
 
@@ -136,8 +134,8 @@ impl Rig {
             .ended(upload, SegmentMedia::new(SEGMENT, SEGMENT), ms(at));
     }
 
-    fn post(&mut self, id: &str, at: u64) -> Option<Successor> {
-        let (upload, successor) = self.begin(id, at);
+    fn post(&mut self, id: &str, timeline: Timeline, at: u64) -> Option<Successor> {
+        let (upload, successor) = self.begin(id, timeline, at);
         self.end(upload, at);
         successor
     }
@@ -147,17 +145,19 @@ fn names(successor: &Successor) -> Vec<&str> {
     successor.tracks.iter().map(|(id, _)| id.as_str()).collect()
 }
 
-/// The other track goes on under its unchanged header meanwhile.
+/// The new source's audio goes on under its unchanged header meanwhile, in an
+/// upload that never ends.
 #[test]
-fn a_changed_header_is_taken_once_its_track_missed_three_segments() {
+fn a_changed_header_is_taken_once_the_old_source_is_silent() {
     let mut rig = Rig::running(&["v", "a"], 10_000);
-    let new = rig.new.clone();
+    let (new, audio) = (rig.new.clone(), rig.audio.clone());
+    rig.feed(&header("a"), &audio, 11_000);
+    let (open, _) = rig.begin("a", StartsAgain, 11_000);
     assert_eq!(
         rig.offer(&header("v"), &new, 11_000),
         Offer::Wait(ms(16_000))
     );
-    rig.post("a", 12_000);
-    rig.post("a", 14_000);
+    rig.takeover.received(open, Some(StartsAgain), ms(15_000));
     assert_eq!(
         rig.offer_since(&header("v"), &new, 11_000, 15_999),
         Offer::Wait(ms(16_000))
@@ -166,36 +166,196 @@ fn a_changed_header_is_taken_once_its_track_missed_three_segments() {
         rig.offer_since(&header("v"), &new, 11_000, 16_000),
         Offer::Taken
     );
-    assert!(
-        rig.post("a", 16_100).is_none(),
-        "nothing before the first segment"
-    );
-    let successor = rig.post("v", 16_200).expect("the new session");
+    rig.takeover.received(open, Some(StartsAgain), ms(16_100));
+    let successor = rig.post("v", Jumps, 16_200).expect("the new session");
     assert_eq!(names(&successor), ["v", "a"]);
     assert_eq!(successor.tracks[0].1, new);
-    assert_eq!(successor.tracks[1].1, rig.audio);
-    assert_eq!(successor.unchanged, ["a"]);
-    assert!(rig.post("v", 18_000).is_none(), "once");
+    assert_eq!(successor.tracks[1].1, audio);
+    assert_eq!(successor.uploads, [open]);
+    assert!(rig.takeover.is_live(open, ms(16_200)));
+    assert!(rig.post("v", Continues, 18_000).is_none(), "once");
 }
 
+/// One request per segment for the unchanged track.
+#[test]
+fn the_new_source_s_other_tracks_may_send_segments_meanwhile() {
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    let (new, audio) = (rig.new.clone(), rig.audio.clone());
+    rig.feed(&header("a"), &audio, 10_500);
+    assert_eq!(
+        rig.offer(&header("v"), &new, 10_500),
+        Offer::Wait(ms(16_000))
+    );
+    rig.post("a", Jumps, 10_600);
+    for at in [12_600, 14_600] {
+        rig.post("a", Continues, at);
+    }
+    assert_eq!(
+        rig.offer_since(&header("v"), &new, 10_500, 16_000),
+        Offer::Taken
+    );
+    assert!(rig.post("a", Continues, 16_600).is_none());
+    assert!(rig.post("v", Jumps, 16_700).is_some());
+}
+
+/// Whatever a second source posts, and whatever becomes of the timeline of the
+/// running one.
 #[test]
 fn a_second_source_never_replaces_a_running_one() {
-    let mut rig = Rig::running(&["v"], 10_000);
-    let (new, audio) = (rig.new.clone(), rig.audio.clone());
-    for at in (11_000..40_000).step_by(2000) {
-        assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), at), Offer::Taken);
-        for (id, body) in [("v", &new), ("a", &audio)] {
-            assert!(matches!(rig.offer(&header(id), body, at), Offer::Wait(_)));
+    for timeline in [Continues, Jumps, StartsAgain] {
+        let mut rig = Rig::running(&["v"], 10_000);
+        let (new, audio) = (rig.new.clone(), rig.audio.clone());
+        for at in (11_000..40_000).step_by(2000) {
+            assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), at), Offer::Taken);
+            for (id, body) in [("v", &new), ("a", &audio)] {
+                assert!(matches!(rig.offer(&header(id), body, at), Offer::Wait(_)));
+            }
+            assert!(rig.post("v", timeline, at + 1000).is_none());
+            for (id, body) in [("v", &new), ("a", &audio)] {
+                assert_eq!(
+                    rig.offer_since(&header(id), body, at, at + 1000),
+                    Offer::Running,
+                    "left to the running session, which refuses it"
+                );
+            }
+            assert_eq!(rig.takeover.groupings().count(), 0);
         }
-        assert!(rig.post("v", at + 1000).is_none());
-        for (id, body) in [("v", &new), ("a", &audio)] {
+    }
+}
+
+/// Chunks of 40 ms and stalls just below the shortest silence.
+#[test]
+fn a_low_latency_source_may_stall() {
+    let mut rig = Rig::new();
+    rig.feed(&MPD, &mpd(&["v"], ""), 0);
+    let (old, new) = (rig.old.clone(), rig.new.clone());
+    rig.feed(&header("v"), &old, 0);
+    let frame = Duration::from_millis(40);
+    let mut at = 0;
+    for _ in 0..5 {
+        let (upload, successor) = rig.begin("v", Continues, at);
+        assert!(successor.is_none());
+        rig.takeover
+            .received(upload, Some(Continues), ms(at + 1000));
+        rig.takeover.ended(
+            upload,
+            SegmentMedia::new(Duration::from_secs(1), frame),
+            ms(at + 1000),
+        );
+        at += 1000;
+        for wait in (0..3999).step_by(100) {
             assert_eq!(
-                rig.offer_since(&header(id), body, at, at + 1000),
-                Offer::Running,
-                "left to the running session, which refuses it"
+                rig.offer(&header("v"), &new, at + wait),
+                Offer::Wait(ms(at + 4000))
             );
         }
+        at += 3999;
+    }
+}
+
+/// A sparse text track is silent for minutes while the others go on.
+#[test]
+fn a_sparse_track_is_not_taken_while_the_others_run() {
+    let mut rig = Rig::new();
+    let (old, audio, new) = (rig.old.clone(), rig.audio.clone(), rig.new.clone());
+    rig.feed(&MPD, &mpd(&["v", "t"], ""), 0);
+    rig.feed(&header("v"), &old, 0);
+    rig.feed(&header("t"), &audio, 0);
+    rig.post("t", Continues, 0);
+    for at in (0..60_000).step_by(2000) {
+        assert!(rig.post("v", Continues, at).is_none());
+        assert!(matches!(
+            rig.offer(&header("t"), &new, at + 500),
+            Offer::Wait(_)
+        ));
         assert_eq!(rig.takeover.groupings().count(), 0);
+    }
+    assert!(rig.post("t", Jumps, 60_000).is_none());
+}
+
+/// A second source posts every header, the unchanged ones too.
+#[test]
+fn repeated_headers_do_not_hide_a_running_source() {
+    let mut rig = Rig::running(&["v", "t"], 10_000);
+    let (old, new) = (rig.old.clone(), rig.new.clone());
+    for at in (10_000..60_000).step_by(2000) {
+        rig.feed(&header("v"), &old, at + 100);
+        assert!(matches!(
+            rig.offer(&header("t"), &new, at + 100),
+            Offer::Running | Offer::Wait(_)
+        ));
+        assert!(rig.post("v", Continues, at + 2000).is_none());
+        assert_eq!(rig.takeover.groupings().count(), 0);
+    }
+    assert!(rig.post("t", Jumps, 62_100).is_none());
+}
+
+/// The running source is back after an outage in which another one's header or
+/// MPD was taken: what was taken is dropped, not played.
+#[test]
+fn the_running_source_comes_back() {
+    let outage = |rig: &mut Rig| {
+        let new = rig.new.clone();
+        assert_eq!(rig.offer(&header("v"), &new, 30_000), Offer::Taken);
+        assert!(rig.takeover.is_open_question("v"));
+    };
+    let mut rig = Rig::running(&["v"], 10_000);
+    outage(&mut rig);
+    assert!(rig.post("v", Continues, 31_000).is_none(), "its timeline");
+    assert!(!rig.takeover.is_open_question("v"));
+
+    let mut rig = Rig::running(&["v"], 10_000);
+    outage(&mut rig);
+    let (old, new) = (rig.old.clone(), rig.new.clone());
+    rig.feed(&header("v"), &old, 31_000);
+    assert_eq!(
+        rig.offer(&header("v"), &new, 31_100),
+        Offer::Wait(ms(37_000))
+    );
+    assert!(rig.post("v", Jumps, 32_000).is_none(), "its header");
+
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    outage(&mut rig);
+    rig.post("a", Jumps, 31_000);
+    assert!(rig.post("v", Jumps, 32_000).is_none(), "its other track");
+
+    let mut rig = Rig::running(&["v"], 10_000);
+    outage(&mut rig);
+    assert!(rig.post("v", Jumps, 50_000).is_none(), "forgotten");
+
+    let mut rig = Rig::running(&["v"], 10_000);
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 30_000), Offer::Taken);
+    assert_eq!(rig.takeover.groupings().count(), 1);
+    rig.feed(&MPD, &mpd(&["v"], ""), 31_000);
+    assert_eq!(rig.takeover.groupings().count(), 0, "its MPD");
+}
+
+/// An MPD whose names are other objects of the running session.
+#[test]
+fn a_manifest_that_misreads_the_running_names_is_ignored() {
+    let running = String::from_utf8(mpd(&["v"], "").to_vec()).unwrap();
+    for (from, to) in [
+        (
+            "$RepresentationID$/init.mp4",
+            "$RepresentationID$/$Number$.m4s",
+        ),
+        ("$RepresentationID$/init.mp4", "$RepresentationID$/106.m4s"),
+        (
+            "$RepresentationID$/$Number$.m4s",
+            "$RepresentationID$/$Number$nit.mp4",
+        ),
+    ] {
+        let mut rig = Rig::running(&["v"], 10_000);
+        let evil = Bytes::from(running.replace(from, to));
+        for at in [11_000, 60_000] {
+            let offer = rig.offer(&MPD, &evil, at);
+            if to.contains("nit") {
+                assert_eq!(offer, Offer::Taken, "no name in common");
+            } else {
+                assert_eq!(offer, Offer::Running, "{to}");
+                assert_eq!(rig.takeover.groupings().count(), 0);
+            }
+        }
     }
 }
 
@@ -204,9 +364,9 @@ fn an_open_upload_refuses_a_changed_header_at_once() {
     for id in ["v", "a"] {
         let mut rig = Rig::running(&["v", "a"], 10_000);
         let new = rig.new.clone();
-        let (upload, _) = rig.begin(id, 12_000);
+        let (upload, _) = rig.begin(id, Continues, 12_000);
         for at in (12_000..60_000).step_by(1000) {
-            rig.takeover.received(upload, ms(at));
+            rig.takeover.received(upload, Some(Continues), ms(at));
             assert_eq!(
                 rig.offer(&header("v"), &new, at),
                 Offer::Running,
@@ -216,33 +376,25 @@ fn an_open_upload_refuses_a_changed_header_at_once() {
     }
 }
 
-/// A restarted source's other track, begun while the changed one was still
-/// expected, holds the change up only until that upload ends.
-#[test]
-fn an_upload_begun_after_the_track_fell_silent_does_not_refuse() {
-    let mut rig = Rig::running(&["v", "a"], 10_000);
-    let new = rig.new.clone();
-    let (early, _) = rig.begin("a", 12_000);
-    rig.takeover.received(early, ms(20_000));
-    assert_eq!(rig.offer(&header("v"), &new, 20_000), Offer::Running);
-    rig.end(early, 20_500);
-    let (late, _) = rig.begin("a", 21_000);
-    rig.takeover.received(late, ms(22_000));
-    assert_eq!(rig.offer(&header("v"), &new, 22_000), Offer::Taken);
-}
-
-/// A half-open connection of the dead source: no upload blocks for longer than
-/// `max_silence` after its last byte.
+/// A half-open connection of the dead source blocks for `max_silence` after
+/// its last byte at most.
 #[test]
 fn a_dead_connection_blocks_for_max_silence_at_most() {
     let mut rig = Rig::running(&["v"], 10_000);
     let (new, audio) = (rig.new.clone(), rig.audio.clone());
-    rig.begin("v", 12_000);
+    let (dead, _) = rig.begin("v", Continues, 12_000);
     assert_eq!(rig.offer(&header("v"), &new, 31_999), Offer::Running);
+    assert!(rig.takeover.is_live(dead, ms(31_999)));
+    assert!(!rig.takeover.is_live(dead, ms(32_000)));
     assert_eq!(rig.offer(&header("v"), &new, 32_000), Offer::Taken);
+    let successor = rig.post("v", Jumps, 32_100).expect("the new session");
+    assert!(
+        successor.uploads.is_empty(),
+        "the dead one is not carried over"
+    );
 
     let mut rig = Rig::running(&["v"], 10_000);
-    rig.begin("v", 12_000);
+    rig.begin("v", Continues, 12_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 13_000), Offer::Taken);
     assert_eq!(
         rig.offer(&header("a"), &audio, 13_000),
@@ -254,55 +406,54 @@ fn a_dead_connection_blocks_for_max_silence_at_most() {
     );
 }
 
-/// No segment ever told the cadence: the longest wait applies, and no longer.
+/// The wait by cadence: unknown, long, after one short segment, and of an
+/// upload that takes as long as its media.
 #[test]
-fn an_unknown_cadence_waits_max_silence() {
-    let mut rig = Rig::new();
-    rig.feed(&MPD, &mpd(&["v"], ""), 0);
-    let (old, new) = (rig.old.clone(), rig.new.clone());
-    rig.feed(&header("v"), &old, 0);
-    assert_eq!(rig.offer(&header("v"), &new, 1000), Offer::Wait(ms(20_000)));
-}
-
-/// One short last segment does not make the track look faster.
-#[test]
-fn a_short_segment_does_not_shorten_the_wait() {
-    let mut rig = Rig::running(&["v"], 10_000);
-    let (upload, _) = rig.begin("v", 12_000);
-    let short = Duration::from_millis(40);
-    rig.takeover
-        .ended(upload, SegmentMedia::new(short, short), ms(12_000));
-    let new = rig.new.clone();
-    assert_eq!(
-        rig.offer(&header("v"), &new, 12_100),
-        Offer::Wait(ms(18_000))
-    );
-}
-
-/// An upload that takes as long as its media leaves no gap: its fragments
-/// tell the cadence, not the length of the upload.
-#[test]
-fn a_long_upload_is_timed_by_its_fragments() {
-    let mut rig = Rig::new();
-    rig.feed(&MPD, &mpd(&["v"], ""), 0);
-    let (old, new) = (rig.old.clone(), rig.new.clone());
-    rig.feed(&header("v"), &old, 0);
-    let (upload, _) = rig.begin("v", 0);
-    rig.takeover.received(upload, ms(15_000));
-    rig.takeover.ended(
-        upload,
-        SegmentMedia::new(Duration::from_secs(15), Duration::from_millis(500)),
-        ms(15_000),
-    );
-    assert_eq!(
-        rig.offer(&header("v"), &new, 15_100),
-        Offer::Wait(ms(16_500))
-    );
+fn the_wait_follows_the_cadence_within_its_bounds() {
+    let wait = |uploads: &[(u64, u64, u64)]| {
+        let mut rig = Rig::new();
+        rig.feed(&MPD, &mpd(&["v"], ""), 0);
+        let (old, new) = (rig.old.clone(), rig.new.clone());
+        rig.feed(&header("v"), &old, 0);
+        for (took, media, fragment) in uploads {
+            let (upload, _) = rig.begin("v", Continues, 0);
+            rig.takeover.received(upload, Some(Continues), ms(*took));
+            rig.takeover.ended(
+                upload,
+                SegmentMedia::new(
+                    Duration::from_millis(*media),
+                    Duration::from_millis(*fragment),
+                ),
+                ms(*took),
+            );
+        }
+        let last = uploads.last().map_or(0, |(took, ..)| *took);
+        match rig.offer(&header("v"), &new, last) {
+            Offer::Wait(until) => until.as_millis() - last,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(wait(&[]), 20_000);
+    assert_eq!(wait(&[(0, 3000, 3000)]), 9000);
+    assert_eq!(wait(&[(0, 10_000, 10_000)]), 20_000);
+    assert_eq!(wait(&[(0, 1000, 1000)]), 4000);
+    assert_eq!(wait(&[(0, 3000, 3000), (0, 40, 40)]), 9000);
+    let short = [
+        (0, 3000, 3000),
+        (0, 2000, 2000),
+        (0, 2000, 2000),
+        (0, 2000, 2000),
+    ];
+    assert_eq!(wait(&short), 6000, "the last three");
+    assert_eq!(wait(&[(15_000, 15_000, 2500)]), 7500);
 }
 
 #[test]
 fn a_repeated_manifest_is_the_running_session_s() {
     let mut rig = Rig::running(&["v", "a"], 10_000);
+    let two_periods = String::from_utf8(mpd(&["v", "a"], "").to_vec())
+        .unwrap()
+        .replace("</Period>", "</Period><Period id=\"2\"></Period>");
     for body in [
         mpd(&["v", "a"], ""),
         mpd(&["a", "v"], ""),
@@ -310,6 +461,7 @@ fn a_repeated_manifest_is_the_running_session_s() {
             &["v", "a"],
             "availabilityStartTime=\"2026-12-26T00:00:00Z\"",
         ),
+        two_periods.into(),
         Bytes::from_static(b"not an MPD"),
     ] {
         assert_eq!(rig.offer(&MPD, &body, 60_000), Offer::Running);
@@ -317,13 +469,25 @@ fn a_repeated_manifest_is_the_running_session_s() {
     }
 }
 
-/// Tracks added and removed, the headers in any order, one before the MPD.
+/// A header that differs in a time stamp only.
+#[test]
+fn a_header_is_compared_by_its_tracks() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let mut stamped = rig.old.to_vec();
+    let mvhd = stamped.windows(4).position(|w| w == b"mvhd").expect("mvhd");
+    stamped[mvhd + 15] ^= 1;
+    for at in [11_000, 60_000] {
+        rig.feed(&header("v"), &stamped.clone().into(), at);
+    }
+    assert!(rig.post("v", Jumps, 60_100).is_none());
+}
+
+/// Tracks added and removed, one header before the MPD.
 #[test]
 fn a_different_manifest_starts_a_session_with_its_tracks() {
     let mut rig = Rig::running(&["v"], 10_000);
     let (old, audio) = (rig.old.clone(), rig.audio.clone());
-    assert_eq!(rig.offer(&header("v"), &old, 11_000), Offer::Running);
-    rig.takeover.accepted(&header("v"), &old, ms(11_000));
+    rig.feed(&header("v"), &old, 11_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 11_000), Offer::Taken);
     assert_eq!(rig.takeover.groupings().count(), 1, "its names are taken");
     assert_eq!(
@@ -334,15 +498,84 @@ fn a_different_manifest_starts_a_session_with_its_tracks() {
         rig.offer_since(&header("a"), &audio, 11_000, 16_000),
         Offer::Taken
     );
-    let successor = rig.post("v", 16_100).expect("the new session");
+    let successor = rig.post("v", Jumps, 16_100).expect("the new session");
     assert_eq!(names(&successor), ["v", "a"]);
 
     let mut rig = Rig::running(&["v", "a"], 10_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 60_000), Offer::Taken);
     assert_eq!(rig.offer(&header("v"), &old, 60_000), Offer::Taken);
-    let successor = rig.post("v", 60_000).expect("the new session");
+    let successor = rig.post("v", StartsAgain, 60_000).expect("the new session");
     assert_eq!(names(&successor), ["v"]);
     assert_eq!(successor.manifest, mpd(&["v"], ""));
+}
+
+/// The new source does not wait with the track that was there before.
+#[test]
+fn a_track_added_while_the_others_already_send() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let (old, audio) = (rig.old.clone(), rig.audio.clone());
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 11_000), Offer::Taken);
+    rig.feed(&header("v"), &old, 11_000);
+    assert!(matches!(
+        rig.offer(&header("a"), &audio, 11_000),
+        Offer::Wait(_)
+    ));
+    rig.post("v", Jumps, 11_100);
+    rig.post("v", Continues, 13_100);
+    assert_eq!(
+        rig.offer_since(&header("a"), &audio, 11_000, 13_200),
+        Offer::Wait(ms(15_000))
+    );
+    assert_eq!(
+        rig.offer_since(&header("a"), &audio, 11_000, 15_000),
+        Offer::Taken
+    );
+    assert!(rig.post("v", Continues, 15_100).is_some());
+}
+
+/// A track removed: the one that stays sends all the while, in one upload that
+/// never ends.
+#[test]
+fn a_track_removed_while_the_other_already_sends() {
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    let old = rig.old.clone();
+    assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 11_000), Offer::Taken);
+    rig.feed(&header("v"), &old, 11_000);
+    let (upload, _) = rig.begin("v", Jumps, 11_100);
+    for at in (11_500..16_000).step_by(500) {
+        assert!(rig.takeover.going_on(upload, ms(at)).is_none(), "{at}");
+        rig.takeover.received(upload, Some(Jumps), ms(at));
+    }
+    let successor = rig.takeover.going_on(upload, ms(16_000));
+    let successor = successor.expect("the new session");
+    assert_eq!(names(&successor), ["v"]);
+    assert_eq!(successor.uploads, [upload]);
+    assert!(rig.takeover.going_on(upload, ms(16_100)).is_none());
+
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    let (upload, _) = rig.begin("v", Continues, 12_000);
+    rig.takeover.received(upload, Some(Continues), ms(12_000));
+    assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 40_000), Offer::Taken);
+    assert_eq!(rig.offer(&header("v"), &old, 40_000), Offer::Taken);
+    assert!(
+        rig.takeover.going_on(upload, ms(40_100)).is_none(),
+        "the running source's own upload"
+    );
+}
+
+/// Two sources in turns on one track: the running one is still there.
+#[test]
+fn media_of_two_sources_is_not_a_restart() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let (old, audio) = (rig.old.clone(), rig.audio.clone());
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 11_000), Offer::Taken);
+    rig.feed(&header("v"), &old, 11_000);
+    rig.post("v", Jumps, 11_100);
+    rig.post("v", Jumps, 12_000);
+    assert_eq!(
+        rig.offer_since(&header("a"), &audio, 11_000, 12_100),
+        Offer::Running
+    );
 }
 
 /// Until the last header is up, a segment under an unchanged header plays on
@@ -354,14 +587,15 @@ fn segments_before_the_last_header() {
     let (old, audio, new) = (rig.old.clone(), rig.audio.clone(), rig.new.clone());
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 60_000), Offer::Taken);
     assert_eq!(rig.offer(&header("v"), &old, 60_000), Offer::Taken);
-    assert!(rig.post("v", 60_100).is_none());
-    assert_eq!(rig.offer(&header("a"), &audio, 60_200), Offer::Taken);
-    assert!(rig.post("v", 62_100).is_some());
+    assert!(rig.post("v", Jumps, 60_100).is_none());
+    assert!(rig.post("v", Continues, 62_100).is_none());
+    assert_eq!(rig.offer(&header("a"), &audio, 62_200), Offer::Taken);
+    assert!(rig.post("v", Continues, 64_100).is_some());
 
     let mut rig = Rig::running(&["v"], 10_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 60_000), Offer::Taken);
     assert_eq!(rig.offer(&header("v"), &new, 60_000), Offer::Taken);
-    let successor = rig.post("v", 60_100).expect("the new session");
+    let successor = rig.post("v", Jumps, 60_100).expect("the new session");
     assert_eq!(names(&successor), ["v"]);
 }
 
@@ -370,9 +604,9 @@ fn segments_before_the_last_header() {
 fn bytes_still_in_flight_do_not_keep_the_old_session() {
     let mut rig = Rig::running(&["v"], 10_000);
     let audio = rig.audio.clone();
-    let (upload, _) = rig.begin("v", 12_000);
+    let (upload, _) = rig.begin("v", Continues, 12_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 12_500), Offer::Taken);
-    rig.takeover.received(upload, ms(12_600));
+    rig.takeover.received(upload, Some(Continues), ms(12_600));
     rig.end(upload, 12_700);
     assert_eq!(
         rig.offer(&header("a"), &audio, 12_800),
@@ -389,10 +623,10 @@ fn bytes_still_in_flight_do_not_keep_the_old_session() {
 fn a_long_upload_that_goes_on_keeps_the_old_session() {
     let mut rig = Rig::running(&["v"], 10_000);
     let audio = rig.audio.clone();
-    let (upload, _) = rig.begin("v", 12_000);
+    let (upload, _) = rig.begin("v", Continues, 12_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 12_500), Offer::Taken);
     for at in (13_000..20_000).step_by(500) {
-        rig.takeover.received(upload, ms(at));
+        rig.takeover.received(upload, Some(Continues), ms(at));
     }
     assert_eq!(
         rig.offer_since(&header("a"), &audio, 12_600, 20_000),
@@ -400,82 +634,146 @@ fn a_long_upload_that_goes_on_keeps_the_old_session() {
     );
 }
 
-/// The dead source retries its old header and MPD while the new one starts,
-/// and after.
+/// The old settings, retried late, against the session that replaced them;
+/// and a rival header while that one is gathered.
 #[test]
 fn a_late_retry_does_not_undo_the_new_session() {
     let mut rig = Rig::running(&["v", "a"], 10_000);
-    let (old, new) = (rig.old.clone(), rig.new.clone());
+    let (old, new, audio) = (rig.old.clone(), rig.new.clone(), rig.audio.clone());
     assert_eq!(rig.offer(&header("v"), &new, 16_000), Offer::Taken);
-    assert!(matches!(
-        rig.offer(&header("v"), &old, 16_100),
-        Offer::Wait(_)
-    ));
     assert_eq!(
-        rig.offer(&MPD, &mpd(&["v", "a"], ""), 16_100),
-        Offer::Running
+        rig.offer(&header("v"), &audio, 16_100),
+        Offer::Wait(ms(22_000))
     );
-    let successor = rig.post("v", 16_200).expect("the new session");
-    assert_eq!(successor.tracks[0].1, new);
-    assert_eq!(
-        rig.offer_since(&header("v"), &old, 16_100, 16_200),
-        Offer::Running
-    );
+    assert!(rig.post("v", Jumps, 16_200).is_some());
     assert!(matches!(
         rig.offer(&header("v"), &old, 17_000),
         Offer::Wait(_)
     ));
-    rig.post("v", 18_200);
+    rig.post("v", Continues, 18_200);
     assert_eq!(
         rig.offer_since(&header("v"), &old, 17_000, 18_200),
         Offer::Running
     );
-    assert!(rig.post("v", 20_200).is_none());
-
-    let mut rig = Rig::running(&["v", "a"], 10_000);
-    assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 60_000), Offer::Taken);
-    assert_eq!(
-        rig.offer(&MPD, &mpd(&["v", "a"], ""), 60_000),
-        Offer::Running
-    );
-    assert_eq!(rig.offer(&header("v"), &old, 60_000), Offer::Taken);
-    assert!(rig.post("v", 60_100).is_some());
-    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 60_200), Offer::Taken);
-    rig.post("v", 62_100);
-    let audio = rig.audio.clone();
-    assert_eq!(
-        rig.offer_since(&header("a"), &audio, 60_200, 62_100),
-        Offer::Running
-    );
+    assert!(rig.post("v", Continues, 20_200).is_none());
 }
 
-/// An MPD or a header nobody follows up, posted while the source had an
-/// outage: the source goes on when it is back.
+/// A source that sends on without the answer to its changed header is
+/// recognised when its media starts from the beginning.
 #[test]
-fn an_offer_nobody_follows_up_changes_nothing() {
+fn a_source_that_does_not_wait_for_its_answer() {
     let mut rig = Rig::running(&["v"], 10_000);
-    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 30_000), Offer::Taken);
-    for at in (31_000..60_000).step_by(2000) {
-        assert!(rig.post("v", at).is_none());
-    }
-    assert_eq!(rig.takeover.groupings().count(), 0, "forgotten");
-
     let (old, new) = (rig.old.clone(), rig.new.clone());
-    assert_eq!(rig.offer(&header("v"), &new, 70_000), Offer::Taken);
-    assert_eq!(rig.offer(&header("v"), &old, 90_000), Offer::Taken);
-    assert!(rig.post("v", 90_000).is_none());
+    assert!(
+        rig.post("v", StartsAgain, 11_000).is_none(),
+        "no header asked"
+    );
+    assert_eq!(
+        rig.offer(&header("v"), &new, 11_500),
+        Offer::Wait(ms(17_000))
+    );
+    assert!(rig.takeover.is_open_question("v"));
+    let successor = rig.post("v", StartsAgain, 11_600).expect("the new session");
+    assert_eq!(successor.tracks[0].1, new);
+
+    assert_eq!(
+        rig.offer(&header("v"), &old, 12_000),
+        Offer::Wait(ms(17_600))
+    );
+    assert!(
+        rig.post("v", StartsAgain, 12_100).is_none(),
+        "not so soon again"
+    );
+
+    let mut rig = Rig::running(&["v"], 10_000);
+    assert!(matches!(
+        rig.offer(&header("v"), &new, 11_500),
+        Offer::Wait(_)
+    ));
+    rig.feed(&header("v"), &old, 11_600);
+    assert!(
+        rig.post("v", StartsAgain, 11_700).is_none(),
+        "the running source, started again as it was"
+    );
+}
+
+/// Sources in turns replace each other no faster than the silence allows.
+#[test]
+fn replacements_are_bounded() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let headers = [rig.new.clone(), rig.old.clone()];
+    let mut swaps = 0;
+    let mut turn = 0;
+    for at in (10_000..70_000).step_by(100) {
+        let taken = rig.offer(&header("v"), &headers[turn], at) == Offer::Taken;
+        if taken && rig.post("v", StartsAgain, at).is_some() {
+            swaps += 1;
+            turn = 1 - turn;
+        }
+    }
+    assert_eq!(swaps, 9, "every six seconds from 16 s on");
 }
 
 #[test]
-fn an_unreadable_header_is_refused() {
+fn an_unreadable_header_is_left_to_the_running_session() {
     let mut rig = Rig::running(&["v"], 10_000);
     let body = Bytes::from_static(b"\0\0\0\x08ftyp");
-    assert!(
-        rig.takeover
-            .offer(&header("v"), &body, ms(60_000), ms(60_000))
-            .is_err()
-    );
-    assert!(rig.post("v", 60_100).is_none());
+    assert_eq!(rig.offer(&header("v"), &body, 60_000), Offer::Running);
+    assert!(!rig.takeover.is_open_question("v"));
+}
+
+/// How a fragment follows the one before, and a segment read up to its first
+/// `moof` in any pieces.
+#[test]
+fn the_timeline_of_a_fragment() {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
+    let track = &media.tracks[0];
+    let fragment = |sequence: u32, time: u64| {
+        let data = FragmentTrackData::new(track.spec.track_id, time, &track.samples[..4]);
+        build_media_segment(sequence, &[data]).expect("segment")
+    };
+    let mut session = DashifIngestSession::new(crate::common::ingest_config());
+    let init = init("ts/h264-aac.ts", true);
+    for (kind, bytes) in [(MPD, &mpd(&["v"], "")), (header("v"), &init)] {
+        session
+            .feed(IngestObject { kind, bytes }, ms(0))
+            .expect("taken");
+    }
+    let first = fragment(7, 90_000);
+    assert_eq!(session.timeline("v", &first), Some(Continues));
+    let mut upload = session.begin_segment("v", Some(1), None).expect("begun");
+    session
+        .push_segment_bytes(&mut upload, &first)
+        .expect("pushed");
+    assert_eq!(upload.timeline(), Some(Continues));
+    let frames = 4 * 3600;
+    let end = 90_000 + frames;
+    for (sequence, time, expected) in [
+        (8, end, Continues),
+        (7, end, Continues),
+        (8, end + frames, Continues),
+        (8, end + frames + 1, Jumps),
+        (8, end - frames, Continues),
+        (9, end, Jumps),
+        (1, end, Jumps),
+        (8, 0, Jumps),
+        (1, 0, StartsAgain),
+        (1, end * 9, Jumps),
+    ] {
+        let body = fragment(sequence, time);
+        assert_eq!(
+            session.timeline("v", &body),
+            Some(expected),
+            "{sequence} {time}"
+        );
+        let mut start = SegmentStart::default();
+        let whole = body.iter().position(|b| start.push(&[*b]));
+        let read = &body[..=whole.expect("a moof")];
+        assert_eq!(start.bytes(), read);
+        assert_eq!(session.timeline("v", read), Some(expected));
+        assert_eq!(session.timeline("v", &read[..read.len() - 1]), None);
+    }
 }
 
 /// An open upload whose track keeps its header goes on in the new session.

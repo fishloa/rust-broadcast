@@ -21,18 +21,34 @@ const OTHER_SIZE: &str = "ts/h264/interlaced.ts";
 const HEVC: &str = "ts/hevc/main.ts";
 const VIDEO: &str = "video";
 const AUDIO: &str = "audio";
+const TEXT: &str = "text";
+const USER: &str = "encoder";
+const PASSWORD: &str = "secret";
 const CEILING: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(20);
-/// More than the three missed segments that tell a gone source.
-const LONG_STOP: Duration = Duration::from_secs(5);
-/// Less than that: the old source is not known to be gone yet.
-const QUICK_STOP: Duration = Duration::from_secs(1);
+/// More than the silence that tells a gone source.
+const LONG_STOP: Duration = Duration::from_secs(15);
+/// The old source is not known to be gone for a while yet.
+const QUICK_STOP: Duration = Duration::from_millis(100);
+const PACE: Duration = Duration::from_millis(400);
+const RETRY: Duration = Duration::from_millis(500);
 const SEGMENTS: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Style {
     RequestPerSegment,
     OpenPostPerTrack,
+    /// The audio track's `POST` is open and delivering before the video header
+    /// goes up, and until the video has been sent.
+    AudioFirst,
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct EncoderTrack {
@@ -75,6 +91,28 @@ impl EncoderTrack {
         build_media_segment(self.number, &[data]).expect("segment")
     }
 
+    /// One segment as chunks of one frame, each with its length in ticks.
+    fn frames(&mut self) -> Vec<(u64, Vec<u8>)> {
+        let target = u64::from(self.spec.timescale.get());
+        let mut frames = Vec::new();
+        let mut length = 0;
+        self.number += 1;
+        loop {
+            let sample = &self.samples[self.next % self.samples.len()];
+            if sample.flags.is_sync && length * 2 >= target {
+                return frames;
+            }
+            let ticks = duration(sample);
+            let one = std::slice::from_ref(sample);
+            let data = FragmentTrackData::new(self.spec.track_id, self.time, one);
+            let chunk = build_media_segment(self.number, &[data]).expect("chunk");
+            frames.push((ticks, chunk));
+            self.next += 1;
+            self.time += ticks;
+            length += ticks;
+        }
+    }
+
     fn header_path(&self) -> String {
         format!("/{}/init.mp4", self.id)
     }
@@ -99,13 +137,21 @@ impl Encoder {
     }
 
     fn track(id: &'static str, fixture: &str, start: u32) -> EncoderTrack {
-        let ts = test_fixtures::read(fixture);
-        let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
+        let file = test_fixtures::read(fixture);
+        let media = if fixture.ends_with(".ts") {
+            test_harness::collect::media_from_ts(&file[..]).expect("demux")
+        } else {
+            let mode = test_harness::collect::CollectMode::Seekable;
+            test_harness::collect::media_from_mp4(&file[..], mode).expect("demux")
+        };
         let movie_timescale = media.movie_timescale;
         let track = media
             .tracks
             .into_iter()
-            .find(|t| t.spec.config.is_video() == (id == VIDEO))
+            .find(|t| {
+                t.spec.config.is_video() == (id == VIDEO)
+                    && t.spec.config.is_audio() == (id == AUDIO)
+            })
             .expect("the fixture has the track");
         EncoderTrack {
             id,
@@ -172,7 +218,10 @@ impl Rig {
                 input: InputSpec::DashifIngest {
                     listen: ingest.to_string(),
                     publishing_point: "/".to_string(),
-                    auth: None,
+                    auth: Some(crate::config::OutputAuthSpec::Basic {
+                        username: USER.into(),
+                        password: PASSWORD.into(),
+                    }),
                     max_object_bytes: None,
                     body_timeout_secs: None,
                 },
@@ -225,6 +274,7 @@ impl Rig {
     async fn post(&self, path: &str, body: impl Into<reqwest::Body>) -> StatusCode {
         self.client
             .post(format!("{}{path}", self.ingest))
+            .basic_auth(USER, Some(PASSWORD))
             .body(body)
             .send()
             .await
@@ -245,27 +295,53 @@ impl Rig {
         self.post(&track.segment_path(), body).await
     }
 
-    /// The encoder starts, sends `segments` of each track and dies. Every
-    /// track runs by itself, as over a connection of its own (§6.2 item 7).
+    /// Post `track`'s header until it is taken, as §5.3 item 2 has a source do
+    /// after a 400.
+    async fn start_track(&self, track: &EncoderTrack) {
+        let deadline = tokio::time::Instant::now() + CEILING;
+        while self.post_header(track).await != 200 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the header of {} was never taken",
+                track.id
+            );
+            tokio::time::sleep(RETRY).await;
+        }
+    }
+
+    /// The encoder starts, sends `segments` of each track and dies.
     async fn run(&self, encoder: &mut Encoder, segments: usize, style: Style) {
+        self.send(encoder, segments, Duration::ZERO, style).await;
+    }
+
+    /// The encoder starts and sends a segment of each track every `pace`. Every
+    /// track runs by itself, as over a connection of its own (§6.2 item 7).
+    async fn send(&self, encoder: &mut Encoder, segments: usize, pace: Duration, style: Style) {
         self.post_mpd(encoder).await;
+        let audio_open = &tokio::sync::Semaphore::new(0);
+        let alone = encoder.tracks.len() == 1;
         let tracks = encoder.tracks.iter_mut().map(|track| async move {
-            assert_eq!(self.post_header(track).await, 200, "header of {}", track.id);
-            match style {
-                Style::RequestPerSegment => {
-                    for _ in 0..segments {
-                        assert_eq!(self.post_segment(track).await, 200, "{}", track.id);
-                    }
+            if style == Style::AudioFirst && track.id == VIDEO && !alone {
+                let _open = audio_open.acquire().await.unwrap();
+            }
+            self.start_track(track).await;
+            if style == Style::RequestPerSegment {
+                for _ in 0..segments {
+                    assert_eq!(self.post_segment(track).await, 200, "{}", track.id);
+                    tokio::time::sleep(pace).await;
                 }
-                Style::OpenPostPerTrack => {
-                    let (body, request) = self.open_post(track);
-                    for _ in 0..segments {
-                        body.send(track.segment().into()).unwrap();
-                    }
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    request.abort();
+                return;
+            }
+            let (body, request) = self.open_post(track);
+            let _dies = AbortOnDrop(request);
+            for _ in 0..segments {
+                body.send(track.segment().into()).unwrap();
+                tokio::time::sleep(pace.max(Duration::from_millis(50))).await;
+                if track.id == AUDIO {
+                    audio_open.add_permits(1);
                 }
             }
+            tokio::time::sleep(Duration::from_secs(1)).await;
         });
         futures_util::future::join_all(tracks).await;
     }
@@ -285,6 +361,7 @@ impl Rig {
         let request = self
             .client
             .post(format!("{}{}", self.ingest, track.segment_path()))
+            .basic_auth(USER, Some(PASSWORD))
             .body(reqwest::Body::wrap_stream(stream));
         let request = tokio::spawn(async move {
             let _ = request.send().await;
@@ -418,13 +495,13 @@ async fn plays_after(change: &Change, style: Style, stop: Duration) {
     tokio::time::sleep(stop).await;
 
     let mut second = Encoder::new(change.second.0, change.second.1, 200);
-    rig.run(&mut second, SEGMENTS, style).await;
-
-    let after = rig
-        .wait_for("media.m3u8", "the second session", |b| {
-            listed_after_the_discontinuity(b) >= 3
-        })
-        .await;
+    let old_map = maps(&before)[0];
+    let after = tokio::select! {
+        () = rig.send(&mut second, usize::MAX, PACE, style) => panic!("never ends"),
+        after = rig.wait_for("media.m3u8", &name, |b| {
+            !b.contains(old_map) && listed_after_the_discontinuity(b) >= 3
+        }) => after,
+    };
     assert_eq!(after.matches("#EXT-X-DISCONTINUITY\n").count(), 1, "{name}");
     let (old_maps, new_maps) = (maps(&before), maps(&after));
     assert_eq!((old_maps.len(), new_maps.len()), (1, 1), "{name}: {after}");
@@ -493,6 +570,15 @@ async fn every_change_plays_after_a_quick_restart_with_a_request_per_segment() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_change_plays_after_a_quick_restart_with_an_open_post_per_track() {
     every_change_plays(Style::OpenPostPerTrack, QUICK_STOP).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_change_plays_when_the_audio_starts_first() {
+    futures_util::future::join(
+        every_change_plays(Style::AudioFirst, QUICK_STOP),
+        every_change_plays(Style::AudioFirst, LONG_STOP),
+    )
+    .await;
 }
 
 /// The same encoder again: the session goes on, with no second init segment.
@@ -594,4 +680,227 @@ async fn an_open_upload_refuses_the_change() {
         })
         .await;
     assert_eq!(maps(&playlist).len(), 1, "{playlist}");
+}
+
+async fn still_the_first_session(rig: &Rig, sent: usize, what: &str) {
+    let playlist = rig
+        .wait_for("media.m3u8", what, |b| segments(b).len() + 2 >= sent)
+        .await;
+    assert_eq!(maps(&playlist).len(), 1, "{what}: {playlist}");
+    let master = rig.get("master.m3u8").await.expect("master");
+    assert!(master.contains("RESOLUTION=320x240"), "{what}: {master}");
+    assert!(!master.contains("hvc1"), "{what}: {master}");
+}
+
+async fn started(name: &str, encoder: &Encoder) -> Rig {
+    let rig = Rig::start(name).await;
+    rig.post_mpd(encoder).await;
+    for track in &encoder.tracks {
+        assert_eq!(rig.post_header(track).await, 200);
+    }
+    rig
+}
+
+/// Every segment in chunks of one frame, sent in real time.
+async fn send_frames(rig: &Rig, track: &mut EncoderTrack) {
+    let timescale = u64::from(track.spec.timescale.get());
+    let start = tokio::time::Instant::now();
+    let mut sent = 0;
+    let frames = track.frames();
+    let (body, request) = rig.open_post(track);
+    for (length, chunk) in frames {
+        body.send(chunk.into()).unwrap();
+        sent += length;
+        tokio::time::sleep_until(start + Duration::from_millis(sent * 1000 / timescale)).await;
+    }
+    drop(body);
+    request.await.unwrap();
+}
+
+/// A standby encoder with other settings that tries its MPD and header all the
+/// time, against one that stalls, for longer than its silence is waited for,
+/// too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_standby_does_not_take_over_a_stream_that_stalls() {
+    let stalls = [
+        (true, 0),
+        (true, 80),
+        (true, 500),
+        (true, 3500),
+        (false, 3500),
+        (false, 12_000),
+        (true, 12_000),
+    ];
+    let runs = stalls.map(|(frames, stall)| async move {
+        let what = format!("frames {frames}, stall {stall} ms");
+        let mut running = Encoder::new(AV, false, 100);
+        let rig = started("standby", &running).await;
+        let standby = Encoder::new(HEVC, true, 500);
+        let retries = async {
+            loop {
+                rig.post_mpd(&standby).await;
+                rig.post_header(&standby.tracks[0]).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let track = &mut running.tracks[0];
+        let source = async {
+            for n in 0..8 {
+                if n == 4 {
+                    tokio::time::sleep(Duration::from_millis(stall)).await;
+                }
+                if frames {
+                    send_frames(&rig, track).await;
+                } else {
+                    assert_eq!(rig.post_segment(track).await, 200, "{what}");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+        };
+        tokio::select! {
+            () = retries => {}
+            () = source => {}
+        }
+        still_the_first_session(&rig, 8, &what).await;
+    });
+    futures_util::future::join_all(runs).await;
+}
+
+/// Stray objects against a running stream, then the same encoder again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stray_manifests_and_headers_change_nothing() {
+    let own = Encoder::new(AV, false, 100).mpd();
+    let strays = [
+        own.replace(
+            "$RepresentationID$/init.mp4",
+            "$RepresentationID$/$Number$.m4s",
+        ),
+        own.replace("$RepresentationID$/init.mp4", "$RepresentationID$/106.m4s"),
+        own.replace(
+            "$RepresentationID$/init.mp4",
+            "$RepresentationID$/first.mp4",
+        ),
+        own.replace("Period id=\"1\"", "Period id=\"2\""),
+        own.replace("</Period>", "</Period><Period id=\"2\" start=\"PT9S\"/>"),
+        own.replace("\"video\"", "\"other\""),
+    ];
+    let runs = strays.map(|stray| async move {
+        let mut encoder = Encoder::new(AV, false, 100);
+        let rig = started("stray", &encoder).await;
+        for n in 0..6 {
+            assert_eq!(
+                rig.post_segment(&mut encoder.tracks[0]).await,
+                200,
+                "{stray}"
+            );
+            if n == 2 {
+                assert_eq!(rig.post("/live.mpd", stray.clone()).await, 200);
+            }
+        }
+        assert_eq!(rig.post("/live.mpd", stray.clone()).await, 200);
+        for wait in [1, 12] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            let mut again = Encoder::new(AV, false, 200 + u32::try_from(wait).unwrap() * 10);
+            rig.post_mpd(&again).await;
+            assert_eq!(rig.post_header(&again.tracks[0]).await, 200, "{stray}");
+            for _ in 0..3 {
+                assert_eq!(rig.post_segment(&mut again.tracks[0]).await, 200, "{stray}");
+            }
+        }
+        still_the_first_session(&rig, 12, &stray).await;
+    });
+    futures_util::future::join_all(runs).await;
+}
+
+/// The header before every segment, with the time it was made in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_time_stamp_in_the_header_is_not_a_change() {
+    let mut encoder = Encoder::new(AV, false, 100);
+    let rig = started("stamped", &encoder).await;
+    let track = &mut encoder.tracks[0];
+    for n in 0..8u8 {
+        let mut header = track.header();
+        let mvhd = header.windows(4).position(|w| w == b"mvhd").expect("mvhd");
+        header[mvhd + 15] = n;
+        assert_eq!(rig.post(&track.header_path(), header).await, 200);
+        assert_eq!(rig.post_segment(track).await, 200);
+    }
+    still_the_first_session(&rig, 8, "stamped").await;
+}
+
+/// An encoder that sends without waiting for any answer, its numbers and times
+/// from the beginning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_encoder_that_does_not_wait_for_answers() {
+    let mut first = Encoder::new(AV, false, 100);
+    let rig = started("no-wait", &first).await;
+    for _ in 0..SEGMENTS {
+        assert_eq!(rig.post_segment(&mut first.tracks[0]).await, 200);
+    }
+    tokio::time::sleep(QUICK_STOP).await;
+    let mut second = Encoder::new(HEVC, false, 0);
+    let (header, segments_sent) = {
+        let track = &mut second.tracks[0];
+        let (path, body) = (track.header_path(), track.header());
+        tokio::join!(rig.post(&path, body), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut statuses = Vec::new();
+            for _ in 0..SEGMENTS {
+                statuses.push(rig.post_segment(track).await.as_u16());
+            }
+            statuses
+        })
+    };
+    assert_eq!(header, 200);
+    assert_eq!(segments_sent, [200; SEGMENTS]);
+    let playlist = rig
+        .wait_for("media.m3u8", "the second encoder", |b| {
+            listed_after_the_discontinuity(b) >= 3
+        })
+        .await;
+    assert_eq!(maps(&playlist).len(), 1, "{playlist}");
+    let master = rig.get("master.m3u8").await.expect("master");
+    assert!(master.contains("hvc1"), "{master}");
+}
+
+/// A text track with one segment in all, against a standby with another text
+/// header; then a restart with another picture size.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sparse_text_track() {
+    let with_text = |video: &str, start| {
+        let mut encoder = Encoder::new(video, false, start);
+        let subtitle = "mp4/cmaf-av-subtitle/av-subtitle-frag.mp4";
+        encoder.tracks.push(Encoder::track(TEXT, subtitle, start));
+        encoder
+    };
+    let mut running = with_text(AV, 100);
+    let rig = started("text", &running).await;
+    let rival = Encoder::track(AUDIO, AV, 0).header();
+    assert_eq!(rig.post_segment(&mut running.tracks[1]).await, 200);
+    let standby = async {
+        loop {
+            let status = rig.post("/text/init.mp4", rival.clone()).await;
+            assert_eq!(status, 400);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let source = async {
+        for _ in 0..26 {
+            assert_eq!(rig.post_segment(&mut running.tracks[0]).await, 200);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::select! {
+        () = standby => {}
+        () = source => {}
+    }
+    still_the_first_session(&rig, 26, "text").await;
+
+    let mut second = with_text(OTHER_SIZE, 200);
+    rig.run(&mut second, SEGMENTS, Style::RequestPerSegment)
+        .await;
+    rig.wait_for("master.m3u8", "the second encoder", |b| {
+        b.contains("RESOLUTION=720x576")
+    })
+    .await;
 }
