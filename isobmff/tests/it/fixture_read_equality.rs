@@ -285,16 +285,18 @@ fn totals() -> Totals {
 /// samples. The `mapillary_tools` CAMM file (`fixtures/camm/camm-mapillary.mp4`)
 /// adds 1 file, 2 tracks and 12 samples (5 video, 7 CAMM). The one-frame clip
 /// (`fixtures/mp4/one-frame.mp4`, #5191) adds 1 file, 1 track and 1 sample; no
-/// existing file's result changed.
+/// existing file's result changed. The SVT-AV1 HDR10 clip
+/// (`fixtures/video/av1-hdr10/svtav1-hdr10-64x64.mp4`, #5283) adds 1 file,
+/// 1 track and 5 samples.
 const EXPECTED: Totals = Totals {
-    files: 610,
-    movie_reads: 610,
+    files: 611,
+    movie_reads: 611,
     item_reads: 27,
-    tracks: 488,
-    samples: 276_908,
+    tracks: 489,
+    samples: 276_913,
     items: 179,
     properties: 573,
-    digest: 4_238_364_468_205_655_961,
+    digest: 716_015_740_864_940_563,
 };
 
 #[test]
