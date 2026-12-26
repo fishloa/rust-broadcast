@@ -72,6 +72,12 @@ fn a_jump_is_not_a_spacing() {
 }
 
 #[test]
+fn steps_back_are_not_a_spacing() {
+    let samples = [(0, 30_000), (40, 21_000), (80, 12_000), (120, 24_000)];
+    assert_eq!(outcomes(&samples), [OK, JUMP, JUMP, JUMP]);
+}
+
+#[test]
 fn a_dense_clock_keeps_the_configured_limit() {
     let at_limit = [(0, 0), (500, 500), (1_000, 1_000), (1_000, 2_000)];
     assert_eq!(outcomes(&at_limit), [OK; 4]);
