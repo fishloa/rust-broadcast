@@ -878,7 +878,7 @@ def main():
           "//! The reference pages of the typed boxes, built into the documentation so they read on docs.rs.", ""]
     for name, f in mods:
         rs += [f'#[doc = include_str!("../docs/{f}")]', f"pub mod {name} {{}}", ""]
-    outs["isobmff/src/reference.rs"] = "\n".join(rs)
+    outs["isobmff/src/pages.rs"] = "\n".join(rs)
     stale = []
     for rel, new in outs.items():
         path = TARGET / rel

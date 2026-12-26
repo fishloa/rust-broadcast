@@ -651,7 +651,7 @@ jobs:
       # no_std statements, crate counts and the statements corrected in #4797.
       - name: README claims are consistent
         run: python3 tools/check-readme-claims.py
-      # isobmff/docs/BOXES.md and dvb-si/docs/TYPES.md (their pages and src/reference.rs) are
+      # isobmff/docs/BOXES.md and dvb-si/docs/TYPES.md (their pages and src/pages.rs) are
       # generated from the isobmff and dvb-si source; fails if a type, field
       # or code was added without regenerating. Pure Python, no cargo.
       - name: typed-coverage pages are current

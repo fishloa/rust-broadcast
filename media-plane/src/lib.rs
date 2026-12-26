@@ -7,6 +7,10 @@
 //! `broadcast-hls`. It opens no sockets and muxes no containers: `multimux`,
 //! `hls-runtime`, `rtsp-runtime` and the other runtimes build on it.
 //!
+//! # Reference pages
+//!
+//! - [`pages::coverage`]: media-plane
+//!
 //! # Quickstart
 //!
 //! Merge two byte sources into one bounded stream, then poll the merged
@@ -180,3 +184,14 @@ pub use trunk::{
     SampleCursor, SampleCursorItem, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk,
     TrunkConfig, TrunkLimits, TrunkWriter,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/COVERAGE.md")]
+    pub mod coverage {}
+}

@@ -20,6 +20,12 @@
 //! reported as a [`reader::Warning`], and unknown-size `Segment`/`Cluster`
 //! boundaries are found by sibling id.
 //!
+//! # Reference pages
+//!
+//! - [`pages::coverage`]: coverage by module
+//! - [`pages::standards`]: broadcast-matroska docs
+//! - [`pages::testing`]: how the crate is tested
+//!
 //! # Quickstart
 //!
 //! Walk a WebM file with the blocking driver, list its tracks and read every
@@ -144,3 +150,18 @@ pub use ebml::{ElementHeader, ElementId, VintSize};
 pub use error::{Error, Result};
 pub use limits::Limits;
 pub use matroska::Element;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/COVERAGE.md")]
+    pub mod coverage {}
+    #[doc = include_str!("../docs/README.md")]
+    pub mod standards {}
+    #[doc = include_str!("../docs/TESTING.md")]
+    pub mod testing {}
+}

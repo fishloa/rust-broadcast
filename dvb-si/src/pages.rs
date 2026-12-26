@@ -22,3 +22,15 @@ pub mod carousel {}
 
 #[doc = include_str!("../docs/CODED-VALUES.md")]
 pub mod coded_values {}
+
+#[doc = include_str!("../docs/STANDARDS.md")]
+pub mod standards {}
+
+#[doc = include_str!("../docs/NOT-TYPED.md")]
+pub mod not_typed {}
+
+#[doc = include_str!("../docs/GUIDE.md")]
+pub mod guide {}
+
+#[doc = include_str!("../docs/DESIGN.md")]
+pub mod design {}

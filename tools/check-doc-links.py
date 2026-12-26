@@ -243,23 +243,8 @@ RECORDS = ("docs/history/", "docs/release-notes/", "docs/superpowers/")
 WORKSPACE = "docs"
 DEBT: frozenset[str] = frozenset({
     "broadcast-client",
-    "broadcast-matroska",
-    "cc-data",
     "dash-runtime",
-    "dvb-ci",
-    "dvb-subtitle",
-    "dvb-tools",
-    "isobmff-tokio",
-    "media-plane",
     "multimux",
-    "playout-runtime",
-    "scte104",
-    "scte35-splice",
-    "ssai-runtime",
-    "timed-metadata",
-    "tombstones/mp4-emsg",
-    "tombstones/rtcp-packet",
-    "tombstones/tshttp-runtime",
     "transmux",
 })
 

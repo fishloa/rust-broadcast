@@ -205,14 +205,14 @@
 //!
 //! Every typed box, sample entry, item property, sample group and codec
 //! configuration record, with its Rust type, fields and standard, is listed in
-//! [`reference::index`], by area in [`reference::movie_and_tracks`],
-//! [`reference::sample_tables`], [`reference::fragments`],
-//! [`reference::encryption`], [`reference::metadata`],
-//! [`reference::metadata_tracks`], [`reference::still_images`],
-//! [`reference::quicktime`], [`reference::hint_and_delivery`],
-//! [`reference::other_boxes`], [`reference::sample_entries`],
-//! [`reference::codec_config`], [`reference::sample_groups`],
-//! [`reference::identifiers`] and [`reference::not_typed`]. The same pages are
+//! [`pages::index`], by area in [`pages::movie_and_tracks`],
+//! [`pages::sample_tables`], [`pages::fragments`],
+//! [`pages::encryption`], [`pages::metadata`],
+//! [`pages::metadata_tracks`], [`pages::still_images`],
+//! [`pages::quicktime`], [`pages::hint_and_delivery`],
+//! [`pages::other_boxes`], [`pages::sample_entries`],
+//! [`pages::codec_config`], [`pages::sample_groups`],
+//! [`pages::identifiers`] and [`pages::not_typed`]. The same pages are
 //! in the repository under `isobmff/docs/`, generated from the source.
 //!
 //! # Coverage evidence
@@ -315,7 +315,7 @@ pub mod plan;
 pub mod quicktime;
 pub mod reader;
 #[cfg(doc)]
-pub mod reference;
+pub mod pages;
 pub mod region;
 pub mod registered;
 pub mod registry;
