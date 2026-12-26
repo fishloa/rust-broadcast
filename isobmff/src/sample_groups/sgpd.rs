@@ -371,7 +371,9 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
         GROUPING_TYPE_TRIF => crate::nalu_config_ext::TileRegionGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Trif),
-        GROUPING_TYPE_RAP => VisualRandomAccessEntry::parse(bytes).ok().map(SgpdEntry::Rap),
+        GROUPING_TYPE_RAP => VisualRandomAccessEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Rap),
         GROUPING_TYPE_TELE => TemporalLevelEntry::parse(bytes).ok().map(SgpdEntry::Tele),
         GROUPING_TYPE_SAP => SAPEntry::parse(bytes).ok().map(SgpdEntry::Sap),
         GROUPING_TYPE_EDRP => EDrapEntry::parse(bytes).ok().map(SgpdEntry::Edrp),

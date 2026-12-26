@@ -43,8 +43,8 @@ const EDRP_HEADER_LEN: usize = 1;
 const EDRP_TYPE_BITS: u32 = 3;
 const EDRP_COUNT_BITS: u32 = 3;
 const EDRP_RESERVED_BITS: u32 = 2;
-const EDRP_TYPE_MAX: u8 = 7;
-const EDRP_COUNT_MAX: usize = 7;
+const EDRP_TYPE_MAX: u8 = (1 << EDRP_TYPE_BITS) - 1;
+const EDRP_COUNT_MAX: usize = (1 << EDRP_COUNT_BITS) - 1;
 /// One `ref_sap_or_edrap_idx_delta` entry.
 const EDRP_DELTA_LEN: usize = U16_LEN;
 
@@ -60,7 +60,9 @@ const RASH_SINGLE_LEN: usize = U16_LEN + U16_LEN;
 const RASH_POINT_LEN: usize = U32_LEN + U16_LEN;
 /// `maximum_bitrate` + `minimum_bitrate` + `discard_priority`.
 const RASH_TAIL_LEN: usize = U32_LEN + U32_LEN + 1;
-const RASH_ONE_POINT: u16 = 1;
+/// `operation_point_count` of a single-operation-point entry; the field is
+/// fixed 16 bits, so the literal occupies its 16-bit width.
+const RASH_SINGLE_POINT_COUNT: u16 = 0x0001;
 
 /// `num_groupings`.
 const ESGH_COUNT_LEN: usize = U32_LEN;
@@ -131,7 +133,8 @@ impl VisualRandomAccessEntry {
             .map_err(bit_err("rap num_leading_samples"))?;
         Ok(Self {
             num_leading_samples_known: known,
-            num_leading_samples: u8::try_from(count).map_err(|_| Error::InvalidInput("rap values"))?,
+            num_leading_samples: u8::try_from(count)
+                .map_err(|_| Error::InvalidInput("rap values"))?,
         })
     }
 
@@ -139,8 +142,11 @@ impl VisualRandomAccessEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, RAP_ENTRY_LEN, "VisualRandomAccessEntry")?;
         let mut bits = BitWriter::new(&mut buf[..RAP_ENTRY_LEN]);
-        bits.write_bool(self.num_leading_samples_known, "rap num_leading_samples_known")
-            .map_err(bit_err("rap num_leading_samples_known"))?;
+        bits.write_bool(
+            self.num_leading_samples_known,
+            "rap num_leading_samples_known",
+        )
+        .map_err(bit_err("rap num_leading_samples_known"))?;
         bits.write_bits(
             u64::from(self.num_leading_samples),
             RAP_LEADING_SAMPLES_BITS,
@@ -223,8 +229,12 @@ impl TemporalLevelEntry {
             "tele level_independently_decodable",
         )
         .map_err(bit_err("tele level_independently_decodable"))?;
-        bits.write_bits(u64::from(self.reserved), TELE_RESERVED_BITS, "tele reserved")
-            .map_err(bit_err("tele reserved"))?;
+        bits.write_bits(
+            u64::from(self.reserved),
+            TELE_RESERVED_BITS,
+            "tele reserved",
+        )
+        .map_err(bit_err("tele reserved"))?;
         Ok(TELE_ENTRY_LEN)
     }
 }
@@ -372,7 +382,9 @@ impl EDrapEntry {
     #[must_use]
     pub fn num_ref_sap_or_edrap_samples_minus1(&self) -> Option<u8> {
         let last = self.ref_sap_or_edrap_idx_deltas.len().checked_sub(1)?;
-        u8::try_from(last).ok().filter(|v| usize::from(*v) <= EDRP_COUNT_MAX)
+        u8::try_from(last)
+            .ok()
+            .filter(|v| usize::from(*v) <= EDRP_COUNT_MAX)
     }
 
     /// `ref_sap_or_edrap_idx_delta[i]`.
@@ -425,12 +437,20 @@ impl EDrapEntry {
                 "edrp needs one to eight referenced samples",
             ))?;
         let mut bits = BitWriter::new(&mut buf[..EDRP_HEADER_LEN]);
-        bits.write_bits(u64::from(self.edrap_type), EDRP_TYPE_BITS, "edrp edrap_type")
-            .map_err(bit_err("edrp edrap_type"))?;
+        bits.write_bits(
+            u64::from(self.edrap_type),
+            EDRP_TYPE_BITS,
+            "edrp edrap_type",
+        )
+        .map_err(bit_err("edrp edrap_type"))?;
         bits.write_bits(u64::from(count), EDRP_COUNT_BITS, "edrp count")
             .map_err(bit_err("edrp count"))?;
-        bits.write_bits(u64::from(self.reserved), EDRP_RESERVED_BITS, "edrp reserved")
-            .map_err(bit_err("edrp reserved"))?;
+        bits.write_bits(
+            u64::from(self.reserved),
+            EDRP_RESERVED_BITS,
+            "edrp reserved",
+        )
+        .map_err(bit_err("edrp reserved"))?;
         let mut writer = Writer::at(buf, EDRP_HEADER_LEN);
         for delta in &self.ref_sap_or_edrap_idx_deltas {
             writer.u16(*delta, "edrp ref_sap_or_edrap_idx_delta")?;
@@ -554,7 +574,7 @@ impl AlstEntry {
             sample_offsets.push(reader.u32("alst sample_offset")?);
         }
         let rest = reader.remaining();
-        if rest % ALST_RATE_LEN != 0 {
+        if !rest.is_multiple_of(ALST_RATE_LEN) {
             return Err(Error::InvalidInput(
                 "alst sample rate list is not whole pairs",
             ));
@@ -655,7 +675,7 @@ impl RateShareEntry {
         discard_priority: u8,
     ) -> Self {
         Self {
-            operation_point_count: RASH_ONE_POINT,
+            operation_point_count: RASH_SINGLE_POINT_COUNT,
             points: Vec::new(),
             target_rate_share: Some(target_rate_share),
             maximum_bitrate,
@@ -686,7 +706,7 @@ impl RateShareEntry {
     #[must_use]
     pub fn body_len(&self) -> usize {
         U16_LEN
-            + if self.operation_point_count == RASH_ONE_POINT {
+            + if self.operation_point_count == RASH_SINGLE_POINT_COUNT {
                 U16_LEN
             } else {
                 RASH_POINT_LEN * self.points.len()
@@ -703,7 +723,7 @@ impl RateShareEntry {
         if operation_point_count == 0 {
             return Err(Error::InvalidInput("rash operation_point_count is zero"));
         }
-        let (target_rate_share, points) = if operation_point_count == RASH_ONE_POINT {
+        let (target_rate_share, points) = if operation_point_count == RASH_SINGLE_POINT_COUNT {
             (Some(reader.u16("rash target_rate_share")?), Vec::new())
         } else {
             let count = usize::from(operation_point_count);
@@ -744,7 +764,7 @@ impl RateShareEntry {
         need_out(buf, need, "RateShareEntry")?;
         let mut writer = Writer::new(buf);
         writer.u16(self.operation_point_count, "rash operation_point_count")?;
-        if self.operation_point_count == RASH_ONE_POINT {
+        if self.operation_point_count == RASH_SINGLE_POINT_COUNT {
             let share = self.target_rate_share.ok_or(Error::InvalidInput(
                 "rash with one operation point needs target_rate_share",
             ))?;
@@ -812,7 +832,8 @@ impl EssentialDescriptionsHierarchyEntry {
         need_in(body, ESGH_COUNT_LEN, "esgh")?;
         let mut reader = Reader::at(body, 0);
         let num_groupings = reader.u32("esgh num_groupings")?;
-        let count = usize::try_from(num_groupings).map_err(|_| Error::InvalidInput("esgh count"))?;
+        let count =
+            usize::try_from(num_groupings).map_err(|_| Error::InvalidInput("esgh count"))?;
         crate::box_support::check_entry_count(
             reader.remaining(),
             ESGH_TYPE_LEN,
@@ -836,8 +857,12 @@ impl EssentialDescriptionsHierarchyEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len();
         need_out(buf, need, "EssentialDescriptionsHierarchyEntry")?;
-        if usize::try_from(self.num_groupings).ok() != Some(self.sample_group_description_types.len()) {
-            return Err(Error::InvalidInput("esgh num_groupings differs from the list"));
+        if usize::try_from(self.num_groupings).ok()
+            != Some(self.sample_group_description_types.len())
+        {
+            return Err(Error::InvalidInput(
+                "esgh num_groupings differs from the list",
+            ));
         }
         let mut writer = Writer::new(buf);
         writer.u32(self.num_groupings, "esgh num_groupings")?;

@@ -8,8 +8,8 @@ use isobmff::error::Error;
 use isobmff::image_groups::ImageGroupBody;
 use isobmff::item::{EntityGroupType, GroupId};
 use isobmff::sample_groups::{
-    AlstEntry, AlstSampleRate, EDrapEntry, EssentialDescriptionsHierarchyEntry, RateShareEntry,
-    RashOperationPoint, SAPEntry, SgpdEntry, T35SampleGroupEntry, TemporalLevelEntry,
+    AlstEntry, AlstSampleRate, EDrapEntry, EssentialDescriptionsHierarchyEntry, RashOperationPoint,
+    RateShareEntry, SAPEntry, SgpdEntry, T35SampleGroupEntry, TemporalLevelEntry,
     VisualRandomAccessEntry,
 };
 
@@ -50,8 +50,7 @@ fn parse_sgpd(
 
 #[test]
 fn rap_typed_from_hand_bytes_and_changed_field_changes_bytes() {
-    let entry =
-        VisualRandomAccessEntry::parse(&[0x85]).expect("rap");
+    let entry = VisualRandomAccessEntry::parse(&[0x85]).expect("rap");
     assert!(entry.num_leading_samples_known());
     assert_eq!(entry.num_leading_samples(), 5);
     assert_eq!(bytes_of(&entry), [0x85]);
@@ -93,7 +92,10 @@ fn sap_typed_from_hand_bytes_and_reserved_kept() {
     assert_eq!(entry.reserved(), 3);
     assert_eq!(entry.sap_type(), 6);
     assert_eq!(bytes_of(&entry), [0xB6]);
-    assert_ne!(bytes_of(&SAPEntry::new(true, 6)), bytes_of(&SAPEntry::new(true, 5)));
+    assert_ne!(
+        bytes_of(&SAPEntry::new(true, 6)),
+        bytes_of(&SAPEntry::new(true, 5))
+    );
 }
 
 #[test]
@@ -135,10 +137,7 @@ fn alst_typed_smallest_and_list() {
     assert_eq!(list.sample_offsets(), &[0x10, 0x20]);
     assert_eq!(
         list.sample_rates(),
-        &[
-            AlstSampleRate::new(1, 3),
-            AlstSampleRate::new(2, 5)
-        ]
+        &[AlstSampleRate::new(1, 3), AlstSampleRate::new(2, 5)]
     );
     assert_eq!(list.body_len(), 20);
     assert_eq!(
@@ -169,10 +168,7 @@ fn it35_typed_smallest_and_data() {
     assert!(data.complete_message_flag());
     assert_eq!(data.reserved(), 3);
     assert_eq!(data.itu_t_t35_data(), &[0xB5, 0x00, 0x31, 0x47, 0x01]);
-    assert_eq!(
-        bytes_of(&data),
-        [0x83, 0xB5, 0x00, 0x31, 0x47, 0x01]
-    );
+    assert_eq!(bytes_of(&data), [0x83, 0xB5, 0x00, 0x31, 0x47, 0x01]);
     let changed = T35SampleGroupEntry::new(true, vec![0xB5, 0x00, 0x31, 0x47, 0x02]);
     assert_ne!(bytes_of(&changed), bytes_of(&data));
     assert!(T35SampleGroupEntry::parse(&[]).is_err());
@@ -191,10 +187,7 @@ fn esgh_typed_smallest_and_list() {
     ])
     .expect("esgh");
     assert_eq!(list.num_groupings(), 2);
-    assert_eq!(
-        list.sample_group_description_types(),
-        &[*b"cenc", *b"stsd"]
-    );
+    assert_eq!(list.sample_group_description_types(), &[*b"cenc", *b"stsd"]);
     assert_eq!(
         bytes_of(&list),
         [0, 0, 0, 2, b'c', b'e', b'n', b'c', b's', b't', b's', b'd']
@@ -217,7 +210,9 @@ fn rash_typed_smallest_and_list() {
     assert_eq!(single.body_len(), 13);
     assert_eq!(
         bytes_of(&single),
-        [0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80]
+        [
+            0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80
+        ]
     );
     let list = RateShareEntry::parse(&[
         0x00, 0x02, 0x00, 0x00, 0x00, 0x64, 0x00, 0x50, 0x00, 0x00, 0x00, 0xa0, 0x00, 0x8c, 0x00,
@@ -263,12 +258,17 @@ fn rash_typed_smallest_and_list() {
     let sgpd = parse_sgpd(
         *b"rash",
         &[
-            &[0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80],
+            &[
+                0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80,
+            ],
             &[0x00, 0x01, 0x00, 0x32],
         ],
     );
     assert!(matches!(sgpd.entries[0], SgpdEntry::Rash(_)));
-    assert_eq!(sgpd.entries[1], SgpdEntry::Unknown(vec![0x00, 0x01, 0x00, 0x32]));
+    assert_eq!(
+        sgpd.entries[1],
+        SgpdEntry::Unknown(vec![0x00, 0x01, 0x00, 0x32])
+    );
 }
 
 #[test]
@@ -279,7 +279,9 @@ fn sgpd_holding_two_variable_length_entries_per_type() {
         *b"alst",
         &[
             &[0, 0, 0, 0],
-            &[0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00],
+            &[
+                0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00,
+            ],
         ],
     );
     assert!(matches!(alst.entries[0], SgpdEntry::Alst(_)));
@@ -287,7 +289,9 @@ fn sgpd_holding_two_variable_length_entries_per_type() {
     let rash = parse_sgpd(
         *b"rash",
         &[
-            &[0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80],
+            &[
+                0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80,
+            ],
             &[
                 0x00, 0x02, 0x00, 0x00, 0x00, 0x64, 0x00, 0x50, 0x00, 0x00, 0x00, 0xa0, 0x00, 0x8c,
                 0x00, 0x00, 0x00, 0xe1, 0x00, 0x00, 0x00, 0x50, 0x01,
@@ -331,7 +335,11 @@ fn forged_counts_allocate_nothing_and_stay_unknown() {
         (*b"edrp", alloc_edrp_forged()),
         (*b"rap ", alloc_rap_forged()),
     ];
-    let bodies_len: usize = bodies.iter().flat_map(|(_, b)| b.iter()).map(Vec::len).sum();
+    let bodies_len: usize = bodies
+        .iter()
+        .flat_map(|(_, b)| b.iter())
+        .map(Vec::len)
+        .sum();
     let before = test_alloc::ThreadCapped::<ALLOC_BUDGET>::live();
     test_alloc::ThreadCapped::<ALLOC_BUDGET>::reset_peak();
     for (code, forged) in &bodies {
@@ -351,7 +359,10 @@ fn forged_counts_allocate_nothing_and_stay_unknown() {
 }
 
 fn alloc_alst_forged() -> Vec<Vec<u8>> {
-    vec![vec![0xFF, 0xFF, 0x00, 0x01], vec![0xFF, 0xFF, 0x00, 0x01, 0x00, 0x00]]
+    vec![
+        vec![0xFF, 0xFF, 0x00, 0x01],
+        vec![0xFF, 0xFF, 0x00, 0x01, 0x00, 0x00],
+    ]
 }
 
 fn alloc_rash_forged() -> Vec<Vec<u8>> {
@@ -455,11 +466,11 @@ fn real_files_carry_typed_entries_written_back_identical() {
                 "{rel} has no {code:?} sgpd (expected {variant})"
             );
             for bytes in boxes {
-                let parsed = isobmff::sample_groups::SampleGroupDescriptionBox::parse(&bytes)
-                    .expect("sgpd");
+                let parsed =
+                    isobmff::sample_groups::SampleGroupDescriptionBox::parse(&bytes).expect("sgpd");
                 assert_eq!(bytes_of(&parsed), bytes, "{rel}");
                 assert!(
-                    parsed.entries.iter().all(|e| entry_is(&e, code)),
+                    parsed.entries.iter().all(|e| entry_is(e, code)),
                     "{rel}: entry not typed: {:?}",
                     parsed.entries
                 );
@@ -553,4 +564,32 @@ fn find_sgpd(data: &[u8], code: &[u8; 4], out: &mut Vec<Vec<u8>>) {
             _ => {}
         }
     }
+}
+
+#[test]
+fn preselection_group_built_from_fields_writes_its_flags_and_bytes() {
+    let group = isobmff::image_groups::PreselectionGroup::new()
+        .with_preselection_tag(b"p1".to_vec())
+        .with_selection_priority(7);
+    let box_ =
+        isobmff::item::EntityToGroupBox::new(EntityGroupType::Prsl, GroupId::new(2), vec![5])
+            .with_body(&ImageGroupBody::Preselection(group.clone()))
+            .expect("body");
+    let bytes = bytes_of(&box_);
+    // 8 header + 4 FullBox + 4 group_id + 4 count + 4 entity + "p1\0" (3) + 7 (1)
+    assert_eq!(bytes.len(), 28);
+    // flags: preselection_tag_present 0x001000 | selection_priority_present 0x002000.
+    assert_eq!(&bytes[9..12], &[0x00, 0x30, 0x00]);
+    assert_eq!(&bytes[24..], b"p1\0\x07");
+    let parsed = isobmff::item::EntityToGroupBox::parse(&bytes).expect("prsl");
+    assert_eq!(bytes_of(&parsed), bytes);
+    // Changing a field changes the bytes.
+    let changed = isobmff::image_groups::PreselectionGroup::new()
+        .with_preselection_tag(b"p1".to_vec())
+        .with_selection_priority(8);
+    let box2 =
+        isobmff::item::EntityToGroupBox::new(EntityGroupType::Prsl, GroupId::new(2), vec![5])
+            .with_body(&ImageGroupBody::Preselection(changed))
+            .expect("body");
+    assert_ne!(bytes_of(&box2), bytes);
 }

@@ -36,15 +36,9 @@ fn rap_entry_reads_and_writes_its_two_fields() {
     assert!(!entry.num_leading_samples_known());
     assert_eq!(entry.num_leading_samples(), 127);
     assert_eq!(bytes_of(&entry), vec![0x7F]);
-    assert_eq!(
-        bytes_of(&VisualRandomAccessEntry::new(true, 5)),
-        vec![0x85]
-    );
+    assert_eq!(bytes_of(&VisualRandomAccessEntry::new(true, 5)), vec![0x85]);
     // Changing a field changes the byte.
-    assert_eq!(
-        bytes_of(&VisualRandomAccessEntry::new(true, 6)),
-        vec![0x86]
-    );
+    assert_eq!(bytes_of(&VisualRandomAccessEntry::new(true, 6)), vec![0x86]);
     // Wrong width stays Unknown.
     assert!(VisualRandomAccessEntry::parse(&[]).is_err());
     assert!(VisualRandomAccessEntry::parse(&[0x00, 0x00]).is_err());
@@ -90,7 +84,10 @@ fn sap_entry_keeps_its_reserved_bits() {
     assert_eq!(entry.sap_type(), 6);
     assert_eq!(bytes_of(&entry), vec![0xB6]);
     assert_eq!(bytes_of(&SAPEntry::new(true, 4)), vec![0x84]);
-    assert_eq!(bytes_of(&SAPEntry::new(true, 4).with_reserved(3)), vec![0xB4]);
+    assert_eq!(
+        bytes_of(&SAPEntry::new(true, 4).with_reserved(3)),
+        vec![0xB4]
+    );
     assert!(SAPEntry::parse(&[]).is_err());
     assert!(SAPEntry::parse(&[0, 0]).is_err());
 }
@@ -158,14 +155,19 @@ fn alst_entry_reads_offsets_and_rate_pieces() {
     assert_eq!(bytes_of(&smallest), vec![0x00, 0x00, 0x00, 0x00]);
     // The real conformance file alst_hvc1.mp4: roll_count 2, offsets
     // 0x1b58 and 0, no rate pairs (12 bytes, default_length 12).
-    let real = AlstEntry::parse(&[0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    let real = AlstEntry::parse(&[
+        0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
     assert_eq!(real.roll_count(), 2);
     assert_eq!(real.first_output_sample(), 1);
     assert_eq!(real.sample_offsets(), &[0x1b58, 0]);
     assert!(real.sample_rates().is_empty());
     assert_eq!(
         bytes_of(&real),
-        vec![0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00]
+        vec![
+            0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00
+        ]
     );
     // A rate list that is not whole pairs is not this entry.
     assert!(AlstEntry::parse(&[0, 0, 0, 0, 0]).is_err());
@@ -194,13 +196,22 @@ fn esgh_entry_reads_its_grouping_list() {
         vec![0, 0, 0, 2, b'c', b'e', b'n', b'c', b's', b't', b's', b'd']
     );
     // One code.
-    let one = EssentialDescriptionsHierarchyEntry::parse(&[0, 0, 0, 1, b's', b't', b's', b'd']).unwrap();
+    let one =
+        EssentialDescriptionsHierarchyEntry::parse(&[0, 0, 0, 1, b's', b't', b's', b'd']).unwrap();
     assert_eq!(one.num_groupings(), 1);
     assert_eq!(bytes_of(&one), vec![0, 0, 0, 1, b's', b't', b's', b'd']);
     // A forged count is refused by the length check.
-    assert!(EssentialDescriptionsHierarchyEntry::parse(&[0xFF, 0xFF, 0xFF, 0xFF, b'c', b'e', b'n', b'c']).is_err());
+    assert!(
+        EssentialDescriptionsHierarchyEntry::parse(&[
+            0xFF, 0xFF, 0xFF, 0xFF, b'c', b'e', b'n', b'c'
+        ])
+        .is_err()
+    );
     // Trailing bytes after the list are not this entry.
-    assert!(EssentialDescriptionsHierarchyEntry::parse(&[0, 0, 0, 1, b's', b't', b's', b'd', 0]).is_err());
+    assert!(
+        EssentialDescriptionsHierarchyEntry::parse(&[0, 0, 0, 1, b's', b't', b's', b'd', 0])
+            .is_err()
+    );
 }
 
 #[test]
@@ -269,7 +280,9 @@ fn rash_entry_reads_single_and_multi_point() {
     assert_eq!(single.body_len(), 13);
     assert_eq!(
         bytes_of(&RateShareEntry::single(0x32, 0x80, 0x10, 0x80)),
-        vec![0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80]
+        vec![
+            0x00, 0x01, 0x00, 0x32, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x80
+        ]
     );
     // A zero point count is not valid.
     assert!(RateShareEntry::parse(&[0; 13]).is_err());
@@ -294,7 +307,10 @@ fn sgpd_box_holds_two_variable_length_rap_entries() {
         parsed.entries[0],
         SgpdEntry::Rap(VisualRandomAccessEntry::new(true, 5))
     );
-    assert_eq!(parsed.entries[1], SgpdEntry::Unknown(alloc::vec![0x0A, 0x7F]));
+    assert_eq!(
+        parsed.entries[1],
+        SgpdEntry::Unknown(alloc::vec![0x0A, 0x7F])
+    );
     let again = bytes_of(&parsed);
     assert_eq!(again, bytes);
 }
