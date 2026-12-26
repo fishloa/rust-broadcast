@@ -285,6 +285,7 @@ async fn a_refused_push_logs_neither_the_credentials_nor_the_stream_key() {
         .expect("the push ends when cancelled");
     let text = log.all_lines().join("\n");
     assert!(text.contains("rtsps://localhost"), "{text}");
+    assert!(text.contains("certificate"), "no cause named: {text}");
     for secret in [USER, PASSWORD, STREAM_KEY] {
         assert!(!text.contains(secret), "{secret} reached the log: {text}");
     }
