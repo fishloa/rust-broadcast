@@ -314,12 +314,12 @@ fn audio_that_comes_back_once_resumes_where_playback_was() {
 }
 
 /// The end of the picture reported at `t`, one every `period` ms in the decode
-/// order of B-frames.
-fn b_frames(t: i64, period: i64) -> Option<i64> {
-    const DISPLAYED: [i64; 5] = [0, 4, 2, 1, 3];
+/// order of B-frames, `first` pictures into a group at 0.
+fn b_frames(t: i64, period: i64, first: i64) -> Option<i64> {
+    const LATER: [i64; 5] = [0, 3, 0, -2, -1];
     let n = (t + 39) / period;
-    let place = DISPLAYED[usize::try_from(n % 5).expect("an index")];
-    ((n * period + 39) / 40 * 40 == t).then_some((n - n % 5 + place) * period)
+    let later = LATER[usize::try_from((n + first) % 5).expect("an index")];
+    ((n * period + 39) / 40 * 40 == t).then_some((n + later) * period)
 }
 
 /// The estimator follows the first track to report once all are there: here
@@ -331,7 +331,7 @@ fn steady_slow_video_with_b_frames_is_never_taken_for_a_jump() {
             for ahead in [900, 1_700, 2_500] {
                 let played = play(140, tracks, |track, t| match track {
                     SUBTITLES => None,
-                    id if id == video => b_frames(t, period).map(|end| ahead + end),
+                    id if id == video => b_frames(t, period, 0).map(|end| ahead + end),
                     _ => Some(500 + t),
                 });
                 let what = format!("{period} ms, {} registered, {ahead} ms ahead", tracks.len());
@@ -345,25 +345,22 @@ fn steady_slow_video_with_b_frames_is_never_taken_for_a_jump() {
 }
 
 #[test]
-fn video_that_slows_down_with_b_frames_starts_over_once_at_most() {
+fn video_that_slows_down_with_b_frames_is_never_taken_for_a_jump() {
     for period in [1_000, 1_500, 2_000, 3_000] {
-        for slows in [10_000, 31_000, 47_000] {
+        for first in 0..5 {
+            let slows = 10_000;
             let played = play(140, &[VIDEO, AUDIO], |track, t| match track {
-                VIDEO if t < slows => Some(740 + t),
-                VIDEO => b_frames(t - slows, period).map(|end| 740 + slows + end),
-                AUDIO => Some(500 + t),
+                VIDEO if t < slows => b_frames(t, 40, 0).map(|end| 740 + end),
+                VIDEO => b_frames(t - slows, period, first).map(|end| 740 + slows + end),
+                AUDIO => (t % 200 == 0).then_some(500 + t),
                 _ => None,
             });
             println!(
-                "{period} ms from {slows} ms: {} ms not played, {} restarts",
+                "{period} ms from picture {first}: {} ms not played, {} restarts",
                 played.unplayed, played.rebaselined
             );
-            assert!(
-                played.rebaselined <= 1,
-                "{period} {slows}: {}",
-                played.rebaselined
-            );
-            assert_eq!(played.state, State::Playing, "{period} {slows}");
+            assert_eq!(played.rebaselined, 0, "{period} {first}");
+            assert_eq!(played.state, State::Playing, "{period} {first}");
         }
     }
 }

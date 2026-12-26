@@ -180,8 +180,7 @@ struct Track {
     /// 27 MHz ticks.
     jumped: Option<i64>,
     /// Steps of the end in a row that were no longer than a jump, up to
-    /// [`DENSE_STEPS`]. A jump ends the row only after a long wait: video that has
-    /// slowed down would be seen to jump with each reordered picture.
+    /// [`DENSE_STEPS`]. A jump does not end the row.
     short_steps: u8,
 }
 
@@ -389,16 +388,15 @@ impl TrackSet {
         if step.is_zero() {
             return false;
         }
-        let waited = now.saturating_duration_since(t.seen_at);
         let allowed = if before(end, last) {
             discontinuity
         } else {
-            discontinuity.saturating_add(waited)
+            discontinuity.saturating_add(now.saturating_duration_since(t.seen_at))
         };
         let dense = t.short_steps >= DENSE_STEPS;
         if step <= discontinuity {
             t.short_steps = t.short_steps.saturating_add(1).min(DENSE_STEPS);
-        } else if !dense || step <= allowed || waited > discontinuity {
+        } else if !dense || step <= allowed {
             t.short_steps = 0;
         }
         let reordered = t.jumped.is_some() && step <= discontinuity && before(end, last);
