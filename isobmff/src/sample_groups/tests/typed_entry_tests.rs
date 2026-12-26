@@ -29,3 +29,4 @@ fn typed_entry_reads_fixed_layouts_at_their_declared_widths() {
     );
     assert_eq!(typed_entry(GROUPING_TYPE_ROLL, &[0]), None);
 }
+

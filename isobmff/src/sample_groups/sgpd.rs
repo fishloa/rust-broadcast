@@ -1,5 +1,7 @@
 use super::*;
 use broadcast_core::wire::Writer;
+use crate::sample_groups::gs_nalu::*;
+use crate::sample_groups::gs_rest::*;
 
 // SampleGroupDescriptionBox — sgpd (ISO/IEC 14496-12:2026 §8.9.3)
 // ---------------------------------------------------------------------------
@@ -103,6 +105,54 @@ pub enum SgpdEntry {
     Esgh(EssentialDescriptionsHierarchyEntry),
     /// RateShareEntry for `'rash'` (§10.2).
     Rash(RateShareEntry),
+    /// CleanApertureEntry for `'casg'` (§10.10.2).
+    Casg(CleanApertureEntry),
+    /// VisualDRAPEntry for `'drap'` (§10.8.2).
+    Drap(VisualDrapEntry),
+    /// PixelAspectRatioEntry for `'pasr'` (§10.9.2).
+    Pasr(PixelAspectRatioEntry),
+    /// SampleToMetadataItemEntry for `'stmi'` (§10.7.2).
+    Stmi(SampleToMetadataItemEntry),
+    /// AvcSubSequenceEntry for `'avss'` (ISO/IEC 14496-15:2017 5.4.7.2).
+    Avss(AvcSubSequenceEntry),
+    /// AvcLayerEntry for `'avll'` (ISO/IEC 14496-15:2017 5.4.7.3).
+    Avll(AvcLayerEntry),
+    /// SyncSampleEntry for `'sync'` (ISO/IEC 14496-15:2017 8.4.4).
+    Sync(SyncSampleEntry),
+    /// TemporalLayerEntry for `'tscl'` (ISO/IEC 14496-15:2017 8.4.5).
+    Tscl(TemporalLayerEntry),
+    /// TemporalSubLayerEntry for `'tsas'` (ISO/IEC 14496-15:2017 8.4.6).
+    Tsas(TemporalSubLayerEntry),
+    /// StepwiseTemporalLayerEntry for `'stsa'` (ISO/IEC 14496-15:2017 8.4.7).
+    Stsa(StepwiseTemporalLayerEntry),
+    /// LhvcExternalBaseLayerInfo for `'lbli'` (ISO/IEC 14496-15:2017 9.6.1).
+    Lbli(LhvcExternalBaseLayerInfo),
+    /// LayerInfoGroupEntry for `'linf'` (ISO/IEC 14496-15:2017 9.6.3).
+    Linf(LayerInfoGroupEntry),
+    /// NaluMapEntry for `'nalm'` (ISO/IEC 14496-15:2017 10.2).
+    Nalm(NaluMapEntry),
+    /// ScalableGroupEntry for `'scif'` (ISO/IEC 14496-15:2017 Annex B.2.11.2).
+    Scif(ScalableGroupEntry),
+    /// MultiviewGroupEntry for `'mvif'` (ISO/IEC 14496-15:2017 Annex B.2.11.3).
+    Mvif(MultiviewGroupEntry),
+    /// ScalableNaluMapEntry for `'scnm'` (ISO/IEC 14496-15:2017 Annex B.3.2).
+    Scnm(ScalableNaluMapEntry),
+    /// DecodeRetimingEntry for `'dtrt'` (ISO/IEC 14496-15:2017 Annex B.4.2).
+    Dtrt(DecodeRetimingEntry),
+    /// ViewPriorityEntry for `'vipr'` (ISO/IEC 14496-15:2017 Annex B.5.2).
+    Vipr(ViewPriorityEntry),
+    /// Av1ForwardKeyFrameSampleGroupEntry for `'av1f'` (AV1 ISOBMFF binding 2.5).
+    Av1f(Av1ForwardKeyFrameSampleGroupEntry),
+    /// Av1MultiFrameSampleGroupEntry for `'av1m'` (AV1 ISOBMFF binding 2.6).
+    Av1m(Av1MultiFrameSampleGroupEntry),
+    /// Av1SwitchFrameSampleGroupEntry for `'av1s'` (AV1 ISOBMFF binding 2.7).
+    Av1s(Av1SwitchFrameSampleGroupEntry),
+    /// Av1MetadataSampleGroupEntry for `'av1M'` (AV1 ISOBMFF binding 2.8).
+    Av1Meta(Av1MetadataSampleGroupEntry),
+    /// PssAnnexGSampleGroupEntry for `'3gag'` (ETSI TS 126 244 9.2.1).
+    Gag3g(PssAnnexGSampleGroupEntry),
+    /// VideoHrdSampleGroupEntry for `'avcb'` (ETSI TS 126 244 9.2.2).
+    Avcb(VideoHrdSampleGroupEntry),
     /// Raw bytes for any grouping type not specifically handled.
     Unknown(Vec<u8>),
 }
@@ -156,6 +206,30 @@ impl SgpdEntry {
             Self::It35(value) => value.body_len(),
             Self::Esgh(value) => value.body_len(),
             Self::Rash(value) => value.body_len(),
+            Self::Casg(value) => value.encoded_len(),
+            Self::Drap(value) => value.encoded_len(),
+            Self::Pasr(value) => value.encoded_len(),
+            Self::Stmi(value) => value.encoded_len(),
+            Self::Avss(value) => value.encoded_len(),
+            Self::Avll(value) => value.encoded_len(),
+            Self::Sync(value) => value.encoded_len(),
+            Self::Tscl(value) => value.encoded_len(),
+            Self::Tsas(_) => 0,
+            Self::Stsa(_) => 0,
+            Self::Lbli(value) => value.encoded_len(),
+            Self::Linf(value) => value.encoded_len(),
+            Self::Nalm(value) => value.encoded_len(),
+            Self::Scif(value) => value.body_len().unwrap_or(0),
+            Self::Mvif(value) => value.body_len().unwrap_or(0),
+            Self::Scnm(value) => value.encoded_len(),
+            Self::Dtrt(value) => value.encoded_len(),
+            Self::Vipr(value) => value.encoded_len(),
+            Self::Av1f(value) => value.encoded_len(),
+            Self::Av1m(_) => 0,
+            Self::Av1s(_) => 0,
+            Self::Av1Meta(_) => 0,
+            Self::Gag3g(value) => value.encoded_len(),
+            Self::Avcb(value) => value.encoded_len(),
             Self::Unknown(v) => v.len(),
         }
     }
@@ -238,6 +312,26 @@ impl SgpdEntry {
             Self::It35(value) => put_entry(&mut writer, value, need)?,
             Self::Esgh(value) => put_entry(&mut writer, value, need)?,
             Self::Rash(value) => put_entry(&mut writer, value, need)?,
+            Self::Casg(value) => put_entry(&mut writer, value, need)?,
+            Self::Drap(value) => put_entry(&mut writer, value, need)?,
+            Self::Pasr(value) => put_entry(&mut writer, value, need)?,
+            Self::Stmi(value) => put_entry(&mut writer, value, need)?,
+            Self::Avss(value) => put_entry(&mut writer, value, need)?,
+            Self::Avll(value) => put_entry(&mut writer, value, need)?,
+            Self::Sync(value) => put_entry(&mut writer, value, need)?,
+            Self::Tscl(value) => put_entry(&mut writer, value, need)?,
+            Self::Tsas(_) | Self::Stsa(_) | Self::Av1m(_) | Self::Av1s(_) | Self::Av1Meta(_) => {}
+            Self::Lbli(value) => put_entry(&mut writer, value, need)?,
+            Self::Linf(value) => put_entry(&mut writer, value, need)?,
+            Self::Nalm(value) => put_entry(&mut writer, value, need)?,
+            Self::Scif(value) => put_entry(&mut writer, value, need)?,
+            Self::Mvif(value) => put_entry(&mut writer, value, need)?,
+            Self::Scnm(value) => put_entry(&mut writer, value, need)?,
+            Self::Dtrt(value) => put_entry(&mut writer, value, need)?,
+            Self::Vipr(value) => put_entry(&mut writer, value, need)?,
+            Self::Av1f(value) => put_entry(&mut writer, value, need)?,
+            Self::Gag3g(value) => put_entry(&mut writer, value, need)?,
+            Self::Avcb(value) => put_entry(&mut writer, value, need)?,
             Self::Unknown(v) => writer.bytes(v, "sgpd entry")?,
         }
         Ok(writer.position())
@@ -365,6 +459,30 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
             .ok()
             .map(SgpdEntry::Esgh),
         GROUPING_TYPE_RASH => RateShareEntry::parse(bytes).ok().map(SgpdEntry::Rash),
+        GROUPING_TYPE_CASG => CleanApertureEntry::parse(bytes).ok().map(SgpdEntry::Casg),
+        GROUPING_TYPE_DRAP => VisualDrapEntry::parse(bytes).ok().map(SgpdEntry::Drap),
+        GROUPING_TYPE_PASR => PixelAspectRatioEntry::parse(bytes).ok().map(SgpdEntry::Pasr),
+        GROUPING_TYPE_STMI => SampleToMetadataItemEntry::parse(bytes).ok().map(SgpdEntry::Stmi),
+        GROUPING_TYPE_AVSS => AvcSubSequenceEntry::parse(bytes).ok().map(SgpdEntry::Avss),
+        GROUPING_TYPE_AVLL => AvcLayerEntry::parse(bytes).ok().map(SgpdEntry::Avll),
+        GROUPING_TYPE_SYNC => SyncSampleEntry::parse(bytes).ok().map(SgpdEntry::Sync),
+        GROUPING_TYPE_TSCL => TemporalLayerEntry::parse(bytes).ok().map(SgpdEntry::Tscl),
+        GROUPING_TYPE_TSAS => TemporalSubLayerEntry::parse(bytes).ok().map(SgpdEntry::Tsas),
+        GROUPING_TYPE_STSA => StepwiseTemporalLayerEntry::parse(bytes).ok().map(SgpdEntry::Stsa),
+        GROUPING_TYPE_LBLI => LhvcExternalBaseLayerInfo::parse(bytes).ok().map(SgpdEntry::Lbli),
+        GROUPING_TYPE_LINF => LayerInfoGroupEntry::parse(bytes).ok().map(SgpdEntry::Linf),
+        GROUPING_TYPE_NALM => NaluMapEntry::parse(bytes).ok().map(SgpdEntry::Nalm),
+        GROUPING_TYPE_SCIF => ScalableGroupEntry::parse(bytes).ok().map(SgpdEntry::Scif),
+        GROUPING_TYPE_MVIF => MultiviewGroupEntry::parse(bytes).ok().map(SgpdEntry::Mvif),
+        GROUPING_TYPE_SCNM => ScalableNaluMapEntry::parse(bytes).ok().map(SgpdEntry::Scnm),
+        GROUPING_TYPE_DTRT => DecodeRetimingEntry::parse(bytes).ok().map(SgpdEntry::Dtrt),
+        GROUPING_TYPE_VIPR => ViewPriorityEntry::parse(bytes).ok().map(SgpdEntry::Vipr),
+        GROUPING_TYPE_AV1F => Av1ForwardKeyFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1f),
+        GROUPING_TYPE_AV1M => Av1MultiFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1m),
+        GROUPING_TYPE_AV1S => Av1SwitchFrameSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1s),
+        GROUPING_TYPE_AV1_META => Av1MetadataSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Av1Meta),
+        GROUPING_TYPE_3GAG => PssAnnexGSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Gag3g),
+        GROUPING_TYPE_AVCB => VideoHrdSampleGroupEntry::parse(bytes).ok().map(SgpdEntry::Avcb),
         _ => None,
     }
 }

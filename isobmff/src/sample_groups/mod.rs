@@ -158,6 +158,54 @@ pub const GROUPING_TYPE_IT35: u32 = u32::from_be_bytes(*b"it35");
 pub const GROUPING_TYPE_ESGH: u32 = u32::from_be_bytes(*b"esgh");
 /// Grouping type `'rash'` (RateShareEntry) — ISO/IEC 14496-12:2026 §10.2.
 pub const GROUPING_TYPE_RASH: u32 = u32::from_be_bytes(*b"rash");
+/// Grouping type `'casg'` (CleanApertureEntry) — ISO/IEC 14496-12:2026 §10.10.
+pub const GROUPING_TYPE_CASG: u32 = u32::from_be_bytes(*b"casg");
+/// Grouping type `'drap'` (VisualDRAPEntry) — ISO/IEC 14496-12:2026 §10.8.
+pub const GROUPING_TYPE_DRAP: u32 = u32::from_be_bytes(*b"drap");
+/// Grouping type `'pasr'` (PixelAspectRatioEntry) — ISO/IEC 14496-12:2026 §10.9.
+pub const GROUPING_TYPE_PASR: u32 = u32::from_be_bytes(*b"pasr");
+/// Grouping type `'stmi'` (SampleToMetadataItemEntry) — ISO/IEC 14496-12:2026 §10.7.
+pub const GROUPING_TYPE_STMI: u32 = u32::from_be_bytes(*b"stmi");
+/// Grouping type `'avss'` (AVCSubSequenceEntry) — ISO/IEC 14496-15:2017 5.4.7.2.
+pub const GROUPING_TYPE_AVSS: u32 = u32::from_be_bytes(*b"avss");
+/// Grouping type `'avll'` (AVCLayerEntry) — ISO/IEC 14496-15:2017 5.4.7.3.
+pub const GROUPING_TYPE_AVLL: u32 = u32::from_be_bytes(*b"avll");
+/// Grouping type `'sync'` (SyncSampleEntry) — ISO/IEC 14496-15:2017 8.4.4.
+pub const GROUPING_TYPE_SYNC: u32 = u32::from_be_bytes(*b"sync");
+/// Grouping type `'tscl'` (TemporalLayerEntry) — ISO/IEC 14496-15:2017 8.4.5.
+pub const GROUPING_TYPE_TSCL: u32 = u32::from_be_bytes(*b"tscl");
+/// Grouping type `'tsas'` (TemporalSubLayerEntry) — ISO/IEC 14496-15:2017 8.4.6.
+pub const GROUPING_TYPE_TSAS: u32 = u32::from_be_bytes(*b"tsas");
+/// Grouping type `'stsa'` (StepwiseTemporalLayerEntry) — ISO/IEC 14496-15:2017 8.4.7.
+pub const GROUPING_TYPE_STSA: u32 = u32::from_be_bytes(*b"stsa");
+/// Grouping type `'lbli'` (LhvcExternalBaseLayerInfo) — ISO/IEC 14496-15:2017 9.6.1.
+pub const GROUPING_TYPE_LBLI: u32 = u32::from_be_bytes(*b"lbli");
+/// Grouping type `'linf'` (LayerInfoGroupEntry) — ISO/IEC 14496-15:2017 9.6.3.
+pub const GROUPING_TYPE_LINF: u32 = u32::from_be_bytes(*b"linf");
+/// Grouping type `'nalm'` (NaluMapEntry) — ISO/IEC 14496-15:2017 10.2.
+pub const GROUPING_TYPE_NALM: u32 = u32::from_be_bytes(*b"nalm");
+/// Grouping type `'scif'` (ScalableGroupEntry) — ISO/IEC 14496-15:2017 Annex B.2.11.2.
+pub const GROUPING_TYPE_SCIF: u32 = u32::from_be_bytes(*b"scif");
+/// Grouping type `'mvif'` (MultiviewGroupEntry) — ISO/IEC 14496-15:2017 Annex B.2.11.3.
+pub const GROUPING_TYPE_MVIF: u32 = u32::from_be_bytes(*b"mvif");
+/// Grouping type `'scnm'` (ScalableNaluMapEntry) — ISO/IEC 14496-15:2017 Annex B.3.2.
+pub const GROUPING_TYPE_SCNM: u32 = u32::from_be_bytes(*b"scnm");
+/// Grouping type `'dtrt'` (DecodeRetimingEntry) — ISO/IEC 14496-15:2017 Annex B.4.2.
+pub const GROUPING_TYPE_DTRT: u32 = u32::from_be_bytes(*b"dtrt");
+/// Grouping type `'vipr'` (ViewPriorityEntry) — ISO/IEC 14496-15:2017 Annex B.5.2.
+pub const GROUPING_TYPE_VIPR: u32 = u32::from_be_bytes(*b"vipr");
+/// Grouping type `'av1f'` (AV1ForwardKeyFrameSampleGroupEntry) — AV1 ISOBMFF binding 2.5.
+pub const GROUPING_TYPE_AV1F: u32 = u32::from_be_bytes(*b"av1f");
+/// Grouping type `'av1m'` (AV1MultiFrameSampleGroupEntry) — AV1 ISOBMFF binding 2.6.
+pub const GROUPING_TYPE_AV1M: u32 = u32::from_be_bytes(*b"av1m");
+/// Grouping type `'av1s'` (AV1SwitchFrameSampleGroupEntry) — AV1 ISOBMFF binding 2.7.
+pub const GROUPING_TYPE_AV1S: u32 = u32::from_be_bytes(*b"av1s");
+/// Grouping type `'av1M'` (AV1MetadataSampleGroupEntry) — AV1 ISOBMFF binding 2.8.
+pub const GROUPING_TYPE_AV1_META: u32 = u32::from_be_bytes(*b"av1M");
+/// Grouping type `'3gag'` (3GPP PSS Annex G sample group) — ETSI TS 126 244 9.2.1.
+pub const GROUPING_TYPE_3GAG: u32 = u32::from_be_bytes(*b"3gag");
+/// Grouping type `'avcb'` (video HRD sample group) — ETSI TS 126 244 9.2.2.
+pub const GROUPING_TYPE_AVCB: u32 = u32::from_be_bytes(*b"avcb");
 
 /// Bytes of an `'eqiv'` entry: `time_offset` + `timescale_multiplier`.
 const EQIV_ENTRY_LEN: usize = 4;
@@ -179,6 +227,8 @@ const SECOND_U16_OFFSET: usize = core::mem::size_of::<u16>();
 // ---------------------------------------------------------------------------
 
 mod group_entries;
+mod gs_nalu;
+mod gs_rest;
 mod mapping;
 mod prft;
 mod sbgp;
@@ -186,6 +236,8 @@ mod sgpd;
 mod subs;
 mod subs_v2;
 pub use group_entries::*;
+pub use gs_nalu::*;
+pub use gs_rest::*;
 pub use mapping::*;
 pub use prft::*;
 pub use sbgp::*;
