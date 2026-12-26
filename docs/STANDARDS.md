@@ -250,7 +250,7 @@ standards text is in the public tree.
 | ISO/IEC 13818-1 = ITU-T H.222.0 | `private/specs-verified/mpeg/mpeg-ts/`, `private/specs-verified/mpeg/mpeg-pes/tables/iso_13818_1/2-21-pes-packet.md/`, `private/specs-verified/mpeg/mpeg-ps/tables/iso_13818_1/`, `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md` |
 | ISO/IEC 13818-6 | `private/specs-verified/dvb/dvb-si/text/iso_13818_6/` |
 | ISO/IEC 14496-12:2026 | `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` |
-| ISO/IEC 14496-15:2017 | `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-avc-hevc-config.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-format.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-groups.md`, `private/specs-verified/mpeg/transmux/codec/avcC-hvcC-14496-15.md`, `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md` |
+| ISO/IEC 14496-15:2017 | `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-avc-hevc-config.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-format.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-tiles-lhevc.md`, `private/specs/iso_iec_14496-15_nal_file_format_2017.pdf` (sample group entries: pages 32-34, 83-87, 98, 102-106, 133-138), `private/specs-verified/mpeg/transmux/codec/avcC-hvcC-14496-15.md`, `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md` |
 | ISO/IEC 23008-12:2025 and Amendment 1 | `private/specs-verified/mpeg/heif/` |
 | ISO/IEC 23000-22 | `private/specs-verified/de-facto/isobmff/miaf-v3c-identifiers.md` |
 | ISO/IEC 23090-10 | `private/specs-verified/de-facto/isobmff/miaf-v3c-identifiers.md` |

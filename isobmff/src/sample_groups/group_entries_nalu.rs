@@ -1,15 +1,15 @@
 //! Sample-group description entries of ISO/IEC 14496-15:2017, typed field by
 //! field.
 //!
-//! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-groups.md`
-//! (transcribed from `private/specs/iso_iec_14496-15_nal_file_format_2017.pdf`)
-//! for the AVC sub-sequence and layer entries (5.4.7.2.2 `avss`, 5.4.7.3.2
-//! `avll`), the HEVC temporal and sync entries (8.4.4.2 `sync`, 8.4.5.2 `tscl`,
-//! 8.4.6.2 `tsas`, 8.4.7.2 `stsa`), the L-HEVC external base layer
-//! (9.6.1.2 `lbli`), NAL unit map (10.2.2 `nalm`), tile region (10.3.2
-//! `trif`) and layer information (9.6.3.2 `linf`) entries, and the Annex B SVC,
-//! MVC and MVD sample groups (B.2.11.2 `scif`, B.2.11.3 `mvif`, B.3.2 `scnm`,
-//! B.4.2 `dtrt`, B.5.2 `vipr`).
+//! Source: `private/specs/iso_iec_14496-15_nal_file_format_2017.pdf` (read
+//! from the rendered pages) for the AVC sub-sequence and layer entries
+//! (5.4.7.2.2 `avss` p32-33, 5.4.7.3.2 `avll` p34), the HEVC temporal and sync
+//! entries (8.4.4.2 `sync` p83, 8.4.5.2 `tscl` p84, 8.4.6.2 `tsas` p85, 8.4.7.2
+//! `stsa` p86), the L-HEVC external base layer (9.6.1.2 `lbli` p98), layer
+//! information (9.6.3.2 `linf` p102), NAL unit map (10.2.2 `nalm` p104), tile
+//! region (10.3.2 `trif` p105), and the Annex B SVC, MVC and MVD sample groups
+//! (B.2.11.2 `scif` p133, B.2.11.3 `mvif` p135, B.3.2 `scnm` p136, B.4.2
+//! `dtrt` p137, B.5.2 `vipr` p137-138).
 //!
 //! `aud `, `eob `, `eos ` and `pase` are not in the 2017 edition and stay
 //! `SgpdEntry::Unknown`.

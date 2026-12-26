@@ -4,9 +4,10 @@
 //! byte-exact write, a body outside its clause staying `Unknown`, forged
 //! counts allocating nothing, and the real files that carry them.
 //!
-//! Expected bytes are worked out by hand from the clause (the transcription
-//! `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-groups.md`
-//! and the 14496-12:2026 transcription) or taken from a real file.
+//! Expected bytes are worked out by hand from the clause
+//! (`private/specs/iso_iec_14496-15_nal_file_format_2017.pdf` read from the
+//! rendered pages, and the 14496-12:2026 transcription) or taken from a real
+//! file.
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::error::Error;
