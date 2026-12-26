@@ -504,7 +504,7 @@ mod tests {
         ]);
         let mut left = Vec::new();
         for at in 0..300 {
-            let wrong = if at < 50 { at } else { at + 300 };
+            let wrong = if at < 50 { at } else { at - 300 };
             assert_eq!(rig.at(FIRST, f64::from(wrong), true), 0);
             assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
             if !(100..200).contains(&at) {
@@ -516,6 +516,18 @@ mod tests {
         }
         assert_eq!(left, [(220, 10_000)]);
         assert_eq!(rig.track(SECOND).level_us(), rig.track(VIDEO).level_us());
+    }
+
+    /// Nothing says how far it is ahead before the other one starts.
+    #[test]
+    fn a_track_that_started_first_is_ahead_by_what_it_is_once_the_other_plays() {
+        let mut rig = Rig::new();
+        rig.one(AUDIO, 1_000..1_100);
+        for at in 1_100..1_900 {
+            assert_eq!(rig.at(VIDEO, f64::from(at), true), 0);
+            let stamp = if at < 1_200 { at } else { at + 300 };
+            assert_eq!(rig.at(AUDIO, f64::from(stamp), true), 0, "{at}");
+        }
     }
 
     #[test]
