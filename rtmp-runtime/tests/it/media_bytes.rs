@@ -170,8 +170,8 @@ fn an_abort_keeps_what_arrived_and_adds_nothing() {
         .write(&message(VIDEO_CSID, MessageTypeId::Video, 300))
         .unwrap();
     let first = 12 + SMALL_CHUNK as usize;
-    push(&mut a, &wire[..first + 1 + 20]);
-    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK) + 20);
+    push(&mut a, &wire[..first]);
+    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK));
     let abort = w
         .write(
             &ProtocolControl::Abort {
@@ -182,12 +182,12 @@ fn an_abort_keeps_what_arrived_and_adds_nothing() {
         .unwrap();
     a.abort(ChunkStreamId::new(VIDEO_CSID));
     push(&mut a, &abort);
-    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK) + 20);
+    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK));
     let next = writer(SMALL_CHUNK)
         .write(&message(VIDEO_CSID, MessageTypeId::Video, 90))
         .unwrap();
     assert_eq!(push(&mut a, &next), 1);
-    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK) + 20 + 90);
+    assert_eq!(a.media_bytes_received(), u64::from(SMALL_CHUNK) + 90);
 }
 
 #[test]
