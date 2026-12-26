@@ -22,8 +22,12 @@ fn window(bytes: usize) -> NonZeroUsize {
     NonZeroUsize::new(bytes).expect("window")
 }
 
+type SharedBytes = Rc<RefCell<Vec<u8>>>;
+
 fn pattern(len: usize) -> Vec<u8> {
-    (0..len).map(|i| u8::try_from(i % 251).expect("byte")).collect()
+    (0..len)
+        .map(|i| u8::try_from(i % 251).expect("byte"))
+        .collect()
 }
 
 #[derive(Default)]
@@ -40,7 +44,7 @@ struct Counting {
 }
 
 impl Counting {
-    fn new(data: Vec<u8>) -> (Self, Rc<RefCell<Vec<u8>>>, Rc<RefCell<Calls>>) {
+    fn new(data: Vec<u8>) -> (Self, SharedBytes, Rc<RefCell<Calls>>) {
         let data = Rc::new(RefCell::new(data));
         let calls = Rc::new(RefCell::new(Calls::default()));
         (
@@ -172,7 +176,10 @@ fn a_backward_seek_outside_the_window_refills_it() {
     assert_eq!(chunk.to_vec(), pattern(FILE_LEN)[10..][..SAMPLE]);
     file.seek(SeekFrom::Current(-5)).expect("seek");
     file.read_exact(&mut chunk).expect("read");
-    assert_eq!(chunk.to_vec(), pattern(FILE_LEN)[10 + SAMPLE - 5..][..SAMPLE]);
+    assert_eq!(
+        chunk.to_vec(),
+        pattern(FILE_LEN)[10 + SAMPLE - 5..][..SAMPLE]
+    );
 }
 
 #[test]
@@ -196,7 +203,8 @@ fn the_end_of_the_file_reads_as_zero_bytes_and_a_seek_past_it_is_allowed() {
     file.seek(SeekFrom::End(-4)).expect("seek");
     assert_eq!(file.read(&mut chunk).expect("read"), 4);
     assert_eq!(file.read(&mut chunk).expect("read"), 0);
-    file.seek(SeekFrom::Start(FILE_LEN as u64 + 1000)).expect("seek");
+    file.seek(SeekFrom::Start(FILE_LEN as u64 + 1000))
+        .expect("seek");
     assert_eq!(file.read(&mut chunk).expect("read"), 0);
 }
 
@@ -255,8 +263,15 @@ fn any_mix_of_seeks_and_reads_agrees_with_the_plain_source() {
         let n = nx.min(ny);
         assert_eq!(x[..n], y[..n]);
         if nx != ny {
-            plain.seek(SeekFrom::Current(i64::try_from(n).expect("n") - i64::try_from(nx).expect("n"))).expect("fix");
-            file.seek(SeekFrom::Current(i64::try_from(n).expect("n") - i64::try_from(ny).expect("n"))).expect("fix");
+            plain
+                .seek(SeekFrom::Current(
+                    i64::try_from(n).expect("n") - i64::try_from(nx).expect("n"),
+                ))
+                .expect("fix");
+            file.seek(SeekFrom::Current(
+                i64::try_from(n).expect("n") - i64::try_from(ny).expect("n"),
+            ))
+            .expect("fix");
         }
     }
 }
