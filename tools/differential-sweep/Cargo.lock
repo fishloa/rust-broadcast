@@ -394,6 +394,7 @@ dependencies = [
 name = "dvb-si"
 version = "17.4.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "bytes",
