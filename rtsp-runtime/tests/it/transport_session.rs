@@ -198,6 +198,35 @@ fn mixed_case_lws_and_single_ended_ranges() {
     assert_eq!(t.first().unwrap().layers, Some(2));
 }
 
+/// RFC 2326 §10.12, §12.39: `interleaved=6` names one channel for RTP (RTCP
+/// goes on the first available higher channel); it is written back as `6`.
+#[test]
+fn one_interleaved_channel_stays_one_channel() {
+    let t = check_transport_invariants("RTP/AVP/TCP;unicast;interleaved=6");
+    let s = t.first().unwrap();
+    assert_eq!(s.interleaved, Some((6, 6)));
+    assert!(s.interleaved_single);
+    assert_eq!(
+        t.to_header_value().unwrap(),
+        "RTP/AVP/TCP;unicast;interleaved=6"
+    );
+    let pair = check_transport_invariants("RTP/AVP/TCP;unicast;interleaved=6-8");
+    assert!(!pair.first().unwrap().interleaved_single);
+    assert_eq!(
+        pair.to_header_value().unwrap(),
+        "RTP/AVP/TCP;unicast;interleaved=6-8"
+    );
+    let doubled = check_transport_invariants("RTP/AVP/TCP;unicast;interleaved=6-6");
+    assert!(
+        !doubled.first().unwrap().interleaved_single,
+        "an explicit 6-6 is a pair"
+    );
+    assert_eq!(
+        doubled.to_header_value().unwrap(),
+        "RTP/AVP/TCP;unicast;interleaved=6-6"
+    );
+}
+
 #[test]
 fn malformed_values_are_errors() {
     for bad in [

@@ -252,6 +252,9 @@ pub struct ClientSession {
     /// `Location` of the most recent redirection (3xx) response, cleared by any other response.
     redirect_location: Option<String>,
     rtp_info: Vec<RtpInfoEntry>,
+    /// `Range` of the most recent successful PLAY response (RFC 2326 §12.29):
+    /// the range of time actually being played.
+    range: Option<rtsp_types::headers::Range>,
     /// What each damage report means for this session.
     damage_policy: broadcast_core::damage::DamagePolicy,
     limits: crate::limits::RtspLimits,
@@ -287,6 +290,7 @@ impl ClientSession {
             content_base: None,
             redirect_location: None,
             rtp_info: Vec::new(),
+            range: None,
             damage_policy: config.damage_policy,
             limits: config.limits,
         })
@@ -486,6 +490,19 @@ impl ClientSession {
         core::mem::take(&mut self.rtp_info)
     }
 
+    /// The `Range` header of the most recent successful `PLAY` response
+    /// (RFC 2326 §12.29): the range of time the server says is being played.
+    #[must_use]
+    pub fn range(&self) -> Option<&headers::Range> {
+        self.range.as_ref()
+    }
+
+    /// Takes the `Range` header of the most recent successful `PLAY` response,
+    /// leaving none behind.
+    pub fn take_range(&mut self) -> Option<headers::Range> {
+        self.range.take()
+    }
+
     /// Takes the transport negotiated by the most recent SETUP response, leaving none behind, so
     /// a later SETUP reply that carries no `Transport` header cannot be mistaken for it.
     pub fn take_negotiated_transport(&mut self) -> Option<Transport> {
@@ -538,6 +555,16 @@ impl ClientSession {
         self.build_request(Method::Play, uri, None, &[])
     }
 
+    /// Builds a `PLAY` request with a `Range` header (RFC 2326 §10.5,
+    /// §12.29): the range of time to play.
+    pub fn play_with_range(
+        &mut self,
+        uri: &str,
+        range: &rtsp_types::headers::Range,
+    ) -> Result<Vec<u8>> {
+        self.build_request(Method::Play, uri, Some(range), &[])
+    }
+
     /// Builds a `PAUSE` request (valid in Playing/Recording).
     pub fn pause(&mut self, uri: &str) -> Result<Vec<u8>> {
         self.build_request(Method::Pause, uri, None, &[])
@@ -563,6 +590,16 @@ impl ClientSession {
         self.build_request(Method::Record, uri, None, &[])
     }
 
+    /// Builds a `RECORD` request with a `Range` header (RFC 2326 §10.11,
+    /// §12.29): the range of time to record.
+    pub fn record_with_range(
+        &mut self,
+        uri: &str,
+        range: &rtsp_types::headers::Range,
+    ) -> Result<Vec<u8>> {
+        self.build_request(Method::Record, uri, Some(range), &[])
+    }
+
     /// Builds a `GET_PARAMETER` request, optionally with a body (state-neutral;
     /// an empty body is the liveness ping).
     pub fn get_parameter(&mut self, uri: &str, body: &[u8]) -> Result<Vec<u8>> {
@@ -573,10 +610,14 @@ impl ClientSession {
         &mut self,
         method: Method,
         uri: &str,
-        _range: Option<&str>,
+        range: Option<&rtsp_types::headers::Range>,
         extra: &[(headers::HeaderName, String)],
     ) -> Result<Vec<u8>> {
-        self.build_request_with_body(method, uri, &[], extra)
+        let mut all = extra.to_vec();
+        if let Some(range) = range {
+            all.push((headers::RANGE, range.to_string()));
+        }
+        self.build_request_with_body(method, uri, &[], &all)
     }
 
     fn build_request_with_body(
@@ -871,6 +912,8 @@ impl ClientSession {
 
                 if pending.method == Method::Play && status.is_success() {
                     self.rtp_info = RtpInfoEntry::read(&response);
+                    self.range = header_value(response.header(&headers::RANGE))
+                        .and_then(|v| v.trim().parse::<rtsp_types::headers::Range>().ok());
                 }
 
                 self.redirect_location = status
@@ -1343,6 +1386,64 @@ mod tests {
         assert_eq!(info[0].rtptime, Some(100));
         assert_eq!(info[1].rtptime, Some(u32::MAX));
         assert!(c.take_rtp_info().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn play_and_record_carry_a_range_header() {
+        let mut c = crate::test_support::session();
+        setup_request(&mut c);
+        feed(
+            &mut c,
+            "RTSP/1.0 200 OK\nCSeq: 1\nSession: A1\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\n\n",
+        );
+        let npt: headers::Range = "npt=10-20".parse().expect("npt range");
+        let bytes = c.play_with_range("rtsp://h/s", &npt).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.contains("Range: npt=10-20\r\n"),
+            "npt Range on the wire: {text:?}"
+        );
+        feed(
+            &mut c,
+            "RTSP/1.0 200 OK\nCSeq: 2\nSession: A1\nRange: npt=10-20\n\n",
+        );
+        assert_eq!(c.range().map(ToString::to_string), Some("npt=10-20".into()));
+        assert_eq!(
+            c.take_range().map(|r| r.to_string()),
+            Some("npt=10-20".into())
+        );
+        assert!(c.range().is_none(), "taken once");
+
+        let mut r = crate::test_support::session();
+        setup_request(&mut r);
+        feed(
+            &mut r,
+            "RTSP/1.0 200 OK\nCSeq: 1\nSession: B1\nTransport: RTP/AVP/TCP;interleaved=0-1\n\n",
+        );
+        let clock: headers::Range = "clock=19961108T143720.25Z-".parse().expect("clock range");
+        let text = String::from_utf8(r.play_with_range("rtsp://h/s", &clock).unwrap()).unwrap();
+        assert!(
+            text.contains("Range: clock=19961108T143720"),
+            "clock Range on the wire: {text:?}"
+        );
+        assert!(
+            text.contains("Z-\r\n") || text.contains("Z-\n"),
+            "clock Range on the wire: {text:?}"
+        );
+
+        let rec: headers::Range = "npt=now-".parse().expect("npt range");
+        let mut rec_client = crate::test_support::session();
+        setup_request(&mut rec_client);
+        feed(
+            &mut rec_client,
+            "RTSP/1.0 200 OK\nCSeq: 1\nSession: B1\nTransport: RTP/AVP/TCP;interleaved=0-1\n\n",
+        );
+        let text =
+            String::from_utf8(rec_client.record_with_range("rtsp://h/s", &rec).unwrap()).unwrap();
+        assert!(
+            text.contains("Range: npt=now-\r\n"),
+            "npt Range on the RECORD wire: {text:?}"
+        );
     }
 
     // Regression (audit run-09 W5): one unknown/duplicate CSeq in a batch of

@@ -247,6 +247,9 @@ pub use transport::{Delivery, LowerTransport, Transport, TransportMode, Transpor
 pub use sdp::session_description;
 
 pub use method::{ExtensionMethod, InvalidMethod, Method};
+/// The `Range` header value of RTSP (RFC 2326 §12.29; RFC 7826 §18.40 syntax):
+/// `npt`, `clock`, `smpte` time ranges.
+pub use rtsp_types::headers::Range;
 pub use status::{ExtensionStatus, InvalidStatusCode, StatusCode};
 
 /// Default TCP port for `rtsp://` (RFC 2326 §1 / IANA `rtsp`).
