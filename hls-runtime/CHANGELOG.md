@@ -22,6 +22,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Client: after a Playlist that changed (or the first one), the non-blocking reload waits at least the duration of the last segment in the Playlist (RFC 8216bis §6.3.4); it waited half the Target Duration after every reload. A scripted 2 s live origin gets 303 playlist requests in ten minutes instead of 601, with no stall in ten minutes and none across 1000 random live origins; low latency is unchanged (`A_CHANGED_PLAYLIST_WAITS…`). An unchanged Playlist still waits half the Target Duration (#5294).
 - Origin: a date range whose span reaches into the window stays listed after the segment it was announced in leaves the window, until its range has ended before the window's start (RFC 8216bis §6.2.1). It was dropped with its segment, losing the rest of the range; a range with unknown duration (no `DURATION` or `END-DATE`, only a `PLANNED-DURATION`) never ends and so stays listed (#5294).
 - Client: a segment under `EXT-X-GAP` is not requested (RFC 8216bis §6.3.3) and playback goes on with the next one; it was asked for, so a gap an origin announces cost failed requests and an error. A discontinuity it carries comes before the next segment (#5286).
 - Client: a playlist that hints the next part and its map gets both asked for ahead; only the last of the two was (#5286).

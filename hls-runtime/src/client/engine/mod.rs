@@ -680,6 +680,20 @@ fn reload_wait(target_duration: u32, bounds: &ClientBounds) -> Duration {
     Duration::from_millis(ms).min(bounds.max_reload_wait)
 }
 
+/// The wait before the next reload after a Playlist that changed (or the
+/// first one): at least the duration of the last segment in the Playlist
+/// (RFC 8216bis §6.3.4), and never shorter than [`reload_wait`]. Clamped by
+/// [`ClientBounds::max_reload_wait`] as that one is, since the duration is
+/// untrusted.
+fn changed_reload_wait(playlist: &MediaPlaylist, bounds: &ClientBounds) -> Duration {
+    let last = playlist
+        .segments
+        .last()
+        .map(|segment| Duration::from_secs_f64(segment.duration.get().max(0.0)))
+        .unwrap_or_default();
+    reload_wait(playlist.target_duration, bounds).max(last.min(bounds.max_reload_wait))
+}
+
 /// `uri` up to its query string: a CDN that re-signs a segment URL on every
 /// reload changes only the query, on every segment of the window at once.
 fn without_query(uri: &str) -> &str {
@@ -1992,6 +2006,12 @@ impl HlsClient {
     }
 
     fn finish_playlist(&mut self, playlist: MediaPlaylist, next_msn: broadcast_hls::MediaSequence) {
+        // A Playlist that differs from the one loaded before has changed; the
+        // first one counts as changed too (RFC 8216bis §6.3.4).
+        let changed = self
+            .last_full_playlist
+            .as_ref()
+            .is_none_or(|held| *held != playlist);
         if playlist.endlist {
             self.saw_endlist = true;
         } else {
@@ -2036,10 +2056,12 @@ impl HlsClient {
                     skip,
                 }));
             if blocking.is_none() || !advances {
-                self.pending_actions.push_back(Action::Wait(reload_wait(
-                    playlist.target_duration,
-                    &self.bounds,
-                )));
+                let wait = if blocking.is_none() && changed {
+                    changed_reload_wait(&playlist, &self.bounds)
+                } else {
+                    reload_wait(playlist.target_duration, &self.bounds)
+                };
+                self.pending_actions.push_back(Action::Wait(wait));
             }
         }
 
