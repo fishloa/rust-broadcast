@@ -75,6 +75,8 @@ impl RtmpTransportConfig {
 /// The RTMP push transport: the rtmp-runtime async client adapter (SP6.1).
 pub struct RtmpTransport {
     client: Option<rtmp_runtime::io::AsyncRtmpClient<TcpStream>>,
+    /// Kept to blank the stream key out of any text the server sends back.
+    stream_key: String,
     /// The connection's sample muxer: FLV tag framing, the RTMP chunk stream
     /// and the tag order all live here, so they continue across samples.
     muxer: Option<RtmpPushMux>,
@@ -267,6 +269,7 @@ impl PushTransport for RtmpTransport {
         // and stream key all come from that one target, so the connect and
         // publish commands can never disagree with the origin's routing.
         let target = config.target.clone();
+        let stream_key = target.stream_key.clone();
 
         // Every IO the adapter performs is bounded (SP6.1, defect 4):
         // connect/handshake and each write by `config.timeouts` (audit run 7, W17).
@@ -288,6 +291,7 @@ impl PushTransport for RtmpTransport {
 
         Ok(Self {
             client: Some(client),
+            stream_key,
             muxer: None,
             dropped: Vec::new(),
         })
@@ -301,7 +305,7 @@ impl PushTransport for RtmpTransport {
         client
             .send_video(Timestamp::ZERO, data)
             .await
-            .map_err(RtmpPushError::Io)
+            .map_err(|e| RtmpPushError::from_io(e, &self.stream_key))
     }
 
     /// Writes `message` to the socket verbatim (issue #942) — unlike
@@ -317,7 +321,14 @@ impl PushTransport for RtmpTransport {
         client
             .write_frame(message.to_vec())
             .await
-            .map_err(RtmpPushError::Io)
+            .map_err(|e| RtmpPushError::from_io(e, &self.stream_key))
+    }
+
+    async fn service(&mut self) -> Self::Error {
+        match self.client.as_mut() {
+            Some(client) => RtmpPushError::from_io(client.service().await, &self.stream_key),
+            None => std::future::pending().await,
+        }
     }
 
     /// The codecs FLV carries: AVC and AAC, and the Enhanced RTMP FourCC
@@ -455,7 +466,7 @@ impl PushTransport for RtmpTransport {
         let closed = tokio::time::timeout(limit, client.close_publish()).await;
         self.close();
         match closed {
-            Ok(closed) => closed.map_err(RtmpPushError::from),
+            Ok(closed) => closed.map_err(|e| RtmpPushError::from_io(e, &self.stream_key)),
             Err(_) => {
                 tracing::warn!(
                     timeout = ?limit,
@@ -480,6 +491,56 @@ pub enum RtmpPushError {
     /// I/O error.
     #[error("RTMP I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// The server ended the publish: an error status, an `_error` or a close.
+    #[error("RTMP server ended the publish: {code}{}", description_suffix(.description))]
+    Server {
+        /// The status code, cleaned for a log line.
+        code: String,
+        /// The description, cleaned for a log line; may be empty.
+        description: String,
+    },
+}
+
+/// The longest server text kept for a log line, in characters.
+const SERVER_TEXT_LOG_CAP: usize = 200;
+
+fn description_suffix(description: &str) -> String {
+    if description.is_empty() {
+        String::new()
+    } else {
+        format!(" ({description})")
+    }
+}
+
+/// `text` as one log-safe line: the stream key blanked, control characters
+/// removed, at most [`SERVER_TEXT_LOG_CAP`] characters.
+fn clean_server_text(text: &str, stream_key: &str) -> String {
+    let text = if stream_key.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(stream_key, "<redacted>")
+    };
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(SERVER_TEXT_LOG_CAP)
+        .collect()
+}
+
+impl RtmpPushError {
+    /// An I/O failure of the connection, as the server's own words when it
+    /// carries them.
+    fn from_io(error: std::io::Error, stream_key: &str) -> Self {
+        match error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<rtmp_runtime::io::ServerStatus>())
+        {
+            Some(status) => Self::Server {
+                code: clean_server_text(&status.code, stream_key),
+                description: clean_server_text(&status.description, stream_key),
+            },
+            None => Self::Io(error),
+        }
+    }
 }
 
 /// Why an RTMP push could not connect.
@@ -709,6 +770,7 @@ mod tests {
     fn supports_codec_matches_flv_track_kind() {
         let transport = RtmpTransport {
             client: None,
+            stream_key: String::new(),
             muxer: None,
             dropped: Vec::new(),
         };
@@ -727,6 +789,7 @@ mod tests {
     fn transport_debug_reports_the_connection_state() {
         let transport = RtmpTransport {
             client: None,
+            stream_key: String::new(),
             muxer: None,
             dropped: Vec::new(),
         };

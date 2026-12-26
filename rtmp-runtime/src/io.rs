@@ -16,14 +16,16 @@
 //!
 //! Every awaited IO is bounded by [`Timeouts`] (W1 SP1.3).
 
+use std::future::poll_fn;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::task::Poll;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
-use tokio::time::Instant;
+use tokio::time::{Instant, Sleep};
 use tokio_util::codec::Framed;
 
 use crate::amf0::Amf0Value;
@@ -113,6 +115,34 @@ impl AsyncRtmpServer {
     }
 }
 
+/// What the server reported that ends a publish: an `_error` or a status
+/// other than `NetStream.Publish.Start` (the `code` and `description` it sent),
+/// or a close of the connection (`code` `"closed"`). Carried as the source of
+/// the [`io::Error`] the sending calls of [`AsyncRtmpClient`] return, so a
+/// caller can read the server's words with
+/// `error.get_ref().and_then(|e| e.downcast_ref::<ServerStatus>())`.
+///
+/// The text is the server's own and unchecked: a caller that logs it caps its
+/// length and strips control characters first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerStatus {
+    /// The status code, e.g. `NetStream.Publish.BadName`.
+    pub code: String,
+    /// The description that came with it; may be empty.
+    pub description: String,
+}
+
+impl std::fmt::Display for ServerStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RTMP server status {}: {}", self.code, self.description)
+    }
+}
+
+impl std::error::Error for ServerStatus {}
+
+/// The `code` of a [`ServerStatus`] reporting that the server closed the session.
+pub const STATUS_CLOSED: &str = "closed";
+
 #[derive(Debug)]
 struct Driver<S, T: RtmpSession> {
     framed: Framed<S, SessionCodec<T>>,
@@ -135,6 +165,10 @@ struct Driver<S, T: RtmpSession> {
     media_phase: bool,
     media_mark: u64,
     timeouts: Timeouts,
+    /// Started when a servicing wait leaves bytes unwritten, so a peer that
+    /// never reads cannot hold the connection past `timeouts.write`; kept here
+    /// because the waiting future is cancelled and recreated by the caller.
+    stall: Option<Pin<Box<Sleep>>>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
@@ -148,6 +182,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
             media_phase: false,
             media_mark: 0,
             timeouts,
+            stall: None,
         }
     }
 
@@ -214,6 +249,96 @@ impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
             }
         }
     }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
+    /// Reads what the server sent and answers it (the session's reply is queued
+    /// in the same synchronous step, so a cancel loses none) until the write
+    /// buffer is empty (`until_flushed`) or the connection ends. Events that do
+    /// not end the publish are dropped; one that does ends the wait with its
+    /// [`ServerStatus`]. Both directions are polled in one task, so a server
+    /// that is blocked writing to a client that is blocked writing cannot hold
+    /// the pair.
+    ///
+    /// Cancel-safe: all state is in `self`, and nothing is held across a
+    /// suspension but the polled futures themselves.
+    async fn service(&mut self, until_flushed: bool) -> io::Result<()> {
+        if self.closed {
+            return Err(closed_error());
+        }
+        let result = poll_fn(|cx| {
+            loop {
+                match Pin::new(&mut self.framed).poll_next(cx) {
+                    Poll::Ready(Some(Ok(events))) => {
+                        let reply = self.framed.codec_mut().take_reply();
+                        self.framed.write_buffer_mut().extend_from_slice(&reply);
+                        if let Some(status) = events.iter().find_map(fatal_status) {
+                            return Poll::Ready(Err(status_error(status)));
+                        }
+                        continue;
+                    }
+                    Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e)),
+                    Poll::Ready(None) => return Poll::Ready(Err(closed_error())),
+                    Poll::Pending => {}
+                }
+                break;
+            }
+            match Pin::new(&mut self.framed).poll_flush(cx) {
+                Poll::Ready(Ok(())) => {
+                    self.stall = None;
+                    if until_flushed {
+                        Poll::Ready(Ok(()))
+                    } else {
+                        Poll::Pending
+                    }
+                }
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                Poll::Pending => {
+                    let write = self.timeouts.write;
+                    let stall = self
+                        .stall
+                        .get_or_insert_with(|| Box::pin(tokio::time::sleep(write)));
+                    match stall.as_mut().poll(cx) {
+                        Poll::Ready(()) => Poll::Ready(Err(timed_out("write"))),
+                        Poll::Pending => Poll::Pending,
+                    }
+                }
+            }
+        })
+        .await;
+        if result.is_err() {
+            self.closed = true;
+        }
+        result
+    }
+}
+
+fn fatal_status(event: &ClientEvent) -> Option<ServerStatus> {
+    match event {
+        ClientEvent::Error { code, description } => Some(ServerStatus {
+            code: code.clone(),
+            description: description.clone(),
+        }),
+        ClientEvent::Closed => Some(ServerStatus {
+            code: STATUS_CLOSED.to_owned(),
+            description: String::new(),
+        }),
+        _ => None,
+    }
+}
+
+fn status_error(status: ServerStatus) -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, status)
+}
+
+fn closed_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::UnexpectedEof,
+        ServerStatus {
+            code: STATUS_CLOSED.to_owned(),
+            description: String::new(),
+        },
+    )
 }
 
 /// An erased, transport-agnostic inbound byte stream: an accepted TCP socket,
@@ -428,10 +553,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         }
     }
 
-    /// Queues one already-framed message and flushes it under `timeouts.write`. A
-    /// cancel during the flush leaves the message queued (sent by the next call),
-    /// never half-framed.
+    /// Queues one already-framed message and writes it under `timeouts.write`,
+    /// reading and answering the server meanwhile (see [`service`](Self::service)).
+    /// A cancel during the flush leaves the message queued (sent by the next
+    /// call), never half-framed.
+    ///
+    /// # Errors
+    /// The write failed or timed out, or the server ended the publish: an
+    /// error whose source is a [`ServerStatus`].
     async fn queue(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        self.driver
+            .framed
+            .write_buffer_mut()
+            .extend_from_slice(&bytes);
+        match tokio::time::timeout(self.driver.timeouts.write, self.driver.service(true)).await {
+            Err(_) => Err(timed_out("write")),
+            Ok(r) => r,
+        }
+    }
+
+    /// [`queue`](Self::queue) without reading: the closing commands, whose
+    /// answers (`NetStream.Unpublish.Success`) are not failures.
+    async fn queue_plain(&mut self, bytes: Vec<u8>) -> io::Result<()> {
         self.driver
             .framed
             .write_buffer_mut()
@@ -442,13 +585,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         }
     }
 
+    /// Reads what the server sends and answers it (`PingRequest`, the
+    /// acknowledgement window, chunk size changes) for as long as the connection
+    /// lives, and returns only when it ends: a server error or status that ends
+    /// the publish or a close ([`ServerStatus`] as the source), a read or write
+    /// failure, or a reply the server will not read within `timeouts.write`.
+    /// Silence is not a failure, so a source that delivers nothing still has its
+    /// pings answered. Sending ([`write_frame`](Self::write_frame) and the
+    /// other `send_*`) services the connection itself; call this while nothing
+    /// is being sent.
+    ///
+    /// Cancel-safe: dropping the future loses neither a reply nor an event.
+    pub async fn service(&mut self) -> io::Error {
+        match self.driver.service(false).await {
+            Err(e) => e,
+            Ok(()) => closed_error(),
+        }
+    }
+
     /// Sends one audio message (FLV audio tag body) at `timestamp`, carried on
     /// the wire as whole milliseconds.
     ///
-    /// The adapter reads inbound traffic (server acks, pings, errors) only inside
-    /// [`next_events`](Self::next_events); a caller that only sends must also drive
-    /// `next_events` (e.g. in a `select!`) or the server's acknowledgement window
-    /// is never serviced.
+    /// The adapter reads inbound traffic (server acks, pings, errors) while it
+    /// writes, and in [`service`](Self::service) while the caller sends nothing.
     pub async fn send_audio(&mut self, timestamp: Timestamp, data: &[u8]) -> io::Result<()> {
         let bytes = self.encode_audio(timestamp, data)?;
         self.queue(bytes).await
@@ -545,7 +704,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// socket closes.
     pub async fn close_publish(&mut self) -> io::Result<()> {
         let bytes = self.encode_close_publish()?;
-        self.queue(bytes).await
+        self.queue_plain(bytes).await
     }
 
     /// Writes one already-framed message verbatim (the async half of the
