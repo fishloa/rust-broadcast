@@ -1,14 +1,17 @@
-//! Tells a gap in one track of a programme from a jump of the whole programme.
+//! Keeps the tracks of a programme in step when one of them has a gap.
 //!
 //! A segmenter places a sample where the last one of its track ended. When a track lost media, that
 //! puts everything after the gap too early against the other tracks, for good. [`TrackGaps`] reads
-//! the source's own decode times and says how much time a track must leave out
-//! ([`Step::Gap`]) so that audio and video stay where the source has them.
+//! the source's own decode times and says how much time a track must leave out ([`Step::Gap`]) so
+//! that audio and video stay where the source has them.
 //!
-//! When the timeline of the whole programme steps forward, because it jumps or because the source gave
-//! nothing for a while, no time is left out: every track goes on where it ended. The tracks cross a jump one after the other, so a track that steps
-//! forward further than [`TimelineJumpConfig::forward_slack`] while no other track has said which of
-//! the two it is waits, for at most that much of its own media.
+//! When the timeline of the whole programme steps forward, because it jumps or because the source
+//! gave nothing for a while, no time is left out: every track goes on where it ended. The two look
+//! the same in the first track that steps. For a step further than
+//! [`TimelineJumpConfig::forward_slack`] the other tracks decide: one that plays on over it makes it
+//! a gap, one that takes the same step makes it the programme's. The leading track (the video) does
+//! not wait for that: it goes on, and leaves the time out later if it was a gap. Another track waits
+//! for at most the slack's worth of its own media first.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -35,6 +38,14 @@ pub(super) enum Step {
     },
 }
 
+/// A step forward that a track took for the programme's before another track told.
+struct Stepped {
+    /// Where the media before it ended.
+    end: i64,
+    /// [`Track::home`] before it.
+    home: i64,
+}
+
 struct Track {
     timescale: Timescale,
     /// Whether this track decides that the programme's timeline jumps.
@@ -51,6 +62,7 @@ struct Track {
     home: i64,
     /// Where the media since the last gap starts, and where the media before it ended.
     resumed: Option<(i64, i64)>,
+    stepped: Option<Stepped>,
     /// Ticks to leave out before the next sample ([`TrackGaps::review`]).
     owes: i64,
 }
@@ -71,31 +83,22 @@ impl Track {
     }
 }
 
-/// A step forward that the leading track took for the whole programme's, before any other track told.
-struct Taken {
-    lead: TrackId,
-    from_us: i128,
-    home: i64,
-}
-
 pub(super) struct TrackGaps {
-    slack_us: Option<i128>,
+    slack_us: i128,
     limits: PendingLimits,
     tracks: BTreeMap<TrackId, Track>,
     held: VecDeque<(TrackId, Sample)>,
-    taken: Option<Taken>,
 }
 
 impl TrackGaps {
     /// Without `jumps` every step forward is a gap.
     pub(super) fn new(jumps: Option<TimelineJumpConfig>, limits: PendingLimits) -> Self {
+        let slack = jumps.and_then(|j| i64::try_from(j.forward_slack.as_micros()).ok());
         Self {
-            slack_us: jumps
-                .map(|j| i128::try_from(j.forward_slack.as_micros()).unwrap_or(i128::MAX)),
+            slack_us: i128::from(slack.unwrap_or(i64::MAX)),
             limits,
             tracks: BTreeMap::new(),
             held: VecDeque::new(),
-            taken: None,
         }
     }
 
@@ -122,13 +125,13 @@ impl TrackGaps {
                     level: 0,
                     home: 0,
                     resumed: None,
+                    stepped: None,
                     owes: 0,
                 },
             };
             tracks.insert(spec.track_id, track);
         }
         self.tracks = tracks;
-        self.taken = None;
     }
 
     /// The steps that `sample` leads to; `jumps` when its time step alone is a jump.
@@ -171,8 +174,7 @@ impl TrackGaps {
         }
     }
 
-    /// Whether the held track is back where it stepped away from: what it held
-    /// had wrong times.
+    /// Whether the held track is back where it stepped away from: what it held had wrong times.
     fn is_back(&self, id: TrackId) -> bool {
         let end = self.tracks.get(&id).and_then(|t| t.end);
         let at = |held: Option<&(TrackId, Sample)>| held.and_then(|(_, s)| dts(s));
@@ -184,8 +186,7 @@ impl TrackGaps {
         }
     }
 
-    /// The held samples but the last go on where the track ended, whatever
-    /// their times say.
+    /// The held samples but the last go on where the track ended, whatever their times say.
     fn pass_strays(&mut self, id: TrackId, steps: &mut Vec<Step>) {
         let mut held = std::mem::take(&mut self.held);
         let last = held.pop_back();
@@ -214,7 +215,7 @@ impl TrackGaps {
             return true;
         };
         let raw = track.level.saturating_sub(from.saturating_sub(end));
-        self.crossed(id, track, raw).is_some() || self.is_passed(id, track, end)
+        self.crossed(id, track, raw).is_some() || self.is_passed(id, track, raw)
     }
 
     fn held_enough(&self, id: TrackId) -> bool {
@@ -227,7 +228,7 @@ impl TrackGaps {
             _ => 0,
         };
         let bytes: usize = self.held.iter().map(|(_, s)| s.data.len()).sum();
-        self.slack_us.is_none_or(|slack| span >= slack)
+        span >= self.slack_us
             || self.held.len() >= self.limits.max_samples.get()
             || bytes >= self.limits.max_bytes.get()
     }
@@ -239,32 +240,40 @@ impl TrackGaps {
         track: &'a Track,
     ) -> impl Iterator<Item = &'a Track> + use<'a> {
         let home = track.us(track.home);
-        let slack = self.slack_us.unwrap_or(i128::MAX);
         self.tracks
             .iter()
             .filter(move |(other, _)| **other != id)
             .map(|(_, other)| other)
-            .filter(move |other| other.end.is_some())
-            .filter(move |other| (other.us(other.home) - home).abs() <= slack)
+            .filter(move |other| {
+                other.end.is_some() && (other.us(other.home) - home).abs() <= self.slack_us
+            })
     }
 
-    /// Whether another track that was beside `track` where that ended at `end` went on from there: a
-    /// jump of the programme would have taken it too.
-    fn is_passed(&self, id: TrackId, track: &Track, end: i64) -> bool {
-        let limit = track.us(end).saturating_add(self.slack_us.unwrap_or(0));
+    /// Where another track must have come for a step of `lost_us` from `end_us` to be a gap: past
+    /// where a jump there would have taken it too, and as far as the step but for how much later its
+    /// media comes.
+    fn over_us(&self, end_us: i128, lost_us: i128) -> i128 {
+        end_us + self.slack_us.max(lost_us.saturating_sub(self.slack_us))
+    }
+
+    /// Whether another track went on over the step that takes `track` to `raw`.
+    fn is_passed(&self, id: TrackId, track: &Track, raw: i64) -> bool {
+        let lost_us = track.us(track.home.saturating_sub(raw));
+        let over = self.over_us(track.us(track.end.unwrap_or(0)), lost_us);
         self.beside(id, track)
-            .any(|other| other.end.is_some_and(|end| other.us(end) > limit))
+            .any(|other| other.end.is_some_and(|end| other.us(end) > over))
     }
 
     /// [`Self::is_passed`] with media all the way, not with a gap in the same place.
-    fn is_played_over(&self, id: TrackId, track: &Track, end: i64) -> bool {
-        let limit = track.us(end).saturating_add(self.slack_us.unwrap_or(0));
+    fn is_played_over(&self, id: TrackId, track: &Track, raw: i64) -> bool {
+        let lost_us = track.us(track.home.saturating_sub(raw));
+        let over = self.over_us(track.us(track.end.unwrap_or(0)), lost_us);
         self.beside(id, track).any(|other| {
             let until = match other.resumed {
-                Some((from, before)) if other.us(from) > limit => Some(before),
+                Some((from, before)) if other.us(from) > over => Some(before),
                 _ => other.end,
             };
-            until.is_some_and(|until| other.us(until) > limit)
+            until.is_some_and(|until| other.us(until) > over)
         })
     }
 
@@ -283,12 +292,11 @@ impl TrackGaps {
     /// The place on the timeline around `home_us` that has every track in step: a track cannot go
     /// back, so the one served latest gives it.
     fn in_step_us(&self, home_us: i128) -> i128 {
-        let slack = self.slack_us.unwrap_or(0);
         self.tracks
             .values()
             .filter(|t| t.end.is_some())
             .map(|t| t.us(t.home))
-            .filter(|home| (home - home_us).abs() <= slack)
+            .filter(|home| (home - home_us).abs() <= self.slack_us)
             .fold(home_us, i128::max)
     }
 
@@ -301,21 +309,21 @@ impl TrackGaps {
             return 0;
         };
         let home = beside.us(beside.home);
-        let slack = self.slack_us.unwrap_or(i128::MAX);
         let (since, end) = (beside.us(beside.since), beside.us(end));
-        if at_us > end.saturating_add(slack) || at_us < since.saturating_sub(slack) {
+        if at_us > end + self.slack_us || at_us < since - self.slack_us {
             home - (at_us - end)
         } else {
             home
         }
     }
 
+    /// Place `sample`. `waited` when it was held and nothing told.
     fn step(
         &mut self,
         id: TrackId,
         sample: Sample,
         jumps: bool,
-        decided: bool,
+        waited: bool,
         steps: &mut Vec<Step>,
     ) {
         let (Some(track), Some(at)) = (self.tracks.get(&id), dts(&sample)) else {
@@ -328,67 +336,56 @@ impl TrackGaps {
         };
         let duration = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let measured = duration > 0;
-        let mut home = track.home;
-        let mut level = track.level;
-        let mut since = track.since;
+        let (mut home, mut level, mut since) = (track.home, track.level, track.since);
         let mut resumed = track.resumed;
+        let mut stepped = None;
         let mut alone = false;
-        let mut taken = None;
         let mut gap = track.owes;
-        if track.end.is_none() {
-            level = track.ticks(self.joins_at_us(track.us(at)));
-            home = level;
-            since = at;
-        }
         if let Some(end) = track.end {
             let raw = level.saturating_sub(at.saturating_sub(end));
             let lost_us = track.us(home.saturating_sub(raw));
             if !(track.measured && measured) {
                 if jumps {
-                    level = raw;
-                    home = raw;
+                    (level, home) = (raw, raw);
                 }
             } else if lost_us < -LOST_US {
-                level = raw;
-                home = raw;
+                (level, home) = (raw, raw);
                 resumed = None;
             } else if lost_us <= LOST_US {
                 level = raw;
             } else {
-                let far = jumps || self.slack_us.is_some_and(|slack| lost_us > slack);
+                let far = jumps || lost_us > self.slack_us;
                 let crossed = self.crossed(id, track, raw);
-                let passed = self.is_passed(id, track, end);
-                let undecided = far
-                    && !(passed || decided || crossed.is_some())
-                    && (track.leads || self.beside(id, track).next().is_some());
+                let told = crossed.is_some() || self.is_passed(id, track, raw);
                 let others = self.tracks.iter().any(|(t, o)| *t != id && o.end.is_some());
-                alone = jumps && self.is_played_over(id, track, end);
+                let beside = self.beside(id, track).next().is_some();
+                alone = jumps && self.is_played_over(id, track, raw);
                 if !others {
-                    level = raw;
-                    home = raw;
-                } else if undecided {
-                    if !track.leads {
+                    (level, home) = (raw, raw);
+                } else if far && !told && (track.leads || beside) {
+                    if !(track.leads || waited) {
                         self.held.push_back((id, sample));
                         return;
                     }
-                    taken = Some(Taken {
-                        lead: id,
-                        from_us: track.us(end),
-                        home,
-                    });
-                    level = raw;
-                    home = raw;
+                    stepped = Some(Stepped { end, home });
+                    (level, home) = (raw, raw);
                     resumed = None;
                 } else {
                     let to = self.in_step_us(crossed.unwrap_or(track.us(home)));
-                    let to = track.ticks(to);
-                    let lost = to.saturating_sub(raw).max(0);
+                    let lost = track.ticks(to).saturating_sub(raw).max(0);
                     gap = gap.saturating_add(lost);
                     level = raw.saturating_add(lost);
                     home = level;
                     resumed = crossed.is_none().then_some((at, end));
                 }
             }
+            if (track.us(home) - track.us(track.home)).abs() > self.slack_us {
+                since = at;
+            }
+        } else {
+            level = track.ticks(self.joins_at_us(track.us(at)));
+            home = level;
+            since = at;
         }
         if gap > 0 {
             steps.push(Step::Gap {
@@ -396,21 +393,15 @@ impl TrackGaps {
                 ticks: gap,
             });
         }
-        if taken.is_some() {
-            self.taken = taken;
-        }
         if let Some(track) = self.tracks.get_mut(&id) {
             track.owes = 0;
-            if self
-                .slack_us
-                .is_some_and(|slack| (track.us(home) - track.us(track.home)).abs() > slack)
-            {
-                since = at;
-            }
             track.since = since;
             track.level = level;
             track.home = home;
             track.resumed = resumed;
+            if stepped.is_some() {
+                track.stepped = stepped;
+            }
             track.measured = measured;
             track.end = Some(at.saturating_add(i64::from(duration)));
         }
@@ -422,40 +413,36 @@ impl TrackGaps {
         self.review(id);
     }
 
-    /// The next sample of another track after the leading one stepped forward. One that crosses too
-    /// makes it the whole programme's step, less what the leading track lost there and the other did
-    /// not; one that goes on past it makes it a gap in the leading track. That time is left out before
-    /// the leading track's next sample.
+    /// What the last sample of `id` tells about a step another track took. One that took it too makes
+    /// it the programme's, less what the first track lost there and this one did not. One that played
+    /// on over it makes it a gap. The first track leaves that time out before its next sample.
     fn review(&mut self, id: TrackId) {
-        let (Some(taken), Some(track), Some(slack)) =
-            (&self.taken, self.tracks.get(&id), self.slack_us)
-        else {
-            return;
-        };
-        let Some(lead) = self.tracks.get(&taken.lead).filter(|_| taken.lead != id) else {
+        let Some(track) = self.tracks.get(&id) else {
             return;
         };
         let home = track.us(track.home);
-        let now = lead.us(lead.home);
-        let to = if (now - home).abs() < (lead.us(taken.home) - home).abs() {
-            home
-        } else if track
-            .end
-            .is_some_and(|end| track.us(end) > taken.from_us + slack)
-        {
-            lead.us(taken.home)
-        } else {
-            return;
-        };
-        let owes = lead.ticks(to - now);
-        let lead = taken.lead;
-        self.taken = None;
-        if to - now > LOST_US
-            && let Some(lead) = self.tracks.get_mut(&lead)
-        {
-            lead.owes = lead.owes.saturating_add(owes);
-            lead.home = lead.home.saturating_add(owes);
-            lead.level = lead.level.saturating_add(owes);
+        let end = track.us(track.end.unwrap_or(0));
+        let slack = self.slack_us;
+        for (_, other) in self.tracks.iter_mut().filter(|(other, _)| **other != id) {
+            let Some(step) = &other.stepped else {
+                continue;
+            };
+            let (now, before) = (other.us(other.home), other.us(step.home));
+            let over = other.us(step.end) + slack.max(before - now - slack);
+            let to = if (now - home).abs() < (before - home).abs() {
+                home
+            } else if end > over {
+                before
+            } else {
+                continue;
+            };
+            other.stepped = None;
+            if to - now > LOST_US {
+                let owes = other.ticks(to - now);
+                other.owes = other.owes.saturating_add(owes);
+                other.home = other.home.saturating_add(owes);
+                other.level = other.level.saturating_add(owes);
+            }
         }
     }
 }
@@ -620,13 +607,38 @@ mod tests {
         for at in 40..45 {
             assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "");
         }
-        assert_eq!(second(&mut gaps, AUDIO, 45.0, false), "30.00 S S S S S S");
+        assert_eq!(second(&mut gaps, AUDIO, 45.0, false), "S S S S S S");
         assert_eq!(second(&mut gaps, AUDIO, 46.0, false), "S");
-        assert_eq!(
-            second(&mut gaps, VIDEO, 40.0, true),
-            "30.00 S",
-            "the video keeps to the audio, and the jump is still marked"
-        );
+        assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S");
+        assert_eq!(second(&mut gaps, VIDEO, 41.0, false), "S");
+    }
+
+    /// The audio did not know that it was a gap until the video, after a pause, plays over it.
+    #[test]
+    fn a_track_that_waited_in_vain_leaves_the_gap_out_later() {
+        let mut gaps = playing();
+        for at in 20..30 {
+            second(&mut gaps, AUDIO, f64::from(at), false);
+        }
+        for at in 10..15 {
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(at), false), "S");
+        }
+        assert_eq!(second(&mut gaps, AUDIO, 30.0, false), "S");
+        assert_eq!(second(&mut gaps, VIDEO, 15.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 31.0, false), "10.00 S");
+        assert_eq!(second(&mut gaps, VIDEO, 16.0, false), "S");
+    }
+
+    /// A track that never comes near the other's new times does not make a gap of hours.
+    #[test]
+    fn a_jump_the_audio_never_takes_is_no_gap() {
+        let mut gaps = playing();
+        assert_eq!(second(&mut gaps, VIDEO, 25_000.0, true), "S");
+        for at in 1..60 {
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(9 + at), false), "S");
+            let at = f64::from(25_000 + at);
+            assert_eq!(second(&mut gaps, VIDEO, at, false), "S");
+        }
     }
 
     #[test]
@@ -645,7 +657,7 @@ mod tests {
         let mut gaps = playing();
         assert_eq!(second(&mut gaps, AUDIO, 40.0, false), "");
         let steps = gaps.finish();
-        assert_eq!(told(&gaps, steps), "30.00 S");
+        assert_eq!(told(&gaps, steps), "S");
         assert!(gaps.finish().is_empty());
     }
 
@@ -662,12 +674,12 @@ mod tests {
     fn a_gap_taken_for_a_jump_is_given_back() {
         let mut gaps = playing();
         assert_eq!(second(&mut gaps, VIDEO, 40.0, true), "S");
-        for at in 10..16 {
+        for at in 10..36 {
             assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
         }
         assert_eq!(second(&mut gaps, VIDEO, 41.0, false), "30.00 S");
         assert_eq!(second(&mut gaps, VIDEO, 42.0, false), "S");
-        assert_eq!(second(&mut gaps, AUDIO, 16.0, false), "S");
+        assert_eq!(second(&mut gaps, AUDIO, 36.0, false), "S");
     }
 
     /// An outage of the whole source takes no time, and what one track lost more than the other is a
@@ -675,17 +687,18 @@ mod tests {
     #[test]
     fn both_tracks_lose_a_different_amount() {
         for (video, audio, first, then) in [
-            (50.0, 25.0, "S", "40.00 S"),
-            (50.0, 40.0, "S", "10.00 S"),
-            (30.0, 50.0, "20.00 S", "S"),
+            (50, 25, "15.00 S", "40.00 S"),
+            (50, 40, "S", "10.00 S"),
+            (30, 50, "20.00 S", "S"),
         ] {
             let mut gaps = playing();
-            assert_eq!(second(&mut gaps, VIDEO, video, false), "S");
-            let told = second(&mut gaps, AUDIO, audio, false);
-            assert_eq!(told, if audio < 30.0 { "15.00 S" } else { first });
-            assert_eq!(second(&mut gaps, VIDEO, video + 1.0, false), then);
-            assert_eq!(second(&mut gaps, AUDIO, audio + 1.0, false), "S");
-            assert_eq!(second(&mut gaps, VIDEO, video + 2.0, false), "S");
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(video), false), "S");
+            assert_eq!(second(&mut gaps, AUDIO, f64::from(audio), false), first);
+            for at in audio + 1..video {
+                assert_eq!(second(&mut gaps, AUDIO, f64::from(at), false), "S");
+            }
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(video + 1), false), then);
+            assert_eq!(second(&mut gaps, VIDEO, f64::from(video + 2), false), "S");
             let [video, audio] = [VIDEO, AUDIO].map(|id| {
                 let track = &gaps.tracks[&TrackId::new(id)];
                 track.us(track.level)
