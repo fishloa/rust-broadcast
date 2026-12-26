@@ -412,8 +412,7 @@ pub(super) fn emit_audio_au(
         let step = dts_uw - expected;
         let unstamped = anchor.clock_lead.is_none() && anchor.stray_step.is_some();
         if !fresh_anchor {
-            anchor.steady_lead = anchor.clock_lead.or(anchor.steady_lead);
-            anchor.stray_step = None;
+            anchor.note_steady_stamp();
         } else if unstamped {
             fresh_anchor = false;
         } else if anchor.is_stray(step, threshold) {
@@ -427,7 +426,6 @@ pub(super) fn emit_audio_au(
             )));
         } else {
             anchor.steady_lead = None;
-            anchor.stray_step = None;
         }
     }
     // A COMPLETE access unit held back from the previous PES (E-AC-3

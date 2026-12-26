@@ -267,6 +267,23 @@ pub(super) struct AudioAnchor {
 }
 
 impl AudioAnchor {
+    /// Record a stamp that continued the cursor. One that is a jump away from
+    /// the program clock proves that the clock jumped and this access unit is
+    /// the end of the old timeline: the lead of before stays the measure for
+    /// the first of the new one.
+    pub(super) fn note_steady_stamp(&mut self) {
+        self.stray_step = None;
+        let clock_jumped = self
+            .clock_lead
+            .zip(self.steady_lead)
+            .is_some_and(|(lead, steady)| {
+                (i128::from(lead) - i128::from(steady)).abs() >= MIN_STRAY_STEP_TICKS
+            });
+        if !clock_jumped {
+            self.steady_lead = self.clock_lead.or(self.steady_lead);
+        }
+    }
+
     /// Whether a stamp `step` ticks away from the cursor is a stray one and
     /// not a jump: the program clock still runs with the cursor
     /// (ISO/IEC 13818-1 §2.4.2.2), and the stamp before it was not as far

@@ -466,3 +466,27 @@ fn a_jump_of_the_audio_alone_is_acted_on_at_its_second_pes() {
         );
     }
 }
+
+#[test]
+fn a_stray_audio_pts_before_a_pes_without_one_costs_no_playback() {
+    let mut c = Capture::load();
+    let stray = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+    let unstamped = c.pes_start(stray + 1, Shift::Audio);
+    c.shift_media(stray, stray + 1, 2 * 90_000, Shift::Audio);
+    c.edit(unstamped, |i, p| {
+        if i == unstamped {
+            let pes = PACKET
+                - TsPacket::parse(p)
+                    .expect("a packet")
+                    .payload
+                    .expect("one")
+                    .len();
+            let fields = pes + 9..pes + 9 + usize::from(p[pes + 8]);
+            p[pes + 7] &= 0x3f;
+            p[fields].fill(0xff);
+        }
+    });
+    let o = play(&c, config(), 0);
+    report("a stray PTS, then a PES without one", &o);
+    assert!(o.pauses.is_empty(), "{:?}", o.pauses);
+}
