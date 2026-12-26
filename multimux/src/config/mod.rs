@@ -159,7 +159,7 @@ pub enum InputSpec {
         /// How an `rtsps://` server is verified and what is presented to it,
         /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
         #[serde(default, flatten)]
-        tls: RtspTlsSpec,
+        tls: TlsClientSpec,
     },
     /// Receive raw RTP over UDP (uni/multicast), depayloaded per an
     /// out-of-band SDP.
@@ -1011,8 +1011,9 @@ impl ClientCertificateSpec {
     }
 }
 
-/// The TLS side of an `rtsps://` pull or push, flattened into
-/// [`InputSpec::Rtsp`] and [`crate::output::OutputKind::RtspPush`]. The server
+/// The TLS side of an `rtsps://` pull or push or an `rtmps://` push, flattened
+/// into [`InputSpec::Rtsp`], [`crate::output::OutputKind::RtspPush`] and
+/// [`crate::output::OutputKind::RtmpPush`]. The server
 /// is always verified; without a CA file it is verified against the operating
 /// system's trust store. The files are read when the configuration is checked
 /// and again for each connection, so a renewed certificate is taken up by the
@@ -1020,7 +1021,7 @@ impl ClientCertificateSpec {
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
-pub struct RtspTlsSpec {
+pub struct TlsClientSpec {
     /// A PEM file of the CA certificates (or the server's own self-signed
     /// one) to trust for this server, in place of the system's trust store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1030,7 +1031,7 @@ pub struct RtspTlsSpec {
     pub client_certificate: Option<ClientCertificateSpec>,
 }
 
-impl RtspTlsSpec {
+impl TlsClientSpec {
     /// Trust the CA certificates in this PEM file instead of the system's.
     #[must_use]
     pub fn with_ca_certificate_pem_file(mut self, path: impl Into<String>) -> Self {
@@ -1045,36 +1046,42 @@ impl RtspTlsSpec {
         self
     }
 
-    fn files(&self) -> impl Iterator<Item = (&str, RtspTlsKey)> {
+    fn files(&self) -> impl Iterator<Item = (&str, TlsClientKey)> {
         let client = self
             .client_certificate
             .iter()
             .flat_map(ClientCertificateSpec::files);
         self.ca_certificate_pem_file
             .iter()
-            .map(|path| (path.as_str(), RtspTlsKey::CaCertificate))
-            .chain(client.map(|path| (path, RtspTlsKey::ClientCertificate)))
+            .map(|path| (path.as_str(), TlsClientKey::CaCertificate))
+            .chain(client.map(|path| (path, TlsClientKey::ClientCertificate)))
     }
 
-    /// Reads the files. Settings for a URL that is not `rtsps://` would be
-    /// ignored, so they are refused.
-    fn validate(&self, url: &str, field: fn(RtspTlsKey) -> ConfigField) -> Result<()> {
+    /// Reads the files. Settings for a URL that is not of the TLS `scheme`
+    /// would be ignored, so they are refused.
+    fn validate(
+        &self,
+        url: &str,
+        scheme: &str,
+        field: fn(TlsClientKey) -> ConfigField,
+    ) -> Result<()> {
         let Some((_, key)) = self.files().next() else {
             return Ok(());
         };
-        let rtsps =
-            url::Url::parse(url).is_ok_and(|url| url.scheme() == crate::push::rtsp::RTSPS_SCHEME);
-        if !rtsps {
-            return Err(invalid(field(key), "is for an rtsps:// URL only"));
+        if !url::Url::parse(url).is_ok_and(|url| url.scheme() == scheme) {
+            return Err(invalid(
+                field(key),
+                format!("is for an {scheme}:// URL only"),
+            ));
         }
-        crate::source::client_host::check_rtsps_files(self)
+        crate::source::client_host::check_tls_files(self)
             .map_err(|(key, reason)| invalid(field(key), reason))
     }
 }
 
-/// Which key of an [`RtspTlsSpec`] an error is about.
+/// Which key of an [`TlsClientSpec`] an error is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RtspTlsKey {
+pub(crate) enum TlsClientKey {
     CaCertificate,
     ClientCertificate,
 }
@@ -1093,17 +1100,17 @@ fn output_srt_field(key: SrtEncryptionKey) -> ConfigField {
     }
 }
 
-fn input_tls_field(key: RtspTlsKey) -> ConfigField {
+fn input_tls_field(key: TlsClientKey) -> ConfigField {
     match key {
-        RtspTlsKey::CaCertificate => ConfigField::RoutesInputCaCertificatePemFile,
-        RtspTlsKey::ClientCertificate => ConfigField::RoutesInputClientCertificate,
+        TlsClientKey::CaCertificate => ConfigField::RoutesInputCaCertificatePemFile,
+        TlsClientKey::ClientCertificate => ConfigField::RoutesInputClientCertificate,
     }
 }
 
-fn output_tls_field(key: RtspTlsKey) -> ConfigField {
+fn output_tls_field(key: TlsClientKey) -> ConfigField {
     match key {
-        RtspTlsKey::CaCertificate => ConfigField::RoutesOutputsCaCertificatePemFile,
-        RtspTlsKey::ClientCertificate => ConfigField::RoutesOutputsClientCertificate,
+        TlsClientKey::CaCertificate => ConfigField::RoutesOutputsCaCertificatePemFile,
+        TlsClientKey::ClientCertificate => ConfigField::RoutesOutputsClientCertificate,
     }
 }
 
@@ -1724,7 +1731,7 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
     }
     for output in &route.outputs {
         let certificate = match output {
-            OutputKind::RtspPush { tls, .. } => {
+            OutputKind::RtspPush { tls, .. } | OutputKind::RtmpPush { tls, .. } => {
                 paths.extend(
                     tls.files()
                         .map(|(path, key)| (std::path::Path::new(path), output_tls_field(key))),
@@ -1952,7 +1959,7 @@ impl InputSpec {
         match self {
             InputSpec::Rtsp { url, auth, tls } => {
                 validate_rtsp_url(url)?;
-                tls.validate(url, input_tls_field)?;
+                tls.validate(url, crate::push::rtsp::RTSPS_SCHEME, input_tls_field)?;
                 validate_auth(auth)
             }
             InputSpec::Rtp {
@@ -3051,21 +3058,20 @@ impl Route {
         Ok(())
     }
 
-    /// An `rtmp_push` to a TLS target, which the push has no TLS client for.
+    /// The TLS side of an `rtmp_push`: an `rtmps://` target needs a build with
+    /// the `tls` feature.
     fn validate_rtmp_push_outputs(&self) -> Result<()> {
+        use rtmp_runtime::target::{RtmpTarget, SCHEME_RTMPS};
         for kind in &self.outputs {
-            if let OutputKind::RtmpPush { url, .. } = kind
-                && rtmp_runtime::target::RtmpTarget::from_parts(url, "", "")
-                    .is_ok_and(|target| target.tls)
-            {
-                return Err(invalid(
-                    ConfigField::RoutesOutputsUrl,
-                    format!(
-                        "an rtmp_push output has no TLS and cannot push to {}: use an rtmp:// \
-                         destination, or rtmp:// to a local relay that adds the TLS",
-                        crate::redact::redact_destination(url)
-                    ),
-                ));
+            if let OutputKind::RtmpPush { url, tls, .. } = kind {
+                let encrypted = RtmpTarget::from_parts(url, "", "").is_ok_and(|target| target.tls);
+                if encrypted && !cfg!(feature = "tls") {
+                    return Err(invalid(
+                        ConfigField::RoutesOutputsUrl,
+                        crate::push::rtmp::RtmpConnectError::TlsNotBuilt.to_string(),
+                    ));
+                }
+                tls.validate(url, SCHEME_RTMPS, output_tls_field)?;
             }
         }
         Ok(())
@@ -3113,7 +3119,7 @@ impl Route {
                 } => {
                     validate_rtsp_push_url(url)
                         .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
-                    tls.validate(url, output_tls_field)?;
+                    tls.validate(url, crate::push::rtsp::RTSPS_SCHEME, output_tls_field)?;
                     if let Some(spec) = pacer {
                         spec.resolve()?;
                     }

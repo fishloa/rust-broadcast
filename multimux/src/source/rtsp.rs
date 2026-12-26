@@ -34,7 +34,7 @@ pub struct RtspKind;
 
 impl PullKind for RtspKind {
     const ROUTE: &'static str = "RtspRoute";
-    type Extra = crate::config::RtspTlsSpec;
+    type Extra = crate::config::TlsClientSpec;
 
     fn debug_extra(extra: &Self::Extra) -> Vec<(&'static str, &dyn std::fmt::Debug)> {
         vec![("tls", extra)]
@@ -45,7 +45,7 @@ impl PullRoute<RtspKind> {
     /// Sets how an `rtsps://` server is verified and what is presented to it. The files are read
     /// for each connection; the default is the platform trust store and no client certificate.
     #[must_use]
-    pub fn with_tls(mut self, tls: crate::config::RtspTlsSpec) -> Self {
+    pub fn with_tls(mut self, tls: crate::config::TlsClientSpec) -> Self {
         self.extra = tls;
         self
     }

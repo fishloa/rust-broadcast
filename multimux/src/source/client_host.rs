@@ -35,7 +35,7 @@ use tokio::time::Instant;
 use transmux::TrackSpec;
 
 use crate::clock::{HostClock, SystemHostClock};
-use crate::config::{RtspTlsKey, RtspTlsSpec};
+use crate::config::{TlsClientKey, TlsClientSpec};
 use crate::error::{ConfigField, MultimuxError, Phase, ProtocolFailure};
 use crate::source::driver::{IngestStep, StepOutcome, ts};
 use http;
@@ -99,14 +99,14 @@ fn certificates(path: &str) -> Result<Vec<rustls::pki_types::CertificateDer<'sta
 }
 
 /// The files of `spec`, read and checked as the TLS library will take them.
-type RtspsFiles = (
+type TlsFiles = (
     Option<Vec<rustls::pki_types::CertificateDer<'static>>>,
     Option<ClientIdentity>,
 );
 
-fn rtsps_files(spec: &RtspTlsSpec) -> Result<RtspsFiles, (RtspTlsKey, String)> {
-    let ca = |reason| (RtspTlsKey::CaCertificate, reason);
-    let client = |reason| (RtspTlsKey::ClientCertificate, reason);
+fn tls_files(spec: &TlsClientSpec) -> Result<TlsFiles, (TlsClientKey, String)> {
+    let ca = |reason| (TlsClientKey::CaCertificate, reason);
+    let client = |reason| (TlsClientKey::ClientCertificate, reason);
     let mut store = rustls::RootCertStore::empty();
     let mut roots = None;
     if let Some(path) = &spec.ca_certificate_pem_file {
@@ -143,18 +143,18 @@ fn rtsps_files(spec: &RtspTlsSpec) -> Result<RtspsFiles, (RtspTlsKey, String)> {
 
 /// Whether the files of `spec` can be used by this build, or which key names
 /// one that cannot.
-pub(crate) fn check_rtsps_files(spec: &RtspTlsSpec) -> Result<(), (RtspTlsKey, String)> {
-    rtsps_files(spec).map(|_| ())
+pub(crate) fn check_tls_files(spec: &TlsClientSpec) -> Result<(), (TlsClientKey, String)> {
+    tls_files(spec).map(|_| ())
 }
 
 /// The TLS configuration `spec` describes: the platform trust store and no
 /// client certificate when it names no file.
 #[cfg(feature = "tls")]
-pub(crate) fn rtsps_config(
-    spec: &RtspTlsSpec,
-) -> Result<rtsp_runtime::tls::TlsClientConfig, (RtspTlsKey, String)> {
+pub(crate) fn tls_client_config(
+    spec: &TlsClientSpec,
+) -> Result<rtsp_runtime::tls::TlsClientConfig, (TlsClientKey, String)> {
     use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots};
-    let (roots, identity) = rtsps_files(spec)?;
+    let (roots, identity) = tls_files(spec)?;
     let der = |certificates: Vec<rustls::pki_types::CertificateDer<'static>>| {
         certificates.iter().map(|c| c.to_vec()).collect::<Vec<_>>()
     };
@@ -1263,15 +1263,15 @@ pub(crate) struct TlsHost {
 impl TlsHost {
     /// The host of a pull whose TLS settings are `spec`, its files read now.
     #[cfg(feature = "tls")]
-    pub(crate) fn from_files(spec: &RtspTlsSpec) -> Result<Self, String> {
-        let config = rtsps_config(spec).map_err(|(_, reason)| reason)?;
+    pub(crate) fn from_files(spec: &TlsClientSpec) -> Result<Self, String> {
+        let config = tls_client_config(spec).map_err(|(_, reason)| reason)?;
         Ok(Self {
             config: Some(config),
         })
     }
 
     #[cfg(not(feature = "tls"))]
-    pub(crate) fn from_files(_spec: &RtspTlsSpec) -> Result<Self, String> {
+    pub(crate) fn from_files(_spec: &TlsClientSpec) -> Result<Self, String> {
         Ok(Self::default())
     }
 

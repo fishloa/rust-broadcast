@@ -2039,7 +2039,9 @@ fn spawn_push_outputs(
                 url,
                 format,
                 reconnect,
+                tls,
             } => {
+                let tls = tls.clone();
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
@@ -2047,6 +2049,7 @@ fn spawn_push_outputs(
                     .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
+                    let tls = tls.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTMP push output starting");
                         let default_app = "live".to_string();
@@ -2069,7 +2072,8 @@ fn spawn_push_outputs(
                         let config = crate::push::RtmpTransportConfig::new(
                             target,
                             crate::source::default_timeouts(),
-                        );
+                        )
+                        .with_tls(tls);
                         crate::push::drive_push::<crate::push::RtmpTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )

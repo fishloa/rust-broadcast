@@ -46,7 +46,7 @@ There are no subcommands: `multimux` takes either the quick-start flags or `--co
 | `--outputs <LIST>` | `llhls` | Quick start: comma-separated outputs, `llhls` and `dash`. Ignored with `--config`, where each route sets its own `outputs`. |
 | `--dash` | off | Quick start shorthand for `--outputs llhls,dash`. |
 | `--srt-push <URL>` | none | Push to a remote SRT listener (caller mode), unencrypted; a passphrase needs a config file. Repeatable. |
-| `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish). Repeatable. |
+| `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish); `rtmps://` for RTMP over TLS. Repeatable. |
 | `--rtsp-push <URL>` | none | Push to a remote RTSP server (`ANNOUNCE`/`RECORD`); `rtsps://` for RTSP over TLS. Repeatable. |
 | `--udp-push <URL>` | none | Push MPEG-2 TS to `udp://host:port` (raw TS) or `rtp://host:port` (RFC 2250 RTP). Repeatable. |
 | `-h`, `--help` | | Print help; `--help` prints the long form. |
@@ -102,7 +102,7 @@ More ready-made configs live in [`multimux/examples/`](https://github.com/fishlo
 
 ## Feature flags
 
-None. The binary builds `multimux` with its default `tls` feature (`rtsps://` sources and push targets). WHIP and WHEP are library features (`whip`, `whep`) that this binary does not enable.
+None. The binary builds `multimux` with its default `tls` feature (`rtsps://` sources, `rtsps://` and `rtmps://` push targets). WHIP and WHEP are library features (`whip`, `whep`) that this binary does not enable.
 
 ## Spec citations
 

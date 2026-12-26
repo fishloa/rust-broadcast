@@ -2359,6 +2359,7 @@ mod tests {
         let registry = RouteRegistry::new(ctx_for_tests(), None);
         let mut route = rtsp_route("pushy", "rtsp://host/pushy");
         route.outputs.push(OutputKind::RtmpPush {
+            tls: Default::default(),
             url: "rtmp://127.0.0.1:1/live/x".to_string(),
             format: None,
             reconnect: None,

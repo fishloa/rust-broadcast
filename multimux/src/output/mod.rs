@@ -118,7 +118,9 @@ pub enum OutputKind {
         #[serde(default, flatten)]
         encryption: crate::config::SrtEncryptionSpec,
     },
-    /// Push to a remote RTMP server (client publish). Issue #744.
+    /// Push to a remote RTMP server (client publish): `rtmp://`, or `rtmps://`
+    /// for RTMP over TLS with the server's certificate verified (feature
+    /// `tls`). Issue #744.
     #[serde(rename = "rtmp_push")]
     RtmpPush {
         /// Destination URL of the RTMP server that receives this output.
@@ -129,6 +131,10 @@ pub enum OutputKind {
         #[serde(default)]
         /// Reconnect timing for a dropped RTMP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
+        /// How an `rtmps://` server is verified and what is presented to it,
+        /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
+        #[serde(default, flatten)]
+        tls: crate::config::TlsClientSpec,
     },
     /// Push to a remote RTSP server (ANNOUNCE/RECORD): `rtsp://`, or `rtsps://`
     /// for RTSP over TLS with the server's certificate verified (feature `tls`).
@@ -149,7 +155,7 @@ pub enum OutputKind {
         /// How an `rtsps://` server is verified and what is presented to it,
         /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
         #[serde(default, flatten)]
-        tls: crate::config::RtspTlsSpec,
+        tls: crate::config::TlsClientSpec,
     },
     /// Push raw MPEG-2 TS in UDP datagrams (`udp://host:port`) or RFC 2250
     /// RTP (`rtp://host:port`). Issue #5018.
@@ -259,11 +265,13 @@ impl std::fmt::Debug for OutputKind {
                 url,
                 format,
                 reconnect,
+                tls,
             } => f
                 .debug_struct("RtmpPush")
                 .field("url", &crate::redact::redact_destination(url))
                 .field("format", format)
                 .field("reconnect", reconnect)
+                .field("tls", tls)
                 .finish(),
             OutputKind::RtspPush {
                 url,
@@ -473,6 +481,7 @@ mod tests {
             reconnect: None
         }));
         assert!(push(|url| OutputKind::RtmpPush {
+            tls: Default::default(),
             url,
             format: None,
             reconnect: None
@@ -509,6 +518,7 @@ mod tests {
     #[test]
     fn output_kind_debug_redacts_push_urls_and_custom_params() {
         let rtmp = OutputKind::RtmpPush {
+            tls: Default::default(),
             url: "rtmp://admin:hunter2@live.example:1935/app/STREAMKEY123".to_string(),
             format: None,
             reconnect: None,
@@ -584,6 +594,7 @@ mod tests {
             reconnect: None,
         };
         let rtmp = OutputKind::RtmpPush {
+            tls: Default::default(),
             url: "rtmp://h/app/key".into(),
             format: None,
             reconnect: None,

@@ -13,16 +13,16 @@ use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots, TlsServerConfig}
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
-const GUARD: Duration = Duration::from_secs(20);
-const USER: &str = "operator7";
-const PASSWORD: &str = "s3cretpass";
-const STREAM_KEY: &str = "STREAMKEY123";
+pub(super) const GUARD: Duration = Duration::from_secs(20);
+pub(super) const USER: &str = "operator7";
+pub(super) const PASSWORD: &str = "s3cretpass";
+pub(super) const STREAM_KEY: &str = "STREAMKEY123";
 
-type Wire = Arc<Mutex<Vec<u8>>>;
+pub(super) type Wire = Arc<Mutex<Vec<u8>>>;
 
-struct Recorded {
-    tcp: TcpStream,
-    wire: Wire,
+pub(super) struct Recorded {
+    pub(super) tcp: TcpStream,
+    pub(super) wire: Wire,
 }
 
 impl AsyncRead for Recorded {
@@ -58,7 +58,7 @@ impl AsyncWrite for Recorded {
 }
 
 /// A server certificate for `name`, and the client configuration that trusts it.
-fn certificate(name: &str) -> (TlsServerConfig, TlsClientConfig) {
+pub(super) fn certificate(name: &str) -> (TlsServerConfig, TlsClientConfig) {
     let cert = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
     let der = cert.cert.der().to_vec();
     (
@@ -84,11 +84,13 @@ async fn listen(host: &str) -> (TcpListener, String) {
     (listener, url)
 }
 
-fn assert_only_tls(wire: &Wire) {
+pub(super) fn assert_only_tls(wire: &Wire) {
     const TLS_HANDSHAKE_RECORD: u8 = 0x16;
     let wire = wire.lock().unwrap();
     assert_eq!(wire.first(), Some(&TLS_HANDSHAKE_RECORD), "a ClientHello");
-    for clear in ["RTSP", "rtsp", "OPTIONS", PASSWORD, STREAM_KEY] {
+    for clear in [
+        "RTSP", "rtsp", "OPTIONS", "tcUrl", "publish", PASSWORD, STREAM_KEY,
+    ] {
         assert!(
             !wire.windows(clear.len()).any(|w| w == clear.as_bytes()),
             "{clear} went out in clear"
@@ -96,7 +98,7 @@ fn assert_only_tls(wire: &Wire) {
     }
 }
 
-async fn assert_no_second_connection(listener: &TcpListener) {
+pub(super) async fn assert_no_second_connection(listener: &TcpListener) {
     let again = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
     assert!(again.is_err(), "a failed handshake must not be retried");
 }

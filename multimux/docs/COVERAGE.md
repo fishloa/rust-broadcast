@@ -111,7 +111,7 @@ Ready-made configs are under `examples/` on GitHub: a 40-camera fleet, a reverse
 
 | Feature | Default | Description |
 |---|---|---|
-| `tls` | yes | `rtsps://` sources and push targets (rustls through `rtsp-runtime`). |
+| `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets (rustls through `rtsp-runtime`). |
 | `whip` | no | WHIP ingest over HTTP plus ICE and DTLS-SRTP through `webrtc-runtime`'s `media` feature (pulls the ICE/DTLS dependency tree). |
 | `whep` | no | WHEP viewer egress (implies `webrtc-runtime/media`, `rtp-packet`). Independent of `whip`. |
 
@@ -202,7 +202,8 @@ are always verified, against the operating system's trust store unless
 `ca_certificate_pem_file` names a PEM file of the CA certificates to trust for
 that server instead (a private CA, or the server's own self-signed
 certificate). `client_certificate` is presented to a server that asks for one.
-An `rtsp_push` output takes the same two keys:
+An `rtsp_push` output takes the same two keys, and so does an `rtmp_push` output
+to an `rtmps://` server:
 
 ```json
 { "name": "cam", "input": {
@@ -215,7 +216,7 @@ An `rtsp_push` output takes the same two keys:
 The files are read when the configuration is checked, where one that cannot be
 used is an error, and again for each connection, so a renewed certificate is
 taken up at the next one. They are confined by `admin.allowed_roots`, and the
-keys are refused on an `rtsp://` URL.
+keys are refused on an `rtsp://` or `rtmp://` URL.
 
 #### SRT encryption
 
@@ -298,7 +299,7 @@ unaffected):
 | `"ts_hls"` | Classic HLS, whole MPEG-2 TS media segments (RFC 8216 §3, no `#EXT-X-MAP`, no low-latency parts) | `master.m3u8` + `media.m3u8` (or the configured `playlist_name`) |
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
 | `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; optional `passphrase` and `pbkeylen`, see [SRT encryption](#srt-encryption) | `url` required |
-| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
+| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmps://` runs over TLS (default port 443) with the certificate verified against the OS trust store or `ca_certificate_pem_file`, presents `client_certificate` if set, and never falls back to plain TCP | `url` required |
 | `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store or `ca_certificate_pem_file`, presents `client_certificate` if set, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`); an address that cannot be bound is tried again (`reconnect_*` keys) and reported in `output_error`, `multimux_whep_listening` and `/readyz` | see [WHIP / WHEP](#whip--whep-session-resources) |

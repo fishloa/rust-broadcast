@@ -1057,6 +1057,7 @@ mod config_tests {
                         tls: Default::default(),
                     },
                     outputs: vec![OutputKind::RtmpPush {
+                        tls: Default::default(),
                         url: "rtmp://a/live".into(),
                         format: None,
                         reconnect: Some(reconnect),

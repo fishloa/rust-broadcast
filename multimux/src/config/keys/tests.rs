@@ -1,7 +1,7 @@
 //! The key table against serde, both ways, and the messages it gives.
 
 use super::super::{
-    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, RtspTlsSpec, SrtEncryptionSpec,
+    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, SrtEncryptionSpec, TlsClientSpec,
     UdpSocketSpec, default_push_reconnect,
 };
 use super::*;
@@ -152,6 +152,8 @@ fn the_table_has_exactly_the_keys_serde_accepts() {
         "routes[0].input.client_certificate ",
         "routes[0].outputs[0].dashif_cmaf_push.auth ",
         "routes[0].outputs[0].dashif_push.auth ",
+        "routes[0].outputs[0].rtmp_push ",
+        "routes[0].outputs[0].rtmp_push.client_certificate ",
         "routes[0].outputs[0].rtmp_push.reconnect ",
         "routes[0].outputs[0].rtmp_push.reconnect.backoff ",
         "routes[0].outputs[0].rtsp_push ",
@@ -260,14 +262,18 @@ fn the_objects_serde_lists_no_keys_for() {
     );
 
     let certificate = ClientCertificateSpec::new("c", "k");
-    for path in ["routes[0].input", "routes[0].outputs[0].rtsp_push"] {
+    for path in [
+        "routes[0].input",
+        "routes[0].outputs[0].rtsp_push",
+        "routes[0].outputs[0].rtmp_push",
+    ] {
         assert_eq!(
             table(&format!("{path}.client_certificate"), ""),
             serialized_keys(&certificate)
         );
     }
     let tls = serialized_keys(
-        RtspTlsSpec::default()
+        TlsClientSpec::default()
             .with_ca_certificate_pem_file("ca")
             .with_client_certificate(certificate),
     );
@@ -298,6 +304,19 @@ fn the_objects_serde_lists_no_keys_for() {
     assert_eq!(
         table("routes[0].outputs[0].srt_push", ""),
         &with_socket(&["url", "format", "reconnect"]) | &encryption
+    );
+    let OutputKind::RtmpPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        tls: _,
+    } = read_output(json!({"rtmp_push": {"url": "u"}}))
+    else {
+        panic!("not rtmp_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].rtmp_push", ""),
+        &set(&["url", "format", "reconnect"]) | &tls
     );
     let OutputKind::RtspPush {
         url: _,
@@ -397,7 +416,7 @@ fn no_object_of_the_configuration_ignores_an_unknown_key() {
                         .expect_err("a plain value")
                         .to_string()
                 } else if key.name == "ca_certificate_pem_file" {
-                    serde_json::from_value::<RtspTlsSpec>(json!({key.name: value}))
+                    serde_json::from_value::<TlsClientSpec>(json!({key.name: value}))
                         .expect_err("a plain value")
                         .to_string()
                 } else if site.path.ends_with("client_certificate") {
@@ -753,31 +772,21 @@ fn the_configurations_in_the_documents_have_no_unknown_key() {
     assert!(read >= 12, "only {read} configurations were read");
 }
 
-/// An `rtmps://` push had no TLS client and retried for ever.
 #[test]
-fn an_rtmps_push_is_refused_when_the_configuration_is_validated() {
-    let route = |url: &str| -> Route {
-        serde_json::from_value(json!({
+#[cfg(feature = "tls")]
+fn an_rtmps_push_is_a_valid_target_with_and_without_a_port() {
+    for url in [
+        "rtmps://h.example/live/S3CRET",
+        "RTMPS://h.example:8443/live",
+    ] {
+        let route = serde_json::from_value::<Route>(json!({
             "name": "a",
             "input": {"type": "file", "path": "x.ts"},
             "outputs": [{"rtmp_push": {"url": url}}],
         }))
-        .expect("a route")
-    };
-    for url in ["rtmps://h.example/live/S3CRET", "RTMPS://h.example:8443"] {
-        let message = route(url)
-            .validate_standalone("media.m3u8")
-            .expect_err("no TLS")
-            .to_string();
-        assert!(
-            message.contains("an rtmp_push output has no TLS and cannot push to rtmps://h.example"),
-            "{message}"
-        );
-        assert!(!message.contains("S3CRET"), "{message}");
+        .expect("a route");
+        route.validate_standalone("media.m3u8").expect(url);
     }
-    route("rtmp://h.example/live/key")
-        .validate_standalone("media.m3u8")
-        .expect("a plain target");
 }
 
 /// A secret of the wrong type is named with the type it must have, and not
@@ -908,6 +917,12 @@ fn routes_with_a_path(inside: &str, outside: &str) -> Vec<(String, Value)> {
             }}),
         ),
         (
+            "outputs[0].rtmp_push.ca_certificate_pem_file".to_string(),
+            json!({"input": input, "outputs": [
+                {"rtmp_push": {"url": "rtmps://h", "ca_certificate_pem_file": outside}},
+            ]}),
+        ),
+        (
             "outputs[0].rtsp_push.ca_certificate_pem_file".to_string(),
             json!({"input": input, "outputs": [
                 {"rtsp_push": {"url": "rtsps://h", "ca_certificate_pem_file": outside}},
@@ -924,7 +939,7 @@ fn routes_with_a_path(inside: &str, outside: &str) -> Vec<(String, Value)> {
                 "type": "rtsp", "url": "rtsps://h", "client_certificate": client,
             }}),
         ));
-        for push in ["rtsp_push", "dashif_push", "dashif_cmaf_push"] {
+        for push in ["rtsp_push", "rtmp_push", "dashif_push", "dashif_cmaf_push"] {
             routes.push((
                 format!("outputs[0].{push}.client_certificate.{key}"),
                 json!({"input": input, "outputs": [

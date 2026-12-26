@@ -89,14 +89,14 @@ fields, not builder methods. The only `with_*` builders in this crate are
   output, never in the URL (`SrtEncryptionSpec` in
   `multimux/src/config/srt.rs`). There is no fallback: with a passphrase a peer
   that does not encrypt or has another one is refused, without one a peer that
-  encrypts is. `rtmp_push` takes `rtmp://` only; an `rtmps://` target is refused.
+  encrypts is.
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
-- **`rtsps://`** servers are always verified, by the system's trust store or, on
-  an `rtsp` input or `rtsp_push` output, by `"ca_certificate_pem_file"` (a
+- **`rtsps://` and `rtmps://`** servers are always verified, by the system's trust
+  store or, on an `rtsp` input, `rtsp_push` or `rtmp_push` output, by `"ca_certificate_pem_file"` (a
   private CA). `"client_certificate": { "certificate_pem_file",
-  "private_key_pem_file" }` is presented to a server that asks (`RtspTlsSpec` in
+  "private_key_pem_file" }` is presented to a server that asks (`TlsClientSpec` in
   `multimux/src/config/mod.rs`). No key turns the check off.
 - **Output auth** is one `output_auth` for every route and every output
   (`OutputAuthSpec`: `basic`, `digest`, `bearer`, `forwarded`, `signed_url`,
@@ -309,7 +309,7 @@ two registration points, via `register_output`/`register_auth`.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `tls` | on | `rtsps://` sources and push targets (rustls via `rtsp-runtime`) |
+| `tls` | on | `rtsps://` sources, `rtsps://` and `rtmps://` push targets (rustls via `rtsp-runtime`) |
 | `whip` | off | WHIP ingest; pulls the ICE/DTLS-SRTP tree (`webrtc-runtime` `media`) |
 | `whep` | off | WHEP viewer egress (independent of `whip`) |
 
