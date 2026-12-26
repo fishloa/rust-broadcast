@@ -45,8 +45,8 @@ There are no subcommands: `multimux` takes either the quick-start flags or `--co
 | `--window <N>` | `8` | Rolling window depth: full segments kept in memory. |
 | `--outputs <LIST>` | `llhls` | Quick start: comma-separated outputs, `llhls` and `dash`. Ignored with `--config`, where each route sets its own `outputs`. |
 | `--dash` | off | Quick start shorthand for `--outputs llhls,dash`. |
-| `--srt-push <URL>` | none | Push to a remote SRT listener (caller mode). Repeatable. |
-| `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish). Repeatable. |
+| `--srt-push <URL>` | none | Push to a remote SRT listener (caller mode), unencrypted; a passphrase needs a config file. Repeatable. |
+| `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish); `rtmps://` for RTMP over TLS. Repeatable. |
 | `--rtsp-push <URL>` | none | Push to a remote RTSP server (`ANNOUNCE`/`RECORD`); `rtsps://` for RTSP over TLS. Repeatable. |
 | `--udp-push <URL>` | none | Push MPEG-2 TS to `udp://host:port` (raw TS) or `rtp://host:port` (RFC 2250 RTP). Repeatable. |
 | `-h`, `--help` | | Print help; `--help` prints the long form. |
@@ -104,7 +104,7 @@ More ready-made configs live in [`multimux/examples/`](https://github.com/fishlo
 
 | Feature | Default | Adds |
 |---|---|---|
-| `tls` | yes | `rtsps://` sources and push targets |
+| `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets |
 | `whip` | yes | the `whip` input (WHIP, RFC 9725) |
 | `whep` | yes | the `whep` output (WHEP) |
 
