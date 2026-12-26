@@ -288,6 +288,10 @@ dvb-si = { version = "17", default-features = false }   # no_std + alloc, bring 
 
 ## Detailed coverage
 
+<!-- BEGIN GENERATED: dvb-si-types-readme (tools/gen-dvbsi-types-doc.py) -->
+Every table, descriptor, carousel message and coded value this crate types, with its Rust type, fields and standard: [DVB-SI-TYPES.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/DVB-SI-TYPES.md) (31 tables and 246 descriptor types, generated from the source).
+<!-- END GENERATED: dvb-si-types-readme -->
+
 The generated tables above summarise; the per-code lists live in
 `private/specs-verified/dvb/dvb-si/COVERAGE.md`:
 

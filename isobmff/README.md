@@ -52,6 +52,10 @@ serialize round-trip is byte-identical.
 
 ## Coverage and evidence
 
+<!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
+Every box, sample entry, item property, sample group and codec configuration record this crate types, with its Rust type, fields and standard: [MP4-BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/MP4-BOXES.md) (1100 codes typed, generated from the source).
+<!-- END GENERATED: mp4-boxes-readme -->
+
 Typed-box registry, MP4RA partitions, tier evidence and unregistered codes:
 [isobmff/docs/COVERAGE.md](docs/COVERAGE.md). Codes marked *spec-only* are typed from a
 held final specification alone, with no real file available to verify them against.
