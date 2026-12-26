@@ -5,6 +5,10 @@ All notable changes to `rtmp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `ClientSession::media_bytes_received` and `ChunkAssembler::media_bytes_received`: a count that only grows of the payload bytes of audio, video, data and aggregate messages received, complete, still being reassembled or consumed over the length ceiling, with the bytes of a partly received chunk counted once as they arrive. Control and command messages never count. A caller compares it with its last value to tell media progress from pings and acknowledgements (#5213).
+- `MessageTypeId::carries_media`.
 
 ## [0.14.2] - 2026-12-19
 ### Changed
