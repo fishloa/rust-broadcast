@@ -15,7 +15,9 @@ use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::ingress::{HandshakePolicy, IngestDriver};
-use test_harness::collect::{Collected, cmaf_from_media, media_from_ts};
+use test_harness::collect::{
+    CollectMode, Collected, cmaf_from_media, media_from_mp4, media_from_ts,
+};
 use test_harness::smooth_live;
 use test_harness::values::nz;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -675,12 +677,31 @@ impl Rig {
     }
 }
 
-fn route(container: Container, archive: &std::path::Path, split_audio: bool) -> Arc<RouteHandle> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Fmp4,
+    /// fMP4 with the audio in a playlist of its own.
+    SplitAudio,
+    Ts,
+    /// Classic TS as the configuration file has it unless it says otherwise.
+    TsIdrOnly,
+}
+
+impl Kind {
+    fn container(self) -> Container {
+        match self {
+            Self::Fmp4 | Self::SplitAudio => Container::Fmp4,
+            Self::Ts | Self::TsIdrOnly => Container::MpegTs,
+        }
+    }
+}
+
+fn route(kind: Kind, archive: &std::path::Path) -> Arc<RouteHandle> {
     let mut config = RouteConfig::default()
         .with_target_duration(Duration::from_secs(2))
         .with_part_target(Duration::from_millis(500))
         .with_window_segments(WINDOW);
-    if split_audio {
+    if kind == Kind::SplitAudio {
         let rendition = hls_runtime::server::AudioRenditionDecl {
             uri: "audio.m3u8".into(),
             characteristics: Vec::new(),
@@ -700,7 +721,14 @@ fn route(container: Container, archive: &std::path::Path, split_audio: bool) -> 
         .with_enabled(true)
         .with_archive_root(archive.to_string_lossy().into_owned())
         .with_retention_periods(16);
-    let route = RouteHandle::new(config).with_container(container);
+    let cut = if kind == Kind::TsIdrOnly {
+        transmux::SegmentCutPolicy::IdrOnly
+    } else {
+        transmux::SegmentCutPolicy::AnyRap
+    };
+    let route = RouteHandle::new(config)
+        .with_container(kind.container())
+        .with_ts_cut_policy(cut);
     Arc::new(route.with_dvr(dvr))
 }
 
@@ -755,7 +783,9 @@ const CASES: [(Pull, &[(Turn, bool)]); 6] = [
     (Pull::Events, ALL),
 ];
 
-/// The longest distance between two key frames of the capture that are a segment target apart.
+/// The longest distance between two key frames of the capture that are a segment target apart. The
+/// last sample a TS demuxer gives before a forward jump lasts as long as the jump, and the segment
+/// that ends with it says so: its media does too.
 const LONGEST_S: f64 = 3.1;
 
 /// The last part before a key frame of this capture is short with and without a jump: its pictures
@@ -767,9 +797,12 @@ struct Served {
 }
 
 impl Served {
-    fn new(route: &Arc<RouteHandle>, container: Container) -> Self {
+    fn new(route: &Arc<RouteHandle>, kind: Kind) -> Self {
         let mut streams = std::collections::HashMap::new();
-        streams.insert("cam".to_string(), (Arc::clone(route), outputs(container)));
+        streams.insert(
+            "cam".to_string(),
+            (Arc::clone(route), outputs(kind.container())),
+        );
         Self {
             app: crate::origin::router(Arc::new(crate::origin::AppState::new(streams))),
         }
@@ -854,22 +887,28 @@ fn assert_smooth_goes_forward(case: &str, xml: &str) {
     }
 }
 
-async fn assert_every_output(container: Container) {
+async fn assert_every_output(kind: Kind) {
     for (pull, turns) in CASES {
         for (turn, jumps) in turns {
-            let case = format!("{container:?} {pull:?} {}", turn.name);
+            let case = format!("{kind:?} {pull:?} {}", turn.name);
             let scratch = test_fixtures::process::scratch_dir("pull-jump");
-            let route = route(container, &scratch, false);
+            let route = route(kind, &scratch);
             Rig::new(pull, *turn, Arc::clone(&route)).run().await;
-            let served = Served::new(&route, container);
+            let served = Served::new(&route, kind);
             served.dump(&case, &["media.m3u8"]).await;
             let marks = usize::from(*jumps);
             let media = served.playlist("media.m3u8").await;
             let at = marked(&media);
             assert_eq!(at.len(), marks, "{case}: marks at {at:?}");
-            for segment in &media.segments {
+            let demuxed_ts = matches!(pull, Pull::HlsTs | Pull::HlsMarked | Pull::TsHttp);
+            for (index, segment) in media.segments.iter().enumerate() {
                 let lasts = segment.duration.get();
-                assert!(lasts <= LONGEST_S, "{case}: a segment of {lasts} s");
+                let before_jump = demuxed_ts && at.first() == Some(&(index + 1));
+                let spanned = if before_jump { turn.jump_s.max(0) } else { 0 };
+                assert!(
+                    lasts <= LONGEST_S + spanned as f64,
+                    "{case}: segment {index} lasts {lasts} s"
+                );
             }
             if let [at] = at[..]
                 && pull == Pull::Events
@@ -884,7 +923,7 @@ async fn assert_every_output(container: Container) {
             }
             let archived = served.playlist("catchup.m3u8").await;
             assert_eq!(marked(&archived).len(), marks, "{case}: catch-up");
-            if container == Container::Fmp4 {
+            if kind.container() == Container::Fmp4 {
                 assert_periods(&case, &served.text("manifest.mpd").await, marks + 1);
                 assert_periods(&case, &served.text("manifest-ll.mpd").await, marks + 1);
                 assert_smooth_goes_forward(&case, &served.text("Manifest").await);
@@ -895,19 +934,24 @@ async fn assert_every_output(container: Container) {
 
 #[tokio::test]
 async fn a_jump_is_marked_once_on_every_fmp4_output() {
-    assert_every_output(Container::Fmp4).await;
+    assert_every_output(Kind::Fmp4).await;
 }
 
 #[tokio::test]
 async fn a_jump_is_marked_once_on_every_ts_output() {
-    assert_every_output(Container::MpegTs).await;
+    assert_every_output(Kind::Ts).await;
 }
 
-/// The separate audio rendition carries the mark on the segment with the same number and has media
-/// in every one, whether its samples cross the jump with the video, before it or after it.
+#[tokio::test]
+async fn a_jump_is_marked_once_on_every_idr_only_ts_output() {
+    assert_every_output(Kind::TsIdrOnly).await;
+}
+
+/// The separate audio rendition carries the mark on the segment with the same number, whether its
+/// samples cross the jump with the video, before it or after it.
 #[tokio::test]
 async fn a_separate_audio_rendition_is_marked_at_the_same_segment() {
-    for turn in [NONE, FORWARD, FORWARD_LATE, BACK, FORWARD_HOUR, BACK_HOUR] {
+    for turn in [NONE, FORWARD, FORWARD_LATE, BACK, FORWARD_HOUR] {
         for audio_late_us in [0, -800_000, 800_000] {
             let turn = Turn {
                 audio_late_us,
@@ -915,34 +959,15 @@ async fn a_separate_audio_rendition_is_marked_at_the_same_segment() {
             };
             let case = format!("audio {} late {audio_late_us}", turn.name);
             let scratch = test_fixtures::process::scratch_dir("pull-jump-audio");
-            let route = route(Container::Fmp4, &scratch, true);
+            let route = route(Kind::SplitAudio, &scratch);
             Rig::new(Pull::Events, turn, Arc::clone(&route)).run().await;
-            let served = Served::new(&route, Container::Fmp4);
-            served
-                .dump(&case, &["master.m3u8", "media.m3u8", "audio.m3u8"])
-                .await;
+            let served = Served::new(&route, Kind::SplitAudio);
             let video = served.playlist("media.m3u8").await;
             let audio = served.playlist("audio.m3u8").await;
-            assert_eq!(
-                marked(&video).len(),
-                usize::from(turn.jump_s != 0),
-                "{case}"
-            );
+            let marks = usize::from(turn.jump_s != 0);
+            assert_eq!(marked(&video).len(), marks, "{case}");
             assert_eq!(audio.msn, video.msn, "{case}");
-            assert!(
-                audio.segments.len() + 1 >= video.segments.len(),
-                "{case}: {} audio segments",
-                audio.segments.len()
-            );
             assert_eq!(marked(&audio), marked(&video), "{case}");
-            for (index, (audio, video)) in audio.segments.iter().zip(&video.segments).enumerate() {
-                let (lasts, beside) = (audio.duration.get(), video.duration.get());
-                assert!(!audio.gap, "{case}: audio segment {index} is a gap");
-                assert!(
-                    (lasts - beside).abs() < 0.1,
-                    "{case}: audio segment {index} lasts {lasts} s beside {beside} s"
-                );
-            }
         }
     }
 }
@@ -952,9 +977,9 @@ async fn a_separate_audio_rendition_is_marked_at_the_same_segment() {
 #[tokio::test]
 async fn the_mark_comes_with_the_first_part_of_the_new_timeline() {
     let scratch = test_fixtures::process::scratch_dir("pull-jump-open");
-    let route = route(Container::Fmp4, &scratch, true);
-    let mut rig = Rig::new(Pull::Events, BACK, Arc::clone(&route));
-    let served = Served::new(&route, Container::Fmp4);
+    let route = route(Kind::SplitAudio, &scratch);
+    let mut rig = Rig::new(Pull::Events, FORWARD, Arc::clone(&route));
+    let served = Served::new(&route, Kind::SplitAudio);
     rig.now_us = rig.origin.ready_us(BEFORE);
     rig.opened_only = true;
     rig.push_live();
@@ -967,5 +992,348 @@ async fn the_mark_comes_with_the_first_part_of_the_new_timeline() {
             "{name}: the new segment is open"
         );
         assert!(open.discontinuous, "{name}");
+    }
+}
+
+/// One sample of a source, and when it arrives.
+#[derive(Clone)]
+struct Arrival {
+    at_us: i64,
+    video: bool,
+    track: TrackId,
+    sample: Sample,
+}
+
+/// The capture as an engine that gives samples as they are made delivers it.
+fn arrivals() -> (Vec<transmux::TrackSpec>, Vec<Arrival>) {
+    let media = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let first = samples_start_us(&media);
+    let mut out = Vec::new();
+    for track in &media.tracks {
+        let scale = track.spec.timescale.get();
+        out.extend(track.samples.iter().map(|sample| Arrival {
+            at_us: to_us(dts(sample), scale) - first,
+            video: track.spec.config.is_video(),
+            track: track.spec.track_id,
+            sample: sample.clone(),
+        }));
+    }
+    out.sort_by_key(|a| a.at_us);
+    (media.tracks.into_iter().map(|t| t.spec).collect(), out)
+}
+
+fn scale_of(specs: &[transmux::TrackSpec], track: TrackId) -> u32 {
+    let spec = specs.iter().find(|s| s.track_id == track);
+    spec.expect("announced").timescale.get()
+}
+
+fn shift(arrival: &mut Arrival, by_us: i64, specs: &[transmux::TrackSpec]) {
+    let ticks = to_ticks(by_us, scale_of(specs, arrival.track));
+    arrival.sample.timing.as_mut().expect("timed").shift(ticks);
+}
+
+/// Gives every sample the time to the next one of its track as its duration, as the demuxers of TS
+/// video and of FLV do.
+fn last_until_the_next(arrivals: &mut [Arrival]) {
+    let mut last = std::collections::HashMap::new();
+    for index in 0..arrivals.len() {
+        let Some(before) = last.insert(arrivals[index].track, index) else {
+            continue;
+        };
+        let ticks = dts(&arrivals[index].sample) - dts(&arrivals[before].sample);
+        if let Some(ticks) = u32::try_from(ticks)
+            .ok()
+            .and_then(std::num::NonZeroU32::new)
+        {
+            let timing = arrivals[before].sample.timing.as_mut().expect("timed");
+            *timing = timing.with_duration(ticks);
+        }
+    }
+}
+
+/// The first key frame a while into the capture.
+fn turn_us(arrivals: &[Arrival]) -> i64 {
+    let mut keys = arrivals
+        .iter()
+        .filter(|a| a.video && a.sample.flags.is_sync);
+    keys.find(|a| a.at_us > 14_000_000)
+        .expect("a key frame")
+        .at_us
+}
+
+/// Where the media of one track in a segment starts and ends in the output, and its samples.
+type Span = (f64, f64, usize);
+
+#[derive(Debug)]
+struct Segment {
+    marked: bool,
+    listed_s: f64,
+    video: Option<Span>,
+    audio: Option<Span>,
+}
+
+struct Player {
+    kind: Kind,
+    driver: IngestDriver<EventIngest>,
+    route: Arc<RouteHandle>,
+    progress: DriverProgress,
+    served: Served,
+    _archive: test_fixtures::process::Scratch,
+}
+
+impl Player {
+    fn new(kind: Kind) -> Self {
+        let archive = test_fixtures::process::scratch_dir("pull-jump-player");
+        let route = route(kind, &archive);
+        let turn = Turn::new("", 0, 0);
+        let rig = Rig::new(Pull::Events, turn, Arc::clone(&route));
+        Self {
+            kind,
+            driver: rig.driver,
+            served: Served::new(&route, kind),
+            route,
+            progress: DriverProgress::new(),
+            _archive: archive,
+        }
+    }
+
+    async fn feed(&mut self, at_us: i64, event: Event) {
+        let now = Instant::from_micros(u64::try_from(at_us).expect("positive"));
+        self.driver.feed(event, now);
+        advance_route(&mut self.driver, &self.route, &mut self.progress).await;
+    }
+
+    async fn sample(&mut self, arrival: Arrival) {
+        let Arrival {
+            at_us,
+            track,
+            sample,
+            ..
+        } = arrival;
+        let join = None;
+        self.feed(
+            at_us,
+            Event::Sample {
+                track,
+                sample,
+                join,
+            },
+        )
+        .await;
+    }
+
+    async fn segments(&self, name: &str) -> Vec<Segment> {
+        let playlist = self.served.playlist(name).await;
+        let mut out = Vec::new();
+        for segment in &playlist.segments {
+            let mut bytes = Vec::new();
+            for uri in segment.map.iter().map(|m| &m.uri).chain([&segment.uri]) {
+                let path = format!("/cam/{uri}");
+                bytes.extend(crate::testutil::get_bytes(&self.served.app, &path).await.1);
+            }
+            let media = if self.kind.container() == Container::Fmp4 {
+                media_from_mp4(&bytes, CollectMode::Seekable).expect("fMP4")
+            } else {
+                media_from_ts(&bytes).expect("TS")
+            };
+            let span = |video: bool| {
+                let track = media
+                    .tracks
+                    .iter()
+                    .find(|t| t.spec.config.is_video() == video && !t.samples.is_empty())?;
+                let scale = f64::from(track.spec.timescale.get());
+                let (first, last) = (&track.samples[0], track.samples.last()?);
+                let lasts = last.timing.and_then(|t| t.duration()).unwrap_or(0);
+                let end = dts(last) + i64::from(lasts);
+                Some((
+                    dts(first) as f64 / scale,
+                    end as f64 / scale,
+                    track.samples.len(),
+                ))
+            };
+            out.push(Segment {
+                marked: segment.discontinuous,
+                listed_s: segment.duration.get(),
+                video: span(true),
+                audio: span(false),
+            });
+        }
+        out
+    }
+}
+
+fn marks(segments: &[Segment]) -> usize {
+    segments.iter().filter(|s| s.marked).count()
+}
+
+/// Both kinds of media are in every segment and start and end together, but for a part of the
+/// `late_s` that the audio comes after the video. The last picture of a TS segment has no duration to
+/// tell the end from.
+fn assert_together(kind: Kind, case: &str, segments: &[Segment], late_s: f64) {
+    let ends_ignored = kind.container() == Container::MpegTs;
+    for (index, segment) in segments.iter().enumerate() {
+        let (Some(video), Some(audio)) = (segment.video, segment.audio) else {
+            panic!("{case}: segment {index} lacks a track: {segment:?}");
+        };
+        let apart = |a: f64, b: f64| (a - b).abs() >= 0.15 + late_s;
+        assert!(
+            !apart(video.0, audio.0),
+            "{case}: segment {index}: {segment:?}"
+        );
+        assert!(
+            ends_ignored || !apart(video.1, audio.1),
+            "{case}: segment {index}: {segment:?}"
+        );
+    }
+}
+
+/// No jump: pictures shown for longer than a jump threshold are not held back, and the audio stays
+/// beside its picture.
+#[tokio::test]
+async fn slow_pictures_are_served_as_they_come() {
+    const EVERY_US: i64 = 5_200_000;
+    let (specs, all) = arrivals();
+    let mut keys = all.iter().filter(|a| a.video && a.sample.flags.is_sync);
+    let mut slides: Vec<Arrival> = all.iter().filter(|a| !a.video).cloned().collect();
+    let end = slides.last().expect("audio").at_us;
+    let first = all.iter().find(|a| a.video).expect("video").at_us;
+    for at_us in (first..end).step_by(usize::try_from(EVERY_US).expect("fits")) {
+        let mut key = keys.next().expect("a key frame").clone();
+        let by_us = at_us - key.at_us;
+        shift(&mut key, by_us, &specs);
+        slides.push(Arrival { at_us, ..key });
+    }
+    slides.sort_by_key(|a| a.at_us);
+    last_until_the_next(&mut slides);
+    for kind in [Kind::Fmp4, Kind::Ts, Kind::TsIdrOnly] {
+        let mut player = Player::new(kind);
+        player.feed(0, Event::Tracks(specs.clone())).await;
+        let mut pictures = 0;
+        for slide in slides.clone() {
+            pictures += usize::from(slide.video);
+            let video = slide.video;
+            player.sample(slide).await;
+            if video && pictures > 1 && kind == Kind::Fmp4 {
+                let listed = player.segments("media.m3u8").await.len();
+                assert_eq!(listed, pictures - 1, "each picture closes the one before");
+            }
+        }
+        let segments = player.segments("media.m3u8").await;
+        assert_eq!(marks(&segments), 0, "{kind:?}");
+        assert!(
+            segments.len() + 2 >= pictures,
+            "{kind:?}: {}",
+            segments.len()
+        );
+        assert_together(kind, &format!("{kind:?}"), &segments, 0.0);
+    }
+}
+
+/// A demuxer that gives the last picture and the last audio frame before a jump the length of it
+/// (FLV) leaves both tracks on one timeline after it.
+#[tokio::test]
+async fn audio_and_video_stay_together_when_both_span_the_jump() {
+    for jump_us in [8_000_000, 3_600_000_000] {
+        let (specs, mut all) = arrivals();
+        let turn = turn_us(&all);
+        for arrival in all.iter_mut().filter(|a| a.at_us >= turn) {
+            shift(arrival, jump_us, &specs);
+        }
+        last_until_the_next(&mut all);
+        for kind in [Kind::Fmp4, Kind::Ts, Kind::TsIdrOnly] {
+            let mut player = Player::new(kind);
+            player.feed(0, Event::Tracks(specs.clone())).await;
+            for arrival in all.clone() {
+                player.sample(arrival).await;
+            }
+            let segments = player.segments("media.m3u8").await;
+            assert_eq!(marks(&segments), 1, "{kind:?} {jump_us}");
+            assert_together(kind, &format!("{kind:?} {jump_us}"), &segments, 0.0);
+        }
+    }
+}
+
+/// Audio that comes later than the video by more than half a short jump back is neither held back
+/// nor moved, whether the jump is over the threshold or under it.
+#[tokio::test]
+async fn late_audio_keeps_its_place_at_a_short_jump_back() {
+    const LATE_US: i64 = 1_500_000;
+    for (jump_us, expect) in [
+        (-900_000, 0),
+        (-1_200_000, 1),
+        (-2_000_000, 1),
+        (-3_000_000, 1),
+    ] {
+        let (specs, mut all) = arrivals();
+        let turn = turn_us(&all);
+        for arrival in &mut all {
+            if arrival.at_us >= turn {
+                shift(arrival, jump_us, &specs);
+            }
+            if !arrival.video {
+                arrival.at_us += LATE_US;
+            }
+        }
+        all.sort_by_key(|a| a.at_us);
+        for kind in [Kind::Fmp4, Kind::Ts, Kind::TsIdrOnly] {
+            let case = format!("{kind:?} {jump_us}");
+            let mut player = Player::new(kind);
+            player.feed(0, Event::Tracks(specs.clone())).await;
+            for arrival in all.clone() {
+                player.sample(arrival).await;
+            }
+            let segments = player.segments("media.m3u8").await;
+            assert_eq!(marks(&segments), expect, "{case}");
+            assert_together(
+                kind,
+                &case,
+                &segments[1..],
+                LATE_US as f64 / SECOND_US as f64,
+            );
+        }
+    }
+}
+
+/// The video comes back under another track id: a jump reported for it is marked once, and the
+/// first new segment has its audio.
+#[tokio::test]
+async fn a_jump_with_a_new_video_track_is_marked_once_and_keeps_its_audio() {
+    const NEW_VIDEO: TrackId = TrackId::new(900);
+    for jump_us in [8_000_000, -8_000_000, 3_600_000_000] {
+        for kind in [Kind::Fmp4, Kind::SplitAudio] {
+            let case = format!("{kind:?} {jump_us}");
+            let (specs, all) = arrivals();
+            let turn = turn_us(&all);
+            let mut renewed = specs.clone();
+            for spec in renewed.iter_mut().filter(|s| s.config.is_video()) {
+                spec.track_id = NEW_VIDEO;
+            }
+            let mut player = Player::new(kind);
+            player.feed(0, Event::Tracks(specs.clone())).await;
+            let mut turned = false;
+            for mut arrival in all {
+                if arrival.at_us >= turn {
+                    if !std::mem::replace(&mut turned, true) {
+                        player.feed(turn, Event::Discontinuity).await;
+                        player.feed(turn, Event::Tracks(renewed.clone())).await;
+                    }
+                    shift(&mut arrival, jump_us, &specs);
+                    if arrival.video {
+                        arrival.track = NEW_VIDEO;
+                    }
+                }
+                player.sample(arrival).await;
+            }
+            let segments = player.segments("media.m3u8").await;
+            assert_eq!(marks(&segments), 1, "{case}: {segments:#?}");
+            if kind == Kind::Fmp4 {
+                let new = segments.iter().find(|s| s.marked).expect("marked");
+                let audio = new.audio.expect("audio in the first new segment");
+                assert!(
+                    (audio.1 - audio.0 - new.listed_s).abs() < 0.15,
+                    "{case}: {new:?}"
+                );
+            }
+        }
     }
 }

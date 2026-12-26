@@ -129,11 +129,13 @@ struct ReportedJumps {
     programs: BTreeMap<Option<transmux::ProgramNumber>, ProgramJumps>,
 }
 
+#[derive(Default)]
 struct ProgramJumps {
-    detector: transmux::JumpDetector,
-    /// The first of the tracks the detector watches: two video tracks that jump together are one
+    /// The first of the tracks a detector watches: two video tracks that jump together are one
     /// jump.
     lead: Option<TrackId>,
+    /// The presentation time of the last sample of the leading track, whichever track led then.
+    last_us: Option<i128>,
     reported: Option<Report>,
 }
 
@@ -163,14 +165,11 @@ impl ReportedJumps {
         self.programs
             .retain(|number, _| by_program.contains_key(number));
         for (number, specs) in by_program {
-            let program = self.programs.entry(number).or_insert_with(|| ProgramJumps {
-                detector: transmux::JumpDetector::new(Some(self.thresholds)),
-                lead: None,
-                reported: None,
-            });
-            program.detector.on_tracks(&specs);
-            let ids = specs.iter().map(|s| s.track_id);
-            program.lead = ids.filter(|id| program.detector.watches(*id)).min();
+            let mut detector = transmux::JumpDetector::new(None);
+            detector.on_tracks(&specs);
+            let watched = specs.iter().map(|s| s.track_id);
+            self.programs.entry(number).or_default().lead =
+                watched.filter(|id| detector.watches(*id)).min();
         }
     }
 
@@ -191,20 +190,18 @@ impl ReportedJumps {
         if program.lead != Some(spec.track_id) {
             return false;
         }
-        let jumped = program
-            .detector
-            .is_jump(spec.track_id, sample, None, SAME_INSTANT);
-        program
-            .detector
-            .record(spec.track_id, sample, None, SAME_INSTANT);
         let at_us = rescale(
             i128::from(pts),
             spec.timescale,
             Timescale::MICROS,
             Rounding::Nearest,
         );
-        let slack_us =
-            i128::try_from(self.thresholds.forward_slack.as_micros()).unwrap_or(i128::MAX);
+        let back_us = span_us(self.thresholds.backward);
+        let slack_us = span_us(self.thresholds.forward_slack);
+        let jumped = program
+            .last_us
+            .replace(at_us)
+            .is_some_and(|last_us| !(-back_us..=slack_us).contains(&(at_us - last_us)));
         match program.reported {
             Some(_) if jumped => {
                 program.reported = None;
@@ -223,8 +220,9 @@ impl ReportedJumps {
     }
 }
 
-/// The delivery time given to the detector for every sample, so that it allows none.
-const SAME_INSTANT: u64 = 0;
+fn span_us(span: Duration) -> i128 {
+    i128::try_from(span.as_micros()).unwrap_or(i128::MAX)
+}
 
 impl EventIngest {
     pub(crate) fn new() -> Self {

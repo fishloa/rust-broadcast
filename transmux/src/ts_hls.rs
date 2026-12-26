@@ -382,9 +382,13 @@ pub struct StreamingTsHlsSegmenter {
     /// Explicit discontinuity: when `true` the *next* cut is marked
     /// discontinuous. Reset to `false` after each cut.
     pending_discontinuity: bool,
-    /// The timeline breaks before the anchor's next sample, which closes the
-    /// open segment and opens the discontinuous one.
-    break_at_next: bool,
+    /// The timeline breaks in the open segment: the anchor's next random-access
+    /// point closes it, however short, and opens the discontinuous one.
+    break_at_rap: bool,
+    /// [`Self::pending_discontinuity`] was set by a change inside the open
+    /// segment, which carries the mark; a break that follows in the same
+    /// segment takes it over, so one event is not marked twice.
+    marked_midway: bool,
     /// Which anchor pictures may open a segment ([`SegmentCutPolicy`]).
     cut_policy: SegmentCutPolicy,
     /// [`SegmentCutPolicy::IdrOnly`] only: no IDR has been seen since the
@@ -574,7 +578,8 @@ impl StreamingTsHlsSegmenter {
             anchor_clock: MediaClock::new(),
             origin_secs: None,
             pending_discontinuity: false,
-            break_at_next: false,
+            break_at_rap: false,
+            marked_midway: false,
             cut_policy: SegmentCutPolicy::AnyRap,
             awaiting_idr: false,
             discontinuity_at_resync: false,
@@ -788,14 +793,18 @@ impl StreamingTsHlsSegmenter {
             }
         }
 
+        let target_ticks = if self.break_at_rap {
+            0
+        } else {
+            self.target_ticks
+        };
         if idx == self.anchor
-            && (self.break_at_next
-                || is_cut_point(
-                    !self.tracks[self.anchor].pending.is_empty(),
-                    self.opens_segment(&sample),
-                    self.anchor_pending_dur,
-                    self.target_ticks,
-                ))
+            && is_cut_point(
+                !self.tracks[self.anchor].pending.is_empty(),
+                self.opens_segment(&sample),
+                self.anchor_pending_dur,
+                target_ticks,
+            )
         {
             self.cut_or_defer()?;
         }
@@ -827,9 +836,9 @@ impl StreamingTsHlsSegmenter {
     /// Cut now, or hold the cut while an audio track still lags the boundary
     /// ([`DeferredCut`]).
     fn cut_or_defer(&mut self) -> Result<()> {
-        let breaks = core::mem::take(&mut self.break_at_next);
+        let breaks = core::mem::take(&mut self.break_at_rap);
         self.complete_deferred()?;
-        self.break_at_next = breaks;
+        self.break_at_rap = breaks;
         let anchor = self.anchor;
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let next_start_ticks = self.tracks[anchor].base_decode + self.anchor_pending_dur;
@@ -841,7 +850,7 @@ impl StreamingTsHlsSegmenter {
             anchor_split: self.tracks[anchor].pending.len(),
             closed_anchor_dur: self.anchor_pending_dur,
             next_start_secs,
-            breaks: core::mem::take(&mut self.break_at_next),
+            breaks: core::mem::take(&mut self.break_at_rap),
         });
         self.anchor_pending_dur = 0;
         Ok(())
@@ -934,8 +943,19 @@ impl StreamingTsHlsSegmenter {
             self.awaiting_idr = true;
             self.discontinuity_at_resync = true;
         } else {
-            self.pending_discontinuity = true;
+            self.mark_open_segment();
         }
+    }
+
+    /// Mark the segment being built, unless a break is about to close it and
+    /// mark the next one.
+    fn mark_open_segment(&mut self) {
+        if self.break_at_rap {
+            return;
+        }
+        self.marked_midway |=
+            !self.pending_discontinuity && !self.tracks[self.anchor].pending.is_empty();
+        self.pending_discontinuity = true;
     }
 
     /// Register a track after construction (issue #624).
@@ -1006,7 +1026,7 @@ impl StreamingTsHlsSegmenter {
         });
 
         if self.total_segments > 0 {
-            self.pending_discontinuity = true;
+            self.mark_open_segment();
         }
 
         if nothing_cut_or_buffered && new_is_video && !current_anchor_is_video {
@@ -1193,10 +1213,11 @@ impl StreamingTsHlsSegmenter {
             );
         }
 
+        self.marked_midway = false;
         let discontinuous = self.pending_discontinuity;
         self.pending_discontinuity = match deferred {
             Some(cut) => cut.breaks,
-            None => core::mem::take(&mut self.break_at_next),
+            None => core::mem::take(&mut self.break_at_rap),
         };
 
         // Drop the flushed prefix of each track's pending buffer and advance
@@ -1318,12 +1339,15 @@ impl Stage for StreamingTsHlsSegmenter {
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
             MuxInput::Discontinuity { track } => {
+                if core::mem::take(&mut self.marked_midway) {
+                    self.pending_discontinuity = false;
+                }
                 let anchor = &self.tracks[self.anchor];
                 let follows_anchor = track.is_some_and(|t| t != anchor.spec.track_id);
                 if self.cut_policy == SegmentCutPolicy::IdrOnly || anchor.pending.is_empty() {
                     self.mark_discontinuity();
                 } else if !(follows_anchor && self.pending_discontinuity) {
-                    self.break_at_next = true;
+                    self.break_at_rap = true;
                 }
                 Ok(())
             }
