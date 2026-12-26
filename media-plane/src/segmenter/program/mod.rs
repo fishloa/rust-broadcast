@@ -1910,7 +1910,11 @@ impl ProgramSegmenter {
             let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
             let nanos = rescale_u64(ticks, scale, Timescale::NANOS, Rounding::Nearest);
             let open = self.seg.open_segment();
-            *self.without_media.entry(open).or_default() += Duration::from_nanos(nanos);
+            let time = Duration::from_nanos(nanos);
+            *self.without_media.entry(open).or_default() += time;
+            for follower in &mut self.subtitle_followers {
+                follower.time_without_media(open, time);
+            }
         }
         self.seg.leave_gap(track_id, ticks)
     }

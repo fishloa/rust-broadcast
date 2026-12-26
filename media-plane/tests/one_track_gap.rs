@@ -16,7 +16,7 @@ use media_plane::segmenter::program::{
 };
 use media_plane::segmenter::subtitle::SubtitleFollower;
 use media_plane::trunk::{
-    RetentionClass, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
+    EventAnchor, RetentionClass, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
 };
 use test_harness::collect::{
     CollectMode, Collected, CollectedTrack, RtpTestInput, RtpTestStream, media_from_flv,
@@ -785,5 +785,67 @@ fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
             served.out[AUDIO].len() < held,
             "{output:?}: the hold is bounded"
         );
+    }
+}
+
+/// An event belongs to the segment with the media of its time: with the arrival times of a live
+/// source, and all at once, when the video's step is taken for a jump and the clock set anew.
+#[test]
+fn events_stay_with_their_media_over_a_gap() {
+    let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
+    let media = source(55.0);
+    for (lost, live) in [
+        ([10.0, 0.0], false),
+        ([10.0, 0.0], true),
+        ([0.0, 10.0], true),
+    ] {
+        let (gapped, resumed) = with_gaps(&media, lost);
+        let (main, writer) = trunk();
+        writer.set_tracks(gapped.tracks.iter().map(|t| t.spec.clone()).collect());
+        for second in 1..56 {
+            let mut timeline = timed_metadata::Timeline::default();
+            let event = timeline.push_scte35(&splice).expect("a splice");
+            let at = timed_metadata::MediaTime::from_90khz_ticks(second * 90_000);
+            writer.publish_event(event, EventAnchor::Media(at));
+        }
+        let mut cursor = main.subscribe_segments();
+        let (segmenter, _) = ProgramSegmenter::try_new(&main, config(Output::Fmp4), Instant::ZERO);
+        let mut segmenter = segmenter.expect("a segmenter");
+        let init = segmenter.init_segment().expect("init");
+        let mut now = Instant::ZERO;
+        for (at, index, sample) in in_order(&gapped, 0.0) {
+            if live {
+                now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
+            }
+            let id = gapped.tracks[index].spec.track_id;
+            writer.publish(id, RetentionClass::Timed, sample);
+            segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &(), now);
+        }
+        segmenter.flush(now);
+        let video = &gapped.tracks[VIDEO];
+        let mut samples = video.samples.iter().map(|s| shown(s, &video.spec));
+        let mut seen = 0;
+        while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
+            let bytes = [init.to_vec(), entry.bytes.to_vec()].concat();
+            let served = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+            let held: Vec<f64> = samples.by_ref().take(times(&served, true).len()).collect();
+            let (first, last) = (held[0], held[held.len() - 1]);
+            if first < resumed + 1.0 || last > 54.0 {
+                continue;
+            }
+            for event in main.events_in_segment(entry.sequence_number) {
+                let EventAnchor::Media(at) = event.anchor else {
+                    panic!("a media time");
+                };
+                let at = at.ticks_90khz() as f64 / 90_000.0;
+                let near = first - REORDER_S..last + REORDER_S;
+                assert!(
+                    near.contains(&at),
+                    "{lost:?} {live}: {at} is not in {near:?}"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 10, "{lost:?} {live}: {seen}");
     }
 }
