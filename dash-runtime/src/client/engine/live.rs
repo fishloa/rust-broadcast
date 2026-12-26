@@ -18,8 +18,6 @@ use super::*;
 /// Divisor splitting a measured round trip into its outbound half.
 const RTT_HALVING_DIVISOR: u32 = 2;
 
-/// Standby bound used when the segment count is unknown.
-const UNBOUNDED_COUNT: u64 = u64::MAX / 2;
 use crate::client::action::{MpdValidators, UtcId};
 use crate::client::config::DashClockPolicy;
 use crate::client::meta::UtcResponse;
@@ -547,7 +545,11 @@ impl DashClient {
         }
         for id in due.into_iter().rev() {
             if self.reqs.contains_key(&id) && !self.inflight.contains(&id) {
-                self.queue.push_front(id);
+                if self.address_again(id) {
+                    self.queue.push_front(id);
+                } else {
+                    self.give_up_live_segment(id, None);
+                }
             }
         }
         if self.refresh_due_at().is_some_and(|t| now >= t) {
@@ -1198,7 +1200,7 @@ impl DashClient {
                 match joined.map(|idx| idx.max(index_after(plan, issued))) {
                     Some(idx) => {
                         let last = match idx.checked_sub(1).map_or(Ok(None), |i| plan.get(i)) {
-                            Ok(s) => s.map(|s| s.time_ticks),
+                            Ok(s) => s.map(|s| Place::of(&s)),
                             Err(e) => return Candidate::Unaddressable(address_name(&e)),
                         };
                         let entry = plan.get(idx).ok().flatten().map(|s| s.start.as_micros());
@@ -1211,7 +1213,7 @@ impl DashClient {
                         let rep = &mut lane.reps[ri];
                         rep.next_issue = idx;
                         rep.joined = true;
-                        rep.last_time = last;
+                        rep.last = last;
                         continue;
                     }
                     None => {
@@ -1292,10 +1294,10 @@ impl DashClient {
                     _ => None,
                 };
                 let last = match &read {
-                    Some((Ok(_), Ok(last))) => last.as_ref().map(|s| s.time_ticks),
+                    Some((Ok(_), Ok(last))) => last.as_ref().map(Place::of),
                     _ => None,
                 };
-                lane.reps[ri].last_time = last;
+                lane.reps[ri].last = last;
                 push_marker(lane);
                 if let Some(cause) = fail {
                     self.drop_rep(pi, li, cause);
@@ -1461,7 +1463,7 @@ impl DashClient {
                         .unwrap_or(Ok(None));
                     let fail = match read {
                         Ok(s) => {
-                            lane.reps[ri].last_time = s.map(|s| s.time_ticks);
+                            lane.reps[ri].last = s.map(|s| Place::of(&s));
                             None
                         }
                         Err(e) => Some(DropCause::Addressing(address_name(&e))),
@@ -1695,50 +1697,54 @@ impl DashClient {
             let mut kept_audio: Option<Option<RepRef>> = None;
             for (li, lane) in run.lanes.iter_mut().enumerate() {
                 let audio_lane = lane.kind == SetClass::Audio;
-                let Some(ri) = lane.reps.len().checked_sub(1) else {
-                    continue;
-                };
-                let rep = &mut lane.reps[ri];
-                let new_set = period
-                    .adaptation_sets
-                    .iter()
-                    .position(|s| match rep.set_id {
-                        Some(id) => s.id == Some(id),
-                        None => false,
-                    });
-                let new_set = new_set.or_else(|| {
-                    (rep.set_id.is_none() && rep.set_pos < period.adaptation_sets.len())
-                        .then_some(rep.set_pos)
-                });
-                let found = new_set.and_then(|si| {
-                    period.adaptation_sets[si]
-                        .representations
-                        .iter()
-                        .position(|r| r.id == rep.rep_key)
-                        .map(|rj| (si, rj))
-                });
-                match found {
-                    Some((si, rj)) => {
-                        rep.at = RepRef::at(ni, si, rj);
-                        rep.set_pos = si;
-                        if audio_lane {
-                            kept_audio = Some((!rep.dead).then_some(rep.at));
-                        }
-                        if let Some((p, s, r)) = rep.at.resolve(mpd) {
-                            rep.candidates = super::filter_candidates(
-                                representation_candidates(
-                                    mpd,
-                                    p,
-                                    s,
-                                    r,
-                                    self.dash.address.max_base_candidates,
-                                ),
-                                self.doc_url.as_ref(),
-                                self.dash.cross_origin_urls,
-                            );
-                        }
+                let last = lane.reps.len().saturating_sub(1);
+                for (ri, rep) in lane.reps.iter_mut().enumerate() {
+                    let current = ri == last;
+                    if rep.released && !current {
+                        continue;
                     }
-                    None => vanished.push((pi, li)),
+                    let new_set = period
+                        .adaptation_sets
+                        .iter()
+                        .position(|s| match rep.set_id {
+                            Some(id) => s.id == Some(id),
+                            None => false,
+                        });
+                    let new_set = new_set.or_else(|| {
+                        (rep.set_id.is_none() && rep.set_pos < period.adaptation_sets.len())
+                            .then_some(rep.set_pos)
+                    });
+                    let found = new_set.and_then(|si| {
+                        period.adaptation_sets[si]
+                            .representations
+                            .iter()
+                            .position(|r| r.id == rep.rep_key)
+                            .map(|rj| (si, rj))
+                    });
+                    match found {
+                        Some((si, rj)) => {
+                            rep.at = RepRef::at(ni, si, rj);
+                            rep.set_pos = si;
+                            if audio_lane && current {
+                                kept_audio = Some((!rep.dead).then_some(rep.at));
+                            }
+                            if let Some((p, s, r)) = rep.at.resolve(mpd) {
+                                rep.candidates = super::filter_candidates(
+                                    representation_candidates(
+                                        mpd,
+                                        p,
+                                        s,
+                                        r,
+                                        self.dash.address.max_base_candidates,
+                                    ),
+                                    self.doc_url.as_ref(),
+                                    self.dash.cross_origin_urls,
+                                );
+                            }
+                        }
+                        None if current => vanished.push((pi, li)),
+                        None => {}
+                    }
                 }
             }
             let chosen = run
@@ -1782,8 +1788,8 @@ impl DashClient {
             lane.current()
                 .and_then(|c| c.plan.as_ref().map(|p| p.get(c.next_issue)))
         };
-        let switch_us = match switch {
-            Some(Ok(seg)) => seg.map(|s| s.start),
+        let switch = match switch {
+            Some(Ok(seg)) => seg.map(|s| Place::of(&s)),
             Some(Err(e)) => {
                 self.drop_rep(pi, li, DropCause::Addressing(address_name(&e)));
                 None
@@ -1798,11 +1804,8 @@ impl DashClient {
         };
         match self.build_rep(at) {
             Ok(mut rep) => {
-                if let (Some(plan), Some(us)) = (rep.plan.as_ref(), switch_us) {
-                    rep.next_issue = match plan.index_at_or_before(us) {
-                        Ok(Some(i)) => i,
-                        _ => 0,
-                    };
+                if let (Some(plan), Some(switch)) = (rep.plan.as_ref(), switch) {
+                    rep.next_issue = switch.index_in(plan);
                     rep.joined = true;
                     match rep
                         .next_issue
@@ -1810,7 +1813,7 @@ impl DashClient {
                         .map_or(Ok(None), |i| plan.get(i))
                     {
                         Ok(seg) => {
-                            rep.last_time = seg.map(|s| s.time_ticks);
+                            rep.last = seg.map(|s| Place::of(&s));
                         }
                         Err(e) => {
                             self.outputs.push_back(Output::TrackDropped {
@@ -1855,10 +1858,10 @@ impl DashClient {
                 continue;
             }
             for (li, lane) in run.lanes.iter().enumerate() {
-                if let Some(ri) = lane.reps.len().checked_sub(1)
-                    && !lane.reps[ri].dead
-                {
-                    targets.push((pi, li, ri));
+                for (ri, rep) in lane.reps.iter().enumerate() {
+                    if !rep.dead {
+                        targets.push((pi, li, ri));
+                    }
                 }
             }
         }
@@ -1877,24 +1880,29 @@ impl DashClient {
         }
         let planned = {
             let mpd = self.mpd.as_ref().expect("mpd present");
+            let lane = &self.periods[pi].lanes[li];
+            let listed = at
+                .resolve(mpd)
+                .is_some_and(|(_, _, r)| r.id == lane.reps[ri].rep_key);
+            if !listed && ri + 1 != lane.reps.len() {
+                return;
+            }
             plan_representation(mpd, at, &self.plan_options())
         };
         if let Ok(p) = planned {
+            let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
+            if !current {
+                self.periods[pi].lanes[li].reps[ri].plan = Some(p.plan);
+                return;
+            }
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined {
-                    let bound = p.plan.len().unwrap_or(UNBOUNDED_COUNT);
-                    rep.next_issue = match rep.last_time {
-                        Some(t) => p
-                            .plan
-                            .leading_true(bound, |s| s.time_ticks <= t)
-                            .unwrap_or(0),
-                        None => 0,
-                    };
+                    rep.next_issue = rep.last.map_or(0, |last| last.next_in(&p.plan));
                 }
                 let empty = p.plan.is_empty();
                 rep.plan = Some(p.plan);
-                rep.joined && !empty && rep.next_issue == 0 && rep.last_time.is_some()
+                rep.joined && !empty && rep.next_issue == 0 && rep.last.is_some()
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);
@@ -1917,7 +1925,6 @@ fn push_marker(lane: &mut Lane) {
         lane.queue.push_back(Slot {
             id: None,
             rep: 0,
-            plan_index: 0,
             state: SlotState::Marker,
         });
     }
@@ -1987,6 +1994,91 @@ mod live_decision_tests {
         let _ = c.poll(now);
         c.on_mpd(text.as_bytes(), now).unwrap();
         c
+    }
+
+    #[test]
+    fn a_segment_requested_again_has_the_url_and_range_of_the_mpd_held_now() {
+        let list = |file: &str, first: u64| {
+            let urls: String = (0..5)
+                .map(|n| {
+                    let from = first + n * 100;
+                    let to = from + 99;
+                    format!(r#"<SegmentURL media="{file}" mediaRange="{from}-{to}"/>"#)
+                })
+                .collect();
+            mpd_of(
+                r#"type="dynamic" availabilityStartTime="2025-12-31T23:59:00Z" minBufferTime="PT2S" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT60S""#,
+                &format!(
+                    r#"<Period id="P0" start="PT0S"><AdaptationSet contentType="video" mimeType="video/mp4"><SegmentList timescale="1"><Initialization sourceURL="init.mp4"/><SegmentTimeline><S t="50" d="2" r="4"/></SegmentTimeline>{urls}</SegmentList><Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#
+                ),
+            )
+        };
+        let request = |c: &mut DashClient, now: Instant| {
+            std::iter::from_fn(|| c.poll(now)).find_map(|a| match a {
+                Action::FetchSegment {
+                    id,
+                    url,
+                    byte_range,
+                    ..
+                } => Some((
+                    id,
+                    url.path().to_owned(),
+                    byte_range.expect("a range").offset(),
+                )),
+                _ => None,
+            })
+        };
+        let mut c = fresh(mono(0), &list("one.mp4", 1_000));
+        let (id, path, start) = request(&mut c, mono(0)).expect("a segment");
+        assert_eq!(path, "/one.mp4");
+        let nth = start - 1_000;
+        c.on_failure(id, Failure::Status(503), mono(0)).unwrap();
+        while let Some(action) = c.poll(mono(3_000_000)) {
+            if matches!(action, Action::FetchMpd { .. }) {
+                c.on_mpd(list("two.mp4", 7_000).as_bytes(), mono(3_000_000))
+                    .unwrap();
+            }
+        }
+        assert!(c.retry(id, mono(3_000_000)));
+        assert_eq!(
+            request(&mut c, mono(3_000_000)),
+            Some((id, "/two.mp4".to_owned(), 7_000 + nth))
+        );
+    }
+
+    #[test]
+    fn a_segment_that_left_the_mpd_is_requested_again_unless_its_url_names_another() {
+        let listed = |media: &str, from: u64| {
+            mpd_of(
+                r#"type="dynamic" availabilityStartTime="2025-12-31T23:59:00Z" minBufferTime="PT2S" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT60S""#,
+                &format!(
+                    r#"<Period id="P0" start="PT0S"><AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate media="{media}.m4s" initialization="init.mp4"><SegmentTimeline><S t="{from}" d="2" r="4"/></SegmentTimeline></SegmentTemplate><Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#
+                ),
+            )
+        };
+        for (media, kept) in [("$Time$", true), ("$Number$", false)] {
+            let mut c = fresh(mono(0), &listed(media, 50));
+            let mut segments = Vec::new();
+            while let Some(action) = c.poll(mono(0)) {
+                if let Action::FetchSegment { id, url, .. } = action {
+                    segments.push((id, url));
+                }
+            }
+            let (id, url) = segments.last().cloned().expect("a segment");
+            c.on_failure(id, Failure::Status(503), mono(0)).unwrap();
+            let later = mono(12_000_000);
+            while let Some(action) = c.poll(later) {
+                if matches!(action, Action::FetchMpd { .. }) {
+                    c.on_mpd(listed(media, 62).as_bytes(), later).unwrap();
+                }
+            }
+            assert_eq!(c.retry(id, later), kept, "{media}");
+            let again = std::iter::from_fn(|| c.poll(later)).find_map(|a| match a {
+                Action::FetchSegment { id: i, url, .. } if i == id => Some(url),
+                _ => None,
+            });
+            assert_eq!(again, kept.then_some(url), "{media}");
+        }
     }
 
     #[test]
@@ -2476,14 +2568,14 @@ mod live_decision_tests {
         lane.expired_run = expired_run;
     }
 
-    fn lane_state(c: &DashClient) -> (u64, bool, u32, Option<u64>, bool) {
+    fn lane_state(c: &DashClient) -> (u64, bool, u32, Option<i128>, bool) {
         let lane = &c.periods[0].lanes[0];
         let rep = lane.reps.last().expect("a representation");
         (
             rep.next_issue,
             rep.joined,
             lane.expired_run,
-            rep.last_time,
+            rep.last.map(|l| l.start().as_millis()),
             c.outputs
                 .iter()
                 .any(|o| matches!(o, Output::Notice(Notice::FellBehind))),

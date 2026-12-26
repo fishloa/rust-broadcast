@@ -4012,6 +4012,7 @@ impl HlsOrigin {
                     })
                     .collect(),
             );
+            open.discontinuous = open_parts.first().is_some_and(|p| p.discontinuous);
             if let Some(map) = self.map_for(track_id, open_gen) {
                 open = open.with_map(map);
             }

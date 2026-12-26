@@ -19,7 +19,7 @@
 //! (RFC 8216bis §4.4.4.9: renditions carry matching media sequence numbers and
 //! parts).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,6 +145,7 @@ pub struct AudioFollower {
     next_seq: u32,
     next_timeline_ns: u64,
     first_discontinuous: bool,
+    breaks: BTreeSet<u32>,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -233,6 +234,7 @@ impl AudioFollower {
             next_seq,
             next_timeline_ns: 0,
             first_discontinuous: false,
+            breaks: BTreeSet::new(),
             target_duration,
             part_target,
             leader_part_target: None,
@@ -327,6 +329,13 @@ impl AudioFollower {
         self.seg.set_start_time(start);
         self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
         self.first_discontinuous = true;
+    }
+
+    /// The leader marked its segment `seq` discontinuous: the rendition's
+    /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
+    /// matching discontinuities in every rendition).
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
+        self.breaks.insert(seq);
     }
 
     /// Feeds one source audio sample. Samples before the shared origin are
@@ -480,8 +489,10 @@ impl AudioFollower {
     }
 
     fn queue_part(&mut self, part: PartInfo) {
-        self.pending
-            .push_back(PendingPublish::Part(part_entry(part)));
+        let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&part.segment_seq);
+        self.pending.push_back(PendingPublish::Part(
+            part_entry(part).with_discontinuous(discontinuous),
+        ));
     }
 
     fn queue_segment(&mut self, bytes: Vec<u8>, seq: u32, duration: Duration) {
@@ -489,13 +500,15 @@ impl AudioFollower {
         self.next_timeline_ns = self
             .next_timeline_ns
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+        let discontinuous =
+            self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
         self.pending
             .push_back(PendingPublish::Segment(SegmentEntry::new(
                 bytes,
                 SegmentSeq::new(seq),
                 duration,
                 stage::Instant::from_nanos(start_ns),
-                std::mem::take(&mut self.first_discontinuous),
+                discontinuous,
             )));
     }
 

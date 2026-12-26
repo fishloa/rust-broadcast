@@ -64,13 +64,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         allow: &[
             (
                 "src/trunk/mod.rs",
-                2087,
+                2100,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),
             (
                 "src/trunk/mod.rs",
-                2118,
+                2131,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),
