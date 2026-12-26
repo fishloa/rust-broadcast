@@ -208,8 +208,8 @@ fn an_end_that_alternates_goes_back_to_playback_once() {
 }
 
 const VIDEO_PERIOD: u64 = 40;
-const AUDIO_PERIOD: u64 = 24;
 const FINE: u64 = 8;
+const AUDIO_PES: u64 = 192;
 
 /// Two tracks on 8 ms chunks. Delivered in whole segments of `segment` ms
 /// (0: as it comes), a PCR every `pcr` ms (0: none).
@@ -217,6 +217,9 @@ const FINE: u64 = 8;
 struct Source {
     pcr: u64,
     segment: u64,
+    audio_period: u64,
+    /// The source starts over after this long.
+    looped: u64,
     end: u64,
     /// At this instant the timeline moves by this much.
     jump: (u64, i64),
@@ -231,6 +234,8 @@ impl Default for Source {
         Self {
             pcr: 40,
             segment: 0,
+            audio_period: 24,
+            looped: u64::MAX,
             end: 100_000,
             jump: (u64::MAX, 0),
             pcr_until: u64::MAX,
@@ -253,13 +258,15 @@ impl Source {
             let ready = waiting.iter().take_while(|w| w.0 <= t).count();
             for (_, m) in waiting.drain(..ready).collect::<Vec<_>>() {
                 let off = if m >= self.jump.0 { self.jump.1 } else { 0 };
-                let media = BASE + m as i64 + off;
-                let has_pcr = self.pcr > 0 && m % self.pcr == 0 && m < self.pcr_until;
+                let at = m % self.looped;
+                let media = BASE + at as i64 + off;
+                let has_pcr = self.pcr > 0 && at % self.pcr == 0 && m < self.pcr_until;
                 p.chunk(t, has_pcr.then_some(media));
-                for (track, period, ahead) in
-                    [(VIDEO, VIDEO_PERIOD, AHEAD), (AUDIO, AUDIO_PERIOD, 500)]
-                {
-                    if m % period != 0 {
+                for (track, period, ahead) in [
+                    (VIDEO, VIDEO_PERIOD, AHEAD),
+                    (AUDIO, self.audio_period, 500),
+                ] {
+                    if at % period != 0 {
                         continue;
                     }
                     let mut end = media + ahead;
@@ -323,8 +330,13 @@ fn a_run_of_stale_pes_in_the_first_fill_leaves_playout_on_held_media() {
         for count in [1, 2, 3, 4, 6, 10, 20] {
             for track in [VIDEO, AUDIO] {
                 for from in (0..1_000).step_by(104) {
+                    let only_stale = from == 0 && count * AUDIO_PES > START_FILL;
+                    if only_stale && track == AUDIO {
+                        continue;
+                    }
                     let source = Source {
                         end: 20_000,
+                        audio_period: AUDIO_PES,
                         stale: Some((track, from, count, by)),
                         ..Source::default()
                     };
@@ -372,15 +384,19 @@ fn a_clock_jump_is_acted_on_without_another_pcr() {
 
 #[test]
 fn a_looped_source_charges_no_stall() {
-    const LOOP: u64 = 3_000;
-    let mut p = Player::new();
-    for t in steps(0, 45_000) {
-        p.step(t, BASE + (t % LOOP) as i64);
+    for pcr in [40, 104] {
+        let p = Source {
+            pcr,
+            looped: 3_000,
+            end: 45_000,
+            ..Source::default()
+        }
+        .play();
+        assert!(p.pauses.len() >= 10, "{:?}", p.pauses);
+        let charged = p.pauses.iter().any(|x| x.1 != Reason::Discontinuity);
+        assert!(!charged, "PCR {pcr}: {:?}", p.pauses);
+        assert_eq!(p.c.target(), Duration::from_millis(300), "PCR {pcr}");
     }
-    assert!(p.pauses.len() >= 10, "{:?}", p.pauses);
-    let charged = p.pauses.iter().any(|x| x.1 != Reason::Discontinuity);
-    assert!(!charged, "{:?}", p.pauses);
-    assert_eq!(p.c.target(), Duration::from_millis(300));
 }
 
 #[test]

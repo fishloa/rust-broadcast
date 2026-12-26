@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- One audio sample with a PTS far ahead no longer hides a later audio starvation until the next rejoin (#5215): the audio end only ever rose, and now follows the samples again once they are more than `jitter.discontinuity` behind it.
-- With the new `buffering-runtime`, a corrupt PCR no longer pauses playout, and the buffer target falls again after the PCRs stop (#5215).
+- An audio PES with a PTS far ahead no longer hides a later audio starvation until the next rejoin (#5215): a rise of the audio end over a hole is taken back when the samples go on from before it. Stale samples never lower the end.
+- With the new `buffering-runtime`, the buffer target falls again after the PCRs stop (#5215).
 - RTP over UDP with an SDP is no longer given up at every start timeout (#5181). The source never told its timers that media arrived, so a healthy stream was rebound with growing backoff: 7829 of 12000 access units were delivered in 276 s, now all of them. It now reports `Status::Live` with its first sample, `Status::Stalled` and a reconnect when it stops, and `Starved` when packets give no samples, as the other sources do. RTCP does not count as media. A stream so slow that its first units are still held back at the start timeout has them released and keeps its socket. Units the old socket held come before the new connection's `Discontinuity`.
 - An SDP with very many media sections no longer costs memory and time in proportion to its size times its sections (#5183). A DESCRIBE answer or an SDP for RTP over UDP reports its skipped sections one by one up to `max_sdp_tracks` and the rest as one `TrackDropped` damage with the count (`Damage::location().count()`); the lookup of the unsupported `tx-mode` for each skipped section is gone.
 - An `srt://` stream whose sender closes cleanly plays to its end: the packets waiting for their play time, one latency of the stream, are delivered before the session reports the close (#5187, in `srt-runtime`).

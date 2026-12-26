@@ -68,8 +68,7 @@ pub struct JitterConfig {
     pub decay: Duration,
     /// Hard cap of the sliding-minimum deque (4096).
     pub max_samples: u16,
-    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more. The
-    /// controller judges a step back of a track's media end by it too.
+    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more.
     pub discontinuity: Duration,
 }
 
@@ -199,9 +198,8 @@ pub struct ControllerConfig {
     /// cannot starve between bursts. See `DESIGN.md` section 0.7.
     #[cfg_attr(feature = "serde", serde(default = "default_track_granularity"))]
     pub track_granularity: bool,
-    /// How long a track's largest delivery step is held before it decays (30 s). A media end
-    /// further ahead of its track's last one than this plus the time between them is not a
-    /// delivery: it counts only once the next report continues it.
+    /// How long a track's largest delivery step is held before it decays (30 s). A first media
+    /// end further than this from the PCR is not the origin of a fill (`DESIGN.md` section 0.9).
     #[cfg_attr(feature = "serde", serde(default = "default_granularity_hold"))]
     pub granularity_hold: Duration,
     /// Linear decay of a held delivery step to zero after the hold (30 s).
