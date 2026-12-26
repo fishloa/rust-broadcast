@@ -1225,6 +1225,12 @@ pub struct MediaSegment {
     /// `#EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.4.6) associated with
     /// this segment, if any.
     pub program_date_time: Option<ProgramDateTime>,
+    /// The segment's `#EXT-X-MAP` line was read before its `#EXT-X-KEY`
+    /// lines: a key applies only to a map that follows it (RFC 8216bis
+    /// §4.4.4.4, §4.4.4.5), so this map is unencrypted and
+    /// [`MediaPlaylist::to_m3u8`] writes it first. `false` for a segment
+    /// built in code.
+    pub map_before_keys: bool,
 }
 
 impl MediaSegment {

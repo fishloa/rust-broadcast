@@ -322,9 +322,25 @@ impl MediaPlaylist {
             .program_date_time
             .as_ref()
             .map(|pdt| format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}"));
+        let prev_map = if i == 0 {
+            None
+        } else {
+            self.segments[i - 1].map.as_ref()
+        };
+        let map_changed = seg.map.as_ref() != prev_map;
+        let map_first = seg.map_before_keys && map_changed && seg.map.is_some();
+        let mut map_written = false;
         for tag in &seg.pre_tags {
             if pdt_line.as_ref() == Some(tag) {
                 continue;
+            }
+            if map_first
+                && let Some(map) = &seg.map
+                && tag.starts_with(EXT_X_KEY_PREFIX)
+                && !map_written
+            {
+                push_map_line(&mut s, map)?;
+                map_written = true;
             }
             s.push_str(tag);
             s.push('\n');
@@ -332,15 +348,8 @@ impl MediaPlaylist {
         if seg.discontinuous {
             s.push_str("#EXT-X-DISCONTINUITY\n");
         }
-        // #EXT-X-MAP (RFC 8216bis §4.4.4.5) — emitted only when it
-        // changes from the previous segment's map, since the tag
-        // applies "until the next EXT-X-MAP or the end of the Playlist".
-        let prev_map = if i == 0 {
-            None
-        } else {
-            self.segments[i - 1].map.as_ref()
-        };
-        if seg.map.as_ref() != prev_map
+        if map_changed
+            && !map_written
             && let Some(map) = &seg.map
         {
             push_map_line(&mut s, map)?;
@@ -628,6 +637,10 @@ impl MediaPlaylist {
         // to the next segment; BITRATE carries forward like MAP.
         let mut pending_gap = false;
         let mut current_bitrate: Option<u64> = None;
+        // Whether this segment's map line came before its key lines: a key
+        // applies only to a map that follows it (RFC 8216bis §4.4.4.4).
+        let mut map_before_keys = false;
+        let mut map_seen_before_key = false;
         // Segment-scoped unmodeled tags accumulated for the next segment
         // (audit BH-W5, issue #1111).
         let mut pending_pre_tags: Vec<String> = Vec::new();
@@ -739,7 +752,15 @@ impl MediaPlaylist {
                     pending_parts.len(),
                 ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
-                current_map = Some(SharedMap::new(parse_map_tag(rest, line_no, line)?));
+                let new_map = SharedMap::new(parse_map_tag(rest, line_no, line)?);
+                let key_seen = pending_pre_tags
+                    .iter()
+                    .any(|t| t.starts_with(EXT_X_KEY_PREFIX))
+                    || map_before_keys;
+                if !key_seen {
+                    map_seen_before_key = true;
+                }
+                current_map = Some(new_map);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some(dangling) = pending_extinf_line.take() {
                     place_dangling_line(
@@ -930,6 +951,10 @@ impl MediaPlaylist {
                 // else is playlist-level and goes in the header block
                 // (audit BH-W5, issue #1111).
                 if is_segment_defining_tag(line) || options.is_segment_scoped(tag_name(line)) {
+                    if line.starts_with(EXT_X_KEY_PREFIX) && map_seen_before_key {
+                        map_before_keys = true;
+                        map_seen_before_key = false;
+                    }
                     push_pre_tag(
                         line,
                         &mut pending_pre_tags,
@@ -974,7 +999,10 @@ impl MediaPlaylist {
                     title: pending_title.take(),
                     pre_tags: core::mem::take(&mut pending_pre_tags),
                     program_date_time: pending_program_date_time.take(),
+                    map_before_keys,
                 });
+                map_before_keys = false;
+                map_seen_before_key = false;
                 pending_extinf_line = None;
                 pending_byte_range_line = None;
             }
