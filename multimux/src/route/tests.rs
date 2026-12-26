@@ -2842,7 +2842,7 @@ mod program_registry_tests {
     }
 
     /// One session of `segments` segments that then ends.
-    fn session(route: &RouteHandle, segments: u32) -> Weak<Trunk> {
+    fn session(route: &RouteHandle, segments: u32) -> std::sync::Weak<Trunk> {
         let trunk = route.publish_new_program(SPTS_PROGRAM_ID);
         route.set_init(SPTS_PROGRAM_ID, vec![0xA1; 4]);
         route.set_track_specs(SPTS_PROGRAM_ID, vec![video_spec(TrackId::new(1))]);
@@ -2855,7 +2855,7 @@ mod program_registry_tests {
         Arc::downgrade(&trunk)
     }
 
-    fn live(trunks: &[Weak<Trunk>]) -> usize {
+    fn live(trunks: &[std::sync::Weak<Trunk>]) -> usize {
         trunks.iter().filter(|t| t.strong_count() > 0).count()
     }
 
