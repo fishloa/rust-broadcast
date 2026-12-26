@@ -120,8 +120,21 @@ const SRTP_REPLAY_WINDOW: usize = 1024;
 /// dropped: enough for stray garbage on the 5-tuple, few enough that a broken peer is cut off.
 const MAX_CONSECUTIVE_BAD_DTLS_RECORDS: usize = 16;
 
-/// The clock origin, remote-candidate cap and replay window every multimux WebRTC transport is
-/// built with: the real clock read once, RFC 8445 §6.1.2.5's recommended 100 remote candidates.
+/// The longest DTLS handshake message a WebRTC peer may send: a chain of four RSA-4096
+/// certificates of about 2 KiB each, twice over. A browser's one certificate is under 1 KiB.
+const MAX_DTLS_HANDSHAKE_MESSAGE: usize = 16 << 10;
+
+/// DTLS datagrams read from a WebRTC peer before its handshake completes: about 25 carry a client's
+/// three flights with the longest certificate chain, ten sendings each, half of them lost.
+const MAX_DTLS_HANDSHAKE_DATAGRAMS: usize = 512;
+
+/// SSRCs a WebRTC peer may use at a time. Three simulcast layers with a retransmission stream each,
+/// FEC, audio and receiver reports are nine, eighteen while all of them change.
+const MAX_SSRCS: usize = 64;
+
+/// The clock origin, the remote-candidate cap, the replay window and the DTLS and SSRC limits every
+/// multimux WebRTC transport is built with: the real clock read once, RFC 8445 §6.1.2.5's
+/// recommended 100 remote candidates.
 pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds {
     webrtc_runtime::media::MediaTransportBounds::for_profile(
         broadcast_core::Profile::Headend,
@@ -131,6 +144,27 @@ pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds 
     .with_timer_floor(core::time::Duration::from_millis(1))
     .with_replay_window(SRTP_REPLAY_WINDOW)
     .with_max_consecutive_bad_dtls_records(MAX_CONSECUTIVE_BAD_DTLS_RECORDS)
+    .with_max_dtls_handshake_message(MAX_DTLS_HANDSHAKE_MESSAGE)
+    .with_max_dtls_handshake_datagrams(MAX_DTLS_HANDSHAKE_DATAGRAMS)
+    .with_max_ssrcs(MAX_SSRCS)
+}
+
+/// Log the one [`MediaEvent::SsrcRefused`](webrtc_runtime::media::MediaEvent::SsrcRefused) a
+/// session reports.
+pub(crate) fn note_refused_ssrc(
+    protocol: &'static str,
+    events: &[webrtc_runtime::media::MediaEvent],
+) {
+    for event in events {
+        if let webrtc_runtime::media::MediaEvent::SsrcRefused { ssrc } = event {
+            tracing::warn!(
+                protocol,
+                ssrc,
+                limit = MAX_SSRCS,
+                "{protocol}: the peer uses more SSRCs than a session holds; packets of one without a place are dropped"
+            );
+        }
+    }
 }
 
 /// Inject a default `ConnectInfo`/`LocalAddr` when absent (a `oneshot`-driven

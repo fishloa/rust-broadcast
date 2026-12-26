@@ -43,6 +43,10 @@
 //!   (`DVR_ARCHIVE_READ_ERRORS_TOTAL`) — counter, labels `route`: a catch-up
 //!   request answered `500` because an archive period that may hold the
 //!   resource could not be read.
+//! - `multimux_dvr_archive_unreadable` (`DVR_ARCHIVE_UNREADABLE`) — gauge,
+//!   labels `route`, for a route with DVR on: 1.0 while the route is served
+//!   and not recorded because its archive could not be read when it started,
+//!   else 0.0.
 //! - `multimux_dvr_archive_locked_total` (`DVR_ARCHIVE_LOCKED_TOTAL`),
 //!   `multimux_dvr_gap_segments_total` (`DVR_GAP_SEGMENTS_TOTAL`) and
 //!   `multimux_dvr_predecessor_flush_failed_total`
@@ -135,6 +139,10 @@ pub(crate) const DVR_PIN_REARMED_TOTAL: &str = "multimux_dvr_pin_rearmed_total";
 /// roll that errored); the recorder keeps the change and retries it on the
 /// next feed, and every failed attempt counts. Labels: `route`.
 pub(crate) const DVR_SI_ERRORS_TOTAL: &str = "multimux_dvr_si_errors_total";
+
+/// Gauge: 1.0 while a route is served and not recorded because its DVR archive
+/// could not be read when it started, else 0.0. Labels: `route`.
+pub(crate) const DVR_ARCHIVE_UNREADABLE: &str = "multimux_dvr_archive_unreadable";
 
 /// Counter: catch-up requests answered `500` because an archive period that
 /// may hold the resource could not be read (an I/O failure or a rejected
