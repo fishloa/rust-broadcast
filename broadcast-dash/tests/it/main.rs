@@ -15,6 +15,7 @@ mod mpd_prefixes;
 mod mpd_round_trip;
 mod mpd_xsd;
 mod parse_edges;
+mod schema_dropped;
 mod service_description;
 mod smoke;
 mod support;
