@@ -3,6 +3,11 @@
 use broadcast_bitstream::av1::parse_metadata_obu;
 use broadcast_bitstream::{Hdr10PlusMetadata, HdrStaticMetadata};
 use broadcast_bitstream::findings::Findings;
+use broadcast_bitstream::h262::{
+    find_group_of_pictures_header, find_picture_start, find_sequence_header,
+    parse_group_of_pictures_at, parse_picture_at, parse_sequence_at,
+};
+use broadcast_bitstream::sps::decode_vvc_sps;
 use libfuzzer_sys::fuzz_target;
 
 // Header facts read past before: the SEI messages of an H.264 or H.265 NAL
@@ -19,4 +24,14 @@ fuzz_target!(|data: &[u8]| {
     let _ = Hdr10PlusMetadata::from_av1_metadata_obu(data, &mut findings);
     let _ = hevc.to_hevc_declarative_sei_nal();
     let _ = avc.to_hevc_declarative_sei_nal();
+    let _ = decode_vvc_sps(data).map(|sps| (sps.timing(), sps.vui_aspect_ratio()));
+    if let Some(at) = find_sequence_header(data) {
+        let _ = parse_sequence_at(data, at).map(|g| g.sequence_extension().copied());
+    }
+    if let Some(at) = find_picture_start(data, 0) {
+        let _ = parse_picture_at(data, at);
+    }
+    if let Some(at) = find_group_of_pictures_header(data, 0) {
+        let _ = parse_group_of_pictures_at(data, at);
+    }
 });
