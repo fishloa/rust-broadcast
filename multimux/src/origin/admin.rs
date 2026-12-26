@@ -89,7 +89,7 @@ use std::task::{Context, Poll};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Path as AxumPath, Request, State};
+use axum::extract::{ConnectInfo, FromRequest, Path as AxumPath, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -98,6 +98,7 @@ use broadcast_auth::{AuthResult, Verifier};
 use tokio::sync::watch;
 use tower::Service;
 
+use crate::config::keys::{check_route, without_value};
 use crate::config::{Config, Route};
 use crate::output::{Output, OutputKind};
 use crate::registry::SchemeRegistry;
@@ -1208,9 +1209,9 @@ fn status_for_error(e: &crate::MultimuxError) -> StatusCode {
     match e {
         crate::MultimuxError::RouteExists { .. } => StatusCode::CONFLICT,
         crate::MultimuxError::RouteNotFound { .. } => StatusCode::NOT_FOUND,
-        crate::MultimuxError::ConfigInvalid { .. } | crate::MultimuxError::UnknownScheme { .. } => {
-            StatusCode::BAD_REQUEST
-        }
+        crate::MultimuxError::ConfigInvalid { .. }
+        | crate::MultimuxError::ConfigParse { .. }
+        | crate::MultimuxError::UnknownScheme { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -1240,19 +1241,33 @@ async fn get_route_handler(
     }
 }
 
-async fn add_route_handler(
-    State(state): State<AdminState>,
-    body: Result<Json<Route>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    // Force every `Json<Route>` rejection to `400` ourselves, rather than
-    // axum's default `JsonRejection::into_response` (which varies by *why*
-    // the body didn't parse: `422` for a data/shape mismatch, `415` for a
-    // missing/wrong `Content-Type`, `400` only for outright invalid JSON
-    // syntax) — issue #749's contract is one status for "the body is not a
-    // usable `Route`": `400`, regardless of which of those three it was.
-    let route = match body {
-        Ok(Json(route)) => route,
-        Err(rejection) => return error_response(StatusCode::BAD_REQUEST, rejection.body_text()),
+/// The `Route` a request body holds.
+///
+/// Force every rejection to `400` ourselves, rather than axum's default
+/// `JsonRejection::into_response` (which varies by *why* the body didn't
+/// parse: `422` for a data/shape mismatch, `415` for a missing/wrong
+/// `Content-Type`, `400` only for outright invalid JSON syntax) — issue
+/// #749's contract is one status for "the body is not a usable `Route`":
+/// `400`, regardless of which of those three it was.
+async fn read_route(request: Request) -> Result<Route, String> {
+    let (parts, body) = request.into_parts();
+    let bytes = bytes::Bytes::from_request(Request::from_parts(parts.clone(), body), &())
+        .await
+        .map_err(|rejection| rejection.body_text())?;
+    let request = Request::from_parts(parts, Body::from(bytes.clone()));
+    let Json(json) = Json::<serde_json::Value>::from_request(request, &())
+        .await
+        .map_err(|rejection| rejection.body_text())?;
+    check_route(&json)?;
+    let Json(route) =
+        Json::<Route>::from_bytes(&bytes).map_err(|e| without_value(&e.body_text()))?;
+    Ok(route)
+}
+
+async fn add_route_handler(State(state): State<AdminState>, request: Request) -> Response {
+    let route = match read_route(request).await {
+        Ok(route) => route,
+        Err(reason) => return error_response(StatusCode::BAD_REQUEST, reason),
     };
     match state.registry.add_route(route).await {
         Ok(status) => (StatusCode::CREATED, Json(state.registry.report(status))).into_response(),
@@ -2384,13 +2399,13 @@ mod tests {
             ),
             (
                 serde_json::json!({
-                    "type": "rtp", "addr": "127.0.0.1:5000", "sdp": "v=0", "socket": {},
+                    "type": "rtp", "addr": "127.0.0.1:5000", "sdp": "v=0",
                 }),
                 "rtp",
             ),
             (
                 serde_json::json!({
-                    "type": "ts_udp", "addr": "127.0.0.1:5000", "socket": {},
+                    "type": "ts_udp", "addr": "127.0.0.1:5000",
                 }),
                 "ts_udp",
             ),
