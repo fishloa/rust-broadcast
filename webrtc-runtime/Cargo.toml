@@ -42,11 +42,11 @@ headers     = { workspace = true }
 # transport and its dependency tree.
 # ---------------------------------------------------------------------------
 rtp-packet  = { path = "../rtp-packet",  version = "0.11.1", optional = true }
-rtc-ice     = { version = "0.21", optional = true }
-rtc-dtls    = { version = "0.21.1", optional = true }
-rtc-srtp    = { version = "0.21", optional = true }
-rtc-stun    = { version = "0.21", optional = true }
-rtc-shared  = { version = "0.21", optional = true }
+rtc-ice     = { version = "0.21.5", optional = true }
+rtc-dtls    = { version = "0.21.5", optional = true }
+rtc-srtp    = { version = "0.21.5", optional = true }
+rtc-stun    = { version = "0.21.5", optional = true }
+rtc-shared  = { version = "0.21.5", optional = true }
 sansio      = { version = "1",    optional = true }
 bytes       = { version = "1",    optional = true }
 # SHA-256 for the RFC 8122 DTLS certificate fingerprint signalled in SDP
@@ -66,7 +66,7 @@ url         = { version = "2" }
 subtle      = { version = "2", default-features = false, optional = true }
 # The peer certificate's public-key curve (issue #4610); the version `rtc-dtls`
 # already builds, so the graph keeps one.
-x509-parser = { version = "0.16", default-features = false, optional = true }
+x509-parser = { version = "0.18", default-features = false, optional = true }
 
 [features]
 default = ["std"]

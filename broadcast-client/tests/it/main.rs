@@ -114,6 +114,7 @@ mod smooth_outage;
 mod smooth_pull;
 mod srt;
 mod srt_wire;
+mod stale_clock;
 mod start_gate;
 #[macro_use]
 #[cfg(feature = "test-seams")]

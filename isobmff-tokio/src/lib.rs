@@ -126,15 +126,22 @@ pub async fn read_up_to<R: AsyncRead + Unpin>(
     out: &mut Vec<u8>,
     len: usize,
 ) -> std::io::Result<usize> {
-    let mut chunk = [0u8; isobmff::driver::DISCARD_CHUNK_BYTES];
     let mut total = 0usize;
     while total < len {
-        let want = core::cmp::min(chunk.len(), len - total);
-        let read = reader.read(&mut chunk[..want]).await?;
+        let want = core::cmp::min(isobmff::driver::DISCARD_CHUNK_BYTES, len - total);
+        let at = out.len();
+        out.resize(at + want, 0);
+        let read = match reader.read(&mut out[at..]).await {
+            Ok(read) => read,
+            Err(error) => {
+                out.truncate(at);
+                return Err(error);
+            }
+        };
+        out.truncate(at + read);
         if read == 0 {
             break;
         }
-        out.extend_from_slice(&chunk[..read]);
         total += read;
     }
     Ok(total)

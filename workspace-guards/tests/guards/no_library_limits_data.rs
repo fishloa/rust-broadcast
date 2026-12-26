@@ -980,11 +980,23 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvr-runtime",
         app_paths: &[],
-        allow: &[(
-            "src/lib.rs",
-            "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
-            ALGORITHMIC_BOUND,
-        )],
+        allow: &[
+            (
+                "src/lib.rs",
+                "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
+                ALGORITHMIC_BOUND,
+            ),
+            (
+                "src/fs/index.rs",
+                "const COARSEST_TIME_STEP: Duration = Duration::from_secs(2);",
+                PROTOCOL_VALUE,
+            ),
+            (
+                "src/fs/index.rs",
+                ".range(..=(seq, PeriodNum::new(u32::MAX)))",
+                SENTINEL,
+            ),
+        ],
     },
     Crate {
         name: "isobmff",

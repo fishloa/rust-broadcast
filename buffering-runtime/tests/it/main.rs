@@ -18,6 +18,7 @@ mod registered_track_gate;
 mod reregistered_track_start;
 mod serde_round_trip;
 mod slate_start;
+mod stale_end;
 mod start_granularity;
 mod state_machine;
 mod support;

@@ -85,6 +85,8 @@ pub enum Interleave {
     },
     /// Reuse the plan's source chunk layout, so a file read through
     /// [`Reader::plan`](crate::reader::Reader::plan) is laid out as it was.
+    /// A plan built from samples (`transmux::PlanPass`) has no source chunk
+    /// table and is refused with [`Error::NoPlan`].
     AsPlanned,
 }
 

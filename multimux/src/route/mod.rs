@@ -120,8 +120,8 @@ mod tests;
 use parking_lot::{Mutex, RwLock};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 /// Distinct playlist renders each HLS origin caches per stamp.
@@ -343,7 +343,35 @@ pub(crate) struct ProgramContinuation {
     /// The predecessor's DASH window, its own segments and any it still lists of earlier ones.
     window: Vec<DashWindowSegment>,
     /// The programs that cut the segments of `window`, which keep serving them.
-    servings: Vec<Arc<ProgramServing>>,
+    servings: Vec<RetainedServing>,
+}
+
+impl ProgramContinuation {
+    /// Let go of the replaced media, keeping the numbering and timeline.
+    fn release_media(&mut self) {
+        self.window.clear();
+        self.servings.clear();
+    }
+}
+
+/// A replaced program that keeps serving what it published until no window
+/// lists it, and no longer than `until`.
+#[derive(Clone)]
+struct RetainedServing {
+    serving: Weak<ProgramServing>,
+    /// What keeps the program alive. `None` once the holder was itself
+    /// replaced: its successor holds the program from then on, and a request
+    /// still in flight on the holder finds it through `serving`.
+    kept: Option<Arc<ProgramServing>>,
+    /// When the program is freed even if nothing replaced its segments in the
+    /// window; see [`ProgramServing::retention`].
+    until: Option<tokio::time::Instant>,
+}
+
+impl RetainedServing {
+    fn expired(&self, now: tokio::time::Instant) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
 }
 
 /// Why [`RouteHandle::add_segment`] could not publish a segment.
@@ -447,8 +475,14 @@ pub(crate) struct ProgramServing {
     predecessor: Mutex<Option<Arc<ProgramServing>>>,
     /// The replaced programs whose segments this program's DASH window still lists: they keep
     /// serving those segments and their init segments until the segments age out of the window
-    /// (see [`Self::dash_window_segments`]).
-    retained: Mutex<Vec<Arc<ProgramServing>>>,
+    /// (see [`Self::dash_window_segments`]), and at most for [`Self::retention`].
+    retained: Mutex<Vec<RetainedServing>>,
+    /// Frees the entries of `retained` whose time is up; see
+    /// [`Self::release_retained_in_time`].
+    retained_timer: Mutex<Option<tokio_util::task::AbortOnDropHandle<()>>>,
+    /// How many entries of `retained` ran out of time while still listed: each
+    /// changes the MPD without a publish.
+    retained_expiries: AtomicU64,
     /// Lazily-acquired write handle for [`RouteHandle::add_segment`]/
     /// [`RouteHandle::add_part`] (this crate's own direct-`Trunk`-write test
     /// helpers, standing in for a real `crate::source::segment::ProgramSegmenter`).
@@ -569,10 +603,13 @@ impl ProgramServing {
         flavour: dash_runtime::server::DashFlavour,
         render: impl FnOnce() -> Option<String>,
     ) -> Option<String> {
+        self.release_expired();
         let stamp = dash_runtime::server::MpdStamp::of(
             &self.dash,
             self.trunk.generation(),
-            self.ll_hls.render_epoch(),
+            self.ll_hls
+                .render_epoch()
+                .wrapping_add(self.retained_expiries.load(Ordering::SeqCst)),
         );
         self.dash.cached_mpd(&stamp, flavour, || {
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -635,7 +672,7 @@ impl ProgramServing {
         u8,
     ) {
         let route_name = route.name.as_str();
-        let dvr_config = route.dvr_config.clone().filter(|config| config.enabled);
+        let dvr_config = route.recording_config().cloned();
         if dvr_config.is_some() && archive.is_none() {
             tracing::warn!(
                 route = %route_name,
@@ -825,6 +862,8 @@ impl ProgramServing {
             dvr_clock: crate::clock::SystemHostClock::new(),
             predecessor: Mutex::new(None),
             retained: Mutex::new(previous.map(|p| p.servings.clone()).unwrap_or_default()),
+            retained_timer: Mutex::new(None),
+            retained_expiries: AtomicU64::new(0),
             segment_writer: Mutex::new(None),
             next_timeline_ns: AtomicU64::new(epoch.media_start_ns),
             audio_rendition_servings: audio_servings,
@@ -1198,7 +1237,8 @@ impl ProgramServing {
     }
 
     /// The DASH window: this program's segments, after those of replaced programs it still
-    /// lists. A replaced program stops being retained once none of its segments is listed.
+    /// lists. A replaced program stops being retained once none of its segments is listed, and
+    /// its segments stop being listed once it is no longer retained.
     pub(crate) fn dash_window_segments(&self) -> Vec<DashWindowSegment> {
         {
             let mut cursor = self.dash_cursor.lock();
@@ -1206,26 +1246,92 @@ impl ProgramServing {
             self.dash
                 .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
         }
-        let window = self.dash.window_segments();
-        self.retained.lock().retain(|serving| {
-            let instance = serving.ll_hls.instance();
-            window.iter().any(|segment| segment.instance == instance)
+        self.release_expired();
+        let mut window = self.dash.window_segments();
+        let mut served = vec![self.ll_hls.instance()];
+        self.retained.lock().retain(|retained| {
+            let listed = retained
+                .serving
+                .upgrade()
+                .map(|serving| serving.ll_hls.instance())
+                .filter(|instance| window.iter().any(|segment| segment.instance == *instance));
+            served.extend(listed);
+            listed.is_some()
         });
+        window.retain(|segment| served.contains(&segment.instance));
         window
-    }
-
-    /// The retained replaced program that cut segments under `instance`.
-    pub(crate) fn retained_serving(&self, instance: u64) -> Option<Arc<ProgramServing>> {
-        self.retained
-            .lock()
-            .iter()
-            .find(|serving| serving.ll_hls.instance() == instance)
-            .cloned()
     }
 
     /// Every retained replaced program, newest first.
     pub(crate) fn retained_servings(&self) -> Vec<Arc<ProgramServing>> {
-        self.retained.lock().iter().rev().cloned().collect()
+        self.retained
+            .lock()
+            .iter()
+            .rev()
+            .filter_map(|retained| retained.serving.upgrade())
+            .collect()
+    }
+
+    /// How long a program replaced now is retained at most: one full window plus one segment, by
+    /// the segments `window` lists or by the target duration, whichever is longer. A window
+    /// that kept moving has dropped its segments by then, and a client that loaded the last
+    /// playlist naming them has had RFC 8216 §6.2.2's time to fetch them (the segment's duration
+    /// plus the playlist's), so this frees the replaced media of a source that fell silent.
+    fn retention(&self, window: &[DashWindowSegment]) -> Duration {
+        let durations = || {
+            window
+                .iter()
+                .map(|s| Duration::try_from_secs_f64(s.duration_secs).unwrap_or_default())
+        };
+        let listed = durations()
+            .chain(durations().max())
+            .fold(Duration::ZERO, Duration::saturating_add);
+        let segments = self.sibling_params.window_segments.saturating_add(1).get();
+        let nominal = self
+            .sibling_params
+            .target_duration
+            .saturating_mul(u32::try_from(segments).unwrap_or(u32::MAX));
+        listed.max(nominal)
+    }
+
+    /// Free the retained programs whose time is up; the next time one will be.
+    fn release_expired(&self) -> Option<tokio::time::Instant> {
+        let now = tokio::time::Instant::now();
+        let mut retained = self.retained.lock();
+        let held = retained.len();
+        retained.retain(|entry| !entry.expired(now));
+        if retained.len() < held {
+            self.retained_expiries.fetch_add(1, Ordering::SeqCst);
+        }
+        retained.iter().filter_map(|entry| entry.until).min()
+    }
+
+    /// Free each retained program when its time is up, whether or not this program publishes or
+    /// is ever requested. Outside a runtime there is no timer, and only a request or the next
+    /// replacement frees them.
+    fn release_retained_in_time(self: &Arc<Self>) {
+        if self.retained.lock().is_empty() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let program = Arc::downgrade(self);
+        let timer = runtime.spawn(async move {
+            while let Some(next) = program.upgrade().and_then(|p| p.release_expired()) {
+                tokio::time::sleep_until(next).await;
+            }
+        });
+        *self.retained_timer.lock() = Some(tokio_util::task::AbortOnDropHandle::new(timer));
+    }
+
+    /// This program was replaced: its successor keeps the programs it retained, so that two
+    /// generations never hold each other in a chain.
+    fn hand_over_retained(&self) {
+        self.retained_timer.lock().take();
+        for retained in self.retained.lock().iter_mut() {
+            retained.kept = None;
+        }
     }
 
     /// The DASH Period an MPD rendered before this program's first segment lists: the one the
@@ -1246,7 +1352,11 @@ impl ProgramServing {
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {
         let window = self.dash_window_segments();
         let mut servings = self.retained.lock().clone();
-        servings.push(Arc::clone(self));
+        servings.push(RetainedServing {
+            serving: Arc::downgrade(self),
+            kept: Some(Arc::clone(self)),
+            until: tokio::time::Instant::now().checked_add(self.retention(&window)),
+        });
         ProgramContinuation {
             window,
             servings,
@@ -1461,6 +1571,12 @@ impl ProgramServing {
             feed.feed_ts(ts_bytes);
         }
     }
+}
+
+fn has_program_archive(floors: &crate::dvr::ArchiveFloors) -> bool {
+    floors
+        .keys()
+        .any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
 }
 
 /// An archive move queued by [`ProgramServing::move_archive`].
@@ -1973,6 +2089,8 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
+    /// Why this route is not recorded (see [`Self::recording_error`]).
+    recording_error: Mutex<Option<String>>,
     created_at: jiff::Timestamp,
     /// Egress-resolvable `ProgramId -> Arc<ProgramServing>` registry:
     /// `media_plane::IngestDriver` mints one `Trunk` per program the instant
@@ -2082,7 +2200,9 @@ pub struct RouteHandle {
     active_publisher: RwLock<HashMap<ProgramId, Arc<Trunk>>>,
     /// The programs of the route this one replaces ([`Self::continue_from`]): each program's
     /// first publication on this route continues their numbering and timeline.
-    predecessor: Mutex<HashMap<ProgramId, ProgramContinuation>>,
+    /// Their media is let go once a program continued it, or once its time is up
+    /// ([`ProgramServing::retention`]) for one that never does.
+    predecessor: Arc<Mutex<HashMap<ProgramId, ProgramContinuation>>>,
     /// The next Media Sequence Number of each program
     /// [`Self::retire_program`] took off this route, for its return.
     retired_sequences: Mutex<HashMap<ProgramId, u64>>,
@@ -2131,6 +2251,7 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
+            recording_error: Mutex::new(None),
             created_at: jiff::Timestamp::now(),
             programs: RwLock::new(BTreeMap::new()),
             name: DEFAULT_ROUTE_NAME.to_string(),
@@ -2150,7 +2271,7 @@ impl RouteHandle {
             subtitles,
             program_notify: tokio::sync::Notify::new(),
             active_publisher: RwLock::new(HashMap::new()),
-            predecessor: Mutex::new(HashMap::new()),
+            predecessor: Arc::new(Mutex::new(HashMap::new())),
             retired_sequences: Mutex::new(HashMap::new()),
         }
     }
@@ -2224,7 +2345,23 @@ impl RouteHandle {
             .iter()
             .map(|(program, serving)| (*program, serving.continuation()))
             .collect();
+        let last = continuations
+            .values()
+            .flat_map(|continuation| continuation.servings.iter().filter_map(|s| s.until))
+            .max();
         *self.predecessor.lock() = continuations;
+        if let (Some(last), Ok(runtime)) = (last, tokio::runtime::Handle::try_current()) {
+            let predecessor = Arc::downgrade(&self.predecessor);
+            runtime.spawn(async move {
+                tokio::time::sleep_until(last).await;
+                if let Some(predecessor) = predecessor.upgrade() {
+                    predecessor
+                        .lock()
+                        .values_mut()
+                        .for_each(ProgramContinuation::release_media);
+                }
+            });
+        }
         *self.retired_sequences.lock() = old.retired_sequences.lock().clone();
         let mut parked = std::mem::take(&mut *old.archive_predecessors.lock());
         for serving in old.programs.read().values() {
@@ -2314,6 +2451,9 @@ impl RouteHandle {
     /// against the route registered under the name now.
     pub(crate) fn retire(&self) {
         self.retired.cancel();
+        for serving in self.programs.read().values() {
+            serving.hand_over_retained();
+        }
     }
 
     /// The token [`Self::retire`] fires.
@@ -2380,6 +2520,83 @@ impl RouteHandle {
         self.output_error.lock().clone()
     }
 
+    /// Why this route is served but not recorded, when its DVR archive could
+    /// not be read as the route started; `None` once it could.
+    ///
+    /// Without the archive its last sequence number is unknown, and recording
+    /// from a guess could reuse numbers it holds. The archive is not touched.
+    /// It is read again while the route runs, and the source is opened again
+    /// when that succeeds, so the recording starts above what the archive
+    /// holds.
+    pub fn recording_error(&self) -> Option<String> {
+        self.recording_error.lock().clone()
+    }
+
+    /// Take what the route found of its archives; before the first program.
+    #[must_use]
+    pub(crate) fn with_archive_start(self, start: crate::dvr::ArchiveStart) -> Self {
+        let route = self.with_archive_floors(start.floors);
+        if route.dvr_config().is_some() {
+            route.set_archive_unreadable(false);
+        }
+        if let Some(fault) = &start.fault {
+            route.suspend_recording(fault);
+        }
+        route
+    }
+
+    fn set_archive_unreadable(&self, unreadable: bool) {
+        metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => self.name.clone())
+            .set(if unreadable { 1.0 } else { 0.0 });
+    }
+
+    fn suspend_recording(&self, fault: &crate::MultimuxError) {
+        self.set_archive_unreadable(true);
+        let fault = fault.to_string();
+        let known = self.recording_error.lock().replace(fault.clone());
+        if known.as_ref() != Some(&fault) {
+            tracing::error!(
+                route = %self.name,
+                error = %fault,
+                "DVR archive cannot be read: the route is served and NOT recorded; the archive \
+                 is left as it is and read again until it can be"
+            );
+        }
+    }
+
+    /// Read the archives again. Returns whether they could be read: programs
+    /// published from then on number above them and are recorded.
+    pub(crate) async fn retry_archive(&self) -> bool {
+        let Some(config) = self.dvr_config() else {
+            return false;
+        };
+        match crate::dvr::archive_seq_floors(config, &self.name, self.container).await {
+            Ok(floors) => {
+                if has_program_archive(&floors) {
+                    self.multi_program.store(true, Ordering::SeqCst);
+                }
+                {
+                    let mut known = self.archive_floors.lock();
+                    let merged = crate::dvr::merge_floors(floors, &known);
+                    *known = merged;
+                }
+                *self.recording_error.lock() = None;
+                self.set_archive_unreadable(false);
+                true
+            }
+            Err(fault) => {
+                self.suspend_recording(&fault);
+                false
+            }
+        }
+    }
+
+    /// [`Self::dvr_config`], while programs of this route are to be recorded.
+    fn recording_config(&self) -> Option<&crate::dvr::DvrConfig> {
+        self.dvr_config()
+            .filter(|_| self.recording_error.lock().is_none())
+    }
+
     /// Attach DVR config to this route (issue #746) — a consuming builder,
     /// chained onto [`Self::new`] the same way as [`Self::with_name`].
     /// Every program [`Self::publish_program`] builds from this point on
@@ -2412,10 +2629,7 @@ impl RouteHandle {
     /// #1083). A program with no floor starts above `0`.
     #[must_use]
     pub(crate) fn with_archive_floors(mut self, floors: crate::dvr::ArchiveFloors) -> Self {
-        if floors
-            .keys()
-            .any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
-        {
+        if has_program_archive(&floors) {
             *self.multi_program.get_mut() = true;
         }
         *self.archive_floors.get_mut() = floors;
@@ -2831,8 +3045,12 @@ impl RouteHandle {
             }
         }
         let multi_program = self.multi_program.load(Ordering::SeqCst);
-        let archive =
-            crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program);
+        let archive = match self.recording_error() {
+            Some(_) => None,
+            None => {
+                crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program)
+            }
+        };
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
         let archive_floors = [
             u64::from(self.archive_floor(archive)),
@@ -2885,7 +3103,15 @@ impl RouteHandle {
             *serving.predecessor.lock() = Some(previous);
         }
         self.relocate_default_archives(&programs, program, multi_program, dvb_service_id);
-        if let Some(displaced) = programs.insert(program, serving)
+        serving.release_retained_in_time();
+        if let Some(continued) = self.predecessor.lock().get_mut(&program) {
+            continued.release_media();
+        }
+        let displaced = programs.insert(program, serving);
+        if let Some(displaced) = &displaced {
+            displaced.hand_over_retained();
+        }
+        if let Some(displaced) = displaced
             && let Some(displaced_archive) = displaced.archive()
             && archive != Some(displaced_archive)
             && displaced.dvr_recording.load(Ordering::SeqCst)
@@ -3369,14 +3595,6 @@ impl RouteHandle {
             .unwrap_or_default()
     }
 
-    /// `program`'s DASH window: [`Self::window_segments`] after the segments of replaced
-    /// programs it still lists (see `ProgramServing::dash_window_segments`).
-    pub(crate) fn dash_window_segments(&self, program: ProgramId) -> Vec<DashWindowSegment> {
-        self.serving(program)
-            .map(|serving| serving.dash_window_segments())
-            .unwrap_or_default()
-    }
-
     /// Configured target full-segment duration, seconds — route-wide (every
     /// program on a route shares one segmenter configuration), so this needs
     /// no [`ProgramId`].
@@ -3444,11 +3662,14 @@ impl RouteHandle {
         servings.extend(std::mem::take(&mut *self.archive_predecessors.lock()).into_values());
         let name = self.name.clone();
         let container = self.container;
+        let readable = self.recording_error().is_none();
         let finish = move || {
             for serving in &servings {
                 serving.retire_recorder();
             }
-            crate::dvr::prune_family(&config, &name, container);
+            if readable {
+                crate::dvr::prune_family(&config, &name, container);
+            }
         };
         if let Err(e) = tokio::task::spawn_blocking(finish).await {
             tracing::error!("DVR final flush task failed: {e}; recording may be incomplete");

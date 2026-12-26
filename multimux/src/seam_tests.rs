@@ -77,6 +77,10 @@ pub mod catchup_e2e;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod damaged_archive_start;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod cold_playlist_hold;
 
 #[doc = "Test-only module."]
@@ -98,6 +102,10 @@ pub mod dashif_interface2_e2e;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod dashif_cmaf_push_e2e;
+
+#[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_after_refusal;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -195,8 +203,20 @@ pub mod push_negotiate;
 pub mod push_rtmp_close;
 
 #[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_rtmp_reads;
+
+#[doc = "Test-only module."]
+#[cfg(test)]
+pub mod push_rtmp_throughput;
+
+#[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_rtsp_wire;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "tls", feature = "whip", feature = "whep"))]
+pub mod push_rtsps;
 #[path = "seam_tests/support.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
