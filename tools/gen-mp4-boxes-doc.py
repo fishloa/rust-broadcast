@@ -322,6 +322,8 @@ def resolve(kind: str, code: str, typed_boxes) -> tuple[list[Item], str]:
         if it:
             return [it], "type"
     allc = FIRST_CODE.get(code, [])
+    if kind != "SampleGroup":
+        allc = [(p_, i) for p_, i in allc if not i.module.startswith("sample_groups")]
     good = [(p_, i) for p_, i in allc if not re.search(r"Reserved|Raw|Iter|Builder|Child|Fields|Parts|Kind$|Flags|Wave|Config$", i.name)] or allc
     good = sorted(good, key=lambda pi: (pi[0] > 0, not pi[1].name.endswith(("Box", "Entry", "Record", "Property")), len(pi[1].name)))
     cands = [i for _, i in good]
@@ -342,6 +344,8 @@ def resolve(kind: str, code: str, typed_boxes) -> tuple[list[Item], str]:
         if it:
             return [it], "type"
     homes = [h for h in CODE_HOMES.get(code, []) if h[0] == "type"]
+    if kind != "SampleGroup":
+        homes = [h for h in homes if not h[3].startswith("sample_groups")]
     if kind == "SampleEntry":
         homes = [h for h in homes if "sample_entries" in h[3] or "init_segment" in h[3]] or homes
     for _, tname, _, hmod in homes:
