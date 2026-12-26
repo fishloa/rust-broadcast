@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-bbframe"
-version = "17.4.0"
+version = "17.5.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "17.4.0"
+version = "17.5.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -392,8 +392,9 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.4.0"
+version = "17.5.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "bytes",
@@ -406,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-t2mi"
-version = "17.4.0"
+version = "17.5.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

@@ -9,7 +9,10 @@
 
 use broadcast_bitstream::facts::ActiveFormatDescription;
 use broadcast_bitstream::h262::{
-    afd_from_mpeg2_user_data, find_sequence_header, parse_sequence_at, picture_user_data_payloads,
+    ChromaFormat, Mpeg2Level, Mpeg2Profile, PictureCodingType, PictureStructure,
+    afd_from_mpeg2_user_data, find_group_of_pictures_header, find_picture_start,
+    find_sequence_header, parse_group_of_pictures_at, parse_picture_at, parse_sequence_at,
+    picture_user_data_payloads,
 };
 use broadcast_bitstream::mpeg_audio::{MpegAudioFrameHeader, MpegAudioLayer, MpegAudioVersion};
 use broadcast_bitstream::mpeg2::Mpeg2SeqHeader;
@@ -190,3 +193,89 @@ fn committed_mp3_walks_as_a_frame_chain() {
 
 /// The fixture's ID3v2 tag length (ID3v2 §3.1): 10-byte header + 35-byte body.
 const ID3_TAG_LEN: usize = 45;
+
+/// ffprobe and mediainfo on the committed capture: Main@Main, progressive,
+/// 4:2:0, GOP time code 00:00:00:00, the first picture an I picture.
+#[test]
+fn committed_capture_extension_gop_and_picture_facts() {
+    let ts = test_fixtures::read("ts/legacy/mpeg2-mp2.ts");
+    let es = mpeg2_elementary_stream(&ts);
+    let geometry = parse_sequence_at(&es, find_sequence_header(&es).expect("sequence")).unwrap();
+    let extension = geometry.sequence_extension().expect("sequence_extension()");
+    assert_eq!(extension.profile(), Mpeg2Profile::Main);
+    assert_eq!(extension.level(), Mpeg2Level::Main);
+    assert!(extension.progressive_sequence());
+    assert_eq!(extension.chroma_format(), ChromaFormat::Yuv420);
+
+    let gop = parse_group_of_pictures_at(&es, find_group_of_pictures_header(&es, 0).expect("gop"))
+        .unwrap();
+    let time_code = gop.time_code();
+    assert_eq!(
+        (
+            time_code.drop_frame(),
+            time_code.hours(),
+            time_code.minutes(),
+            time_code.seconds(),
+            time_code.pictures()
+        ),
+        (false, 0, 0, 0, 0)
+    );
+
+    let picture = parse_picture_at(&es, find_picture_start(&es, 0).expect("picture")).unwrap();
+    assert_eq!(picture.picture_coding_type(), PictureCodingType::Intra);
+    let coding = picture
+        .coding_extension()
+        .expect("picture_coding_extension()");
+    assert_eq!(coding.picture_structure(), PictureStructure::Frame);
+    assert!(coding.progressive_frame());
+}
+
+/// mediainfo: the 1280x720 sequence is Main@High progressive; the 704x480 ones
+/// are Main@Main interlaced, bottom field first; ffprobe: top_field_first 0 on
+/// every frame.
+#[test]
+fn broadcast_capture_profile_level_and_field_order() {
+    let Some(ts) = test_fixtures::require_bytes("suites/tsduck/input/test-040.ts", "mpeg2") else {
+        return;
+    };
+    let mut seen = Vec::new();
+    for es in pes_payloads(&ts)
+        .into_values()
+        .filter(|es| Mpeg2SeqHeader::find(es).is_ok())
+    {
+        let geometry =
+            parse_sequence_at(&es, find_sequence_header(&es).expect("sequence")).unwrap();
+        let Some(extension) = geometry.sequence_extension() else {
+            continue;
+        };
+        let picture = parse_picture_at(&es, find_picture_start(&es, 0).expect("picture")).unwrap();
+        let coding = picture
+            .coding_extension()
+            .expect("picture_coding_extension()");
+        seen.push((
+            geometry.coded_width(),
+            extension.profile(),
+            extension.level(),
+            extension.progressive_sequence(),
+            coding.top_field_first(),
+            coding.progressive_frame(),
+        ));
+    }
+    assert!(seen.contains(&(
+        1280,
+        Mpeg2Profile::Main,
+        Mpeg2Level::High,
+        true,
+        false,
+        true
+    )));
+    assert!(seen.contains(&(
+        704,
+        Mpeg2Profile::Main,
+        Mpeg2Level::Main,
+        false,
+        false,
+        false
+    )));
+    assert!(seen.iter().all(|(.., top_field_first, _)| !top_field_first));
+}

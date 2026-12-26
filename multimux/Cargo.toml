@@ -191,7 +191,7 @@ dvr-runtime       = { path = "../dvr-runtime", version = "0.3.2", features = ["f
 # `legacy-charsets` keeps KS X 1001 / GB-2312 / Big5 names decoding
 # (dvr-runtime itself does not enable it). Also used by the
 # `source::split_subtitle` and `source::segment` tests.
-dvb-si            = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
+dvb-si            = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
 # PCR pacer of the TS push targets (issue #5018): `pacer::PcrPacer` placed
 # between the muxer and the socket.
 buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
@@ -307,7 +307,7 @@ rtc-dtls         = "0.21"
 # media-doctor does not depend on multimux (no cycle).
 media-doctor     = { path = "../media-doctor", version = "0.20.2", default-features = false, features = ["std"] }
 
-dvb-conformance  = { path = "../dvb-conformance", version = "17.4.0", default-features = false, features = ["std"] }
+dvb-conformance  = { path = "../dvb-conformance", version = "17.5.0", default-features = false, features = ["std"] }
 # `socket2` sockets in the test hosts (`SockRef::recv_buffer_size` so
 # `udp_bind.rs` can prove the requested `SO_RCVBUF` was APPLIED, `SockRef` for
 # the rtmp read-failure harness, `Socket::new` for the RTSP push bounds).

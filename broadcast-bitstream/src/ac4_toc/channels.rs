@@ -49,6 +49,25 @@ pub enum ChannelMode {
 }
 
 impl ChannelMode {
+    const ALL: [Self; 16] = [
+        Self::Mono,
+        Self::Stereo,
+        Self::ThreeZero,
+        Self::FiveZero,
+        Self::FiveOne,
+        Self::SevenZero,
+        Self::SevenOne,
+        Self::SevenZeroWide,
+        Self::SevenOneWide,
+        Self::SevenZeroTop,
+        Self::SevenOneTop,
+        Self::SevenZeroFour,
+        Self::SevenOneFour,
+        Self::NineZeroFour,
+        Self::NineOneFour,
+        Self::TwentyTwoTwo,
+    ];
+
     /// Classify a raw `channel_mode` value.
     #[must_use]
     pub fn from_raw(raw: u64) -> Self {
@@ -71,6 +90,20 @@ impl ChannelMode {
             0b111111110 => Self::TwentyTwoTwo,
             other => Self::Reserved(u16::try_from(other).unwrap_or(u16::MAX)),
         }
+    }
+
+    /// The mode of a `ch_mode` index of Table 56, the inverse of [`Self::ch_mode`]; `None` for an
+    /// index the table does not list.
+    #[must_use]
+    pub fn from_ch_mode(ch_mode: u8) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.ch_mode() == Some(ch_mode))
+    }
+
+    /// The reserved mode of a code, as [`Self::from_raw`] makes it.
+    pub(super) fn reserved(code: u32) -> Self {
+        Self::Reserved(u16::try_from(code).unwrap_or(u16::MAX))
     }
 
     /// Spec label (Table 56 "Channel mode" column).
@@ -144,5 +177,16 @@ mod tests {
         assert_eq!(ChannelMode::FiveOne.ch_mode(), Some(4));
         assert_eq!(ChannelMode::from_raw(0b111111110).ch_mode(), Some(15));
         assert_eq!(ChannelMode::Reserved(0x1FF).ch_mode(), None);
+    }
+
+    #[test]
+    fn ch_mode_converts_back_for_every_mode_and_no_other_index() {
+        for (index, mode) in ChannelMode::ALL.into_iter().enumerate() {
+            let index = u8::try_from(index).unwrap();
+            assert_eq!(mode.ch_mode(), Some(index));
+            assert_eq!(ChannelMode::from_ch_mode(index), Some(mode));
+        }
+        assert_eq!(ChannelMode::from_ch_mode(16), None);
+        assert_eq!(ChannelMode::from_ch_mode(u8::MAX), None);
     }
 }

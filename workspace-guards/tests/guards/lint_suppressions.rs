@@ -209,6 +209,7 @@ pub fn problems_in(c: &Crate, files: &[(String, String)]) -> Vec<String> {
         for f in scan_file(path, text) {
             let is_unsafe_allow = f.text.contains("unsafe_code")
                 && (f.kind == "allow" || f.kind == "expect" || f.kind == "cfg_attr_allow");
+            let is_deprecated_expect = f.kind == "expect" && f.text == "#[expect(deprecated)]";
 
             let mut matched: Option<usize> = None;
             for (idx, (file, first, _reason)) in c.allow.iter().enumerate() {
@@ -227,6 +228,10 @@ pub fn problems_in(c: &Crate, files: &[(String, String)]) -> Vec<String> {
             }
 
             if let Some(idx) = matched {
+                if is_deprecated_expect {
+                    used[idx] = true;
+                    continue;
+                }
                 if !is_unsafe_allow {
                     problems.push(format!(
                         "{}: {path}:{}: suppression in disguise: {}",

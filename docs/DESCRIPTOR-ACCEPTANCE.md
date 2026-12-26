@@ -42,7 +42,7 @@ Each item is tagged with how it is enforced:
 - [REVIEW] No public raw-byte / bare-integer field where a transcribed spec table (private, or its `docs/enums/` toml)
   defines the values — use the typed enum. A bare `&[u8]` / `uN` is allowed ONLY
   when: the bytes are an **opaque sub-structure defined by another spec** (e.g.
-  `InitialObjectDescriptor`, `MuxCodeTableEntry`, `si_rbsp`, private_data), or the
+  `InitialObjectDescriptor`, `si_rbsp`, private_data), or the
   value is an **external codec code** not transcribed here (e.g. `profile_idc`,
   `level_idc`, `*_profile_and_level`). Justify each in the field doc-comment.
 

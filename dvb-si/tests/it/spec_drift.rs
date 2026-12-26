@@ -13,6 +13,7 @@ use dvb_si::{
         announcement_support::AnnouncementType,
         cable_delivery_system::FecOuter,
         content_identifier::CridType,
+        data_broadcast::{CarouselType, HigherProtocol, MacAddressRange},
         data_stream_alignment::AlignmentType,
         extension::{
             Ac4ChannelMode, C2TuningFrequencyType, ExtensionTag, S2XMode, ShDiversityMode,
@@ -20,7 +21,7 @@ use dvb_si::{
         },
         fta_content_management::ControlRemoteAccess,
         iso_639_language::AudioType,
-        linkage::LinkageType,
+        linkage::{LinkageType, ScanTableType},
         s2_satellite_delivery_system::TsGsMode,
         satellite_delivery_system::Polarization,
         scrambling::ScramblingMode,
@@ -1088,6 +1089,65 @@ fn int_action_type_toml_matches_enum() {
         "IntActionType drift detected!\n  only in TOML: {only_in_toml:?}\n  only in code: {only_in_code:?}"
     );
 }
+
+// ── tests: enums of companion descriptor contents ────────────────────────────
+
+/// `(value, variant, spec token)` of the toml equals the sweep of an enum
+/// whose catch-all `Reserved` variants are left out.
+fn assert_entries_match(rel: &str, code: impl Iterator<Item = (u8, String, &'static str)>) {
+    let Some(toml) = spec_toml(rel) else {
+        return;
+    };
+    let spec: BTreeSet<(u8, String, String)> = test_fixtures::parse_spec_entries::<u8>(&toml)
+        .into_iter()
+        .collect();
+    let code: BTreeSet<(u8, String, String)> = code
+        .filter(|(_, variant, _)| !variant.starts_with("Reserved("))
+        .map(|(v, variant, name)| (v, variant, name.to_string()))
+        .collect();
+    assert_eq!(spec, code, "{rel}");
+}
+
+macro_rules! companion_enum_matches_toml {
+    ($test:ident, $rel:literal, $ty:ty, $bits:literal) => {
+        #[test]
+        fn $test() {
+            assert_entries_match(
+                concat!("en_301_192/", $rel),
+                (0..(1u16 << $bits)).map(|b| {
+                    let b = u8::try_from(b).unwrap();
+                    let v = <$ty>::from_u8(b);
+                    assert_eq!(v.to_u8(), b);
+                    (b, format!("{v:?}"), v.name())
+                }),
+            );
+        }
+    };
+}
+companion_enum_matches_toml!(
+    scan_table_type_toml_matches_enum,
+    "table_type.toml",
+    ScanTableType,
+    8
+);
+companion_enum_matches_toml!(
+    mac_address_range_toml_matches_enum,
+    "mac_address_range.toml",
+    MacAddressRange,
+    3
+);
+companion_enum_matches_toml!(
+    carousel_type_id_toml_matches_enum,
+    "carousel_type_id.toml",
+    CarouselType,
+    2
+);
+companion_enum_matches_toml!(
+    higher_protocol_id_toml_matches_enum,
+    "higher_protocol_id.toml",
+    HigherProtocol,
+    4
+);
 
 // ── test: UntActionType ───────────────────────────────────────────────────────
 

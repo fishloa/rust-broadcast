@@ -1041,3 +1041,9 @@ name = "sec_srt_link"
 path = "fuzz_targets/sec_srt_link.rs"
 test = false
 doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_header_facts"
+path = "fuzz_targets/broadcast_bitstream_header_facts.rs"
+test = false
+doc  = false

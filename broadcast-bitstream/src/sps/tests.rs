@@ -1201,14 +1201,30 @@ mod vvc_tests {
         assert_eq!(info.vui_interlaced_source_flag(), None);
         assert_eq!(info.colour_description(), None);
         assert_eq!(info.sps_field_seq_flag(), Some(false));
+        let timing = info.timing().expect("the SPS carries an HRD clock");
+        assert_eq!((timing.num_units_in_tick(), timing.time_scale()), (1, 25));
+        assert_eq!(timing.elemental_duration_in_tc(), Some(1));
+        assert_eq!(timing.picture_rate(), Some((25, 1)), "ffprobe: 25/1");
+        assert_eq!(info.vui_aspect_ratio(), None);
     }
 
     /// A synthetic SPS whose PTL carries two sub profiles and one present
     /// sub-layer level, and whose VUI payload carries a colour description:
     /// the PTL record and the VUI triple come back as written (H.266
     /// §7.3.3.1, §7.3.2.21).
-    #[test]
-    fn vvc_sps_ptl_sub_profiles_sublayer_level_and_vui_colour() {
+    struct SyntheticVvc {
+        timing: Option<(u32, u32, u64)>,
+        aspect: Option<(u8, Option<(u16, u16)>)>,
+        full_range: bool,
+    }
+
+    const PLAIN_SYNTHETIC_VVC: SyntheticVvc = SyntheticVvc {
+        timing: None,
+        aspect: None,
+        full_range: false,
+    };
+
+    fn synthetic_vvc_sps(options: &SyntheticVvc) -> Vec<u8> {
         const GCI_FLAG_BITS: u32 = 3 + 4 + 2 + 16 + 2 + 43;
         let mut s = BitWriter::new();
         s.u(8, 0); // sps_seq_parameter_set_id, sps_video_parameter_set_id
@@ -1324,8 +1340,21 @@ mod vvc_tests {
         s.bit(false); // sps_dep_quant_enabled_flag
         s.bit(false); // sps_sign_data_hiding_enabled_flag
         s.bit(false); // sps_virtual_boundaries_enabled_flag
-        // sps_timing_hrd_params_present_flag:
-        s.bit(false);
+        match options.timing {
+            None => {
+                s.bit(false); // sps_timing_hrd_params_present_flag
+            }
+            Some((num_units_in_tick, time_scale, elemental_minus1)) => {
+                s.bit(true);
+                s.u(32, u64::from(num_units_in_tick));
+                s.u(32, u64::from(time_scale));
+                s.bit(false); // general_nal_hrd_params_present_flag
+                s.bit(false); // general_vcl_hrd_params_present_flag
+                s.bit(false); // sps_sublayer_cpb_params_present_flag
+                s.bit(true); // fixed_pic_rate_general_flag
+                s.ue(elemental_minus1); // elemental_duration_in_tc_minus1
+            }
+        }
         s.bit(false); // sps_field_seq_flag
         s.bit(true); // sps_vui_parameters_present_flag
         // VUI payload: progressive=0, interlaced=0, non_packed=1,
@@ -1337,13 +1366,26 @@ mod vvc_tests {
         payload.bit(false); // vui_interlaced_source_flag
         payload.bit(true); // vui_non_packed_constraint_flag
         payload.bit(false); // vui_non_projected_constraint_flag
-        payload.bit(false); // vui_aspect_ratio_info_present_flag
+        match options.aspect {
+            None => {
+                payload.bit(false); // vui_aspect_ratio_info_present_flag
+            }
+            Some((idc, extended)) => {
+                payload.bit(true);
+                payload.bit(true); // vui_aspect_ratio_constant_flag
+                payload.u(8, u64::from(idc));
+                if let Some((width, height)) = extended {
+                    payload.u(16, u64::from(width));
+                    payload.u(16, u64::from(height));
+                }
+            }
+        }
         payload.bit(false); // vui_overscan_info_present_flag
         payload.bit(true); // vui_colour_description_present_flag
         payload.u(8, 9); // vui_colour_primaries
         payload.u(8, 16); // vui_transfer_characteristics
         payload.u(8, 9); // vui_matrix_coeffs
-        payload.bit(false); // vui_full_range_flag
+        payload.bit(options.full_range); // vui_full_range_flag
         payload.bit(false); // vui_chroma_loc_info_present_flag
         while !payload.aligned() {
             payload.bit(false);
@@ -1365,6 +1407,12 @@ mod vvc_tests {
         let mut nal = alloc::vec![0x00, 0x00];
         nal.extend_from_slice(&rbsp);
         nal[1] = 15 << 3;
+        nal
+    }
+
+    #[test]
+    fn vvc_sps_ptl_sub_profiles_sublayer_level_and_vui_colour() {
+        let nal = synthetic_vvc_sps(&PLAIN_SYNTHETIC_VVC);
         let info = decode_vvc_sps(&nal).expect("synthetic SPS");
         let ptl = info.ptl().expect("PTL");
         assert_eq!(ptl.general_profile_idc(), 3);
@@ -1394,6 +1442,68 @@ mod vvc_tests {
         );
         assert_eq!(info.vui_interlaced_source_flag(), Some(false));
         assert_eq!(info.vui_non_packed_constraint_flag(), Some(true));
+        assert!(!colour.full_range());
+        assert_eq!(info.vui_aspect_ratio(), None);
+        assert_eq!(info.timing(), None);
+    }
+
+    /// Built from H.266 §7.3.5.1, §7.3.5.2 and the VUI payload syntax; no
+    /// real VVC stream held carries an SPS HRD, a VUI aspect ratio or full
+    /// range video.
+    #[test]
+    fn vvc_sps_timing_aspect_ratio_and_full_range_come_back_as_written() {
+        let nal = synthetic_vvc_sps(&SyntheticVvc {
+            timing: Some((1001, 60_000, 1)),
+            aspect: Some((255, Some((4, 3)))),
+            full_range: true,
+        });
+        let info = decode_vvc_sps(&nal).expect("synthetic SPS");
+        let timing = info.timing().expect("timing");
+        assert_eq!(
+            (timing.num_units_in_tick(), timing.time_scale()),
+            (1001, 60_000)
+        );
+        assert_eq!(timing.elemental_duration_in_tc(), Some(2));
+        assert_eq!(timing.picture_rate(), Some((30_000, 1001)));
+        let aspect = info.vui_aspect_ratio().expect("aspect ratio");
+        assert_eq!((aspect.idc(), aspect.extended_sar()), (255, Some((4, 3))));
+        assert!(info.colour_description().expect("colour").full_range());
+
+        let plain = decode_vvc_sps(&synthetic_vvc_sps(&SyntheticVvc {
+            timing: None,
+            aspect: Some((1, None)),
+            full_range: false,
+        }))
+        .expect("synthetic SPS");
+        assert_eq!(
+            plain
+                .vui_aspect_ratio()
+                .map(|a| (a.idc(), a.extended_sar())),
+            Some((1, None))
+        );
+    }
+
+    #[test]
+    fn vvc_timing_picture_rate_edge_cases() {
+        let none = decode_vvc_sps(&synthetic_vvc_sps(&SyntheticVvc {
+            timing: Some((0, 0, 0)),
+            aspect: None,
+            full_range: false,
+        }))
+        .expect("synthetic SPS");
+        assert_eq!(none.timing().and_then(|t| t.picture_rate()), None);
+    }
+
+    #[test]
+    fn a_damaged_vvc_sps_timing_costs_only_the_timing() {
+        let nal = synthetic_vvc_sps(&SyntheticVvc {
+            timing: Some((1, 50, 0)),
+            aspect: None,
+            full_range: false,
+        });
+        for cut in 0..nal.len() {
+            let _ = decode_vvc_sps(&nal[..cut]);
+        }
     }
 
     // -------------------------------------------------------------------

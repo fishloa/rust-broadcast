@@ -1,6 +1,6 @@
 [package]
 name         = "dvb-tools"
-version      = "17.4.0"
+version      = "17.5.0"
 description  = "Command-line DVB stream analyzer (dump / services / epg / pids / t2mi) over the rust-broadcast crates."
 edition      = "2024"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
@@ -18,8 +18,9 @@ path = "src/main.rs"
 [dependencies]
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-dvb-si    = { path = "../dvb-si",    version = "17.4.0", features = ["ts", "serde", "jiff"] }
-dvb-t2mi  = { path = "../dvb-t2mi",  version = "17.4.0", features = ["ts"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["ac4"] }
+dvb-si    = { path = "../dvb-si",    version = "17.5.0", features = ["ts", "serde", "jiff"] }
+dvb-t2mi  = { path = "../dvb-t2mi",  version = "17.5.0", features = ["ts"] }
 mpeg-ts   = { path = "../mpeg-ts",   version = "0.12.2", default-features = false, features = ["std"] }
 serde_json = { workspace = true }
 clap       = { workspace = true, features = ["derive"] }
