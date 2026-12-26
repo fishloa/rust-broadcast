@@ -774,6 +774,20 @@ mod tests {
         assert_eq!(entry.without_media, std::time::Duration::from_secs(2));
     }
 
+    /// More pictures without a key frame than a segmenter may hold.
+    #[test]
+    fn the_time_of_refused_samples_is_kept_only_under_the_rule() {
+        for rule in [true, false] {
+            let (trunk, _writer) = trunk_of(&[track_spec(TWO_TRACKS[0])]);
+            let mut segmenter = segmenter_for(&trunk, fmp4_config());
+            segmenter.gaps = segmenter.gaps.filter(|_| rule);
+            for at in 0..10_000 {
+                segmenter.ingest_sample(TWO_TRACKS[0], tenth(at, at == 0));
+            }
+            assert_eq!(segmenter.without_media.is_empty(), !rule);
+        }
+    }
+
     /// The durations of the segments are those of the video, or without one of the audio.
     #[test]
     fn a_segment_tells_the_time_without_media_of_the_track_it_is_timed_by() {
