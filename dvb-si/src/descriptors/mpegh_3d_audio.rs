@@ -2,7 +2,7 @@
 //! ISO/IEC 13818-1 clauses 2.6.106–2.6.118, Tables 2-121…2-127. They are the
 //! bodies of the MPEG-2 `Extension_descriptor` (tag LOW_6_BITS, clause 2.6.90, see
 //! [`super::mpeg2_extension`]) selected by `extension_descriptor_tag`
-//! LOW_BIT_MASK…0x0E (Table 2-110), and are carried in the PMT ES_info loop of an
+//! LOW_BIT_MASK…0x0E (Table 2-110); the PMT core's ES_info loop carries them for an
 //! MPEG-H 3D audio stream (`stream_type` 0x2D main / 0x2E auxiliary, see
 //! [`crate::tables::pmt::StreamType`]; ETSI TS 101 154 V2.10.1 §6.8, §4.1.8.31).
 //!

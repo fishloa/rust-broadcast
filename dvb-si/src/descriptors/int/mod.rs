@@ -1,12 +1,12 @@
 //! INT descriptor namespace — [`AnyIntDescriptor`] + [`parse_int_loop`].
 //!
 //! The IP/MAC Notification Table (ETSI EN 301 192 V1.7.1 §8.4) has its OWN
-//! descriptor tag space for `0x00..=0x3F` (Table 19, clause 8.4.5.1): "MPEG
-//! descriptors in the range 0x00 to 0x3F cannot be used in the INT", and those
-//! tags "share a common descriptor name space with UNT descriptors". So
+//! descriptor tag space for `0x00..=0x3F` (Table 19, clause 8.4.5.1):
+//! descriptors in the MPEG range 0x00-0x3F are not available to the INT, and
+//! those tags share one name space with the UNT descriptors. So
 //! INT tag 0x06 is `target_smartcard_descriptor`, never SI/MPEG
-//! `data_stream_alignment_descriptor` (issue #1285). Tags `0x40..=0xFF` "shall
-//! have their standard semantics as defined in ETSI EN 300 468" (telephone
+//! `data_stream_alignment_descriptor` (issue #1285). Tags `0x40..=0xFF` carry
+//! their usual EN 300 468 meanings (telephone
 //! 0x57, private_data_specifier 0x5F, user private) and are dispatched through
 //! [`AnyIntDescriptor::Si`].
 //!
