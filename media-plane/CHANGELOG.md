@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first segment after such a rebuild is marked discontinuous in the segment log, in its first part and in every rendition (#5265); a separate audio playlist and catch-up had no mark. A jump told together with the track change is the same mark.
 - `AudioFollower` holds the audio of the leader's segments over a jump of the source's timeline in either direction, whichever track brings it first (#5265). After a jump back it lost or misplaced audio, and after one of an hour it published nothing more.
 - `AudioFollower` cuts where its leader cuts after a reconnect (#5265); it cut on its own.
+- When the same tracks are announced again, the TS segmenter that `ProgramSegmenter` rebuilds goes on after the last segment, its number and its time, and is marked (#5265). Its first segment had the number of the last old one and was lost, and time started again at zero without a mark.
 - `ProgramSegmenter` marks the next segment discontinuous when a cursor reports `SampleCursorItem::Discontinuity` (#5239). It ignored the item, so a jump that took as long as it was far looked like lost media. The report and a jump found from the sample times are one mark.
 - Two timeline jumps read by one `pump` are two marks; the second was dropped (#5239).
 - A separate audio or subtitle rendition carries the discontinuity on the segment with the same number as the video's (#5239); it had none.
