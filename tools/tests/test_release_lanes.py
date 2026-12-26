@@ -25,8 +25,9 @@ ABSORBED: dict[str, str] = {
     "rtcp-packet": "rtp-packet",
     "tshttp-runtime": "broadcast-client",
     "mp4-emsg": "isobmff",
-    "multimux-cli": "multimux",
 }
+# Removed crates: planned in earlier waves, no lane any more.
+REMOVED: set[str] = {"multimux-cli"}
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
 UNRELEASED: set[str] = {"broadcast-cpix", "broadcast-subtitle"}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
@@ -129,7 +130,7 @@ def _all_pairs():
 
 
 def _pairs():
-    return [(c, v) for c, v in _all_pairs() if c not in ABSORBED]
+    return [(c, v) for c, v in _all_pairs() if c not in ABSORBED and c not in REMOVED]
 
 
 def _planned():
@@ -137,7 +138,7 @@ def _planned():
     out = set()
     for f in sorted((REPO / "docs").glob("release-plan-*.pairs")):
         out |= {t.split("=", 1)[0] for t in f.read_text().split()}
-    return out
+    return out - REMOVED
 
 
 def test_lane_set_is_not_vacuous():
