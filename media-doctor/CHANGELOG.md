@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Added
 
+- `TrackFactsCheck` (and `check_mp4_file`) report the header facts a track states as `Info` findings in the text report and `--json`: HDR (HLG, HDR10 static metadata, HDR10+ presence), video profile and level, the field order of the picture, a time code, the AC-3 / E-AC-3 dialogue level and the HRD bit rate and buffer size. A track that states none yields no finding (#5283).
+
 - `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
 
 ### Fixed

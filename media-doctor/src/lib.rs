@@ -54,6 +54,9 @@
 //!   [`CcAnomalyCheck`], [`PcrCheck`], [`PtsCheck`], `examples/check_ts.rs`.
 //! - Check codec signalling against the PMT: [`PmtStreamCollector`],
 //!   [`CodecSignallingCheck`], [`ParamSetsCheck`]; no example yet.
+//! - Report the header facts a track states (HDR, profile and level, field
+//!   order, time code, AC-3 dialogue level, HRD): [`TrackFactsCheck`],
+//!   [`emit_spec_facts`], [`emit_sample_facts`]; no example yet.
 //! - Lint an HLS playlist: [`check_hls_playlist`],
 //!   `examples/check_playlists.rs`.
 //! - Validate a DASH MPD: [`check_dash_mpd`], `examples/check_mpd.rs`.
@@ -176,6 +179,7 @@ pub use diagnostics::pcr_check::PcrCheck;
 pub use diagnostics::pts_check::PtsCheck;
 pub use diagnostics::scte35_check::Scte35Check;
 pub use diagnostics::sync_byte::SyncByteCheck;
+pub use diagnostics::track_facts::{TrackFactsCheck, emit_sample_facts, emit_spec_facts};
 #[cfg(all(feature = "std", feature = "dash"))]
 pub use dvb_dash::DvbDashRule;
 pub use hls_reload_state::{HlsReloadLimits, HlsReloadState};

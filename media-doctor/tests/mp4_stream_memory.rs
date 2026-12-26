@@ -53,8 +53,11 @@ fn an_eight_gib_mp4_is_checked_in_bounded_memory() {
         "checking an 8 GiB MP4 held {held} live bytes, over the {BUDGET} budget"
     );
     assert!(
-        report.is_empty(),
-        "the generated clean MP4 must report no findings, got {:?}",
+        report
+            .findings()
+            .iter()
+            .all(|f| f.severity == media_doctor::Severity::Info),
+        "the generated clean MP4 must report no fault (only track facts), got {:?}",
         report.findings()
     );
     let _ = std::fs::remove_file(&path);

@@ -3,6 +3,8 @@ mod broadcast_hls_oracle;
 mod cli_check_hls_dash;
 #[cfg(feature = "cli")]
 mod cli_routing;
+#[cfg(feature = "cli")]
+mod cli_track_facts;
 mod codec_v2_real_captures;
 mod dash_validator_fixture;
 mod dash_validator_golden;
@@ -22,6 +24,7 @@ mod plugin_payload;
 mod plugin_payload_misb;
 mod pts_fixture;
 mod scte35_fixture;
+mod track_facts;
 mod vp9_signalling;
 #[cfg(feature = "cli")]
 mod watch_metrics_server;

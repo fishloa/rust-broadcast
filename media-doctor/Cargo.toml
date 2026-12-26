@@ -33,7 +33,7 @@ required-features = ["cli"]
 # nothing else had built the binary (it used to be masked by an earlier
 # all-features build in the same CI job sharing one target dir).
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "isobmff"] }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
