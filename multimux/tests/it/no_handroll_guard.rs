@@ -43,6 +43,12 @@ const ALLOW: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "redact.rs",
+        "find(\"://\")",
+        "let Some(separator) = word.find(\"://\") else {",
+        "redact.rs `redact_urls_in`: finds the URLs inside an error message; each is then shown by `redact_destination`",
+    ),
+    (
+        "redact.rs",
         "rfind('@')",
         "let body = match authority_and_path.rfind('@') {",
         "redact.rs masking-only fallback: locate the credential's `@` before the query/fragment, past a `/` in a password (spec §9.5)",
