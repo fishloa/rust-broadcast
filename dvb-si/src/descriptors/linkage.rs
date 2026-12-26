@@ -8,10 +8,42 @@
 //! - `linkage_type == 0x0D` → [`EventLinkageInfo`]    (Table 64)
 //! - `linkage_type 0x0E..=0x1F` → [`ExtendedEventLinkageInfo`] (Table 65)
 //!
-//! Other linkage types (including user-defined `0x80..=0xFE` and those
-//! defined in companion specs such as TS 102 006 / EN 301 192 / EN 303 560)
-//! have no EN 300 468 conditional block; their bytes after the fixed fields
-//! are the `private_data_byte` tail.
+//! Companion standards define the bytes after the fixed fields for
+//! `linkage_type` 0x09..=0x0C, 0x20 and 0x21; [`LinkageDescriptor::typed_data`]
+//! reads them as the typed variants of [`LinkageData`] (each type cites its
+//! clause and table). `0x80..=0xFE` is user defined.
+//! Every other value has no conditional block: its bytes are the
+//! `private_data_byte` tail.
+//!
+//! Build a companion linkage from typed values and read it back:
+//!
+//! ```
+//! use broadcast_core::{Parse, Serialize};
+//! use dvb_si::descriptors::linkage::{
+//!     LinkageData, LinkageDescriptor, LinkageType, SsuLinkage, SsuLinkageOui,
+//! };
+//!
+//! let ssu = SsuLinkage::new(vec![SsuLinkageOui::new([0x00, 0x01, 0x5A], &[])], &[]);
+//! let link = LinkageDescriptor {
+//!     transport_stream_id: 1,
+//!     original_network_id: 0x20FA,
+//!     service_id: 0x01FF,
+//!     linkage_type: LinkageType::SsuService,
+//!     linkage_data: LinkageData::SsuService(ssu.clone()),
+//!     private_data: &[],
+//! };
+//! let bytes = link.try_to_bytes().unwrap();
+//! let read = LinkageDescriptor::parse(&bytes).unwrap();
+//! assert_eq!(read.typed_data(), LinkageData::SsuService(ssu));
+//! ```
+
+mod companion;
+
+pub use companion::{
+    BOOTSTRAP_RESERVED_BITS, BootstrapType, FontLinkage, IpMacLinkage, IpMacPlatform,
+    IpMacScanLinkage, LinkedFont, NativeIpLinkage, PlatformName, ScanTableType, SsuLinkage,
+    SsuLinkageOui, SsuScanLinkage,
+};
 
 use super::descriptor_body;
 use crate::error::{Error, Result};
@@ -721,15 +753,14 @@ impl ExtendedEventLinkageInfo {
     }
 }
 
-/// Linkage-type-conditional inner data — EN 300 468 §6.2.19.2–4.
+/// The bytes of a `linkage_descriptor` that depend on `linkage_type`.
 ///
-/// Typed variants correspond to the conditional blocks defined in EN 300 468;
-/// `None` covers all other linkage types (no conditional block per the main
-/// spec, remaining bytes go to `private_data`); `Other` captures the raw tail
-/// for linkage types whose conditional structure is defined in companion specs
-/// (e.g. TS 102 006 linkage_type 0x09/0x0A, EN 301 192 0x0B/0x0C,
-/// EN 303 560 0x20) or user-defined types (`0x80..=0xFE`) where we cannot
-/// distinguish the conditional block from the `private_data_byte` loop.
+/// [`LinkageDescriptor::parse`] fills the EN 300 468 variants
+/// (`MobileHandOver`, `EventLinkage`, `ExtendedEventLinkage`, `None`) and, for
+/// the types whose content another standard or a user defines, the deprecated
+/// `Other`. [`LinkageDescriptor::typed_data`] turns `Other` into one of the
+/// typed variants, `UserDefined` or `Unparsed`. Serialization accepts every
+/// variant, so a descriptor is built from the typed ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -740,25 +771,81 @@ pub enum LinkageData<'a> {
     EventLinkage(EventLinkageInfo),
     /// `linkage_type 0x0E..=0x1F` — extended event linkage info (Table 65).
     ExtendedEventLinkage(ExtendedEventLinkageInfo),
-    /// No EN 300 468 conditional block — `private_data` starts immediately
-    /// after the fixed fields.
+    /// No conditional block — `private_data` starts immediately after the
+    /// fixed fields.
     None,
-    /// Raw tail for linkage types with externally-defined or user-defined
-    /// conditional structure.  Because we cannot determine the boundary
-    /// between the conditional block and the `private_data_byte` loop, all
-    /// remaining bytes are captured here and `private_data` is empty.
+    /// The whole tail, uninterpreted, for `linkage_type` 0x09..=0x0C, 0x20,
+    /// 0x21 and the user-defined 0x80..=0xFE; `private_data` is then empty.
+    ///
+    /// **Deprecated:** read the tail through [`LinkageDescriptor::typed_data`]
+    /// and build with the typed variants or `UserDefined`. The variant is
+    /// removed in the next breaking version (#5270), when parsing returns the
+    /// typed variants directly.
+    #[deprecated(
+        since = "17.5.0",
+        note = "read through `LinkageDescriptor::typed_data`, build with the typed variants or `LinkageData::UserDefined`; removed in the next breaking version (#5270)"
+    )]
     #[cfg_attr(feature = "serde", serde(borrow))]
     Other(&'a [u8]),
+    /// `linkage_type == 0x09` — software update service (TS 102 006 Table 1).
+    SsuService(SsuLinkage<'a>),
+    /// `linkage_type == 0x0A` — transport stream with the software update BAT
+    /// or NIT (TS 102 006 Table 2).
+    SsuScan(SsuScanLinkage<'a>),
+    /// `linkage_type == 0x0B` — IP/MAC notification service (EN 301 192
+    /// Table 9).
+    IpMacNotification(IpMacLinkage<'a>),
+    /// `linkage_type == 0x0C` — transport stream with the IP/MAC notification
+    /// BAT or NIT (EN 301 192 Table 10).
+    IpMacScan(IpMacScanLinkage<'a>),
+    /// `linkage_type == 0x20` — downloadable font info (EN 303 560 Table 19).
+    DownloadableFonts(FontLinkage<'a>),
+    /// `linkage_type == 0x21` — Native IP bootstrap stream (TS 103 876
+    /// Table A.3.2-1).
+    NativeIpBootstrap(NativeIpLinkage<'a>),
+    /// Bytes of a user-defined `linkage_type` (`0x80..=0xFE`).
+    UserDefined(&'a [u8]),
+    /// The tail of a `linkage_type` whose layout is known, but which does not
+    /// follow it. The bytes are kept and serialize unchanged.
+    Unparsed {
+        /// The tail as carried.
+        bytes: &'a [u8],
+        /// Why it is not typed.
+        #[cfg_attr(
+            feature = "serde",
+            serde(serialize_with = "crate::descriptors::serialize_display")
+        )]
+        error: Error,
+    },
 }
 
-impl LinkageData<'_> {
+impl<'a> LinkageData<'a> {
+    #[expect(deprecated)]
+    const fn uninterpreted(tail: &'a [u8]) -> Self {
+        Self::Other(tail)
+    }
+
+    #[expect(deprecated)]
+    const fn uninterpreted_tail(&self) -> Option<&'a [u8]> {
+        match self {
+            Self::Other(tail) => Some(tail),
+            _ => None,
+        }
+    }
+
     fn serialized_len(&self) -> usize {
         match self {
             LinkageData::MobileHandOver(m) => m.serialized_len(),
             LinkageData::EventLinkage(e) => e.serialized_len(),
             LinkageData::ExtendedEventLinkage(x) => x.serialized_len(),
-            LinkageData::None => 0,
-            LinkageData::Other(b) => b.len(),
+            LinkageData::SsuService(l) => l.serialized_len(),
+            LinkageData::SsuScan(l) => l.serialized_len(),
+            LinkageData::IpMacNotification(l) => l.serialized_len(),
+            LinkageData::IpMacScan(l) => l.serialized_len(),
+            LinkageData::DownloadableFonts(l) => l.serialized_len(),
+            LinkageData::NativeIpBootstrap(l) => l.serialized_len(),
+            LinkageData::UserDefined(bytes) | LinkageData::Unparsed { bytes, .. } => bytes.len(),
+            _ => self.uninterpreted_tail().map_or(0, <[u8]>::len),
         }
     }
 
@@ -767,14 +854,24 @@ impl LinkageData<'_> {
             LinkageData::MobileHandOver(m) => m.serialize_into(buf),
             LinkageData::EventLinkage(e) => e.serialize_into(buf),
             LinkageData::ExtendedEventLinkage(x) => x.serialize_into(buf),
-            LinkageData::None => Ok(0),
-            LinkageData::Other(b) => {
-                need_out(buf, b.len(), "LinkageData")?;
-                buf[..b.len()].copy_from_slice(b);
-                Ok(b.len())
+            LinkageData::SsuService(l) => l.serialize_into(buf),
+            LinkageData::SsuScan(l) => l.serialize_into(buf),
+            LinkageData::IpMacNotification(l) => l.serialize_into(buf),
+            LinkageData::IpMacScan(l) => l.serialize_into(buf),
+            LinkageData::DownloadableFonts(l) => l.serialize_into(buf),
+            LinkageData::NativeIpBootstrap(l) => l.serialize_into(buf),
+            LinkageData::UserDefined(bytes) | LinkageData::Unparsed { bytes, .. } => {
+                copy_tail(bytes, buf)
             }
+            _ => copy_tail(self.uninterpreted_tail().unwrap_or_default(), buf),
         }
     }
+}
+
+fn copy_tail(tail: &[u8], buf: &mut [u8]) -> Result<usize> {
+    need_out(buf, tail.len(), "LinkageData")?;
+    buf[..tail.len()].copy_from_slice(tail);
+    Ok(tail.len())
 }
 
 fn parse_mobile_handover(bytes: &[u8], end: usize) -> Result<MobileHandOverInfo> {
@@ -953,8 +1050,11 @@ fn parse_extended_event_linkage(bytes: &[u8]) -> Result<ExtendedEventLinkageInfo
 }
 
 /// Linkage Descriptor.
+///
+/// The JSON form carries `linkage_data` as parsed and, for the
+/// `linkage_type` values a companion standard or a user defines, the reading
+/// of [`Self::typed_data`] beside it as `typed_data`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "yoke", derive(yoke::Yokeable))]
 pub struct LinkageDescriptor<'a> {
     /// transport_stream_id of the linked-to TS.
@@ -969,11 +1069,77 @@ pub struct LinkageDescriptor<'a> {
     /// Linkage-type-conditional inner structure.
     pub linkage_data: LinkageData<'a>,
     /// Trailing `private_data_byte` run — bytes after the conditional block
-    /// (if any).  Empty when `linkage_data` is `Other`.
+    /// (if any). Empty when the conditional block owns the whole tail.
     pub private_data: &'a [u8],
 }
 
+/// Fields of the JSON form of [`LinkageDescriptor`].
+#[cfg(feature = "serde")]
+const LINKAGE_JSON_FIELDS: usize = 7;
+
 const LINKAGE_TYPES_WITH_OTHER: &[u8] = &[0x09, 0x0A, 0x0B, 0x0C, 0x20, 0x21];
+
+impl<'a> LinkageDescriptor<'a> {
+    /// The bytes that depend on `linkage_type`, typed.
+    ///
+    /// The tail of `linkage_type` 0x09..=0x0C, 0x20 and 0x21 is read per its
+    /// companion standard, or returned as [`LinkageData::Unparsed`] when it
+    /// does not follow it and [`LinkageData::None`] when it is empty; a tail no
+    /// standard defines is [`LinkageData::UserDefined`]. Data that is already typed is returned as
+    /// it is.
+    #[must_use]
+    pub fn typed_data(&self) -> LinkageData<'a> {
+        let Some(bytes) = self.linkage_data.uninterpreted_tail() else {
+            return self.linkage_data.clone();
+        };
+        let typed = match self.linkage_type {
+            LinkageType::SsuService => SsuLinkage::parse(bytes).map(LinkageData::SsuService),
+            LinkageType::TsContainingSsuBatOrNit => {
+                SsuScanLinkage::parse(bytes).map(LinkageData::SsuScan)
+            }
+            LinkageType::IpMacNotificationService => {
+                IpMacLinkage::parse(bytes).map(LinkageData::IpMacNotification)
+            }
+            LinkageType::TsContainingIntBatOrNit => {
+                IpMacScanLinkage::parse(bytes).map(LinkageData::IpMacScan)
+            }
+            LinkageType::DownloadableFontInfoLinkage => {
+                FontLinkage::parse(bytes).map(LinkageData::DownloadableFonts)
+            }
+            LinkageType::NativeIpBootstrapMpeStream => {
+                NativeIpLinkage::parse(bytes).map(LinkageData::NativeIpBootstrap)
+            }
+            _ => return LinkageData::UserDefined(bytes),
+        };
+        if bytes.is_empty() {
+            return LinkageData::None;
+        }
+        typed.unwrap_or_else(|error| LinkageData::Unparsed { bytes, error })
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for LinkageDescriptor<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> core::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = serializer.serialize_struct("LinkageDescriptor", LINKAGE_JSON_FIELDS)?;
+        st.serialize_field("transport_stream_id", &self.transport_stream_id)?;
+        st.serialize_field("original_network_id", &self.original_network_id)?;
+        st.serialize_field("service_id", &self.service_id)?;
+        st.serialize_field("linkage_type", &self.linkage_type)?;
+        st.serialize_field("linkage_data", &self.linkage_data)?;
+        if self.linkage_data.uninterpreted_tail().is_some() {
+            st.serialize_field("typed_data", &self.typed_data())?;
+        } else {
+            st.skip_field("typed_data")?;
+        }
+        st.serialize_field("private_data", &self.private_data)?;
+        st.end()
+    }
+}
 
 impl<'a> Parse<'a> for LinkageDescriptor<'a> {
     type Error = crate::error::Error;
@@ -1017,7 +1183,7 @@ impl<'a> Parse<'a> for LinkageDescriptor<'a> {
             lt if LINKAGE_TYPES_WITH_OTHER.contains(&lt)
                 || (LINKAGE_TYPE_PRIVATE_FIRST..=LINKAGE_TYPE_PRIVATE_LAST).contains(&lt) =>
             {
-                (LinkageData::Other(tail), &[] as &[u8])
+                (LinkageData::uninterpreted(tail), &[] as &[u8])
             }
             _ => (LinkageData::None, tail),
         };
@@ -1265,10 +1431,10 @@ mod tests {
             0xAA, 0xBB, 0xCC, // raw tail
         ];
         let d = LinkageDescriptor::parse(&bytes).unwrap();
-        match &d.linkage_data {
-            LinkageData::Other(b) => assert_eq!(*b, &[0xAA, 0xBB, 0xCC]),
-            other => panic!("expected Other, got {other:?}"),
-        }
+        assert_eq!(
+            d.linkage_data.uninterpreted_tail(),
+            Some(&[0xAA, 0xBB, 0xCC][..])
+        );
         assert!(d.private_data.is_empty());
     }
 
@@ -1283,7 +1449,8 @@ mod tests {
             0xFF, 0xFE, // raw tail
         ];
         let d = LinkageDescriptor::parse(&bytes).unwrap();
-        assert!(matches!(d.linkage_data, LinkageData::Other(_)));
+        assert_eq!(d.linkage_data.uninterpreted_tail(), Some(&[0xFF, 0xFE][..]));
+        assert_eq!(d.typed_data(), LinkageData::UserDefined(&[0xFF, 0xFE]));
     }
 
     #[test]
@@ -1427,7 +1594,7 @@ mod tests {
             original_network_id: 0x0002,
             service_id: 0x0003,
             linkage_type: LinkageType::IpMacNotificationService,
-            linkage_data: LinkageData::Other(&raw),
+            linkage_data: LinkageData::uninterpreted(&raw),
             private_data: &[],
         };
         let mut buf = vec![0u8; d.serialized_len()];

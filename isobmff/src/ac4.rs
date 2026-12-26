@@ -23,7 +23,9 @@ pub const AC4_FOURCC: [u8; 4] = *b"ac-4";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ac4SpecificBox {
-    /// The opaque `ac4_dsi_v1()` bytes.
+    /// The `ac4_dsi_v1()` bytes. Read them typed with
+    /// `broadcast_bitstream::ac4_dsi::Ac4DsiV1::parse` (this crate stays
+    /// below the bitstream layer and holds them verbatim).
     pub ac4_dsi: Vec<u8>,
 }
 

@@ -67,7 +67,10 @@ The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/b
   framings, the frame and access-unit splitters, the `crc2` check, and the
   `dac3`/`dec3` builders behind `isobmff`.
 - **AC-4** (`ac4_syncframe`, `ac4`) — the TS 103 190-1 Annex G sync frame
-  header, frame splitter and builder, the CRC check and `Ac4FrameTiming::from_dsi`.
+  header, frame splitter and builder, the CRC check and `Ac4FrameTiming::from_dsi`;
+  `ac4_toc`, the whole `ac4_toc()` read and written byte for byte
+  (`bitstream_version` 0 and 1 from the specification alone, no real stream);
+  `ac4_dsi`, the `ac4_dsi_v1()` record and its construction from a TOC.
 - **DTS core** (`dts_core`, `dts`) — the core frame header, the frame
   splitter, and the `ddts` builder behind `isobmff`.
 - **MPEG-H Audio Stream framing** (`mhas`, `mpegh`) — the MHAS packet walk

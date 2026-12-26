@@ -34,13 +34,15 @@ paths; every one of them is private-only now.
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
 | ETSI EN 300 468 | DVB Service Information | V1.20.1 (baseline V1.19.1 plus the delta) | `dvb-si` | Full | `dvb-si/docs/` (tables, descriptors, enums, text), `private/specs-verified/dvb/dvb-si/en300468-v1.20.1-delta.md` | Every allocated `table_id` (Table 2) and `descriptor_tag` (Table 12); Annex A text decoding. |
-| ETSI TS 102 006 | System Software Update (SSU) | V1.4.1 (2015-06; the vendored file is named `v01.07.01` but its title page says V1.4.1) | `dvb-si` | Full (UNT + SSU selectors) | `dvb-si/docs/` | UNT (table_id 0x4B), `data_broadcast_id` 0x000A selector, GroupInfoIndication. |
-| ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | `dvb-si` | Partial | `dvb-si/docs/` | INT (0x4C) and MPE sections. |
+| ETSI TS 102 006 | System Software Update (SSU) | V1.4.1 (2015-06; the vendored file is named `v01.07.01` but its title page says V1.4.1) | `dvb-si` | Full (UNT + SSU selectors) | `dvb-si/docs/` | UNT (table_id 0x4B), `data_broadcast_id` 0x000A selector, `linkage_type` 0x09 and 0x0A, GroupInfoIndication. |
+| ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | `dvb-si` | Partial | `dvb-si/docs/` | INT (0x4C) and MPE sections, `linkage_type` 0x0B and 0x0C, the selectors of `data_broadcast_id` 0x0005-0x0007, 0x0009 and 0x000B. |
 | ETSI TR 101 202 | Data broadcasting implementation guidelines | V1.2.1 | `dvb-si` | Reference | `private/specs-verified/dvb/dvb-si/text/` | DVB profile semantics for the carousel; byte syntax is ISO/IEC 13818-6. |
-| ETSI TS 102 809 | Signalling of interactive applications (HbbTV AIT) | V1.3.1 | `dvb-si` | Partial | `dvb-si/docs/` | AIT (0x74) and protection message (0x7B). |
+| ETSI TS 102 809 | Signalling of interactive applications (HbbTV AIT) | V1.3.1 | `dvb-si` | Partial | `dvb-si/docs/` | AIT (0x74) and protection message (0x7B), the selectors of `data_broadcast_id` 0x00F0-0x00F2. |
+| ETSI TS 102 796 | HbbTV | V1.7.1 | `dvb-si` | Partial | `private/specs-verified/dvb/dvb-si/tables/ts_102_796/` | Only the use of `data_broadcast_id` 0x0123 (§7.2.3.1, §7.2.6). |
 | ETSI TS 102 323 | TV-Anytime carriage | V1.4.1 | `dvb-si` | Partial | `dvb-si/docs/` | RCT (0x76), CIT (0x77), RNT (0x79), container (0x75). |
 | ETSI TS 102 772 | MPE inter-burst FEC | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | MPE-IFEC section (0x7A). |
-| ETSI EN 303 560 | TTML subtitling systems | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | Downloadable font info table (0x7C) only. |
+| ETSI EN 303 560 | TTML subtitling systems | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | Downloadable font info table (0x7C) and `linkage_type` 0x20. |
+| ETSI TS 103 876 | DVB Native IP | V1.1.1 | `dvb-si` | Partial | `private/specs-verified/dvb/dvb-si/descriptors/ts_103_876/` | `linkage_type` 0x21 (Annex A.3.2) only. |
 | ETSI TS 102 727 | MHP 1.2.2 | V1.1.1 | `dvb-si` | Partial | `dvb-si/docs/` | `XAIT_location` descriptor only, plus the Table B.32 `table_id_extension` of the `table_id` 0x3D stream descriptor sections (B.2.4.3.5) and the stream event / NPT reference semantics (B.2.4.2). |
 | ETSI TR 101 211 | SI implementation guidelines | V1.9.1 | `dvb-si` | Reference | `private/specs-verified/dvb/dvb-si/text/tr_101_211/` | Running-status semantics, repetition rates. |
 | ETSI TS 101 154 | AV coding in broadcast/broadband | V2.6.1 (`cc-data` Table B.9); other crates: edition not recorded per crate (vendored: V2.6.1 (2019-09) and V2.10.1 (2026-05); the MHAS framing and the PAT/PMT 100 ms interval cite V2.10.1) | `cc-data`, `dvb-si`, `transmux`, `mpeg-ts`, `mpeg-pes`, `dvb-conformance`, `caption-convert` | Partial | `private/specs-verified/captions/cc-data/ts_101_154/b9-cc-data.md/` | `cc_data()` carriage; component/stream-type semantics elsewhere. |
@@ -63,7 +65,7 @@ paths; every one of them is private-only now.
 | ETSI TS 103 752-1 | DVB targeted advertising (binary SCTE 35 profile) | V1.2.1 | `scte35-splice` | Partial | `private/specs-verified/scte/scte35-splice/dvb_ta/` | |
 | ETSI TS 103 285 | MPEG-DASH profile for DVB | V1.4.1 | `transmux`, `multimux` | Reference | — | |
 | ETSI TS 102 366 | AC-3 / E-AC-3 | V1.4.1 | `transmux`, `dvb-si` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sync frame, `bsi()`, ISOBMFF Annex F boxes. No audio decoding. |
-| ETSI TS 103 190-1 / -2 | AC-4 | V1.4.1 / V1.3.1 | `dvb-si`, `broadcast-bitstream`, `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md` | Descriptor, `dac4` box, Annex G sync frames and the TS carriage (`stream_type` 0x06 on `private_stream_1`); `ac4_toc` not typed. |
+| ETSI TS 103 190-1 / -2 | AC-4 | V1.4.1 / V1.3.1 | `dvb-si`, `broadcast-bitstream`, `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md` | Descriptor, `dac4` box, Annex G sync frames and the TS carriage (`stream_type` 0x06 on `private_stream_1`); `ac4_toc()` read and written in full (`bitstream_version` 0 and 1, and the OAMD common data, from the specification alone); the descriptor's `ac4_dsi` run and the `dac4` record typed as `Ac4DsiV1`. |
 | ETSI TS 102 114 | DTS Coherent Acoustics | V1.6.1 | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/dts-core-frame.md` | Core frame header and ISOBMFF `ddts`. |
 | ETSI TS 102 034 | MPEG-2 TS services over IP | V2.1.1 | — | Reference | — | Vendored for `dvb-stream`/`multimux` context; not cited in code. |
 | NorDig Unified Requirements | Logical channel descriptors | v3.2.2 (2025-11), vendored (`nordig_unified_requirements_ird_v3_2_2_2025-11`; §12.2.9, Table 12.12, tags 0x83 and 0x87) | `dvb-si`, `dvb-tools` | Partial | — | LCD v1 and v2 private descriptors. |

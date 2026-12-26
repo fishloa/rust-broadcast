@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `Ac4Toc::parse` misread four kinds of table of contents, or refused them: `presentation_config` 1 and 4, which have one `ac4_sgi_specifier()` more than `n_substream_groups` counts; the 8 and 9 bit `channel_mode` codes of 7.x.4, 9.x.4 and 22.2; substream groups that several presentations share, or whose indices have a gap (there are as many groups as the largest `group_index` plus one); and `oamd_common_data()` with additional data. A `variable_bits` count no longer reserves memory before its elements are read. `Ac4DsiV1::from_toc` is unchanged for a TOC that was read correctly, the real stream's among them.
 - The AC-4 table of contents parser refuses a `variable_bits` value above 31 bits. A forged extension near 2^64 overflowed when the base value was added: a panic with overflow checks, a wrong small value without them. Found by the `broadcast_bitstream_ac4_toc` fuzz target.
 - `avc_access_unit_parameter_sets` keeps one SPS per `seq_parameter_set_id` (0..=31) and one PPS per `pic_parameter_set_id` (0..=255), a later one replacing an earlier one of its id, and ignores a set whose id does not decode; the lists were unbounded.
 - `hevc_pps_ids` and `hevc_slice_pps_id` accept `pps_pic_parameter_set_id` up to 63 (ITU-T H.265 §7.4.3.3.1); they stopped at 15. The base-layer check of the H.265 id readers reads the whole `nuh_layer_id`, not its high bit alone.
@@ -21,6 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `ac4_toc::ChannelMode::from_ch_mode`: the channel layout of a `ch_mode` index, the inverse of `ch_mode`.
+- `ac4_toc::Ac4Toc` holds the whole `ac4_toc()` (ETSI TS 103 190-2 V1.3.1 §6.2.1) and implements `Serialize` (and the `Parse` trait beside its `parse`): a TOC that was read is written back byte for byte, reserved data, sizes extended by zero and padding bits included, and counts and lengths are written from the data they count. New accessors for every element that was dropped: substream indices, EMDF reserved data, the language tag, the object and bed assignment, `oamd_common_data()` with trim, bed render and headphone data, `presentation_config_ext_info()`, the form of `bitrate_indicator`, the `channel_mode` code.
+- `Ac4Toc::parse` reads `bitstream_version` 0 and 1 (`ac4_presentation_info()`, ETSI TS 103 190-1 V1.4.1 §4.2.3), which were `Error::Unsupported`: `Ac4Toc::presentation_infos`, `Ac4PresentationInfo`, `Ac4SubstreamInfo`. `presentations()` is empty for them and `Ac4DsiV1::from_toc` lists no presentation. Built from the specification alone; no real stream with these versions was available.
 - `hevc_vps_id` and `hevc_pps_id`: the `vps_video_parameter_set_id` of an H.265 VPS and the `pps_pic_parameter_set_id` of a PPS, base layer only. `avc_sps_id` no longer needs the `h264` feature.
 
 
