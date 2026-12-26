@@ -66,16 +66,22 @@ pub struct SmoothClientConfig {
     /// publishes it as [`Output::Damage`](super::Output::Damage) and keeps
     /// playing; `Fail` ends the session with the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
-    /// Live join point, in fragments behind the newest.
+    /// Live join point, in fragments behind the newest: at the start, and again when the next
+    /// fragment has left the live manifest before it could be fetched. Streams that fail at the
+    /// same time join again together, with one
+    /// [`Output::Discontinuity`](super::Output::Discontinuity).
     pub live_join_fragments: usize,
-    /// Consecutive failures of one fragment before it is skipped (live) or the session ends (static).
+    /// Consecutive failures of one fragment before it is skipped (live) or the session ends
+    /// (static). A live one the manifest no longer lists is not tried again.
     pub max_fragment_failures: u32,
     /// Consecutive manifest failures before the session ends.
     pub max_manifest_failures: u32,
     /// Consecutive refreshes lacking a stream before that stream is abandoned, and the chunks
     /// a list wholly in the past, with no chunk of the timeline being played, has to gain
     /// before it counts as a restarted timeline and is played from its live edge after an
-    /// [`Output::Discontinuity`](super::Output::Discontinuity).
+    /// [`Output::Discontinuity`](super::Output::Discontinuity). Also the consecutive lists,
+    /// shorter than the ones before, that have to lack a chunk before it is given up; until then
+    /// it is not asked for. A list of the usual length that has moved past it is believed at once.
     pub max_refresh_misses: u32,
     /// Fragment body bytes held back, across every stream, until all of them have
     /// announced their local track id. Past it the streams that have not announced one

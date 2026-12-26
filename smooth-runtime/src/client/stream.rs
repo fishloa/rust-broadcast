@@ -159,25 +159,28 @@ impl Stream {
     }
 
     /// Go on with the first chunk that is for the greater part after `position`, in
-    /// microseconds. A fetch of an earlier one is given up only if the stream is stalled.
-    /// Returns whether chunks were given up.
+    /// microseconds, and at once: what failed is not waited for any longer, so the streams that
+    /// resume together also ask together. A healthy fetch goes on. Returns whether chunks were
+    /// given up.
     pub(crate) fn resume_at(&mut self, position: u128) -> bool {
+        let interrupted = match self.cursor {
+            Cursor::InFlight { chunk, .. } if self.stalled => Some(chunk),
+            Cursor::RetryWait { chunk } => Some(chunk),
+            Cursor::Idle | Cursor::InFlight { .. } => None,
+        };
         let timescale = self.timescale;
         let before = |&(start, duration): &Chunk| {
             position_of(start.saturating_add(duration / HALF), timescale) < position
         };
-        let given_up = match &self.cursor {
-            Cursor::Idle => false,
-            Cursor::InFlight { chunk, .. } => self.stalled && before(chunk),
-            Cursor::RetryWait { chunk } => before(chunk),
-        };
-        if given_up {
-            self.cursor = Cursor::Idle;
+        if let Some(chunk) = interrupted
+            && (before(&chunk) || matches!(self.cursor, Cursor::RetryWait { .. }))
+        {
             self.failures.reset();
+            self.put_back(chunk);
         }
         let planned = self.plan.len();
         self.plan.retain(|chunk| !before(chunk));
-        given_up || self.plan.len() < planned
+        self.plan.len() < planned
     }
 
     /// Where the plan is `look_ahead` chunks behind its end, in microseconds.
@@ -186,9 +189,10 @@ impl Stream {
         self.plan.get(index).map(|c| self.position(c.0))
     }
 
-    /// Where the plan starts, in microseconds.
-    pub(crate) fn plan_position(&self) -> Option<u128> {
-        self.plan.front().map(|c| self.position(c.0))
+    /// Where the first chunk of the plan that is still listed starts, in microseconds.
+    pub(crate) fn listed_position(&self) -> Option<u128> {
+        let listed = self.plan.iter().find(|c| self.lists(**c));
+        listed.map(|c| self.position(c.0))
     }
 
     /// Where the output of a stream not announced yet will start, in microseconds.

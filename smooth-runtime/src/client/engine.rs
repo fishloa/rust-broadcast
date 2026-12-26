@@ -123,6 +123,8 @@ pub struct SmoothClient {
     manifest_failures: broadcast_net::failures::Attempts,
     /// Restarts of the live timeline followed so far.
     restarts: u64,
+    /// Where the first stream to recover went on, in microseconds, while others are stalled.
+    resumed: Option<u128>,
     /// Since when every manifest has listed a stream in the past.
     past_since: Option<u64>,
     next_request: u64,
@@ -152,6 +154,7 @@ impl SmoothClient {
             manifest_at: Some(0),
             manifest_failures: broadcast_net::failures::Attempts::default(),
             restarts: 0,
+            resumed: None,
             past_since: None,
             next_request: 0,
             actions: VecDeque::new(),
@@ -312,8 +315,8 @@ impl SmoothClient {
             }
         }
         self.streams[si].failures.reset();
-        self.streams[si].stalled = false;
         self.streams[si].cursor = Cursor::Idle;
+        self.recovered(si, chunk);
         let quality = self.streams[si].fetched.clone();
         if self.announced {
             self.emit_fragment(si, chunk.0, bytes, &quality);
@@ -346,15 +349,21 @@ impl SmoothClient {
                     self.manifest_at = Some(0);
                 }
             }
-            Retry::Fragment { stream, .. } => {
-                if let Some(Cursor::RetryWait { chunk }) =
-                    self.streams.get(stream.get()).map(|s| s.cursor)
-                {
-                    if self.streams[stream.get()].lists(chunk) {
-                        self.issue_fragment(stream.get(), chunk);
-                    } else {
-                        self.streams[stream.get()].put_back(chunk);
-                    }
+            Retry::Fragment { stream, attempt } => {
+                let si = stream.get();
+                let Some(waiting) = self.streams.get_mut(si) else {
+                    return;
+                };
+                let Cursor::RetryWait { chunk } = waiting.cursor else {
+                    return;
+                };
+                if waiting.failures.count() != attempt {
+                    return;
+                }
+                if waiting.lists(chunk) {
+                    self.issue_fragment(si, chunk);
+                } else {
+                    waiting.put_back(chunk);
                 }
             }
         }
@@ -532,7 +541,7 @@ impl SmoothClient {
         if self.is_live && missing && matches!(self.manifest, ManifestCursor::Idle) {
             self.manifest_at = Some(now);
         }
-        if self.is_live && !self.streams[si].lists(chunk) {
+        if !self.streams[si].lists(chunk) {
             self.streams[si].put_back(chunk);
             return self.skip_lost(&[]);
         }
@@ -839,9 +848,20 @@ impl SmoothClient {
         }
     }
 
-    /// Give up the chunks that left the server. Each stream that lost its next one joins the
-    /// live edge, as at the start; the `gapped` ones, whose list moved past what was planned,
-    /// and the ones that are stalled resume at the same time as it, so they stay together.
+    /// Stream `si` got `chunk`: it is not stalled any longer.
+    fn recovered(&mut self, si: usize, chunk: Chunk) {
+        let was_stalled = std::mem::take(&mut self.streams[si].stalled);
+        if !self.streams.iter().any(|s| s.stalled && !s.abandoned) {
+            self.resumed = None;
+        } else if was_stalled && self.resumed.is_none() {
+            self.resumed = Some(position_of(chunk.0, self.streams[si].timescale));
+        }
+    }
+
+    /// Give up the chunks that left the server. A stream that lost its next one joins the live
+    /// edge, as at the start, or follows a stream that has recovered already. The `gapped` ones,
+    /// whose list moved past what was planned, and the stalled ones resume at the same time as
+    /// it, so they stay together.
     fn skip_lost(&mut self, gapped: &[usize]) {
         let is_live = self.is_live;
         let lost: Vec<usize> = (0..self.streams.len())
@@ -857,10 +877,11 @@ impl SmoothClient {
         let edge = lost
             .iter()
             .filter_map(|&si| self.streams[si].edge_position(look_ahead))
+            .chain(self.resumed.take())
             .min();
         let moved = || lost.iter().chain(gapped);
         let first = moved()
-            .filter_map(|&si| self.streams[si].plan_position())
+            .filter_map(|&si| self.streams[si].listed_position())
             .max();
         let resume = edge.max(first);
         let moved: Vec<usize> = moved().copied().collect();
@@ -1188,7 +1209,8 @@ impl SmoothClient {
             return;
         }
         let mut playing = self.streams.iter().filter(|s| !s.abandoned).peekable();
-        let waits = playing.peek().is_none() || playing.any(|s| s.waits_for_manifest(self.announced));
+        let waits =
+            playing.peek().is_none() || playing.any(|s| s.waits_for_manifest(self.announced));
         if waits && self.manifest_at.is_none() && matches!(self.manifest, ManifestCursor::Idle) {
             self.manifest_at = Some(now.saturating_add(self.refresh_wait_us()));
         }
