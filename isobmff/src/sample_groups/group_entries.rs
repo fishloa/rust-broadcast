@@ -60,9 +60,7 @@ const RASH_SINGLE_LEN: usize = U16_LEN + U16_LEN;
 const RASH_POINT_LEN: usize = U32_LEN + U16_LEN;
 /// `maximum_bitrate` + `minimum_bitrate` + `discard_priority`.
 const RASH_TAIL_LEN: usize = U32_LEN + U32_LEN + 1;
-/// `operation_point_count` of a single-operation-point entry; the field is
-/// fixed 16 bits, so the literal occupies its 16-bit width.
-const RASH_SINGLE_POINT_COUNT: u16 = 0x0001;
+const RASH_SINGLE_POINT_COUNT: u16 = 1;
 
 /// `num_groupings`.
 const ESGH_COUNT_LEN: usize = U32_LEN;
@@ -337,13 +335,13 @@ impl SAPEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
-pub struct EDrapEntry {
+pub struct VisualEdrapEntry {
     edrap_type: u8,
     reserved: u8,
     ref_sap_or_edrap_idx_deltas: Vec<u16>,
 }
 
-impl EDrapEntry {
+impl VisualEdrapEntry {
     /// An entry with zero reserved bits, one or more deltas (at most eight)
     /// and a `edrap_type` that fits its three bits.
     pub fn new(edrap_type: u8, ref_sap_or_edrap_idx_deltas: Vec<u16>) -> Option<Self> {
@@ -430,7 +428,7 @@ impl EDrapEntry {
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len();
-        need_out(buf, need, "EDrapEntry")?;
+        need_out(buf, need, "VisualEdrapEntry")?;
         let count = self
             .num_ref_sap_or_edrap_samples_minus1()
             .ok_or(Error::InvalidInput(
@@ -459,7 +457,7 @@ impl EDrapEntry {
     }
 }
 
-/// One `(num_output_samples, num_total_samples)` piece of an [`AlstEntry`]
+/// One `(num_output_samples, num_total_samples)` piece of an [`AlternativeStartupEntry`]
 /// (§10.3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -500,14 +498,14 @@ impl AlstSampleRate {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
-pub struct AlstEntry {
+pub struct AlternativeStartupEntry {
     roll_count: u16,
     first_output_sample: u16,
     sample_offsets: Vec<u32>,
     sample_rates: Vec<AlstSampleRate>,
 }
 
-impl AlstEntry {
+impl AlternativeStartupEntry {
     /// An entry with the given offsets and rate pieces; `roll_count` is the
     /// number of offsets.
     pub fn new(
@@ -597,7 +595,7 @@ impl AlstEntry {
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len();
-        need_out(buf, need, "AlstEntry")?;
+        need_out(buf, need, "AlternativeStartupEntry")?;
         if usize::from(self.roll_count) != self.sample_offsets.len() {
             return Err(Error::InvalidInput(
                 "alst roll_count differs from the sample_offset list",
@@ -988,8 +986,8 @@ entry_impls!(
     VisualRandomAccessEntry,
     TemporalLevelEntry,
     SAPEntry,
-    EDrapEntry,
-    AlstEntry,
+    VisualEdrapEntry,
+    AlternativeStartupEntry,
     RateShareEntry,
     EssentialDescriptionsHierarchyEntry,
     T35SampleGroupEntry,

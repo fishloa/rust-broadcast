@@ -8,9 +8,9 @@ use isobmff::error::Error;
 use isobmff::image_groups::ImageGroupBody;
 use isobmff::item::{EntityGroupType, GroupId};
 use isobmff::sample_groups::{
-    AlstEntry, AlstSampleRate, EDrapEntry, EssentialDescriptionsHierarchyEntry, RashOperationPoint,
-    RateShareEntry, SAPEntry, SgpdEntry, T35SampleGroupEntry, TemporalLevelEntry,
-    VisualRandomAccessEntry,
+    AlstSampleRate, AlternativeStartupEntry, EssentialDescriptionsHierarchyEntry,
+    RashOperationPoint, RateShareEntry, SAPEntry, SgpdEntry, T35SampleGroupEntry,
+    TemporalLevelEntry, VisualEdrapEntry, VisualRandomAccessEntry,
 };
 
 /// A per-thread live-allocation budget: a forged count that allocates in
@@ -100,34 +100,34 @@ fn sap_typed_from_hand_bytes_and_reserved_kept() {
 
 #[test]
 fn edrp_typed_smallest_and_list() {
-    let smallest = EDrapEntry::parse(&[0x21, 0x00, 0x07]).expect("edrp");
+    let smallest = VisualEdrapEntry::parse(&[0x21, 0x00, 0x07]).expect("edrp");
     assert_eq!(smallest.edrap_type(), 1);
     assert_eq!(smallest.num_ref_sap_or_edrap_samples_minus1(), Some(0));
     assert_eq!(smallest.reserved(), 1);
     assert_eq!(smallest.ref_sap_or_edrap_idx_deltas(), &[7]);
     assert_eq!(bytes_of(&smallest), [0x21, 0x00, 0x07]);
-    let list = EDrapEntry::parse(&[0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]).expect("edrp");
+    let list = VisualEdrapEntry::parse(&[0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]).expect("edrp");
     assert_eq!(list.edrap_type(), 2);
     assert_eq!(list.ref_sap_or_edrap_idx_deltas(), &[1, 2, 3]);
     assert_eq!(bytes_of(&list), [0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]);
     assert_ne!(
-        bytes_of(&EDrapEntry::new(2, vec![1, 2, 3]).unwrap()),
-        bytes_of(&EDrapEntry::new(2, vec![1, 2, 4]).unwrap())
+        bytes_of(&VisualEdrapEntry::new(2, vec![1, 2, 3]).unwrap()),
+        bytes_of(&VisualEdrapEntry::new(2, vec![1, 2, 4]).unwrap())
     );
     assert_ne!(
-        bytes_of(&EDrapEntry::new(2, vec![1, 2, 3]).unwrap()),
-        bytes_of(&EDrapEntry::new(3, vec![1, 2, 3]).unwrap())
+        bytes_of(&VisualEdrapEntry::new(2, vec![1, 2, 3]).unwrap()),
+        bytes_of(&VisualEdrapEntry::new(3, vec![1, 2, 3]).unwrap())
     );
 }
 
 #[test]
 fn alst_typed_smallest_and_list() {
-    let smallest = AlstEntry::parse(&[0, 0, 0, 0]).expect("alst");
+    let smallest = AlternativeStartupEntry::parse(&[0, 0, 0, 0]).expect("alst");
     assert_eq!(smallest.roll_count(), 0);
     assert_eq!(smallest.first_output_sample(), 0);
     assert!(smallest.sample_offsets().is_empty());
     assert_eq!(bytes_of(&smallest), [0, 0, 0, 0]);
-    let list = AlstEntry::parse(&[
+    let list = AlternativeStartupEntry::parse(&[
         0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x01, 0x00,
         0x03, 0x00, 0x02, 0x00, 0x05,
     ])
@@ -147,7 +147,7 @@ fn alst_typed_smallest_and_list() {
             0x00, 0x03, 0x00, 0x02, 0x00, 0x05
         ]
     );
-    let changed = AlstEntry::new(1, vec![0x10, 0x21], vec![]).unwrap();
+    let changed = AlternativeStartupEntry::new(1, vec![0x10, 0x21], vec![]).unwrap();
     assert_ne!(bytes_of(&changed), bytes_of(&list));
     // A body whose rate list is not whole pairs stays Unknown inside sgpd.
     let sgpd = parse_sgpd(*b"alst", &[&[0, 0, 0, 0], &[0, 0, 0, 0, 0]]);

@@ -97,7 +97,7 @@ fn edrp_entry_reads_its_delta_list_and_checks_length() {
     // 10.11.2: edrap_type(3) + num_ref_minus1(3) + reserved(2), then
     // num_ref_minus1 + 1 u16 deltas.
     // 0x49 = type 2, num_ref_minus1 = 2 (three deltas), reserved = 1.
-    let entry = EDrapEntry::parse(&[0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]).unwrap();
+    let entry = VisualEdrapEntry::parse(&[0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]).unwrap();
     assert_eq!(entry.edrap_type(), 2);
     assert_eq!(entry.num_ref_sap_or_edrap_samples_minus1(), Some(2));
     assert_eq!(entry.reserved(), 1);
@@ -108,18 +108,18 @@ fn edrp_entry_reads_its_delta_list_and_checks_length() {
         vec![0x49, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03]
     );
     // Smallest: 0x21 = type 1, num_ref_minus1 = 0 (one delta), reserved = 1.
-    let entry = EDrapEntry::parse(&[0x21, 0x00, 0x07]).unwrap();
+    let entry = VisualEdrapEntry::parse(&[0x21, 0x00, 0x07]).unwrap();
     assert_eq!(entry.edrap_type(), 1);
     assert_eq!(entry.ref_sap_or_edrap_idx_deltas(), &[7]);
     assert_eq!(bytes_of(&entry), vec![0x21, 0x00, 0x07]);
     assert_eq!(
-        bytes_of(&EDrapEntry::new(3, alloc::vec![0x0005, 0x0009]).unwrap()),
+        bytes_of(&VisualEdrapEntry::new(3, alloc::vec![0x0005, 0x0009]).unwrap()),
         vec![0x64, 0x00, 0x05, 0x00, 0x09]
     );
     // A body whose length does not match the count is not this entry.
-    assert!(EDrapEntry::parse(&[0x49, 0, 1, 0, 2]).is_err());
-    assert!(EDrapEntry::parse(&[0x01, 0, 1, 0, 2]).is_err());
-    assert!(EDrapEntry::parse(&[]).is_err());
+    assert!(VisualEdrapEntry::parse(&[0x49, 0, 1, 0, 2]).is_err());
+    assert!(VisualEdrapEntry::parse(&[0x01, 0, 1, 0, 2]).is_err());
+    assert!(VisualEdrapEntry::parse(&[]).is_err());
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn alst_entry_reads_offsets_and_rate_pieces() {
     // 10.3.2: roll_count(16), first_output_sample(16), roll_count u32
     // sample_offset, then (num_output_samples u16, num_total_samples u16)
     // pairs to the end.
-    let entry = AlstEntry::parse(&[
+    let entry = AlternativeStartupEntry::parse(&[
         0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x01, 0x00,
         0x03, 0x00, 0x02, 0x00, 0x05,
     ])
@@ -148,14 +148,14 @@ fn alst_entry_reads_offsets_and_rate_pieces() {
         ]
     );
     // Smallest: roll_count 0, no offsets, no rate pairs (4 bytes).
-    let smallest = AlstEntry::parse(&[0x00, 0x00, 0x00, 0x00]).unwrap();
+    let smallest = AlternativeStartupEntry::parse(&[0x00, 0x00, 0x00, 0x00]).unwrap();
     assert_eq!(smallest.roll_count(), 0);
     assert!(smallest.sample_offsets().is_empty());
     assert!(smallest.sample_rates().is_empty());
     assert_eq!(bytes_of(&smallest), vec![0x00, 0x00, 0x00, 0x00]);
     // The real conformance file alst_hvc1.mp4: roll_count 2, offsets
     // 0x1b58 and 0, no rate pairs (12 bytes, default_length 12).
-    let real = AlstEntry::parse(&[
+    let real = AlternativeStartupEntry::parse(&[
         0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x00, 0x00, 0x00,
     ])
     .unwrap();
@@ -170,10 +170,10 @@ fn alst_entry_reads_offsets_and_rate_pieces() {
         ]
     );
     // A rate list that is not whole pairs is not this entry.
-    assert!(AlstEntry::parse(&[0, 0, 0, 0, 0]).is_err());
+    assert!(AlternativeStartupEntry::parse(&[0, 0, 0, 0, 0]).is_err());
     // A forged roll_count allocates nothing and is refused.
     let forged = [0xFF, 0xFF, 0x00, 0x01];
-    match AlstEntry::parse(&forged) {
+    match AlternativeStartupEntry::parse(&forged) {
         Err(Error::BufferTooShort(_)) => {}
         other => panic!("expected BufferTooShort, got {other:?}"),
     }

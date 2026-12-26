@@ -94,9 +94,9 @@ pub enum SgpdEntry {
     /// SAPEntry for `'sap '` (§10.6).
     Sap(SAPEntry),
     /// VisualEdrapEntry for `'edrp'` (§10.11).
-    Edrp(EDrapEntry),
+    Edrp(VisualEdrapEntry),
     /// AlternativeStartupEntry for `'alst'` (§10.3).
-    Alst(AlstEntry),
+    Alst(AlternativeStartupEntry),
     /// T35SampleGroupEntry for `'it35'` (§10.13).
     It35(T35SampleGroupEntry),
     /// EssentialDescriptionsHierarchyEntry for `'esgh'` (§10.12).
@@ -230,50 +230,30 @@ impl SgpdEntry {
                 let bytes = value.to_bytes()?;
                 writer.bytes(&bytes, "sgpd entry")?;
             }
-            Self::Rap(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Tele(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Sap(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Edrp(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Alst(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::It35(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Esgh(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
-            Self::Rash(value) => {
-                let mut bytes = alloc::vec![0u8; need];
-                let written = value.serialize_into(&mut bytes)?;
-                writer.bytes(&bytes[..written], "sgpd entry")?;
-            }
+            Self::Rap(value) => put_entry(&mut writer, value, need)?,
+            Self::Tele(value) => put_entry(&mut writer, value, need)?,
+            Self::Sap(value) => put_entry(&mut writer, value, need)?,
+            Self::Edrp(value) => put_entry(&mut writer, value, need)?,
+            Self::Alst(value) => put_entry(&mut writer, value, need)?,
+            Self::It35(value) => put_entry(&mut writer, value, need)?,
+            Self::Esgh(value) => put_entry(&mut writer, value, need)?,
+            Self::Rash(value) => put_entry(&mut writer, value, need)?,
             Self::Unknown(v) => writer.bytes(v, "sgpd entry")?,
         }
         Ok(writer.position())
     }
+}
+
+/// Write one body-only entry into the sgpd entry stream.
+fn put_entry<E: Serialize<Error = Error>>(
+    writer: &mut Writer<'_>,
+    value: &E,
+    need: usize,
+) -> Result<()> {
+    let mut bytes = alloc::vec![0u8; need];
+    let written = value.serialize_into(&mut bytes)?;
+    writer.bytes(&bytes[..written], "sgpd entry")?;
+    Ok(())
 }
 
 /// The typed form of one sample group entry body, when this module models the
@@ -376,8 +356,10 @@ pub(super) fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry>
             .map(SgpdEntry::Rap),
         GROUPING_TYPE_TELE => TemporalLevelEntry::parse(bytes).ok().map(SgpdEntry::Tele),
         GROUPING_TYPE_SAP => SAPEntry::parse(bytes).ok().map(SgpdEntry::Sap),
-        GROUPING_TYPE_EDRP => EDrapEntry::parse(bytes).ok().map(SgpdEntry::Edrp),
-        GROUPING_TYPE_ALST => AlstEntry::parse(bytes).ok().map(SgpdEntry::Alst),
+        GROUPING_TYPE_EDRP => VisualEdrapEntry::parse(bytes).ok().map(SgpdEntry::Edrp),
+        GROUPING_TYPE_ALST => AlternativeStartupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Alst),
         GROUPING_TYPE_IT35 => T35SampleGroupEntry::parse(bytes).ok().map(SgpdEntry::It35),
         GROUPING_TYPE_ESGH => EssentialDescriptionsHierarchyEntry::parse(bytes)
             .ok()
