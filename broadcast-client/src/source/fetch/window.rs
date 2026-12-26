@@ -85,6 +85,12 @@ impl<K: Copy + Eq + Ord + Hash> Window<K> {
         self.held.remove(key);
     }
 
+    /// The resources on their way or held: issued, not delivered and not failed.
+    pub(crate) fn pending(&self) -> Vec<K> {
+        let pending = self.order.iter().filter(|key| !self.failed.contains(key));
+        pending.copied().collect()
+    }
+
     pub(crate) fn failed(&self) -> Vec<K> {
         self.failed.iter().copied().collect()
     }
@@ -157,8 +163,9 @@ impl<A> Lanes<A> {
         queue.pop_front().map(|(_, action)| action)
     }
 
-    pub(crate) fn retain(&mut self, keep: impl Fn(&A) -> bool) {
-        for queue in [&mut self.other, &mut self.retry, &mut self.fresh] {
+    /// Drop the queued retry and fresh actions that `keep` refuses.
+    pub(crate) fn retain_resources(&mut self, keep: impl Fn(&A) -> bool) {
+        for queue in [&mut self.retry, &mut self.fresh] {
             queue.retain(|(_, action)| keep(action));
         }
     }

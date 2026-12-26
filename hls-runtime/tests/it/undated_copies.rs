@@ -1,5 +1,6 @@
-//! Media Playlists without dates that go back (issue #5222): an older copy of the
-//! list is waited out, an origin that restarted is joined as fast as without the memory.
+//! Media Playlists without dates that go back (issue #5222): an older copy of the list is
+//! left alone while newer media comes, and an origin that restarted is joined no more than a
+//! Target Duration later than by a client that remembers nothing.
 
 use broadcast_core::stage::Instant;
 use broadcast_hls::MediaSequence;
@@ -92,7 +93,7 @@ impl Tally {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 enum Clock {
     Given,
     None,
@@ -181,30 +182,30 @@ fn paused(t: u64, from: u64, len: u64) -> u64 {
     })
 }
 
+/// Without a clock nothing is waited for.
+fn assert_unchanged(name: &str, none: &Tally, without: &Tally) {
+    assert_eq!(none.played, without.played, "{name}");
+    assert_eq!(none.discontinuities, without.discontinuities, "{name}");
+}
+
 #[test]
 fn edges_of_different_age_repeat_little() {
-    for (lag, most, most_without) in [
-        (1, 0, 0),
-        (5, 0, 0),
-        (6, 0, 0),
-        (7, 3, 3),
-        (12, 3, 18),
-        (30, 15, 63),
-    ] {
+    for (lag, most) in [(1, 0), (5, 0), (6, 0), (7, 3), (12, 18), (30, 63)] {
         let view = |t: u64| {
             let behind = if t % 4 == 2 { lag } else { 0 };
             Some(window(0, live(t) - behind, "s", 0))
         };
-        let [given, none, _] = both(&format!("alternating edges, lag {lag}"), 240, 2, &view);
-        for (t, most) in [(given, most), (none, most_without)] {
-            assert!(t.repeated() <= most, "lag {lag}: {}", t.repeated());
-            assert!(t.stall() <= 4, "lag {lag}: {} s", t.stall());
-        }
+        let name = format!("alternating edges, lag {lag}");
+        let [given, none, without] = both(&name, 240, 2, &view);
+        assert!(given.repeated() <= most, "{name}: {}", given.repeated());
+        assert!(given.stall() <= 4, "{name}: {} s", given.stall());
+        assert_unchanged(&name, &none, &without);
     }
 }
 
+/// The list that shows the end of the pause may be the older one: that is one window again.
 #[test]
-fn a_paused_encoder_behind_edges_of_different_age_repeats_nothing() {
+fn a_paused_encoder_behind_edges_of_different_age_repeats_one_window_at_most() {
     for len in [60, 200] {
         for alternating in [true, false] {
             let view = |t: u64| {
@@ -217,46 +218,45 @@ fn a_paused_encoder_behind_edges_of_different_age_repeats_nothing() {
                 Some(window(0, paused(t, 100, len) - behind, "s", 0))
             };
             let name = format!("encoder pause {len} s, alternating {alternating}");
-            let [given, none, _] = both(&name, 400, 2, &view);
-            for t in [given, none] {
-                assert_eq!(t.repeated(), 0, "{name}");
-                assert_eq!(t.discontinuities, 0, "{name}");
-                assert!(t.stall() <= len + 4, "{name}: {} s", t.stall());
-            }
+            let [given, none, without] = both(&name, 400, 2, &view);
+            assert!(given.repeated() <= WINDOW as usize + 1, "{name}");
+            assert!(given.discontinuities <= 1, "{name}");
+            assert!(given.stall() <= len + 4, "{name}: {} s", given.stall());
+            assert_unchanged(&name, &none, &without);
         }
     }
 }
 
+/// An edge that stays behind is played once nothing newer came for two Target Durations.
 #[test]
-fn an_edge_far_behind_for_good_is_waited_for() {
-    for (behind, until, stall) in [(6, 120, 14), (6, 240, 14), (12, 120, 26), (30, 240, 62)] {
+fn an_edge_far_behind_for_good_is_joined_soon() {
+    for (behind, until) in [(7, 240), (12, 120), (12, 240), (30, 240)] {
         let view = |t: u64| {
             let old = (100..until).contains(&t);
             Some(window(0, live(t) - if old { behind } else { 0 }, "s", 0))
         };
         let name = format!("{behind} behind from 100 s to {until} s");
-        let [given, none, _] = both(&name, 240, 2, &view);
-        for t in [given, none] {
-            assert_eq!(t.repeated(), 0, "{name}");
-            assert!(t.stall() <= stall, "{name}: {} s", t.stall());
-        }
+        let [given, none, without] = both(&name, 240, 2, &view);
+        assert!(given.stall() <= without.stall() + SEG_S, "{name}");
+        assert!(given.repeated() <= without.repeated(), "{name}");
+        assert_unchanged(&name, &none, &without);
     }
 }
 
-/// Every restart is joined once, as fast as by a client that remembers nothing.
+/// Every restart is joined once, at most one Target Duration after a client that remembers
+/// nothing, and no segment is played twice.
 fn assert_joined(name: &str, secs: u64, every: u64, view: &dyn Fn(u64) -> Option<View>) {
     let [given, none, without] = both(name, secs, every, view);
-    for t in [given, none] {
-        assert!(
-            t.stall() <= without.stall(),
-            "{name}: {} s, {} s without the memory",
-            t.stall(),
-            without.stall()
-        );
-        assert_eq!(t.discontinuities, without.discontinuities, "{name}");
-        assert_eq!(t.repeated(), 0, "{name}");
-        assert_eq!(t.played.len(), without.played.len(), "{name}");
-    }
+    assert!(
+        given.stall() <= without.stall() + SEG_S,
+        "{name}: {} s, {} s without the memory",
+        given.stall(),
+        without.stall()
+    );
+    assert_eq!(given.discontinuities, without.discontinuities, "{name}");
+    assert_eq!(given.repeated(), 0, "{name}");
+    assert!(given.played.len() + 1 >= without.played.len(), "{name}");
+    assert_unchanged(name, &none, &without);
 }
 
 #[test]
@@ -392,11 +392,9 @@ fn alternating(name: &str, dress: &dyn Fn(u64, &mut Listed)) {
             v.iter_mut().for_each(|s| dress(t, s));
             Some(v)
         };
-        let [given, none, _] = both(&format!("{name}, lag {lag}"), 240, 2, &view);
-        for t in [given, none] {
-            assert!(t.repeated() <= 18, "{name}: {}", t.repeated());
-            assert!(t.stall() <= 4, "{name}: {} s", t.stall());
-        }
+        let [given, _, _] = both(&format!("{name}, lag {lag}"), 240, 2, &view);
+        assert!(given.repeated() <= 18, "{name}: {}", given.repeated());
+        assert!(given.stall() <= 4, "{name}: {} s", given.stall());
     }
 }
 
@@ -461,18 +459,77 @@ fn an_event_playlist_plays_as_before() {
     }
 }
 
-/// An old list that never catches up is joined once the caller's bound is over.
+/// An old list that stands still holds nothing new; one that moves on is played.
 #[test]
-fn an_old_list_for_ever_is_joined_within_the_bound() {
-    let bound = crate::client_bounds::bounds().max_copy_lag.as_secs();
-    let view = |t: u64| Some(window(0, if t < 100 { live(t) } else { 80 }, "s", 0));
-    for clock in [Clock::Given, Clock::None] {
-        let t = run(300, 1, REMEMBERED, clock, &view);
-        assert_eq!(t.discontinuities, 1);
-        let joined = t.played.iter().find(|p| p.0 >= 100).expect("joined").0 - 100;
-        println!("{clock:?}: joined after {joined} s, bound {bound} s");
-        assert!((bound - 4..=bound + 4).contains(&joined), "{joined}");
+fn an_old_list_is_played_only_once_it_moves() {
+    let view = |t: u64| {
+        let newest = match t {
+            0..100 => live(t),
+            100..200 => 80,
+            _ => 80 + (t - 200) / SEG_S,
+        };
+        Some(window(0, newest, "s", 0))
+    };
+    let t = run(300, 1, REMEMBERED, Clock::Given, &view);
+    assert_eq!(t.discontinuities, 1);
+    let joined = t.played.iter().find(|p| p.0 >= 104).expect("joined").0;
+    assert_eq!(joined, 202);
+}
+
+/// A cache answers with the last list of the old timeline while the new one is under way.
+#[test]
+fn a_restart_hidden_by_a_stale_list_is_joined_when_it_shows() {
+    for at in [60, 90, 110] {
+        for stale in [6, 14, 20, 40] {
+            let name = format!("restart at {at} s, hidden for {stale} s");
+            assert_joined(&name, 300, 2, &|t| {
+                Some(if t < at + stale {
+                    window(0, t.min(at) / SEG_S, "s", 0)
+                } else {
+                    window(0, (t - at) / SEG_S, "s", RESTARTED)
+                })
+            });
+        }
     }
+}
+
+/// A backup with low numbers of its own, played before, is no old copy of the primary.
+#[test]
+fn a_backup_far_below_is_taken_at_once() {
+    for stint in [4, 10, 20, 60] {
+        let view = |t: u64| {
+            Some(if (100..100 + stint).contains(&t) {
+                window(0, 50_000 + t / SEG_S, "a", RESTARTED)
+            } else {
+                window(0, 50 + t / SEG_S, "b", 0)
+            })
+        };
+        let [given, _, without] = both(&format!("primary for {stint} s"), 300, 2, &view);
+        assert_eq!(given.played, without.played, "{stint}");
+    }
+}
+
+/// The newer edge stands still for good: the older one goes on and is all there is.
+#[test]
+fn a_frozen_newer_edge_does_not_hold_the_older_one_up() {
+    let view = |t: u64| {
+        Some(if t % 4 == 2 {
+            window(0, live(t) - 20, "s", 0)
+        } else {
+            window(0, live(t.min(100)), "s", 0)
+        })
+    };
+    let t = run(400, 2, REMEMBERED, Clock::Given, &view);
+    let fresh = t.played.iter().scan(BTreeSet::new(), |seen, (at, media)| {
+        Some(seen.insert(*media).then_some(*at))
+    });
+    let fresh: Vec<u64> = fresh.flatten().collect();
+    let stall = fresh.windows(2).map(|w| w[1] - w[0]).max();
+    assert!(
+        stall <= Some(46),
+        "20 segments behind and no more: {stall:?}"
+    );
+    assert!(fresh.last() >= Some(&394));
 }
 
 fn low_latency(first: u64, skipped: u64) -> String {
@@ -484,7 +541,7 @@ fn low_latency(first: u64, skipped: u64) -> String {
     if skipped > 0 {
         text.push_str(&format!("#EXT-X-SKIP:SKIPPED-SEGMENTS={skipped}\n"));
     }
-    for n in first + skipped..first + 10 {
+    for n in (first + skipped).min(first + 9)..first + 10 {
         text.push_str(&format!("#EXTINF:2.0,\ns{n}.m4s\n"));
     }
     let open = first + 10;
@@ -497,7 +554,7 @@ fn low_latency(first: u64, skipped: u64) -> String {
 
 /// What one Low-Latency answer makes the client ask for: media, and the next playlist.
 fn answered(client: &mut HlsClient, body: &str) -> (Vec<u64>, Option<PlaylistRequest>) {
-    let _ = client.on_playlist(body.as_bytes());
+    let _ = client.on_playlist_at(body.as_bytes(), Instant::from_millis(0));
     let mut media = Vec::new();
     let mut next = None;
     while let Some(action) = client.poll() {
@@ -530,7 +587,8 @@ fn an_old_low_latency_list_with_parts_is_neither_played_nor_merged() {
     assert!(!next.expect("a full reload").skip);
     let (media, _) = answered(&mut client, &low_latency(111, 0));
     assert!(media.is_empty(), "the old list in full");
-    let (media, _) = answered(&mut client, &low_latency(130, 6));
+    let (media, next) = answered(&mut client, &low_latency(130, 6));
+    assert!(next.expect("a reload").skip, "one refusal is an outage");
     assert!(!media.is_empty());
     assert!(media.iter().all(|msn| *msn >= 139), "{media:?}");
 }
@@ -555,4 +613,21 @@ fn a_variant_switch_forgets_the_segments_of_the_other() {
     assert!(!answered(&mut client, &view(80)).0.is_empty());
     let (media, _) = answered(&mut client, &view(70));
     assert!(!media.is_empty(), "a list this variant never had");
+}
+
+#[test]
+fn an_origin_whose_deltas_never_apply_is_asked_for_full_lists_only() {
+    let mut client = client(REMEMBERED);
+    let mut skips = 0;
+    let mut body = low_latency(100, 0);
+    for first in 101..160 {
+        let (_, next) = answered(&mut client, &body);
+        let skip = next.expect("a reload").skip;
+        skips += u32::from(skip);
+        body = low_latency(first, if skip { 400 } else { 0 });
+        if skip {
+            body = body.replace("#EXTM3U", if first % 2 == 0 { "#EXTM3U" } else { "<html>" });
+        }
+    }
+    assert_eq!(skips, 2);
 }

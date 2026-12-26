@@ -626,41 +626,47 @@ impl HlsSource {
         }
     }
 
-    /// Drop every media and key fetch of a timeline the core left, queued or in flight: a full
-    /// window of them would keep the fetches of the new one out.
-    fn withdraw_media(&mut self) {
-        let withdrawn: Vec<ConnId> = self
+    /// Drop the media fetches the core no longer waits for, queued, held or in flight, as after
+    /// an origin restart: a request window full of them would keep the new ones out. One the
+    /// core asked for again by the same number stays on its way.
+    fn drop_unawaited(&mut self) {
+        let client = &self.client;
+        let unawaited = |purpose: Purpose| match purpose {
+            Purpose::Resource(id) => id != ResourceId::Init && !client.awaits(id),
+            _ => false,
+        };
+        let conns: Vec<ConnId> = self
             .flight
             .reqs
             .iter()
-            .filter(|(_, req)| req.purpose.is_media())
+            .filter(|(_, req)| unawaited(req.purpose))
             .map(|(conn, _)| *conn)
             .collect();
-        for conn in withdrawn {
+        for conn in conns {
             self.flight.reqs.remove(&conn);
             self.actions.push_back(Action::Close { conn });
         }
-        self.parked.retain(|req| !req.purpose.is_media());
-        self.lanes.retain(|action| {
-            !matches!(
-                action,
-                HlsAction::FetchResource { .. } | HlsAction::FetchKey { .. }
-            )
+        self.parked.retain(|req| !unawaited(req.purpose));
+        self.lanes.retain_resources(|action| match action {
+            HlsAction::FetchResource { id, .. } => client.awaits(*id),
+            _ => true,
         });
-        self.window.clear();
-        self.stash.clear();
-        self.seg_retry.clear();
+        for id in self.window.pending() {
+            if !self.client.awaits(id) {
+                self.retire_resource(id);
+                self.seg_retry.remove(&id);
+            }
+        }
     }
 
     fn deliver_now(&mut self, purpose: Purpose, body: &[u8], retry_url: Option<String>, now: u64) {
-        let restarts = self.client.restarts();
         let result = match purpose {
             Purpose::Playlist => self.client.on_playlist_at(body, Instant::from_micros(now)),
             Purpose::Resource(id) => self.client.on_resource(id, body),
             Purpose::Key(_) => Ok(()),
         };
-        if self.client.restarts() != restarts {
-            self.withdraw_media();
+        if purpose == Purpose::Playlist {
+            self.drop_unawaited();
         }
         let delivered = result.is_ok();
         if delivered {
@@ -1059,6 +1065,12 @@ impl HlsSource {
         while let Some(action) = self.client.poll() {
             let lane = match &action {
                 HlsAction::FetchResource { id, .. } if *id != ResourceId::Init => {
+                    if self.window.pending().contains(id) {
+                        continue;
+                    }
+                    self.lanes.retain_resources(|queued| {
+                        !matches!(queued, HlsAction::FetchResource { id: other, .. } if other == id)
+                    });
                     if self.window.contains(id) {
                         Lane::Retry
                     } else {

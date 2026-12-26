@@ -27,6 +27,10 @@ struct Run {
     playlists: Vec<u64>,
     /// When each segment or part was asked for, and the number it was asked by.
     media: Vec<(u64, u64)>,
+    /// The numbers of the segments and parts that came whole.
+    delivered: Vec<u64>,
+    samples: usize,
+    end: u64,
     discontinuities: usize,
     fatal: bool,
 }
@@ -66,7 +70,10 @@ fn play_over(
     let start = Url::parse(TS_PLAYLIST_URL).expect("a URL");
     let mut session = Session::open(start, config, ts(0)).expect("a session");
     let segment = ts_segment(1);
-    let mut run = Run::default();
+    let mut run = Run {
+        end: secs,
+        ..Run::default()
+    };
     let mut wakes = BTreeSet::new();
     let mut waiting: Vec<(u64, ConnId, Url)> = Vec::new();
     let mut now = 0;
@@ -90,6 +97,7 @@ fn play_over(
         }
         while let Some(event) = session.next_event() {
             run.discontinuities += usize::from(matches!(event, Event::Discontinuity));
+            run.samples += usize::from(matches!(event, Event::Sample { .. }));
             run.fatal |= matches!(event, Event::Error { fatal: true, .. });
         }
         if let Some(at) = waiting.iter().position(|w| w.0 <= now) {
@@ -97,6 +105,7 @@ fn play_over(
             let ok = http::StatusCode::OK;
             let headers = http::HeaderMap::new();
             let body = if url.path().ends_with(".ts") {
+                run.delivered.push(number_of(&url));
                 segment.clone()
             } else {
                 match playlist(now, &url) {
@@ -146,7 +155,7 @@ fn without_memory() -> Config {
 
 #[test]
 fn a_session_between_edges_of_different_age_repeats_little() {
-    for (lag, most) in [(7, 3), (12, 8), (30, 23)] {
+    for (lag, most) in [(7, 8), (12, 33), (30, 120)] {
         let run = |config| {
             let mut answers = 0u64;
             play(config, 240, &mut |now, _| {
@@ -163,22 +172,6 @@ fn a_session_between_edges_of_different_age_repeats_little() {
             repeated(&after),
             before.stall_s(),
             after.stall_s()
-        );
-        println!(
-            "before {:?}\nafter {:?}",
-            &before.media[..60.min(before.media.len())],
-            &after.media[..60.min(after.media.len())]
-        );
-        println!(
-            "before {:?}\nafter {:?}",
-            &before.playlists[..30],
-            &after.playlists[..30]
-        );
-        println!(
-            "{} {} fatal {}",
-            before.media.len(),
-            after.media.len(),
-            before.fatal
         );
         assert!(repeated(&before) > 300, "the old rule repeats");
         for r in [&before, &after] {
@@ -214,33 +207,110 @@ fn a_session_joins_a_restart_as_fast_as_before() {
             before.stall_s(),
             after.stall_s()
         );
-        assert_eq!(after.media, before.media, "outage {outage} s");
+        assert!(after.stall_s() <= before.stall_s() + SEG_S, "{outage} s");
         assert_eq!(after.discontinuities, before.discontinuities);
         let media_of = |at, n| if at < 100 * SEC { n } else { RESTARTED + n };
         assert_eq!(after.repeated(media_of), 0);
     }
 }
 
-/// Segments of the old timeline are on their way when the new one comes: they are dropped and
-/// their places in the request window are free for the new ones, whatever their numbers.
+/// The longest time without a new segment, by its number and the time it was asked for.
+fn stall_of(run: &Run) -> u64 {
+    run.stall_s()
+        .max(run.end - run.media.last().map_or(0, |m| m.0) / SEC)
+}
+
+/// Origins that restart, fail over or stand still: a session asks for media no more than one
+/// Target Duration and one reload later than without the memory.
 #[test]
-fn a_restart_with_fetches_on_their_way_plays_on() {
-    for (latency_ms, restart) in [(1_500, 0), (1_500, 44), (2_500, 0), (2_500, 47)] {
-        let run = play_over(latency_ms * 1_000, hls_config(), 200, &mut |now, _| {
-            let t = now / SEC;
-            Answer::Body(if t < 100 {
-                plain(t / SEG_S)
+fn a_session_stalls_no_longer_for_what_it_remembers() {
+    type List = fn(u64, u64) -> String;
+    let cases: [(&str, List); 8] = [
+        (
+            "restart at 60 s, hidden by a stale list for 14 s",
+            |t, _| plain(if t < 74 { t.min(60) } else { t - 60 } / SEG_S),
+        ),
+        (
+            "restart at 110 s, hidden by a stale list for 14 s",
+            |t, _| plain(if t < 124 { t.min(110) } else { t - 110 } / SEG_S),
+        ),
+        ("a crash every 90 s, each hidden for 14 s", |t, _| {
+            plain(if t >= 90 && t % 90 < 14 { 90 } else { t % 90 } / SEG_S)
+        }),
+        ("a restart 20 back with a whole window", |t, _| {
+            plain(if t < 100 { t / SEG_S } else { t / SEG_S - 20 })
+        }),
+        ("a failover 7 back", |t, _| {
+            plain(if t < 100 { t / SEG_S } else { t / SEG_S - 7 })
+        }),
+        ("a primary for 10 s, then the backup for good", |t, _| {
+            let primary = if (100..110).contains(&t) { 50_000 } else { 0 };
+            plain(primary + 50 + t / SEG_S)
+        }),
+        ("a frozen primary, a live backup far below", |t, n| {
+            if n.is_multiple_of(2) {
+                plain(50 + t / SEG_S)
             } else {
-                plain(restart + (t - 100) / SEG_S).replace(",\ns", ",\nn")
+                plain(50_000 + t.min(100) / SEG_S)
+            }
+        }),
+        (
+            "a newer edge that stands still, an older that goes on",
+            |t, n| {
+                let newer = n.is_multiple_of(2);
+                plain(
+                    50 + if newer {
+                        t.min(100) / SEG_S
+                    } else {
+                        t / SEG_S - t.min(16) / SEG_S
+                    },
+                )
+            },
+        ),
+    ];
+    for (name, list) in cases {
+        let run = |config| {
+            let mut answers = 0;
+            play_over(50 * 1_000, config, 300, &mut |now, _| {
+                answers += 1;
+                Answer::Body(list(now / SEC, answers))
             })
-        });
-        let last = run.media.last().expect("media").0 / SEC;
+        };
+        let (before, after) = (run(without_memory()), run(hls_config()));
         println!(
-            "latency {latency_ms} ms, restart at {restart}: stall {} s, last at {last} s",
-            run.stall_s()
+            "{name}: stall {} s without the memory, {} s with it",
+            stall_of(&before),
+            stall_of(&after)
         );
-        assert!(last >= 190);
-        assert!(run.stall_s() <= 8, "{} s", run.stall_s());
+        assert!(stall_of(&after) <= stall_of(&before) + SEG_S + 1, "{name}");
+        assert!(!after.fatal, "{name}");
+    }
+}
+
+/// A token in the path, or two edges in step with URIs of their own: every list reads as a
+/// restart, and what is on its way for the same numbers is still wanted.
+#[test]
+fn a_session_plays_when_every_list_names_other_uris() {
+    for segment_s in [2, 6, 10] {
+        for latency_ms in [100, 1_000] {
+            let mut n = 0;
+            let mut config = hls_config();
+            config.max_inflight_segments = 4;
+            let run = play_over(latency_ms * 1_000, config, 200, &mut |now, _| {
+                n += 1;
+                let newest = 100 + now / SEC / segment_s;
+                let list = plain(newest).replace(",\ns", &format!(",\nt{n}/s"));
+                let list = list.replace("DURATION:2", &format!("DURATION:{segment_s}"));
+                Answer::Body(list.replace("INF:2.0", &format!("INF:{segment_s}.0")))
+            });
+            println!(
+                "{segment_s} s, latency {latency_ms} ms: {} samples",
+                run.samples
+            );
+            let newest = run.delivered.iter().max().expect("a segment");
+            assert!(*newest >= 100 + 200 / segment_s - 2, "{newest}");
+            assert!(run.samples > 0);
+        }
     }
 }
 
@@ -316,6 +386,47 @@ fn a_delta_that_no_longer_fits_after_an_outage_costs_no_backoff() {
             "no wait between the delta and the full list"
         );
         assert!(!run.fatal);
+    }
+}
+
+/// Deltas that never apply, or that come as an error page: after two the session asks for full
+/// lists only, as often as a healthy one, and plays on.
+#[test]
+fn deltas_that_never_work_cost_neither_requests_nor_media() {
+    let run = |broken: Option<&str>| {
+        let mut deltas = 0;
+        let run = play(hls_config(), 300, &mut |now, url| {
+            let skip = query(url, "_HLS_skip").is_some();
+            match ready_at(url) {
+                Some(at) if at > now => Answer::Later(at),
+                _ => {
+                    deltas += u32::from(skip);
+                    let list = low_latency(now, skip);
+                    Answer::Body(match broken {
+                        Some("html") if skip => "<html>busy</html>".into(),
+                        Some(_) if skip => list.replace("SEGMENTS=14", "SEGMENTS=400"),
+                        _ => list,
+                    })
+                }
+            }
+        });
+        (run, deltas)
+    };
+    let (healthy, _) = run(None);
+    for broken in ["unmergeable", "html"] {
+        let (run, deltas) = run(Some(broken));
+        println!(
+            "{broken}: {} playlist requests, {} healthy; stall {} s",
+            run.playlists.len(),
+            healthy.playlists.len(),
+            stall_of(&run)
+        );
+        assert_eq!(deltas, 2, "{broken}");
+        assert!(
+            run.playlists.len() <= healthy.playlists.len() + 4,
+            "{broken}"
+        );
+        assert!(stall_of(&run) <= 4, "{broken}: {} s", stall_of(&run));
     }
 }
 

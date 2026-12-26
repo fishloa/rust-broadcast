@@ -7,48 +7,29 @@ use core::time::Duration;
 
 use broadcast_hls::{MediaPlaylist, MediaSegment, MediaSequence};
 
-use super::{duration_ms, fnv, index_u64, program_date_time_ms, without_query};
+use super::{duration_ms, fnv, index_u64, without_query};
 
 /// What a segment is listed as: its URI without the query, duration and byte range as one
 /// hash, so that an entry costs the same however long the URI is.
-#[derive(Debug, Clone, Copy)]
-struct Identity {
-    hash: u64,
-    date_ms: Option<i64>,
-}
-
-impl Identity {
-    fn of(segment: &MediaSegment) -> Self {
-        let range = segment.byte_range.iter().flat_map(|range| {
-            let offset = range.offset.map(u64::to_be_bytes);
-            range
-                .length
-                .to_be_bytes()
-                .into_iter()
-                .chain(offset.into_iter().flatten())
-        });
-        let duration = segment.duration.get().to_bits().to_be_bytes();
-        Self {
-            hash: fnv(duration
-                .into_iter()
-                .chain(without_query(&segment.uri).bytes())
-                .chain(range)),
-            date_ms: program_date_time_ms(segment),
-        }
-    }
-
-    fn is(self, other: Self) -> bool {
-        let same_date = match (self.date_ms, other.date_ms) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        };
-        self.hash == other.hash && same_date
-    }
+fn identity(segment: &MediaSegment) -> u64 {
+    let range = segment.byte_range.iter().flat_map(|range| {
+        let offset = range.offset.map(u64::to_be_bytes);
+        range
+            .length
+            .to_be_bytes()
+            .into_iter()
+            .chain(offset.into_iter().flatten())
+    });
+    let duration = segment.duration.get().to_bits().to_be_bytes();
+    fnv(duration
+        .into_iter()
+        .chain(without_query(&segment.uri).bytes())
+        .chain(range))
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Departed {
-    identity: Identity,
+    identity: u64,
     at_ms: u64,
 }
 
@@ -101,11 +82,11 @@ impl History {
             .take(max_segments)
             .collect();
         for (msn, segment) in newest.into_iter().rev() {
-            let identity = Identity::of(segment);
+            let identity = identity(segment);
             if self
                 .departed
                 .get(&msn)
-                .is_some_and(|known| known.identity.is(identity))
+                .is_some_and(|known| known.identity == identity)
             {
                 continue;
             }
@@ -126,40 +107,48 @@ impl History {
         }
     }
 
-    /// Whether `older` is an old list of the timeline `held` belongs to, and not the list of
-    /// an origin that restarted and uses the same names again:
+    /// Whether `older`, which ends before `held` starts, looks like an old list of the same
+    /// timeline and not like that of an origin that restarted and uses the same names again:
     ///
-    /// - segments of it are remembered, and no number of it is remembered for another segment
-    ///   (one never listed says nothing when the time is `measured`: edges of different age
-    ///   leave holes, as does a host that reloads rarely);
+    /// - it has no dates (`HlsClient::is_copy` judges those);
+    /// - every segment of it is remembered under its number: one never listed is new media;
     /// - it does not start where the memory starts, as a restarted timeline does;
     /// - it is as long as the list held, to within a segment: a restarted one starts short;
-    /// - `unheard`, the time since the last playlist, is too short for a restarted origin to
-    ///   have made it. `None` is a time nobody knows.
+    /// - it is at most `max_lag` of media behind: an origin with numbers of its own is further.
     pub(super) fn lists(
         &self,
         older: &MediaPlaylist,
         held: &MediaPlaylist,
-        unheard: Option<Duration>,
-        measured: bool,
+        max_lag: Duration,
     ) -> bool {
+        let dated = older.segments.iter().any(|s| s.program_date_time.is_some());
         let starts_later = self
             .departed
             .first_key_value()
             .is_some_and(|(lowest, _)| older.msn > *lowest);
-        if older.segments.is_empty() || !starts_later {
-            return false;
-        }
-        let listed_ms = media_ms(older);
         let longest_ms = held.segments.iter().map(|s| duration_ms(s.duration)).max();
-        listed_ms.saturating_add(longest_ms.unwrap_or_default()) >= media_ms(held)
-            && unheard.is_some_and(|unheard| unheard < Duration::from_millis(listed_ms))
-            && numbered(older).any(|(msn, _)| self.departed.contains_key(&msn))
-            && numbered(older).all(|(msn, segment)| {
-                self.departed
-                    .get(&msn)
-                    .map_or(measured, |known| known.identity.is(Identity::of(segment)))
-            })
+        let longest_ms = longest_ms.unwrap_or_default();
+        let near = held.msn.checked_distance_from(older.msn).is_some_and(|by| {
+            let behind = by.saturating_sub(index_u64(older.segments.len()));
+            Duration::from_millis(behind.saturating_mul(longest_ms)) <= max_lag
+        });
+        !dated
+            && starts_later
+            && near
+            && media_ms(older).saturating_add(longest_ms) >= media_ms(held)
+            && numbered(older).all(|(msn, segment)| self.knows(msn, segment))
+    }
+
+    /// Whether `segment` was listed under this number and left the window.
+    fn knows(&self, msn: MediaSequence, segment: &MediaSegment) -> bool {
+        let known = self.departed.get(&msn);
+        known.is_some_and(|known| known.identity == identity(segment))
+    }
+
+    /// Whether `playlist` ends in a segment remembered: it brings no new media.
+    pub(super) fn knows_the_end_of(&self, playlist: &MediaPlaylist) -> bool {
+        let last = numbered(playlist).next_back();
+        last.is_some_and(|(msn, segment)| self.knows(msn, segment))
     }
 }
 

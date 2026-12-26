@@ -2408,15 +2408,20 @@ fn the_history_of_a_live_window_stays_within_its_bounds() {
         held = next;
     }
     assert_eq!(history.len(), 11, "20 s of 2 s segments");
-    let soon = Some(Duration::from_secs(1));
-    assert!(history.lists(&list(90, 6, "2.0"), &held, soon, true));
-    assert!(!history.lists(&list(90, 6, "2.1"), &held, soon, true));
-    assert!(!history.lists(&list(80, 6, "2.0"), &held, soon, true));
-    assert!(!history.lists(&list(90, 6, "2.0"), &held, None, false));
+    let lag = Duration::from_secs(120);
+    assert!(history.lists(&list(90, 6, "2.0"), &held, lag));
+    assert!(!history.lists(&list(90, 6, "2.0"), &held, Duration::from_secs(1)));
+    assert!(!history.lists(&list(90, 6, "2.1"), &held, lag));
+    assert!(!history.lists(&list(80, 6, "2.0"), &held, lag));
     assert!(
-        !history.lists(&list(90, 2, "2.0"), &held, soon, true),
+        !history.lists(&list(90, 2, "2.0"), &held, lag),
         "a short list"
     );
+
+    let mut far = History::default();
+    let low = list(90, 8, "2.0");
+    far.depart(&low, None, lag, MAX);
+    assert!(!far.lists(&list(91, 6, "2.0"), &list(50_000, 6, "2.0"), lag));
 
     let mut nothing = History::default();
     nothing.depart(&held, None, lag, 0);
@@ -2445,4 +2450,36 @@ fn a_window_longer_than_the_history_is_remembered_as_it_slides() {
         );
     }
     assert_eq!(history.len(), 16);
+}
+
+#[test]
+fn the_history_tells_byte_ranges_apart_and_leaves_dates_alone() {
+    let limits = test_harness::limits::hls();
+    let list = |first: u64, size: u64, date: &str| {
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n{date}"
+        );
+        for n in first..first + 6 {
+            let at = n * size;
+            text.push_str(&format!(
+                "#EXT-X-BYTERANGE:{size}@{at}\n#EXTINF:2.0,\nall.ts\n"
+            ));
+        }
+        MediaPlaylist::parse(&text, &limits).expect("a playlist")
+    };
+    let lag = Duration::from_secs(120);
+    let mut history = History::default();
+    for first in 10..30 {
+        history.depart(
+            &list(first, 1_000, ""),
+            Some(&list(first + 1, 1_000, "")),
+            lag,
+            64,
+        );
+    }
+    let held = list(30, 1_000, "");
+    assert!(history.lists(&list(20, 1_000, ""), &held, lag));
+    assert!(!history.lists(&list(20, 1_001, ""), &held, lag));
+    let date = "#EXT-X-PROGRAM-DATE-TIME:2026-10-02T10:00:00Z\n";
+    assert!(!history.lists(&list(20, 1_000, date), &held, lag));
 }
