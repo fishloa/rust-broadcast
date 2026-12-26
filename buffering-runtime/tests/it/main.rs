@@ -12,6 +12,7 @@ mod pacer;
 mod pacer_fixture;
 mod pacer_latency;
 mod pacer_rtp;
+mod pcr_spacing;
 mod properties;
 mod real_traces;
 mod registered_track_gate;
