@@ -68,7 +68,8 @@ pub struct JitterConfig {
     pub decay: Duration,
     /// Hard cap of the sliding-minimum deque (4096).
     pub max_samples: u16,
-    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more.
+    /// PCR jump threshold (1 s): media ahead of arrival by more, or backwards by more. A step
+    /// ahead of at most twice the smaller of the last two is the spacing of a sparse clock.
     pub discontinuity: Duration,
 }
 
