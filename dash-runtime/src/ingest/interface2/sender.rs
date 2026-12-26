@@ -886,6 +886,30 @@ impl Sender {
             && self.deletes.is_empty()
     }
 
+    /// Start again after [`SenderEvent::Stopped`], for a receiver that may
+    /// have lost its state: everything waiting or uploaded is forgotten, the
+    /// next initialization segment, segment and manifest go up as the first
+    /// objects of the resumed session with a discontinuity before the
+    /// segment, and object names keep counting up so none repeats an earlier
+    /// one. A session that has not stopped is left as it is.
+    pub fn restart(&mut self) {
+        if !self.stopped {
+            return;
+        }
+        self.stopped = false;
+        self.media_sequence += self.window.len() as u64;
+        self.window.clear();
+        self.held.clear();
+        self.queue.clear();
+        self.backlog.clear();
+        self.deletes.clear();
+        self.in_flight = None;
+        self.inits.clear();
+        self.current_init = None;
+        self.current_map = None;
+        self.break_pending = true;
+    }
+
     fn next_name(&mut self, stem: &str, extension: &str) -> String {
         let number = self.next_object;
         self.next_object += 1;
@@ -1468,6 +1492,7 @@ impl Sender {
             Job::Init => {
                 if self.current_map.as_deref() == Some(pending.name.as_str()) {
                     self.current_map = None;
+                    self.current_init = None;
                 }
                 for held in &mut self.held {
                     if held.map.as_deref() == Some(pending.name.as_str()) {

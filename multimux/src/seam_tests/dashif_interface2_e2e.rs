@@ -817,6 +817,7 @@ async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
                 trunk,
                 || Some(bytes::Bytes::from_static(b"init")),
                 config,
+                crate::config::default_push_reconnect(),
                 cancel,
                 crate::push::dashif::DamageLogging {
                     route: "push",
@@ -1132,6 +1133,7 @@ async fn lost_segments_are_logged_once_and_then_summarised() {
                 trunk,
                 || Some(bytes::Bytes::from_static(b"init")),
                 config,
+                crate::config::default_push_reconnect(),
                 cancel,
                 crate::push::dashif::DamageLogging {
                     route: "push",

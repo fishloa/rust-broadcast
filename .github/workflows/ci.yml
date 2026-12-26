@@ -133,6 +133,8 @@ jobs:
         with:
           mode: use
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@nextest
       # --locked: the committed Cargo.lock pins MSRV-compatible dependency
       # versions (some newer transitive crates require edition2024 / Cargo 1.85).
@@ -161,6 +163,8 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Same excludes as the `test` shards, for the same reasons.
       - name: Build (all features)
         run: cargo build --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --all-features --locked
@@ -234,6 +238,7 @@ jobs:
       # than racing to save one key that holds only the first finisher's deps.
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: shard-${{ matrix.shard }}
       - uses: taiki-e/install-action@nextest
       # Exclude the feature-forcing leaf crates here. dvb-tools (binary) needs
@@ -316,6 +321,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Examples are a published docs surface (they show on docs.rs and double as
       # compile-checked usage docs). Build the whole workspace's examples — no
       # excludes, so dvb-stream/dvb-conformance examples are covered too.
@@ -351,6 +358,8 @@ jobs:
           go-version: stable
           cache: false
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install livesim2 (pinned)
         run: |
           set -euo pipefail
@@ -380,6 +389,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install ffmpeg
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ffmpeg
       - name: Install mediamtx (pinned, checksum-verified)
@@ -442,6 +453,8 @@ jobs:
         with:
           mode: use
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache Bento4 build and TSDuck package
         id: oracle-cache
         uses: actions/cache@v4
@@ -587,6 +600,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Deliberate column alignment (TableId / DescriptorTag discriminants)
       # is protected by #[rustfmt::skip]; everything else is rustfmt-clean.
       - name: rustfmt
@@ -630,6 +645,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # README claims must match the manifests and crate roots: feature names,
       # no_std statements, crate counts and the statements corrected in #4797.
       - name: README claims are consistent
@@ -656,6 +673,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Every crate that claims `no_std` support must be listed here, or the
       # claim is unverified: `cargo build --workspace --no-default-features`
       # does NOT catch a per-crate break, because feature unification across
@@ -741,6 +760,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz
       - uses: taiki-e/install-action@v2
         with:
@@ -794,6 +814,8 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@nextest
       - name: Build
         run: cargo build -p dvb-stream --all-features --locked
@@ -842,6 +864,8 @@ jobs:
           toolchain: "1.97.1"
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy on pinned stable ${{ env.CANARY_RUST }}
         run: cargo "+$CANARY_RUST" clippy --workspace --all-features --all-targets --locked -- -D warnings
 
@@ -869,6 +893,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks@0.51.0
@@ -938,6 +964,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install ffmpeg (provides ffprobe)
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ffmpeg
       - name: Golden gate (transmux, all features)
@@ -976,6 +1004,8 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Require mediastreamvalidator
         run: |
           set -euo pipefail
@@ -1001,6 +1031,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # One job checks the five targets in sequence: each check was ~1 min of
       # work behind ~1 min of runner setup, and five runners queued behind the
       # rest of the run.
