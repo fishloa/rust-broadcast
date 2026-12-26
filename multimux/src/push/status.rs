@@ -84,6 +84,7 @@ pub(crate) struct PushOutputStatus {
 
 /// A [`PushOutputStatus`] as the admin API reports it.
 #[derive(Debug, Clone, serde::Serialize)]
+#[non_exhaustive]
 pub struct PushOutputReport {
     /// The output's position in the route's `outputs`.
     pub output: usize,

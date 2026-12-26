@@ -1981,14 +1981,17 @@ async fn follow_trunk<F, Fut>(
 /// each awaiting the route's first `Trunk` (via
 /// [`RouteHandle::await_first_trunk`]) before subscribing. Returns a
 /// `JoinHandle` per push output; empty vec when `route` has no push outputs.
+/// The tasks of a route's push outputs and the status each one keeps.
+type SpawnedPushOutputs = (
+    Vec<tokio::task::JoinHandle<()>>,
+    Vec<Arc<crate::push::status::PushOutputStatus>>,
+);
+
 fn spawn_push_outputs(
     route: &crate::config::Route,
     store: Arc<RouteHandle>,
     cancel: &tokio_util::sync::CancellationToken,
-) -> crate::Result<(
-    Vec<tokio::task::JoinHandle<()>>,
-    Vec<Arc<crate::push::status::PushOutputStatus>>,
-)> {
+) -> crate::Result<SpawnedPushOutputs> {
     let mut statuses = Vec::new();
     match spawn_push_outputs_into(route, store, cancel, &mut statuses) {
         Ok(handles) => Ok((handles, statuses)),

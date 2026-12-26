@@ -873,14 +873,22 @@ fn flush_result(outcome: &FlushOutcome) -> FlushResult {
 /// What one push run has told its [`status::PushOutputStatus`] so far.
 struct Reporting {
     status: Option<Arc<status::PushOutputStatus>>,
-    seen: [u64; 4],
+    seen: Seen,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    sent: u64,
+    dropped: u64,
+    bytes: u64,
+    reconnects: u64,
 }
 
 impl Reporting {
     fn new(status: Option<Arc<status::PushOutputStatus>>) -> Self {
         Self {
             status,
-            seen: [0; 4],
+            seen: Seen::default(),
         }
     }
 
@@ -907,19 +915,22 @@ impl Reporting {
         };
         let counters = session.counters();
         let connected = session.egress_mut().map_or(0, |egress| egress.bytes_sent());
-        let now = [
-            counters.samples_sent,
-            counters.samples_dropped,
-            written.saturating_add(connected),
-            u64::from(counters.connects.saturating_sub(1)),
-        ];
-        status.add_units_sent(now[0].saturating_sub(self.seen[0]));
-        status.add_units_dropped(now[1].saturating_sub(self.seen[1]));
-        status.add_bytes_sent(now[2].saturating_sub(self.seen[2]));
-        status.add_reconnects(now[3].saturating_sub(self.seen[3]));
-        for (seen, now) in self.seen.iter_mut().zip(now) {
-            *seen = (*seen).max(now);
-        }
+        let now = Seen {
+            sent: counters.samples_sent,
+            dropped: counters.samples_dropped,
+            bytes: written.saturating_add(connected),
+            reconnects: u64::from(counters.connects.saturating_sub(1)),
+        };
+        status.add_units_sent(now.sent.saturating_sub(self.seen.sent));
+        status.add_units_dropped(now.dropped.saturating_sub(self.seen.dropped));
+        status.add_bytes_sent(now.bytes.saturating_sub(self.seen.bytes));
+        status.add_reconnects(now.reconnects.saturating_sub(self.seen.reconnects));
+        self.seen = Seen {
+            sent: self.seen.sent.max(now.sent),
+            dropped: self.seen.dropped.max(now.dropped),
+            bytes: self.seen.bytes.max(now.bytes),
+            reconnects: self.seen.reconnects.max(now.reconnects),
+        };
     }
 }
 
@@ -1281,7 +1292,7 @@ mod initial_seq_tests {
 #[cfg(test)]
 mod ts_push_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod status_tests;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]

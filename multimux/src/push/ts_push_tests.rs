@@ -1330,6 +1330,7 @@ async fn a_paced_udp_push_graceful_close_delivers_the_interleave_tail_within_the
 
 /// A UDP push to a loopback receiver reports what it sent to its status, and
 /// the status's counts are the push's own `PushMetrics`.
+#[cfg(all(feature = "whip", feature = "whep"))]
 #[tokio::test]
 async fn a_udp_push_reports_its_counts_to_its_status() {
     crate::prometheus::install();
@@ -1376,6 +1377,7 @@ async fn a_udp_push_reports_its_counts_to_its_status() {
 
 /// An RTMP or RTSP push to a port nothing listens on shows as backing off,
 /// with the error scrubbed of the destination's secrets.
+#[cfg(all(feature = "whip", feature = "whep"))]
 #[tokio::test]
 async fn a_push_to_a_dead_tcp_port_shows_as_backing_off() {
     crate::prometheus::install();

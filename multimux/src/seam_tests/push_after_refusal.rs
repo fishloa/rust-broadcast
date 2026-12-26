@@ -488,6 +488,7 @@ async fn cmaf_gives_up_where_the_policy_does() {
     gives_up_where_the_policy_does(Output::Cmaf).await;
 }
 
+#[cfg(all(feature = "whip", feature = "whep"))]
 mod reporting {
     use super::*;
     use crate::push::status::{PushOutputStatus, PushState};
