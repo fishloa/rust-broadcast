@@ -397,16 +397,29 @@ fn a_skipped_sequence_number_restarts_the_window_with_a_discontinuity() {
     }
 }
 
-#[test]
-fn lost_segments_reported_by_the_cursor_mark_a_discontinuity() {
-    // A trunk that keeps 2 segments, an origin that does not look until 5
-    // have been published: the cursor reports the 3 it lost.
+/// A trunk that keeps 2 segments, and an origin numbered from `offset` that does not look until 5
+/// have been published: the cursor reports the 3 it lost.
+fn first_playlist_after_a_loss(offset: u64) -> String {
     let (trunk, w) = trunk_with(2, 64);
-    let o = origin(&trunk, 4, false);
+    let config = HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
+        Arc::clone(&trunk),
+        core::time::Duration::from_secs(4),
+        nz(4),
+        7,
+        test_harness::isobmff_limits(),
+    );
+    let o = HlsOrigin::new(config.with_media_sequence_offset(offset)).unwrap();
     for seq in 1..=5 {
         publish_seg(&w, seq, 4, false);
     }
-    let body = playlist(&o);
+    playlist(&o)
+}
+
+/// Nothing precedes the first segment a playlist ever shows, so no discontinuity does.
+#[test]
+fn segments_lost_before_the_first_playlist_are_no_discontinuity() {
+    let body = first_playlist_after_a_loss(0);
     assert_eq!(
         body_lines(&body),
         vec![
@@ -414,7 +427,6 @@ fn lost_segments_reported_by_the_cursor_mark_a_discontinuity() {
             "#EXT-X-TARGETDURATION:4",
             "#EXT-X-MEDIA-SEQUENCE:4",
             "#EXT-X-DISCONTINUITY-SEQUENCE:0",
-            "#EXT-X-DISCONTINUITY",
             "#EXT-X-MAP:URI=\"init-1-7-1.mp4\"",
             "#EXTINF:4,",
             "seg-1-7-4.m4s",
@@ -423,6 +435,16 @@ fn lost_segments_reported_by_the_cursor_mark_a_discontinuity() {
         ],
         "{body}"
     );
+}
+
+/// An origin that continues another's numbering follows what its clients have seen.
+#[test]
+fn segments_lost_by_an_origin_that_continues_another_mark_a_discontinuity() {
+    let body = first_playlist_after_a_loss(1000);
+    let lines = body_lines(&body);
+    assert!(lines.contains(&"#EXT-X-MEDIA-SEQUENCE:1004"), "{body}");
+    let tags = lines.iter().filter(|l| **l == "#EXT-X-DISCONTINUITY");
+    assert_eq!(tags.count(), 1, "{body}");
 }
 
 #[test]
