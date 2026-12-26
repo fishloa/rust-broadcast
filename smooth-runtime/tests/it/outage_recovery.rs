@@ -938,21 +938,6 @@ fn a_short_window_does_not_make_more_requests_of_a_failing_server() {
     assert!(count(2) <= count(100) + 4, "{} {}", count(2), count(100));
 }
 
-/// A chunk that has left a short window meanwhile is looked up before it is asked for again: a
-/// server that answers 404 gets hardly more requests than one that answers 503.
-#[test]
-fn a_short_window_does_not_make_more_requests_of_a_server_that_has_nothing() {
-    let count = |window: u64, status: u16| {
-        let origin = Origin::new(window).fragments(while_down(120, Answer::Status(status)));
-        let sim = Sim::new(origin).run(DOWN + 120);
-        let asked = sim.asked.iter().filter(|a| a.0 >= DOWN).count();
-        (asked, sim.manifests)
-    };
-    let ((missing, manifests), (failing, _)) = (count(2, 404), count(2, 503));
-    println!("{missing} and {manifests} manifests, {failing}");
-    assert!(4 * missing <= 5 * failing, "{missing} {failing}");
-}
-
 /// Playback goes on as far behind the newest chunk as a live join, not at the end of the window.
 #[test]
 fn a_lost_stream_joins_the_live_edge() {

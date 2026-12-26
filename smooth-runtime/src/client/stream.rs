@@ -51,10 +51,6 @@ pub(crate) struct Stream {
     window: Window,
     /// Its last fetch failed.
     pub(crate) stalled: bool,
-    /// The server answered its last fetch that it does not have the chunk.
-    pub(crate) missing: bool,
-    /// When every chunk of the newest list may have left the server.
-    pub(crate) outdated_at: Option<u64>,
     /// A discontinuity has been put out since its last sample.
     pub(crate) cut: bool,
     /// What the last refreshed list was to this stream.
@@ -88,8 +84,6 @@ impl Stream {
             timeline: Timeline::default(),
             window: Window::default(),
             stalled: false,
-            missing: false,
-            outdated_at: None,
             cut: false,
             listed: Listed::Current,
             restarts: 0,
@@ -126,29 +120,6 @@ impl Stream {
     pub(crate) fn put_back(&mut self, chunk: Chunk) {
         self.plan.push_front(chunk);
         self.cursor = Cursor::Idle;
-    }
-
-    /// Note when the list `chunks`, the newest at `now`, may have no chunk left on the server.
-    pub(crate) fn expect_turnover(&mut self, chunks: &[Chunk], now: u64) {
-        self.outdated_at = chunks.first().zip(chunks.last()).map(|(first, last)| {
-            let span = position_of(last.0.saturating_sub(first.0), self.timescale);
-            now.saturating_add(u64::try_from(span).unwrap_or(u64::MAX))
-        });
-    }
-
-    /// Whether the next chunk is one the server answered not to have, of a list that can tell when
-    /// it leaves.
-    pub(crate) fn may_be_outdated(&self) -> bool {
-        self.missing && self.outdated_at.is_some()
-    }
-
-    /// Whether the next chunk is one the server answered not to have, and may have left it with
-    /// all others of the newest list.
-    pub(crate) fn is_outdated(&self, now: u64) -> bool {
-        self.missing
-            && matches!(self.cursor, Cursor::Idle)
-            && self.fetchable().is_some()
-            && self.outdated_at.is_some_and(|at| at <= now)
     }
 
     /// See [`Window::observe`].
