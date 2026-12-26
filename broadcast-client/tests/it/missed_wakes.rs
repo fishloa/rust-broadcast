@@ -25,6 +25,7 @@ struct WakeHost {
     conn: Option<ConnId>,
     sent: Vec<(u64, String)>,
     closed_at: Vec<u64>,
+    binds: Vec<u64>,
     events: Vec<(u64, Event)>,
 }
 
@@ -37,6 +38,7 @@ impl WakeHost {
             conn: None,
             sent: Vec::new(),
             closed_at: Vec::new(),
+            binds: Vec::new(),
             events: Vec::new(),
         }
     }
@@ -49,6 +51,11 @@ impl WakeHost {
             match action {
                 Action::WakeAt(at) => self.wakes.push(at),
                 Action::TcpConnect { conn, .. } => self.conn = Some(conn),
+                Action::UdpBind { conn, .. } => {
+                    self.conn = Some(conn);
+                    self.binds.push(self.now);
+                    self.session.on_connected(conn);
+                }
                 Action::Send { conn, bytes } => {
                     let line = String::from_utf8_lossy(&bytes);
                     let method = line.split_whitespace().next().unwrap_or("").to_string();
@@ -311,4 +318,166 @@ fn an_rtmp_deadline_between_two_microseconds_fires_at_the_next_wake() {
         .find(|(_, e)| matches!(e, Event::Status(Status::Reconnecting { .. })))
         .map(|(t, _)| *t);
     assert_eq!(reconnecting, Some(5 * SEC + 1), "events {:?}", host.events);
+}
+
+const RTP_URL: &str = "rtp://127.0.0.1:5004";
+const RTP_START: u64 = 2 * SEC;
+const RTP_NOTICE: u64 = 3 * SEC;
+const RTP_RECONNECT: u64 = 6 * SEC;
+const H264: u8 = 96;
+const RTCP_SENDER_REPORT: u8 = 200;
+const SPROP: &str = ";sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
+
+/// A session over a UDP socket whose media is H.264 described by an SDP, with or without its
+/// parameter sets, polled at its announced wakes only.
+struct Rtp {
+    host: WakeHost,
+    seq: u16,
+}
+
+type Feed = fn(&mut Rtp);
+
+impl Rtp {
+    fn open(sprop: &str) -> Self {
+        let mut config = test_harness::client::config().into_relay();
+        config.kind = SourceKind::Rtp;
+        config.udp.sdp = Some(format!(
+            "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n\
+             a=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1{sprop}\r\n"
+        ));
+        config.ts_http.start_timeout = Duration::from_micros(RTP_START);
+        config.ts_http.stall_notice = Duration::from_micros(RTP_NOTICE);
+        config.ts_http.stall_reconnect = Duration::from_micros(RTP_RECONNECT);
+        let session = Session::open(Url::parse(RTP_URL).unwrap(), config, ts(0)).expect("open");
+        let mut host = WakeHost::new(session);
+        host.poll_now(|_, _, _, _| {});
+        Self { host, seq: 0 }
+    }
+
+    fn wait_to(&mut self, until: u64) {
+        self.host.run_to(until, |_, _, _, _| {});
+        self.host.now = until;
+    }
+
+    fn datagram(&mut self, second_octet: u8, payload: &[u8]) {
+        let mut bytes = vec![0x80, second_octet];
+        bytes.extend(self.seq.to_be_bytes());
+        bytes.extend(
+            u32::try_from(self.host.now * 9 / 100)
+                .unwrap()
+                .to_be_bytes(),
+        );
+        bytes.extend(7u32.to_be_bytes());
+        bytes.extend(payload);
+        self.seq = self.seq.wrapping_add(1);
+        let conn = self.host.conn.expect("bound");
+        self.host.session.on_data(conn, &bytes, ts(self.host.now));
+        self.host.poll_now(|_, _, _, _| {});
+    }
+
+    /// One picture every `period` until `until`; returns when the last one arrived.
+    fn play(&mut self, period: u64, until: u64) -> u64 {
+        while self.host.now + period <= until {
+            self.wait_to(self.host.now + period);
+            self.datagram(0x80 | H264, &[0x65, 0x88, 0xBB]);
+        }
+        self.host.now
+    }
+
+    fn at(&self, wanted: impl Fn(&Event) -> bool) -> Vec<u64> {
+        let hits = self.host.events.iter().filter(|(_, e)| wanted(e));
+        hits.map(|(t, _)| *t).collect()
+    }
+
+    fn samples(&self) -> usize {
+        self.at(|e| matches!(e, Event::Sample { .. })).len()
+    }
+
+    fn attempts(&self) -> Vec<u32> {
+        let events = self.host.events.iter();
+        events
+            .filter_map(|(_, e)| match e {
+                Event::Status(Status::Reconnecting { attempt }) => Some(*attempt),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn rtp_with_an_sdp_plays_on_one_socket_past_the_start_timeout() {
+    let mut rtp = Rtp::open(SPROP);
+    rtp.play(SEC / 25, 60 * SEC);
+    assert_eq!(rtp.host.binds, vec![0]);
+    assert!(rtp.host.closed_at.is_empty(), "{:?}", rtp.host.closed_at);
+    assert!(rtp.samples() >= 1490, "{} samples", rtp.samples());
+    assert_eq!(
+        rtp.at(|e| matches!(e, Event::Status(Status::Live))).len(),
+        1
+    );
+    assert!(rtp.attempts().is_empty());
+}
+
+#[test]
+fn rtp_with_an_sdp_that_never_starts_is_given_up_at_the_start_timeout() {
+    let nothing = |_: &mut Rtp| {};
+    let rtcp = |rtp: &mut Rtp| rtp.datagram(RTCP_SENDER_REPORT, &[0; 16]);
+    let undecodable = |rtp: &mut Rtp| rtp.datagram(0x80 | H264, &[0x41, 0x88, 0xBB]);
+    let cases: [(&str, &str, Feed); 3] = [
+        ("silence", SPROP, nothing),
+        ("RTCP only", SPROP, rtcp),
+        ("no parameter sets", "", undecodable),
+    ];
+    for (name, sprop, feed) in cases {
+        let mut rtp = Rtp::open(sprop);
+        while rtp.host.now < RTP_START - SEC / 2 {
+            rtp.wait_to(rtp.host.now + SEC / 4);
+            feed(&mut rtp);
+        }
+        rtp.wait_to(RTP_START);
+        assert_eq!(rtp.host.closed_at, vec![RTP_START], "{name}");
+        assert_eq!(rtp.attempts(), vec![1], "{name}");
+        assert_eq!(rtp.samples(), 0, "{name}");
+    }
+}
+
+/// The units the first socket still held play when it is given up; they are not media of the
+/// next one, which is given up at its own start timeout.
+#[test]
+fn rtp_with_an_sdp_that_stops_is_reported_stalled_then_reconnected_and_then_given_up() {
+    for rtcp_goes_on in [false, true] {
+        let mut rtp = Rtp::open(SPROP);
+        let last = rtp.play(SEC / 25, 10 * SEC);
+        let played = rtp.samples();
+        if rtcp_goes_on {
+            for _ in 0..5 {
+                rtp.wait_to(rtp.host.now + SEC);
+                rtp.datagram(RTCP_SENDER_REPORT, &[0; 16]);
+            }
+        }
+        rtp.wait_to(last + 20 * SEC);
+        let stalled = rtp.at(|e| matches!(e, Event::Status(Status::Stalled { .. })));
+        assert_eq!(stalled.first(), Some(&(last + RTP_NOTICE)), "{stalled:?}");
+        assert_eq!(rtp.host.closed_at[0], last + RTP_RECONNECT);
+        let tail = rtp
+            .at(|e| matches!(e, Event::Sample { .. }))
+            .split_off(played);
+        assert_eq!(tail, vec![last + RTP_RECONNECT], "the last picture");
+        assert_eq!(rtp.host.closed_at[1], rtp.host.binds[1] + RTP_START);
+        assert_eq!(rtp.attempts()[..2], [0, 1]);
+    }
+}
+
+/// Without a declared reorder depth the first eight pictures are held until it is measured, here
+/// longer than the start timeout. The source has started all the same.
+#[test]
+fn a_slow_rtp_stream_whose_first_pictures_are_held_back_keeps_its_socket() {
+    const NO_REORDER_DEPTH: &str = ";sprop-parameter-sets=Z2QADa3Iv/4DwUH5,aM48gA==";
+    let mut rtp = Rtp::open(NO_REORDER_DEPTH);
+    rtp.play(SEC * 6 / 10, 30 * SEC);
+    assert_eq!(rtp.host.binds, vec![0]);
+    assert!(rtp.host.closed_at.is_empty(), "{:?}", rtp.host.closed_at);
+    let samples = rtp.at(|e| matches!(e, Event::Sample { .. }));
+    assert_eq!(samples[0], RTP_START, "held until the start timeout");
+    assert!(samples.len() >= 48, "{} samples of 50", samples.len());
 }

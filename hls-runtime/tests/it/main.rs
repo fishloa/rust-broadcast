@@ -34,6 +34,7 @@ mod iframe_master;
 #[cfg(feature = "server")]
 mod iframe_playlist;
 mod key_after_init;
+mod live_timeline_recovery;
 mod map_runs;
 #[cfg(feature = "server")]
 mod master_bandwidth;

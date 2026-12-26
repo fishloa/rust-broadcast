@@ -53,12 +53,35 @@ pub(super) struct Refresh {
     pub(super) validators: MpdValidators,
     pub(super) redirect_url: Option<String>,
     pub(super) awaiting_retry: bool,
+    /// Since when every MPD received has been older than the one held.
+    stale_since: Option<Instant>,
 }
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Early {
     attempts: u32,
     retry_at: Option<Instant>,
+    since: Option<Instant>,
+}
+
+/// How far the requests went, in UTC, against which the clock is checked: a
+/// segment is requested only once the clock says it exists, so a clock that
+/// reads earlier than a request's availability time has gone back since.
+#[derive(Default)]
+pub(super) struct Reach {
+    /// Latest availability start of a requested segment, microseconds.
+    requested: Option<i128>,
+    /// Latest availability start of a segment the origin served.
+    delivered: Option<i128>,
+    /// Duration of the longest segment requested.
+    longest: Duration,
+    /// End of the last segment output by each lane, presentation time in
+    /// microseconds.
+    ends: Vec<(SetClass, Option<u64>, i128)>,
+    /// Since when the clock reads earlier than segments already served.
+    disputed_since: Option<Instant>,
+    /// Since when the rejoin waits for segments the clock does not dispute.
+    finishing_since: Option<Instant>,
 }
 
 pub(super) struct Live {
@@ -73,6 +96,7 @@ pub(super) struct Live {
     wake_utc: Option<i128>,
     mpd_exchange: Exchange,
     fetch_utc_us: Option<i128>,
+    pub(super) reach: Reach,
 }
 
 impl Live {
@@ -93,6 +117,7 @@ impl Live {
             wake_utc: None,
             mpd_exchange: Exchange::new(now, now),
             fetch_utc_us: None,
+            reach: Reach::default(),
         }
     }
 }
@@ -226,6 +251,19 @@ impl DashClient {
             if let Some(t) = e.retry_at {
                 take(t);
             }
+        }
+        if let Some(since) = live.reach.disputed_since
+            && self.alt.playing.is_none()
+            && live.reach.finishing_since.is_none()
+            && let Some(t) = self.dispute_ends(since)
+        {
+            take(t);
+        }
+        if let Some(since) = live.reach.finishing_since
+            && self.alt.playing.is_none()
+            && let Some(t) = since.checked_add(self.dash.max_doubt)
+        {
+            take(t);
         }
         if let Some(w) = live.wake_utc
             && let Some(ts) = timestamp_from_micros_i128(w)
@@ -877,14 +915,169 @@ impl DashClient {
         )
     }
 
+    /// The longest wait for the next segment that is not a clock gone back:
+    /// the presentation delay, the media a player holds when it joins, within
+    /// [`DashConfig::max_doubt`] and at least one segment.
+    fn longest_wait(&self) -> Duration {
+        let longest = self
+            .live
+            .as_ref()
+            .map_or(Duration::ZERO, |l| l.reach.longest);
+        self.delay(longest).min(self.dash.max_doubt).max(longest)
+    }
+
+    /// When a clock reading contradicted by the segments served since `since`
+    /// is followed after all: once the segment after them has left the
+    /// time-shift buffer, so waiting for the clock to be corrected can no
+    /// longer play on without a gap, and after [`DashConfig::max_doubt`] at the
+    /// latest.
+    fn dispute_ends(&self, since: Instant) -> Option<Instant> {
+        let window = self.mpd.as_ref()?.time_shift_buffer_depth;
+        let most = self.dash.max_doubt;
+        since.checked_add(window.map_or(most, |w| w.max(self.longest_wait()).min(most)))
+    }
+
+    pub(super) fn note_requested(&mut self, from: Option<jiff::Timestamp>, duration: Duration) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let from = from.map(|f| i128_from_i64(f.as_microsecond()));
+        live.reach.requested = live.reach.requested.max(from);
+        live.reach.longest = live.reach.longest.max(duration);
+    }
+
+    pub(super) fn note_delivered(&mut self, pi: usize, li: usize, info: &ReqInfo) {
+        let lane = &self.periods[pi].lanes[li];
+        let (Some(live), Some(end)) = (self.live.as_mut(), info.end_us) else {
+            return;
+        };
+        let from = info.avail_from.map(|f| i128_from_i64(f.as_microsecond()));
+        live.reach.delivered = live.reach.delivered.max(from);
+        let ends = &mut live.reach.ends;
+        match ends
+            .iter_mut()
+            .find(|(k, id, _)| *k == lane.kind && *id == lane.set_id)
+        {
+            Some(held) => held.2 = end,
+            None => ends.push((lane.kind, lane.set_id, end)),
+        }
+    }
+
+    pub(super) fn forget_other_lanes(&mut self, pi: usize) {
+        let lanes = &self.periods[pi].lanes;
+        if let Some(live) = self.live.as_mut() {
+            live.reach
+                .ends
+                .retain(|(k, id, _)| lanes.iter().any(|l| l.kind == *k && l.set_id == *id));
+        }
+    }
+
+    /// Join the live edge again when the clock reads so much earlier than it
+    /// did at the last request that waiting for the next segment would
+    /// outlast [`Self::longest_wait`].
+    ///
+    /// Segments requested that exist by the new reading too are finished first.
+    /// When the origin served the later ones, it is the new reading that is
+    /// in doubt: the clock is looked at again, and the client rejoins only
+    /// once [`Self::dispute_ends`].
+    pub(super) fn follow_clock(&mut self, now: Instant) {
+        if !self.is_live_mpd() {
+            return;
+        }
+        let Some(utc) = self.utc_now(now) else {
+            return;
+        };
+        let bound = self.longest_wait();
+        let Some(live) = self.live.as_mut().filter(|l| l.ready) else {
+            return;
+        };
+        let limit = utc.saturating_add(span_micros(bound));
+        if live.reach.requested.is_none_or(|r| r <= limit) {
+            live.reach.disputed_since = None;
+            live.reach.finishing_since = None;
+            return;
+        }
+        if live.reach.delivered.is_some_and(|d| d > limit) {
+            let first = live.reach.disputed_since.is_none();
+            let since = *live.reach.disputed_since.get_or_insert(now);
+            if first {
+                self.request_resync(now);
+            }
+            if self.dispute_ends(since).is_none_or(|due| now < due) {
+                return;
+            }
+        }
+        let finishing = self.reqs.values().any(|r| {
+            r.kind == ReqKind::Segment
+                && r.avail_from
+                    .is_none_or(|f| i128_from_i64(f.as_microsecond()) <= limit)
+        });
+        let most = self.dash.max_doubt;
+        let finishing = finishing
+            && self.live.as_mut().is_some_and(|live| {
+                let since = *live.reach.finishing_since.get_or_insert(now);
+                since.checked_add(most).is_none_or(|due| now < due)
+            });
+        if !finishing {
+            self.rejoin_presentation(utc, bound);
+        }
+    }
+
+    /// Start again at the live edge of the clock's reading `utc`, or where
+    /// the output stopped when that lies after the join point and is reached
+    /// within the wait `bound`.
+    fn rejoin_presentation(&mut self, utc: i128, bound: Duration) {
+        let mut ends = self
+            .live
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.reach).ends)
+            .unwrap_or_default();
+        let Some(ast) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
+            return;
+        };
+        let edge = utc.saturating_sub(i128_from_i64(ast.as_microsecond()));
+        let join = edge.saturating_sub(duration_micros(self.delay(Duration::ZERO)));
+        let latest = edge.saturating_add(duration_micros(bound));
+        ends.retain(|(_, _, end)| *end > join && *end <= latest);
+        let at = ends.iter().map(|(_, _, end)| *end).min().unwrap_or(join);
+        let Some(index) = self.period_holding(at) else {
+            return;
+        };
+        let kept = self.periods.get(self.issue).map(|run| Kept {
+            index: run.index,
+            video: run
+                .selection
+                .chosen_variant
+                .and_then(|i| run.selection.variants.get(i).copied()),
+            audio: run.selection.chosen_audio,
+        });
+        self.clear_requests();
+        self.issued_us = 0;
+        self.activate_keeping(index, kept);
+        if let Some(run) = self.periods.last_mut() {
+            let start_us = run.start_us;
+            for lane in &mut run.lanes {
+                lane.resume_us = counterpart_end(&ends, lane.kind, lane.set_id)
+                    .map(|end| end.saturating_sub(start_us).max(0));
+            }
+        }
+    }
+
     fn choose_join_period(&self, utc: i128) -> Option<usize> {
         let mpd = self.mpd.as_ref()?;
         let ast = mpd
             .availability_start_time
             .map(|t| i128_from_i64(t.as_microsecond()))?;
-        let target = utc
-            .saturating_sub(duration_micros(self.delay(Duration::ZERO)))
-            .saturating_sub(ast);
+        self.period_holding(
+            utc.saturating_sub(duration_micros(self.delay(Duration::ZERO)))
+                .saturating_sub(ast),
+        )
+    }
+
+    /// The last Period started by the presentation time `target`, or the
+    /// first one with a known start.
+    fn period_holding(&self, target: i128) -> Option<usize> {
+        let mpd = self.mpd.as_ref()?;
         let timings = period_timings(mpd);
         let mut chosen: Option<usize> = None;
         for (i, t) in timings.iter().enumerate() {
@@ -1000,7 +1193,9 @@ impl DashClient {
                     Some(t) => t,
                     None => return Candidate::Idle,
                 };
-                match join_index(plan, utc_ts, delay) {
+                let issued = lane.issued_end_us.saturating_sub(self.periods[pi].start_us);
+                let joined = join_index(plan, utc_ts, delay);
+                match joined.map(|idx| idx.max(index_after(plan, issued))) {
                     Some(idx) => {
                         let last = match idx.checked_sub(1).map_or(Ok(None), |i| plan.get(i)) {
                             Ok(s) => s.map(|s| s.time_ticks),
@@ -1182,8 +1377,8 @@ impl DashClient {
                 .is_some_and(|l| l.missing_seen.insert(id.rep()));
             if first {
                 self.force_refresh(now);
-                self.request_resync(now);
             }
+            self.request_resync(now);
         }
         Ok(self.count_failure(now, id, kind, status))
     }
@@ -1207,6 +1402,14 @@ impl DashClient {
             };
             let e = live.early.entry(id).or_default();
             e.attempts = e.attempts.saturating_add(1);
+            let since = *e.since.get_or_insert(now);
+            let doubted = from.is_none_or(|f| utc >= i128_from_i64(f.as_microsecond()))
+                && since
+                    .checked_add(self.dash.max_doubt)
+                    .is_some_and(|due| now >= due);
+            if doubted {
+                return self.count_failure(now, id, FailureKind::TooEarly, None);
+            }
             let delay = 1u32
                 .checked_shl(e.attempts.saturating_sub(1))
                 .map_or(cap, |factor| base.saturating_mul(factor).min(cap));
@@ -1378,7 +1581,14 @@ impl DashClient {
             );
             (stale, live.refresh.body == bytes)
         };
-        if stale {
+        let doubted = stale && {
+            let most = self.dash.max_doubt;
+            self.live.as_mut().is_some_and(|live| {
+                let since = *live.refresh.stale_since.get_or_insert(now);
+                since.checked_add(most).is_none_or(|due| now < due)
+            })
+        };
+        if doubted {
             self.schedule_refresh(now);
             let floor = self.dash.min_mpd_refresh;
             if let Some(l) = self.live.as_mut() {
@@ -1392,6 +1602,7 @@ impl DashClient {
         }
         if let Some(l) = self.live.as_mut() {
             l.refresh.body = bytes.to_vec();
+            l.refresh.stale_since = None;
             l.refresh.publish_time = new.publish_time.or(l.refresh.publish_time);
         }
         self.apply_mpd(now, new);
@@ -1681,8 +1892,9 @@ impl DashClient {
                         None => 0,
                     };
                 }
+                let empty = p.plan.is_empty();
                 rep.plan = Some(p.plan);
-                rep.joined && rep.next_issue == 0 && rep.last_time.is_some()
+                rep.joined && !empty && rep.next_issue == 0 && rep.last_time.is_some()
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);
@@ -2005,6 +2217,7 @@ mod live_decision_tests {
             Early {
                 attempts: 1,
                 retry_at: Some(mono(0)),
+                since: None,
             },
         );
         c.queue.clear();
@@ -2457,6 +2670,7 @@ mod live_decision_tests {
                 avail_from: Some(from),
                 avail_until: Some(until),
                 segment: None,
+                end_us: None,
             },
         );
         id

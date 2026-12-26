@@ -5,12 +5,17 @@
 
 - Damage reports are logged with a limit (#5173): the first report of each kind on a route at once, then one summary line for each `damage_log_interval_secs` (new, default 10 s; `Config::with_damage_log_interval`, `RouteConfig::with_damage_log_interval`) with the number of each kind, and what is left at the end of the pull. They were logged one by one, so a bad line could write many warnings a second. `multimux_source_damage_total` still counts every report. WHIP input loss (a sequence gap, an incomplete access unit) and a decrypted packet that does not re-serialize are damage reports now, counted in `multimux_source_damage_total` and under the same limit, so `whip: RTP loss reported by the depacketiser` and `whip: decrypted RTP packet does not re-serialize` are gone; a route's `damage_policy` does not act on a WHIP input (it acts on `hls_pull` and `smooth_pull`), so a strict policy does not end a WHIP session. The segments a `dashif_push` output lost before upload are logged under the same limit (one line for the first, a summary per interval and at the end) instead of one warning each. One line per request is kept: `whip: offer rejected`, `whep: offer rejected`, `whep: packetise_video failed`, `dashif-ingest: aborted segment refused`.
 - Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
+- An HLS, DASH or Smooth pull that gives no new media for longer than `ingest_read_timeout` while its manifests still arrive (an encoder pause, an event that has not started) is told to the operator: one `WARN` line, `multimux_source_media_stalls_total{route}`, and one `INFO` line when media goes on (#5193). The attempt goes on as before.
+- Smooth pulls take the new limits of `smooth_runtime::SmoothTuning` (32 streams, 800 000 chunks and 16 fetches at once) (#5193).
+
 ### Added
 
 - An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.
 - `origin::MIN_WRITE_BYTES_PER_SEC`: the slowest client the origin keeps writing to (1 KiB/s averaged over `idle_write_timeout_secs`), which bounds a client that reads a byte at a time (#5186).
 ### Fixed
 
+- An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
+- An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.
 - DASH-IF ingest (Interface 1): an upload is released however its request ends. A PUT cancelled after `Begin` was queued but before the reply was read (an HTTP/2 `RST_STREAM`), or whose `Begin` reply timed out, left the representation answering 409 for good (stuck after 12 to 32 cancels); the abort is now armed before `Begin` is queued, is not lost when the job queue is full, and carries the id of its upload, so it never releases a newer upload of the same representation (#5185).
 - An SRT listener route no longer loses the last 120 ms (one latency) of a stream whose Caller closes cleanly, and what SRT gave up on is counted and logged as the route's damage; it was kept in memory and never read (#5187).
 - A long pull whose source renumbers its programmes keeps getting the new ones (#5188). Beyond 64 programmes, the one that has been without tracks longest leaves the route: its last samples are segmented, its recorder is finished, and its Media Sequence Numbers go on if it returns. A programme that loses its tracks for a moment stays on its route.
@@ -28,7 +33,6 @@
 - Client-session host loop (`client_host`): a wake that fell between the session's last poll and the clock read that follows it was forgotten without the session being polled, and the session never announces the same deadline twice, so a due RTSP keepalive waited for the next message or the read window. A wake is now dropped only once the session has been polled at or after it (#5140).
 - Client-session host loop: a wake time is rounded up to the host clock's whole microsecond. Rounded down, a poll just before the deadline spent the wake and the deadline had none left (#5140).
 - The package no longer contains `auto.crt` and `auto.key`, a stray self-signed test pair that a test tool wrote and nothing used.
-
 
 ## [0.24.1] - 2026-12-20
 ### Fixed

@@ -367,6 +367,24 @@ impl TsHttpSource {
         self.drain_ts_events();
     }
 
+    /// `len` bytes of media arrived for a source this adapter does not demux; `sampled` when they
+    /// completed a sample. Status and timers follow as they do for [`Self::on_data`].
+    pub(crate) fn on_media(&mut self, len: usize, sampled: bool, now: Instant) {
+        self.now = now;
+        let is_first_sample = sampled && !self.conn_seen_first_sample;
+        self.conn_seen_first_sample |= sampled;
+        if core::mem::take(&mut self.stalled) || is_first_sample {
+            self.push(Event::Status(Status::Live));
+        }
+        self.ts.note_media(len, now, sampled);
+        self.drain_ts_events();
+    }
+
+    /// Whether the connection is about to be given up for having produced no sample.
+    pub(crate) fn start_due(&self, now: Instant) -> bool {
+        self.ts.start_due(now)
+    }
+
     /// Closed callback at transport level. The set of errors is the session's;
     /// this source only needs to know whether the connection ended cleanly.
     pub fn on_closed(&mut self, error: Option<&TransportError>, now: Instant) {
