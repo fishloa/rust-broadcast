@@ -192,3 +192,21 @@ fn frame_rate_basis_labels_are_the_documented_tokens() {
     assert_eq!(Normative.to_string(), "normative");
     assert_eq!(Convention.to_string(), "convention");
 }
+
+/// H.266: the SPS HRD states a fixed picture interval (1/25 s tick, one tick per
+/// picture); ffprobe reports 25/1 for the same files.
+#[test]
+fn real_vvc_fixtures_state_their_frame_rate_in_the_sps_hrd() {
+    let ts =
+        test_fixtures::require_bytes("ts/vvc/ffmpeg-vvc-main10.ts", "frame_rate").expect("fixture");
+    let media = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let spec = media
+        .tracks
+        .into_iter()
+        .find(|t| matches!(t.spec.config, CodecConfig::Vvc { .. }))
+        .expect("VVC track");
+    assert_eq!(
+        nominal_frame_rate(&spec.spec.config),
+        Some((25_000, transmux::FrameRateBasis::Normative))
+    );
+}

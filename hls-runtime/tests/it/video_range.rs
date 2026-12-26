@@ -128,6 +128,26 @@ fn transfer_code_and_colour_description_decide_video_range() {
 }
 
 #[test]
+fn alternative_transfer_characteristics_sei_decides_video_range_over_the_vui() {
+    use broadcast_bitstream::HdrStaticMetadata;
+    use broadcast_bitstream::facts::TransferCharacteristics;
+
+    let hlg =
+        HdrStaticMetadata::default().with_preferred_transfer(TransferCharacteristics::AribStdB67);
+    let mut over_bt2020 = spec_with(1, Some(14), true, true);
+    over_bt2020.hdr = Some(hlg);
+    assert_eq!(range_attr(&video_range_of(&[over_bt2020])), Some("HLG"));
+
+    let mut no_vui = spec_with(1, None, false, true);
+    no_vui.hdr = Some(hlg);
+    assert_eq!(range_attr(&video_range_of(&[no_vui])), Some("HLG"));
+
+    let mut bt2020_only = spec_with(1, Some(14), true, true);
+    bt2020_only.hdr = Some(HdrStaticMetadata::default());
+    assert_eq!(range_attr(&video_range_of(&[bt2020_only])), None);
+}
+
+#[test]
 fn first_video_track_by_track_id_decides_video_range() {
     let cases: [(&str, [TrackSpec; 2], Option<&str>); 3] = [
         (

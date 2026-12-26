@@ -171,3 +171,35 @@ fn dts_fixture_parses_every_core_frame() {
     assert_eq!(channels, 2, "2/0 stereo");
     assert_eq!(frame_size, 1_024);
 }
+
+/// mediainfo: the AC-3 and E-AC-3 captures state `dialnorm` -31 dB, and the 7.1
+/// E-AC-3 capture states `compr` 5.74 dB, Lt/Rt as the preferred downmix and
+/// -3.0 dB for every centre and surround downmix level.
+#[test]
+fn level_and_downmix_fields_match_mediainfo() {
+    use broadcast_bitstream::ac3_levels::{DownmixLevel, DownmixMode};
+
+    let ac3 = test_fixtures::read("ps/ffmpeg-mpeg2video-2xac3.a0.ac3");
+    let info = Ac3SyncframeInfo::from_es(&ac3).expect("an AC-3 syncframe");
+    assert_eq!(info.dialnorm_db(), Some(-31));
+    assert_eq!(info.centre_mix_level(), None, "1/0 has no centre mix level");
+
+    let eac3 = test_fixtures::read("crypto/sample-aes-eac3/clear.ec3");
+    let info = Ec3SyncframeInfo::from_es(&eac3).expect("an E-AC-3 syncframe");
+    assert_eq!(info.dialnorm_db(), Some(-31));
+
+    let Some(wall) = test_fixtures::require_bytes(
+        "audio/eac3-dependent/the-great-wall-7.1.eac3",
+        "level_and_downmix_fields_match_mediainfo",
+    ) else {
+        return;
+    };
+    let info = Ec3SyncframeInfo::from_es(&wall).expect("an E-AC-3 syncframe");
+    assert_eq!(info.dialnorm_db(), Some(-31));
+    assert!(info.compr().is_some());
+    let downmix = info.downmix();
+    assert_eq!(downmix.mode(), Some(DownmixMode::LtRt));
+    assert_eq!(downmix.lt_rt_centre(), Some(DownmixLevel::Minus3Db));
+    assert_eq!(downmix.lo_ro_centre(), Some(DownmixLevel::Minus3Db));
+    assert_eq!(downmix.lt_rt_surround(), Some(DownmixLevel::Minus3Db));
+}
