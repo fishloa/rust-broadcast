@@ -7,8 +7,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Added
 
-- `ClientSession::media_bytes_received` and `ChunkAssembler::media_bytes_received`: a count that only grows of the payload bytes of audio, video, data and aggregate messages received, complete, still being reassembled or consumed over the length ceiling, with the bytes of a partly received chunk counted once as they arrive. Control and command messages never count. A caller compares it with its last value to tell media progress from pings and acknowledgements (#5213).
+- `ClientSession::media_bytes_received`, `ServerSession::media_bytes_received` and `ChunkAssembler::media_bytes_received`: a count that only grows of the payload bytes of audio, video, data and aggregate messages on the media stream, complete, still being reassembled or consumed over the length ceiling, with the bytes of a partly received chunk counted once as they arrive (#5213). Control and command messages never count, and neither does media the session would drop: Data AMF3, another message stream, anything before `play` or `publish` names the stream (`ChunkAssembler::set_media_stream`). A caller compares it with its last value to tell media progress from pings and acknowledgements.
 - `MessageTypeId::carries_media`.
+
+### Changed
+
+- The idle time of a publishing `RtmpConnection` is restarted only by media bytes, a message still being reassembled included (#5217). Once `publish` is accepted, `Timeouts::read_idle` no longer restarts for an event or for pings, acknowledgements and other control traffic: a publisher that sends only Data AMF3, shared-object or unknown messages (each an `Unsupported` event) used to keep its connection for ever. Before `publish` nothing changes (any event still restarts it, and the handshake budget applies), and neither does the client adapter. A publisher paused for longer than `read_idle` with its connection still open is now dropped with a `TimedOut` error and has to reconnect; a large frame that arrives steadily is not cut.
 
 ## [0.14.2] - 2026-12-19
 ### Changed

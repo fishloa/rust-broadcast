@@ -136,9 +136,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-#[cfg(all(test, feature = "whip", feature = "whep"))]
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
@@ -778,22 +776,21 @@ enum ReadOutcome {
 
 /// Session `id`'s own read task: owns `conn` and hands every outcome to the
 /// route's publisher over `tx`, a bounded channel, so a slow publisher applies
-/// back-pressure here instead of growing a queue. The connection's own `read_idle`
-/// (the route's, see `ensure_infra`) bounds each wait: once a session publishes, only
-/// media bytes restart it, so no timer here may span a whole `next_events` call, which
-/// a large frame arriving slowly legitimately lasts longer than `read_idle`. Ends after
-/// a terminal outcome (EOF, error, idle timeout) or when the receiver is gone.
+/// back-pressure here instead of growing a queue. Each read is bounded by
+/// `read_timeout`. Ends after a terminal outcome (EOF, error, idle timeout) or
+/// when the receiver is gone.
 async fn read_session(
     id: SessionId,
     mut conn: RtmpConnection,
+    read_timeout: Duration,
     tx: mpsc::Sender<(SessionId, ReadOutcome)>,
 ) {
     loop {
-        let outcome = match conn.next_events().await {
-            Ok(Some(events)) => ReadOutcome::Events(events),
-            Ok(None) => ReadOutcome::Eof,
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => ReadOutcome::TimedOut,
-            Err(e) => ReadOutcome::TransportError(e.to_string()),
+        let outcome = match tokio::time::timeout(read_timeout, conn.next_events()).await {
+            Ok(Ok(Some(events))) => ReadOutcome::Events(events),
+            Ok(Ok(None)) => ReadOutcome::Eof,
+            Ok(Err(e)) => ReadOutcome::TransportError(e.to_string()),
+            Err(_) => ReadOutcome::TimedOut,
         };
         let terminal = !matches!(outcome, ReadOutcome::Events(_));
         if tx.send((id, outcome)).await.is_err() || terminal {
@@ -961,6 +958,7 @@ pub(crate) async fn run_rtmp_with_clock(
         Err(e) => return e,
     };
     let start = clock();
+    let read_timeout = route.timeouts.read_idle;
     let (outcomes_tx, mut outcomes) =
         mpsc::channel(route.max_sessions.max(1) * OUTCOMES_PER_SESSION);
     let mut readers: JoinSet<()> = JoinSet::new();
@@ -1038,7 +1036,7 @@ pub(crate) async fn run_rtmp_with_clock(
             infra.admit_count_notify.notify_waiters();
             reader_handles.insert(
                 id,
-                readers.spawn(read_session(id, conn, outcomes_tx.clone())),
+                readers.spawn(read_session(id, conn, read_timeout, outcomes_tx.clone())),
             );
         }
     }
@@ -1821,7 +1819,12 @@ mod tests {
                     crate::source::default_timeouts(),
                 ),
             );
-            readers.spawn(read_session(SessionId::new(id), conn, tx.clone()));
+            readers.spawn(read_session(
+                SessionId::new(id),
+                conn,
+                Duration::from_secs(30),
+                tx.clone(),
+            ));
             clients.push(client);
         }
         for mut client in clients {
@@ -2128,7 +2131,12 @@ mod tests {
         );
         drop(client);
         let (tx, mut rx) = mpsc::channel(8);
-        let task = tokio::spawn(read_session(SessionId::new(0), conn, tx));
+        let task = tokio::spawn(read_session(
+            SessionId::new(0),
+            conn,
+            Duration::from_millis(100),
+            tx,
+        ));
         let outcome = tokio::time::timeout(Duration::from_secs(10), rx.recv())
             .await
             .expect("one outcome arrives")
