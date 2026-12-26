@@ -55,7 +55,12 @@
 //!   all AUs in that packet share the RTP timestamp (§3.2.3.1: the timestamp
 //!   is the first AU's, the rest follow back to back). Once the next packet's
 //!   timestamp is known, the group's step is divided evenly across its AUs, so
-//!   each gets its own `pts` and a non-zero `duration`.
+//!   each gets its own `pts` and a non-zero `duration`. Several packets of one
+//!   timestamp are one group. A group is held up to
+//!   [`RtpStreamLimits::max_reorder_window`] AUs and
+//!   [`RtpStreamLimits::max_au_bytes`]; past either, what is held is emitted
+//!   spaced by the known AU duration and the group goes on from there, or, with
+//!   no duration known, is reported as [`RtpLossEvent::DroppedAccessUnit`].
 //!
 //! # Loss and reorder detection (issue #779)
 //!
@@ -323,10 +328,12 @@ pub struct RtpStreamLimits {
     /// otherwise grow it for the life of the session. On overflow the AU is
     /// dropped, [`RtpStreamDepacketiser::push`] returns the recoverable
     /// [`Error::BufferCapExceeded`], and the next packet starts a fresh AU.
+    /// Complete AUs waiting for their time or duration may hold as much again.
     pub max_au_bytes: usize,
-    /// Access units one video track may hold while their presentation order
-    /// or decode-step durations are resolved. Past it the oldest are
-    /// released.
+    /// Access units one track may hold while their presentation order or
+    /// durations are resolved: reordered video, or audio of one RTP timestamp.
+    /// Past it the oldest are released. The units held also count against
+    /// [`Self::max_au_bytes`] together, and are released early at it.
     pub max_reorder_window: usize,
     /// Packets the per-track sequence reorder buffer holds (see the module
     /// docs' "Loss and reorder detection") unless a track sets its own with
@@ -815,6 +822,9 @@ struct TrackState {
     /// known). More than one only for an audio packet that aggregates several
     /// AUs under one RTP timestamp (RFC 3640 §3.2.3.1).
     pending: Vec<PendingAu>,
+    /// The timestamp of the audio group in `pending` when its first AUs were
+    /// already released at the bound: the ones held then start later than it.
+    split_group: Option<u64>,
     /// Last computed duration, reused for the final AU emitted by `flush`.
     /// Always non-zero once set; `0` means no real duration has been observed.
     last_duration: u32,
@@ -884,6 +894,26 @@ impl TrackState {
     /// Bytes of the units held until the source shows how it sends fields.
     fn undecided_bytes(&self) -> usize {
         self.undecided.iter().map(|unit| unit.au.data.len()).sum()
+    }
+
+    /// Bytes of the AUs waiting for their time or duration.
+    fn pending_bytes(&self) -> usize {
+        self.pending.iter().map(|p| p.data.len()).sum()
+    }
+
+    /// Whether the AUs waiting are more than the caller allows.
+    fn holds_too_much(&self) -> bool {
+        self.pending.len() > self.limits.max_reorder_window
+            || self.pending_bytes() > self.limits.max_au_bytes
+    }
+
+    /// Whether `unwrapped` is the timestamp of the audio group in `pending`.
+    fn continues_group(&self, unwrapped: u64) -> bool {
+        self.kind == RtpMediaKind::Aac
+            && self
+                .pending
+                .first()
+                .is_some_and(|p| self.split_group.unwrap_or(p.unwrapped_ts) == unwrapped)
     }
 
     /// Whether `unit` lost the first of two pictures; `None` while the source has
@@ -1282,6 +1312,7 @@ impl RtpStreamDepacketiser {
                         epoch_near: None,
                         first_unwrapped: None,
                         pending: Vec::new(),
+                        split_group: None,
                         last_duration: 0,
                         declared_duration,
                         reordered: false,
@@ -1630,12 +1661,9 @@ impl RtpStreamDepacketiser {
     /// A takeover then sets `epoch_near` and `first_unwrapped` back, see
     /// [`Self::take_over`].
     fn restart_timeline(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId) {
-        for p in st.pending.drain(..) {
-            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
-                track_id,
-                pts: to_ticks(p.unwrapped_ts),
-            });
-        }
+        let count = st.pending.len();
+        Self::drop_oldest(st, loss_events, track_id, count);
+        st.split_group = None;
         st.last_unwrapped = None;
         st.epoch_near = None;
         st.first_unwrapped = None;
@@ -1644,6 +1672,73 @@ impl RtpStreamDepacketiser {
         st.seen_pts.clear();
         st.au_window = 0;
         st.min_positive_step = None;
+    }
+
+    /// Discard the oldest `count` AUs waiting for their time, one report each.
+    fn drop_oldest(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        count: usize,
+    ) {
+        for p in st.pending.drain(..count) {
+            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
+                track_id,
+                pts: to_ticks(p.unwrapped_ts),
+            });
+        }
+    }
+
+    /// Emit the AUs waiting in one audio group, `each` ticks apart. Returns
+    /// where the next AU of the group starts.
+    fn release_spaced(st: &mut TrackState, each: u32, out: &mut Vec<Sample>) -> Result<u64> {
+        let mut at = st.pending.first().map_or(0, |p| p.unwrapped_ts);
+        for p in st.pending.drain(..) {
+            let ts = to_ticks(at);
+            out.push(Sample::new(
+                p.data,
+                Some(ts),
+                Some(ts),
+                Some(each),
+                p.is_sync,
+            )?);
+            at = at.saturating_add(u64::from(each));
+        }
+        Ok(at)
+    }
+
+    /// Add an AU to the audio group in `pending`, after releasing what is held
+    /// of the group if the AU would take it past the caller's bounds.
+    fn extend_group(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        unwrapped: u64,
+        au: ReassembledAu,
+        out: &mut Vec<Sample>,
+    ) -> Result<()> {
+        let mut start = st.pending.first().map_or(unwrapped, |p| p.unwrapped_ts);
+        let is_full = st.pending.len() >= st.limits.max_reorder_window
+            || st.pending_bytes().saturating_add(au.data.len()) > st.limits.max_au_bytes;
+        if is_full {
+            match known_duration(st) {
+                Some(each) => {
+                    start = Self::release_spaced(st, each, out)?;
+                    st.split_group = Some(unwrapped);
+                }
+                None => {
+                    let count = st.pending.len();
+                    Self::drop_oldest(st, loss_events, track_id, count);
+                }
+            }
+        }
+        st.pending.push(PendingAu {
+            unwrapped_ts: start,
+            is_sync: au.is_sync,
+            data: au.data,
+        });
+        st.next_seq += 1;
+        Ok(())
     }
 
     /// Declare every hole the reorder buffer still waits for lost.
@@ -2054,17 +2149,7 @@ impl RtpStreamDepacketiser {
                 }
             }
         } else if let Some(duration) = known_duration(st) {
-            for (index, p) in st.pending.drain(..).enumerate() {
-                let offset = u64::from(duration) * index as u64;
-                let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
-                out.push(Sample::new(
-                    p.data,
-                    Some(ts),
-                    Some(ts),
-                    Some(duration),
-                    p.is_sync,
-                )?);
-            }
+            Self::release_spaced(st, duration, out)?;
         }
         Ok(())
     }
@@ -2106,6 +2191,7 @@ impl RtpStreamDepacketiser {
                     .filter(|&p| p > 0)
             });
             let ready = drain_all
+                || st.pending_bytes() > st.limits.max_au_bytes
                 || match period {
                     Some(p) => {
                         successor.is_some_and(|gap| gap <= p)
@@ -2145,14 +2231,8 @@ impl RtpStreamDepacketiser {
                 p.is_sync,
             )?);
         }
-        if st.pending.len() > st.limits.max_reorder_window {
-            let excess = st.pending.len() - st.limits.max_reorder_window;
-            for p in st.pending.drain(..excess) {
-                loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
-                    track_id,
-                    pts: to_ticks(p.unwrapped_ts),
-                });
-            }
+        while st.pending.len() > 1 && st.holds_too_much() {
+            Self::drop_oldest(st, loss_events, track_id, 1);
         }
         Ok(())
     }
@@ -2334,11 +2414,10 @@ impl RtpStreamDepacketiser {
             Self::resolve_window(st, loss_events, track_id, out, false)?;
             return Ok(());
         }
-        let same_packet_group = st.kind == RtpMediaKind::Aac
-            && st
-                .pending
-                .last()
-                .is_some_and(|p| p.unwrapped_ts == unwrapped);
+        if st.continues_group(unwrapped) {
+            return Self::extend_group(st, loss_events, track_id, unwrapped, au, out);
+        }
+        let was_split = st.split_group.take().is_some();
         if st.kind.is_video() && !st.pending.is_empty() {
             let last_ts = st
                 .pending
@@ -2367,12 +2446,14 @@ impl RtpStreamDepacketiser {
                         p.is_sync,
                     )?);
                 }
-            } else if st.pending.len() > st.limits.max_reorder_window {
-                let p = st.pending.remove(0);
-                let ts = to_ticks(p.unwrapped_ts);
-                out.push(Sample::new(p.data, Some(ts), Some(ts), Some(1), p.is_sync)?);
+            } else {
+                while st.holds_too_much() {
+                    let p = st.pending.remove(0);
+                    let ts = to_ticks(p.unwrapped_ts);
+                    out.push(Sample::new(p.data, Some(ts), Some(ts), Some(1), p.is_sync)?);
+                }
             }
-        } else if !same_packet_group && !st.pending.is_empty() {
+        } else if !st.pending.is_empty() {
             let prev_ts = st.pending[0].unwrapped_ts;
             // Duration = the *forward* step to this AU's presentation
             // time. On a stream whose presentation order is its wire order
@@ -2396,23 +2477,24 @@ impl RtpStreamDepacketiser {
             // converted with a checked conversion, not an `as` cast.
             let delta = if forward > 0 {
                 Some(forward)
+            } else if was_split {
+                None
             } else {
                 st.min_positive_step
                     .and_then(|p| u64::try_from(p).ok())
                     .filter(|&p| p > 0)
                     .or_else(|| st.declared_duration.map(|d| u64::from(d) * count))
             };
-            let group: Vec<PendingAu> = st.pending.drain(..).collect();
             // Per-AU share of an aggregated group. When the group's delta
             // is smaller than its AU count the timestamps cannot resolve
             // the AUs (a share would be 0 ticks), so each AU takes the last
             // real per-AU duration or the declared one instead; with
-            // neither the group has no truthful duration and is not
-            // emitted.
+            // neither the group has no truthful duration and is reported
+            // as dropped.
             let share = delta.map(|d| d / count).filter(|&e| e > 0);
             match (delta, share) {
                 (Some(delta), Some(each)) => {
-                    for (index, p) in group.into_iter().enumerate() {
+                    for (index, p) in st.pending.drain(..).enumerate() {
                         let offset = each * index as u64;
                         let duration = if index as u64 + 1 == count {
                             delta - offset
@@ -2435,17 +2517,13 @@ impl RtpStreamDepacketiser {
                     let per_au = (st.last_duration != 0)
                         .then_some(st.last_duration)
                         .or(st.declared_duration);
-                    if let Some(each) = per_au {
-                        for (index, p) in group.into_iter().enumerate() {
-                            let offset = u64::from(each) * index as u64;
-                            let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
-                            out.push(Sample::new(
-                                p.data,
-                                Some(ts),
-                                Some(ts),
-                                Some(each),
-                                p.is_sync,
-                            )?);
+                    match per_au {
+                        Some(each) => {
+                            Self::release_spaced(st, each, out)?;
+                        }
+                        None => {
+                            let count = st.pending.len();
+                            Self::drop_oldest(st, loss_events, track_id, count);
                         }
                     }
                 }

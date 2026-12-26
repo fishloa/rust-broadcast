@@ -560,6 +560,24 @@ impl Datagram {
         }
     }
 
+    /// Ends every unit an SDP-described RTP session still holds, for
+    /// [`Self::take_sdp_output`]. Returns whether that completed a sample.
+    pub(crate) fn flush_sdp(&mut self) -> bool {
+        match &mut self.kind {
+            Kind::Sdp(s) => s.flush(),
+            Kind::Udp(_) | Kind::Srt(_) => {}
+        }
+        self.has_sdp_sample()
+    }
+
+    /// Whether the next [`Self::take_sdp_output`] holds a sample.
+    pub(crate) fn has_sdp_sample(&self) -> bool {
+        match &self.kind {
+            Kind::Sdp(s) => s.has_sample(),
+            Kind::Udp(_) | Kind::Srt(_) => false,
+        }
+    }
+
     /// The events an SDP-described RTP session produced since the last call, and the payload
     /// bytes it accepted; both empty for every other kind.
     pub(crate) fn take_sdp_output(&mut self) -> (Vec<crate::Event>, u64) {
