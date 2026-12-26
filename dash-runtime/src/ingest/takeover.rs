@@ -334,30 +334,19 @@ fn same_layout(a: &ManifestGrouping, b: &ManifestGrouping) -> bool {
         && sorted(a) == sorted(b)
 }
 
-/// Whether a URL of `names` is a different kind of object, or another track's,
-/// under `other`.
+/// Whether an init segment URL of `names` is a media segment under `other`, or
+/// the other way round.
 fn misread(names: &ManifestGrouping, other: &ManifestGrouping) -> bool {
     let known: Vec<&str> = ids(other).map(String::as_str).collect();
     ids(names).any(|id| {
         [
-            (
-                &names.init_template,
-                &other.init_template,
-                &other.media_template,
-            ),
-            (
-                &names.media_template,
-                &other.media_template,
-                &other.init_template,
-            ),
+            (&names.init_template, &other.media_template),
+            (&names.media_template, &other.init_template),
         ]
         .into_iter()
-        .any(|(template, same, opposite)| {
-            let Ok(url) = substitute(template, id, Some(1), Some(1), 1) else {
-                return true;
-            };
-            match_url(opposite, &url, &known).is_some()
-                || match_url(same, &url, &known).is_some_and(|m| m.representation_id != *id)
+        .any(|(template, opposite)| {
+            substitute(template, id, Some(1), Some(1), 1)
+                .map_or(true, |url| match_url(opposite, &url, &known).is_some())
         })
     })
 }
@@ -507,7 +496,7 @@ impl Takeover {
     pub fn began(&mut self, upload: u64, track: &str, now: Instant) {
         let mut fresh = false;
         if let Some(track) = self.track_mut(track) {
-            fresh = std::mem::take(&mut track.posted) && track.media.is_some();
+            fresh = std::mem::take(&mut track.posted);
             track.asked = None;
             if !fresh {
                 track.began = Some(now);
@@ -748,12 +737,8 @@ impl Takeover {
         }
         if let Some(track) = current {
             let quiet_since = track.media.unwrap_or(track.posted_at);
-            let own = self
-                .uploads
-                .values()
-                .any(|u| u.track == id && self.lives(u, now));
             let open = self.live_uploads(quiet_since, now).any(|u| !u.fresh);
-            if own || open || self.went_on(since) {
+            if open || self.went_on(since) {
                 if let Some(track) = self.track_mut(id) {
                     track.asked = None;
                 }
@@ -858,16 +843,11 @@ impl Takeover {
         let mut next = self.next.take()?;
         let running = self.running.take()?;
         for (id, track) in &mut next.tracks {
-            track.posted = false;
             track.posted_at = now;
             let Some(old) = running.tracks.get(id) else {
                 continue;
             };
             track.cadence.clone_from(&old.cadence);
-            if track.header == old.header {
-                track.media = old.media;
-                track.began = old.began;
-            }
         }
         let kept = |id: &str| next.header(id).is_some() && next.header(id) == running.header(id);
         self.uploads.retain(|_, u| kept(&u.track));

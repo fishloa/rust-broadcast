@@ -359,6 +359,21 @@ fn a_manifest_that_misreads_the_running_names_is_ignored() {
     }
 }
 
+/// The new one's segments would be the running one's init segment.
+#[test]
+fn a_manifest_that_misreads_a_fixed_running_name_is_ignored() {
+    let text = String::from_utf8(mpd(&["v"], "").to_vec()).unwrap();
+    let running = text
+        .replace("/$Number$.m4s", "/$Number$.cmfv")
+        .replace("/init.mp4", "/106.m4s");
+    let mut rig = Rig::new();
+    rig.feed(&MPD, &running.into(), 0);
+    let old = rig.old.clone();
+    rig.feed(&header("v"), &old, 0);
+    assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 60_000), Offer::Running);
+    assert_eq!(rig.takeover.groupings().count(), 0);
+}
+
 #[test]
 fn an_open_upload_refuses_a_changed_header_at_once() {
     for id in ["v", "a"] {
@@ -552,6 +567,16 @@ fn a_track_removed_while_the_other_already_sends() {
     assert_eq!(successor.uploads, [upload]);
     assert!(rig.takeover.going_on(upload, ms(16_100)).is_none());
 
+    let mut rig = Rig::running(&["v"], 10_000);
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 11_000), Offer::Taken);
+    rig.feed(&header("v"), &old, 11_000);
+    let (upload, _) = rig.begin("v", Jumps, 11_100);
+    assert!(
+        rig.takeover.going_on(upload, ms(20_000)).is_none(),
+        "the added track has no header yet"
+    );
+    assert_eq!(rig.takeover.groupings().count(), 1);
+
     let mut rig = Rig::running(&["v", "a"], 10_000);
     let (upload, _) = rig.begin("v", Continues, 12_000);
     rig.takeover.received(upload, Some(Continues), ms(12_000));
@@ -694,6 +719,55 @@ fn a_source_that_does_not_wait_for_its_answer() {
     assert!(
         rig.post("v", StartsAgain, 11_700).is_none(),
         "the running source, started again as it was"
+    );
+}
+
+/// A header asked for once does not wait for ever.
+#[test]
+fn a_header_asked_for_is_forgotten_when_the_running_source_goes_on() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let new = rig.new.clone();
+    assert!(matches!(
+        rig.offer(&header("v"), &new, 10_500),
+        Offer::Wait(_)
+    ));
+    assert!(rig.post("v", Continues, 12_000).is_none());
+    assert!(!rig.takeover.is_open_question("v"));
+    assert!(rig.post("v", StartsAgain, 14_000).is_none(), "it loops");
+}
+
+/// The new source's audio upload, before its first fragment is read.
+#[test]
+fn an_upload_not_yet_told_apart_makes_the_header_wait() {
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    let (new, audio) = (rig.new.clone(), rig.audio.clone());
+    rig.feed(&header("a"), &audio, 11_000);
+    rig.takeover.began(99, "a", ms(11_000));
+    rig.takeover.received(99, None, ms(11_000));
+    assert!(matches!(
+        rig.offer(&header("v"), &new, 11_100),
+        Offer::Wait(_)
+    ));
+    rig.takeover.received(99, Some(Jumps), ms(11_200));
+    assert_eq!(
+        rig.offer_since(&header("v"), &new, 11_100, 16_000),
+        Offer::Taken
+    );
+}
+
+/// The new session keeps what is known of the cadence.
+#[test]
+fn the_cadence_outlives_the_session() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let (old, new) = (rig.old.clone(), rig.new.clone());
+    assert_eq!(rig.offer(&header("v"), &new, 16_000), Offer::Taken);
+    let (upload, successor) = rig.begin("v", Jumps, 16_000);
+    assert!(successor.is_some());
+    rig.takeover
+        .ended(upload, SegmentMedia::default(), ms(16_000));
+    assert_eq!(
+        rig.offer(&header("v"), &old, 16_100),
+        Offer::Wait(ms(22_000))
     );
 }
 

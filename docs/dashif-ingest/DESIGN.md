@@ -53,22 +53,31 @@ After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.
 
 ### 4.1 A source that starts again with other settings (#5224)
 
-`dash-runtime::ingest::takeover::Takeover` decides, `multimux`'s pump swaps the session (a new `IngestDriver` and Trunk, the RTMP reconnect path). The specification has no end-of-session signal a receiver can rely on: §6.2 item 19 and §6.8 ask a restarted track for the same header, item 16g lets a receiver ignore an updated MPD, `lmsg` is only a SHOULD, and §6.9 has redundant sources post the same objects. A changed header or MPD alone therefore proves nothing; silence of the running source does.
+`dash-runtime::ingest::takeover::Takeover` decides, `multimux`'s pump swaps the session (a new `IngestDriver` and Trunk, the RTMP reconnect path). The specification has no end-of-session signal: §6.2 item 19 and §6.8 ask a restarted track for the same header, item 16g lets a receiver ignore an updated MPD, `lmsg` is only a SHOULD, and §6.9 has redundant sources post the same objects. A changed header or MPD alone therefore proves nothing. The running source comes first; where a quick restart and a stalled source look alike, the stalled source wins and the restart waits.
 
-| Sender | What ends the old session |
+A new presentation is taken when the running source is **gone** and played when the new one **sends**:
+
+- **Gone** is silence of every track for three of its segments (§5.3 item 2), at least `min_silence` (10 s) and at most `max_silence` (30 s), with no upload open. The cadence is an upload's media duration less the time it took, at least its longest fragment, the longest of the track's last three uploads. The floor is there because a low latency source has a cadence of one frame.
+- A track is **the new source's**, and need not be silent, when its unchanged header was posted again and its media then did not go on where the old media ended (`Timeline`: `tfdt` and `mfhd` together). That is how the audio of the new encoder may send while its changed video header waits.
+- **Sends** is the first segment of a track whose header was posted for the new presentation. A segment that continues the old timeline is the old source back after a stall: what was posted meanwhile is dropped. So does its old header or MPD, a segment of another of its tracks, and 30 s without a segment.
+
+| Sender | What ends the old session, and when |
 |---|---|
-| one request per segment | no upload open and three expected gaps between uploads without a new segment |
-| one open chunked `POST` per track | the uploads close with the connection, then three fragments' silence (the upload took as long as its media, so no gap is expected) |
-| changed header, same MPD (or none) | the silence of that track only: the others go on under their unchanged headers |
-| different MPD | the silence of all tracks; headers wait meanwhile, so the new source does not break it itself |
-| half-open connection of the dead source | `body_timeout`, or `max_silence` without a byte |
+| one request per segment | three segments of silence, 10 to 30 s after its last media |
+| one open chunked `POST` per track | the connection closes, then the same silence |
+| audio `POST` open before the video header goes up | the same: the new audio is told from the old by its timeline |
+| half-open connection of the dead source | 30 s without a byte; the upload is then ended, with or without `body_timeout_secs` |
 | redundant senders of the old session | all of them silent |
+| a sender that does not wait for its header's answer | recognised at once when `tfdt` and `mfhd` both start from the beginning; otherwise its header is refused with `400` at its next segment |
 
-The gap is measured, not configured: an upload's media duration less the time it took, at least its longest fragment, the longest of the track's last three uploads; three of them after §5.3 item 2. `max_silence` (30 s) bounds it, so the lockout after the old source's last byte is 30 s at worst. The new session starts at its first segment: an MPD or header nobody follows up changes nothing.
+A header is compared by the tracks it describes, so a time stamp in it is no change. An MPD whose URLs are other objects of the running session is ignored, and the running session's names are matched first. Two sources that take turns replace each other once in 10 s at most.
 
-`lmsg` does not shorten the wait: a redundant source that stops sends it too while the other goes on.
+Known limits:
 
-Known limits: a track set changed without a new MPD is not seen. An MPD that adds or removes a track is dropped when segments of the old tracks go on, so a redundant pair must stop together, and a source must wait for its header's answer before its first segment. After an outage of three segments a stale header of another source is indistinguishable from a restart.
+- A track set changed without a new MPD is not seen.
+- After an outage longer than the silence above, a source that comes back at the live edge (its timeline jumps), does not post its header again (§6.2 items 5 and 6 ask for it) and has a rival with another header is taken for the rival.
+- A source whose timeline breaks right after it posts its header again looks like a restart; a rival MPD that adds a track, with that track's header, is then taken.
+- A restarted encoder that goes on exactly where the old one stopped, sequence number included, is taken for the old one.
 
 ## 5. Increments (each: transcription check → brief → Beam → audit → PR)
 

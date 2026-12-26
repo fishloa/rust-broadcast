@@ -5,11 +5,12 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Added
 
-- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings::max_silence` (30 s on every profile). `DashifIngestSession::resume_segment`, `SegmentHandle::media` and `SegmentMedia` serve it (#5224).
+- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ### Fixed
 
+- Interface 1 session: a repeated CMAF header that describes the same tracks is taken as the repeat it is (§6.2 item 19) whatever time stamps it carries; it was refused as `HeaderChanged` (#5224).
 - `selection::select` no longer copies what Representations inherit (the `SegmentTimeline`, the `SegmentURL` list, the template strings) once for each Representation, scans a shared template once and reads a Variant's attributes without cloning the rest of the common attributes: a hostile MPD with 90 000 `S` and 1000 Representations cost 0.92 s per call, 50 AdaptationSets sharing one 45 000-`S` timeline cost 25.7 s, 90 000 `SegmentURL` 3.2 s, an 8 MiB `media` attribute 1.4 s (#5179).
 - Representation switches issued with no poll in between no longer keep every drained Representation behind the one still holding an unfetched shared initialization (about 6.9 KB each); `StateSize::rep_states` counts them (#5179).
 - A live presentation whose UTC clock was ahead and is corrected plays on (#5193). The segment cursor stayed where the wrong clock had put it, so with `$Number$` addressing and a time-shift buffer three wrong seconds meant no media until the clock caught up, days later. A segment is requested only once the clock says it exists, so a clock that now reads earlier than a requested segment's availability by more than the presentation delay (at least one segment) has gone back: the client joins the live edge again, or goes on after the last segment it output when that lies within the delay, with `Output::Discontinuity`, keeping the Representations the host selected. A late server, a smaller drift, the wait for the next segment and the end of the presentation are not a jump.
