@@ -159,10 +159,8 @@ impl Cache {
     /// The newest readable period whose numbers include `seq`.
     pub(super) fn holder(&self, seq: SegmentSeq) -> Option<PeriodNum> {
         let mut holders = self
-            .held
-            .range(..=(seq, PeriodNum::new(u32::MAX)))
-            .rev()
-            .map(|((_, period), last)| (*last >= seq).then_some(*period));
+            .starts_up_to(seq)
+            .map(|(period, last)| (last >= seq).then_some(period));
         if self.overlapping {
             holders.flatten().max()
         } else {
@@ -190,10 +188,16 @@ impl Cache {
     }
 
     fn newest_start(&self, seq: SegmentSeq) -> Option<PeriodNum> {
+        self.starts_up_to(seq).next().map(|(period, _)| period)
+    }
+
+    /// The readable periods that start at or below `seq`, highest start
+    /// first, each with its last number.
+    fn starts_up_to(&self, seq: SegmentSeq) -> impl Iterator<Item = (PeriodNum, SegmentSeq)> {
         self.held
             .range(..=(seq, PeriodNum::new(u32::MAX)))
-            .next_back()
-            .map(|((_, period), _)| *period)
+            .rev()
+            .map(|((_, period), last)| (*period, *last))
     }
 
     /// Remember `known` for `period`. Returns whether the periods learned
