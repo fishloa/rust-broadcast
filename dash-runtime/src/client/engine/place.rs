@@ -1,26 +1,66 @@
-//! Where a Media Segment stands on its Period's timeline: the one identity of
-//! a segment that holds from one MPD to the next.
+//! Where a Media Segment stands on the presentation timeline: the one identity
+//! of a segment that holds from one MPD to the next.
 //!
-//! **Spec:** ISO/IEC 23009-1:2026 5.3.9.6.1 Table 21 (`S@t` minus
-//! `@presentationTimeOffset` is the MPD start time, relative to the Period)
-//! and 5.3.9.5.3 (`$Number$` is counted from `@startNumber`, 1 when absent,
-//! which numbers the first segment *listed*). In an MPD whose window has moved
-//! and that carries no `@startNumber` every segment has another number than
-//! before, so a number says which segment is meant only within one MPD.
-//! `docs/dash-runtime/DESIGN.md` section 5.2.
+//! **Spec:** ISO/IEC 23009-1:2026 5.3.9.6.1 Table 21 (`S@t`), 5.3.9.5.3
+//! (`@startNumber`). Design: `docs/dash-runtime/DESIGN.md` section 5.2.
 
 use broadcast_core::timescale::Timescale;
+use broadcast_core::units::MICROS_PER_SEC;
 use jiff::SignedDuration;
 
 use crate::address::SegmentPlan;
 use crate::address::plan::{SegmentRef, micros_to_signed};
 use crate::timing::availability::ticks_to_micros;
 
+/// A start this share of the last segment's duration away, or less, is the
+/// same segment written differently.
+const SAME_SEGMENT_SHARE: i128 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Place {
     media_time: u64,
     start_ticks: i128,
+    period_start_us: i128,
+    duration_ticks: u64,
     timescale: Timescale,
+}
+
+/// A distance between two segments on clocks `a` and `b`, in units of
+/// `1 / (a * b * 1 000 000)` seconds, exact.
+#[derive(Debug, Clone, Copy)]
+struct Clocks {
+    a: i128,
+    b: i128,
+}
+
+impl Clocks {
+    fn new(a: Timescale, b: Timescale) -> Self {
+        Self {
+            a: i128::from(a.get()),
+            b: i128::from(b.get()),
+        }
+    }
+
+    fn of_a(self, ticks: i128) -> i128 {
+        ticks
+            .saturating_mul(self.b)
+            .saturating_mul(i128::from(MICROS_PER_SEC))
+    }
+
+    fn of_b(self, ticks: i128) -> i128 {
+        ticks
+            .saturating_mul(self.a)
+            .saturating_mul(i128::from(MICROS_PER_SEC))
+    }
+
+    fn of_micros(self, us: i128) -> i128 {
+        us.saturating_mul(self.a).saturating_mul(self.b)
+    }
+
+    /// Two clocks write one instant less than a tick of the coarser one apart.
+    fn coarser_tick(self) -> i128 {
+        self.of_a(1).max(self.of_b(1))
+    }
 }
 
 impl Place {
@@ -28,6 +68,8 @@ impl Place {
         Self {
             media_time: segment.time_ticks,
             start_ticks: segment.start_ticks,
+            period_start_us: segment.period_start_us,
+            duration_ticks: segment.duration_ticks,
             timescale: segment.timescale,
         }
     }
@@ -38,7 +80,7 @@ impl Place {
             start_ticks: segment
                 .start_ticks
                 .saturating_add(i128::from(segment.duration_ticks)),
-            timescale: segment.timescale,
+            ..Self::of(segment)
         }
     }
 
@@ -47,45 +89,88 @@ impl Place {
         micros_to_signed(ticks_to_micros(self.start_ticks, self.timescale))
     }
 
-    /// Whether `segment` starts later. Two timescales write one instant up to
-    /// a tick of the coarser one apart, so less than that is the same start.
-    fn precedes(&self, segment: &SegmentRef) -> bool {
-        let (own, other) = (
-            i128::from(self.timescale.get()),
-            i128::from(segment.timescale.get()),
-        );
-        let later = segment
-            .start_ticks
-            .saturating_mul(own)
-            .saturating_sub(self.start_ticks.saturating_mul(other));
-        later >= own.max(other)
+    fn clocks(&self, segment: &SegmentRef) -> Clocks {
+        Clocks::new(self.timescale, segment.timescale)
+    }
+
+    /// How much later than this place `segment` starts.
+    fn until(&self, segment: &SegmentRef) -> i128 {
+        let clocks = self.clocks(segment);
+        clocks
+            .of_b(segment.start_ticks)
+            .saturating_sub(clocks.of_a(self.start_ticks))
+            .saturating_add(
+                clocks.of_micros(segment.period_start_us.saturating_sub(self.period_start_us)),
+            )
+    }
+
+    /// The segment of `plan` that starts nearest, and how far away.
+    fn nearest_in(&self, plan: &SegmentPlan) -> Option<(u64, SegmentRef)> {
+        let later = self.first_later_in(plan);
+        [later.checked_sub(1), Some(later)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| Some((i, plan.get(i).ok().flatten()?)))
+            .min_by_key(|(_, s)| self.until(s).saturating_abs())
+    }
+
+    fn first_later_in(&self, plan: &SegmentPlan) -> u64 {
+        plan.leading_true(plan.search_bound(), |s| self.until(s) <= 0)
+            .unwrap_or(0)
+    }
+
+    /// The index in `plan` of the segment standing here: the one at this
+    /// presentation time; else, when a new MPD moved the Period under
+    /// unchanged media, the one with this media time; else, for a packager
+    /// whose times are not exact, the nearest one.
+    pub(super) fn same_in(&self, plan: &SegmentPlan) -> Option<u64> {
+        let nearest = self.nearest_in(plan);
+        let within = |bound: fn(&Self, Clocks) -> i128| {
+            nearest
+                .as_ref()
+                .filter(|(_, s)| self.until(s).saturating_abs() <= bound(self, self.clocks(s)))
+                .map(|(i, _)| *i)
+        };
+        within(|_, clocks| clocks.coarser_tick().saturating_sub(1))
+            .or_else(|| self.same_media_time_in(plan))
+            .or_else(|| {
+                within(|place, clocks| {
+                    clocks.of_a(i128::from(place.duration_ticks)) / SAME_SEGMENT_SHARE
+                })
+            })
+    }
+
+    fn same_media_time_in(&self, plan: &SegmentPlan) -> Option<u64> {
+        if plan.timescale() != self.timescale {
+            return None;
+        }
+        let at = plan
+            .leading_true(plan.search_bound(), |s| s.time_ticks <= self.media_time)
+            .ok()?
+            .checked_sub(1)?;
+        let found = plan.get(at).ok().flatten()?;
+        (found.time_ticks == self.media_time).then_some(at)
     }
 
     /// The index in `plan` of the first segment after the one standing here.
     pub(super) fn next_in(&self, plan: &SegmentPlan) -> u64 {
-        let bound = plan.search_bound();
-        if plan.timescale() == self.timescale {
-            let next = plan
-                .leading_true(bound, |s| s.time_ticks <= self.media_time)
-                .unwrap_or(0);
-            let same = next
-                .checked_sub(1)
-                .and_then(|i| plan.get(i).ok().flatten())
-                .is_some_and(|s| s.time_ticks == self.media_time);
-            if same {
-                return next;
-            }
+        match self.same_in(plan) {
+            Some(at) => at.saturating_add(1),
+            None => self.first_later_in(plan),
         }
-        plan.leading_true(bound, |s| !self.precedes(s)).unwrap_or(0)
     }
 
-    /// The index in `plan` of the segment playing at this instant, the first
-    /// one when it starts later.
+    /// The index in `plan` of the first segment that has not ended at this
+    /// instant; the length of `plan` when all have.
     pub(super) fn index_in(&self, plan: &SegmentPlan) -> u64 {
-        let bound = plan.search_bound();
-        plan.leading_true(bound, |s| !self.precedes(s))
-            .unwrap_or(0)
-            .saturating_sub(1)
+        plan.leading_true(plan.search_bound(), |s| {
+            let clocks = self.clocks(s);
+            let left = self
+                .until(s)
+                .saturating_add(clocks.of_b(i128::from(s.duration_ticks)));
+            left < clocks.coarser_tick()
+        })
+        .unwrap_or(0)
     }
 }
 

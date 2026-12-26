@@ -196,6 +196,8 @@ pub struct SegmentRef {
     pub start: SignedDuration,
     /// [`Self::start`] before rounding, in ticks.
     pub(crate) start_ticks: i128,
+    /// PeriodStart from the presentation start, in microseconds.
+    pub(crate) period_start_us: i128,
     /// Duration.
     pub duration: Duration,
     /// The URL reference to resolve against the BaseURL chain; empty means the
@@ -859,6 +861,7 @@ impl SegmentPlan {
             timescale: self.timescale,
             start: micros_to_signed(start_us),
             start_ticks,
+            period_start_us: self.period_start_us,
             duration: micros_to_duration(duration_us),
             reference,
             byte_range: range,

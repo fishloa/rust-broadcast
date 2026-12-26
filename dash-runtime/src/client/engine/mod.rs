@@ -2821,8 +2821,29 @@ impl DashClient {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
+        self.address_again(id);
         self.queue.push_front(id);
         true
+    }
+
+    /// Name a segment to request again as the MPD held now does: without
+    /// `@startNumber` its old `$Number$` may name another one by now.
+    pub(super) fn address_again(&mut self, id: ResourceId) {
+        let found = self
+            .reqs
+            .get(&id)
+            .and_then(|r| r.segment)
+            .and_then(|(place, _)| {
+                let plan = self.rep(id.rep())?.plan.as_ref()?;
+                plan.get(place.same_in(plan)?).ok().flatten()
+            });
+        if let Some(segment) = found
+            && let Ok(range) = range_pair(segment.byte_range)
+            && let Some(request) = self.reqs.get_mut(&id)
+        {
+            request.reference = segment.reference;
+            request.range = range;
+        }
     }
 
     /// Give up on one segment: it counts as delivered and a

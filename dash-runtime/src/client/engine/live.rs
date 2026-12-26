@@ -545,6 +545,7 @@ impl DashClient {
         }
         for id in due.into_iter().rev() {
             if self.reqs.contains_key(&id) && !self.inflight.contains(&id) {
+                self.address_again(id);
                 self.queue.push_front(id);
             }
         }
