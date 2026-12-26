@@ -271,14 +271,24 @@ impl AvcSliceSps {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AvcPicTimingLayout {
     pub(crate) delay_bits: Option<(u8, u8)>,
+    pub(crate) time_offset_length: u8,
 }
+
+/// `time_offset_length` when no HRD `hrd_parameters()` states it (H.264
+/// §E.2.2: inferred to be 24).
+#[cfg(feature = "h264")]
+pub(crate) const AVC_INFERRED_TIME_OFFSET_LENGTH: u8 = 24;
 
 #[cfg(feature = "h264")]
 impl AvcPicTimingLayout {
     /// Build from the `(cpb, dpb)` delay widths the SPS HRD states, or `None`
-    /// when `CpbDpbDelaysPresentFlag` is 0.
+    /// when `CpbDpbDelaysPresentFlag` is 0, with `time_offset_length` at its
+    /// inferred 24 bits (§E.2.2).
     pub fn new(delay_bits: Option<(u8, u8)>) -> Self {
-        Self { delay_bits }
+        Self {
+            delay_bits,
+            time_offset_length: AVC_INFERRED_TIME_OFFSET_LENGTH,
+        }
     }
 
     /// `(cpb_removal_delay bits, dpb_output_delay bits)` that precede
@@ -286,6 +296,12 @@ impl AvcPicTimingLayout {
     /// `hrd_parameters()` is present), else `None`.
     pub fn delay_bits(&self) -> Option<(u8, u8)> {
         self.delay_bits
+    }
+
+    /// `time_offset_length` in bits: the SPS HRD's own value, else the
+    /// inferred 24 (§E.2.2). `0` states that `time_offset` is not present.
+    pub fn time_offset_length(&self) -> u8 {
+        self.time_offset_length
     }
 }
 
@@ -722,9 +738,10 @@ pub(super) fn parse_avc_vui(r: &mut BitReader) -> AvcVuiFacts {
 pub(super) const HRD_LENGTH_FIELD_BITS: usize = 5;
 
 /// Walk one H.264 `hrd_parameters()` (§E.1.2); returns
-/// `(cpb_removal_delay_length, dpb_output_delay_length)` in bits and the CPBs.
+/// `(cpb_removal_delay_length, dpb_output_delay_length, time_offset_length)` in
+/// bits and the CPBs.
 #[cfg(feature = "h264")]
-pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<((u8, u8), Vec<CpbSpec>)> {
+pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<((u8, u8, u8), Vec<CpbSpec>)> {
     let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
     if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
         return Err(Error::InvalidValue(InvalidValue::new(
@@ -754,8 +771,8 @@ pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<((u8, u8), Vec<CpbSpec>
     )?;
     let cpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "cpb_removal_delay_length_minus1")? as u8 + 1;
     let dpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "dpb_output_delay_length_minus1")? as u8 + 1;
-    let _ = r.read_bits(HRD_LENGTH_FIELD_BITS, "time_offset_length")?;
-    Ok(((cpb, dpb), cpbs))
+    let time_offset = r.read_bits(HRD_LENGTH_FIELD_BITS, "time_offset_length")? as u8;
+    Ok(((cpb, dpb, time_offset), cpbs))
 }
 
 #[cfg(feature = "h264")]
@@ -817,10 +834,17 @@ pub(super) fn parse_avc_vui_inner(r: &mut BitReader, facts: &mut AvcVuiFacts) ->
         // read pic_struct only if they agree.
         facts.pic_timing = match (nal_hrd, vcl_hrd) {
             (Some(a), Some(b)) if a != b => None,
-            (Some(a), _) | (None, Some(a)) => Some(AvcPicTimingLayout {
-                delay_bits: Some(a),
+            (Some(a), _) | (None, Some(a)) => {
+                let (cpb, dpb, time_offset) = a;
+                Some(AvcPicTimingLayout {
+                    delay_bits: Some((cpb, dpb)),
+                    time_offset_length: time_offset,
+                })
+            }
+            (None, None) => Some(AvcPicTimingLayout {
+                delay_bits: None,
+                time_offset_length: AVC_INFERRED_TIME_OFFSET_LENGTH,
             }),
-            (None, None) => Some(AvcPicTimingLayout { delay_bits: None }),
         };
     }
     if r.read_flag("bitstream_restriction_flag")? {

@@ -301,6 +301,11 @@ pub struct Report {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     suppressed: Vec<Suppressed>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    facts: Vec<crate::track_fact::TrackFact>,
 }
 
 impl Report {
@@ -311,6 +316,7 @@ impl Report {
             findings: Vec::new(),
             cap,
             suppressed: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -348,6 +354,28 @@ impl Report {
         }
     }
 
+    /// Append a finding that carries typed [`TrackFact`](crate::TrackFact)
+    /// details: the finding is pushed like [`Report::push`] (and folded into
+    /// the counts when the cap is reached), and when it is kept its typed
+    /// value is recorded beside it for the JSON report.
+    pub fn push_track_fact(&mut self, finding: Finding, value: crate::track_fact::TrackFactValue) {
+        let location = finding.location;
+        let rule_id = finding.rule_id.clone();
+        if self.findings.len() >= self.cap {
+            self.suppress(finding);
+        } else {
+            self.findings.push(finding);
+            self.facts
+                .push(crate::track_fact::TrackFact::new(location, rule_id, value));
+        }
+    }
+
+    /// The typed details of the track findings kept, in the order they were
+    /// pushed.
+    pub fn track_facts(&self) -> &[crate::track_fact::TrackFact] {
+        &self.facts
+    }
+
     /// Move every finding of `other` into this report, keeping `other`'s
     /// order after the findings already here, and fold its suppressed counts
     /// into this report's.
@@ -355,8 +383,10 @@ impl Report {
         let Report {
             findings,
             suppressed,
+            facts,
             ..
         } = other;
+        self.facts.extend(facts);
         for finding in findings {
             self.push(finding);
         }

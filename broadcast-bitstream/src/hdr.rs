@@ -189,6 +189,17 @@ impl HdrStaticMetadata {
         }
     }
 
+    /// Fold the metadata OBUs of a low-overhead AV1 bitstream into `self` —
+    /// an AV1 sample or the `configOBUs` of an `av1C` record. Each
+    /// `OBU_METADATA` goes through [`absorb_av1_metadata_obu`](Self::absorb_av1_metadata_obu);
+    /// a malformed OBU ends the walk and is recorded in `findings`.
+    #[cfg(feature = "av1")]
+    pub fn absorb_av1_obus(&mut self, bytes: &[u8], findings: &mut Findings) {
+        for payload in crate::av1::metadata_obus(bytes, findings) {
+            self.absorb_av1_metadata_obu(payload, findings);
+        }
+    }
+
     fn absorb_messages(&mut self, body: &[u8], offset: usize, findings: &mut Findings) {
         for (payload_type, payload) in sei_messages(body, findings) {
             match payload_type {
@@ -333,12 +344,14 @@ fn luminance_from_av1(value: u32, fraction_bits: u32) -> Option<u32> {
 fn mastering_display_from_av1(
     m: &crate::av1::MasteringDisplay,
 ) -> Option<MasteringDisplayColourVolume> {
-    let [first, second, third] = m.primaries();
+    // AV1 `primary_chromaticity_*[i]` is red, green, blue (§6.7.4); the
+    // `mdcv` body (H.265 D.2.28) is green, blue, red.
+    let [red, green, blue] = m.primaries();
     Some(MasteringDisplayColourVolume {
         display_primaries: [
-            chromaticity_from_av1(first)?,
-            chromaticity_from_av1(second)?,
-            chromaticity_from_av1(third)?,
+            chromaticity_from_av1(green)?,
+            chromaticity_from_av1(blue)?,
+            chromaticity_from_av1(red)?,
         ],
         white_point: chromaticity_from_av1(m.white_point())?,
         max_display_mastering_luminance: luminance_from_av1(
@@ -554,7 +567,10 @@ mod tests {
         let reference = MasteringDisplayColourVolume::parse(&MDCV_BODY).unwrap();
         let to_av1 = |c: u16| ((u32::from(c) * 65_536 + 25_000) / 50_000) as u16;
         let mut body = Vec::new();
-        for p in reference.display_primaries {
+        // AV1 order is red, green, blue (§6.7.4); `display_primaries` is
+        // green, blue, red (H.265 D.2.28).
+        let [green, blue, red] = reference.display_primaries;
+        for p in [red, green, blue] {
             body.extend_from_slice(&to_av1(p.x).to_be_bytes());
             body.extend_from_slice(&to_av1(p.y).to_be_bytes());
         }

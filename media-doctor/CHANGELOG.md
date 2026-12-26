@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Added
 
+- `TrackFactsCheck` (and `check_mp4_file`) report the header facts a track states as `Info` findings in the text report and `--json`: HDR (HLG, HDR10 static metadata, HDR10+ presence), video profile and level (`H.264 High profile, level 4.0`; H.265 and H.266 with tier), the field order of the picture (`interlaced, top field first`), a time code (`time code 12:23:29:10`), the AC-3 / E-AC-3 dialogue level and the HRD bit rate and buffer size (`stated bit rate 1.6 Mbit/s, buffer 0.1 MB (NAL HRD)`). The JSON report carries the same facts as typed fields beside the findings, in `facts` (`TrackFact`, `TrackFactValue`; names, numbers and units). A track that states none yields no finding (#5283).
+
 - `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
 
 ### Fixed

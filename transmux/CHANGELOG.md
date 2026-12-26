@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- AV1 HDR10 static metadata and HDR10+ presence travel through the same places as H.265's: the `mdcv` / `clli` metadata OBUs of the `av1C` `configOBUs` and of the first sample fill `TrackSpec::hdr` and the `mdcv` / `clli` boxes of an `av01` sample entry (MP4 demux and the init-segment writer), `hdr10plus` is read from the first sample's metadata OBUs, the AV1 sequence header's `color_config()` fills the track's display colour (so HLS `VIDEO-RANGE` is derived as for H.265), and DASH / HLS announce HDR10+ (`SMPTE2094-40` / `cdm4`) for an AV1 track as for an HEVC one. A `mdcv` written from AV1 puts the primaries in the `mdcv` order of green, blue, red (AV1 is red, green, blue) (#5283).
 - The `transmux` command encrypts: `--encrypt cenc|cbcs` with the one key of `--key`, `--key-file` or `--key-env`, through `CencEncryptStage`, to CMAF, HLS, LL-HLS and DASH; any other output is refused with a typed error before anything is written, and an unreadable key source names the source, never the key. `--decrypt` takes keys from the same three sources. The IV is drawn from the operating system (`getrandom`, behind `cli`) (#5277).
 - `nominal_frame_rate` reads the frame rate of a VVC track from its SPS HRD (`FrameRateBasis::Normative`, fixed picture interval only; two pictures to a frame when `sps_field_seq_flag` is 1) (#5283).
 - `JumpDetector::watches`: whether a track is one whose jumps the detector reports (#5239).

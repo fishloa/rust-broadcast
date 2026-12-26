@@ -13,6 +13,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
 - `ClientBounds::max_copy_lag` (`with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live playlist may be behind (#5193).
 - `ClientBounds::max_remembered_segments` (`with_max_remembered_segments`; 256 on Embedded and Device, 1024 on Server and Headend): most segments remembered after they left a live playlist, none for longer than `max_copy_lag` of media (#5222).
 - `ClientBounds::max_older_list_targets` (`with_max_older_list_targets`; 2 on every profile): Target Durations without new media for which an old undated playlist is left alone (#5222).
