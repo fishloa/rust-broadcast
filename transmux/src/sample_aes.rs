@@ -277,6 +277,9 @@ fn h264_transform_pattern(
 /// unescaping) are returned unchanged. The CBC chain is reset to `iv` at the
 /// start of each NAL, then carried across that NAL's encrypted blocks.
 pub fn h264_encrypt_nal(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], nal: &[u8]) -> Vec<u8> {
+    if !h264_nal_is_encrypted(nal) {
+        return nal.to_vec();
+    }
     let mut raw = broadcast_bitstream::rbsp::unescape(nal);
     if !h264_nal_is_encrypted(&raw) {
         return nal.to_vec();
@@ -291,6 +294,9 @@ pub fn h264_encrypt_nal(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], nal: &[u8]) -
 /// The CBC chain is reset to `iv` at the start of each NAL, then carried across
 /// that NAL's encrypted blocks (see [`h264_encrypt_nal`] for the chaining rule).
 pub fn h264_decrypt_nal(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], nal: &[u8]) -> Vec<u8> {
+    if !h264_nal_is_encrypted(nal) {
+        return nal.to_vec();
+    }
     let mut raw = broadcast_bitstream::rbsp::unescape(nal);
     if !h264_nal_is_encrypted(&raw) {
         return nal.to_vec();
