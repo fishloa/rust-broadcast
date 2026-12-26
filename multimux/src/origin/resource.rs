@@ -344,7 +344,7 @@ fn served_resource(
         let Some(spec) = specs.iter().find(|spec| spec.track_id == track) else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        with_events = Some(seq).filter(|_| !spec.config.is_audio());
+        with_events = (!spec.config.is_audio()).then_some(seq);
     }
     let body = present_segment(trunk, &serving.spliced, with_events, body);
     let body = match (body, asked) {
