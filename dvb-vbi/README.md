@@ -13,6 +13,13 @@ Depends on `broadcast-common` and `broadcast-core`; fed from `mpeg-ts` and
 [crate-root guide](https://docs.rs/dvb-vbi) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-vbi = "0.10"
+```
+
 ## What it does / what it does not
 
 **Does.** VBI data (analogue lines carrying teletext, widescreen signalling,

@@ -3,7 +3,7 @@
 //! No TLS library type appears in the public API: a caller names the trust roots, an optional
 //! client identity and the ALPN protocols here, and the crate builds the TLS library's
 //! configuration from them. Certificates and the private key are opaque DER blobs the crate
-//! hands to the library without reading; the private key is PKCS#8.
+//! hands to the library without reading; the private key is PKCS#8, PKCS#1 (RSA) or SEC1 (EC).
 
 use std::fmt;
 use std::io;
@@ -21,7 +21,8 @@ fn config_error(source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> 
     }
 }
 
-/// A certificate chain and its private key, as DER: the chain leaf first, the key PKCS#8.
+/// A certificate chain and its private key, as DER: the chain leaf first, the key PKCS#8, PKCS#1
+/// (`RSA PRIVATE KEY` in PEM) or SEC1 (`EC PRIVATE KEY`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct TlsIdentity {
     certificate_chain: Vec<Vec<u8>>,
@@ -29,7 +30,7 @@ pub struct TlsIdentity {
 }
 
 impl TlsIdentity {
-    /// An identity from DER certificates (leaf first) and a PKCS#8 DER private key.
+    /// An identity from DER certificates (leaf first) and a DER private key.
     #[must_use]
     pub fn new(certificate_chain: Vec<Vec<u8>>, private_key: Vec<u8>) -> Self {
         Self {
@@ -50,9 +51,10 @@ impl TlsIdentity {
                 .cloned()
                 .map(rustls::pki_types::CertificateDer::from)
                 .collect(),
-            rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
-                self.private_key.clone(),
-            )),
+            rustls::pki_types::PrivateKeyDer::try_from(self.private_key.as_slice()).map_or_else(
+                |_| rustls::pki_types::PrivateKeyDer::Pkcs8(self.private_key.clone().into()),
+                |key| key.clone_key(),
+            ),
         )
     }
 }

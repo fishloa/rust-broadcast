@@ -1344,15 +1344,13 @@ pub(crate) fn serialize_common_timing_attrs(
     Ok(())
 }
 
-/// Write an optional attribute, skipping absent and empty values.
+/// Write an optional attribute, skipping an absent value; an empty one is kept.
 pub(crate) fn serialize_opt_attr(
     t: &mut BytesStart<'_>,
     name: &str,
     value: &Option<String>,
 ) -> WriteOutcome {
-    if let Some(v) = value
-        && !v.is_empty()
-    {
+    if let Some(v) = value {
         push_attr(t, name, v);
     }
     Ok(())

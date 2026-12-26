@@ -1,7 +1,7 @@
 #![no_std]
 #![deny(missing_docs)]
 
-//! Deprecated: `tshttp-runtime` moved to `broadcast-client` as the TS-over-HTTP source of [`broadcast_client::Session`](https://docs.rs/broadcast-client/latest/broadcast_client/struct.Session.html).
+//! Deprecated: `tshttp-runtime` moved to `broadcast-client` as the TS-over-HTTP source of [`broadcast_client::Session`](https://docs.rs/broadcast-client/latest/broadcast_client/session/struct.Session.html).
 //!
 //! This crate no longer contains code. It exists only so crates.io can carry a
 //! final deprecation notice; configure the TS-over-HTTP source in

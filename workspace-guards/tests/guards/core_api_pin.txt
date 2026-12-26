@@ -269,6 +269,7 @@ mod damage | pub mod damage
 mod error | pub mod error
 mod ids | pub mod ids
 mod len | pub mod len
+mod pages | #[cfg(doc)] pub mod pages
 mod profile | pub mod profile
 mod range | pub mod range
 mod reserved | pub mod reserved

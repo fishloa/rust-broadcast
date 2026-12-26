@@ -11,6 +11,13 @@ The [crate-root guide](https://docs.rs/st291) has the quickstart, the
 
 > Formerly `smpte2038` (and `dvb-smpte2038` before it); both names are yanked.
 
+## Install
+
+```toml
+[dependencies]
+st291 = "0.11"
+```
+
 ## What it does / what it does not
 
 ST 291-1 defines the ANC data packet: the generic carrier for VANC/HANC
@@ -173,3 +180,7 @@ left to the caller.
 ## Licence
 
 MIT OR Apache-2.0
+
+## MSRV
+
+Rust 1.95.0, shared by the workspace.

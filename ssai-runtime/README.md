@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime)
 [![docs.rs](https://img.shields.io/docsrs/ssai-runtime)](https://docs.rs/ssai-runtime)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT)
 
 Sans-IO SCTE-35 server-side ad insertion (SSAI) **session core**
 ([#929](https://github.com/fishloa/rust-broadcast/issues/929)): per-session
@@ -10,6 +10,13 @@ ad-break state, a pluggable ad-decision trait, splice-point conditioning against
 real boundaries, and per-session HLS Interstitial playlist rendering. The
 [crate-root guide](https://docs.rs/ssai-runtime) has the quickstart, the
 `How do I...` task index, the module map and feature flags.
+
+## Install
+
+```toml
+[dependencies]
+ssai-runtime = "0.10"
+```
 
 ## What it does / what it does not
 
@@ -181,5 +188,5 @@ on `scte35-splice` and `isobmff` for the real-fixture tests. Media splicing is
 ## MSRV and licence
 
 MSRV 1.95.0. Licensed under either of
-[Apache License, Version 2.0](../LICENSE-APACHE) or
-[MIT license](../LICENSE-MIT) at your option.
+[Apache License, Version 2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) at your option.

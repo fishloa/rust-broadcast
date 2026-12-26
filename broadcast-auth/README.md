@@ -7,6 +7,13 @@ Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Aut
 
 The [crate-root guide](https://docs.rs/broadcast-auth) has the quickstart, the `How do I...` task index with an example for each task and the module map.
 
+## Install
+
+```toml
+[dependencies]
+broadcast-auth = "0.11"
+```
+
 ## What it does / what it does not
 
 **Does:** one `Credentials` model (`Basic`/`Digest` user and password, or a `Bearer` token); a client side (`Authenticator`, `respond`) that turns a server challenge into an `Authorization` value and keeps Digest's nonce count advancing across a session; a server side (`server::Verifier`) that renders the `WWW-Authenticate` challenge for a `401` and verifies an incoming `RequestContext` (method, URI, body, headers, peer address); and typed `WWW-Authenticate` challenge parsing (`challenge::parse_challenges`) including RFC 9728 `resource_metadata`. Secrets are wiped on drop and compared in constant time.

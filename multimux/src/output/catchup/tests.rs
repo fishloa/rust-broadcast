@@ -563,9 +563,10 @@ mod catchup_tests {
                 .expect("add_segment");
             route.drain_dvr().await;
         }
-        let floors = crate::dvr::archive_seq_floors(&dvr_config(&tmp), "gone", Container::Fmp4)
+        let floors = crate::dvr::read_archives(&dvr_config(&tmp), "gone", Container::Fmp4)
             .await
-            .expect("floors");
+            .expect("floors")
+            .floors;
         let restarted = Arc::new(mpts_route(&tmp, "gone").with_archive_floors(floors));
         restarted.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
         let resp = catchup_playlist(State(Arc::clone(&restarted)), playlist_query(1538)).await;
@@ -1978,9 +1979,10 @@ mod catchup_tests {
             |fill| boxes([b"moof", b"mdat"], fill),
         );
         damage_third_record(&tmp.join("damaged").join("p0.m3u8"));
-        let floors = crate::dvr::archive_seq_floors(&dvr_config(&tmp), "damaged", Container::Fmp4)
+        let floors = crate::dvr::read_archives(&dvr_config(&tmp), "damaged", Container::Fmp4)
             .await
-            .expect("the damaged newest period is repaired, not fatal");
+            .expect("the damaged newest period is repaired, not fatal")
+            .floors;
 
         let route = Arc::new(
             RouteHandle::new(

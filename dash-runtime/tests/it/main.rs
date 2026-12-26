@@ -59,6 +59,7 @@ mod live_failures;
 mod live_fixtures;
 mod live_fuzz_crash_regression;
 mod live_gaps;
+mod live_lane_outage;
 mod live_longrun;
 mod live_matrix;
 mod live_ordinary;

@@ -109,3 +109,65 @@ async fn raw_traversal_requests_never_read_outside_the_root() {
 
     server.abort();
 }
+
+/// A refused route has no effect outside the roots: its archives are neither
+/// read nor pruned.
+#[tokio::test]
+async fn a_route_outside_the_roots_is_refused_before_its_files_are_touched() {
+    let root = test_fixtures::process::scratch_dir("multimux-confined-root");
+    let elsewhere = test_fixtures::process::scratch_dir("multimux-confined-elsewhere");
+    let archive = |name: &str, run: u32| {
+        crate::testutil::record_archive_run(
+            &elsewhere,
+            name,
+            transmux::Container::Fmp4,
+            u64::from(run),
+            &[(1, 1)],
+        );
+    };
+    (0..4).for_each(|run| archive("cam", run));
+    let files = || {
+        std::fs::read_dir(elsewhere.join("cam"))
+            .expect("archive")
+            .count()
+    };
+    let before = files();
+
+    let (media_addr, media_listener) = bind_tcp();
+    let (admin_addr, admin_listener) = bind_tcp();
+    let mut config = admin_config(
+        media_addr,
+        admin_addr,
+        vec![unreachable_rtsp_route("seed", "seed")],
+    );
+    config.admin.as_mut().expect("admin").allowed_roots = vec![root.to_string_lossy().into_owned()];
+    let server = tokio::spawn(
+        crate::Server::new(
+            crate::ServeRequest::new(config)
+                .with_registry(instant_registry())
+                .with_prebound_listeners(media_listener, admin_listener),
+        )
+        .serve(),
+    );
+    wait_for_port(admin_addr).await;
+    let resp = admin_json(
+        &crate::support::http::client(),
+        admin_addr,
+        reqwest::Method::POST,
+        "/admin/routes",
+        Some(ADMIN_TOKEN),
+        Some(serde_json::json!({
+            "name": "cam",
+            "input": { "type": "rtsp", "url": "rtsp://127.0.0.1:1/x" },
+            "outputs": ["llhls"],
+            "dvr": {
+                "enabled": true, "retention_periods": 1,
+                "archive_root": elsewhere.to_string_lossy(),
+            },
+        })),
+    )
+    .await;
+    server.abort();
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(files(), before, "an archive outside the roots was pruned");
+}

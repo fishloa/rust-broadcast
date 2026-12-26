@@ -7,6 +7,13 @@ SMPTE ST 2022-6 HBRMT (SDI-over-IP) RTP payload header parser and serializer, an
 The [crate-root guide](https://docs.rs/st2022) has the quickstart and the
 `How do I...` task index.
 
+## Install
+
+```toml
+[dependencies]
+st2022 = "0.7"
+```
+
 ## What it does / what it does not
 
 **Does:** parse and build the High Bit Rate Media Transport (HBRMT) payload header that sits between the RTP fixed header and the media payload in an ST 2022-6 datagram: the video source id (`VSID`), frame count, timestamp reference, scrambling, FEC usage, clock frequency, the optional video source format (MAP/FRAME/FRATE/SAMPLE), the optional video timestamp, and the optional header extension. Every field is typed and the header round-trips byte-for-byte. It is checked against a real HBRMT capture.

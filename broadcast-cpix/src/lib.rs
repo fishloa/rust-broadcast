@@ -1,5 +1,12 @@
 //! DASH-IF CPIX 2.3 document reader, writer and content-key decryptor.
 //!
+//! # Reference pages
+//!
+//! - [`pages::coverage`]: CPIX 2.3 coverage
+//! - [`pages::decryption`]: content-key decryption and the key-to-KID binding
+//! - [`pages::reader_writer`]: reader and writer behaviour
+//! - [`pages::testing`]: how the crate is tested
+//!
 //! # Specification
 //!
 //! - `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` — DASH-IF
@@ -82,3 +89,16 @@ pub use model::{
     UpdateHistoryItem, UsageRule, VideoFilter, X509Certificate,
 };
 pub use parse::{parse, parse_str};
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/COVERAGE.md")]
+    pub mod coverage {}
+    #[doc = include_str!("../docs/DECRYPTION.md")]
+    pub mod decryption {}
+    #[doc = include_str!("../docs/READER-WRITER.md")]
+    pub mod reader_writer {}
+    #[doc = include_str!("../docs/TESTING.md")]
+    pub mod testing {}
+}

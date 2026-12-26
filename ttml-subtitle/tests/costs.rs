@@ -89,7 +89,7 @@ fn flattened(doc: &Document) -> Flattened {
     flatten(doc, FlattenLimits::for_profile(Profile::Headend)).unwrap()
 }
 
-fn assert_proportional(
+fn assert_proportional_memory(
     what: &str,
     document: impl Fn(usize) -> String,
     work: impl Fn(&mut Document) -> usize,
@@ -113,6 +113,14 @@ fn assert_proportional(
         large <= small.max(SMALL) * GROWTH_LIMIT,
         "{what}: {GROWTH}x the document took {small} -> {large} bytes"
     );
+}
+
+fn assert_proportional(
+    what: &str,
+    document: impl Fn(usize) -> String,
+    work: impl Fn(&mut Document) -> usize,
+) {
+    assert_proportional_memory(what, &document, &work);
     assert_linear(
         what,
         SMALL / GROWTH,
@@ -132,11 +140,10 @@ enum Bound {
     Attributes,
 }
 
-const BOUND: [Bound; 5] = [
+const BOUND: [Bound; 4] = [
     Bound::PrefixReboundBySiblings,
     Bound::PrefixPerSibling,
     Bound::PrefixReboundOnce,
-    Bound::LongDefault,
     Bound::Attributes,
 ];
 
@@ -195,5 +202,24 @@ fn flatten_and_the_writer_cost_in_proportion_to_the_document() {
             |bytes| binding(shape, bytes),
             |doc| doc.to_xml().unwrap().len(),
         );
+    }
+    a_long_default_namespace();
+}
+
+/// Every element owns its namespace, so with the ratio limit of [`parse`] off the document itself
+/// grows with the square of its text, and so does reading it once: only what the writer allocates
+/// is in proportion. With their own limits the profiles refuse such a document.
+///
+/// Not a test of its own: the allocator counts the whole process.
+fn a_long_default_namespace() {
+    assert_proportional_memory(
+        "write LongDefault",
+        |bytes| binding(Bound::LongDefault, bytes),
+        |doc| doc.to_xml().unwrap().len(),
+    );
+    let xml = binding(Bound::LongDefault, SMALL * GROWTH);
+    for profile in [Profile::Server, Profile::Headend] {
+        let limits = XmlLimits::for_profile(profile).with_max_attribute_bytes(xml.len());
+        assert!(Document::parse_str(&xml, limits).is_err(), "{profile:?}");
     }
 }

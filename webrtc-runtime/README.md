@@ -7,6 +7,13 @@ Sans-IO WHIP (RFC 9725) and WHEP (draft-ietf-wish-whep) HTTP signalling engines 
 
 The [crate-root guide](https://docs.rs/webrtc-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
 
+## Install
+
+```toml
+[dependencies]
+webrtc-runtime = "0.12"
+```
+
 ## What it does / what it does not
 
 **Does:** provide caller-driven state machines for both ends of both protocols. WHIP is ingest (`WhipClient` is the encoder, `WhipSession` is the server's session resource); WHEP is egress (`WhepPlayer` is the viewer, `WhepSession` is the server's session resource). Each client produces an `HttpRequest` descriptor (method, URL, `http::HeaderMap`, body) for you to send with any HTTP stack, and consumes the `HttpResponse` you feed back. They cover the SDP offer/answer exchange, Trickle ICE (PATCH), ICE restart, teardown (DELETE), the WHEP counter-offer (406) and no-publisher (409) paths, `ETag`/`If-Match` handling, Bearer authentication, and ICE-server discovery through `Link` headers. With the `media` feature, `media::MediaTransport` adds the ICE agent, the DTLS handshake with RFC 5764 SRTP key export, and SRTP/SRTCP encryption and decryption into this workspace's own `rtp-packet` types (including `rtp_packet::rtcp`).

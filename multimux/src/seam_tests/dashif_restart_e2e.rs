@@ -612,10 +612,12 @@ async fn nothing_resets_a_running_stream() {
     rig.post_mpd(&running).await;
     assert_eq!(rig.post_header(&running.tracks[0]).await, 200);
     let repeated = running.mpd().replace("PT1S", "PT2S");
+    // Until its first segment a session takes further tracks, whoever sends them.
+    assert_eq!(rig.post_segment(&mut running.tracks[0]).await, 200);
 
     let stop = tokio::sync::Notify::new();
     let source = async {
-        let mut sent = 0;
+        let mut sent = 1;
         loop {
             assert_eq!(rig.post_segment(&mut running.tracks[0]).await, 200);
             sent += 1;

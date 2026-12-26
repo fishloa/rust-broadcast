@@ -8,6 +8,13 @@ Pack, Primer Pack, the Header Metadata Sets of an OP1a file, and the Random
 Index Pack, `no_std` + `alloc`. The [crate-root guide](https://docs.rs/st377-1)
 has the quickstart, the `How do I...` task index and the module map.
 
+## Install
+
+```toml
+[dependencies]
+st377-1 = "0.10"
+```
+
 ## What it does / what it does not
 
 MXF is the professional file-interchange wrapper for audio/video (broadcast
@@ -138,3 +145,7 @@ Depends only on `broadcast-common` and `broadcast-core`. Sibling file/bitstream 
 ## Licence
 
 MIT OR Apache-2.0
+
+## MSRV
+
+Rust 1.95.0, shared by the workspace.

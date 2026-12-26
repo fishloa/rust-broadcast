@@ -8,6 +8,13 @@ W3C TTML2 / IMSC 1.1 timed-text subtitle parser, serializer and (partial) IMSC p
 The [crate-root guide](https://docs.rs/ttml-subtitle) has the quickstart, the
 `How do I...` task index, the module map and feature flags.
 
+## Install
+
+```toml
+[dependencies]
+ttml-subtitle = "0.11"
+```
+
 ## What it does / what it does not
 
 **Does.** Parses a TTML2 document (the XML subtitle format used by IMSC, EBU-TT-D

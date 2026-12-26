@@ -764,6 +764,7 @@ impl SmoothClient {
         };
         let misses = u32::from(!self.early);
         let mut broken = Vec::new();
+        let mut passed_restart = false;
         for si in 0..self.streams.len() {
             if self.streams[si].abandoned {
                 continue;
@@ -792,13 +793,15 @@ impl SmoothClient {
                             let max_len = self.config.max_plan_len.min(self.room_for(si));
                             let stream = &mut self.streams[si];
                             stream.observe(&chunks, patience);
+                            let restarted = stream.passes_restart(&chunks);
+                            passed_restart |= restarted;
                             stream.record(&chunks, lag, self.config.max_plan_len);
                             let chunks = if stream.known_end == 0 && manifest.is_live {
                                 live_join(chunks, manifest, self.config.live_join_fragments)
                             } else {
                                 chunks
                             };
-                            if stream.merge_refresh(chunks, max_len) {
+                            if stream.merge_refresh(chunks, max_len) || restarted {
                                 broken.push(si);
                             }
                         }
@@ -819,6 +822,9 @@ impl SmoothClient {
                 }
             }
             self.streams[si].index = found.clone();
+        }
+        if passed_restart {
+            self.streams.iter_mut().for_each(Stream::restart_is_told);
         }
         if manifest.is_live && self.follow_restart(now) {
             broken.extend(self.rejoin(manifest));
