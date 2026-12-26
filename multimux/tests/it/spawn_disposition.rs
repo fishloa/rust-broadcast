@@ -278,6 +278,18 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "test server task; aborted at test end",
     ),
     (
+        "source/smooth_pull_outage.rs",
+        "a_smooth_route_plays_again_after_an_outage_longer_than_the_window",
+        1,
+        "test server task; aborted at test end",
+    ),
+    (
+        "source/smooth_pull_outage.rs",
+        "a_smooth_route_plays_again_after_an_outage_longer_than_the_window",
+        2,
+        "test pull task; cancelled and awaited at test end",
+    ),
+    (
         "source/dash_pull/tests.rs",
         "start_on",
         1,

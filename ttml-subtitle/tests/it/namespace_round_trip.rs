@@ -357,7 +357,7 @@ fn reserved_scoped_declarations_are_never_emitted() {
 }
 
 #[test]
-fn scope_less_foreign_items_are_healed_to_the_winning_uri() {
+fn a_foreign_item_keeps_its_namespace_when_the_root_binds_its_prefix_elsewhere() {
     use ttml_subtitle::document::{
         AudioElement, BodyElement, DivElement, ImageElement, MetadataChild, MetadataElement,
         PElement, SpanElement,
@@ -402,45 +402,17 @@ fn scope_less_foreign_items_are_healed_to_the_winning_uri() {
     body.divs.push(div);
     doc.tt.body = Some(body);
 
-    doc.to_xml().expect("render");
-
-    let p = &doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
-    assert_eq!(p.foreign_attributes[0].namespace.as_deref(), Some("urn:b"));
-    let ns = |attrs: &[ForeignAttribute]| attrs[0].namespace.clone();
-    let span = match &p.content[0] {
-        InlineContent::Span(s) => ns(&s.foreign_attributes),
-        other => panic!("span: {other:?}"),
+    let named = |doc: &Document, uri: &str| {
+        format!("{doc:?}")
+            .matches(&format!("namespace: Some(\"{uri}\")"))
+            .count()
     };
-    assert_eq!(span.as_deref(), Some("urn:b"));
-    let image = match &p.content[1] {
-        InlineContent::Image(i) => ns(&i.foreign_attributes),
-        other => panic!("image: {other:?}"),
-    };
-    assert_eq!(image.as_deref(), Some("urn:b"));
-    let audio = match &p.content[2] {
-        InlineContent::Audio(a) => ns(&a.foreign_attributes),
-        other => panic!("audio: {other:?}"),
-    };
-    assert_eq!(audio.as_deref(), Some("urn:b"));
-    match &p.content[3] {
-        InlineContent::Unknown(u) => {
-            assert_eq!(u.namespace.as_deref(), Some("urn:b"));
-            assert_eq!(u.attributes[0].namespace.as_deref(), Some("urn:b"));
-        }
-        other => panic!("unknown: {other:?}"),
-    }
-    match &p.metadata[0] {
-        MetadataChild::Metadata(m) => {
-            assert_eq!(m.foreign_attributes[0].namespace.as_deref(), Some("urn:b"));
-        }
-        other => panic!("metadata: {other:?}"),
-    }
-    match &p.metadata[1] {
-        MetadataChild::Unknown(u) => {
-            assert_eq!(u.attributes[0].namespace.as_deref(), Some("urn:b"));
-        }
-        other => panic!("metadata unknown: {other:?}"),
-    }
+    let built = doc.clone();
+    let again = round_trip(&mut doc);
+    assert_eq!(doc, built, "writing a document changes nothing in it");
+    assert_eq!(named(&built, "urn:a"), 8);
+    assert_eq!(named(&again, "urn:a"), 8);
+    assert_eq!(named(&again, "urn:b"), 0);
 }
 
 #[test]
@@ -452,4 +424,156 @@ fn a_namespace_uri_written_with_a_reference_round_trips() {
     let again = Document::parse_str(&doc.to_xml().unwrap(), crate::test_limits()).unwrap();
     let unknown = &again.tt.body.as_ref().unwrap().divs[0].unknown_children[0];
     assert_eq!(unknown.namespace.as_deref(), Some("urn:v?a&b"));
+}
+
+#[test]
+fn a_sibling_that_rebinds_a_prefix_does_not_move_an_attribute() {
+    let xml = format!(
+        r#"<tt xmlns="{NS_TT}" xmlns:ttm="{NS_TTM}" xmlns:b="urn:1"><head><metadata><ttm:title xmlns:b="urn:z">t</ttm:title><v b:x="1"/></metadata></head></tt>"#
+    );
+    let mut doc = parse(&xml);
+    let again = round_trip(&mut doc);
+    let attribute = &metadata_element(&again).unknown_children[0].attributes[0];
+    assert_eq!(attribute.namespace.as_deref(), Some("urn:1"));
+}
+
+#[test]
+fn every_namespace_a_prefix_was_bound_to_is_declared() {
+    let xml = format!(
+        r#"<tt xmlns="{NS_TT}"><body><v:a xmlns:v="urn:1"/><v:a xmlns:v="urn:2"/><v:a xmlns:v="urn:3"/><v:a xmlns:v="urn:4"/></body></tt>"#
+    );
+    let mut doc = parse(&xml);
+    let again = round_trip(&mut doc);
+    let namespaces: Vec<_> = again
+        .tt
+        .body
+        .as_ref()
+        .expect("body")
+        .unknown_children
+        .iter()
+        .map(|u| u.namespace.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(namespaces, ["urn:1", "urn:2", "urn:3", "urn:4"]);
+}
+
+#[test]
+fn a_modeled_attribute_keeps_its_conventional_prefix() {
+    for declarations in [
+        r#"xmlns:ebutts="urn:v" xmlns:e="urn:ebu:tt:style" ebutts:x="1""#,
+        r#"xmlns:e="urn:ebu:tt:style" e:x="1""#,
+    ] {
+        let xml = format!(
+            r#"<tt xmlns="{NS_TT}" {declarations}><body><div><p e:linePadding="1c">x</p></div></body></tt>"#
+        );
+        let mut doc = parse(&xml);
+        let again = round_trip(&mut doc);
+        let p = &again.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
+        assert_eq!(
+            p.style_attributes.ebutts_line_padding.as_deref(),
+            Some("1c"),
+            "{declarations}"
+        );
+        assert_eq!(
+            again.tt.foreign_attributes[0].namespace,
+            doc.tt.foreign_attributes[0].namespace
+        );
+    }
+}
+
+#[test]
+fn children_of_inline_images_and_region_styles_are_written() {
+    let xml = format!(
+        r#"<tt xmlns="{NS_TT}" xmlns:v="urn:v"><head><layout><region><style><v:a/></style></region></layout></head><body><div><p>t<image src="i"><source src="s"/><v:b/></image><audio src="a"><v:c/></audio></p></div></body></tt>"#
+    );
+    let mut doc = parse(&xml);
+    let rendered = doc.to_xml().expect("render");
+    assert!(
+        rendered.contains(
+            r#"<p>t<image src="i"><source src="s"/><v:b/></image><audio src="a"><v:c/></audio></p>"#
+        ),
+        "{rendered}"
+    );
+    assert!(rendered.contains("<v:a/>"), "{rendered}");
+}
+
+#[test]
+fn a_tree_no_document_can_carry_is_refused() {
+    use broadcast_common::xml_chars::WriteRefusal;
+    use ttml_subtitle::document::NS_XMLNS;
+    use ttml_subtitle::{ForeignAttribute, UnknownElement};
+
+    let attributes = [
+        vec![ForeignAttribute::new(Some("a"), Some("urn:1"), "x y", "v")],
+        vec![ForeignAttribute::new(Some("a"), Some("urn:1"), "", "v")],
+        vec![ForeignAttribute::new(None, None, "xmlns", "v")],
+        vec![ForeignAttribute::new(None, None, "a:b", "v")],
+        vec![ForeignAttribute::new(
+            Some("xmlns"),
+            Some(NS_XMLNS),
+            "a",
+            "v",
+        )],
+        vec![ForeignAttribute::new(None, None, "xml:lang", "v")],
+        vec![ForeignAttribute::new(
+            Some("xml"),
+            Some("http://www.w3.org/XML/1998/namespace"),
+            "lang",
+            "v",
+        )],
+        vec![
+            ForeignAttribute::new(Some("a"), Some("urn:1"), "x", "v"),
+            ForeignAttribute::new(Some("b"), Some("urn:1"), "x", "v"),
+        ],
+    ];
+    for attributes in attributes {
+        let mut doc = Document::default();
+        doc.tt.xml_lang = Some("en".into());
+        doc.tt.foreign_attributes = attributes;
+        assert!(
+            matches!(doc.to_xml(), Err(WriteRefusal::Write(_))),
+            "{:?}",
+            doc.tt.foreign_attributes
+        );
+    }
+    for (namespace, name) in [
+        (None, "x y"),
+        (None, "a:b"),
+        (Some(NS_XMLNS), "a"),
+        (None, ""),
+    ] {
+        let mut doc = Document::default();
+        doc.tt
+            .unknown_children
+            .push(UnknownElement::new(None, namespace, name));
+        assert!(
+            matches!(doc.to_xml(), Err(WriteRefusal::Write(_))),
+            "{name:?}"
+        );
+    }
+    let mut doc = Document::default();
+    doc.tt.xml_lang = Some("\u{1}".into());
+    assert_eq!(doc.to_xml(), Err(WriteRefusal::InvalidChar));
+}
+
+#[test]
+fn a_caller_names_a_namespace_without_a_usable_prefix() {
+    use ttml_subtitle::ForeignAttribute;
+
+    for prefix in [
+        None,
+        Some(""),
+        Some("xml"),
+        Some("xmlns"),
+        Some("a b"),
+        Some("tts"),
+    ] {
+        let mut doc = Document::default();
+        doc.tt.foreign_attributes = vec![ForeignAttribute::new(prefix, Some("urn:1"), "x", "v")];
+        let again = round_trip(&mut doc);
+        assert_eq!(
+            again.tt.foreign_attributes[0].namespace.as_deref(),
+            Some("urn:1"),
+            "{prefix:?}"
+        );
+    }
 }
