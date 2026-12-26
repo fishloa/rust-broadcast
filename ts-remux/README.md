@@ -94,12 +94,15 @@ Full list: [docs/GAPS.md](https://github.com/fishloa/rust-broadcast/blob/main/ts
 
 ## Standards
 
-| Standard | Scope | Status |
-|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1 | 2.4.2.2-3 PCR, 2.4.3 packet and adaptation field, 2.4.3.3 continuity, 2.4.4 PAT, PMT, CAT, 2.7.2 PCR frequency | Partial: the operations above |
-| ETSI EN 300 468 | 5.2.3 SDT, 5.2.4 EIT identity fields, 5.1.4 section repetition | Partial: actual tables only |
-| ETSI TS 101 154 | 4.1.5 PCR repetition, 4.1.7 PSI repetition | Reference: reported, not enforced |
-| ETSI TR 101 290 | the 2.3b PCR step classifier (`mpeg_ts::pcr`) | Reference: used as the discontinuity rule |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Merge inputs into one constant-bitrate stream: PCR recomputed from the output slot (§2.4.2.2, §2.4.2.3), packets and adaptation fields (§2.4.3), continuity counters kept as the input had them (§2.4.3.3) | convert | T-STD verification; PCR-only packets to repair a long PCR interval (reported as `Event::PcrIntervalExceeded`) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | PAT, PMT and CAT regenerated with every PID a descriptor carries remapped (§2.4.4); PCR repetition reported against §2.7.2 | convert | none known (not compared with the text) |
+| ETSI EN 300 468 (edition not recorded) | SDT actual regenerated, EIT actual (present/following and schedule) forwarded with identities rewritten and the CRC resealed, section repetition (§5.1.4, §5.2.3, §5.2.4) | convert | NIT, BAT and EIT other are dropped and reported, not rebuilt; a later input with another `original_network_id` is reported, not rewritten in the SDT |
+| ETSI TS 101 154 (edition not recorded) | The 100 ms PCR repetition limit (§4.1.5) as the reporting threshold, PSI repetition (§4.1.7) | check | Enforcement: a breach is reported, not repaired |
+| ETSI TR 101 290 V1.4.1 | The PCR step rule of indicator 2.3b, used to find input discontinuities | check | The other indicators: crate `dvb-conformance` |
+
+By design: no input clock recovery, statistical multiplexing or seamless input switching; DVB tables only; no T2-MI, 204-byte or M2TS output. Keeping each packet at its slot time on the wire is the caller's job.
 
 How the output is checked: [docs/VERIFICATION.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md).
 

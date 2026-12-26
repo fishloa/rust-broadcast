@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
 - `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `ProgramSegmenter` marks the next segment discontinuous when a cursor reports `SampleCursorItem::Discontinuity` (#5239). It ignored the item, so a jump that took as long as it was far looked like lost media. The report and a jump found from the sample times are one mark.

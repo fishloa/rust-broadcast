@@ -2485,3 +2485,107 @@ fn the_history_tells_byte_ranges_apart_and_leaves_dates_alone() {
     let date = "#EXT-X-PROGRAM-DATE-TIME:2026-10-02T10:00:00Z\n";
     assert!(!history.lists(&list(20, 1_000, date), &held, lag));
 }
+
+/// Four Segments from 10 under the names of `token`, with `extra` lines before them.
+fn renamed_playlist(token: u32, extra: &str) -> String {
+    let mut text = format!(
+        "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:10\n{extra}"
+    );
+    for n in 10..14 {
+        text.push_str(&format!("#EXTINF:2.0,\nt{token}/{n}.ts\n"));
+    }
+    text
+}
+
+fn follow(client: &mut HlsClient, at_s: u64, playlist: &str) {
+    client
+        .on_playlist_at(playlist.as_bytes(), Instant::from_millis(at_s * 1_000))
+        .expect("a playlist");
+    while client.poll().is_some() {}
+}
+
+const LAST: ResourceId = ResourceId::Segment {
+    msn: broadcast_hls::MediaSequence::new(13),
+};
+
+/// A client whose Segments have not come within a rename every 10 s, twice.
+fn outpaced_client(extra: [&str; 3]) -> HlsClient {
+    let mut client = HlsClient::new(config("http://h/m.m3u8"));
+    follow(&mut client, 0, &renamed_playlist(0, extra[0]));
+    assert!(client.awaits(LAST), "asked for");
+    follow(&mut client, 10, &renamed_playlist(1, extra[1]));
+    assert!(!client.awaits(LAST), "the first rename withdraws it");
+    follow(&mut client, 20, &renamed_playlist(2, extra[2]));
+    client
+}
+
+#[test]
+fn an_answer_by_an_older_name_is_good_once_names_outpace_the_segments() {
+    let mut client = outpaced_client([""; 3]);
+    assert!(client.awaits(LAST));
+    follow(&mut client, 30, &renamed_playlist(3, ""));
+    assert!(client.awaits(LAST), "at the same pace");
+    follow(&mut client, 90, &renamed_playlist(4, ""));
+    assert!(!client.awaits(LAST), "a rename after a longer time is new");
+}
+
+#[test]
+fn an_answer_whose_map_changed_is_withdrawn_however_fast_names_change() {
+    let map = |n: u32| format!("#EXT-X-MAP:URI=\"init{n}.mp4\"\n");
+    let (one, two) = (map(1), map(2));
+    assert!(outpaced_client([&one, &one, &one]).awaits(LAST));
+    assert!(!outpaced_client([&one, &one, &two]).awaits(LAST));
+}
+
+#[test]
+fn parts_that_are_late_do_not_show_that_names_outpace_the_segments() {
+    let list = |token: u32| {
+        let mut text = renamed_playlist(token, "#EXT-X-PART-INF:PART-TARGET=1.0\n");
+        text.push_str(&format!(
+            "#EXT-X-PART:DURATION=1.0,INDEPENDENT=YES,URI=\"t{token}/14.0.ts\"\n"
+        ));
+        text
+    };
+    let part = ResourceId::Part {
+        msn: broadcast_hls::MediaSequence::new(14),
+        part: 0.into(),
+    };
+    let mut client = HlsClient::new(config("http://h/m.m3u8"));
+    for token in 0..3 {
+        follow(&mut client, u64::from(token) * 10, &list(token));
+        assert_eq!(client.awaits(part), token == 0, "list {token}");
+        for n in 10..14 {
+            let id = ResourceId::Segment {
+                msn: broadcast_hls::MediaSequence::new(n),
+            };
+            if client.requested.contains(&id) {
+                client.fulfilled.insert(id);
+            }
+        }
+    }
+}
+
+#[test]
+fn another_variant_starts_without_what_names_did_on_the_last() {
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\na.m3u8\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=2000\nb.m3u8\n";
+    let renames_then = |before: &[u64], after: [u64; 2]| {
+        let mut client = HlsClient::new(config("http://h/m.m3u8"));
+        follow(&mut client, 0, master);
+        let mut token = 0;
+        let mut rename = |client: &mut HlsClient, at_s| {
+            token += 1;
+            follow(client, at_s, &renamed_playlist(token, ""));
+        };
+        for at_s in before {
+            rename(&mut client, *at_s);
+        }
+        client.select_variant(1).expect("a variant");
+        for at_s in after {
+            rename(&mut client, at_s);
+        }
+        client.awaits(LAST)
+    };
+    assert!(!renames_then(&[0, 10], [20, 30]), "what was asked again");
+    assert!(!renames_then(&[0, 10, 20], [21, 29]), "the pace of names");
+}

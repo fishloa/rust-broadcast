@@ -17,12 +17,14 @@ Typical users: a live-ingest origin (`multimux`'s RTMP input and push output), t
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| Adobe RTMP specification 1.0 | 1.0 (vendored `adobe_rtmp_1.0`, transcribed in `private/specs-verified/rtmp/rtmp-runtime/rtmp.md`) | §5.2 handshake (simple), §5.3 chunk stream (fmt 0 to 3, 1/2/3-byte csid, extended timestamp), §5.4 protocol control, §6 message format, §7.1 message types, §7.2 command messages for the publish and play flows | Partial | Publish and play (client play mode); no complex handshake. `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` uses its own section numbering |
-| Adobe AMF0 (referenced as `[AMF0]` by the RTMP spec) | Not separately vendored | Value types and the command set used for ingest | Partial | AMF3 commands (type 17) decode like AMF0; Data-AMF3 (15) and Shared-Object (16/19) are out of scope |
-| Adobe FLV (file format v10.1) | v10.1 (vendored `adobe_flv_f4v_v10_1`) | Server emits FLV tags for audio, video and script data | Full for output | Demux with `transmux` |
-| Veovera Enhanced RTMP (V2) | v2-2026-11-22-r2 Release Version (`private/specs-verified/rtmp/enhanced/enhanced-rtmp-v2-normative.md`) | `ExVideoTagHeader`/`ExAudioTagHeader` bodies, `ModEx`, multitrack, `colorInfo` metadata frame, enhanced `onMetaData` codec ids, `connect` capabilities, reconnect request | Full except AMF3 | Every tag of the spec authors' E-FLV lab files and `ffmpeg` 8.1.2 HEVC/VP9/AV1+Opus output round-trips byte for byte; live interop with `ffmpeg` publishing and with `mediamtx` + `ffprobe` (`tests/it/ertmp_live.rs`); fuzz target `rtmp_ertmp_tags` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| Adobe RTMP 1.0 (Dec 2012) | Simple handshake (§5.2), chunk stream with all four header forms, 1/2/3-byte chunk stream ids and extended timestamps (§5.3), protocol control messages (§5.4), message format and message types (§6, §7.1), publish and play command flows (§7.2); a server session that accepts publishers and a client session that plays | client and server | The complex (HMAC) handshake; shared object messages (types 16 and 19); Data-AMF3 messages (15); RTMPE and RTMPS (neither is in the text). Unverified field by field: the text uses its own section numbering in the transcription |
+| Adobe AMF0 (the `[AMF0]` text is not held separately) | Number, Boolean, String, Long String, Object, ECMA Array, Strict Array, Date, Null, Undefined; commands (name, transaction id, arguments); AMF3-encoded commands (type 17) are decoded like AMF0 | both | The markers movieclip, reference, unsupported, recordset, XML document, typed object and the AMF3 switch are refused with a typed error |
+| Adobe FLV file format v10.1, Annex E | File header, tag framing and `PreviousTagSize`; the video tag header and AVC packet header, the audio tag header and AAC packet header, composition time, the `onMetaData` script body | both | The bytes of the media inside a tag are the caller's; demux with `transmux` |
+| Veovera Enhanced RTMP v2 (2026-11-22 r2) | Extended video and audio tag headers with FourCC codecs (HEVC, AV1, VP9, VP8, AVC, VVC, Opus, FLAC, AC-3, E-AC-3, MP3, AAC), every packet type, `ModEx`, multitrack, command frames, multichannel configuration, `colorInfo`, the `connect` capabilities, the reconnect request. Every tag of the spec authors' E-FLV lab files and ffmpeg 8.1.2 HEVC, VP9, AV1 and Opus output round-trips byte for byte; live interop with ffmpeg and mediamtx | both | AMF3 is optional in the text and is only decoded in commands |
+
+By design: sockets are the caller's; bytes go in and come out.
 
 Verified against a real ffmpeg publish capture (`../fixtures/rtmp/obs-publish.bin`, provenance in `../fixtures/rtmp/PROVENANCE.md`), replayed whole and in small chunks, and decoded by `transmux` into an H.264 plus AAC `Media`.
 

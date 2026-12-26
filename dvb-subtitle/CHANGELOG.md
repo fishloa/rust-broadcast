@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
+
 ## [0.11.1] - 2026-12-19
 
 EN 300 743 V1.6.1 correctness: one refuse-or-report policy, typed options for

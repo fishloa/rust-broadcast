@@ -30,13 +30,20 @@ it), no concrete media or codec types, and no heavy dependencies (`jiff`,
 This crate implements primitives rather than a wire format, so the table lists
 the specification each primitive follows.
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023), verified against the vendored copy | Annex A CRC decoder model, the CRC-32 (`crc32_mpeg2`); §2.4.3.4/§2.4.3.7 PCR (27 MHz) and 33-bit PTS/DTS clocks and the 5-byte marker-bit timestamp field (`clock33`) | Full for the primitives listed | Higher layers (TS, PES, PSI) live in `mpeg-ts`, `mpeg-pes`, `dvb-si`. |
-| ETSI EN 300 468 | V1.20.1 (vendored; the 2038 MJD wrap rule is from this edition) | Annex A CRC-32 (same polynomial as above); Annex C MJD + BCD UTC time and BCD durations (`time`, `bcd`) | Full for the codecs | MJD range 1948-08-05 ..= 2128-01-09. Integer proleptic-Gregorian arithmetic (no closed-form Annex C formula limit). |
-| ETSI TS 102 773 | V1.4.1 | Annex A CRC-32 for T2-MI packets (same `crc32_mpeg2`) | Full for the CRC | The packet format is in `dvb-t2mi`. |
-| ETSI EN 300 706 | V1.2.1 | §8.1 odd-parity protected byte (`parity`) | Partial: parity primitive only | Also used for CEA-608 line-21 bytes. Detect-only by design. |
-| RFC 1982 serial-number arithmetic | n/a | `modular::Modulus` wrap-safe sequence comparison (RTP 16-bit, SRT 31-bit) | Comparable, not spec-cited | Implementation policy, not defined by RTP/SRT. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1, v9 (08/2023) | CRC-32/MPEG-2 (Annex A, `crc32_mpeg2`), also the CRC of ETSI EN 300 468 sections, ETSI TS 102 773 T2-MI packets and RFC 4326 SNDUs | check | none known (not compared with the text) |
+| ITU-T H.222.0 / ISO/IEC 13818-1, v9 (08/2023) | The 27 MHz PCR (§2.4.3.4) and the 33-bit PTS and DTS clocks (§2.4.3.7): wrap-safe distance, ordering and unwrapping, and the 5-byte timestamp field with marker bits (`clock33`) | both | The packet, PES and PSI layers: see `mpeg-ts`, `mpeg-pes`, `dvb-si` |
+| ETSI EN 300 468 V1.20.1, Annex C | Modified Julian Date with BCD time (UTC) and BCD durations (`time`, `bcd`), including the 2038 wrap rule; dates from 1948-08-05 to 2128-01-09 | both | none known (not compared with the text) |
+| ETSI EN 300 706 V1.2.1 §8.1, CTA-608-E §4.2 | The odd-parity protected byte: check, set, strip (`parity`) | both | The Hamming 8/4 and 24/18 codes of teletext (parity detects an error, it cannot correct one) |
+| ITU-T X.690 (ISO/IEC 8825-1) §8.1.3, edition not recorded; SMPTE ST 336, as limited by ST 377-1:2019 §6.3 | BER length and the generic key-length-value item with its 16-byte key (`ber`, `klv`) | both | Only what MXF allows: the long form of at most 8 length bytes, no indefinite length |
+| RFC 4648 | Base64 with strict and lenient decoding, and the URL-safe form without padding (`base64`) | both | none known (not compared with the text) |
+| RFC 5646, ISO 639 | ISO 639-2 language code to a BCP 47 primary language subtag, and language matching (`lang`) | convert | Region, script and other subtags |
+| W3C XML 1.0 §2.2 | The `Char` production checked on text, CDATA and references over quick-xml events, with the caller's limits (`xml_chars`, feature `xml`) | check | none known (not compared with the text) |
+| RFC 4566 §5.13, §5.14 | The media section of a session description as a typed value: media type, port, protocol, formats, attributes (`sdp`) | both | The port count, and the `i=`, `c=`, `b=` and `k=` lines of a section; no text parsing here |
+| RFC 1982 | Wrap-safe comparison of 16 to 63-bit counters (`modular`), as used for RTP and SRT sequence numbers | measure | The module states a policy for the half-range ambiguity; RFC 1982 does not define it |
+
+Rules used: the runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `content_range`, `http_date`, `url_ref`) are in `broadcast-net`.
 
 The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `content_range`, `http_date`, `url_ref`, ...) live in the separate `broadcast-net` crate.
 

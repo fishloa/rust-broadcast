@@ -22,15 +22,16 @@ broadcast-auth = "0.11"
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| RFC 7617 HTTP Basic | RFC 7617 (not vendored, unverified here) | Client response, server verify (constant-time) | Full | Challenge parsing delegated to `http-auth` |
-| RFC 7616 HTTP Digest | RFC 7616 (not vendored, unverified here) | Client response (MD5, `qop=auth`, advancing `nc`), server verify incl. §3.4.4 `username*` and claimed-`uri` check | Partial | MD5 and `qop=auth` only. Server nonces are signed (HMAC-SHA256), expire after the caller's `DigestLimits::nonce_lifetime` and carry a 64-value anti-replay window per `(nonce, cnonce)`, with the number of tracked windows capped at the caller's `DigestLimits::nc_capacity` (`Verifier::digest` takes both; there is no default) |
-| RFC 6750 Bearer token | RFC 6750 (not vendored, unverified here) | `Authorization: Bearer <token>` | Full | No challenge round-trip |
-| RFC 7235 HTTP authentication framework | RFC 7235 (not vendored, unverified here) | `WWW-Authenticate` / `Authorization` header handling | Full | Via `http-auth`'s `ChallengeParser` |
-| RFC 2326 RTSP 1.0 §14 and §16 | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`) | RTSP reuses Basic and Digest; only the request URI differs | Full | Used by `rtsp-runtime` |
-| Forwarded (reverse-proxy trust) | Workspace scheme, not a standard | Trusts a configured header (default convention `X-Forwarded-User`) | Full, server only | Safe only behind a proxy that strips client-supplied copies |
-| Signed URLs (HMAC-SHA256 over method, path and the whole canonical query; `exp`/`kid`/`sig`, optional `ip`) | Workspace scheme, CDN-style, not a standard | Mint and verify, key rotation across `kid`s, optional IP scope, constant-time compare | Full: mint (`SignedUrlKeySet::sign`) and verify (`Verifier::signed_url`) | `signed_url::SignedUrlKeySet` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF RFC 7617, Basic (edition text not held) | Client response; server check in constant time | client and server | none known (not compared with the text) |
+| IETF RFC 7616, Digest (text not held) | Client response with MD5, SHA-256 or SHA-512-256, `qop=auth` or `auth-int`, `nc` advancing over a session | client | `-sess` variants and `userhash` are not checked here |
+| IETF RFC 7616, Digest | Server challenge and check: MD5 and `qop=auth` only; signed nonces (HMAC-SHA256) that expire after the caller's `DigestLimits::nonce_lifetime`, an anti-replay window of 64 values per nonce and `cnonce`, tracked windows capped at `DigestLimits::nc_capacity` (the caller supplies both); `username*` and the claimed URI are checked (§3.4.4) | server | SHA-256 and SHA-512-256, `auth-int` and `-sess` on the server |
+| IETF RFC 6750, Bearer (text not held) | `Authorization: Bearer <token>` | client and server | The challenge round trip |
+| IETF RFC 7235 (text not held) | `WWW-Authenticate` and `Authorization` header handling, with `http-auth`'s `ChallengeParser` | both | none known (not compared with the text) |
+| IETF RFC 2326 §14, §16 | RTSP uses Basic and Digest with its own request URI; used by `rtsp-runtime` | client and server | none known (not compared with the text) |
+| Reverse-proxy trust (a workspace scheme, not a standard) | Trusts a configured header (by convention `X-Forwarded-User`); safe only behind a proxy that strips client copies | server | nothing |
+| Signed URLs (a workspace scheme, not a standard) | HMAC-SHA256 over method, path and the whole canonical query with `exp`, `kid`, `sig` and an optional `ip`: mint (`SignedUrlKeySet::sign`) and verify (`Verifier::signed_url`), key rotation across `kid`s, constant-time compare | both | nothing |
 
 ## Features
 

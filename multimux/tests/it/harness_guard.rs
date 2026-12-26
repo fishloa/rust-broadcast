@@ -42,6 +42,8 @@ const PORT_HELPER_ALLOW: &[(&str, &str, &str)] = &[];
 /// not listed here) is a failure. `wait_for_rebind`'s `yield_now` is the
 /// sanctioned bounded-wait helper.
 const SLEEP_ALLOW: &[&str] = &[
+    // Polls the listeners of a separate program from a plain thread, with no runtime to wait on.
+    "cli_webrtc.rs",
     "accept_lifecycle.rs",
     "soak_whep_peers.rs",
     "admin_api.rs",

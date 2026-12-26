@@ -1,7 +1,7 @@
 //! Guards `examples/*.json` (the multimux hub config examples, issue #663)
 //! against config-schema drift: every example must deserialize as a
 //! [`multimux::config::Config`] and pass [`multimux::config::Config::validate`],
-//! the same two steps `multimux-cli --config <file>` performs at startup
+//! the same two steps `multimux --config <file>` performs at startup
 //! ([`multimux::config::Config::from_json_file`]).
 //!
 //! Fixtures are read via `std::fs` + `CARGO_MANIFEST_DIR` (not
