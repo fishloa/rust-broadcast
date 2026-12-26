@@ -219,8 +219,8 @@ fn other_audio_bn_overflow_is_reported() {
 }
 
 // H.222.0 §2.4.2.4: the T-STD may derive the decoding times tdn(j + 1),
-// tdn(j + 2), ... of access units that directly follow access unit j and
-// carry no encoded DTS or PTS field from information in the elementary
+// tdn(j + 2), ... of access units that directly follow access unit j,
+// carrying no DTS or PTS field of their own, from information in the elementary
 // stream. One MPEG-1
 // audio PES carries three 576-byte Layer II frames (24 ms each) with PTS
 // 2700 (30 ms): tdn = 30, 54 and 78 ms. Its 14 + 1728 bytes take 10 packets.

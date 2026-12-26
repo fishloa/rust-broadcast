@@ -545,11 +545,11 @@ impl RtpStreamTrack {
 ///    sequence number into: in order with a gap it accepts, duplicate or
 ///    out of order, far jump awaiting confirmation, or confirmed restart,
 ///    using only the wrapping arithmetic §A.1 prescribes.
-/// 2. **The reorder buffer** (`held`/`expected`) — §A.1 does not reorder,
-///    since RTCP loss accounting has no need for in-order delivery.
-///    FU-A reassembly does (RFC 6184 §5.8: fragments are only usable in
-///    order), so a packet accepted beyond the hole waits briefly and is
-///    replayed in order once the hole fills or the bound is reached (a declared gap).
+/// 2. **The reorder buffer** (`held`/`expected`) — §A.1 keeps no order,
+///    because RTCP loss accounting has no use for packets delivered in order.
+///    FU-A reassembly does (RFC 6184 §5.8: fragment order is the data), so
+///    a packet accepted beyond the hole is kept briefly and replayed in
+///    order once the hole fills or the bound is reached (a declared gap).
 struct SeqState {
     /// Which SSRC is followed, and which others are on probation (RFC 3550
     /// §8.2, §A.1). A source that takes over (a stream restart) resets
