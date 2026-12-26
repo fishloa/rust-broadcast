@@ -283,14 +283,13 @@ async fn an_rtsp_push_output_dials_its_destination() {
 
 /// A route with a `udp_push` output serves the URL's datagrams: the route's
 /// TS muxer packets arrive at the loopback receiver in order, while `llhls`
-/// is still served over HTTP. Uses the test-only free-port helper.
+/// is still served over HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_udp_push_output_sends_ts_to_its_destination() {
-    let port = test_fixtures::process::free_udp_port();
-    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    let receiver = tokio::net::UdpSocket::bind(addr)
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0")
         .await
         .expect("bind receiver");
+    let addr = receiver.local_addr().expect("local addr");
     let (bind_addr, bind_listener) = bind_tcp();
     let server = serve(
         config(

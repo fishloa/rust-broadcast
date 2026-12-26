@@ -116,6 +116,8 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
         .with_max_held_bytes(32 << 20)
         .with_max_fragment_bytes(16 << 20)
         .with_max_plan_len(10_000)
+        .with_max_streams(32)
+        .with_max_chunks(800_000)
         .with_refresh_min(Duration::from_millis(500))
         .with_refresh_max(Duration::from_secs(5))
 }

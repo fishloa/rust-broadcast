@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SmoothClientConfig::{max_streams, max_chunks, max_inflight_fragments}` (and `SmoothTuning`, each with a `with_*` setter) bound the streams played (8/16/32/64 by profile), the chunks all plans hold (100 000/200 000/800 000/3 200 000) and the fragment fetches outstanding (4/8/16/32; a stream whose first fragment is missing goes first) (#5193). Over a limit the first video and the first audio stream with a playable codec are kept, then the others in manifest order; the rest are left out and reported as one `Damage` (`TrackDropped`, cause `LimitExceeded`). A 291 KB manifest of 1000 streams took 2 GB and started 1000 fetches at once; it takes 17 MiB and 8 streams.
+- `SmoothClientConfig::max_copy_lag` (and `SmoothTuning`, `with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live manifest may be behind (#5193).
+
+### Fixed
+
+- A live timeline that restarts at an earlier time (an ordinary encoder restart) is played (#5193). The client kept waiting for the old timeline to go on, with no error. A list that ends before what is planned and names a chunk start time listed before is an older copy from a cache, whatever its age, and is waited out. One that names none, and has gained `max_refresh_misses` chunks, is a restarted timeline: every stream joins its live edge with an `Output::Discontinuity`; a stream that restarts later follows at once. Restarted times that fall on times listed within `max_copy_lag`, or just before them, cannot be told from a copy: playback goes on when they pass the last chunk planned, so after at most `max_copy_lag`. Lists in the past are waited out no longer than that, whatever they say.
+- A cached copy of the timeline left at a restart does not pull playback back to it.
+
 ## [0.6.2] - 2026-12-19
 
 ### Changed

@@ -12,6 +12,10 @@
 //!   counter, labels `route`: bumped once each time a route's supervisor loop
 //!   re-enters `Reconnecting` (a lost connection or ended attempt about to be
 //!   retried).
+//! - `multimux_source_media_stalls_total` (`SOURCE_MEDIA_STALLS_TOTAL`) —
+//!   counter, labels `route`: bumped once each time an HLS, DASH or Smooth
+//!   pull has given no new media for longer than its read timeout while its
+//!   manifests still arrive (an encoder pause). The attempt goes on.
 //! - `multimux_active_blocking_requests` (`ACTIVE_BLOCKING_REQUESTS`) —
 //!   gauge (no route label — the LL-HLS output's blocking-wait helpers don't
 //!   currently know their own route name; see `output::hls`): count of
@@ -80,6 +84,10 @@ pub(crate) const ROUTE_UP: &str = "multimux_route_up";
 /// Counter: incremented once each time a route's supervisor loop re-enters
 /// `Reconnecting`. Labels: `route`.
 pub(crate) const SOURCE_RECONNECTS_TOTAL: &str = "multimux_source_reconnects_total";
+
+/// Counter: incremented once each time a segmented pull has given no new media
+/// for longer than its read timeout. Labels: `route`.
+pub(crate) const SOURCE_MEDIA_STALLS_TOTAL: &str = "multimux_source_media_stalls_total";
 
 /// Gauge: count of LL-HLS blocking requests (media-playlist blocking reload,
 /// or a preload-hinted part fetch) currently parked awaiting new data,
