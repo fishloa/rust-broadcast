@@ -2,10 +2,10 @@
 //! size entry for every period it has read, kept for as long as the period
 //! exists, and the bounded cache of parsed playlists.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use media_plane::ids::SegmentSeq;
 
@@ -28,6 +28,26 @@ impl Stamp {
             inode: inode_of(metadata),
         }
     }
+}
+
+/// The coarsest step a file system counts modification times in: 2 s, FAT's.
+const COARSEST_TIME_STEP: Duration = Duration::from_secs(2);
+
+impl Stamp {
+    /// Whether every change from `now` on gives the file another
+    /// modification time than this one, however coarsely it is kept.
+    pub(super) fn is_settled_at(&self, now: SystemTime) -> bool {
+        self.mtime
+            .and_then(|mtime| now.duration_since(mtime).ok())
+            .is_some_and(|age| age >= COARSEST_TIME_STEP)
+    }
+}
+
+/// A directory listing, and the directory's stamp when it stays valid for as
+/// long as that does.
+struct Listing {
+    directory: Stamp,
+    periods: Arc<[PeriodNum]>,
 }
 
 fn inode_of(metadata: &fs::Metadata) -> u64 {
@@ -79,6 +99,15 @@ pub(super) enum Known {
     },
 }
 
+impl Known {
+    fn numbers(&self) -> Option<(SegmentSeq, SegmentSeq)> {
+        match self {
+            Self::Readable(contents) => contents.summary.map(|s| (s.first, s.last)),
+            Self::From(_) | Self::Damaged { .. } => None,
+        }
+    }
+}
+
 struct Indexed {
     stamp: Stamp,
     known: Known,
@@ -106,6 +135,13 @@ pub(super) struct Cache {
     pub(super) entries: BTreeMap<PeriodNum, CacheEntry>,
     index: BTreeMap<PeriodNum, Indexed>,
     pub(super) rebuilt_bases: BTreeMap<PeriodNum, u64>,
+    listing: Option<Listing>,
+    /// The first and last number of every readable period that holds one.
+    held: BTreeMap<(SegmentSeq, PeriodNum), SegmentSeq>,
+    /// The other periods, listed or read: not read yet, empty or damaged.
+    unsettled: BTreeSet<PeriodNum>,
+    /// Whether two readable periods claim one number.
+    overlapping: bool,
     unlisted: usize,
     tick: u64,
     visits: u64,
@@ -122,17 +158,42 @@ impl Cache {
 
     /// The newest readable period whose numbers include `seq`.
     pub(super) fn holder(&self, seq: SegmentSeq) -> Option<PeriodNum> {
-        self.index
-            .iter()
+        let mut holders = self
+            .held
+            .range(..=(seq, PeriodNum::new(u32::MAX)))
             .rev()
-            .find(|(_, indexed)| {
-                matches!(
-                    &indexed.known,
-                    Known::Readable(Contents { summary: Some(summary), .. })
-                        if summary.contains(seq)
-                )
-            })
-            .map(|(period, _)| *period)
+            .map(|((_, period), last)| (*last >= seq).then_some(*period));
+        if self.overlapping {
+            holders.flatten().max()
+        } else {
+            holders.next().flatten()
+        }
+    }
+
+    /// The next older period than `below` a lookup of `seq` has to look at:
+    /// one the index does not settle, or the one with the highest first
+    /// number at or below `seq`. A readable period that starts above `seq`
+    /// does not hold it, however much it has grown since it was read.
+    pub(super) fn next_to_look_at(
+        &self,
+        seq: SegmentSeq,
+        below: Option<PeriodNum>,
+    ) -> Option<PeriodNum> {
+        let is_below = |period: &PeriodNum| below.is_none_or(|below| *period < below);
+        let unsettled = match below {
+            Some(below) => self.unsettled.range(..below).next_back(),
+            None => self.unsettled.last(),
+        };
+        unsettled
+            .copied()
+            .max(self.newest_start(seq).filter(is_below))
+    }
+
+    fn newest_start(&self, seq: SegmentSeq) -> Option<PeriodNum> {
+        self.held
+            .range(..=(seq, PeriodNum::new(u32::MAX)))
+            .next_back()
+            .map(|((_, period), _)| *period)
     }
 
     /// Remember `known` for `period`. Returns whether the periods learned
@@ -140,6 +201,13 @@ impl Cache {
     /// is due to drop the periods that are gone.
     #[must_use]
     pub(super) fn learn(&mut self, period: PeriodNum, stamp: Stamp, known: Known) -> bool {
+        self.unsettle(period);
+        match known.numbers() {
+            Some((first, last)) => self.settle(period, first, last),
+            None => {
+                self.unsettled.insert(period);
+            }
+        }
         if let Some(indexed) = self.index.get_mut(&period) {
             indexed.stamp = stamp;
             indexed.known = known;
@@ -157,6 +225,23 @@ impl Cache {
         self.unlisted > self.index.len().saturating_sub(self.unlisted)
     }
 
+    fn settle(&mut self, period: PeriodNum, first: SegmentSeq, last: SegmentSeq) {
+        let key = (first, period);
+        let before = self.held.range(..key).next_back();
+        let after = self.held.range(key..).next();
+        self.overlapping |= before.is_some_and(|(_, earlier_last)| *earlier_last >= first)
+            || after.is_some_and(|((later_first, _), _)| *later_first <= last);
+        self.held.insert(key, last);
+        self.unsettled.remove(&period);
+    }
+
+    fn unsettle(&mut self, period: PeriodNum) {
+        let numbers = self.index.get(&period).and_then(|i| i.known.numbers());
+        if let Some((first, _)) = numbers {
+            self.held.remove(&(first, period));
+        }
+    }
+
     pub(super) fn learn_reach(&mut self, period: PeriodNum, stamp: Stamp, reach: Reach) {
         if let Some(indexed) = self.index.get_mut(&period)
             && indexed.stamp == stamp
@@ -167,17 +252,50 @@ impl Cache {
     }
 
     pub(super) fn forget(&mut self, period: PeriodNum) {
+        self.unsettle(period);
+        self.unsettled.remove(&period);
         self.entries.remove(&period);
         self.index.remove(&period);
         self.rebuilt_bases.remove(&period);
     }
 
-    /// Keep only the periods of an ascending listing.
-    pub(super) fn retain_listed(&mut self, listed: &[PeriodNum]) {
+    /// The listing taken while the directory was as `directory` says.
+    pub(super) fn listed(&mut self, directory: Stamp) -> Option<Arc<[PeriodNum]>> {
+        let listing = self
+            .listing
+            .as_ref()
+            .filter(|listing| listing.directory == directory)?;
+        self.unlisted = 0;
+        Some(Arc::clone(&listing.periods))
+    }
+
+    /// Keep only the periods of the ascending listing `listed`, and the
+    /// listing itself where `directory` is given: the directory's stamp from
+    /// before it was read, once that is settled.
+    pub(super) fn retain_listed(&mut self, listed: &Arc<[PeriodNum]>, directory: Option<Stamp>) {
+        self.listing = directory.map(|directory| Listing {
+            directory,
+            periods: Arc::clone(listed),
+        });
         let exists = |period: &PeriodNum| listed.binary_search(period).is_ok();
         self.entries.retain(|period, _| exists(period));
         self.index.retain(|period, _| exists(period));
         self.rebuilt_bases.retain(|period, _| exists(period));
+        self.held.retain(|(_, period), _| exists(period));
+        self.unsettled = listed
+            .iter()
+            .filter(|period| {
+                self.index
+                    .get(period)
+                    .is_none_or(|indexed| indexed.known.numbers().is_none())
+            })
+            .copied()
+            .collect();
+        self.overlapping = self
+            .held
+            .iter()
+            .zip(self.held.keys().skip(1))
+            .any(|((_, last), (next_first, _))| last >= next_first);
         self.unlisted = 0;
     }
 
