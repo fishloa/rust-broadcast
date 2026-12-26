@@ -1487,17 +1487,32 @@ async fn healthz() -> StatusCode {
 /// load balancer should start sending it traffic — per-route health for
 /// routing/alerting decisions on a *specific* stream is exposed separately
 /// via the [`crate::prometheus::ROUTE_UP`] gauge, not this endpoint. An
-/// origin configured with zero routes is never ready.
+/// origin configured with zero routes is never ready. A route that is served
+/// and not recorded ([`RouteHandle::recording_error`]) counts like any other;
+/// the body says how many there are.
 async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     let any_live = state
         .streams
         .values()
         .any(|(store, _)| store.health().is_serving());
-    if any_live {
-        StatusCode::OK.into_response()
+    let status = if any_live {
+        StatusCode::OK
     } else {
-        StatusCode::SERVICE_UNAVAILABLE.into_response()
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let unrecorded = state
+        .streams
+        .values()
+        .filter(|(store, _)| store.recording_error().is_some())
+        .count();
+    if unrecorded == 0 {
+        return status.into_response();
     }
+    let note = format!(
+        "{unrecorded} of {} routes not recorded: DVR archive unreadable\n",
+        state.streams.len()
+    );
+    (status, note).into_response()
 }
 
 /// Classify a request path into `(route, path-kind)` labels for the HTTP
@@ -1742,7 +1757,7 @@ pub(crate) struct PreboundListeners {
 pub(crate) fn route_handle_for(
     route: &crate::config::Route,
     config: &crate::config::Config,
-    archive_floors: crate::dvr::ArchiveFloors,
+    archives: crate::dvr::ArchiveStart,
 ) -> Arc<RouteHandle> {
     let route_config = RouteConfig::default()
         .with_target_duration(config.target_duration)
@@ -1764,10 +1779,10 @@ pub(crate) fn route_handle_for(
         .with_subtitles(route.subtitles);
     Arc::new(
         RouteHandle::new(route_config)
-            .with_archive_floors(archive_floors)
             .with_name(route.name.clone())
             .with_input_kind(admin::input_kind_name(&route.input))
-            .with_dvr(route.dvr.clone()),
+            .with_dvr(route.dvr.clone())
+            .with_archive_start(archives),
     )
 }
 
@@ -1781,6 +1796,7 @@ async fn route_startup(
     Vec<(String, tokio::task::JoinHandle<()>)>,
     Option<Arc<Verifier>>,
 )> {
+    crate::prometheus::install();
     let mut streams = HashMap::new();
     let mut supervisor_handles = Vec::new();
     let mut stores = Vec::new();
@@ -1800,8 +1816,8 @@ async fn route_startup(
         // Segment numbers must stay above what the DVR archive already holds
         // (a previous process's), or the archive and any HTTP cache would
         // see numbers reused for different media (audit r07-C5, #1083).
-        let archive_floor = admin::archive_floor_of(route).await?;
-        let store = route_handle_for(route, config, archive_floor);
+        let archives = admin::archives_of(route).await?;
+        let store = route_handle_for(route, config, archives);
         let outputs: Vec<Arc<dyn Output>> = route
             .outputs
             .iter()

@@ -1,6 +1,7 @@
 //! Planning a catch-up playlist over an archive from the period index, so a
 //! request holds no more than one period's segments whatever its window is.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use media_plane::ids::SegmentSeq;
@@ -17,7 +18,8 @@ use crate::read::{
 /// [`FsArchive::survey`].
 #[derive(Debug)]
 pub struct CatchupSurvey {
-    pending: Vec<PeriodNum>,
+    listed: Arc<[PeriodNum]>,
+    pending: usize,
     window: Option<Duration>,
     covered: Duration,
     found: Vec<PeriodSummary>,
@@ -81,8 +83,10 @@ impl FsArchive {
     ///
     /// As [`Self::scan`].
     pub fn survey(&self, window: Option<Duration>) -> Result<CatchupSurvey, ReadError> {
+        let listed = self.listing()?;
         Ok(CatchupSurvey {
-            pending: self.periods()?,
+            pending: listed.len(),
+            listed,
             window: window.filter(|w| !w.is_zero()),
             covered: Duration::ZERO,
             found: Vec::new(),
@@ -96,7 +100,13 @@ impl FsArchive {
     /// there is more to gather, so a caller can let other requests run
     /// between two playlists.
     pub fn advance(&self, survey: &mut CatchupSurvey) -> bool {
-        while let Some(period) = survey.pending.pop() {
+        while let Some((newest, _)) = survey
+            .listed
+            .get(..survey.pending)
+            .and_then(<[PeriodNum]>::split_last)
+        {
+            let period = *newest;
+            survey.pending = survey.pending.saturating_sub(1);
             let indexed = self.known_contents(period);
             let contents = match indexed {
                 Some(contents) => Ok(contents),
@@ -116,7 +126,7 @@ impl FsArchive {
                             .saturating_add(summary.duration.saturating_sub(edge));
                         survey.found.push(summary);
                         if survey.window.is_some_and(|window| survey.covered > window) {
-                            survey.pending.clear();
+                            survey.pending = 0;
                         }
                     }
                 }
@@ -126,7 +136,7 @@ impl FsArchive {
                 break;
             }
         }
-        !survey.pending.is_empty()
+        survey.pending > 0
     }
 
     /// Plan the playlist of a finished `survey` followed by the `live` tail:
@@ -276,7 +286,7 @@ impl FsArchive {
     pub fn period_in_passing(
         &self,
         period: PeriodNum,
-    ) -> Result<std::sync::Arc<crate::read::PeriodPlaylist>, PlaylistError> {
+    ) -> Result<Arc<crate::read::PeriodPlaylist>, PlaylistError> {
         self.load(period, Demand::Walk)
     }
 }
