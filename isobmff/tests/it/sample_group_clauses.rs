@@ -128,5 +128,5 @@ fn registered_sample_group_types_name_the_transcription_clause() {
         );
         checked += 1;
     }
-    assert!(checked >= 14, "only {checked} 14496-12 grouping types checked");
+    assert!(checked >= 14, "only {checked} ISO/IEC 14496-12:2026 grouping types checked");
 }
