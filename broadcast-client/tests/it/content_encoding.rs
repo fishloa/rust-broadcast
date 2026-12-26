@@ -144,8 +144,14 @@ fn every_list_spelling_of_a_coding_is_refused_and_identity_is_not() {
 #[test]
 fn several_content_encoding_fields_are_one_list() {
     let mut headers = HeaderMap::new();
-    headers.append(header::CONTENT_ENCODING, HeaderValue::from_static("identity"));
-    headers.append(header::CONTENT_ENCODING, HeaderValue::from_static("deflate"));
+    headers.append(
+        header::CONTENT_ENCODING,
+        HeaderValue::from_static("identity"),
+    );
+    headers.append(
+        header::CONTENT_ENCODING,
+        HeaderValue::from_static("deflate"),
+    );
     let mut host = Host::new(TS_URL, test_harness::client::config());
     host.route(TS_URL, vec![full(200, hls_host::ts_segment(0), headers)]);
     host.run_until(|_| false, 100);
@@ -221,7 +227,10 @@ fn smooth_manifest_and_fragment_in_gzip_are_refused_then_play() {
     host.route(
         fragment,
         vec![
-            gzip_of(body("smooth/av/QualityLevels(64528)/Fragments(video=0)"), 200),
+            gzip_of(
+                body("smooth/av/QualityLevels(64528)/Fragments(video=0)"),
+                200,
+            ),
             Reply::Ok(body("smooth/av/QualityLevels(64528)/Fragments(video=0)")),
         ],
     );

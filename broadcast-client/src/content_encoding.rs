@@ -51,7 +51,10 @@ mod tests {
     fn map(values: &[&str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for value in values {
-            headers.append(CONTENT_ENCODING, HeaderValue::from_str(value).expect("value"));
+            headers.append(
+                CONTENT_ENCODING,
+                HeaderValue::from_str(value).expect("value"),
+            );
         }
         headers
     }
@@ -84,24 +87,39 @@ mod tests {
     fn lists_and_repeated_fields_are_one_list() {
         assert_eq!(refused(&map(&["gzip, identity"])).as_deref(), Some("gzip"));
         assert_eq!(refused(&map(&["identity, br"])).as_deref(), Some("br"));
-        assert_eq!(refused(&map(&["identity", "deflate"])).as_deref(), Some("deflate"));
-        assert_eq!(refused(&map(&["deflate, gzip"])).as_deref(), Some("deflate"));
+        assert_eq!(
+            refused(&map(&["identity", "deflate"])).as_deref(),
+            Some("deflate")
+        );
+        assert_eq!(
+            refused(&map(&["deflate, gzip"])).as_deref(),
+            Some("deflate")
+        );
     }
 
     #[test]
     fn a_long_name_is_cut() {
         let long = "a".repeat(200);
-        assert_eq!(refused(&map(&[&long])).map(|n| n.len()), Some(MAX_NAME_CHARS));
+        assert_eq!(
+            refused(&map(&[&long])).map(|n| n.len()),
+            Some(MAX_NAME_CHARS)
+        );
     }
 
     #[test]
     fn identity_is_asked_for_unless_the_caller_chose() {
         let mut headers = HeaderMap::new();
         ask_for_identity(&mut headers);
-        assert_eq!(headers.get(ACCEPT_ENCODING).map(HeaderValue::as_bytes), Some(&b"identity"[..]));
+        assert_eq!(
+            headers.get(ACCEPT_ENCODING).map(HeaderValue::as_bytes),
+            Some(&b"identity"[..])
+        );
         let mut own = HeaderMap::new();
         own.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
         ask_for_identity(&mut own);
-        assert_eq!(own.get(ACCEPT_ENCODING).map(HeaderValue::as_bytes), Some(&b"gzip"[..]));
+        assert_eq!(
+            own.get(ACCEPT_ENCODING).map(HeaderValue::as_bytes),
+            Some(&b"gzip"[..])
+        );
     }
 }

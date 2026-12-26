@@ -180,12 +180,57 @@ async fn the_receiver_route_answers_with_the_engines_statuses_and_serves_what_it
             &vec![0; (1 << 20) + 1],
         )
         .await;
-    assert_eq!(big.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
 
     let delete = rig.send(reqwest::Method::DELETE, "/live/a.m4s", b"").await;
     assert_eq!(delete.status(), StatusCode::OK);
     let gone = rig.send(reqwest::Method::GET, "/live/a.m4s", b"").await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_body_over_the_limit_is_413_whether_it_is_compressed_or_streamed() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+    let rig = start(None, |_| Vec::new());
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&vec![0u8; 4 << 20]).unwrap();
+    let bomb = encoder.finish().unwrap();
+    assert!(bomb.len() < 1 << 20, "the bomb itself is under the limit");
+    let compressed = rig
+        .client
+        .put(format!("{}/live/bomb.m4s", rig.base))
+        .header("content-encoding", "gzip")
+        .body(bomb)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(compressed.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let chunks = (0..5).map(|_| Ok::<_, std::io::Error>(vec![0u8; 1 << 19]));
+    let streamed = rig
+        .client
+        .put(format!("{}/live/stream.m4s", rig.base))
+        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+            chunks,
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamed.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let torn = rig
+        .client
+        .put(format!("{}/live/torn.m4s", rig.base))
+        .header("content-encoding", "gzip")
+        .body(b"not gzip at all".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(torn.status(), StatusCode::BAD_REQUEST);
+    let ok = rig
+        .send(reqwest::Method::PUT, "/live/fine.m4s", b"seg")
+        .await;
+    assert_eq!(ok.status(), StatusCode::OK, "the route is not poisoned");
 }
 
 #[tokio::test]

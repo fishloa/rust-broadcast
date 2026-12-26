@@ -3,7 +3,6 @@
 mod support;
 
 mod audit_1484;
-mod content_encoding;
 mod audit_1484_sources;
 mod audit_1492;
 mod audit_1492_hls;
@@ -28,6 +27,7 @@ mod auth;
 mod buffer;
 mod close_keeps_events;
 mod config_timeouts;
+mod content_encoding;
 mod cookies;
 #[cfg(feature = "rtsp2")]
 mod damage_policy_sources;

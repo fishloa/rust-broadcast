@@ -522,4 +522,29 @@ mod tests {
         );
         server.abort();
     }
+
+    /// A TS-over-HTTP server that answers in `gzip` fails the attempt with an error that names the
+    /// encoding, and the next attempt plays once the server stops (#5228).
+    #[tokio::test]
+    async fn a_ts_server_that_compresses_fails_the_attempt_naming_the_encoding() {
+        let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 10);
+        let (url, origin) = start_chunked_ts_server(ts_bytes).await;
+        let (through, compressed, proxy) = crate::testutil::gzip_proxy(&url, "", 2).await;
+        let route = TsHttpRoute::new("cam-ts-http", through);
+        for _ in 0..2 {
+            let (result, route_handle) = run(&route, handshake(), RUN_CEILING).await;
+            let reason = format!(
+                "{:?}",
+                result.expect_err("a compressed answer fails the attempt")
+            );
+            assert!(reason.contains("Content-Encoding gzip"), "{reason}");
+            assert_eq!(sample_count(&route_handle).await, 0, "never read as media");
+        }
+        assert_eq!(compressed.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let (result, route_handle) = run(&route, handshake(), RUN_CEILING).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(sample_count(&route_handle).await > 0);
+        proxy.abort();
+        origin.abort();
+    }
 }

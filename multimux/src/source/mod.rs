@@ -30,6 +30,7 @@ pub(crate) mod driver;
 pub mod file_reader;
 pub mod hls_pull;
 pub(crate) mod pull_target;
+pub(crate) mod quiet_failures;
 pub use pull_target::{PullKind, PullRoute};
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod damage_log_tests;
