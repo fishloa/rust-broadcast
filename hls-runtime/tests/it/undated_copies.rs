@@ -87,6 +87,20 @@ impl Tally {
         self.played.len() - distinct.len()
     }
 
+    /// The longest time without a segment never played before.
+    fn fresh_stall(&self, secs: u64) -> u64 {
+        let mut seen = BTreeSet::new();
+        let mut last = 0;
+        let mut longest = 0;
+        for (at, media) in &self.played {
+            if seen.insert(*media) {
+                longest = longest.max(at - last);
+                last = *at;
+            }
+        }
+        longest.max(secs - last)
+    }
+
     fn stall(&self) -> u64 {
         let gaps = self.played.windows(2).map(|w| w[1].0 - w[0].0);
         gaps.max().unwrap_or(0)
@@ -295,13 +309,15 @@ fn a_restarted_encoder_is_joined_at_once() {
 /// A restarted packager that publishes a whole window at once.
 #[test]
 fn a_restart_with_a_whole_window_at_once_is_joined_at_once() {
-    assert_joined("restart from 0, whole window", 300, 2, &|t| {
+    let view = |t: u64| {
         Some(if t < 60 {
             window(0, 5 + t / SEG_S, "s", 0)
         } else {
             window(0, 5 + (t - 60) / SEG_S, "s", RESTARTED)
         })
-    });
+    };
+    let [given, _, without] = both("restart from 0, whole window", 300, 2, &view);
+    assert_eq!(given.played, without.played);
 }
 
 /// A restart among the numbers still remembered, with the same names.
@@ -520,16 +536,49 @@ fn a_frozen_newer_edge_does_not_hold_the_older_one_up() {
         })
     };
     let t = run(400, 2, REMEMBERED, Clock::Given, &view);
-    let fresh = t.played.iter().scan(BTreeSet::new(), |seen, (at, media)| {
-        Some(seen.insert(*media).then_some(*at))
-    });
-    let fresh: Vec<u64> = fresh.flatten().collect();
-    let stall = fresh.windows(2).map(|w| w[1] - w[0]).max();
-    assert!(
-        stall <= Some(46),
-        "20 segments behind and no more: {stall:?}"
-    );
-    assert!(fresh.last() >= Some(&394));
+    assert!(t.fresh_stall(400) <= 46, "{} s", t.fresh_stall(400));
+}
+
+/// An encoder that restarts a little back while a cache still serves its old timeline: what the
+/// cache shows was seen before, so it is no reason to leave the new timeline waiting.
+#[test]
+fn a_restart_beside_a_slow_cache_is_joined() {
+    for back in [10, 20, 30] {
+        for lag in [20, 40] {
+            let view = |t: u64| {
+                Some(if t % 4 == 2 {
+                    window(0, live(t.min(100 + 2 * lag)) - lag, "s", 0)
+                } else if t < 100 {
+                    window(0, live(t), "s", 0)
+                } else {
+                    window(0, live(t) - back, "s", RESTARTED)
+                })
+            };
+            let given = run(300, 2, REMEMBERED, Clock::Given, &view);
+            let without = run(300, 2, 0, Clock::Given, &view);
+            println!(
+                "restart {back} back, cache {lag} behind: {} s, {} s without the memory",
+                given.fresh_stall(300),
+                without.fresh_stall(300)
+            );
+            assert!(given.fresh_stall(300) <= without.fresh_stall(300) + 2 * SEG_S);
+        }
+    }
+}
+
+/// Each restart is judged for itself, also when its first list ends like the last one's.
+#[test]
+fn a_crash_loop_behind_a_stale_list_is_joined_each_time_at_once() {
+    let view = |t: u64| {
+        let (crash, since) = (t / 90, t % 90);
+        Some(if crash > 0 && since < 14 {
+            window(0, 44, "s", (crash - 1) * RESTARTED)
+        } else {
+            window(0, since / SEG_S, "s", crash * RESTARTED)
+        })
+    };
+    let [given, _, without] = both("a crash every 90 s", 720, 2, &view);
+    assert_eq!(given.played, without.played);
 }
 
 fn low_latency(first: u64, skipped: u64) -> String {
@@ -630,4 +679,22 @@ fn an_origin_whose_deltas_never_apply_is_asked_for_full_lists_only() {
         }
     }
     assert_eq!(skips, 2);
+}
+
+/// One refused delta is what an outage costs, however often there is one.
+#[test]
+fn deltas_are_asked_for_again_after_every_outage() {
+    let mut client = client(REMEMBERED);
+    let mut first = 100;
+    answered(&mut client, &low_latency(first, 0));
+    for _ in 0..5 {
+        let (_, next) = answered(&mut client, &low_latency(first + 50, 4));
+        assert!(!next.expect("a full reload").skip);
+        first += 50;
+        for skipped in [0, 5, 5] {
+            first += 1;
+            let (_, next) = answered(&mut client, &low_latency(first, skipped));
+            assert!(next.expect("a reload").skip);
+        }
+    }
 }

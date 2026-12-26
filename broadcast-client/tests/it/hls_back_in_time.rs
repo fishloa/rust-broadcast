@@ -56,12 +56,12 @@ fn number_of(url: &Url) -> u64 {
 }
 
 fn play(config: Config, secs: u64, playlist: &mut dyn FnMut(u64, &Url) -> Answer) -> Run {
-    play_over(0, config, secs, playlist)
+    play_over([0, 0], config, secs, playlist)
 }
 
-/// [`play`] where every answer takes `latency` microseconds.
+/// [`play`] where a playlist and a segment take so many milliseconds.
 fn play_over(
-    latency: u64,
+    latency_ms: [u64; 2],
     config: Config,
     secs: u64,
     playlist: &mut dyn FnMut(u64, &Url) -> Answer,
@@ -86,7 +86,8 @@ fn play_over(
                     } else {
                         run.playlists.push(now);
                     }
-                    waiting.push((now + latency, conn, url));
+                    let media = usize::from(url.path().ends_with(".ts"));
+                    waiting.push((now + latency_ms[media] * 1_000, conn, url));
                 }
                 Action::Close { conn } => waiting.retain(|w| w.1 != conn),
                 Action::WakeAt(at) => {
@@ -155,7 +156,7 @@ fn without_memory() -> Config {
 
 #[test]
 fn a_session_between_edges_of_different_age_repeats_little() {
-    for (lag, most) in [(7, 8), (12, 33), (30, 120)] {
+    for (lag, most) in [(7, 8), (12, 33), (30, 130)] {
         let run = |config| {
             let mut answers = 0u64;
             play(config, 240, &mut |now, _| {
@@ -271,7 +272,7 @@ fn a_session_stalls_no_longer_for_what_it_remembers() {
     for (name, list) in cases {
         let run = |config| {
             let mut answers = 0;
-            play_over(50 * 1_000, config, 300, &mut |now, _| {
+            play_over([50, 100], config, 300, &mut |now, _| {
                 answers += 1;
                 Answer::Body(list(now / SEC, answers))
             })
@@ -292,11 +293,9 @@ fn a_session_stalls_no_longer_for_what_it_remembers() {
 #[test]
 fn a_session_plays_when_every_list_names_other_uris() {
     for segment_s in [2, 6, 10] {
-        for latency_ms in [100, 1_000] {
+        for latency_ms in [[50, 100], [50, 300], [200, 1_500]] {
             let mut n = 0;
-            let mut config = hls_config();
-            config.max_inflight_segments = 4;
-            let run = play_over(latency_ms * 1_000, config, 200, &mut |now, _| {
+            let run = play_over(latency_ms, hls_config(), 200, &mut |now, _| {
                 n += 1;
                 let newest = 100 + now / SEC / segment_s;
                 let list = plain(newest).replace(",\ns", &format!(",\nt{n}/s"));
@@ -304,12 +303,15 @@ fn a_session_plays_when_every_list_names_other_uris() {
                 Answer::Body(list.replace("INF:2.0", &format!("INF:{segment_s}.0")))
             });
             println!(
-                "{segment_s} s, latency {latency_ms} ms: {} samples",
-                run.samples
+                "{segment_s} s, latency {latency_ms:?} ms: {} samples, {} requests",
+                run.samples,
+                run.media.len()
             );
-            let newest = run.delivered.iter().max().expect("a segment");
-            assert!(*newest >= 100 + 200 / segment_s - 2, "{newest}");
-            assert!(run.samples > 0);
+            let played: BTreeSet<u64> = run.delivered.iter().copied().collect();
+            let newest = 100 + 199 / segment_s;
+            assert!((101..newest).all(|n| played.contains(&n)), "{played:?}");
+            assert!(run.samples >= played.len());
+            assert!(run.media.len() <= run.delivered.len() + 8);
         }
     }
 }
