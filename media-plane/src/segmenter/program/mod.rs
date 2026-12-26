@@ -1846,7 +1846,7 @@ impl ProgramSegmenter {
             self.push_placed(track_id, sample);
             return;
         };
-        if self.timeline.watches(track_id) {
+        if self.leads(track_id) {
             self.ingest_watched(track_id, sample, timescale);
         } else {
             if self.anchor.is_none()
@@ -1862,6 +1862,16 @@ impl ProgramSegmenter {
         for (track, sample) in self.realign.settled() {
             self.push_placed(track, sample);
         }
+    }
+
+    /// Whether `track_id` decides for the programme that the timeline jumps:
+    /// the first of the watched tracks, so that two video tracks which jump
+    /// together are one jump.
+    fn leads(&self, track_id: TrackId) -> bool {
+        self.published_tracks
+            .iter()
+            .find(|t| self.timeline.watches(t.track_id))
+            .is_some_and(|t| t.track_id == track_id)
     }
 
     /// Keep the internal-timeline to source-90kHz mapping anchored (issue

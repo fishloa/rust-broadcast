@@ -1680,6 +1680,44 @@ pub(crate) mod segmenter_tests {
         );
     }
 
+    /// Two video tracks jump together: one jump, one mark, also when each is
+    /// read in a `pump` of its own.
+    #[test]
+    fn two_video_tracks_that_jump_together_are_one_mark() {
+        let trunk = Trunk::new(TrunkConfig::for_test().with_segment_capacity(nz(16)));
+        let writer = trunk.writer().expect("writer");
+        let tracks = [TrackId::new(1), TrackId::new(2)];
+        writer.set_tracks(tracks.map(track_spec).to_vec());
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        let mut cursor = trunk.subscribe_segments();
+        for start in [0, 1_000 * i64::from(GOP)] {
+            for frame in 0..GOP {
+                for track in tracks {
+                    let mut sample = sample_at(frame, frame == 0);
+                    if let Some(timing) = sample.timing.as_mut() {
+                        timing.shift(start * i64::from(FRAME_DUR));
+                    }
+                    writer.publish(track, RetentionClass::Timed, sample);
+                    segmenter.pump(
+                        ProgramId::new(0),
+                        &trunk,
+                        &mut Vec::new(),
+                        &NO_SIBLINGS,
+                        stage::Instant::ZERO,
+                    );
+                }
+            }
+        }
+        segmenter.flush(stage::Instant::ZERO);
+        let marks: Vec<bool> = std::iter::from_fn(|| cursor.poll())
+            .filter_map(|item| match item {
+                crate::trunk::SegmentCursorItem::Segment(entry) => Some(entry.discontinuous),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, [false, true]);
+    }
+
     #[test]
     fn a_break_before_the_first_sample_marks_nothing() {
         assert_eq!(

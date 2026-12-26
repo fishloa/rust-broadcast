@@ -120,7 +120,7 @@ pub(crate) struct EventIngest {
 /// timeline. The session also reports a new connection, a DASH Period boundary, and samples it had
 /// to skip, after which the timeline may go on where it was.
 ///
-/// A report is a jump when the programme's watched track (video, or its first audio track) then
+/// A report is a jump when the programme's leading track (video, or its first audio track) then
 /// moves by more than the thresholds the segmenter finds an unreported jump with. The segmenter
 /// allows a forward step for the time that passed, because lost media looks the same; the report
 /// settles that, so no time is allowed here.
@@ -131,6 +131,9 @@ struct ReportedJumps {
 
 struct ProgramJumps {
     detector: transmux::JumpDetector,
+    /// The first of the tracks the detector watches: two video tracks that jump together are one
+    /// jump.
+    lead: Option<TrackId>,
     reported: Option<Report>,
 }
 
@@ -160,14 +163,14 @@ impl ReportedJumps {
         self.programs
             .retain(|number, _| by_program.contains_key(number));
         for (number, specs) in by_program {
-            self.programs
-                .entry(number)
-                .or_insert_with(|| ProgramJumps {
-                    detector: transmux::JumpDetector::new(Some(self.thresholds)),
-                    reported: None,
-                })
-                .detector
-                .on_tracks(&specs);
+            let program = self.programs.entry(number).or_insert_with(|| ProgramJumps {
+                detector: transmux::JumpDetector::new(Some(self.thresholds)),
+                lead: None,
+                reported: None,
+            });
+            program.detector.on_tracks(&specs);
+            let ids = specs.iter().map(|s| s.track_id);
+            program.lead = ids.filter(|id| program.detector.watches(*id)).min();
         }
     }
 
@@ -185,7 +188,7 @@ impl ReportedJumps {
         let Some(pts) = sample.timing.and_then(|t| t.pts()) else {
             return false;
         };
-        if !program.detector.watches(spec.track_id) {
+        if program.lead != Some(spec.track_id) {
             return false;
         }
         let jumped = program
