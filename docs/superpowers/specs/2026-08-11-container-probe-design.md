@@ -3,7 +3,7 @@
 **Date:** 2026-08-11
 **Status:** approved
 **Relation:** sub-project 1 of two. Sub-project 2 is
-[linear channel playout (#748)](2026-08-11-linear-playout-design.md), whose
+[linear channel playout (#748)](../../history/specs/2026-08-11-linear-playout-design.md), whose
 `FileReader` consumes this crate. Build this first.
 
 Robust, fast container-format detection over a byte prefix. A new workspace
