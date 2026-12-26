@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `dvb_ta::StreamEventPayload` writes its three `reserved_zero_future_use` bits as 0 (ETSI TS 103 752-1 §6.3.1); they were written as 1. A payload with ones in them is read as before (#5286).
+
 ## [9.2.0] - 2026-12-08
 ### Changed
 

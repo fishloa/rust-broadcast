@@ -106,8 +106,8 @@ fn stream_event_payload_serialize_output_always_reparses_equal() {
 /// round-trip invariant; no typed field preserves them).
 #[test]
 fn stream_event_payload_trailing_dvb_data_round_trips_byte_exact() {
-    // DVB_data_length=2: flags (reserved 111, event_type 1, timeline 0) + 1 byte.
-    let mut wire = vec![0x02, 0xF0, 0x00, 0x00];
+    // DVB_data_length=2: flags (reserved 000, event_type 1, timeline 0) + 1 byte.
+    let mut wire = vec![0x02, 0x10, 0x00, 0x00];
     let name = b"dvb://1.2.3/x";
     wire.push(name.len() as u8);
     wire.extend_from_slice(name);
