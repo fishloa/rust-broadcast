@@ -76,13 +76,16 @@ impl Source {
 enum Event {
     Sample(i64, TrackId, Sample),
     Add(i64, Box<TrackSpec>),
+    Update(i64, Box<TrackSpec>),
     Remove(i64, u32),
 }
 
 impl Event {
     fn at(&self) -> i64 {
         match self {
-            Self::Sample(at, ..) | Self::Add(at, _) | Self::Remove(at, _) => *at,
+            Self::Sample(at, ..) | Self::Add(at, _) | Self::Update(at, _) | Self::Remove(at, _) => {
+                *at
+            }
         }
     }
 }
@@ -95,13 +98,8 @@ fn capture(path: &str) -> Collected {
     media_from_ts(&test_fixtures::read(path)).expect("a capture")
 }
 
-/// The segments of `events`, which start with [`VIDEO`] and [`AUDIO`].
-fn segment(
-    specs: Vec<TrackSpec>,
-    policy: SegmentCutPolicy,
-    mut events: Vec<Event>,
-) -> Vec<SegmentOut> {
-    let mut seg = StreamingTsHlsSegmenter::new(
+fn segmenter(specs: Vec<TrackSpec>, policy: SegmentCutPolicy) -> StreamingTsHlsSegmenter {
+    StreamingTsHlsSegmenter::new(
         specs,
         Duration::from_secs(2),
         usize::MAX,
@@ -109,24 +107,33 @@ fn segment(
         test_harness::limits::ts_hls_timings().with_catch_up_hold(Duration::from_secs(1)),
     )
     .expect("segmenter")
-    .with_cut_policy(policy);
-    events.sort_by_key(Event::at);
+    .with_cut_policy(policy)
+}
+
+/// Feeds `events` in the order of their times.
+fn run(seg: &mut StreamingTsHlsSegmenter, events: Vec<Event>) -> Vec<SegmentOut> {
     let mut out = Vec::new();
-    for event in events {
-        match event {
-            Event::Sample(_, track, sample) => feed(&mut seg, track, sample),
-            Event::Add(_, spec) => seg.add_track(*spec).expect("add"),
-            Event::Remove(_, id) => Stage::feed(
-                &mut seg,
-                MuxInput::TrackRemoved {
-                    track: TrackId::new(id),
-                },
-                Instant::ZERO,
-            )
-            .expect("remove"),
-        }
-        out.extend(drain(&mut seg));
+    for event in sorted(events) {
+        let input = match event {
+            Event::Sample(_, track, sample) => {
+                feed(seg, track, sample);
+                out.extend(drain(seg));
+                continue;
+            }
+            Event::Add(_, spec) | Event::Update(_, spec) => MuxInput::Track(spec),
+            Event::Remove(_, id) => MuxInput::TrackRemoved {
+                track: TrackId::new(id),
+            },
+        };
+        Stage::feed(seg, input, Instant::ZERO).expect("a track change");
     }
+    out
+}
+
+/// The segments of `events`, which start with `specs`.
+fn segment(specs: Vec<TrackSpec>, policy: SegmentCutPolicy, events: Vec<Event>) -> Vec<SegmentOut> {
+    let mut seg = segmenter(specs, policy);
+    let mut out = run(&mut seg, events);
     finish(&mut seg);
     out.extend(drain(&mut seg));
     out
@@ -326,6 +333,8 @@ fn a_replaced_audio_track_leaves_the_video_alone() {
         assert_eq!(marks(&out).len(), 1, "{codec:#x}");
         assert_continuity(&out);
         let pmts = pmts(&out);
+        let change = marks(&out)[0];
+        assert!(pmts[..change].iter().all(|p| *p == pmts[0]), "{pmts:x?}");
         let last = pmts.last().expect("segments");
         assert_eq!(last.len(), 2, "{last:x?}");
         assert_eq!(last[0], (0x1B, 0x100));
@@ -379,7 +388,7 @@ fn a_restarted_source_is_one_discontinuity() {
         // The removals come first, as a new set is told as a whole.
         let rank = |e: &Event| match e {
             Event::Remove(..) => 0,
-            Event::Add(..) => 1,
+            Event::Add(..) | Event::Update(..) => 1,
             Event::Sample(..) => 2,
         };
         events.sort_by_key(|e| (e.at(), rank(e)));
@@ -446,4 +455,233 @@ fn an_added_audio_track_starts_beside_the_video() {
     let video = assert_in_step(&of(0), &source, [VIDEO, VIDEO], 0);
     let audio = assert_in_step(&of(1), &source, [AUDIO, AUDIO], 7_300);
     assert!((audio - video).abs() <= 60, "{audio} {video}");
+}
+
+/// Both tracks of `ts/h264-aac.ts` as `VIDEO` and `AUDIO`.
+fn main_sources() -> (Source, Source) {
+    let media = capture("ts/h264-aac.ts");
+    let video = Source::new(&media, true, VIDEO);
+    (video, Source::new(&media, false, AUDIO))
+}
+
+fn renamed(source: &Source, id: u32) -> Source {
+    let mut spec = source.spec.clone();
+    spec.track_id = TrackId::new(id);
+    Source {
+        spec,
+        samples: source.samples.clone(),
+    }
+}
+
+/// `events` delivered `late` milliseconds later than they are played.
+fn late(events: Vec<Event>, late: i64) -> Vec<Event> {
+    let shift = |event| match event {
+        Event::Sample(at, id, sample) => Event::Sample(at + late, id, sample),
+        other => other,
+    };
+    events.into_iter().map(shift).collect()
+}
+
+/// The decode times of the wanted kind over the whole output.
+fn all(segments: &[SegmentOut], video: bool) -> Vec<i64> {
+    let kind = usize::from(!video);
+    times(segments)
+        .into_iter()
+        .flat_map(|t| t[kind].clone())
+        .collect()
+}
+
+fn sorted(mut events: Vec<Event>) -> Vec<Event> {
+    events.sort_by_key(Event::at);
+    events
+}
+
+/// How late a track is delivered does not matter: its times say that it is on
+/// the timeline that was played, also when its own first sample is older than
+/// all that the new video has.
+#[test]
+fn a_new_audio_track_that_comes_late_stays_in_step() {
+    let (v1, a1) = main_sources();
+    let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
+    for change in [5_000, 5_300] {
+        for behind in [900, 1_300, 2_500] {
+            let mut events = v1.play(0, change);
+            events.extend(late(a1.play(0, change - behind), behind));
+            for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
+                events.push(Event::Remove(change, old));
+                events.push(Event::Add(change, Box::new(new.spec.clone())));
+            }
+            events.extend(v2.play(change, 14_000));
+            events.extend(late(a2.play(change, 14_000), behind));
+            let specs = vec![v1.spec.clone(), a1.spec.clone()];
+            let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+            let source = sorted([v2.play(change, 14_000), a2.play(change, 14_000)].concat_events());
+            let video = assert_in_step(&all(&out, true), &source, [NEW_VIDEO; 2], 6_000);
+            let audio = assert_in_step(&all(&out, false), &source, [NEW_AUDIO; 2], change);
+            assert!((audio - video).abs() <= 60, "{behind}: {audio} {video}");
+        }
+    }
+}
+
+trait Concat {
+    fn concat_events(self) -> Vec<Event>;
+}
+
+impl<const N: usize> Concat for [Vec<Event>; N] {
+    fn concat_events(self) -> Vec<Event> {
+        self.into_iter().flatten().collect()
+    }
+}
+
+/// A new clock and new ids: the output goes on where it was, not at the new
+/// time.
+#[test]
+fn a_new_clock_does_not_move_the_output() {
+    let (v1, _) = main_sources();
+    let v2 = renamed(&v1, NEW_VIDEO);
+    let mut events = v1.play(0, 5_000);
+    events.push(Event::Remove(5_000, VIDEO));
+    events.push(Event::Add(5_000, Box::new(v2.spec.clone())));
+    for event in v2.play(5_000, 9_000) {
+        if let Event::Sample(at, id, mut sample) = event {
+            let timing = sample.timing.as_mut().expect("timing");
+            timing.shift(v2.ticks(3_600_000));
+            events.push(Event::Sample(at, id, sample));
+        }
+    }
+    let out = segment(vec![v1.spec.clone()], SegmentCutPolicy::AnyRap, events);
+    let video = all(&out, true);
+    let steps = video.windows(2).map(|w| w[1] - w[0]);
+    assert!(steps.max().expect("frames") < 200, "{video:?}");
+}
+
+/// The audio encoder restarts: what it repeats is left out, and what it lost
+/// stays a gap, so what follows is in step, and so is what came before.
+#[test]
+fn replaced_audio_may_overlap_or_leave_a_gap() {
+    let (v1, a1) = main_sources();
+    let a2 = renamed(&a1, NEW_AUDIO);
+    for resumes in [4_900, 5_900] {
+        let mut events = v1.play(0, 14_000);
+        events.extend(a1.play(0, 5_300));
+        events.push(Event::Remove(5_300, AUDIO));
+        events.push(Event::Add(5_300, Box::new(a2.spec.clone())));
+        let again = a2.play(resumes, 14_000).into_iter().map(|e| match e {
+            Event::Sample(at, id, sample) => Event::Sample(at.max(5_300), id, sample),
+            other => other,
+        });
+        events.extend(again);
+        let specs = vec![v1.spec.clone(), a1.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        let from = resumes.max(5_300);
+        let source =
+            sorted([v1.play(0, 14_000), a1.play(0, 5_300), a2.play(from, 14_000)].concat_events());
+        let video = assert_in_step(&all(&out, true), &source, [VIDEO; 2], 0);
+        let audio = assert_in_step(&all(&out, false), &source, [AUDIO, NEW_AUDIO], 0);
+        assert!((audio - video).abs() <= 60, "{resumes}: {audio} {video}");
+    }
+}
+
+/// The same id again, after a while without: it starts with a key frame.
+#[test]
+fn a_video_track_that_comes_back_starts_with_a_key_frame() {
+    let (v1, a1) = main_sources();
+    let mut events = v1.play(0, 5_300);
+    events.push(Event::Remove(5_300, VIDEO));
+    events.push(Event::Add(7_300, Box::new(v1.spec.clone())));
+    events.extend(v1.play(7_300, 14_000));
+    events.extend(a1.play(0, 14_000));
+    let specs = vec![v1.spec.clone(), a1.spec.clone()];
+    let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+    assert_continuity(&out);
+    let source = sorted([v1.play(8_000, 14_000), a1.play(0, 14_000)].concat_events());
+    let video = assert_in_step(&all(&out, true), &source, [VIDEO; 2], 8_000);
+    let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 0);
+    assert!((audio - video).abs() <= 60, "{audio} {video}");
+}
+
+/// What every segment is stated to last adds up to what its media lasts, also
+/// where audio goes ahead of the new video, and where the video goes while a cut
+/// waits for its audio.
+#[test]
+fn stated_durations_add_up_over_a_change() {
+    let (v1, a1) = main_sources();
+    let (v2, a2) = (
+        renamed(&v1, NEW_VIDEO),
+        Source::new(&capture("ts/dolby/ac3.ts"), false, NEW_AUDIO),
+    );
+    let ahead = {
+        let mut events = v1.play(0, 5_300);
+        events.extend(a1.play(0, 5_300));
+        for (old, new) in [(VIDEO, &v2), (AUDIO, &a2)] {
+            events.push(Event::Remove(5_300, old));
+            events.push(Event::Add(5_300, Box::new(new.spec.clone())));
+            events.extend(new.play(5_300, 14_000));
+        }
+        events
+    };
+    let waiting = {
+        let mut events = v1.play(0, 4_100);
+        events.push(Event::Remove(4_100, VIDEO));
+        events.extend(late(a1.play(0, 14_000), 500));
+        events
+    };
+    for (name, events) in [("ahead", ahead), ("waiting", waiting)] {
+        let specs = vec![v1.spec.clone(), a1.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        let mut at = 0;
+        for (index, (segment, [video, audio])) in out.iter().zip(times(&out)).enumerate() {
+            let first = video.iter().chain(&audio).min().expect("media") - 100;
+            assert!(
+                (first - at).abs() < 120,
+                "{name}: segment {index} at {first}, not {at}"
+            );
+            let lasts = crate::ts_hls_stage::duration(segment);
+            at += i64::try_from(lasts.as_millis()).expect("fits");
+        }
+    }
+}
+
+/// An audio track that is gone has no more audio to wait for.
+#[test]
+fn a_cut_does_not_wait_for_audio_that_is_gone() {
+    let (v1, a1) = main_sources();
+    let specs = vec![v1.spec.clone(), a1.spec.clone()];
+    let mut events = v1.play(0, 8_040);
+    events.extend(a1.play(0, 6_500));
+    events.push(Event::Remove(6_500, AUDIO));
+    let mut seg = segmenter(specs, SegmentCutPolicy::AnyRap);
+    let mut out = run(&mut seg, events);
+    out.extend(drain(&mut seg));
+    let video: usize = times(&out).iter().map(|t| t[0].len()).sum();
+    assert_eq!(video, v1.play(0, 8_000).len(), "cut at the key frame");
+}
+
+/// Another codec under the same id is another track: the open segment keeps the
+/// old one.
+#[test]
+fn another_codec_under_the_same_id_is_one_discontinuity() {
+    let (v1, a1) = main_sources();
+    let ac3 = Source::new(&capture("ts/dolby/ac3.ts"), false, AUDIO);
+    let mpeg2 = Source::new(&capture("ts/legacy/mpeg2-mp2.ts"), true, VIDEO);
+    for (new, kept) in [(&ac3, &v1), (&mpeg2, &a1)] {
+        let old = if new.spec.config.is_video() { &v1 } else { &a1 };
+        let mut events = kept.play(0, 14_000);
+        events.extend(old.play(0, 5_300));
+        events.push(Event::Update(5_300, Box::new(new.spec.clone())));
+        events.extend(new.play(5_300, 14_000));
+        let specs = vec![v1.spec.clone(), a1.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        assert_eq!(marks(&out).len(), 1);
+        assert_continuity(&out);
+        let change = marks(&out)[0];
+        let pmts = pmts(&out);
+        assert!(pmts[..change].iter().all(|p| *p == pmts[0]), "{pmts:x?}");
+        assert_ne!(pmts[change], pmts[0]);
+        assert!(pmts[change..].iter().all(|p| *p == pmts[change]));
+        let source = sorted([kept.play(0, 14_000), new.play(6_500, 14_000)].concat_events());
+        let video = assert_in_step(&all(&out, true), &source, [VIDEO; 2], 6_500);
+        let audio = assert_in_step(&all(&out, false), &source, [AUDIO; 2], 6_500);
+        assert!((audio - video).abs() <= 60, "{audio} {video}");
+    }
 }

@@ -85,7 +85,7 @@ use broadcast_core::stage;
 
 use broadcast_common::clock33::PTS_TIMESCALE;
 use broadcast_core::ids::TrackId;
-use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
+use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_core::units::MILLIS_PER_SEC;
 
 use crate::ingress::ProgramId;
@@ -806,10 +806,10 @@ impl AnySegmenter {
         !gone.is_empty()
     }
 
-    fn has_video(&self) -> bool {
+    fn awaits_video(&self) -> bool {
         match self {
             AnySegmenter::Fmp4(_) => false,
-            AnySegmenter::Ts(seg) => seg.tracks().any(|t| t.config.is_video()),
+            AnySegmenter::Ts(seg) => seg.awaits_video(),
         }
     }
 
@@ -1006,6 +1006,8 @@ pub struct ProgramSegmenter {
     pub(crate) timeline: transmux::JumpDetector,
     /// Places the first samples of a rebuilt fMP4 segmenter's tracks.
     starts: Option<track_starts::TrackStarts>,
+    /// The timeline the source is on, as far as it was played.
+    played: Option<track_starts::Played>,
     /// Wall-clock origin for delivery times passed to the detector.
     pub(crate) ingest_origin: stage::Instant,
     /// Start-gate (Apple authoring 7.4 MUST: segments start on a sync/IDR
@@ -1316,6 +1318,11 @@ impl ProgramSegmenter {
                     self.config.limits.start_gate_max_video_dropped
                 );
             } else if !opens_gate {
+                // The TS segmenter drops what comes before the key frame of a
+                // new video itself, and reads the source's clock in it.
+                let passes_on =
+                    self.gate_video_only && matches!(self.config.container, Container::MpegTs);
+                let mut passed = None;
                 self.start_gate_dropped += 1;
                 if is_video_sample {
                     self.start_gate_video_dropped += 1;
@@ -1329,7 +1336,9 @@ impl ProgramSegmenter {
                         && timescale.is_some_and(|timescale| {
                             self.idr_wait.observe_dropped(&sample, timescale)
                         });
-                    if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
+                    if passes_on {
+                        passed = Some(sample);
+                    } else if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
                         self.hold_for_fallback(is_video_sample, track_id, sample);
                     }
                     if tripped {
@@ -1352,7 +1361,7 @@ impl ProgramSegmenter {
                 } else if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
                     self.hold_for_fallback(false, track_id, sample);
                 }
-                return None;
+                return passed;
             }
             self.start_gate_open = true;
             self.gate_video_only = false;
@@ -1599,6 +1608,7 @@ impl ProgramSegmenter {
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
             starts: None,
+            played: None,
             ingest_origin: now,
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -1766,6 +1776,10 @@ impl ProgramSegmenter {
                 }
             } else if matches!(item, SampleCursorItem::Discontinuity) {
                 self.reported_break = true;
+                self.played = None;
+                if let AnySegmenter::Ts(seg) = &mut self.seg {
+                    seg.leave_timeline();
+                }
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
                     program = program.get(),
@@ -1922,6 +1936,7 @@ impl ProgramSegmenter {
     /// Start the track beside the others when `sample` is its first one in a
     /// rebuilt segmenter; the renditions follow the track that leads.
     fn place_start(&mut self, track_id: TrackId, sample: &Sample) {
+        self.note_played(track_id, sample);
         let Some(starts) = self.starts.as_mut() else {
             return;
         };
@@ -1932,7 +1947,7 @@ impl ProgramSegmenter {
         let Some(timescale) = seg.track_timescale(track_id) else {
             return;
         };
-        let start = starts.place(track_id, timescale, sample);
+        let start = starts.place(track_id, timescale, sample, self.played);
         if starts.is_done() {
             self.starts = None;
         }
@@ -1951,6 +1966,26 @@ impl ProgramSegmenter {
         if self.leads(track_id) {
             self.start_renditions(start);
         }
+    }
+
+    fn note_played(&mut self, track_id: TrackId, sample: &Sample) {
+        let AnySegmenter::Fmp4(seg) = &self.seg else {
+            return;
+        };
+        let (Some(timescale), Some(timing)) = (seg.track_timescale(track_id), sample.timing) else {
+            return;
+        };
+        let Some(dts) = timing.dts() else {
+            return;
+        };
+        let ns = |ticks| rescale_i64(ticks, timescale, Timescale::NANOS, Rounding::Nearest);
+        let end = dts.saturating_add(i64::from(timing.duration().unwrap_or(0)));
+        let leads = self.leads(track_id);
+        let apart = self.config.timeline_jump.map(|jump| jump.forward_slack);
+        let apart = apart.map_or(i64::MAX, |slack| {
+            i64::try_from(slack.as_nanos()).unwrap_or(i64::MAX)
+        });
+        track_starts::Played::extend(&mut self.played, ns(dts), ns(end), leads, apart);
     }
 
     fn start_renditions(&mut self, start: Duration) {
@@ -1979,6 +2014,7 @@ impl ProgramSegmenter {
     /// so nothing is also stamped on the segment that closes at the seam.
     /// `source` is where the new timeline starts in the source.
     fn record_break(&mut self, source: i64, timescale: Timescale) {
+        self.played = None;
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
@@ -2004,11 +2040,8 @@ impl ProgramSegmenter {
     /// Keep `sample` for the IDR-fallback replay: collection starts at the
     /// first non-IDR sync sample of a video track and takes every sample after
     /// it, so the replay opens on the oldest random-access point the wait saw.
-    /// Nothing is kept while the other tracks play on: a replay would be
-    /// behind them.
     fn hold_for_fallback(&mut self, is_video: bool, track_id: TrackId, sample: Sample) {
-        let replays = !self.gate_video_only;
-        if !replays || (self.idr_hold.is_empty() && !(is_video && sample.flags.is_sync)) {
+        if self.idr_hold.is_empty() && !(is_video && sample.flags.is_sync) {
             return;
         }
         self.idr_hold_bytes = self.idr_hold_bytes.saturating_add(sample.data.len());
@@ -2108,7 +2141,6 @@ impl ProgramSegmenter {
         let mut admitted = false;
         if is_ts && self.gap.is_none() {
             admitted = self.seg.retain_tracks(&new_specs);
-            let had_video = self.seg.has_video();
             for spec in &new_specs {
                 admitted |= match self.seg.update_track(spec, events) {
                     Ok(transmux::UpdateTrackOutcome::Unchanged) => false,
@@ -2118,8 +2150,9 @@ impl ProgramSegmenter {
                     Ok(_) => true,
                 };
             }
-            if admitted && !had_video && self.seg.has_video() {
-                self.rearm_start_gate(self.start_gate_open || self.gate_video_only);
+            let waits = self.gate_video_only && !self.start_gate_open;
+            if admitted && !waits && (self.seg.awaits_video() || !self.start_gate_open) {
+                self.rearm_start_gate(self.anchor.is_some());
             }
         }
 

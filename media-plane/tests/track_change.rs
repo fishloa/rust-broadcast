@@ -52,6 +52,10 @@ struct Change {
     new_video: bool,
     new_audio: bool,
     jump_ms: i64,
+    /// Whether the video jumps too.
+    video_jumps: bool,
+    /// For how long before the change there is no audio.
+    silent_ms: i64,
     /// How much later than the video the audio arrives.
     audio_late_ms: i64,
 }
@@ -61,6 +65,8 @@ const NOTHING: Change = Change {
     new_video: false,
     new_audio: false,
     jump_ms: 0,
+    video_jumps: true,
+    silent_ms: 0,
     audio_late_ms: 0,
 };
 
@@ -86,7 +92,11 @@ fn source(change: Change) -> Vec<Item> {
         for ticks in (0..LENGTH_MS * scale / 1000).step_by(usize::try_from(step).expect("fits")) {
             let played_ms = ticks * 1000 / scale;
             let after = played_ms >= change.at_ms;
-            let jump = if after { change.jump_ms } else { 0 };
+            let jumps = after && (change.video_jumps || !video);
+            let jump = if jumps { change.jump_ms } else { 0 };
+            if !video && (change.at_ms - change.silent_ms..change.at_ms).contains(&played_ms) {
+                continue;
+            }
             let dts = ticks + (BASE_MS + jump) * scale / 1000;
             let id = match (video, after) {
                 (true, true) if change.new_video => NEW_VIDEO,
@@ -306,7 +316,15 @@ fn is_in_step(audio: i64, video: i64) -> bool {
 #[test]
 fn a_replaced_track_stays_in_step_in_fmp4() {
     for (new_video, new_audio) in [(true, false), (false, true), (true, true)] {
-        for (at_ms, audio_late_ms) in [(8_000, 0), (8_300, 0), (8_300, 600), (8_300, -600)] {
+        for (at_ms, audio_late_ms) in [
+            (8_000, 0),
+            (8_000, 1_300),
+            (8_300, 0),
+            (8_300, 600),
+            (8_300, 1_300),
+            (8_300, 2_500),
+            (8_300, -600),
+        ] {
             let change = Change {
                 at_ms,
                 new_video,
@@ -370,6 +388,45 @@ fn an_audio_rendition_follows_the_video_over_a_jump() {
                 assert_rendition(&video, &audio, &format!("{change:?}"));
             }
         }
+    }
+}
+
+/// The audio ends a while before the jump: what follows the jump is where the
+/// source has it beside the video, and not where the audio ended.
+#[test]
+fn an_audio_rendition_is_in_step_after_a_jump_that_follows_silence() {
+    for jump_ms in [-8_000, 8_000] {
+        let change = Change {
+            jump_ms,
+            silent_ms: 700,
+            ..NOTHING
+        };
+        let (video, audio) = serve(change, true, Duration::ZERO);
+        let from = marks(&video)[0];
+        for (video, audio) in video[from..].iter().zip(&audio[from..]) {
+            let (a, v) = (audio.behind(false), video.behind(true));
+            let (a, v) = (a.expect("audio"), v.expect("video"));
+            assert!(is_in_step(a, v), "{jump_ms}: {a} {v}");
+        }
+    }
+}
+
+/// The clock of the audio alone starts again: the audio goes on where it was.
+#[test]
+fn an_audio_rendition_goes_on_when_only_its_clock_goes_back() {
+    let change = Change {
+        jump_ms: -3_600_000,
+        video_jumps: false,
+        ..NOTHING
+    };
+    let (video, audio) = serve(change, true, Duration::ZERO);
+    assert!(marks(&video).is_empty() && marks(&audio).is_empty());
+    let played: usize = audio.iter().map(|s| s.samples.len()).sum();
+    assert_eq!(played, source(change).iter().filter(|i| !i.video).count());
+    for (video, audio) in video.iter().zip(&audio) {
+        let (a, v) = (audio.behind(false), video.behind(true));
+        let (a, v) = (a.expect("audio"), v.expect("video"));
+        assert!(is_in_step(a, v), "{a} {v}");
     }
 }
 

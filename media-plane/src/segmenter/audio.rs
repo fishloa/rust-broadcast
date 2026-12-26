@@ -574,9 +574,6 @@ impl AudioFollower {
     /// audio parts as soon as the audio reaches each boundary.
     pub fn on_part_cuts(&mut self, cuts: Vec<PartCutReady>, leaders: &LeaderDurations) {
         self.cuts.extend(cuts);
-        if self.leader_played_on() {
-            self.release_ahead();
-        }
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -804,6 +801,71 @@ mod follower_tests {
             1,
             "no segment was published for an unanchored follower"
         );
+    }
+
+    /// Audio of a second a sample, on a clock of seconds, behind a leader that
+    /// has cut its first segment at zero.
+    fn following(limits: AudioFollowerLimits) -> (AudioFollower, TrackSpec) {
+        let mut spec = track_spec(TrackId::new(2));
+        spec.timescale = test_harness::values::timescale(1);
+        let mut follower = AudioFollower::try_new(
+            &spec,
+            &trunk(),
+            Duration::from_secs(4),
+            Duration::from_secs(1),
+            limits,
+            stage::Instant::ZERO,
+        )
+        .expect("follower");
+        let jump = transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Server);
+        follower.set_timeline_jump(Some(jump));
+        let first = PartCutReady {
+            msn: broadcast_hls::MediaSequence::new(1),
+            part_index: PartIndex::ZERO,
+            start_dts: 0,
+            timescale: spec.timescale,
+        };
+        follower.on_part_cuts(vec![first], &LeaderDurations::new());
+        (follower, spec)
+    }
+
+    fn second(at: i64) -> Sample {
+        Sample::new(vec![0; 4], Some(at), Some(at), Some(1), true).expect("timing")
+    }
+
+    /// Audio past a jump that the leader never tells of is held to the caller's
+    /// bound, and no further.
+    #[test]
+    fn audio_ahead_of_the_leader_is_held_to_the_bound() {
+        let bound = 3;
+        let limits = AudioFollowerLimits {
+            max_held_samples: bound,
+            ..test_limits()
+        };
+        let (mut follower, _) = following(limits);
+        follower.push(second(0), &LeaderDurations::new());
+        for (held, at) in (1_000..).take(bound).enumerate() {
+            follower.push(second(at), &LeaderDurations::new());
+            assert_eq!(follower.ahead.len(), held + 1);
+        }
+        follower.push(second(1_000 + 3), &LeaderDurations::new());
+        assert!(follower.ahead.is_empty());
+    }
+
+    /// A source that keeps breaking its clock leaves a bounded number of breaks
+    /// with a rendition whose audio never passes them.
+    #[test]
+    fn the_breaks_kept_are_bounded() {
+        let (mut follower, spec) = following(test_limits());
+        for seq in 2..1_000 {
+            follower.turn(Turn {
+                seq,
+                source: (0, spec.timescale),
+                decode: (i64::from(seq), spec.timescale),
+            });
+        }
+        assert_eq!(follower.turns.len(), TEST_MAX_QUEUED_CUTS);
+        assert_eq!(follower.turns.back().map(|t| t.seq), Some(999));
     }
 
     /// The init segment is handed out once, for the host to serve, and a
