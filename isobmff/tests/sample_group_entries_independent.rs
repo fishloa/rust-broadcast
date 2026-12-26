@@ -143,10 +143,17 @@ fn avss_layout_p33_5_4_7_2_2() {
     let small = AvcSubSequenceEntry::parse(&[0x00, 0x01, 0x00, 0x00, 0x00]).expect("avss");
     assert!(small.duration.is_none() && small.avg_bit_rate.is_none());
     assert_eq!(bytes_of(&small), [0x00, 0x01, 0x00, 0x00, 0x00]);
+    // One dependency, both flags off.
+    let one = [0x00, 0x02, 0x00, 0x00, 0x01, 0x01, 0x80, 0x00, 0x01];
+    let e = AvcSubSequenceEntry::parse(&one).expect("avss one dep");
+    assert_eq!(e.dependencies.len(), 1);
+    assert_eq!(e.dependencies[0].layer_number, 0x80);
+    assert_eq!(bytes_of(&e), one);
     check_entry(b"avss", &v, |e| matches!(e, SgpdEntry::Avss(_)));
     check_entry(b"avss", &[0x00, 0x01, 0x00, 0x00, 0x00], |e| {
         matches!(e, SgpdEntry::Avss(_))
     });
+    check_entry(b"avss", &one, |e| matches!(e, SgpdEntry::Avss(_)));
     // Flags and optional fields must agree: a flag without its field or a
     // field without its flag is refused instead of written short.
     let mut e = AvcSubSequenceEntry::new(1, 0);
@@ -400,6 +407,25 @@ fn nalm_layout_p104_10_2_2() {
     let e = NaluMapEntry::parse(&zero).expect("nalm rle 0");
     assert!(e.entries.is_empty());
     assert_eq!(bytes_of(&e), zero);
+    // rle=0: 0, 1 and 3 NAL units.
+    let flat0 = [bits(&[(0, 6), (0, 1), (0, 1)]), 0];
+    assert_eq!(
+        bytes_of(&NaluMapEntry::parse(&flat0).expect("nalm flat 0")),
+        flat0
+    );
+    let flat1 = [bits(&[(0, 6), (0, 1), (0, 1)]), 1, 0x00, 0x0A];
+    assert_eq!(
+        bytes_of(&NaluMapEntry::parse(&flat1).expect("nalm flat 1")),
+        flat1
+    );
+    let mut flat3 = vec![bits(&[(0, 6), (0, 1), (0, 1)]), 3];
+    for g in [1u16, 2, 3] {
+        flat3.extend_from_slice(&u16b(g));
+    }
+    assert_eq!(
+        bytes_of(&NaluMapEntry::parse(&flat3).expect("nalm flat 3")),
+        flat3
+    );
     check_entry(b"nalm", &v, |x| matches!(x, SgpdEntry::Nalm(_)));
     check_entry(b"nalm", &w, |x| matches!(x, SgpdEntry::Nalm(_)));
 }
@@ -532,6 +558,7 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
     }
     // B.4.2 (p137): tierCount(8), tierCount x { tierID(16), delta signed(16) }.
     for tiers in [
+        vec![],
         vec![(1u16, -1i16)],
         vec![(1, -32768), (2, 32767), (0xFFFF, 0)],
     ] {
@@ -561,6 +588,18 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
     let mut v = ((8 + box_body.len()) as u32).to_be_bytes().to_vec();
     v.extend_from_slice(b"vipr");
     v.extend_from_slice(&box_body);
+    // Empty box (8 bytes) and one view.
+    let empty = [0, 0, 0, 8, b'v', b'i', b'p', b'r'];
+    let e0 = ViewPriorityEntry::parse(&empty).expect("vipr empty");
+    assert!(e0.box_().views().is_empty());
+    assert_eq!(bytes_of(&e0), empty);
+    check_entry(b"vipr", &empty, |x| matches!(x, SgpdEntry::Vipr(_)));
+    let one = [
+        0, 0, 0, 14, b'v', b'i', b'p', b'r', 0x00, 0x05, 0x00, 0x00, 0x00, 0x09,
+    ];
+    let e1 = ViewPriorityEntry::parse(&one).expect("vipr one");
+    assert_eq!(e1.box_().views()[0].view_id, 5);
+    assert_eq!(bytes_of(&e1), one);
     let e = ViewPriorityEntry::parse(&v).expect("vipr");
     assert_eq!(e.encoded_len(), v.len());
     assert_eq!(e.box_().views().len(), 3);
@@ -707,6 +746,17 @@ fn gpp_layouts_tables_9_1_and_9_2() {
     );
     assert_eq!(bytes_of(&e), w);
     check_entry(b"avcb", &w, |x| matches!(x, SgpdEntry::Avcb(_)));
+    // Three points, each field distinct.
+    let mut three = vec![0, 3];
+    for p in 0..3u32 {
+        for f in 0..5u32 {
+            three.extend_from_slice(&u32b(0x0100 * (p + 1) + f + 1));
+        }
+    }
+    let e = VideoHrdSampleGroupEntry::parse(&three).expect("avcb 3");
+    assert_eq!(e.operation_point_count(), 3);
+    assert_eq!(e.points[2].init_post_dec_buf_period, 0x0305);
+    assert_eq!(bytes_of(&e), three);
     // operation_point_count shall be > 0.
     assert!(PssAnnexGSampleGroupEntry::parse(&[0, 0]).is_err());
     assert!(VideoHrdSampleGroupEntry::parse(&[0, 0]).is_err());
