@@ -100,6 +100,7 @@ impl Origin {
             .with_bind(media.to_string())
             .with_target_duration(Duration::from_millis(500))
             .with_part_target(Duration::from_millis(100))
+            .with_blocking_wait_timeout(Duration::from_secs(1))
             .with_routes(routes);
         let (request, admin) = if with_admin {
             let (admin, admin_listener) = bind_tcp();

@@ -2727,6 +2727,49 @@ mod tests {
         );
     }
 
+    /// The archive of a changed route is read after its old runtime stopped.
+    /// One that cannot be read then must not take the reload, and with it
+    /// every changed route, down (#5225).
+    #[tokio::test]
+    async fn a_reload_keeps_every_changed_route_when_an_archive_cannot_be_read() {
+        let root = test_fixtures::process::scratch_dir("multimux-reload-damaged");
+        let path = root.join("config.json");
+        let routes: Vec<serde_json::Value> = ["bad", "good"]
+            .iter()
+            .map(|name| {
+                serde_json::json!({
+                    "name": name,
+                    "input": { "type": "rtsp", "url": "rtsp://127.0.0.1:9/changed" },
+                    "outputs": ["llhls"],
+                    "dvr": {
+                        "enabled": true,
+                        "archive_root": root.join("archives"),
+                        "retention_periods": 2,
+                    },
+                })
+            })
+            .collect();
+        std::fs::write(&path, serde_json::json!({ "routes": routes }).to_string()).expect("config");
+        let registry = RouteRegistry::new(ctx_for_tests(), Some(path));
+        for name in ["bad", "good"] {
+            registry
+                .add_route(dvr_route(&root.join("archives"), name))
+                .await
+                .expect("add");
+        }
+        std::fs::create_dir_all(root.join("archives")).expect("archives");
+        std::fs::write(root.join("archives/bad"), b"not a directory").expect("damage");
+
+        let summary = registry.reload().await.expect("reload");
+        assert_eq!(summary.changed, ["bad", "good"]);
+        let error = |name: &str| {
+            let status = registry.get_route(name).expect("route");
+            registry.report(status).recording_error
+        };
+        assert!(error("bad").expect("not recorded").contains("bad"));
+        assert_eq!(error("good"), None);
+    }
+
     /// `ReloadSummary` is `#[non_exhaustive]`, so a name set this crate has not
     /// a field for can be added later without breaking a consumer, and the four
     /// lists an admin client reads are the ones the reload computed.
