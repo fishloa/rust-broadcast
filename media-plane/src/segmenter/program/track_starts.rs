@@ -1,0 +1,151 @@
+//! Where the tracks of a rebuilt fMP4 segmenter start.
+//!
+//! A segmenter that takes over at a track change goes on with the timeline of the one before it. Its
+//! tracks do not all start with the same sample time: the video waits for a random-access point
+//! while the audio plays on. [`TrackStarts`] gives each track the place that the source gives it
+//! beside the others.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
+use transmux::pipeline::Sample;
+use transmux::segmenter::MediaClock;
+
+struct Started {
+    timescale: Timescale,
+    clock: MediaClock,
+    /// Where the last sample ends, on the source's timeline and on the segmenter's.
+    source_end_ns: Option<i64>,
+    end_ns: i64,
+}
+
+/// The places of the tracks that have started, until the last one has.
+pub(super) struct TrackStarts {
+    from_ns: i64,
+    /// Tracks further apart than this in the source are not on one timeline.
+    beside_ns: i64,
+    waiting: Vec<TrackId>,
+    started: BTreeMap<TrackId, Started>,
+}
+
+fn saturating_ns(span: Duration) -> i64 {
+    i64::try_from(span.as_nanos()).unwrap_or(i64::MAX)
+}
+
+impl TrackStarts {
+    pub(super) fn new(from: Duration, beside: Duration, tracks: Vec<TrackId>) -> Self {
+        Self {
+            from_ns: saturating_ns(from),
+            beside_ns: saturating_ns(beside),
+            waiting: tracks,
+            started: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Take note of `sample`; the start of its track when it is the first one.
+    pub(super) fn place(
+        &mut self,
+        track: TrackId,
+        timescale: Timescale,
+        sample: &Sample,
+    ) -> Option<Duration> {
+        let to_ns = |ticks| rescale_i64(ticks, timescale, Timescale::NANOS, Rounding::Nearest);
+        let dts = sample.timing.and_then(|t| t.dts());
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        let mut start = None;
+        if let Some(index) = self.waiting.iter().position(|t| *t == track) {
+            self.waiting.swap_remove(index);
+            let at = self.beside(dts.map(to_ns)).unwrap_or(self.from_ns).max(0);
+            start = u64::try_from(at).ok().map(Duration::from_nanos);
+            self.started.insert(
+                track,
+                Started {
+                    timescale,
+                    clock: MediaClock::new(),
+                    source_end_ns: None,
+                    end_ns: at,
+                },
+            );
+        }
+        if let Some(started) = self.started.get_mut(&track) {
+            let ticks = i64::try_from(started.clock.tick(sample)).unwrap_or(i64::MAX);
+            let ns = rescale_i64(ticks, started.timescale, Timescale::NANOS, Rounding::Nearest);
+            started.end_ns = started.end_ns.saturating_add(ns);
+            started.source_end_ns = dts.map(|d| to_ns(d.saturating_add(i64::from(lasts))));
+        }
+        start
+    }
+
+    fn beside(&self, at_ns: Option<i64>) -> Option<i64> {
+        let at_ns = at_ns?;
+        self.started
+            .values()
+            .filter_map(|t| Some((t.end_ns, at_ns.saturating_sub(t.source_end_ns?))))
+            .min_by_key(|(_, apart)| apart.saturating_abs())
+            .map(|(end, apart)| {
+                if apart.saturating_abs() <= self.beside_ns {
+                    end.saturating_add(apart)
+                } else {
+                    end
+                }
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Timescale = match Timescale::new(1000) {
+        Some(timescale) => timescale,
+        None => unreachable!(),
+    };
+
+    fn sample(at_ms: i64, lasts_ms: u32) -> Sample {
+        Sample::new(vec![0], Some(at_ms), Some(at_ms), Some(lasts_ms), true).expect("timing")
+    }
+
+    fn starts() -> TrackStarts {
+        TrackStarts::new(
+            Duration::from_secs(60),
+            Duration::from_secs(1),
+            vec![TrackId::new(1), TrackId::new(2)],
+        )
+    }
+
+    fn place(starts: &mut TrackStarts, track: u32, at_ms: i64, lasts_ms: u32) -> Option<u128> {
+        starts
+            .place(TrackId::new(track), MS, &sample(at_ms, lasts_ms))
+            .map(|d| d.as_millis())
+    }
+
+    #[test]
+    fn a_track_that_starts_later_keeps_its_distance() {
+        let mut starts = starts();
+        assert_eq!(place(&mut starts, 2, 5_000, 1_000), Some(60_000));
+        assert_eq!(place(&mut starts, 2, 6_000, 1_000), None);
+        assert!(!starts.is_done());
+        assert_eq!(place(&mut starts, 1, 7_400, 40), Some(62_400));
+        assert!(starts.is_done());
+    }
+
+    #[test]
+    fn a_track_that_lags_starts_before_the_first_one() {
+        let mut starts = starts();
+        assert_eq!(place(&mut starts, 1, 5_000, 40), Some(60_000));
+        assert_eq!(place(&mut starts, 2, 4_200, 20), Some(59_200));
+    }
+
+    #[test]
+    fn a_track_on_another_timeline_starts_where_the_other_has_come() {
+        let mut starts = starts();
+        assert_eq!(place(&mut starts, 2, 5_000, 1_000), Some(60_000));
+        assert_eq!(place(&mut starts, 1, 900_000, 40), Some(61_000));
+    }
+}

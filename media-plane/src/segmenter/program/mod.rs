@@ -75,6 +75,8 @@
 //! all) is the addressing question `crate::route`'s own module doc records
 //! options for.
 
+mod track_starts;
+
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -996,6 +998,8 @@ pub struct ProgramSegmenter {
     /// Per-track timeline-jump detector (broadcast-client semantics), moved
     /// to transmux.
     pub(crate) timeline: transmux::JumpDetector,
+    /// Places the first samples of a rebuilt fMP4 segmenter's tracks.
+    starts: Option<track_starts::TrackStarts>,
     /// Wall-clock origin for delivery times passed to the detector.
     pub(crate) ingest_origin: stage::Instant,
     /// Start-gate (Apple authoring 7.4 MUST: segments start on a sync/IDR
@@ -1166,6 +1170,9 @@ impl ProgramSegmenter {
             self.config.part_target,
             self.now,
         );
+        for follower in &mut self.followers {
+            follower.set_timeline_jump(self.config.timeline_jump);
+        }
         self.subtitle_followers.clear();
         self.subtitle_followers = siblings.build_subtitle_followers(trunk, tracks, self.now);
         if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
@@ -1393,12 +1400,7 @@ impl ProgramSegmenter {
         self.seg.set_start_time(start);
         self.next_timeline_ns = start_ns;
         self.mark_next_discontinuous = true;
-        for follower in &mut self.followers {
-            follower.set_start_time(start);
-        }
-        for follower in &mut self.subtitle_followers {
-            follower.set_start_time(start);
-        }
+        self.start_renditions(start);
     }
 
     /// Attempt to start segmenting `trunk`. `None` if its track set hasn't
@@ -1521,8 +1523,11 @@ impl ProgramSegmenter {
                 return (None, Vec::new());
             }
         };
-        let followers =
+        let mut followers =
             siblings.build_audio_followers(trunk, &mapped, target_duration, part_target, now);
+        for follower in &mut followers {
+            follower.set_timeline_jump(config.timeline_jump);
+        }
         let subtitle_followers = if matches!(config.container, Container::Fmp4) {
             siblings.build_subtitle_followers(trunk, &tracks, now)
         } else {
@@ -1587,6 +1592,7 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
+            starts: None,
             ingest_origin: now,
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -1889,14 +1895,58 @@ impl ProgramSegmenter {
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
                     // (item 5).
-                    self.record_break();
+                    self.record_break(sample.timing.and_then(|t| t.dts()).unwrap_or(pts), timescale);
                     self.pending_anchor = Some(fresh);
                 }
             }
         }
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
+        self.place_start(track_id, &sample);
         if let Err(e) = self.seg.push(track_id, sample) {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
+        }
+    }
+
+    /// Start the track beside the others when `sample` is its first one in a
+    /// rebuilt segmenter; the renditions follow the track that leads.
+    fn place_start(&mut self, track_id: TrackId, sample: &Sample) {
+        let Some(starts) = self.starts.as_mut() else {
+            return;
+        };
+        let AnySegmenter::Fmp4(seg) = &mut self.seg else {
+            self.starts = None;
+            return;
+        };
+        let Some(timescale) = seg.track_timescale(track_id) else {
+            return;
+        };
+        let start = starts.place(track_id, timescale, sample);
+        if starts.is_done() {
+            self.starts = None;
+        }
+        let Some(start) = start else {
+            return;
+        };
+        let ticks = rescale_u64(
+            u64::try_from(start.as_nanos()).unwrap_or(u64::MAX),
+            Timescale::NANOS,
+            timescale,
+            Rounding::Nearest,
+        );
+        if let Err(e) = seg.set_start_decode_time(track_id, ticks) {
+            tracing::warn!(error = %e, %track_id, "a track of the rebuilt segmenter has already started");
+        }
+        if self.leads(track_id) {
+            self.start_renditions(start);
+        }
+    }
+
+    fn start_renditions(&mut self, start: Duration) {
+        for follower in &mut self.followers {
+            follower.set_start_time(start);
+        }
+        for follower in &mut self.subtitle_followers {
+            follower.set_start_time(start);
         }
     }
 
@@ -1915,14 +1965,26 @@ impl ProgramSegmenter {
     /// (RFC 8216 §4.3.2.3 for HLS, a new `Period` for DASH). Both segmenters
     /// render the mark on the segment *after* the break from their own input,
     /// so nothing is also stamped on the segment that closes at the seam.
-    fn record_break(&mut self) {
+    /// `source` is where the new timeline starts in the source.
+    fn record_break(&mut self, source: i64, timescale: Timescale) {
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
         if let AnySegmenter::Fmp4(seg) = &self.seg {
             let (_, opened) = seg.next_sequence_numbers();
+            let (decode, decode_timescale) = seg.next_decode_time();
             self.opened_by_break.insert(opened);
             self.mark_renditions(opened);
+            for follower in &mut self.followers {
+                follower.turn(crate::segmenter::audio::Turn {
+                    seq: opened,
+                    source: (source, timescale),
+                    decode: (
+                        i64::try_from(decode).unwrap_or(i64::MAX),
+                        decode_timescale,
+                    ),
+                });
+            }
         }
         // The manifest discontinuity the players see is the same event in the
         // segmenter's own vocabulary; `pump` turns this into the report a host
@@ -2116,6 +2178,7 @@ impl ProgramSegmenter {
                         SegmentSeq::new(last_queued.unwrap_or(0)).saturating_next();
                     first_segment = Some(new_init_first_segment);
 
+                    let track_ids = muxable.iter().map(|t| t.track_id).collect();
                     match build_fmp4_segmenter(&self.config, muxable, next_seq, current_seg) {
                         Ok(seg) => {
                             if let Ok(init) = seg.init_segment() {
@@ -2127,6 +2190,9 @@ impl ProgramSegmenter {
                             self.seg = AnySegmenter::Fmp4(Box::new(seg));
                             self.part_target_published = None;
                             self.rebuild_followers(trunk, siblings, &mapped, &new_tracks);
+                            if last_queued.is_some() {
+                                self.continue_rebuilt(current_seg, track_ids);
+                            }
                             self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
@@ -2216,6 +2282,21 @@ impl ProgramSegmenter {
             });
         }
         TrackChange::Admitted
+    }
+
+    /// The rebuilt fMP4 segmenter goes on with the timeline of the one before
+    /// it, and its first segment is marked in every rendition.
+    fn continue_rebuilt(&mut self, first_segment: u32, tracks: Vec<TrackId>) {
+        let from = Duration::from_nanos(self.next_timeline_ns);
+        self.starts = Some(track_starts::TrackStarts::new(
+            from,
+            self.config.limits.ts.catch_up_hold,
+            tracks,
+        ));
+        self.start_renditions(from);
+        self.mark_next_discontinuous = true;
+        self.opened_by_break.insert(first_segment);
+        self.mark_renditions(first_segment);
     }
 
     fn last_queued_segment(&self, trunk: &Trunk) -> Option<u32> {

@@ -292,6 +292,8 @@ struct TrackState {
     /// `base_media_decode_time` of the whole current *segment* for this track =
     /// decode time of `pending[0]`.
     seg_base_decode: u64,
+    /// Where the decode clock started.
+    start_decode: u64,
     /// Advances `part_base_decode` past each sample as it is drained into a
     /// part, under the same duration-then-dts-delta rule as the anchor
     /// accumulator (see [`MediaClock`]).
@@ -489,6 +491,8 @@ pub struct LlHlsSegmenter {
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
     incremental: bool,
+    /// Follower mode: [`Self::reanchor_next_segment`] was asked for.
+    reanchors: bool,
     /// A part boundary was reached and the part would have drained every
     /// buffered anchor sample while another track can still deliver samples
     /// for it (or the segment is waiting for its next keyframe): the part is
@@ -585,6 +589,7 @@ impl LlHlsSegmenter {
                 part_start: 0,
                 part_base_decode: 0,
                 seg_base_decode: 0,
+                start_decode: 0,
                 part_clock: MediaClock::new(),
                 seg_clock: MediaClock::new(),
                 restarts: Vec::new(),
@@ -627,6 +632,7 @@ impl LlHlsSegmenter {
             incremental: false,
             inc_next_part: 0,
             inc_part_count: 0,
+            reanchors: false,
             part_deferred: false,
             segment_part_bytes: Vec::new(),
             pending_discontinuity: false,
@@ -700,6 +706,13 @@ impl LlHlsSegmenter {
         // past the last emitted segment).
         seg.next_part_index = 0;
         Ok(seg)
+    }
+
+    /// The media timescale of the track, `None` for one the segmenter does not
+    /// have.
+    pub fn track_timescale(&self, track_id: TrackId) -> Option<Timescale> {
+        let track = self.tracks.iter().find(|t| t.spec.track_id == track_id)?;
+        Some(track.spec.timescale)
     }
 
     /// The initialization segment (`ftyp` + fragmented-init `moov`). Stable for
@@ -877,7 +890,7 @@ impl LlHlsSegmenter {
             || self
                 .tracks
                 .iter()
-                .any(|t| t.part_start > 0 || t.seg_base_decode > 0);
+                .any(|t| t.part_start > 0 || t.seg_base_decode > t.start_decode);
         if !self.external_cuts && cut_on_own {
             return Err(Error::InvalidInput(
                 "follow: segmenter already cut on its own; call follow before the first cut",
@@ -937,7 +950,7 @@ impl LlHlsSegmenter {
                 || self
                     .tracks
                     .iter()
-                    .any(|t| t.part_start > 0 || t.seg_base_decode > 0);
+                    .any(|t| t.part_start > 0 || t.seg_base_decode > t.start_decode);
             if !self.external_cuts && cut_on_own {
                 return Err(Error::InvalidInput(
                     "follow_part: segmenter already cut on its own; call follow_part before the first cut",
@@ -1337,6 +1350,21 @@ impl LlHlsSegmenter {
         self.finish_follower_segment(seg_seq, &splits, emitted_parts)
     }
 
+    /// Place the first sample after the open segment by its decode time minus
+    /// the origin again, as after a silent stretch, and not where the segment
+    /// ends: the leader's next segment opens another timeline there, and the
+    /// two may not have ended together. Follower mode only.
+    pub fn reanchor_next_segment(&mut self) {
+        self.reanchors = true;
+    }
+
+    /// Where the anchor's next segment starts on the decode timeline, once the
+    /// open one is closed.
+    pub fn next_decode_time(&self) -> (u64, Timescale) {
+        let anchor = &self.tracks[self.anchor];
+        (anchor.seg_base_decode, anchor.spec.timescale)
+    }
+
     /// Anchor each active track's first follower segment to the shared
     /// timeline origin: its `tfdt` starts at the first sample's decode time
     /// minus the origin, also after a silent stretch (`gap_pending`).
@@ -1371,9 +1399,12 @@ impl LlHlsSegmenter {
         splits: &[usize],
         part_count: u32,
     ) -> Result<()> {
+        let reanchors = core::mem::take(&mut self.reanchors);
         for (t, &split) in self.tracks.iter_mut().zip(splits) {
-            if split == 0 {
+            if split == 0 || reanchors {
                 t.gap_pending = true;
+            }
+            if split == 0 {
                 // The track's next sample opens a new timeline, as its `tfdt`
                 // is re-anchored: a part never states the silence before it
                 // as the span of its first sample (#4982).
@@ -1465,6 +1496,7 @@ impl LlHlsSegmenter {
         if track.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
+        track.start_decode = base;
         track.seg_base_decode = base;
         track.part_base_decode = base;
         Ok(())
@@ -1486,8 +1518,9 @@ impl LlHlsSegmenter {
                 .as_nanos()
                 .saturating_mul(u128::from(t.spec.timescale.get()))
                 / u128::from(NANOS_PER_SEC);
-            t.seg_base_decode = u64::try_from(ticks).unwrap_or(u64::MAX);
-            t.part_base_decode = t.seg_base_decode;
+            t.start_decode = u64::try_from(ticks).unwrap_or(u64::MAX);
+            t.seg_base_decode = t.start_decode;
+            t.part_base_decode = t.start_decode;
         }
     }
 

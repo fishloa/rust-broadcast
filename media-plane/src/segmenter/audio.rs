@@ -18,6 +18,12 @@
 //! an audio playlist's live edge trails the video's by at most one part
 //! (RFC 8216bis §4.4.4.9: renditions carry matching media sequence numbers and
 //! parts).
+//!
+//! Where the source's timeline breaks, the leader goes on with its own
+//! ([`Turn`]). A follower reads the boundaries and the audio after the break on
+//! the leader's timeline, so each segment holds the audio of the leader's
+//! segment with the same number, whichever way the source's clock went and
+//! whichever track brings the break first.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -26,7 +32,7 @@ use std::time::Duration;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
-use broadcast_core::timescale::cmp_ticks;
+use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
 use transmux::pipeline::{Sample, TrackSpec};
@@ -128,6 +134,15 @@ pub fn leader_tracks(tracks: &[TrackSpec], mapped: &[(usize, TrackSpec)]) -> Vec
         .collect()
 }
 
+/// A break in the source's timeline: the leader's segment `seq` starts at
+/// `source` on the source's new timeline and at `decode` on the leader's own.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Turn {
+    pub(crate) seq: u32,
+    pub(crate) source: (i64, Timescale),
+    pub(crate) decode: (i64, Timescale),
+}
+
 /// One separate audio rendition being segmented.
 pub struct AudioFollower {
     /// The source audio track whose samples this rendition segments.
@@ -146,6 +161,16 @@ pub struct AudioFollower {
     next_timeline_ns: u64,
     first_discontinuous: bool,
     breaks: BTreeSet<u32>,
+    turns: VecDeque<Turn>,
+    /// The last one of `turns` that the audio has passed.
+    turned: Option<Turn>,
+    /// Where the last sample ends on the source's timeline, and when it came.
+    source_end: Option<(i64, stage::Instant)>,
+    /// Audio past a jump that the leader has not told of yet.
+    ahead: VecDeque<Sample>,
+    jump: Option<transmux::TimelineJumpConfig>,
+    /// Where the leader's timeline starts.
+    start: Duration,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -235,6 +260,12 @@ impl AudioFollower {
             next_timeline_ns: 0,
             first_discontinuous: false,
             breaks: BTreeSet::new(),
+            turns: VecDeque::new(),
+            turned: None,
+            source_end: None,
+            ahead: VecDeque::new(),
+            jump: None,
+            start: Duration::ZERO,
             target_duration,
             part_target,
             leader_part_target: None,
@@ -326,6 +357,7 @@ impl AudioFollower {
     /// Anchors this rendition's fMP4 timeline at `start` (elapsed time since
     /// the programme's epoch); the next part is marked discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
+        self.start = start;
         self.seg.set_start_time(start);
         self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
         self.first_discontinuous = true;
@@ -338,14 +370,136 @@ impl AudioFollower {
         self.breaks.insert(seq);
     }
 
+    pub(crate) fn set_timeline_jump(&mut self, jump: Option<transmux::TimelineJumpConfig>) {
+        self.jump = jump;
+    }
+
+    /// The source's timeline breaks in front of the leader's segment
+    /// `turn.seq`.
+    pub(crate) fn turn(&mut self, turn: Turn) {
+        self.turns.push_back(turn);
+        if self.turns.len() > self.limits.max_queued_cuts.max(1) {
+            self.turns.pop_front();
+        }
+        for sample in std::mem::take(&mut self.ahead) {
+            self.push_in_step(sample);
+        }
+    }
+
+    /// The ticks of `timescale` from the source's timeline after `turn` to the
+    /// one that the rendition's first segment started on.
+    fn shift(&self, turn: Option<Turn>, timescale: Timescale) -> i64 {
+        let (Some(turn), Some(origin)) = (turn, self.origin) else {
+            return 0;
+        };
+        let ticks = |(at, from)| rescale_i64(at, from, timescale, Rounding::Nearest);
+        let start = i64::try_from(self.start.as_nanos()).unwrap_or(i64::MAX);
+        ticks(origin)
+            .saturating_add(ticks(turn.decode))
+            .saturating_sub(ticks((start, Timescale::NANOS)))
+            .saturating_sub(ticks(turn.source))
+    }
+
+    /// `cut` on the timeline that the rendition's first segment started on.
+    fn in_step(&self, cut: PartCutReady) -> PartCutReady {
+        let before = |t: &&Turn| u64::from(t.seq) <= cut.msn.value();
+        let turn = self.turns.iter().rev().find(before).copied();
+        let start_dts = cut
+            .start_dts
+            .saturating_add(self.shift(turn, cut.timescale));
+        PartCutReady { start_dts, ..cut }
+    }
+
+    /// The break the audio passes with a sample at `dts`: the new timeline that
+    /// it is nearer to than to its own.
+    fn turn_at(&self, dts: i64) -> Option<Turn> {
+        let (end, _) = self.source_end?;
+        let passed = self.turned.map_or(0, |t| t.seq);
+        let source = |t: &Turn| {
+            let (at, from) = t.source;
+            rescale_i64(at, from, self.timescale, Rounding::Nearest).abs_diff(dts)
+        };
+        self.turns
+            .iter()
+            .filter(|t| t.seq > passed && source(t) < end.abs_diff(dts))
+            .min_by_key(|t| source(t))
+            .copied()
+    }
+
+    /// Whether the audio jumps with a sample at `dts`, by the rule the leader's
+    /// jumps are found with, and no known break explains it.
+    fn jumps_alone(&self, dts: i64) -> bool {
+        let (Some(jump), Some((end, came))) = (self.jump, self.source_end) else {
+            return false;
+        };
+        let step = Duration::from_nanos(
+            u64::try_from(rescale_i64(
+                i64::try_from(end.abs_diff(dts)).unwrap_or(i64::MAX),
+                self.timescale,
+                Timescale::NANOS,
+                Rounding::Nearest,
+            ))
+            .unwrap_or(0),
+        );
+        let limit = if dts < end {
+            jump.backward
+        } else {
+            let elapsed = self.now.saturating_duration_since(came);
+            jump.forward_slack.saturating_add(elapsed)
+        };
+        step > limit && self.turn_at(dts).is_none()
+    }
+
+    /// Whether what waits for the leader to tell of a jump has waited enough:
+    /// the leader does not jump.
+    fn waited_enough(&self) -> bool {
+        let at = |s: Option<&Sample>| s.and_then(|s| s.timing.and_then(|t| t.dts()));
+        let (Some(first), Some(last)) = (at(self.ahead.front()), at(self.ahead.back())) else {
+            return true;
+        };
+        let slack = self.jump.map_or(Duration::ZERO, |j| j.forward_slack);
+        let slack = i64::try_from(slack.as_nanos()).unwrap_or(i64::MAX);
+        self.ahead.len() >= self.limits.max_held_samples
+            || cmp_ticks(
+                last.saturating_sub(first),
+                self.timescale,
+                slack,
+                Timescale::NANOS,
+            )
+            .is_ge()
+    }
+
+    fn place(&mut self, sample: Sample) {
+        let dts = sample.timing.and_then(|t| t.dts());
+        let waits = dts.is_some_and(|dts| self.jumps_alone(dts));
+        self.ahead.push_back(sample);
+        if waits && !self.waited_enough() {
+            return;
+        }
+        for sample in std::mem::take(&mut self.ahead) {
+            self.push_in_step(sample);
+        }
+    }
+
+    fn push_in_step(&mut self, mut sample: Sample) {
+        if let Some(timing) = sample.timing.as_mut()
+            && let Some(dts) = timing.dts()
+        {
+            self.turned = self.turn_at(dts).or(self.turned);
+            let lasts = i64::from(timing.duration().unwrap_or(0));
+            self.source_end = Some((dts.saturating_add(lasts), self.now));
+            timing.shift(self.shift(self.turned, self.timescale));
+        }
+        if !self.precedes_origin(&sample) {
+            self.push_now(sample);
+        }
+    }
+
     /// Feeds one source audio sample. Samples before the shared origin are
     /// ignored; before the first cut they are held up to the caller's
     /// `max_held_samples`, with a `Damage` report on overflow.
     pub fn push(&mut self, sample: Sample, leaders: &LeaderDurations) {
         self.note_frame(&sample);
-        if self.precedes_origin(&sample) {
-            return;
-        }
         if self.origin.is_none() {
             if self.held.len() >= self.limits.max_held_samples {
                 self.held.pop_front();
@@ -357,7 +511,7 @@ impl AudioFollower {
             self.held.push_back(sample);
             return;
         }
-        self.push_now(sample);
+        self.place(sample);
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -397,7 +551,7 @@ impl AudioFollower {
     /// Applies queued leader boundaries once the audio has reached them, so a
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
-        while let Some(cut) = self.cuts.front().copied() {
+        while let Some(cut) = self.cuts.front().map(|cut| self.in_step(*cut)) {
             let ready = force
                 || self.origin.is_none()
                 || self.caught_up(&cut)
@@ -420,6 +574,10 @@ impl AudioFollower {
             self.origin = Some((cut.start_dts, cut.timescale));
             self.seg.set_timeline_origin(cut.start_dts, cut.timescale);
         }
+        let opens = |t: &Turn| u64::from(t.seq) == cut.msn.value();
+        if !first && cut.part_index.value() == 0 && self.turns.iter().any(opens) {
+            self.seg.reanchor_next_segment();
+        }
         if let Err(e) = self
             .seg
             .follow_part(cut.msn, cut.part_index, cut.start_dts, cut.timescale)
@@ -429,12 +587,7 @@ impl AudioFollower {
         }
         if first {
             for sample in std::mem::take(&mut self.held) {
-                let at_or_after = sample.timing.and_then(|t| t.dts()).is_some_and(|d| {
-                    cmp_ticks(d, self.timescale, cut.start_dts, cut.timescale).is_ge()
-                });
-                if at_or_after {
-                    self.push_now(sample);
-                }
+                self.place(sample);
             }
         }
     }
@@ -442,6 +595,9 @@ impl AudioFollower {
     /// Close the trailing segment at end of stream and pad the playlist with
     /// gaps up to the leader's last segment.
     pub fn finish(&mut self, leaders: &LeaderDurations) {
+        for sample in std::mem::take(&mut self.ahead) {
+            self.push_in_step(sample);
+        }
         self.release_cuts(true);
         if let Err(e) = self.seg.flush() {
             tracing::warn!(error = %e, "audio follower flush failed");
