@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
+
 ### Changed
 
 - SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).

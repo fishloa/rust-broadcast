@@ -979,13 +979,27 @@ fn run_progressive<R: Read + Seek>(
 ) -> CliResult<()> {
     let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
+    let decrypting = keys.is_some();
+    let plan_specs: Vec<TrackSpec> = if decrypting {
+        specs
+            .iter()
+            .cloned()
+            .map(|mut spec| {
+                spec.protection = None;
+                spec
+            })
+            .collect()
+    } else {
+        specs.clone()
+    };
     let plan = progressive_plan(
         reader,
         container,
         total_len,
         opts.damaged_units,
-        &specs,
+        &plan_specs,
         movie,
+        decrypting,
     )?;
     rewind(reader)?;
     let mut stream = CliStream::start(specs, movie, &starts, opts, emit, Some(plan), keys)?;
@@ -1002,9 +1016,15 @@ fn run_progressive<R: Read + Seek>(
 /// The progressive plan's view of one demux event: a kept track's sample, or a
 /// timeline break, which the plan maps onto the continuing `stts` timeline
 /// ([`PlanPass`]) exactly as the mux stage it plans for maps it in-band.
-fn plan_input(kept: &[TrackId], event: DemuxEvent) -> Option<MuxInput> {
+fn plan_input(kept: &[TrackId], event: DemuxEvent, clear: bool) -> Option<MuxInput> {
     match event {
-        DemuxEvent::Sample { track_id, sample } if kept.contains(&track_id) => {
+        DemuxEvent::Sample {
+            track_id,
+            mut sample,
+        } if kept.contains(&track_id) => {
+            if clear {
+                sample.protection = None;
+            }
             Some(MuxInput::Sample {
                 track: track_id,
                 sample,
@@ -1024,6 +1044,7 @@ fn progressive_plan<R: Read + Seek>(
     damaged_units: UnitLossPolicy,
     specs: &[TrackSpec],
     movie: Timescale,
+    clear: bool,
 ) -> CliResult<isobmff::plan::OwnedPlan> {
     let mut pass = PlanPass::new(movie, isobmff_limits());
     for spec in specs {
@@ -1038,7 +1059,7 @@ fn progressive_plan<R: Read + Seek>(
         damaged_units,
         &mut |event, _| {
             if failure.is_none()
-                && let Some(input) = plan_input(&kept, event)
+                && let Some(input) = plan_input(&kept, event, clear)
                 && let Err(error) = pass.feed(input, Instant::ZERO)
             {
                 failure = Some(error.into());
