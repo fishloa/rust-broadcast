@@ -186,6 +186,15 @@
 //! - Export tables as JSON: the `serde` feature (serialize-only); no example
 //!   yet.
 //!
+//! # Reference pages
+//!
+//! Every typed table, descriptor, carousel message and coded value, with its
+//! Rust type, fields and standard: [`reference::index`], [`reference::tables`],
+//! [`reference::descriptors`], [`reference::scoped_descriptors`],
+//! [`reference::private_descriptors`], [`reference::carousel`] and
+//! [`reference::coded_values`]. The same pages are in the repository under
+//! `dvb-si/docs/`, generated from the source.
+//!
 //! # Modules
 //!
 //! Tables and descriptors: [`tables`] (one `*Section` type per table_id, the
@@ -409,6 +418,8 @@ pub mod epg;
 pub mod error;
 pub(crate) mod preset_units;
 pub mod quality_access_unit;
+#[cfg(doc)]
+pub mod reference;
 mod registry_names;
 pub mod services;
 pub mod sub_table;

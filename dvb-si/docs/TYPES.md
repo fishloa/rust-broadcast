@@ -1,6 +1,8 @@
 # DVB-SI types: tables, descriptors, carousel and coded values
 
-What the [`dvb-si`](../dvb-si/README.md) crate types: ETSI EN 300 468 Service Information, MPEG-2 PSI and the DSM-CC data carousel, with the tag, Rust type, fields and standard of each. Generated from the crate's source; do not edit by hand (`python3 tools/gen-dvbsi-types-doc.py`, checked by `--check` in CI).
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md)
+
+What the [`dvb-si`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) crate types: ETSI EN 300 468 Service Information, MPEG-2 PSI and the DSM-CC data carousel, with the tag, Rust type, fields and standard of each. Generated from the crate's source; do not edit by hand (`python3 tools/gen-dvbsi-types-doc.py`, checked by `--check` in CI).
 
 <!-- BEGIN GENERATED: dvb-si-types-index (tools/gen-dvbsi-types-doc.py) -->
 ## Totals
@@ -13,12 +15,12 @@ What the [`dvb-si`](../dvb-si/README.md) crate types: ETSI EN 300 468 Service In
 
 | Page | Covers | Rows |
 |---|---|---|
-| [Tables](dvb-si-types/tables.md) | every `table_id` the crate parses | 31 |
-| [Descriptors](dvb-si-types/descriptors.md) | `descriptor_tag`, `descriptor_tag_extension` and MPEG-2 extension descriptors | 172 |
-| [Scoped descriptors](dvb-si-types/scoped-descriptors.md) | AIT, INT, UNT, RNT and data-carousel descriptor namespaces | 63 |
-| [Private descriptors](dvb-si-types/private-descriptors.md) | descriptors valid only under a `private_data_specifier` | 11 |
-| [Data carousel](dvb-si-types/carousel.md) | DSM-CC and BIOP messages | 12 |
-| [Coded values](dvb-si-types/coded-values.md) | enums with spec labels | 129 |
+| [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) | every `table_id` the crate parses | 31 |
+| [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) | `descriptor_tag`, `descriptor_tag_extension` and MPEG-2 extension descriptors | 172 |
+| [Scoped descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) | AIT, INT, UNT, RNT and data-carousel descriptor namespaces | 63 |
+| [Private descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) | descriptors valid only under a `private_data_specifier` | 11 |
+| [Data carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) | DSM-CC and BIOP messages | 12 |
+| [Coded values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) | enums with spec labels | 129 |
 
 ## What "typed" means here
 

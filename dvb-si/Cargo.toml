@@ -10,7 +10,7 @@ categories   = ["parser-implementations", "multimedia"]
 repository   = "https://github.com/fishloa/rust-broadcast"
 readme       = "README.md"
 rust-version.workspace = true
-exclude      = ["docs/**"]
+exclude      = ["docs/**", "!docs/TYPES.md", "!docs/TABLES.md", "!docs/DESCRIPTORS.md", "!docs/SCOPED-DESCRIPTORS.md", "!docs/PRIVATE-DESCRIPTORS.md", "!docs/CAROUSEL.md", "!docs/CODED-VALUES.md"]
 
 [package.metadata.docs.rs]
 all-features = true

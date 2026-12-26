@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/DVB-SI-TYPES.md and docs/dvb-si-types/*.md from the dvb-si source.
+"""Generate dvb-si/docs/{TYPES,TABLES,DESCRIPTORS,...}.md from the dvb-si source.
 
 The tables and descriptors are read from the same `declare_*!` lists the crate dispatches
 with, through the loaders of `tools/gen-dvbsi-coverage.py` (they read the public source
@@ -250,10 +250,10 @@ def main():
 
     # tables
     rows = [row(code_of(i), i, "typed view of the DSM-CC 0x3E range" if not i.dispatched else "") for i in sorted(tables, key=sort_key)]
-    outs["dvb-si-types/tables.md"] = table_page("DVB-SI tables", f"{len(tables)} section types. Generated: see the [index](../DVB-SI-TYPES.md).", H_TABLE, rows)
+    outs["dvb-si-types/tables.md"] = table_page("DVB-SI tables", f"{len(tables)} section types. Generated: see the [index](TYPES.md).", H_TABLE, rows)
 
     # descriptors
-    parts = ["\n".join([f"# DVB-SI descriptors", "", "Descriptors dispatched by tag. Generated: see the [index](../DVB-SI-TYPES.md).", ""])]
+    parts = ["\n".join([f"# DVB-SI descriptors", "", "Descriptors dispatched by tag. Generated: see the [index](TYPES.md).", ""])]
     body = [f"## By `descriptor_tag` ({len(descriptors)})", "", H_DESC] + [row(code_of(i), i) for i in sorted(descriptors, key=sort_key)]
     body += ["", f"## By `descriptor_tag_extension` (under tag 0x7F, {len(ext)})", "", H_EXT] + [row(code_of(i), i) for i in sorted(ext, key=sort_key)]
     body += ["", f"## MPEG-2 extension descriptors (under tag 0x3F, {len(mpeg2ext)})", "", H_EXT] + [row(code_of(i), i) for i in sorted(mpeg2ext, key=sort_key)]
@@ -264,7 +264,7 @@ def main():
         body += [f"## {label} ({len(imps)})", "", H_DESC] + [row(code_of(i), i) for i in sorted(imps, key=sort_key)] + [""]
     outs["dvb-si-types/scoped-descriptors.md"] = (
         "# DVB-SI scoped descriptors\n\nDescriptor namespaces of their own: the same tag number means a different descriptor in each. "
-        "Generated: see the [index](../DVB-SI-TYPES.md).\n\n" + gen("dvb-si-scoped-descriptors", "\n".join(body))
+        "Generated: see the [index](TYPES.md).\n\n" + gen("dvb-si-scoped-descriptors", "\n".join(body))
     )
 
     rows = []
@@ -273,7 +273,7 @@ def main():
     outs["dvb-si-types/private-descriptors.md"] = (
         "# DVB-SI private descriptors\n\nDescriptors defined under a `private_data_specifier` (or a registration descriptor). "
         "They are parsed only when the caller opts in through `DescriptorRegistry`; the scope column says which specifier. "
-        "Generated: see the [index](../DVB-SI-TYPES.md).\n\n"
+        "Generated: see the [index](TYPES.md).\n\n"
         + gen("dvb-si-private-descriptors", "\n".join([H_DESC.replace("| Tag |", "| Tag |")] + rows))
     )
 
@@ -283,7 +283,7 @@ def main():
         rows.append(f"| {link(it)} | `{it.module}` | {md_escape(fields_cell(it))}{' (bytes kept: ' + ', '.join(ob) + ')' if ob else ''} | {rw(it)} |")
     outs["dvb-si-types/carousel.md"] = (
         "# DVB-SI data carousel types\n\nDSM-CC sections, download messages and the BIOP object-carousel messages. "
-        "Generated: see the [index](../DVB-SI-TYPES.md).\n\n" + gen("dvb-si-carousel", "\n".join(rows))
+        "Generated: see the [index](TYPES.md).\n\n" + gen("dvb-si-carousel", "\n".join(rows))
     )
 
     rows = ["| Enum | Module | Variants | Count |", "|---|---|---|---|"]
@@ -293,15 +293,40 @@ def main():
     outs["dvb-si-types/coded-values.md"] = (
         "# DVB-SI coded values\n\nEnums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; "
         "a value the standard does not allocate is kept in a catch-all variant, so it round-trips. "
-        "Generated: see the [index](../DVB-SI-TYPES.md).\n\n" + gen("dvb-si-coded-values", "\n".join(rows))
+        "Generated: see the [index](TYPES.md).\n\n" + gen("dvb-si-coded-values", "\n".join(rows))
     )
 
-    outs = {"docs/" + k: v for k, v in outs.items()}
-    blurb = (f"Every table, descriptor, carousel message and coded value this crate types, with its Rust type, fields and standard: "
-             f"[DVB-SI-TYPES.md](" + BLOB + "docs/DVB-SI-TYPES.md) "
-             f"({len(tables)} tables and {n_all_desc} descriptor types, generated from the source).")
+    names = {"DVB-SI-TYPES.md": "TYPES.md", "dvb-si-types/tables.md": "TABLES.md", "dvb-si-types/descriptors.md": "DESCRIPTORS.md",
+             "dvb-si-types/scoped-descriptors.md": "SCOPED-DESCRIPTORS.md", "dvb-si-types/private-descriptors.md": "PRIVATE-DESCRIPTORS.md",
+             "dvb-si-types/carousel.md": "CAROUSEL.md", "dvb-si-types/coded-values.md": "CODED-VALUES.md"}
+    base = BLOB + "dvb-si/docs/"
+    nav = ("[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](" + BLOB + "dvb-si/README.md) · "
+           + " · ".join(f"[{n[:-3].replace('-', ' ').title()}]({base}{n})" for n in names.values()))
+    renamed = {}
+    for k, v in outs.items():
+        v = v.replace("(../DVB-SI-TYPES.md)", "(" + base + "TYPES.md)").replace("(TYPES.md)", "(" + base + "TYPES.md)").replace("(../dvb-si/README.md)", "(" + BLOB + "dvb-si/README.md)")
+        for old, nw in names.items():
+            v = v.replace("(" + old + ")", "(" + base + nw + ")")
+        v = v.replace("\n\n", "\n\n" + nav + "\n\n", 1)
+        renamed["dvb-si/docs/" + names[k]] = v
+    outs = renamed
+    tlist = " · ".join(f"`{code_of(i)}` {name_of(i)}" for i in sorted(tables, key=sort_key))
+    rows = ["| Area | Types | Fields, types, standards |", "|---|---|---|"]
+    for slug, t, d, n in pages:
+        fn = names["dvb-si-types/" + slug + ".md"]
+        rows.append(f"| {t}: {d} | {n} | [{fn}]({base}{fn}) |")
+    blurb = (f"**{len(tables)}** table sections and **{n_all_desc}** descriptors are typed: each parses into a struct whose fields are the syntax elements of the standard "
+             f"and writes back byte for byte; a field kept as bytes is marked in the pages. A tag the crate does not parse comes back as an `Unknown` variant with its bytes. "
+             f"Rust type, fields and standard clause for each, generated from the source: [TYPES.md]({base}TYPES.md).\n\n"
+             + "\n".join(rows) + "\n\nTables: " + tlist + ".")
     rp = TARGET / "dvb-si" / "README.md"
     outs["dvb-si/README.md"] = splice_block(rp.read_text(encoding="utf-8"), "dvb-si-types-readme", blurb)
+    mods = [("index", "TYPES.md")] + [(n[:-3].lower().replace("-", "_"), n) for n in list(names.values())[1:]]
+    rs = ["//! Generated by `tools/gen-dvbsi-types-doc.py`; do not edit.", "//!",
+          "//! The reference pages of the typed tables and descriptors, built into the documentation so they read on docs.rs.", ""]
+    for name, f in mods:
+        rs += [f'#[doc = include_str!("../docs/{f}")]', f"pub mod {name} {{}}", ""]
+    outs["dvb-si/src/reference.rs"] = "\n".join(rs)
     stale = []
     for rel, new in outs.items():
         path = TARGET / rel

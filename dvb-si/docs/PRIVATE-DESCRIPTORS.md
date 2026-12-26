@@ -1,6 +1,8 @@
 # DVB-SI private descriptors
 
-Descriptors defined under a `private_data_specifier` (or a registration descriptor). They are parsed only when the caller opts in through `DescriptorRegistry`; the scope column says which specifier. Generated: see the [index](../DVB-SI-TYPES.md).
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md)
+
+Descriptors defined under a `private_data_specifier` (or a registration descriptor). They are parsed only when the caller opts in through `DescriptorRegistry`; the scope column says which specifier. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
 
 <!-- BEGIN GENERATED: dvb-si-private-descriptors (tools/gen-dvbsi-types-doc.py) -->
 | Tag | Name | Rust type | Typed fields | Standard and clause | Read/write | Notes |

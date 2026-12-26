@@ -1,6 +1,8 @@
 # DVB-SI coded values
 
-Enums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; a value the standard does not allocate is kept in a catch-all variant, so it round-trips. Generated: see the [index](../DVB-SI-TYPES.md).
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md)
+
+Enums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; a value the standard does not allocate is kept in a catch-all variant, so it round-trips. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
 
 <!-- BEGIN GENERATED: dvb-si-coded-values (tools/gen-dvbsi-types-doc.py) -->
 | Enum | Module | Variants | Count |

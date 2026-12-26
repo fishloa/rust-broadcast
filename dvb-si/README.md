@@ -19,6 +19,23 @@ repetition and packetisation). Built on `broadcast-core`, `broadcast-common` and
 [crate-root guide](https://docs.rs/dvb-si) has the quickstart, the `How do I...` task index,
 the module map, feature flags and spec citations.
 
+## What is typed
+
+<!-- BEGIN GENERATED: dvb-si-types-readme (tools/gen-dvbsi-types-doc.py) -->
+**31** table sections and **246** descriptors are typed: each parses into a struct whose fields are the syntax elements of the standard and writes back byte for byte; a field kept as bytes is marked in the pages. A tag the crate does not parse comes back as an `Unknown` variant with its bytes. Rust type, fields and standard clause for each, generated from the source: [TYPES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+
+| Area | Types | Fields, types, standards |
+|---|---|---|
+| Tables: every `table_id` the crate parses | 31 | [TABLES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) |
+| Descriptors: `descriptor_tag`, `descriptor_tag_extension` and MPEG-2 extension descriptors | 172 | [DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) |
+| Scoped descriptors: AIT, INT, UNT, RNT and data-carousel descriptor namespaces | 63 | [SCOPED-DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) |
+| Private descriptors: descriptors valid only under a `private_data_specifier` | 11 | [PRIVATE-DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) |
+| Data carousel: DSM-CC and BIOP messages | 12 | [CAROUSEL.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) |
+| Coded values: enums with spec labels | 129 | [CODED-VALUES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) |
+
+Tables: `0x00` Program Association Table · `0x01` Conditional Access Table · `0x02` Program Map Table · `0x03` Transport Stream Description Table · `0x04–0x05, 0x08` ISO_IEC_14496_section() · `0x06` Metadata_section() · `0x09` Green_access_unit_section_message() · `0x3A–0x3F` DSM-CC section parser · `0x3E` MPE datagram_section · `0x40–0x41` Network Information Table · `0x42, 0x46` Service Description Table · `0x4A` Bouquet Association Table · `0x4B` Update Notification Table · `0x4C` IP/MAC Notification Table · `0x4D` Satellite Access Table (SAT) · `0x4E–0x6F` Event Information Table · `0x70` Time and Date Table · `0x71` Running Status Table · `0x72` Stuffing Table · `0x73` Time Offset Table · `0x74` Application Information Table · `0x75` Container table section · `0x76` Related Content Table · `0x77` Content Identifier Table · `0x78` MPE-FEC section · `0x79` Resolution provider Notification Table · `0x7A` MPE-IFEC section · `0x7B` Protection message sections · `0x7C` Downloadable Font Information Section (DFIS) · `0x7E` Discontinuity Information Table · `0x7F` Selection Information Table.
+<!-- END GENERATED: dvb-si-types-readme -->
+
 ## At a glance
 
 <!-- BEGIN GENERATED: dvb-si-at-a-glance (tools/gen-dvbsi-coverage.py) -->
@@ -287,10 +304,6 @@ dvb-si = { version = "17", default-features = false }   # no_std + alloc, bring 
 ```
 
 ## Detailed coverage
-
-<!-- BEGIN GENERATED: dvb-si-types-readme (tools/gen-dvbsi-types-doc.py) -->
-Every table, descriptor, carousel message and coded value this crate types, with its Rust type, fields and standard: [DVB-SI-TYPES.md](https://github.com/fishloa/rust-broadcast/blob/main/docs/DVB-SI-TYPES.md) (31 tables and 246 descriptor types, generated from the source).
-<!-- END GENERATED: dvb-si-types-readme -->
 
 The generated tables above summarise; the per-code lists live in
 `private/specs-verified/dvb/dvb-si/COVERAGE.md`:
