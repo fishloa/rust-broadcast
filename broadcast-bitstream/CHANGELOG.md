@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- The AC-4 table of contents parser refuses a `variable_bits` value above 31 bits. A forged extension near 2^64 overflowed when the base value was added: a panic with overflow checks, a wrong small value without them. Found by the `broadcast_bitstream_ac4_toc` fuzz target.
 - `avc_access_unit_parameter_sets` keeps one SPS per `seq_parameter_set_id` (0..=31) and one PPS per `pic_parameter_set_id` (0..=255), a later one replacing an earlier one of its id, and ignores a set whose id does not decode; the lists were unbounded.
 - `hevc_pps_ids` and `hevc_slice_pps_id` accept `pps_pic_parameter_set_id` up to 63 (ITU-T H.265 §7.4.3.3.1); they stopped at 15. The base-layer check of the H.265 id readers reads the whole `nuh_layer_id`, not its high bit alone.
 - `codec_config_ext::hevc_config_from_sps_pps_vps` fills `numTemporalLayers` and `temporalIdNested` from the SPS (`sps_max_sub_layers_minus1 + 1`, `sps_temporal_id_nesting_flag`). It wrote 1 and 0 for every stream, so a temporally scalable one was declared not scalable (#5132).
