@@ -401,6 +401,28 @@ fn a_failing_alternate_is_rotated_away_after_two_failures() {
     assert_eq!(run.requested("b.test/chunk-stream0-00002"), 1);
 }
 
+/// The Period has a relative `BaseURL` of its own: the second host is still there to go to.
+#[test]
+fn a_period_base_url_does_not_hide_the_second_host() {
+    let text = alternates_text(1, 2);
+    let at = text.find("<Period id=\"0\"").unwrap();
+    let body = at + text[at..].find('>').unwrap() + 1;
+    let text = format!("{}<BaseURL>./</BaseURL>{}", &text[..body], &text[body..]);
+    let mut origin = two_hosts(text).fault(Fault::always(
+        "a.test/chunk-stream0-00002",
+        FaultKind::Status(503),
+    ));
+    let run = drive(
+        URL,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut Drive::default(),
+    );
+    assert!(run.ended, "{:?}", run.fatal);
+    assert_matches_oracle(&run, &[video_oracle(), audio_oracle()]);
+    assert_eq!(run.requested("b.test/chunk-stream0-00002"), 1);
+}
+
 #[test]
 fn alternates_that_all_fail_end_at_the_cap_having_tried_both() {
     let mut cfg = test_harness::dash::pull_limits();

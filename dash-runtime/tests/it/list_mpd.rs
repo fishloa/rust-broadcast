@@ -506,6 +506,60 @@ fn the_imported_period_merges_per_the_reference_processing_model() {
     );
 }
 
+/// 5.3.2.6.3 step 3e with 5.6.5: every alternative of the imported MPD stays one.
+#[test]
+fn an_imported_period_keeps_every_alternative_of_its_mpd() {
+    let limits = test_harness::limits::dash();
+    let parse = |text: &str| Mpd::parse_with(text.as_bytes(), &limits).unwrap();
+    let mut target = parse(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <Period id="p" start="PT0S"><ImportedMPD>ad.mpd</ImportedMPD></Period></MPD>"#,
+    );
+    let imported = parse(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:dvb="urn:dvb:dash:dash-extensions:2014-1" type="static" minBufferTime="PT1S">
+      <BaseURL serviceLocation="a">http://a.test/</BaseURL>
+      <BaseURL serviceLocation="b" dvb:priority="2">http://b.test/x/</BaseURL>
+      <Period duration="PT10S"><BaseURL>p/</BaseURL><BaseURL>http://c.test/</BaseURL>
+       <AdaptationSet mimeType="video/mp4"><SegmentTemplate media="$Number$.m4s" duration="2"/><Representation id="v" bandwidth="1"/></AdaptationSet>
+      </Period></MPD>"#,
+    );
+    let document = url::Url::parse("http://dash.test/ads/ad.mpd").unwrap();
+    assert!(dash_runtime::mpd::list::merge(
+        &mut target,
+        0,
+        &imported,
+        &document
+    ));
+    let bases: Vec<_> = target.periods[0]
+        .base_urls
+        .iter()
+        .map(|b| (b.url.as_str(), b.service_location.as_deref(), b.priority))
+        .collect();
+    assert_eq!(
+        bases,
+        [
+            ("http://a.test/p/", Some("a"), None),
+            ("http://c.test/", None, None),
+            ("http://b.test/x/p/", Some("b"), Some(2)),
+        ]
+    );
+}
+
+/// 5.3.2.6.3 step 1c: only an `@availabilityEndTime` that has passed fails the import.
+#[test]
+fn an_imported_mpd_with_an_end_time_is_refused_once_it_has_passed() {
+    use dash_runtime::mpd::list::{importable, importable_at};
+    let mpd = Mpd::parse_with(
+        br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" availabilityEndTime="2026-06-01T12:00:00Z"><Period/></MPD>"#,
+        &test_harness::limits::dash(),
+    )
+    .unwrap();
+    let at = |text: &str| Some(text.parse::<jiff::Timestamp>().unwrap());
+    assert!(importable_at(&mpd, at("2026-06-01T12:00:00Z")));
+    assert!(!importable_at(&mpd, at("2026-06-01T12:00:01Z")));
+    assert!(importable(&mpd), "the time is not known");
+}
+
 #[test]
 fn a_rejected_merge_leaves_the_target_untouched() {
     // Step 5: an invalid result (no AdaptationSet) is reverted entirely,

@@ -7,6 +7,8 @@
 //! parsed but not used, because weighted random choice needs a random source
 //! and this core is deterministic.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use url::Url;
 
 use broadcast_dash::descriptors::SCHEME_URLPARAM;
@@ -25,9 +27,11 @@ const QUERY_PART_TEMPLATE: &str = "$querypart$";
 pub struct BaseCandidate {
     /// The `BaseURL` texts, outermost first.
     pub chain: Vec<String>,
-    /// `@serviceLocation` of the innermost entry.
+    /// `@serviceLocation` of the entry with the absolute URL, or of the
+    /// outermost one when all are relative to the MPD's own URL.
     pub service_location: Option<String>,
-    /// `@dvb:priority` of the innermost entry (default 1).
+    /// `@dvb:priority` (default 1) of the same entry (ETSI TS 103 285
+    /// 10.8.2.1).
     pub priority: u32,
     /// Sum of `@availabilityTimeOffset` over the chain, seconds.
     pub availability_time_offset_s: f64,
@@ -40,6 +44,24 @@ impl BaseCandidate {
             service_location: None,
             priority: DEFAULT_BASE_PRIORITY,
             availability_time_offset_s: 0.0,
+        }
+    }
+
+    fn extended_by(&self, base: &BaseUrl) -> Self {
+        let mut chain = self.chain.clone();
+        chain.push(base.url.clone());
+        let absolute = is_absolute(base);
+        let inherited = self.service_location.clone().filter(|_| !absolute);
+        Self {
+            chain,
+            service_location: inherited.or_else(|| base.service_location.clone()),
+            priority: if absolute {
+                priority_of(base)
+            } else {
+                self.priority
+            },
+            availability_time_offset_s: self.availability_time_offset_s
+                + base.availability_time_offset.unwrap_or(0.0),
         }
     }
 
@@ -57,36 +79,76 @@ impl BaseCandidate {
     }
 }
 
+fn priority_of(base: &BaseUrl) -> u32 {
+    base.priority.unwrap_or(DEFAULT_BASE_PRIORITY)
+}
+
+/// Whether `base` stands on its own, whatever the levels above say.
+pub(super) fn is_absolute(base: &BaseUrl) -> bool {
+    Url::parse(&base.url).is_ok()
+}
+
+/// Which `bases` go under which of the levels above them, given by `parents`
+/// as their `@serviceLocation`s: `(parent, base)` index pairs, the first
+/// parent's first, at most `max` of them. A relative one goes under each
+/// parent, or under those of its own `@serviceLocation` when there are any; an
+/// absolute one stands on its own and is listed once, with the first parent.
+pub(super) fn combinations(
+    parents: &[Option<&str>],
+    bases: &[&BaseUrl],
+    max: usize,
+) -> Vec<(usize, usize)> {
+    let known: BTreeSet<&str> = parents.iter().copied().flatten().collect();
+    let mut alone = Vec::new();
+    let mut anywhere = Vec::new();
+    let mut located: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, base) in bases.iter().enumerate() {
+        match base.service_location.as_deref() {
+            _ if is_absolute(base) => alone.push(index),
+            Some(own) if known.contains(own) => located.entry(own).or_default().push(index),
+            _ => anywhere.push(index),
+        }
+    }
+    let mut out = Vec::new();
+    for (parent, location) in parents.iter().enumerate() {
+        let here = location.and_then(|l| located.get(l)).into_iter().flatten();
+        let mut under: Vec<usize> = core::mem::take(&mut alone)
+            .into_iter()
+            .chain(here.copied())
+            .chain(anywhere.iter().copied())
+            .take(max - out.len())
+            .collect();
+        under.sort_unstable();
+        out.extend(under.into_iter().map(|base| (parent, base)));
+        if out.len() == max {
+            break;
+        }
+    }
+    out
+}
+
 /// The candidate locations for the `levels` of base URLs (MPD, Period,
 /// AdaptationSet, Representation; a level without `BaseURL` is skipped), best
-/// first. Candidates sharing a `@serviceLocation` pair up across levels;
-/// otherwise a level's alternates extend the best candidate above. At most
-/// `max_candidates` are kept per level.
+/// first. A relative `BaseURL` extends every candidate above (5.6.5), or only
+/// the one of its `@serviceLocation` where there is one; an absolute one
+/// stands on its own. The priority is that of the absolute URL (ETSI TS 103
+/// 285 10.8.2.1). At most `max_candidates` are kept per level.
 #[must_use]
 pub fn base_candidates(levels: &[&[BaseUrl]], max_candidates: usize) -> Vec<BaseCandidate> {
     let mut candidates = vec![BaseCandidate::root()];
     for level in levels.iter().filter(|l| !l.is_empty()) {
         let mut ordered: Vec<&BaseUrl> = level.iter().collect();
-        ordered.sort_by_key(|b| b.priority.unwrap_or(DEFAULT_BASE_PRIORITY));
-        let mut next = Vec::with_capacity(ordered.len());
-        for b in ordered {
-            let parent = candidates
-                .iter()
-                .find(|c| c.service_location.is_some() && c.service_location == b.service_location)
-                .unwrap_or(&candidates[0]);
-            let mut chain = parent.chain.clone();
-            chain.push(b.url.clone());
-            next.push(BaseCandidate {
-                chain,
-                service_location: b.service_location.clone(),
-                priority: b.priority.unwrap_or(DEFAULT_BASE_PRIORITY),
-                availability_time_offset_s: parent.availability_time_offset_s
-                    + b.availability_time_offset.unwrap_or(0.0),
-            });
-            if next.len() >= max_candidates {
-                break;
-            }
-        }
+        ordered.sort_by_key(|b| priority_of(b));
+        ordered.truncate(max_candidates);
+        let locations: Vec<Option<&str>> = candidates
+            .iter()
+            .map(|c| c.service_location.as_deref())
+            .collect();
+        let mut next: Vec<BaseCandidate> = combinations(&locations, &ordered, max_candidates)
+            .into_iter()
+            .map(|(parent, base)| candidates[parent].extended_by(ordered[base]))
+            .collect();
+        next.sort_by_key(|c| c.priority);
         candidates = next;
     }
     candidates

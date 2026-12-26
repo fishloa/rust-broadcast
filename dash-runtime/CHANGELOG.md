@@ -5,12 +5,15 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `mpd::list::importable_at`: `importable` at a known time (#5286).
 - `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ### Fixed
 
+- A relative `BaseURL` of a Period, Adaptation Set or Representation is reached through every alternative above it (ISO/IEC 23009-1 5.6.5); it kept the best one only, so with one relative Period `BaseURL` a client had no second CDN to go to when the first failed. `@dvb:priority` and `@serviceLocation` are those of the entry with the absolute URL (ETSI TS 103 285 10.8.2.1), so a relative `BaseURL` no longer changes the order of the hosts. The Period of an imported MPD keeps all alternatives too (#5286).
+- An imported MPD of a list presentation with an `@availabilityEndTime` is refused only when that time has passed (5.3.2.6.3 step 1c); any end time made the import fail (#5286).
 - A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
 - Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).
 - A packager that comes back with another `@timescale`, or with another media time origin and `@presentationTimeOffset`, in the same Period no longer stops the presentation, and a `Period@start` that moves together with its times no longer stalls it (#5252).
