@@ -698,3 +698,23 @@ fn deltas_are_asked_for_again_after_every_outage() {
         }
     }
 }
+
+/// Two restarts while a cache 76 s behind goes on showing the old timelines, seed 2505 of the
+/// review of #5222: what the cache shows a second time is no new media and earns no patience.
+#[test]
+fn a_cache_that_shows_old_timelines_again_does_not_keep_the_new_one_waiting() {
+    let origin = |t: u64| {
+        let (from, since, names, media) = match t {
+            0..209 => (18, t, "s", 0),
+            209..318 => (15, t - 209 + 3 * SEG_S, "n", RESTARTED),
+            _ => (18, t - 318, "n", 2 * RESTARTED),
+        };
+        let newest = from + (since / SEG_S).saturating_sub(1);
+        list(newest.saturating_sub(2).max(from)..=newest, names, media)
+    };
+    let view = |t: u64| Some(origin(150 + t - if t % 2 == 1 { 76 } else { 0 }));
+    let t = run(360, 1, REMEMBERED, Clock::Given, &view);
+    println!("fresh {} s, any {} s", t.fresh_stall(360), t.stall());
+    assert!(t.stall() <= 4, "{} s", t.stall());
+    assert!(t.fresh_stall(360) <= 36, "{} s", t.fresh_stall(360));
+}
