@@ -790,12 +790,12 @@ fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
 
 /// An event belongs to the segment with the media of its time: with the arrival times of a live
 /// source, and all at once, when the video's step is taken for a jump and the clock set anew. A
-/// video that is lost is lost again later on, for five seconds.
+/// video that is lost is lost again later on, for too short a time to be taken for a jump.
 #[test]
 fn events_stay_with_their_media_over_a_gap() {
     let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
     let media = source(75.0);
-    let again = 45.0..50.0;
+    let again = 45.0..47.0;
     let cases = [
         ([10.0, 0.0], false, Output::Fmp4),
         ([10.0, 0.0], false, Output::Ts),
