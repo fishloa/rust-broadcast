@@ -185,7 +185,7 @@ fn an_older_copy_of_the_mpd_is_not_followed() {
                     let mut packager = origin(window, Change::None);
                     packager.behind = behind.clone();
                     packager.stamped = stamped;
-                    packager.only_copies_from = only_copies_from;
+                    packager.only_copies = only_copies_from..i64::MAX;
                     let (mut sim, served) = join(packager, JOINED);
                     sim.run_for(400 * MICROS as u64);
                     assert_eq!(discontinuities(&sim), 0, "{label}");
@@ -198,12 +198,35 @@ fn an_older_copy_of_the_mpd_is_not_followed() {
     }
 }
 
+/// The only edge that answers is further behind than the bound; then the others are back.
+#[test]
+fn after_a_copy_was_followed_the_newer_mpd_is_played_at_once() {
+    let mut packager = origin(200, Change::None);
+    packager.behind = vec![0, 70];
+    packager.stamped = true;
+    packager.only_copies = CHANGED..CHANGED + 90;
+    let (mut sim, served) = join(packager, JOINED);
+    sim.run_for(110 * SEGMENT_US as u64);
+    assert_eq!(discontinuities(&sim), 1, "the copy was followed");
+    let stall = longest_stall(&mut sim, &served, 60);
+    assert!(stall <= 10, "{stall} s");
+    assert_at_the_edge(&sim, &served, "back");
+}
+
 #[test]
 fn a_copy_that_never_changes_is_not_followed() {
-    for behind in [vec![0], vec![5], vec![0, 0, 40]] {
-        let label = format!("behind {behind:?}");
+    for (behind, only_copies) in [
+        (vec![0], false),
+        (vec![5], false),
+        (vec![0, 0, 40], false),
+        (vec![0, 9], true),
+    ] {
+        let label = format!("behind {behind:?}, only copies {only_copies}");
         let mut packager = origin(30, Change::None);
         packager.behind = behind;
+        if only_copies {
+            packager.only_copies = CHANGED..i64::MAX;
+        }
         packager.stamped = true;
         packager.frozen_from = CHANGED;
         let (mut sim, served) = join(packager, JOINED);
@@ -276,6 +299,20 @@ fn a_malformed_list_is_not_a_restart() {
             }
         }
     }
+}
+
+/// The same malformed list again, with nothing more in it.
+#[test]
+fn a_malformed_list_that_does_not_grow_is_not_a_restart() {
+    let mut packager = origin(30, Change::None);
+    packager.stamped = true;
+    packager.pause = 10;
+    packager.malformed = Some((Fault::StrayZero, CHANGED - 1, CHANGED));
+    let (mut sim, served) = join(packager, JOINED);
+    sim.run_for(200 * MICROS as u64);
+    assert_eq!(discontinuities(&sim), 0);
+    assert_played_once_in_order(&served, "a pause");
+    assert!(last_played(&served) > CHANGED);
 }
 
 #[test]

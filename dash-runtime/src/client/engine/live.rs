@@ -88,7 +88,8 @@ pub(super) struct Reach {
 #[derive(Clone, Copy)]
 pub(super) struct Astray {
     since: Instant,
-    /// Earliest availability start of the last segment listed, microseconds.
+    /// Availability start of the last segment in the latest such list,
+    /// microseconds.
     listed: i128,
 }
 
@@ -1207,12 +1208,12 @@ impl DashClient {
             since: doubted_since,
             listed: listed.from,
         });
-        astray.listed = astray.listed.min(listed.from);
+        let grew = listed.from > std::mem::replace(&mut astray.listed, listed.from);
         let waited = astray
             .since
             .checked_add(self.dash.max_doubt)
             .is_some_and(|due| now >= due);
-        if proven || (waited && listed.from > astray.listed) {
+        if proven || (waited && grew) {
             if let Some(live) = self.live.as_mut() {
                 live.restarts = restarts;
                 for s in std::mem::take(&mut live.steps) {

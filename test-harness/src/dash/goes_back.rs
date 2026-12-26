@@ -54,8 +54,8 @@ pub struct GoesBack {
     pub returns_at: i64,
     /// How many segments each MPD answer in turn is behind.
     pub behind: Vec<i64>,
-    /// From this segment on only the copies that are behind answer.
-    pub only_copies_from: i64,
+    /// While these are the newest segments, only the copy furthest behind answers.
+    pub only_copies: core::ops::Range<i64>,
     /// From this segment on no MPD changes any more.
     pub frozen_from: i64,
     /// Whether a copy states its own `@publishTime`, not that of the MPD it copies.
@@ -83,7 +83,7 @@ impl GoesBack {
             change,
             returns_at: i64::MAX,
             behind: vec![0],
-            only_copies_from: i64::MAX,
+            only_copies: i64::MAX..i64::MAX,
             frozen_from: i64::MAX,
             stamped: false,
             malformed: None,
@@ -196,14 +196,16 @@ impl GoesBack {
 
     fn answer_mpd(&mut self, at_us: i64) -> HttpResp {
         let complete = self.complete(at_us).min(self.frozen_from);
-        let behind = if complete >= self.only_copies_from {
+        let behind = if self.only_copies.contains(&complete) {
             self.behind.iter().copied().max()
         } else {
             self.behind.get(self.mpds % self.behind.len()).copied()
         }
         .unwrap_or(0);
         self.mpds += 1;
-        let copied = complete.min(self.complete(at_us - behind * SEGMENT_US));
+        let copied = self
+            .complete(at_us - behind * SEGMENT_US)
+            .min(self.frozen_from - behind);
         let published = if self.stamped {
             at_us
         } else {
