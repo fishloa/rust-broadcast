@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply each mutant of docs/mutation-table.md (design step W-b) to the production source, run the
+"""Apply each mutant of docs/MUTATION-TABLES.md (design step W-b) to the production source, run the
 tests that cover it, and report whether any test failed. Every edit is reverted.
 
     python3 broadcast-client/docs/mutants.py --dry     # check every pattern matches once
