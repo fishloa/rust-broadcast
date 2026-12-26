@@ -652,7 +652,9 @@ impl Core {
         let mut head = header.clone();
         head.pid = out_pid;
         head.continuity_counter = ContinuityCounter::from_wire_masked(cc);
-        pkt[..TsHeader::serialized_len()].copy_from_slice(&head.to_bytes());
+        let priority =
+            TsHeader::transport_priority(&pkt[..TsHeader::serialized_len()]).unwrap_or(false);
+        pkt[..TsHeader::serialized_len()].copy_from_slice(&head.to_bytes_with_priority(priority));
 
         let mut ideal = None;
         let mut reset = pcr.is_some() && (flagged || inp.timeline.reset.remove(&header.pid));

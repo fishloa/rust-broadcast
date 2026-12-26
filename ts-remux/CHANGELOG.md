@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- A forwarded packet keeps its `transport_priority` bit; the rewritten header wrote it as 0 (#5284).
 
 ## [0.2.2] - 2026-12-19
 ### Changed

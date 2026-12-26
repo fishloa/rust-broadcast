@@ -194,6 +194,8 @@ broadcast_core::impl_spec_display!(AdaptationFieldControl);
 const TEI_MASK: u8 = 0x80;
 /// ISO/IEC 13818-1 §2.4.3.3: byte 1 bit 6 = pusi (Payload Unit Start Indicator).
 const PUSI_MASK: u8 = 0x40;
+/// ISO/IEC 13818-1 §2.4.3.3: byte 1 bit 5 = `transport_priority`.
+pub const TRANSPORT_PRIORITY_MASK: u8 = 0x20;
 /// ISO/IEC 13818-1 §2.4.3.3: byte 1 bits `[4:0]` = 13-bit PID (upper 5 bits).
 pub const PID_MASK_HI: u8 = 0x1F;
 /// ISO/IEC 13818-1 §2.4.3.3: byte 3 bits `[7:6]` = 2-bit scrambling control.
@@ -392,6 +394,25 @@ impl TsHeader {
         })
     }
 
+    /// The `transport_priority` bit of a 4-byte TS transport header
+    /// (ISO/IEC 13818-1 §2.4.3.3), which [`TsHeader`] does not carry.
+    pub fn transport_priority(raw4: &[u8]) -> Result<bool> {
+        need_in(raw4, TsHeader::serialized_len(), "TsHeader")?;
+        Ok(raw4[TEI_PUSI_PID_HI_OFFSET] & TRANSPORT_PRIORITY_MASK != 0)
+    }
+
+    /// The 4 header bytes with `transport_priority` set as given; a caller
+    /// that passes a packet on takes the bit from
+    /// [`transport_priority`](Self::transport_priority).
+    #[must_use]
+    pub fn to_bytes_with_priority(&self, transport_priority: bool) -> [u8; 4] {
+        let mut b = self.to_bytes();
+        if transport_priority {
+            b[TEI_PUSI_PID_HI_OFFSET] |= TRANSPORT_PRIORITY_MASK;
+        }
+        b
+    }
+
     /// Number of bytes written by [`serialize_into`](Self::serialize_into).
     pub const fn serialized_len() -> usize {
         4
@@ -577,6 +598,11 @@ pub fn payload_range(raw: &[u8; TS_PACKET_SIZE]) -> Option<core::ops::Range<usiz
 }
 
 impl<'a> TsPacket<'a> {
+    /// The packet's `transport_priority` bit (ISO/IEC 13818-1 §2.4.3.3).
+    pub fn transport_priority(&self) -> bool {
+        self.raw[TEI_PUSI_PID_HI_OFFSET] & TRANSPORT_PRIORITY_MASK != 0
+    }
+
     /// Parse a single 188-byte TS packet from a buffer.
     ///
     /// Returns `Err(Error::InvalidSync)` if the first byte is not `0x47`,
