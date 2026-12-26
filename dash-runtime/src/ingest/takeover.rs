@@ -15,7 +15,7 @@
 //!   [`MISSED_SEGMENTS`] of its segments, never less than
 //!   [`TakeoverTimings::min_silence`] nor more than
 //!   [`TakeoverTimings::max_silence`]. A track that came back under its
-//!   unchanged header with a timeline that does not go on ([`Timeline`]) is the
+//!   unchanged header with media that starts elsewhere ([`Timeline`]) is the
 //!   new source's and need not be silent.
 //! - **No upload of it is open.** One no byte has arrived on for
 //!   [`TakeoverTimings::max_silence`] is a dead connection.
