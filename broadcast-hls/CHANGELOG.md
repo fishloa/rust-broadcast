@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `PART-HOLD-BACK` between two and three part targets, which §4.4.3.8 allows, is kept on reading and writing; it was raised to three, so a client played further from the live edge than the server asked for. One under two part targets still becomes three (#5286).
 - An `#EXTINF` title with a `"` can be written; such a playlist parsed and then failed to render (#5286).
 - An empty `RECENTLY-REMOVED-DATERANGES` is written back (#5286).
+- `IV` and `KEYID` are written in uppercase hex digits, the form RFC 8216bis §4.2 gives a hexadecimal-sequence (#5294).
 
 ## [0.11.1] - 2026-12-17
 ### Changed

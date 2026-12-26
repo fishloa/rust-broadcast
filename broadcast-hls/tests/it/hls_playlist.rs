@@ -152,7 +152,7 @@ fn cbcs_emits_ext_x_key_sample_aes() {
         tag,
         "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"https://keyserver.example.com/key\",\
          KEYFORMAT=\"urn:mpeg:dash:mp4protection:2011\",KEYFORMATVERSIONS=\"1\",\
-         KEYID=0x0123456789abcdef0123456789abcdef"
+         KEYID=0x0123456789ABCDEF0123456789ABCDEF"
     );
 
     // Wired into a real playlist via `extra_tags` (the established hook for
@@ -204,7 +204,7 @@ fn cenc_ctr_emits_sample_aes_ctr_ext_x_key() {
         tag,
         "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"https://keyserver.example.com/key\",\
          KEYFORMAT=\"urn:mpeg:dash:mp4protection:2011\",KEYFORMATVERSIONS=\"1\",\
-         KEYID=0x0123456789abcdef0123456789abcdef"
+         KEYID=0x0123456789ABCDEF0123456789ABCDEF"
     );
     assert!(
         !tag.contains("IV="),

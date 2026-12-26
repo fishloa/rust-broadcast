@@ -175,7 +175,6 @@ use alloc::vec::Vec;
 
 use core::time::Duration;
 
-use broadcast_common::hex::hex_encode;
 use broadcast_core::cenc::CencScheme;
 
 #[path = "lib/attributes.rs"]
@@ -251,7 +250,10 @@ pub fn cenc_ext_x_key(
         ),
         (
             String::from("KEYID"),
-            AttrValue::bare(format!("0x{}", hex_encode(kid)))?,
+            AttrValue::bare(format!(
+                "0x{}",
+                broadcast_common::hex::hex_encode_upper(kid)
+            ))?,
         ),
     ];
     render_attribute_list(&mut s, &attrs);

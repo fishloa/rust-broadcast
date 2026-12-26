@@ -132,11 +132,11 @@ fn media_rendition_validation_reports_the_same_reason_on_parse_and_render() {
 }
 
 #[test]
-fn render_iv_is_lowercase_zero_padded_hex() {
+fn render_iv_is_uppercase_zero_padded_hex() {
     let mut iv = [0u8; KEY_MATERIAL_LEN];
     iv[0] = 0x0a;
     iv[KEY_MATERIAL_LEN - 1] = 0xff;
-    assert_eq!(render_iv(&iv), "0x0a0000000000000000000000000000ff");
+    assert_eq!(render_iv(&iv), "0x0A0000000000000000000000000000FF");
 }
 
 #[test]
@@ -1827,7 +1827,7 @@ fn round_trip_multivariant_playlist_with_new_872_tags() {
         text.contains("#EXT-X-SESSION-DATA:DATA-ID=\"com.example.lyrics\",URI=\"lyrics.json\"\n")
     );
     assert!(text.contains(
-        "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES-CTR,URI=\"skd://key2\",IV=0x9c7db8778570d05c3a5e3d2c8ae55e46\n"
+        "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES-CTR,URI=\"skd://key2\",IV=0x9C7DB8778570D05C3A5E3D2C8AE55E46\n"
     ));
     assert!(text.contains(
         "#EXT-X-CONTENT-STEERING:SERVER-URI=\"/steering?video=00012\",PATHWAY-ID=\"CDN-A\"\n"
