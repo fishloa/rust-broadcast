@@ -1278,6 +1278,8 @@ pub struct HlsClient {
     last_media_sequence: Option<broadcast_hls::MediaSequence>,
     /// The older views received in a row (see [`Self::waits_out_older_copy`]).
     older_views: Option<OlderViews>,
+    /// See [`Self::restarts`].
+    restarts: u64,
     /// The segments that left the live window.
     history: History,
     /// Whether the full playlist being read is an old list by [`Self::history`].
@@ -1485,6 +1487,7 @@ impl HlsClient {
             last_full_playlist: None,
             last_media_sequence: None,
             older_views: None,
+            restarts: 0,
             history: History::default(),
             old_list: false,
             last_view_at: None,
@@ -1520,6 +1523,15 @@ impl HlsClient {
     /// has finished).
     pub fn endlist_seen(&self) -> bool {
         self.saw_endlist
+    }
+
+    /// How often the client began again on another timeline (an origin that restarted, a
+    /// variant switch). When it grows, every resource and key fetch handed out before is
+    /// withdrawn: its answer would be refused ([`Error::UnrequestedResource`]), so a host
+    /// drops what it has queued or in flight.
+    #[must_use]
+    pub fn restarts(&self) -> u64 {
+        self.restarts
     }
 
     /// `EXT-X-TARGETDURATION` in seconds of the last full media playlist, `None` before one
@@ -4748,6 +4760,7 @@ impl HlsClient {
         self.resource_failures.clear_all();
         self.last_media_sequence = None;
         self.older_views = None;
+        self.restarts = self.restarts.saturating_add(1);
         self.outstanding_fetches = 0;
         self.issued.clear();
         self.retry_queue.clear();

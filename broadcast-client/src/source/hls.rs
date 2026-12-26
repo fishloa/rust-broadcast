@@ -626,12 +626,42 @@ impl HlsSource {
         }
     }
 
+    /// Drop every media and key fetch of a timeline the core left, queued or in flight: a full
+    /// window of them would keep the fetches of the new one out.
+    fn withdraw_media(&mut self) {
+        let withdrawn: Vec<ConnId> = self
+            .flight
+            .reqs
+            .iter()
+            .filter(|(_, req)| req.purpose.is_media())
+            .map(|(conn, _)| *conn)
+            .collect();
+        for conn in withdrawn {
+            self.flight.reqs.remove(&conn);
+            self.actions.push_back(Action::Close { conn });
+        }
+        self.parked.retain(|req| !req.purpose.is_media());
+        self.lanes.retain(|action| {
+            !matches!(
+                action,
+                HlsAction::FetchResource { .. } | HlsAction::FetchKey { .. }
+            )
+        });
+        self.window.clear();
+        self.stash.clear();
+        self.seg_retry.clear();
+    }
+
     fn deliver_now(&mut self, purpose: Purpose, body: &[u8], retry_url: Option<String>, now: u64) {
+        let restarts = self.client.restarts();
         let result = match purpose {
             Purpose::Playlist => self.client.on_playlist_at(body, Instant::from_micros(now)),
             Purpose::Resource(id) => self.client.on_resource(id, body),
             Purpose::Key(_) => Ok(()),
         };
+        if self.client.restarts() != restarts {
+            self.withdraw_media();
+        }
         let delivered = result.is_ok();
         if delivered {
             if self.key_failures.is_zero() {

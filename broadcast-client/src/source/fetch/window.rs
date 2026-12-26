@@ -157,6 +157,12 @@ impl<A> Lanes<A> {
         queue.pop_front().map(|(_, action)| action)
     }
 
+    pub(crate) fn retain(&mut self, keep: impl Fn(&A) -> bool) {
+        for queue in [&mut self.other, &mut self.retry, &mut self.fresh] {
+            queue.retain(|(_, action)| keep(action));
+        }
+    }
+
     pub(crate) fn any_other(&self, mut pred: impl FnMut(&A) -> bool) -> bool {
         self.other.iter().any(|(_, a)| pred(a))
     }
