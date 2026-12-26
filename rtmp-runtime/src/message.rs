@@ -66,6 +66,19 @@ pub enum MessageTypeId {
 }
 
 impl MessageTypeId {
+    /// Whether messages of this type carry audio, video or data a session delivers (types 8, 9,
+    /// 18 and 22; Data AMF3 is not decoded and is dropped), as opposed to control and command traffic.
+    #[must_use]
+    pub fn carries_media(self) -> bool {
+        matches!(
+            self,
+            MessageTypeId::Audio
+                | MessageTypeId::Video
+                | MessageTypeId::DataAmf0
+                | MessageTypeId::Aggregate
+        )
+    }
+
     /// Decode a wire message type id (lossless: an undefined id becomes
     /// [`MessageTypeId::Other`]).
     #[must_use]

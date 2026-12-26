@@ -4,6 +4,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Fixed
+
+- `SessionLimits::max_decision_text_bytes` now counts the session id and every `X-SNAP` / `X-RESTRICT` identifier as well as the decision `ID` and asset URI, so a hostile ad-server answer can no longer render a multi-megabyte tag line under a small limit (#5216).
+
 ## [0.10.0] - 2026-12-08
 ### Changed
 

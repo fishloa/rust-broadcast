@@ -17,7 +17,7 @@ const CLOCK: Timescale = timescale!(90_000);
 const TICKS_PER_SECOND: u64 = 90_000;
 
 fn main() {
-    let mut schedule = Schedule::new();
+    let mut schedule = Schedule::with_timescale(CLOCK);
 
     // A programme, starting at the top of the hour.
     schedule

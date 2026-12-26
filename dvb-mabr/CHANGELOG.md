@@ -4,6 +4,10 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `to_xml` refuses a character outside the XML 1.0 `Char` production in an attribute value or text node with `Error::XmlWrite(WriteRefusal::InvalidChar)`, instead of returning a document its own parser rejects (#5216).
+
 ## [0.9.0] - 2026-12-08
 
 ### Changed

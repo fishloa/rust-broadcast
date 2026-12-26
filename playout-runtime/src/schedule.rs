@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use broadcast_core::timescale::Timescale;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 
 /// A media position: ticks on the schedule's own timescale.
 ///
@@ -140,10 +140,46 @@ pub struct ScheduleEntry {
 /// out-of-order entry immediately, so a caller building a schedule sees
 /// ordering mistakes at construction time rather than as a silently
 /// misordered playout later.
+///
+/// By default the schedule's tick unit is the caller's own and a [`Playhead`]
+/// is read in it, whatever timescale the playhead names. Declare the unit with
+/// [`Schedule::with_timescale`] and a playhead on any other timescale is
+/// converted into it before it is compared with an entry, so one instant gets
+/// one answer in 90 kHz, microseconds or nanoseconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Schedule {
     entries: Vec<ScheduleEntry>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    timescale: Option<Timescale>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct ScheduleWire {
+    entries: Vec<ScheduleEntry>,
+    #[serde(default)]
+    timescale: Option<u32>,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Schedule {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let wire = ScheduleWire::deserialize(deserializer)?;
+        let mut schedule = match wire.timescale {
+            Some(value) => {
+                Schedule::with_timescale(Timescale::try_new(value).map_err(D::Error::custom)?)
+            }
+            None => Schedule::new(),
+        };
+        for entry in wire.entries {
+            schedule.push(entry).map_err(D::Error::custom)?;
+        }
+        Ok(schedule)
+    }
 }
 
 impl Schedule {
@@ -152,6 +188,34 @@ impl Schedule {
     pub fn new() -> Self {
         Schedule {
             entries: Vec::new(),
+            timescale: None,
+        }
+    }
+
+    /// An empty schedule whose `planned_start` values count `timescale` ticks
+    /// per second.
+    #[must_use]
+    pub fn with_timescale(timescale: Timescale) -> Self {
+        Schedule {
+            entries: Vec::new(),
+            timescale: Some(timescale),
+        }
+    }
+
+    /// The declared unit of `planned_start`, if any.
+    #[must_use]
+    pub fn timescale(&self) -> Option<Timescale> {
+        self.timescale
+    }
+
+    /// `now` in this schedule's ticks, rounded down: an entry is active from
+    /// exactly its `planned_start`, so an instant a fraction of a tick before
+    /// it is still the previous entry's. Without a declared timescale the tick
+    /// count is taken as it is.
+    pub(crate) fn ticks_of(&self, now: Playhead) -> u64 {
+        match self.timescale {
+            Some(own) => rescale_u64(now.ticks, now.timescale, own, Rounding::Floor),
+            None => now.ticks,
         }
     }
 
@@ -279,6 +343,70 @@ mod tests {
         assert_eq!(sched.active_at(1_999).unwrap().id, "ad-1");
         assert_eq!(sched.active_at(2_000).unwrap().id, "prog-2");
         assert_eq!(sched.active_at(1_000_000).unwrap().id, "prog-2");
+    }
+
+    #[test]
+    fn the_same_instant_gets_the_same_answer_on_any_timescale() {
+        use crate::transition::next_transition;
+        let mut sched = Schedule::with_timescale(broadcast_core::timescale!(90_000));
+        sched.push(entry("a", EntryKind::Programme, 0)).unwrap();
+        sched.push(entry("b", EntryKind::Ad, 90_000)).unwrap();
+        sched
+            .push(entry("c", EntryKind::Programme, 180_001))
+            .unwrap();
+        let from_of = |ticks: u64, scale: Timescale| {
+            next_transition(&sched, Playhead::new(ticks, scale)).map(|t| t.from.id.clone())
+        };
+        let just_before_b_micros = from_of(999_999, Timescale::MICROS);
+        assert_eq!(just_before_b_micros.as_deref(), Some("a"));
+        assert_eq!(from_of(1_000_000, Timescale::MICROS).as_deref(), Some("b"));
+        assert_eq!(
+            from_of(1_000_000_000, Timescale::NANOS).as_deref(),
+            Some("b")
+        );
+        assert_eq!(from_of(999_999_999, Timescale::NANOS).as_deref(), Some("a"));
+        assert_eq!(
+            from_of(1_001, broadcast_core::timescale!(1_001)).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            from_of(1_000, broadcast_core::timescale!(1_001)).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            from_of(44_100, broadcast_core::timescale!(44_100)).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            from_of(44_099, broadcast_core::timescale!(44_100)).as_deref(),
+            Some("a")
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_refuses_what_push_refuses() {
+        use alloc::string::ToString;
+        let out_of_order = r#"{"entries":[
+            {"id":"a","kind":"Programme","planned_start":10,"source_start_pts":0,"codec_config":1},
+            {"id":"b","kind":"Ad","planned_start":5,"source_start_pts":0,"codec_config":1}]}"#;
+        let err = serde_json::from_str::<Schedule>(out_of_order).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains(&Error::OutOfOrder { prev: 10, next: 5 }.to_string())
+        );
+        let equal = out_of_order.replace("\"planned_start\":5", "\"planned_start\":10");
+        assert!(serde_json::from_str::<Schedule>(&equal).is_err());
+        let mut ok = Schedule::new();
+        ok.push(entry("a", EntryKind::Programme, 1)).unwrap();
+        ok.push(entry("b", EntryKind::Ad, 2)).unwrap();
+        let json = serde_json::to_string(&ok).unwrap();
+        assert!(!json.contains("timescale"));
+        assert_eq!(serde_json::from_str::<Schedule>(&json).unwrap(), ok);
+        let scaled = Schedule::with_timescale(Timescale::MICROS);
+        let json = serde_json::to_string(&scaled).unwrap();
+        assert_eq!(serde_json::from_str::<Schedule>(&json).unwrap(), scaled);
+        assert!(serde_json::from_str::<Schedule>(r#"{"entries":[],"timescale":0}"#).is_err());
     }
 
     #[test]
