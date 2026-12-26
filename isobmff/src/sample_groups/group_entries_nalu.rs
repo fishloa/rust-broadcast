@@ -224,9 +224,19 @@ impl AvcSubSequenceEntry {
         )?;
         w.u8(flags[0], "avss flags")?;
         if let Some(d) = self.duration {
+            if !self.duration_flag {
+                return Err(Error::InvalidInput(
+                    "avss duration is present without durationFlag",
+                ));
+            }
             w.u32(d, "avss duration")?;
         } else if self.duration_flag {
             return Err(Error::InvalidInput("avss durationFlag needs duration"));
+        }
+        if self.avg_rate_flag != (self.avg_bit_rate.is_some() && self.avg_frame_rate.is_some()) {
+            return Err(Error::InvalidInput(
+                "avss avgRateFlag disagrees with avgBitRate/avgFrameRate",
+            ));
         }
         if let Some(rate) = self.avg_bit_rate.zip(self.avg_frame_rate) {
             let mut rate_flags = [0u8; U8_LEN];

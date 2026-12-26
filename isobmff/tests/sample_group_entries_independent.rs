@@ -143,6 +143,16 @@ fn avss_layout_p33_5_4_7_2_2() {
     check_entry(b"avss", &[0x00, 0x01, 0x00, 0x00, 0x00], |e| {
         matches!(e, SgpdEntry::Avss(_))
     });
+    // Flags and optional fields must agree: a flag without its field or a
+    // field without its flag is refused instead of written short.
+    let mut e = AvcSubSequenceEntry::new(1, 0);
+    e.avg_rate_flag = true;
+    let mut out = vec![0u8; e.encoded_len()];
+    assert!(e.serialize_into(&mut out).is_err());
+    let mut e = AvcSubSequenceEntry::new(1, 0);
+    e.duration = Some(5);
+    let mut out = vec![0u8; e.encoded_len()];
+    assert!(e.serialize_into(&mut out).is_err());
 }
 
 #[test]
