@@ -3,6 +3,10 @@
 All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
+### Added
+
+- Features `tls`, `whip` and `whep`, all default, passing on to `multimux`: the installed program now runs a `whip` input and a `whep` output (#5274). `--no-default-features` builds without WebRTC and TLS.
+
 ### Changed
 
 - Builds against `multimux` 0.25 (`broadcast-client` 0.11).

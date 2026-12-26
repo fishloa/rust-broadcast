@@ -7,7 +7,7 @@
 //! [ ASC_size(8) audioSpecificConfig() ]      -- iff ASC_flag
 //! ```
 //!
-//! `audioSpecificConfig()` is ISO/IEC 14496-3 §1.6.2.1 (not vendored): it is
+//! `audioSpecificConfig()` is ISO/IEC 14496-3 §1.6.2.1 (held; not typed yet, #5273): it is
 //! carried as an opaque byte run of `ASC_size` bytes, by design.
 
 use crate::bit_io::{BITS_PER_BYTE, BitReader, BitWriter, impl_h222_descriptor};
@@ -36,10 +36,10 @@ pub struct Mpeg4AudioExtensionDescriptor {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub reserved: ReservedOnes<RESERVED_BITS>,
     /// `audioProfileLevelIndication` values (`num_of_loops` is 4 bits: at most
-    /// 15); coded per ISO/IEC 14496-3 §1.5.2.1 (external code, not vendored).
+    /// 15); coded per ISO/IEC 14496-3 §1.5.2.1 (external code; not typed yet, #5273).
     pub audio_profile_level_indications: Vec<u8>,
     /// `audioSpecificConfig()` (`ASC_size` bytes), present iff `ASC_flag == '1'`;
-    /// opaque (ISO/IEC 14496-3 is not vendored).
+    /// opaque (ISO/IEC 14496-3 is held; not typed yet, #5273).
     pub audio_specific_config: Option<Vec<u8>>,
     /// Bytes after the syntax, preserved verbatim.
     pub trailing: Vec<u8>,
