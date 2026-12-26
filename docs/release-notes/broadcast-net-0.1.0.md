@@ -35,7 +35,7 @@ let schedule = policy
 
 ## Breaking changes and migration
 
-No published `broadcast-net` exists. The relevant migration is from the modules that used to live in `broadcast-common` and in `broadcast-client`: import them from `broadcast_net` (no re-export remains), and see `docs/MIGRATION-UNRELEASED.md` sections 1, 4 and 7.
+No published `broadcast-net` exists. The relevant migration is from the modules that used to live in `broadcast-common` and in `broadcast-client`: import them from `broadcast_net` (no re-export remains), and see `docs/history/MIGRATION-2026-12.md` sections 1, 4 and 7.
 
 - `timeouts::Timeouts` and `backoff::ReconnectPolicy` have no `Default`; pass the numbers you previously inherited. `UdpOptions`, `abr::Policy` and `abr::Variant` keep `Default` because they choose no timing or size.
 - `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take `RetryLimit`; `with_max_attempts` is `with_limit` and the field is `limit`.

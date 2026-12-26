@@ -28,7 +28,7 @@ for (_, (_, frame, header)) in split.frames().iter().enumerate() {
 
 ## Breaking changes and migration
 
-No published version exists. A caller of the code moved out of `transmux`, or of the pre-publication API, meets the following; see `docs/MIGRATION-UNRELEASED.md` sections 9, 10 and 11.
+No published version exists. A caller of the code moved out of `transmux`, or of the pre-publication API, meets the following; see `docs/history/MIGRATION-2026-12.md` sections 9, 10 and 11.
 
 ### Caller-owned bounds and scratch space
 

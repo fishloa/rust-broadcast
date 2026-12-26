@@ -35,8 +35,8 @@ retyped by hand each time:
    edited) on a note with no front matter, unexpected front matter, or a
    placeholder marker (a line starting `TODO`/`TBD`/`DRAFT`, or `[TODO]`,
    `<TBD>`...). Skip with `--no-finalize-notes` (old scaffold-and-edit flow).
-4c. **Crate index** — runs `tools/gen-crate-index.py` (docs/CRATES.md and the
-   README crate table derive from the manifests) and then its `--check`.
+4c. **Crate index** — runs `tools/gen-crate-index.py` (docs/CRATES.md derives
+   from the manifests) and then its `--check`.
 4d. **Cargo.lock** — rewrites ONLY the workspace members' own `version` lines
    in the committed lock directly (no cargo re-resolution: an unlocked
    `cargo metadata` re-resolves third-party pins, e.g. windows-sys duplicates
@@ -444,7 +444,7 @@ def finalize_notes(paths: list[Path], apply: bool) -> tuple[list[str], list[str]
 def run_gen_crate_index(apply: bool) -> int:
     script = ROOT / "tools" / "gen-crate-index.py"
     if not apply:
-        print("  would run: python3 tools/gen-crate-index.py  (regenerates docs/CRATES.md + README crate table), then --check")
+        print("  would run: python3 tools/gen-crate-index.py  (regenerates docs/CRATES.md), then --check")
         return 0
     for extra in ([], ["--check"]):
         r = subprocess.run([sys.executable, str(script), *extra], cwd=ROOT, capture_output=True, text=True)
@@ -867,7 +867,7 @@ def main(argv: list[str]) -> int:
             print("ERROR: a scaffolded note still has no front matter; edit it, then re-run with --no-finalize-notes", file=sys.stderr)
             return 1
 
-    print("\nCrate index (docs/CRATES.md, README crate table):")
+    print("\nCrate index (docs/CRATES.md):")
     if run_gen_crate_index(apply) != 0:
         return 1
 

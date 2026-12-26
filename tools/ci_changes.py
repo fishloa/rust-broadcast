@@ -5,7 +5,8 @@ Reads changed paths (one per line) on stdin and prints `rust=true` or
 `rust=false`, then `api=true` or `api=false`. `rust=false` only when EVERY path is Markdown under `docs/` or a
 non-README `.md` file: no Rust job can be affected by those. A crate README is
 `include_str!`-ed into its crate docs (a doctest), so any README.md counts as
-Rust-relevant. An empty change set is Rust-relevant (fail safe).
+Rust-relevant, as do docs/GETTING-STARTED.md and docs/guides/, whose programs are
+doctests of test-harness. An empty change set is Rust-relevant (fail safe).
 
 `api=true` when any path can change a crate's public API: a file under some
 `<crate>/src/` or any `Cargo.toml` (features and dependencies shape the API
@@ -15,6 +16,8 @@ too). It gates the semver-checks job. An empty change set is API-relevant.
 import posixpath
 import sys
 
+DOCTESTED = ("docs/GETTING-STARTED.md", "docs/guides/")
+
 
 def is_docs_only(path: str) -> bool:
     path = path.strip()
@@ -22,7 +25,7 @@ def is_docs_only(path: str) -> bool:
         return False
     if posixpath.basename(path) == "README.md":
         return False
-    return True
+    return not path.startswith(DOCTESTED)
 
 
 def rust_relevant(paths: list[str]) -> bool:

@@ -874,7 +874,7 @@ Security fix. Upgrade if you use `client::tokio_client::TokioClient` with
 
 - **`server` — the sans-IO LL-HLS origin engine** (Stage 2 of the
   ll-hls-runtime unification, issue #663/#717 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
   — client + server in one crate"), moved out of `multimux` behind the new
   `std` feature (needs `std::sync::Mutex`, unlike the no_std-capable
   `client`):
