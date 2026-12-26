@@ -237,3 +237,7 @@ macro_rules! impl_spec_display {
         }
     };
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
