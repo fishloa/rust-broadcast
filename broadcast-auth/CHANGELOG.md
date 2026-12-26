@@ -349,7 +349,7 @@ Security fix. Upgrade if you use `Verifier`'s Digest scheme.
   SKIP-listed — see the test's doc comment for why `Credentials` has no
   `Display`).
 - **`server::Verifier` — the server-side challenge+verify half** (issue #663
-  "shared output auth", `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`):
+  "shared output auth", `docs/history/specs/2026-07-18-multimux-hub-design.md`):
   built from a configured `Credentials` + realm, `Verifier::challenge()`
   renders the `WWW-Authenticate` value for a `401` (Basic/Digest realm+nonce,
   Bearer the bare `"Bearer"` token) and `Verifier::verify(authorization,

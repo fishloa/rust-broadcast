@@ -660,7 +660,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0] - 2026-07-12
 ### Added
 - `media-doctor watch` — a live, continuous compliance probe (issue #665,
-  `docs/IDEAS.md` item #4): ingests a raw MPEG-TS feed over **UDP**
+  `docs/history/IDEAS-2026-07.md` item #4): ingests a raw MPEG-TS feed over **UDP**
   (`--udp <host:port>`, unicast or multicast — auto-joins the IPv4 multicast
   group when the address is in range) and serves an accumulated snapshot as
   Prometheus text exposition format on `GET /metrics` (`--metrics-addr`,

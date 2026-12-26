@@ -1,6 +1,6 @@
 //! Continuous, packet-incremental ingest + Prometheus metrics — the
 //! `media-doctor watch` live compliance probe (GitHub issue #665,
-//! `docs/IDEAS.md` item #4).
+//! `docs/history/IDEAS-2026-07.md` item #4).
 //!
 //! # Scope (v1)
 //!

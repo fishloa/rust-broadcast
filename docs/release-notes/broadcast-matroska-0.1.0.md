@@ -17,7 +17,7 @@ This is the first release of `broadcast-matroska`, the EBML (RFC 8794) and Matro
 
 ## Breaking changes and migration
 
-No published version exists; the host of a lower-level `Parse` caller meets these decisions when adopting the crate. They are recorded in `docs/MIGRATION-UNRELEASED.md` sections 1, 7 and 13.
+No published version exists; the host of a lower-level `Parse` caller meets these decisions when adopting the crate. They are recorded in `docs/history/MIGRATION-2026-12.md` sections 1, 7 and 13.
 
 ### Limits and parse entry points
 

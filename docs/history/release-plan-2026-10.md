@@ -6,7 +6,7 @@ Prepared 2026-10-16 against `main` @ `9fe7a022` (CI green: run 38931894510). Com
 [`release-audit-2026-10.md`](release-audit-2026-10.md) (gate evidence + must-fix list),
 [`release-notes/2026-10-wave-overview.md`](../release-notes/2026-10-wave-overview.md) (human summary), the 55 draft release
 notes under [`release-notes/`](../release-notes/) (`status: DRAFT` front matter), and
-[`migration-notes-downstream.md`](../migration-notes-downstream.md).
+[`migration-notes-downstream.md`](migration-notes-downstream.md).
 
 ## 1. Summary
 
