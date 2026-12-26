@@ -719,6 +719,21 @@ fn an_upload_not_yet_told_apart_makes_the_header_wait() {
     );
 }
 
+/// Uploads begun after their header was posted again, none of them read far
+/// enough to be told apart when the new session starts.
+#[test]
+fn an_upload_not_yet_told_apart_goes_on_if_its_header_does() {
+    let mut rig = Rig::running(&["v", "a"], 10_000);
+    let (old, new, audio) = (rig.old.clone(), rig.new.clone(), rig.audio.clone());
+    rig.feed(&header("v"), &old, 11_000);
+    rig.takeover.began(98, "v", ms(11_000));
+    assert_eq!(rig.offer(&header("v"), &new, 40_000), Offer::Taken);
+    assert_eq!(rig.offer(&header("a"), &audio, 40_000), Offer::Taken);
+    rig.takeover.began(99, "a", ms(40_100));
+    let successor = rig.takeover.segment("v", Some(Jumps), ms(40_200));
+    assert_eq!(successor.expect("the new session").uploads, [99]);
+}
+
 /// The new session keeps what is known of the cadence.
 #[test]
 fn the_cadence_outlives_the_session() {
