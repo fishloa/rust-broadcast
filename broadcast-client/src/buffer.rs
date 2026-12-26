@@ -609,11 +609,7 @@ impl Feeder {
     }
 
     fn forget_join_without_video(&mut self) {
-        if !self
-            .rendered
-            .iter()
-            .any(|t| self.live_joins.contains_key(t))
-        {
+        if !self.renders_video() {
             self.video_join_pts_27 = None;
         }
     }
@@ -682,16 +678,18 @@ impl Feeder {
         self.pending_ends.insert(t, self.conv(end, timescale));
     }
 
+    fn renders_video(&self) -> bool {
+        self.rendered
+            .iter()
+            .any(|t| self.live_joins.contains_key(t))
+    }
+
     fn queue_audio_end(&mut self, t: TrackId) {
         let (Some(&end), Some(timescale)) = (self.audio_max_end.get(&t), self.timescale_of(t))
         else {
             return;
         };
-        let has_rendered_video = self
-            .rendered
-            .iter()
-            .any(|v| self.live_joins.contains_key(v));
-        let join_pts = match (has_rendered_video, self.video_join_pts_27) {
+        let join_pts = match (self.renders_video(), self.video_join_pts_27) {
             (false, _) => None,
             (true, None) => return,
             (true, Some(j)) => Some(j),
@@ -722,6 +720,7 @@ impl Feeder {
         };
         let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         let rendered = self.rendered.contains(&track);
+        let first = !self.first_seen.contains_key(&track);
         self.first_seen.entry(track).or_insert(pts);
 
         if self.live_joins.contains_key(&track) {
@@ -773,6 +772,10 @@ impl Feeder {
             .or_insert_with(|| AudioEnd::new(end))
             .push(end, jump);
         self.audio_max_end.insert(track, max_end);
+        if rendered && first && !self.renders_video() {
+            self.arm_origin(pts, timescale);
+            self.pending_zero.insert(track, (pts, timescale));
+        }
         if rendered {
             self.queue_audio_end(track);
         }

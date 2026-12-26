@@ -589,6 +589,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_read_keeps_the_pcrs_of_the_pid_seen_last() {
+        let pid = |n: u16| Some(Pid::try_new(n).expect("a PID"));
+        let mut p = PcrsOfRead::default();
+        for (from, ticks) in [(1, 10), (1, 20), (2, 900), (2, 910)] {
+            p.push(pid(from), ticks);
+        }
+        assert_eq!(p.ticks, [900, 910]);
+        p.clear();
+        p.push(pid(2), 920);
+        assert_eq!(p.ticks, [920]);
+    }
+
+    #[test]
     fn set_url_replaces_the_request_url() {
         let first = Url::parse("http://example.invalid/a.ts").unwrap();
         let second = Url::parse("http://example.invalid/b.ts").unwrap();

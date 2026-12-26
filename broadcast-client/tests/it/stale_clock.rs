@@ -77,7 +77,7 @@ impl Capture {
         Self { bytes, due }
     }
 
-    fn packet_at(&self, us: u64) -> usize {
+    pub fn packet_at(&self, us: u64) -> usize {
         self.due.partition_point(|d| *d < us)
     }
 
@@ -87,7 +87,7 @@ impl Capture {
         }
     }
 
-    fn shift_pcrs(&mut self, from: usize, ticks: i64) {
+    pub fn shift_pcrs(&mut self, from: usize, ticks: i64) {
         self.edit(from, |_, p| {
             if packet_has_pcr(p) {
                 shift_pcr(p, ticks);
@@ -96,13 +96,13 @@ impl Capture {
     }
 
     /// Shift the PES of `kind` in the packets `[from, to)`.
-    fn shift_media(&mut self, from: usize, to: usize, ticks: i64, kind: Shift) {
+    pub fn shift_media(&mut self, from: usize, to: usize, ticks: i64, kind: Shift) {
         let tail = self.bytes.split_off(to * PACKET);
         self.bytes = shift_pes(&self.bytes, from, ticks, kind);
         self.bytes.extend(tail);
     }
 
-    fn pes_start(&self, from: usize, kind: Shift) -> usize {
+    pub fn pes_start(&self, from: usize, kind: Shift) -> usize {
         (from..self.due.len())
             .find(|i| {
                 let p = &self.bytes[i * PACKET..(i + 1) * PACKET];
@@ -129,6 +129,15 @@ fn play(capture: &Capture, config: Config, tail_us: u64) -> Outcome {
 
 /// `read` TS packets a call; a read arrives when its last packet does.
 pub fn play_reads(capture: &Capture, config: Config, tail_us: u64, read: usize) -> Outcome {
+    let packets = capture.due.len();
+    let ends: Vec<usize> = (1..=packets.div_ceil(read))
+        .map(|n| (n * read).min(packets))
+        .collect();
+    play_until(capture, config, tail_us, &ends)
+}
+
+/// One call for the packets up to each of `ends`.
+pub fn play_until(capture: &Capture, config: Config, tail_us: u64, ends: &[usize]) -> Outcome {
     let mut config = config;
     config.record_buffer_inputs = true;
     config.max_recorded_buffer_inputs = usize::MAX;
@@ -167,15 +176,14 @@ pub fn play_reads(capture: &Capture, config: Config, tail_us: u64, read: usize) 
         if clock.is_none() { held } else { None }
     };
     let end = capture.due.last().expect("packets") + tail_us;
-    let mut chunks = capture
-        .bytes
-        .chunks(read * PACKET)
-        .zip(
-            capture
-                .due
-                .chunks(read)
-                .map(|c| c.last().expect("a read has packets")),
-        )
+    let mut from = 0;
+    let mut chunks = ends
+        .iter()
+        .map(|to| {
+            let bytes = &capture.bytes[from * PACKET..to * PACKET];
+            from = *to;
+            (bytes, &capture.due[to - 1])
+        })
         .peekable();
     let mut paused_us = 0;
     for now in (0..=end).step_by(TICK_US as usize) {
