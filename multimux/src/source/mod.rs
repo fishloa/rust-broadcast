@@ -46,6 +46,8 @@ mod segment_tests;
 /// iteration.
 pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
 pub(crate) mod client_host;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod pull_jump_tests;
 pub mod smooth_pull;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod smooth_pull_golden;

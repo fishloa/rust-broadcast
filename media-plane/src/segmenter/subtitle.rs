@@ -36,7 +36,7 @@
 //! of the range, and again, with its original start, in every following part
 //! and segment until it closes, when its real end is used.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -502,6 +502,7 @@ pub struct SubtitleFollower {
     pending_since: Option<stage::Instant>,
     next_timeline_ns: u64,
     first_discontinuous: bool,
+    breaks: BTreeSet<u32>,
     publish: PublishQueueLimits,
     damage: Vec<Damage>,
 }
@@ -530,6 +531,7 @@ impl SubtitleFollower {
             pending_since: None,
             next_timeline_ns: 0,
             first_discontinuous: false,
+            breaks: BTreeSet::new(),
             publish,
             damage: Vec::new(),
         })
@@ -557,6 +559,13 @@ impl SubtitleFollower {
                 / i128::from(NANOS_PER_SEC),
         )
         .unwrap_or(u64::MAX);
+    }
+
+    /// The leader marked its segment `seq` discontinuous: the rendition's
+    /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
+    /// matching discontinuities in every rendition).
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
+        self.breaks.insert(seq);
     }
 
     /// Consumes one teletext PES sample, taking its 33-bit PTS if present and
@@ -592,15 +601,23 @@ impl SubtitleFollower {
         for item in ready {
             match item {
                 Ready::Part(part) => {
-                    self.pending.push_back(PendingPublish::Part(PartEntry::new(
-                        part.body.into_bytes(),
-                        SegmentSeq::new(u32::try_from(part.msn.value()).unwrap_or(u32::MAX)),
-                        PartIndex::new(part.part_index.value()),
-                        part.duration,
-                        true,
-                    )));
+                    let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
+                    let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&seq);
+                    self.pending.push_back(PendingPublish::Part(
+                        PartEntry::new(
+                            part.body.into_bytes(),
+                            SegmentSeq::new(seq),
+                            PartIndex::new(part.part_index.value()),
+                            part.duration,
+                            true,
+                        )
+                        .with_discontinuous(discontinuous),
+                    ));
                 }
                 Ready::Segment(segment) => {
+                    let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
+                    let discontinuous =
+                        self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
                     let start_ns = self.next_timeline_ns;
                     self.next_timeline_ns = self.next_timeline_ns.saturating_add(
                         u64::try_from(segment.duration.as_nanos()).unwrap_or(u64::MAX),
@@ -608,10 +625,10 @@ impl SubtitleFollower {
                     self.pending
                         .push_back(PendingPublish::Segment(SegmentEntry::new(
                             segment.body.into_bytes(),
-                            SegmentSeq::new(u32::try_from(segment.msn.value()).unwrap_or(u32::MAX)),
+                            SegmentSeq::new(seq),
                             segment.duration,
                             stage::Instant::from_nanos(start_ns),
-                            std::mem::take(&mut self.first_discontinuous),
+                            discontinuous,
                         )));
                 }
             }
@@ -1237,6 +1254,7 @@ mod tests {
             .into_iter()
             .collect();
         let none = LeaderDurations::new();
+        follower.mark_discontinuous(2);
         follower.on_part_cuts(&[part(MediaSequence::new(1), 0, CUT_START)], &none);
         follower.on_part_cuts(
             &[part(MediaSequence::new(2), 0, CUT_START + SEG_TICKS)],
@@ -1270,6 +1288,7 @@ mod tests {
         assert!(first.contains("Un train met dix secondes"), "{first}");
         assert_eq!(entries[0].timeline_position.as_nanos(), 2_000_000_000);
         assert!(entries[0].discontinuous);
+        assert!(entries[1].discontinuous, "the leader's mark on segment 2");
         assert_eq!(
             entries[1].timeline_position.as_nanos(),
             4_000_000_000,
