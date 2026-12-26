@@ -103,6 +103,9 @@ pub struct ChunkAssembler {
     pub(super) skip: usize,
     /// Whether the bytes still to skip belong to a media message.
     pub(super) skip_media: bool,
+    /// The message stream whose media the owner delivers, the only one counted by
+    /// [`Self::media_bytes_received`]; `None` until the owner names it.
+    pub(super) media_stream: Option<MessageStreamId>,
     /// Payload bytes of audio, video, data and aggregate messages received so far, whole or
     /// not, discarded or not: see [`Self::media_bytes_received`].
     pub(super) media_bytes: u64,
@@ -130,6 +133,7 @@ impl ChunkAssembler {
             in_progress_bytes: 0,
             skip: 0,
             skip_media: false,
+            media_stream: None,
             media_bytes: 0,
             partial_counted: 0,
             limits,
@@ -149,8 +153,21 @@ impl ChunkAssembler {
             .sum()
     }
 
-    /// Payload bytes of audio, video, data and aggregate messages received since this assembler
-    /// was made: complete, still being reassembled, or consumed without being buffered. The
+    /// Name the message stream whose media the owner delivers (`None`: none yet). Only that
+    /// stream's audio, video, data and aggregate bytes count in [`Self::media_bytes_received`],
+    /// so media the owner would drop, on any other stream, is no progress.
+    pub fn set_media_stream(&mut self, stream: Option<MessageStreamId>) {
+        self.media_stream = stream;
+    }
+
+    fn is_media(&self, resolved: &ResolvedHeader) -> bool {
+        resolved.message_type_id.carries_media()
+            && self.media_stream == Some(resolved.message_stream_id)
+    }
+
+    /// Payload bytes of audio, video, data and aggregate messages on the media stream received
+    /// since this assembler was made: complete, still being reassembled, or consumed without
+    /// being buffered. The
     /// bytes of a chunk that has only partly arrived count as they arrive, once; control and
     /// command messages never count. It only grows, so a caller compares it with the value it saw
     /// last to learn whether media bytes arrived.
@@ -631,7 +648,7 @@ impl ChunkAssembler {
             self.csids.entry(csid).or_default().reserved = Some(resolved.message_length);
         }
 
-        let media = resolved.message_type_id.carries_media();
+        let media = self.is_media(&resolved);
         if buf.len() < consumed + take {
             self.count_media(media, buf.len() - consumed);
             return Ok(None);
@@ -680,7 +697,7 @@ impl ChunkAssembler {
         let take = self.chunk_take(remaining as usize);
         let dropped = take.min(available);
         self.skip = take - dropped;
-        self.skip_media = resolved.message_type_id.carries_media();
+        self.skip_media = self.is_media(resolved);
         if self.skip_media {
             self.media_bytes = self.media_bytes.saturating_add(dropped as u64);
         }

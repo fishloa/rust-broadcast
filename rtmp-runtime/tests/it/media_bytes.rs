@@ -29,7 +29,9 @@ fn writer(chunk: u32) -> ChunkWriter {
 }
 
 fn assembler(chunk: u32) -> ChunkAssembler {
-    ChunkAssembler::new(CHUNK_LIMITS).with_chunk_size(ChunkSize::new(chunk).unwrap())
+    let mut a = ChunkAssembler::new(CHUNK_LIMITS).with_chunk_size(ChunkSize::new(chunk).unwrap());
+    a.set_media_stream(Some(MessageStreamId::new(STREAM)));
+    a
 }
 
 fn drain(a: &mut ChunkAssembler) -> usize {
@@ -74,7 +76,6 @@ fn every_media_type_counts_its_payload() {
         MessageTypeId::Audio,
         MessageTypeId::Video,
         MessageTypeId::DataAmf0,
-        MessageTypeId::DataAmf3,
         MessageTypeId::Aggregate,
     ];
     let mut expected = 0u64;
@@ -211,6 +212,7 @@ fn messages_after_a_chunk_size_change_count_in_full() {
 fn a_message_over_the_length_ceiling_still_counts_as_it_is_consumed() {
     let limits = CHUNK_LIMITS.with_max_message_len(100);
     let mut a = ChunkAssembler::new(limits).with_chunk_size(ChunkSize::new(SMALL_CHUNK).unwrap());
+    a.set_media_stream(Some(MessageStreamId::new(STREAM)));
     let wire = writer(SMALL_CHUNK)
         .write(&message(VIDEO_CSID, MessageTypeId::Video, 300))
         .unwrap();
@@ -218,4 +220,28 @@ fn a_message_over_the_length_ceiling_still_counts_as_it_is_consumed() {
         push(&mut a, piece);
     }
     assert_eq!(a.media_bytes_received(), 300);
+}
+
+#[test]
+fn media_the_session_would_drop_is_not_counted() {
+    let mut a = assembler(SMALL_CHUNK);
+    let mut w = writer(SMALL_CHUNK);
+    let mut foreign = message(VIDEO_CSID, MessageTypeId::Video, 300);
+    foreign.message_stream_id = MessageStreamId::new(STREAM + 1);
+    let mut wire = w.write(&foreign).unwrap();
+    wire.extend(w.write(&message(7, MessageTypeId::DataAmf3, 300)).unwrap());
+    wire.extend(w.write(&message(8, MessageTypeId::Other(19), 300)).unwrap());
+    assert_eq!(push(&mut a, &wire), 3);
+    assert_eq!(a.media_bytes_received(), 0);
+}
+
+#[test]
+fn nothing_counts_until_the_media_stream_is_named() {
+    let mut a =
+        ChunkAssembler::new(CHUNK_LIMITS).with_chunk_size(ChunkSize::new(SMALL_CHUNK).unwrap());
+    let wire = writer(SMALL_CHUNK)
+        .write(&message(VIDEO_CSID, MessageTypeId::Video, 300))
+        .unwrap();
+    assert_eq!(push(&mut a, &wire), 1);
+    assert_eq!(a.media_bytes_received(), 0);
 }
