@@ -8,7 +8,7 @@
 //!
 //! | kind | `a` | `b` |
 //! |---|---|---|
-//! | `chunk` | bytes | last PCR, 27 MHz, or empty |
+//! | `chunk` | bytes | PCR, 27 MHz, or empty (one row for each PCR of a chunk) |
 //! | `media` | track key | media end, 27 MHz |
 //! | `tick` | `1` with a position, `0` without | playback position, 27 MHz, or empty |
 //! | `register`, `unregister` | track key | empty |

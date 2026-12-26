@@ -737,22 +737,32 @@ fn video_before_join_point_not_reported() {
     assert!(min_dropped_end < join_27 || video_reports.iter().all(|&e| e >= join_27));
 }
 
-fn expected_pcrs(bytes: &[u8], chunk: usize) -> Vec<(Option<u64>, usize)> {
+/// The PCRs of each chunk, in order.
+fn expected_pcrs(bytes: &[u8], chunk: usize) -> Vec<Vec<u64>> {
     let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut expected = Vec::new();
     for ch in bytes.chunks(chunk) {
         demux.feed(ch).expect("valid timing");
-        let mut last = None;
-        let mut count = 0;
+        let mut pcrs = Vec::new();
         while let Some(ev) = demux.poll_event() {
             if let DemuxEvent::ClockReference { ticks, .. } = ev {
-                last = Some(ticks);
-                count += 1;
+                pcrs.push(ticks);
             }
         }
-        expected.push((last, count));
+        expected.push(pcrs);
     }
     expected
+}
+
+/// One input for each PCR, and one without for a chunk that has none.
+fn as_inputs(chunks: &[Vec<u64>]) -> Vec<Option<u64>> {
+    chunks
+        .iter()
+        .flat_map(|pcrs| {
+            let none = pcrs.is_empty().then_some(None);
+            pcrs.iter().copied().map(Some).chain(none)
+        })
+        .collect()
 }
 
 fn fed_pcrs(bytes: &[u8], chunk: usize) -> Vec<Option<u64>> {
@@ -770,27 +780,23 @@ fn fed_pcrs(bytes: &[u8], chunk: usize) -> Vec<Option<u64>> {
 }
 
 #[test]
-fn pcr_taken_once_per_chunk_from_last_clock_reference() {
+fn every_pcr_of_a_chunk_is_fed_in_order() {
     const BIG: usize = 65_536;
     let bytes = tf1_bytes!();
 
     let big = expected_pcrs(&bytes, BIG);
     assert!(
-        big.iter().any(|(_, c)| *c >= 2),
+        big.iter().any(|c| c.len() >= 2),
         "need a chunk carrying several PCRs"
     );
-    let want: Vec<Option<u64>> = big.iter().map(|(p, _)| *p).collect();
-    assert_eq!(fed_pcrs(&bytes, BIG), want);
+    assert_eq!(fed_pcrs(&bytes, BIG), as_inputs(&big));
 
-    let small = expected_pcrs(&bytes, CHUNK);
-    let want_small: Vec<Option<u64>> = small.iter().map(|(p, _)| *p).collect();
+    let small = as_inputs(&expected_pcrs(&bytes, CHUNK));
     assert!(
-        want_small
-            .windows(2)
-            .any(|w| w[0].is_some() && w[1].is_none()),
+        small.windows(2).any(|w| w[0].is_some() && w[1].is_none()),
         "a chunk without a PCR must not inherit the previous one"
     );
-    assert_eq!(fed_pcrs(&bytes, CHUNK), want_small);
+    assert_eq!(fed_pcrs(&bytes, CHUNK), small);
 }
 
 fn reconnect(h: &mut Host, now: u64) {

@@ -257,6 +257,61 @@ async fn delete_unknown_route_is_not_found() {
 
     server.abort();
 }
+/// #5243: a key no route has is a `400` that names it, says where it stands
+/// and never prints its value; the route is not added.
+#[tokio::test]
+async fn an_unknown_key_in_a_route_body_is_bad_request_naming_it() {
+    let (media_addr, media_listener) = bind_tcp();
+    let (admin_addr, admin_listener) = bind_tcp();
+    let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
+    let server = tokio::spawn(
+        crate::Server::new(
+            crate::ServeRequest::new(config)
+                .with_registry(instant_registry())
+                .with_prebound_listeners(media_listener, admin_listener),
+        )
+        .serve(),
+    );
+    wait_for_port(admin_addr).await;
+    let client = crate::support::http::client();
+
+    for (input, outputs, start) in [
+        (
+            serde_json::json!({ "type": "srt", "listen": "127.0.0.1:0", "passphrase": "S3CRET" }),
+            serde_json::json!(["llhls"]),
+            "unknown key `input.passphrase`: multimux has no SRT encryption",
+        ),
+        (
+            serde_json::json!({ "type": "srt", "listen": "127.0.0.1:0" }),
+            serde_json::json!([{ "srt_push": { "url": "srt://h:1", "passphrase": "S3CRET" } }]),
+            "unknown key `outputs[0].srt_push.passphrase`: multimux has no SRT encryption",
+        ),
+        (
+            serde_json::json!({ "type": "rtmp", "listen": "127.0.0.1:0", "stream_key": ["S3CRET"] }),
+            serde_json::json!(["llhls"]),
+            "`input.stream_key` must be a string",
+        ),
+    ] {
+        let response = admin_json(
+            &client,
+            admin_addr,
+            reqwest::Method::POST,
+            "/admin/routes",
+            Some(ADMIN_TOKEN),
+            Some(serde_json::json!({ "name": "srt", "input": input, "outputs": outputs })),
+        )
+        .await;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = response.json().await.expect("an error body");
+        let error = body["error"].as_str().expect("an error text");
+        assert!(error.starts_with(start), "{error}");
+        assert!(!error.contains("S3CRET"), "{error}");
+    }
+    let missing = admin_get(&client, admin_addr, "/admin/routes/srt").await;
+    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+
+    server.abort();
+}
 /// Test 5: malformed route JSON -> `400`, origin state (the route list)
 /// unchanged.
 #[tokio::test]

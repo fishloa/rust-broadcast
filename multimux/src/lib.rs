@@ -64,7 +64,7 @@
 //!
 //! # Feature flags
 //!
-//! - `tls` (default): TLS for `rtsps://` sources through `rtsp-runtime`.
+//! - `tls` (default): TLS for `rtsps://` sources and push targets through `rtsp-runtime`.
 //! - `whip`: WHIP ingest via `webrtc-runtime`'s ICE/DTLS-SRTP media stack.
 //!
 //! # Spec citations

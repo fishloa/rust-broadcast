@@ -178,9 +178,16 @@ impl BufferController {
         &self.cfg
     }
 
-    /// One chunk arrived. `pcr_27mhz` is the chunk's last PCR (raw, wrapped)
-    /// if it has one. Call this BEFORE [`on_media`](Self::on_media) for the
-    /// same chunk.
+    /// One chunk arrived. `pcr_27mhz` is a PCR (raw, wrapped) of the chunk if
+    /// it has one. Call this BEFORE [`on_media`](Self::on_media) for the same
+    /// chunk.
+    ///
+    /// **Several PCRs in one chunk: one call for each, in order**, all at the
+    /// same `arrival`, the chunk's `bytes` with the last and 0 with the others,
+    /// then the media ends. With the last one alone, a chunk that holds more
+    /// than [`JitterConfig::discontinuity`](crate::JitterConfig::discontinuity)
+    /// of media (32 KB at 250 kbit/s) looks like a clock jump whenever it
+    /// arrives in a burst, and each jump throws the fill away.
     ///
     /// **Delivery instant.** A chunk boundary is the delivery instant of the
     /// per-track granularity floor: every
