@@ -1591,10 +1591,9 @@ impl DashClient {
 
     /// Whether lane `li` may take one more place of the window. In a live
     /// presentation a lane leaves one for every other lane that has none, so
-    /// that one whose requests
-    /// fail does not hold up the others, and one whose last request failed
-    /// takes no more than an equal share. In a window with fewer places than
-    /// lanes, a request that waits to be sent again gives its place up.
+    /// that one whose requests fail does not hold up the others. In a window
+    /// with fewer places than lanes, a request that waits to be sent again
+    /// gives its place up.
     fn has_place(&self, pi: usize, li: usize, now: Instant) -> bool {
         let window = self.cfg.window();
         if !self.is_live_mpd() {
@@ -1620,9 +1619,6 @@ impl DashClient {
         if window <= rivals {
             let here: usize = lanes.iter().map(Lane::places).sum();
             return own == 0 && self.outstanding == here && self.segments_held(None) < window;
-        }
-        if lanes[li].failing && own > 0 && own >= window.div_ceil(rivals + 1) {
-            return false;
         }
         let kept_free = others().filter(|l| l.places() == 0).count();
         self.outstanding < window && (own == 0 || self.outstanding + kept_free < window)
