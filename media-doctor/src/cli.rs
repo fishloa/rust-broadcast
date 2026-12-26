@@ -18,6 +18,11 @@ pub struct CheckHlsArgs {
     /// and summarised instead of listed.
     #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
     pub max_findings: usize,
+
+    /// Exit with status 1 when the report holds a warning too, not only an
+    /// error.
+    #[arg(long = "warnings-as-errors")]
+    pub warnings_as_errors: bool,
 }
 
 /// `media-doctor check-dash` — run DASH MPD validation.
@@ -35,6 +40,11 @@ pub struct CheckDashArgs {
     /// and summarised instead of listed.
     #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
     pub max_findings: usize,
+
+    /// Exit with status 1 when the report holds a warning too, not only an
+    /// error.
+    #[arg(long = "warnings-as-errors")]
+    pub warnings_as_errors: bool,
 }
 
 /// `media-doctor check` — run diagnostics against a TS file.
@@ -59,6 +69,11 @@ pub struct CheckArgs {
     /// and summarised (first packet, last packet, count) instead of listed.
     #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
     pub max_findings: usize,
+
+    /// Exit with status 1 when the report holds a warning too, not only an
+    /// error.
+    #[arg(long = "warnings-as-errors")]
+    pub warnings_as_errors: bool,
 }
 
 /// The `check` report's default finding cap.

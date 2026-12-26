@@ -390,6 +390,26 @@ impl Report {
         self.findings.len()
     }
 
+    /// How many findings of `severity` the report holds, kept or counted.
+    pub fn count(&self, severity: Severity) -> u64 {
+        let kept = self
+            .findings
+            .iter()
+            .filter(|finding| finding.severity == severity)
+            .count() as u64;
+        self.suppressed
+            .iter()
+            .filter(|entry| entry.severity == severity)
+            .fold(kept, |total, entry| total.saturating_add(entry.count))
+    }
+
+    /// Whether the report should fail a script: it holds an error, or, when
+    /// `warnings_as_errors` is set, a warning.
+    pub fn fails(&self, warnings_as_errors: bool) -> bool {
+        self.count(Severity::Error) > 0
+            || (warnings_as_errors && self.count(Severity::Warning) > 0)
+    }
+
     /// True if no findings were kept or counted.
     pub fn is_empty(&self) -> bool {
         self.findings.is_empty() && self.suppressed.is_empty()
@@ -402,17 +422,7 @@ impl fmt::Display for Report {
             writeln!(f, "No issues found.")?;
             return Ok(());
         }
-        let count = |severity: Severity| {
-            let kept = self
-                .findings
-                .iter()
-                .filter(|x| x.severity == severity)
-                .count() as u64;
-            self.suppressed
-                .iter()
-                .filter(|x| x.severity == severity)
-                .fold(kept, |total, x| total.saturating_add(x.count))
-        };
+        let count = |severity: Severity| self.count(severity);
         let (errs, warns, infos) = (
             count(Severity::Error),
             count(Severity::Warning),
@@ -445,6 +455,19 @@ mod tests {
 
     fn finding(rule: &str, packet: usize) -> Finding {
         Finding::new(Severity::Error, Location::new(packet), rule, "x")
+    }
+
+    #[test]
+    fn errors_fail_and_warnings_fail_only_when_asked_even_when_counted_by_the_cap() {
+        let mut report = Report::with_cap(0);
+        assert!(!report.fails(true));
+        report.push(Finding::new(Severity::Warning, Location::new(0), "w", "x"));
+        assert_eq!(report.count(Severity::Warning), 1);
+        assert!(!report.fails(false));
+        assert!(report.fails(true));
+        report.push(finding("e", 1));
+        assert_eq!(report.count(Severity::Error), 1);
+        assert!(report.fails(false));
     }
 
     #[test]
