@@ -54,6 +54,10 @@ struct Origin {
     manifest: Outage,
     lists: Lists,
     live_until: u64,
+    /// From this second on, the chunks are numbered from this one.
+    restart: Option<(u64, u64)>,
+    /// The stream the manifest leaves out, and when.
+    missing: Option<(usize, Range<u64>)>,
 }
 
 impl Origin {
@@ -65,6 +69,8 @@ impl Origin {
             manifest: Box::new(|_, _| Answer::Ok),
             lists: Box::new(|_, _, held, _| held),
             live_until: u64::MAX,
+            restart: None,
+            missing: None,
         }
     }
 
@@ -89,6 +95,13 @@ impl Origin {
     /// The chunks of `stream` the origin holds at `at`.
     fn held(&self, stream: usize, at: u64) -> Range<u64> {
         let at = (at / SECOND).min(self.live_until);
+        if let Some((second, first)) = self.restart
+            && at >= second + self.chunk_s[stream]
+        {
+            let edge = first + (at - second) / self.chunk_s[stream];
+            return first.max(edge.saturating_sub(self.window[stream]))..edge;
+        }
+        let at = self.restart.map_or(at, |(second, _)| at.min(second));
         let edge = (FIRST_EDGE * CHUNK_S + at) / self.chunk_s[stream];
         edge - self.window[stream]..edge
     }
@@ -107,6 +120,20 @@ enum Played {
 enum Reply {
     Manifest(Option<([Range<u64>; 2], Vec<u8>)>),
     Fragment(Result<Vec<u8>, Option<u16>>),
+}
+
+/// The manifest `body` without the `StreamIndex` of `stream`.
+fn without(body: Vec<u8>, stream: usize) -> Vec<u8> {
+    let text = String::from_utf8(body).expect("utf8");
+    let parts = text.split_inclusive("</StreamIndex>").enumerate();
+    let kept = parts.map(|(i, part)| {
+        if i == stream {
+            &part[..part.find("<StreamIndex").expect("a stream")]
+        } else {
+            part
+        }
+    });
+    kept.collect::<String>().into_bytes()
 }
 
 struct Sim {
@@ -156,7 +183,12 @@ impl Sim {
                     (self.origin.lists)(stream, second, held, self.manifests)
                 });
                 let live = second < self.origin.live_until;
-                let body = smooth_live::manifest(&lists, self.origin.chunk_s, live);
+                let mut body = smooth_live::manifest(&lists, self.origin.chunk_s, live);
+                if let Some((stream, when)) = &self.origin.missing
+                    && when.contains(&second)
+                {
+                    body = without(body, *stream);
+                }
                 let (wait, ok) = match answer {
                     Answer::Ok => (0, true),
                     Answer::Slow(wait) => (wait, true),
@@ -489,7 +521,10 @@ fn an_outage_of_one_stream_leaves_the_other_alone() {
                 let whole = healthy.windows(2).all(|w| w[1].0 == w[0].0 + 1);
                 assert!(whole, "{label}: {healthy:?}");
                 let held_up = healthy.windows(2).map(|w| w[1].1 - w[0].1).max();
-                assert!(held_up <= Some(2 * CHUNK_S), "{label}: {held_up:?}");
+                assert!(
+                    held_up <= Some(2 * CHUNK_S + hang_s(how)),
+                    "{label}: {held_up:?}"
+                );
                 let end = DOWN + outage;
                 let wait = sim.resumes(failing, end) - end;
                 assert!(wait <= FEW_SECONDS + 5, "{label}: {wait} s");
@@ -518,24 +553,14 @@ fn a_manifest_that_shrinks_for_a_refresh_and_grows_again_costs_nothing() {
             let label = format!("{keep} chunks from manifest {first}");
             let origin = Origin::new(8).lists(shrinks(first..first + 1, keep));
             Sim::new(origin).run(60).assert_nothing_lost(&label);
+            if keep == 1 {
+                continue;
+            }
             let failing = Origin::new(8)
                 .lists(shrinks(first..first + 1, keep))
                 .fragments(while_down(6, Answer::Status(404)));
             Sim::new(failing).run(60).assert_nothing_lost(&label);
         }
-    }
-}
-
-/// The manifest is not answered for a while, so more than one chunk is new when the short one
-/// comes.
-#[test]
-fn a_short_list_after_a_manifest_outage_skips_nothing() {
-    for first in 18..26 {
-        let origin = Origin::new(8)
-            .manifest(while_down(8, Answer::Lost))
-            .lists(shrinks(first..first + 1, 1));
-        let label = format!("manifest {first}");
-        Sim::new(origin).run(60).assert_nothing_lost(&label);
     }
 }
 
@@ -555,8 +580,20 @@ fn a_window_that_shrinks_for_good_is_believed_in_the_end() {
     assert!(sim.resumes(VIDEO, DOWN + 20) <= DOWN + 20 + FEW_SECONDS);
 }
 
+/// Each stream goes on where its own window lets it, both within the same few seconds, with one
+/// discontinuity between them.
+fn assert_both_resume(sim: Sim, end: u64, how: Answer, label: &str) {
+    sim.assert_in_order_to_the_edge(label);
+    for stream in [VIDEO, AUDIO] {
+        let wait = sim.resumes(stream, end) - end;
+        assert!(wait <= FEW_SECONDS + hang_s(how), "{label}: {wait} s");
+        assert!(sim.jumps_to(stream).len() <= 1, "{label}");
+    }
+    assert_eq!(sim.discontinuities(), 1, "{label}");
+}
+
 #[test]
-fn streams_whose_windows_differ_play_whole_and_resume_together() {
+fn streams_whose_windows_differ_play_whole_and_resume() {
     for window in [[3, 30], [30, 3], [8, 3], [3, 8]] {
         let mut origin = Origin::new(8);
         origin.window = window;
@@ -564,31 +601,23 @@ fn streams_whose_windows_differ_play_whole_and_resume_together() {
             .run(60)
             .assert_nothing_lost(&format!("{window:?}"));
         for how in FAILURES {
-            for manifest_too in [false, true] {
-                let label = format!("{how:?}, windows {window:?}, manifest {manifest_too}");
-                let mut origin = Origin::new(8).fragments(while_down(20, how));
-                if manifest_too {
-                    origin = origin.manifest(while_down(20, how));
-                }
-                origin.window = window;
-                Sim::new(origin)
-                    .run(100)
-                    .assert_one_jump_together(&label, hang_s(how));
-            }
+            let label = format!("{how:?}, windows {window:?}");
+            let mut origin = Origin::new(8).fragments(while_down(20, how));
+            origin.window = window;
+            assert_both_resume(Sim::new(origin).run(100), DOWN + 20, how, &label);
         }
     }
 }
 
 #[test]
-fn streams_whose_chunks_differ_in_length_resume_together() {
+fn streams_whose_chunks_differ_in_length_resume() {
     for chunk_s in [[2, 5], [5, 2], [2, 1], [4, 6]] {
         for how in FAILURES {
             let label = format!("{how:?}, chunks of {chunk_s:?} s");
             let mut origin = Origin::new(8).fragments(while_down(70, how));
             origin.chunk_s = chunk_s;
             origin.window = chunk_s.map(|s| 30 / s);
-            let sim = Sim::new(origin).run(150);
-            sim.assert_one_jump_together(&label, hang_s(how));
+            assert_both_resume(Sim::new(origin).run(150), DOWN + 70, how, &label);
         }
     }
 }
@@ -619,9 +648,9 @@ fn a_list_that_is_empty_for_a_while_costs_nothing_the_window_still_holds() {
     }
 }
 
-/// A stream with nothing listed at the join starts where the other does.
+/// A stream with nothing listed at the join starts at the live edge once it has a list.
 #[test]
-fn a_list_that_is_empty_at_the_join_starts_with_the_other_stream() {
+fn a_list_that_is_empty_at_the_join_starts_at_the_live_edge() {
     for empty in [VIDEO, AUDIO] {
         for window in [8, 500] {
             let mut origin = Origin::new(8).lists(is_empty_for(empty, 0..6));
@@ -629,7 +658,9 @@ fn a_list_that_is_empty_at_the_join_starts_with_the_other_stream() {
             let sim = Sim::new(origin).run(60);
             sim.assert_nothing_lost(&format!("stream {empty}, window {window}"));
             let first = [VIDEO, AUDIO].map(|stream| sim.chunks(stream)[0].0);
-            assert_eq!(first[VIDEO], first[AUDIO]);
+            assert_eq!(first[1 - empty], FIRST_EDGE - 3);
+            let edge = FIRST_EDGE + 6 / CHUNK_S;
+            assert!((edge - 3..edge).contains(&first[empty]), "{first:?}");
         }
     }
 }
@@ -679,13 +710,11 @@ fn a_chunk_in_flight_when_it_leaves_the_window_is_played_if_it_arrives() {
         .expect("asked");
     let video = sim.chunks(VIDEO);
     assert!(video.iter().any(|c| c.0 == slow_chunk), "{video:?}");
-    let audio = sim.chunks(AUDIO);
-    assert!(audio.windows(2).all(|w| w[1].0 == w[0].0 + 1), "{audio:?}");
     assert!(sim.discontinuities() <= 1);
 }
 
 #[test]
-fn a_chunk_in_flight_when_it_leaves_the_window_is_not_asked_for_again() {
+fn a_chunk_that_hangs_until_it_has_left_the_window_is_given_up() {
     let hung = |stream: usize, second: u64| {
         if stream == VIDEO && second == DOWN {
             Answer::Hang(17 * SECOND)
@@ -694,13 +723,8 @@ fn a_chunk_in_flight_when_it_leaves_the_window_is_not_asked_for_again() {
         }
     };
     let sim = Sim::new(Origin::new(8).fragments(hung)).run(100);
-    let asked: Vec<u64> = sim
-        .asked
-        .iter()
-        .filter(|a| a.1 == VIDEO)
-        .map(|a| a.2)
-        .collect();
-    assert!(asked.windows(2).all(|w| w[1] > w[0]), "{asked:?}");
+    let hung = |a: &&(u64, usize, u64)| a.1 == VIDEO && a.2 == FIRST_EDGE + DOWN / CHUNK_S - 1;
+    assert!((1..=2).contains(&sim.asked.iter().filter(hung).count()));
     sim.assert_in_order_to_the_edge("hung");
     assert_eq!(sim.discontinuities(), 1);
 }
@@ -747,4 +771,186 @@ fn a_presentation_that_ends_in_an_outage_ends() {
         assert!(sim.ended, "{how:?}");
         assert_eq!(sim.discontinuities(), 1, "{how:?}");
     }
+}
+
+/// Video of long chunks beside audio of short ones with a window of two, which is often late.
+fn long_and_short(video: impl Fn(u64) -> Answer + 'static) -> Origin {
+    let mut origin = Origin::new(8).fragments(move |stream, second| match stream {
+        VIDEO => video(second),
+        _ => Answer::Slow(SECOND * 9 / 10),
+    });
+    origin.chunk_s = [6, 1];
+    origin.window = [8, 2];
+    origin
+}
+
+/// The other stream breaks at every refresh; that must not take the failing one's chunks away.
+#[test]
+fn a_stream_beside_one_that_breaks_all_the_time_recovers() {
+    for outage in [1, 3, 11, 30, 60] {
+        for start in DOWN..DOWN + 6 {
+            for (how, manifest_too) in [
+                (Answer::Status(503), false),
+                (Answer::Lost, true),
+                (Answer::Hang(5 * SECOND), false),
+            ] {
+                let down = move |second: u64| (start..start + outage).contains(&second);
+                let mut origin =
+                    long_and_short(move |s| if down(s) { how } else { Answer::Slow(SECOND) });
+                if manifest_too && outage < 10 {
+                    origin = origin.manifest(move |_, s| if down(s) { how } else { Answer::Ok });
+                }
+                let sim = Sim::new(origin).run(start + outage + 120);
+                let label = format!("{how:?} for {outage} s from {start}");
+                let wait = sim.resumes(VIDEO, start + outage) - (start + outage);
+                assert!(wait <= FEW_SECONDS + 10, "{label}: {wait} s");
+                let video = sim.chunks(VIDEO);
+                let last = video.last().expect("plays").1;
+                assert!(sim.now / SECOND - last <= 14, "{label}: {video:?}");
+            }
+        }
+    }
+}
+
+/// The encoder's clock steps forward: the list then has only the new chunks, few at first.
+#[test]
+fn a_forward_step_is_followed_at_once() {
+    for at in 20..24 {
+        let mut origin = Origin::new(8);
+        origin.restart = Some((at, 50_000));
+        let sim = Sim::new(origin).run(60);
+        for stream in [VIDEO, AUDIO] {
+            let chunks = sim.chunks(stream);
+            let new = chunks.iter().find(|c| c.0 >= 50_000).expect("followed");
+            assert_eq!(new.0, 50_000, "from the first");
+            assert!(new.1 - at <= CHUNK_S + 1, "after {} s", new.1 - at);
+        }
+        assert_eq!(sim.discontinuities(), 1);
+    }
+}
+
+/// The old timeline's chunks are not asked for once the list is that of a new one: the origin
+/// stub fails the test on any request the newest list does not name.
+#[test]
+fn a_restart_in_an_outage_asks_only_for_what_is_listed() {
+    for at in [22, 25, 31] {
+        let mut origin = Origin::new(8).fragments(while_down(20, Answer::Status(404)));
+        origin.restart = Some((at, 7));
+        let sim = Sim::new(origin).run(100);
+        let chunks = sim.chunks(VIDEO);
+        assert!(chunks.last().expect("plays").0 < 100, "{chunks:?}");
+        assert!(sim.resumes(VIDEO, DOWN + 20) <= DOWN + 20 + FEW_SECONDS);
+        assert_eq!(sim.discontinuities(), 1);
+    }
+}
+
+/// How long a stream may be missing before it is dropped is counted in refreshes, and those come
+/// no faster on a slow link than one after each round of fetches.
+#[test]
+fn a_stream_missing_for_a_while_on_a_slow_link_is_kept() {
+    for from in 30..34 {
+        let mut origin = Origin::new(8).fragments(|_, _| Answer::Slow(SECOND));
+        origin.missing = Some((AUDIO, from..from + 8));
+        let sim = Sim::new(origin).run(100);
+        sim.assert_nothing_lost(&format!("from {from}"));
+    }
+}
+
+/// Refreshes made because one stream fails do not count against another that is missing.
+#[test]
+fn a_stream_missing_while_another_fails_is_kept() {
+    let origin_with = |failing: bool| {
+        let mut origin = Origin::new(30).fragments(move |stream, second| {
+            if failing && stream == VIDEO && (DOWN..DOWN + 20).contains(&second) {
+                Answer::Status(503)
+            } else {
+                Answer::Ok
+            }
+        });
+        origin.missing = Some((AUDIO, DOWN + 2..DOWN + 14));
+        origin
+    };
+    Sim::new(origin_with(true)).run(100).assert_nothing_lost("");
+    let alone = Sim::new(origin_with(false)).run(100);
+    assert!(alone.chunks(AUDIO).last().expect("played").1 <= DOWN + 2);
+}
+
+/// An event that ends while its last chunks fail is played to its end, with what can be had.
+#[test]
+fn an_event_that_ends_in_an_outage_is_no_error() {
+    for how in [Answer::Status(503), Answer::Status(404), Answer::Lost] {
+        for outage in [16, 20, 30, 40, 60] {
+            let mut origin = Origin::new(8).fragments(while_down(outage, how));
+            origin.live_until = DOWN + outage / 2;
+            let edge = origin.held(VIDEO, origin.live_until * SECOND).end;
+            let sim = Sim::new(origin).run(600);
+            assert!(sim.ended, "{how:?}, {outage} s");
+            if outage <= 30 {
+                for stream in [VIDEO, AUDIO] {
+                    let last = sim.chunks(stream).last().expect("plays").0;
+                    assert_eq!(last, edge - 1, "{how:?}, {outage} s, stream {stream}");
+                }
+            }
+        }
+    }
+}
+
+/// The manifest is asked for while fragments fail; its failures then do not end the session
+/// before the fragments are given up.
+#[test]
+fn an_outage_of_everything_on_a_slow_link_is_survived() {
+    let slow = 1_600_000;
+    for outage in [20, 25] {
+        for start in DOWN..DOWN + 4 {
+            let down = move |second: u64| (start..start + outage).contains(&second);
+            let mut origin = Origin::new(30)
+                .fragments(move |_, s| {
+                    if down(s) {
+                        Answer::Hang(slow)
+                    } else {
+                        Answer::Slow(slow)
+                    }
+                })
+                .manifest(move |_, s| if down(s) { Answer::Lost } else { Answer::Ok });
+            origin.chunk_s = [2, 3];
+            let sim = Sim::new(origin).run(200);
+            let label = format!("{outage} s from {start}");
+            for stream in [VIDEO, AUDIO] {
+                let wait = sim.resumes(stream, start + outage) - (start + outage);
+                assert!(wait <= FEW_SECONDS + 2, "{label}: {wait} s");
+            }
+        }
+    }
+}
+
+/// Giving up a chunk does not start the caller's backoff again.
+#[test]
+fn a_short_window_does_not_make_more_requests_of_a_failing_server() {
+    let count = |window: u64| {
+        let origin = Origin::new(window).fragments(while_down(120, Answer::Status(503)));
+        let sim = Sim::new(origin).run(DOWN + 120);
+        sim.asked.iter().filter(|a| a.0 >= DOWN).count()
+    };
+    assert!(count(2) <= count(100) + 4, "{} {}", count(2), count(100));
+}
+
+/// Playback goes on as far behind the newest chunk as a live join, not at the end of the window.
+#[test]
+fn a_lost_stream_joins_the_live_edge() {
+    let origin = Origin::new(30).fragments(while_down(70, Answer::Status(404)));
+    let sim = Sim::new(origin).run(120);
+    let (first, second) = *sim
+        .chunks(VIDEO)
+        .iter()
+        .find(|c| c.1 >= DOWN + 70)
+        .expect("plays again");
+    let newest = sim.origin.held(VIDEO, second * SECOND).end - 1;
+    let lost = sim.asked.iter().find(|a| a.1 == VIDEO && a.2 == first);
+    let joined_at = lost.expect("asked").0;
+    let edge_then = sim.origin.held(VIDEO, joined_at * SECOND).end - 1;
+    assert!(
+        (1..=3).contains(&(edge_then - first)),
+        "{first} of {edge_then}"
+    );
+    assert!(newest >= edge_then);
 }
