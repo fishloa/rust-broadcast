@@ -43,6 +43,7 @@ pub(super) struct Script {
     answer_every_read_with: usize,
 }
 
+#[cfg(all(feature = "tls", feature = "whip", feature = "whep"))]
 impl Script {
     pub(super) fn pinging(every: Duration) -> Self {
         Self {
