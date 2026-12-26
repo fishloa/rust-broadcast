@@ -21,7 +21,7 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-f
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 dvb-si           = { path = "../dvb-si",           features = ["ts", "serde", "jiff"] }
 mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.2", default-features = false }
-dvb-conformance  = { path = "../dvb-conformance",  version = "17.4.0", features = ["serde"] }
+dvb-conformance  = { path = "../dvb-conformance",  version = "17.5.0", features = ["serde"] }
 scte35-splice    = { path = "../scte35-splice",    version = "9.2.0", features = ["serde"] }
 mpeg-pes         = { path = "../mpeg-pes",         version = "0.11.1" }
 dvb-subtitle     = { path = "../dvb-subtitle",     version = "0.11.1" }

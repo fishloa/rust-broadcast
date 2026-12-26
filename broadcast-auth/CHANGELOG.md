@@ -11,6 +11,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Error::LoginRefused`: the server refused the credentials, or asked for some when there are none (#5276).
 - `Verifier::user`: who sent a request that `verify` accepted, for a server that keeps something per user (the sessions of `rtsp_runtime::v2::Server`, #5136).
 
 ## [0.11.0] - 2026-12-08

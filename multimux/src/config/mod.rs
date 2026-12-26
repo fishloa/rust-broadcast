@@ -1825,6 +1825,58 @@ fn resolve_for_confinement(path: &std::path::Path) -> Option<std::path::PathBuf>
     None
 }
 
+impl InputSpec {
+    /// What the text of this input's failures must not show.
+    pub(crate) fn secrets(&self) -> crate::redact::SourceSecrets {
+        fn strings(value: &serde_json::Value, into: &mut Vec<String>) {
+            match value {
+                serde_json::Value::String(text) => into.push(text.clone()),
+                serde_json::Value::Array(items) => items.iter().for_each(|v| strings(v, into)),
+                serde_json::Value::Object(map) => map.values().for_each(|v| strings(v, into)),
+                _ => {}
+            }
+        }
+        let secrets = crate::redact::SourceSecrets::default();
+        match self {
+            InputSpec::Rtsp { url, auth, .. }
+            | InputSpec::TsHttp { url, auth }
+            | InputSpec::HlsPull { url, auth }
+            | InputSpec::DashPull { url, auth, .. }
+            | InputSpec::SmoothPull { url, auth } => {
+                let secrets = secrets.with_url(url);
+                match auth {
+                    Some(AuthSpec::Password { username, password }) => {
+                        secrets.with_words([username, password])
+                    }
+                    Some(AuthSpec::Bearer { bearer_token }) => secrets.with_words([bearer_token]),
+                    None => secrets,
+                }
+            }
+            InputSpec::Rtmp { stream_key, .. } => secrets.with_words(stream_key),
+            InputSpec::Srt {
+                remote,
+                stream_id,
+                encryption,
+                ..
+            } => remote
+                .iter()
+                .fold(secrets, |secrets, url| secrets.with_url(url))
+                .with_words(stream_id)
+                .with_words(&encryption.passphrase),
+            InputSpec::Custom { params, .. } => {
+                let mut texts = Vec::new();
+                strings(params, &mut texts);
+                let (urls, words): (Vec<String>, Vec<String>) =
+                    texts.into_iter().partition(|text| text.contains("://"));
+                urls.iter()
+                    .fold(secrets, |secrets, url| secrets.with_url(url))
+                    .with_words(&words)
+            }
+            _ => secrets,
+        }
+    }
+}
+
 /// Manual `Debug` (rather than `#[derive(Debug)]`): [`InputSpec::Rtsp`]'s
 /// `url` may carry a live camera's `user:pass@` userinfo, so it must never
 /// render verbatim; the UDP variants carry no secret but get a tidy summary

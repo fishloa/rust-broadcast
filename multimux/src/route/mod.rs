@@ -513,6 +513,8 @@ pub(crate) struct ProgramServing {
     next_timeline_ns: AtomicU64,
     /// Sibling audio renditions (issue #1428 slice 2b).
     pub(crate) audio_rendition_servings: Vec<AudioServing>,
+    /// Segments with one track taken out, for the DASH viewers.
+    pub(crate) track_segments: crate::origin::track::TrackSegments,
     /// Sibling WebVTT subtitle renditions, declared once the stream shows its
     /// teletext subtitle pages (issue #1428).
     subtitle_servings: Mutex<Vec<SubtitleServing>>,
@@ -834,6 +836,12 @@ impl ProgramServing {
             ll_hls.instance(),
             previous.map_or(&[][..], |p| p.window.as_slice()),
         );
+        if let Some(replaced) = previous
+            .and_then(|p| p.servings.last())
+            .and_then(|retained| retained.serving.upgrade())
+        {
+            dash.rates().inherit(replaced.dash.rates());
+        }
 
         let (slot, dvr_feed, dvr_final_polls) =
             Self::build_dvr_slot(route, params, program, archive, previous, &trunk);
@@ -875,6 +883,7 @@ impl ProgramServing {
             segment_writer: Mutex::new(None),
             next_timeline_ns: AtomicU64::new(epoch.media_start_ns),
             audio_rendition_servings: audio_servings,
+            track_segments: Default::default(),
             subtitle_servings: Mutex::new(Vec::new()),
             sibling_params: SiblingParams {
                 target_duration,
@@ -1109,6 +1118,21 @@ impl ProgramServing {
         &self.audio_rendition_servings
     }
 
+    /// Before the first segment closes, `Representation@bandwidth` is estimated
+    /// from its finished parts.
+    pub(crate) fn estimate_rates(&self) {
+        let rates = self.dash.rates();
+        if rates.is_measured() {
+            return;
+        }
+        let (open, _) = self.latest_progress();
+        let parts = self.trunk.parts_in_segment(open);
+        let duration = parts.iter().map(|part| part.duration).sum();
+        let bytes: Vec<Bytes> = parts.into_iter().map(|part| part.bytes).collect();
+        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+        rates.estimate(&bytes.concat(), duration, &limits);
+    }
+
     pub(crate) fn subtitle_servings(&self) -> Vec<SubtitleServing> {
         self.subtitle_servings.lock().clone()
     }
@@ -1274,7 +1298,14 @@ impl ProgramServing {
     pub(crate) fn dash_window_segments(&self) -> Vec<DashWindowSegment> {
         {
             let mut cursor = self.dash_cursor.lock();
-            let mut items = std::iter::from_fn(|| cursor.poll());
+            let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+            let mut items = std::iter::from_fn(|| cursor.poll()).inspect(|item| {
+                if let media_plane::trunk::SegmentCursorItem::Segment(entry) = item {
+                    self.dash
+                        .rates()
+                        .measure_tracks(&entry.bytes, entry.duration, &limits);
+                }
+            });
             self.dash
                 .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
         }
@@ -2138,6 +2169,8 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
+    source_error: Mutex<Option<String>>,
+    source_secrets: crate::redact::SourceSecrets,
     /// Why each WHEP output that cannot listen now cannot, by its address.
     deaf_outputs: Mutex<BTreeMap<String, String>>,
     /// The archives that cannot be recorded into (see
@@ -2303,6 +2336,8 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
+            source_error: Mutex::new(None),
+            source_secrets: Default::default(),
             deaf_outputs: Mutex::new(BTreeMap::new()),
             archive_faults: Arc::default(),
             created_at: jiff::Timestamp::now(),
@@ -2579,6 +2614,29 @@ impl RouteHandle {
         let deaf = self.deaf_outputs.lock();
         let all: Vec<String> = failed.into_iter().chain(deaf.values().cloned()).collect();
         (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    /// Why the source is not delivering: the error the last attempt to open it
+    /// ended with (a refused login, a wrong path, no answer), until the route
+    /// serves again. Never holds the credentials.
+    pub fn source_error(&self) -> Option<String> {
+        self.source_error.lock().clone()
+    }
+
+    /// Sets what no text about this route's source may show.
+    #[must_use]
+    pub(crate) fn with_source_secrets(mut self, secrets: crate::redact::SourceSecrets) -> Self {
+        self.source_secrets = secrets;
+        self
+    }
+
+    /// `error` of this route's source as it may be logged and shown.
+    pub(crate) fn describe_source_error(&self, error: &crate::MultimuxError) -> String {
+        self.source_secrets.scrub(&error.to_string())
+    }
+
+    pub(crate) fn fail_source(&self, described: &str) {
+        *self.source_error.lock() = Some(described.to_owned());
     }
 
     pub(crate) fn has_deaf_output(&self) -> bool {
@@ -3771,6 +3829,9 @@ impl RouteHandle {
     /// transition and the gauge never read `1` (issue #1083).
     pub fn set_health(&self, state: HealthState) {
         *self.health.lock() = state;
+        if state.is_serving() {
+            self.source_error.lock().take();
+        }
         let up = if state.is_serving() { 1.0 } else { 0.0 };
         metrics::gauge!(crate::prometheus::ROUTE_UP, "route" => self.name.clone()).set(up);
     }

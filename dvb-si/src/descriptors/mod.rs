@@ -206,6 +206,15 @@ pub(crate) fn write_descriptor_header(
     Ok(())
 }
 
+/// The JSON form of an error carried beside bytes that could not be typed.
+#[cfg(feature = "serde")]
+pub(crate) fn serialize_display<T: core::fmt::Display, S: serde::Serializer>(
+    value: &T,
+    serializer: S,
+) -> core::result::Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
+}
+
 pub(crate) fn descriptor_body<'a>(
     bytes: &'a [u8],
     tag: u8,

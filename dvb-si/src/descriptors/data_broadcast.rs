@@ -1,13 +1,58 @@
 //! Data Broadcast Descriptor — ETSI EN 300 468 V1.20.1 §6.2.11 (tag 0x64).
 //!
 //! Table 31 (PDF p. 71). Identifies a data broadcast component: its
-//! data_broadcast_id, the component_tag tying it to a stream_identifier, a raw
-//! selector tail, plus a localised text description in one language.
+//! data_broadcast_id, the component_tag tying it to a stream_identifier, a
+//! selector whose layout the id chooses, plus a localised text description in
+//! one language.
+//!
+//! [`DataBroadcastDescriptor::typed_selector`] reads the selector as a
+//! [`Selector`]; each of its types cites the standard and table it follows.
+//!
+//! ```
+//! use broadcast_core::{Parse, Serialize};
+//! use dvb_si::descriptors::data_broadcast::{
+//!     DataBroadcastDescriptor, DatagramAlignment, MacAddressRange,
+//!     MultiprotocolEncapsulationInfo, Selector,
+//! };
+//! use dvb_si::descriptors::data_broadcast_id::DATA_BROADCAST_ID_MPE;
+//! use dvb_si::text::{DvbText, LangCode};
+//!
+//! let selector = Selector::MultiprotocolEncapsulation(MultiprotocolEncapsulationInfo::new(
+//!     MacAddressRange::Bytes6To1,
+//!     true,
+//!     DatagramAlignment::Bits8,
+//!     1,
+//! ));
+//! let mut storage = Vec::new();
+//! let d = DataBroadcastDescriptor::with_selector(
+//!     DATA_BROADCAST_ID_MPE,
+//!     3,
+//!     &selector,
+//!     LangCode::new(*b"ENG"),
+//!     DvbText::new(b"PUSH"),
+//!     &mut storage,
+//! )
+//! .unwrap();
+//! let bytes = d.try_to_bytes().unwrap();
+//! assert_eq!(DataBroadcastDescriptor::parse(&bytes).unwrap().typed_selector(), selector);
+//! ```
+
+mod selector;
+
+pub use selector::{
+    APPLICATION_TYPE_RESERVED_BITS, ApplicationPresence, CAROUSEL_RESERVED_BITS,
+    CAROUSEL_TYPE_BITS, CarouselParameters, CarouselType, DataCarouselInfo, DatagramAlignment,
+    HIGHER_PROTOCOL_BITS, HIGHER_PROTOCOL_RESERVED_BITS, HigherProtocol, HigherProtocolInfo,
+    LEAK_RATE_RESERVED_BITS, MAC_ADDRESS_RANGE_BITS, MPE_RESERVED_BITS, MacAddressRange,
+    MultiprotocolEncapsulationInfo, ObjectCarouselInfo, ObjectName, Selector,
+};
+pub(super) use selector::{read_application_type, write_application_type};
 
 use super::descriptor_body;
 use crate::descriptors::lang_text::LANG_LEN;
 use crate::error::{Error, Result};
 use crate::text::{DvbText, LangCode};
+use alloc::vec::Vec;
 use broadcast_core::len::need_out;
 use broadcast_core::{Parse, Serialize};
 
@@ -29,22 +74,112 @@ pub fn data_broadcast_id_name(id: u16) -> Option<&'static str> {
     super::data_broadcast_id::data_broadcast_id_name(id)
 }
 
+/// Fields of the JSON form of [`DataBroadcastDescriptor`].
+#[cfg(feature = "serde")]
+const JSON_FIELDS: usize = 6;
+
 /// Data Broadcast Descriptor (tag 0x64).
+///
+/// The JSON form carries the `selector` bytes and, for the ids whose selector
+/// a standard defines, [`Self::typed_selector`] beside them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "yoke", derive(yoke::Yokeable))]
 pub struct DataBroadcastDescriptor<'a> {
     /// 16-bit data_broadcast_id (ETSI TS 101 162 registration).
     pub data_broadcast_id: u16,
     /// component_tag linking this entry to a stream_identifier_descriptor.
     pub component_tag: u8,
-    /// Raw selector_byte tail — interpretation depends on data_broadcast_id.
-    /// Kept raw deliberately; decode via id-specific parsers per TS 101 162.
+    /// The `selector_byte` run (wire bytes, unchanged on round-trip).
+    ///
+    /// **Deprecated:** read it through [`Self::typed_selector`]
+    /// ([`Selector::Raw`] and [`Selector::Unparsed`] carry the bytes that have
+    /// no typed form) and build with [`Self::with_selector`]. The field is
+    /// removed in the next breaking version (#5270).
+    #[deprecated(
+        since = "17.5.0",
+        note = "read through `typed_selector`, build with `with_selector`; the field is removed in the next breaking version (#5270)"
+    )]
     pub selector: &'a [u8],
     /// ISO 639-2 language code of the text description.
     pub language_code: LangCode,
     /// DVB Annex-A encoded text description.
     pub text: DvbText<'a>,
+}
+
+impl<'a> DataBroadcastDescriptor<'a> {
+    #[expect(deprecated)]
+    const fn assemble(
+        data_broadcast_id: u16,
+        component_tag: u8,
+        selector: &'a [u8],
+        language_code: LangCode,
+        text: DvbText<'a>,
+    ) -> Self {
+        Self {
+            data_broadcast_id,
+            component_tag,
+            selector,
+            language_code,
+            text,
+        }
+    }
+
+    #[expect(deprecated)]
+    const fn selector_bytes(&self) -> &'a [u8] {
+        self.selector
+    }
+
+    /// Build a descriptor that carries `selector`, whose wire form is written
+    /// to `storage` (cleared first) and borrowed from it.
+    ///
+    /// # Errors
+    /// Those of serializing `selector`.
+    pub fn with_selector(
+        data_broadcast_id: u16,
+        component_tag: u8,
+        selector: &Selector<'_>,
+        language_code: LangCode,
+        text: DvbText<'a>,
+        storage: &'a mut Vec<u8>,
+    ) -> Result<Self> {
+        storage.clear();
+        selector.serialize_append(storage)?;
+        Ok(Self::assemble(
+            data_broadcast_id,
+            component_tag,
+            storage,
+            language_code,
+            text,
+        ))
+    }
+
+    /// The selector typed by `data_broadcast_id`. Bytes that do not follow
+    /// their layout are [`Selector::Unparsed`] and never fail the descriptor.
+    #[must_use]
+    pub fn typed_selector(&self) -> Selector<'a> {
+        Selector::read(self.data_broadcast_id, self.selector_bytes())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for DataBroadcastDescriptor<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> core::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = serializer.serialize_struct("DataBroadcastDescriptor", JSON_FIELDS)?;
+        st.serialize_field("data_broadcast_id", &self.data_broadcast_id)?;
+        st.serialize_field("component_tag", &self.component_tag)?;
+        st.serialize_field("selector", &self.selector_bytes())?;
+        match self.typed_selector() {
+            Selector::Raw(_) => st.skip_field("typed_selector")?,
+            typed => st.serialize_field("typed_selector", &typed)?,
+        }
+        st.serialize_field("language_code", &self.language_code)?;
+        st.serialize_field("text", &self.text)?;
+        st.end()
+    }
 }
 
 impl<'a> Parse<'a> for DataBroadcastDescriptor<'a> {
@@ -111,13 +246,13 @@ impl<'a> Parse<'a> for DataBroadcastDescriptor<'a> {
             });
         }
 
-        Ok(Self {
+        Ok(Self::assemble(
             data_broadcast_id,
             component_tag,
             selector,
             language_code,
             text,
-        })
+        ))
     }
 }
 
@@ -128,7 +263,7 @@ impl Serialize for DataBroadcastDescriptor<'_> {
             + ID_LEN
             + COMPONENT_TAG_LEN
             + SELECTOR_LEN_FIELD
-            + self.selector.len()
+            + self.selector_bytes().len()
             + LANG_LEN
             + TEXT_LEN_FIELD
             + self.text.len()
@@ -144,10 +279,10 @@ impl Serialize for DataBroadcastDescriptor<'_> {
         pos += ID_LEN;
         buf[pos] = self.component_tag;
         pos += COMPONENT_TAG_LEN;
-        buf[pos] = broadcast_core::len::fit_u8(self.selector.len(), "selector_length")?;
+        buf[pos] = broadcast_core::len::fit_u8(self.selector_bytes().len(), "selector_length")?;
         pos += SELECTOR_LEN_FIELD;
-        buf[pos..pos + self.selector.len()].copy_from_slice(self.selector);
-        pos += self.selector.len();
+        buf[pos..pos + self.selector_bytes().len()].copy_from_slice(self.selector_bytes());
+        pos += self.selector_bytes().len();
         buf[pos..pos + LANG_LEN].copy_from_slice(&self.language_code.get());
         pos += LANG_LEN;
         buf[pos] = broadcast_core::len::fit_u8(self.text.len(), "text_length")?;
@@ -164,7 +299,7 @@ impl<'a> crate::traits::DescriptorDef<'a> for DataBroadcastDescriptor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::{vec, vec::Vec};
+    use alloc::vec;
 
     fn build(id: u16, ctag: u8, selector: &[u8], lang: [u8; 3], text: &[u8]) -> Vec<u8> {
         let body = ID_LEN
@@ -193,7 +328,7 @@ mod tests {
         let d = DataBroadcastDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.data_broadcast_id, 0x000B);
         assert_eq!(d.component_tag, 0x12);
-        assert_eq!(d.selector, &[0xAA, 0xBB]);
+        assert_eq!(d.selector_bytes(), &[0xAA, 0xBB]);
         assert_eq!(d.language_code, LangCode::new(*b"eng"));
         assert_eq!(d.text.raw(), b"Hello");
     }
@@ -222,7 +357,7 @@ mod tests {
     fn parse_accepts_empty_selector_and_text() {
         let bytes = build(0x0001, 0x00, &[], *b"fra", b"");
         let d = DataBroadcastDescriptor::parse(&bytes).unwrap();
-        assert!(d.selector.is_empty());
+        assert!(d.selector_bytes().is_empty());
         assert!(d.text.raw().is_empty());
         assert_eq!(d.language_code, LangCode::new(*b"fra"));
     }
@@ -277,13 +412,13 @@ mod tests {
 
     #[test]
     fn serialize_rejects_too_small_buffer() {
-        let d = DataBroadcastDescriptor {
-            data_broadcast_id: 0x0001,
-            component_tag: 0x00,
-            selector: &[],
-            language_code: LangCode::new(*b"eng"),
-            text: DvbText::new(&[]),
-        };
+        let d = DataBroadcastDescriptor::assemble(
+            0x0001,
+            0x00,
+            &[],
+            LangCode::new(*b"eng"),
+            DvbText::new(&[]),
+        );
         let mut tiny = [0u8; 4];
         let err = d.serialize_into(&mut tiny).unwrap_err();
         assert!(matches!(err, Error::OutputBufferTooSmall(..)));
@@ -292,13 +427,13 @@ mod tests {
     #[test]
     fn serialize_rejects_over_range_selector() {
         let sel = vec![0u8; 256];
-        let d = DataBroadcastDescriptor {
-            data_broadcast_id: 0x0001,
-            component_tag: 0x00,
-            selector: &sel,
-            language_code: LangCode::new(*b"eng"),
-            text: DvbText::new(&[]),
-        };
+        let d = DataBroadcastDescriptor::assemble(
+            0x0001,
+            0x00,
+            &sel,
+            LangCode::new(*b"eng"),
+            DvbText::new(&[]),
+        );
         let mut buf = vec![0u8; d.serialized_len()];
         let err = d.serialize_into(&mut buf).unwrap_err();
         assert!(matches!(err, Error::FieldOverflow(_)));
@@ -309,13 +444,13 @@ mod tests {
         // selector 250 + text 10 + fixed 7 = 267 > 255, both sub-fields in range.
         let sel = vec![0u8; 250];
         let txt = vec![0u8; 10];
-        let d = DataBroadcastDescriptor {
-            data_broadcast_id: 0x0001,
-            component_tag: 0x00,
-            selector: &sel,
-            language_code: LangCode::new(*b"eng"),
-            text: DvbText::new(&txt),
-        };
+        let d = DataBroadcastDescriptor::assemble(
+            0x0001,
+            0x00,
+            &sel,
+            LangCode::new(*b"eng"),
+            DvbText::new(&txt),
+        );
         let mut buf = vec![0u8; d.serialized_len()];
         let err = d.serialize_into(&mut buf).unwrap_err();
         assert!(matches!(err, Error::FieldOverflow(_)));
@@ -324,13 +459,13 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn serde_serialize_is_stable() {
-        let d = DataBroadcastDescriptor {
-            data_broadcast_id: 0x000B,
-            component_tag: 0x09,
-            selector: &[0x01, 0x02],
-            language_code: LangCode::new(*b"eng"),
-            text: DvbText::new(b"Text"),
-        };
+        let d = DataBroadcastDescriptor::assemble(
+            0x000B,
+            0x09,
+            &[0x01, 0x02],
+            LangCode::new(*b"eng"),
+            DvbText::new(b"Text"),
+        );
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"data_broadcast_id\""));
         assert!(json.contains("\"component_tag\""));

@@ -1,6 +1,6 @@
 [package]
 name         = "dvb-conformance"
-version      = "17.4.0"
+version      = "17.5.0"
 edition      = "2024"
 description  = "ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines), with an H.222.0 T-STD buffer model."
 license      = "MIT OR Apache-2.0"
@@ -17,7 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["aac", "ac3", "dts", "mpeg-audio"] }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-dvb-si      = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
+dvb-si      = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts"] }
 mpeg-pes    = { path = "../mpeg-pes", version = "0.11.1", default-features = false }
 mpeg-ts     = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
 serde       = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
