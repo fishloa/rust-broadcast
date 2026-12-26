@@ -153,8 +153,8 @@ fn extension_vector_parses_and_round_trips() {
 
 #[test]
 fn extension_with_zero_length_word_count_round_trips() {
-    // §5.3.1: "the header extension contains a 16-bit length field that
-    // counts the number of 32-bit words in the extension ... therefore zero
+    // §5.3.1: a 16-bit length field in the header extension gives its size
+    // in 32-bit words ... therefore zero
     // is a valid length".
     #[rustfmt::skip]
     let bytes: [u8; 16] = [

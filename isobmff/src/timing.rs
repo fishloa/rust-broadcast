@@ -636,8 +636,8 @@ pub struct SidxReference {
     /// 0 = the reference points to a media segment (moof);
     /// 1 = the reference points to a sub-segment index (child sidx).
     pub reference_type: u8,
-    /// Byte count from the first byte of the referenced item to the first byte
-    /// of the next referenced item (or to the end of the segment).
+    /// Number of bytes from the first byte of the referenced item to the
+    /// first byte of the one after it (or to the segment end).
     pub referenced_size: u32,
     /// Duration of the referenced (sub)segment on the timeline (same timescale
     /// as the sidx).

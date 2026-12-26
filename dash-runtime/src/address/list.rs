@@ -1,8 +1,7 @@
 //! `SegmentList` entries (ISO/IEC 23009-1 5.3.9.3, Table 21).
 //!
-//! With `@k` above one each `SegmentURL` is one Partial Segment (5.3.9.7.1:
-//! "each Partial Segment is explicitly signalled in the MPD by a SegmentURL
-//! element"): entry `i` is Partial `i % k` of Sequence `i / k`, placed like
+//! With `@k` above one each `SegmentURL` is one Partial Segment (5.3.9.7.1: a
+//! Partial Segment gets its own `SegmentURL` element in the MPD): entry `i` is Partial `i % k` of Sequence `i / k`, placed like
 //! the Partials of a template (`super::timeline`), and numbered on its own.
 
 use super::AddressError;

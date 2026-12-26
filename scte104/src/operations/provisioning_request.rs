@@ -1,8 +1,8 @@
 //! provisioning_request_data() — ANSI/SCTE 104 2023 §10.5.1, Table 10-3
 //! (opID 0x000B). PAMS ==> AS.
 //!
-//! Basic request. The PAMS notifies the Automation System of all Injectors
-//! ready for use in DPI service: a loop of services, each with a nested loop
+//! Basic request. Here the PAMS tells the Automation System which Injectors
+//! can be used for DPI service: a loop of services, each with a nested loop
 //! of DPI PID entries and an optional `injector_component_list()`
 //! (§10.8.1, Table 10-9).
 //!

@@ -10,8 +10,8 @@
 //!
 //! When a packet on a PCR_PID has adaptation-field
 //! [`discontinuity_indicator == 1`], it signals a **system-time-base
-//! discontinuity**: the next PCR on that PID samples a new clock. The restamp
-//! MUST NOT interpolate or smooth across this boundary — it resets that PID's
+//! discontinuity**: the next PCR on that PID is from a new clock. The restamp
+//! must not interpolate or smooth across this boundary — it resets that PID's
 //! anchor to the observed PCR, so the two segments are restamped independently
 //! from their own bases.
 //!

@@ -1,10 +1,9 @@
 //! Compact SCTE 35 Encoding Format — ETSI TS 103 752-1 V1.2.1 §8.3.3,
 //! Tables 5–10 (PDF pp.26–28).
 //!
-//! **NEW binary syntax** (DVB Targeted Advertising Part 1). Watermark carriers
-//! can have very limited data capacity, so the spec defines an optional compact
-//! alternative to the full SCTE 35 message for conveying certain SCTE 35 messages
-//! via watermark messages (§8.3.3). It encodes only the fields that vary; all
+//! **NEW binary syntax** (DVB Targeted Advertising Part 1). Because a watermark
+//! carrier may carry very little data, the spec offers a compact form of certain
+//! SCTE 35 messages for watermark carriage (§8.3.3). It encodes only what varies; all
 //! other base SCTE 35 / `segmentation_descriptor()` / `DVB_DAS_descriptor()`
 //! fields are presumed to take the values fixed by the §5.3 profile (the
 //! implied-value Tables 7, 9, 10).

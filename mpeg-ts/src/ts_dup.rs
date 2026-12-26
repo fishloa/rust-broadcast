@@ -1,19 +1,14 @@
 //! Legal-duplicate transport-stream-packet detection — ITU-T H.222.0
 //! (08/2023) / ISO/IEC 13818-1 §2.4.3.3.
 //!
-//! Cited via `private/specs-verified/mpeg/mpeg-ts/` (§2.4.3.3 — duplicate packets), which
-//! carries the verbatim clause (Rec. ITU-T H.222.0 (08/2023) §2.4.3.3, PDF
-//! p. 48):
+//! Cited via `private/specs-verified/mpeg/mpeg-ts/` (§2.4.3.3 — duplicate
+//! packets). Rec. ITU-T H.222.0 (08/2023) §2.4.3.3 (PDF p. 48) allows a
+//! duplicate only as a pair of consecutive packets on one PID: the copy keeps
+//! the original's continuity_counter and both have an adaptation_field_control
+//! of '01' or '11', it repeats every byte of the original except that the
+//! PCR fields, when present, carry a valid encoded value.
 //!
-//! > In transport streams, duplicate packets may be sent as two, and only
-//! > two, consecutive transport stream packets of the same PID. The
-//! > duplicate packets shall have the same continuity_counter value as the
-//! > original packet and the adaptation_field_control field shall be equal
-//! > to '01' or '11'. In duplicate packets each byte of the original packet
-//! > shall be duplicated, with the exception that in the program clock
-//! > reference fields, if present, a valid value shall be encoded.
-//!
-//! Three independent properties fall out of that sentence:
+//! Three independent properties fall out of that rule:
 //!
 //! 1. **"each byte of the original packet"**, with the PCR fields the
 //!    *sole* exception — a payload-only comparison is too lenient. A packet

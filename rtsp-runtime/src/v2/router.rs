@@ -2,7 +2,7 @@
 //!
 //! RFC 7826 §4.1 gives the version of a message in the first line, and Appendix H says what a server
 //! does with the other one: an RTSP 2.0 server that does not serve 1.0 answers a 1.0 request with
-//! 505 (§17.5.6), "MUST NOT respond to an RTSP 1.0 request with an RTSP 2.0 response", and a server
+//! 505 (§17.5.6), must not answer an RTSP 1.0 request with an RTSP 2.0 response, and a server
 //! that serves both answers in the version of the request. The router reads that first line before
 //! `rtsp-types` does, because the codec accepts only `RTSP/1.0` and `RTSP/2.0` and has no way to
 //! turn another version into an answer.

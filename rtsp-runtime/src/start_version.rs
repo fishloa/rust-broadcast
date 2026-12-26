@@ -1,8 +1,8 @@
 //! The version of an RTSP start line, read before `rtsp-types` sees the message.
 //!
-//! RFC 7826 §4.1: the major and minor numbers "MUST be treated as separate integers and each MAY
-//! be incremented higher than a single digit", so `RTSP/2.4 < RTSP/2.13 < RTSP/12.3`, and leading
-//! zeros "MUST be ignored by recipients" (`private/specs-verified/rtp/rtsp2/rfc7826-04-protocol-parameters.md`).
+//! RFC 7826 §4.1: major and minor count as separate integers, each may go beyond one digit,
+//! so `RTSP/2.4 < RTSP/2.13 < RTSP/12.3`, and recipients must ignore leading
+//! zeros (`private/specs-verified/rtp/rtsp2/rfc7826-04-protocol-parameters.md`).
 //! A request ends in the version (`Method SP Request-URI SP RTSP-Version`, §7) and a response
 //! starts with it (`RTSP-Version SP Status-Code SP Reason`, §8).
 

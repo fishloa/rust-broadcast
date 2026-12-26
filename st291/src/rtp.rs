@@ -106,9 +106,9 @@ fn bits_to_word_boundary(bits_so_far: usize) -> u32 {
 /// `F` (2 bits) — field-sense signalling for the RTP timestamp in an
 /// interlaced SDI raster (RFC 8331 §2.1).
 ///
-/// `0b01` is stated by RFC 8331 to be "not valid", with receivers "SHOULD
-/// ignore an ANC data packet with an F field value of 0b01 and SHOULD process
-/// any other ANC data packets ... present". That is a per-packet **receiver**
+/// RFC 8331 calls `0b01` not valid and tells receivers to ignore an ANC data
+/// packet whose F field is 0b01 while processing any other ANC data packets
+/// present. That is a per-packet **receiver**
 /// recommendation, not a wire-validity rule for this stateless parser: per
 /// this project's decode-completeness principle, parsing an `F` of `0b01`
 /// **succeeds** as [`FieldSense::Invalid`] rather than being rejected —
@@ -117,17 +117,16 @@ fn bits_to_word_boundary(bits_so_far: usize) -> u32 {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum FieldSense {
-    /// `0b00` — "either the video format is progressive or ... no field is
-    /// specified".
+    /// `0b00` — either the video is progressive, or no field is named.
     ProgressiveOrUnspecified,
     /// `0b01` — "not valid"; parses successfully (see the enum doc), the
     /// SHOULD-ignore recommendation is left to the caller.
     Invalid,
-    /// `0b10` — "the timestamp refers to the first field of an interlaced
-    /// video signal".
+    /// `0b10` — the timestamp belongs to the first field of an interlaced
+    /// video signal.
     Field1,
-    /// `0b11` — "the timestamp refers to the second field of an interlaced
-    /// video signal".
+    /// `0b11` — the timestamp belongs to the second field of an interlaced
+    /// video signal.
     Field2,
 }
 

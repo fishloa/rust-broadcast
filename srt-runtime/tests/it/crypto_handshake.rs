@@ -11,8 +11,8 @@
 //!
 //! - Same passphrase on both sides: both peers land on
 //!   [`srt_runtime::handshake_sm::NegotiatedParams::sek`]/`salt` that are
-//!   byte-identical (§6.1.5: "the responder echoes the same KM message back
-//!   to prove it derived the same SEK") — verified by having *both* sides
+//!   byte-identical (§6.1.5: the responder returns the same KM message as
+//!   proof it derived the same SEK) — verified by having *both* sides
 //!   independently AES-CTR encrypt the same known plaintext with their own
 //!   negotiated `sek`/`salt` and the same packet sequence number
 //!   ([`srt_runtime::crypto::aes_ctr_apply`]) and asserting the ciphertexts

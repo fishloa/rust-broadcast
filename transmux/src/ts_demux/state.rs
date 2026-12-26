@@ -991,10 +991,10 @@ pub(super) struct StreamState {
     /// access units received *identical* `dts` — the one-behind duration rule
     /// then gave the earlier one `duration = 0` and the next stamped access
     /// unit absorbed the whole gap, producing zero-duration samples plus one
-    /// long one (r04-W48). The T-STD instead derives them: "Decoding times
-    /// tdn(j + 1), tdn(j + 2),... of access units without encoded DTS or PTS
-    /// fields which directly follow access unit j may be derived from
-    /// information in the elementary stream" (§2.4.2.6). The closest
+    /// long one (r04-W48). The T-STD instead derives them: §2.4.2.6 lets the
+    /// decoding times of access units that directly follow access unit j,
+    /// carrying no DTS or PTS field of their own, be derived from information
+    /// in the elementary stream. The closest
     /// container-level estimate of that information is the observed spacing
     /// between stamped access units, which is what this holds.
     ///

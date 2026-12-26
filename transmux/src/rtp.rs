@@ -13,9 +13,8 @@
 //!   (96+), monotonic 16-bit sequence numbers, a media-clock 32-bit timestamp
 //!   (H.264 → 90 kHz; AAC → the sample rate) and a fixed SSRC.
 //! - **The timestamp is the presentation time, not the decode time**
-//!   (RFC 6184 §5.1: "The RTP timestamp is set to the sampling timestamp of
-//!   the content"; receivers "SHOULD use the RTP timestamp for synchronizing
-//!   the display process"). So [`RtpPacketiserStage`] stamps each access unit with
+//!   (RFC 6184 §5.1 sets the RTP timestamp to the sampling instant of the
+//!   content; receivers should use it to synchronize the display process). So [`RtpPacketiserStage`] stamps each access unit with
 //!   the sample's **`pts`**, and the depacketisers read it back into `pts` —
 //!   a stream with B-frame reordering must not be presented in decode order at
 //!   the wrong instants. RTP carries no second timestamp, so a decode time is
@@ -278,9 +277,9 @@ struct RtpTrackState {
 impl RtpTrackState {
     /// This sample's RTP timestamp, in `clock`.
     ///
-    /// RFC 6184 §5.1 is explicit: "The RTP timestamp is set to the sampling
-    /// timestamp of the content", and receivers "SHOULD use the RTP timestamp
-    /// for synchronizing the display process". That is a *presentation* time,
+    /// RFC 6184 §5.1 is explicit: the RTP timestamp is the sampling instant of
+    /// the content, and receivers synchronize the display process from it.
+    /// That is a *presentation* time,
     /// so a reordered stream (B-frames) must stamp each access unit with its
     /// **`pts`**, not its `dts`: stamping the decode time makes a receiver
     /// present in decode order at the wrong instants.
@@ -1316,8 +1315,8 @@ pub struct Mp2tRtpRow {
 /// The transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2;
 /// ISO/IEC 13818-1 §2.4.2.3, §2.4.3.5).
 ///
-/// For MP2T the RTP timestamp is the target transmission time of the first
-/// byte of the packet's payload on the 90 kHz clock, not a presentation
+/// For MP2T the RTP timestamp is the instant at which the first byte of the
+/// packet's payload is meant to be sent, on the 90 kHz clock, not a presentation
 /// time: a receiver rebuilds the TS clock and measures jitter from it
 /// (RFC 2250 §2; ETSI TS 102 034 Annex A.1). Each RTP row's timestamp is
 /// `initial_offset + (T - T0) / 300 mod 2^32`, where `T` is the arrival time

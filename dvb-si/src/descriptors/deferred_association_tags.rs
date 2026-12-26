@@ -7,7 +7,7 @@
 //! service, or to another DVB service, together with that service's
 //! `transport_stream_id` and `program_number` (= `service_id`). TS 102 727 / TS 102 809
 //! B.3.3 do not restate the layout; they add that a `transport_stream_id` of
-//! 0x0000 "shall be ignored in resolving the reference" (kept verbatim here).
+//! 0x0000 takes no part in resolving the reference (the value is kept as read).
 //!
 //! Wire layout:
 //!

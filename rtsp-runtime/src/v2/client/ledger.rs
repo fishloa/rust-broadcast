@@ -1,5 +1,5 @@
 //! What a session is believed to be, from the requests sent and the answers received (RFC 7826
-//! App. B: "the client as needing to track what it believes the server's state will be").
+//! App. B has the client track the server state as it believes it to be).
 //!
 //! A server works through the requests of one connection in the order they were sent and answers in
 //! that order (§12), though a client has to pair the answers by number (§18.20). So the requests are

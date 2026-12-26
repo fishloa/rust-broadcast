@@ -39,8 +39,8 @@ use core::time::Duration;
 /// step 2, L3227-3229).
 const SRT_HEADER_SIZE: u64 = 16;
 
-/// Initial cap for `AvgPayloadSize`: the maximum allowed packet payload size,
-/// which cannot be larger than 1456 bytes (`private/specs-verified/rules/srt-livecc.md` §5.1.2,
+/// Initial cap for `AvgPayloadSize`: the largest payload size allowed, at most
+/// 1456 bytes (`private/specs-verified/rules/srt-livecc.md` §5.1.2,
 /// L3222-3223).
 const INITIAL_AVG_PAYLOAD_SIZE_CAP: u64 = 1456;
 

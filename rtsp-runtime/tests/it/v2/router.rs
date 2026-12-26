@@ -172,7 +172,7 @@ fn text_that_is_no_request_line_is_answered_in_the_version_it_shows() {
     use rtsp_types::Version::{V1_0, V2_0};
     let v1 = only(RtspVersion::V1);
     let v2 = only(RtspVersion::V2);
-    // Appendix H: "A server MUST NOT respond to an RTSP 1.0 request with an RTSP 2.0 response", so
+    // Appendix H: a server must never answer an RTSP 1.0 request in version 2.0, so
     // what shows no version is answered in 1.0, and another major in the highest version served.
     for (line, version) in [
         ("garbage", V1_0),

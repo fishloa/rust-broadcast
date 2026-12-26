@@ -1,9 +1,9 @@
 //! Sample decryption resource objects — ETSI TS 103 205 V1.4.1 §7.4, Tables
 //! 30-39 (PDF pp. 52-60). See `private/specs-verified/dvb/dvb-ci/ts_103_205/sample-decryption.md`.
 //!
-//! Resource ID `0x00920041` (Class 146, Type 1, Version 1). The resource controls
-//! decryption by the CICAM of a set of consecutive media Samples packaged into an
-//! MPEG-2 TS (the IP-delivery Host-player mode). Tags live in the CI Plus
+//! Resource ID `0x00920041` (Class 146, Type 1, Version 1). The CICAM decrypts,
+//! through this resource, a run of consecutive media Samples carried in an
+//! MPEG-2 TS (the IP-delivery Host-player mode). Tags are in the CI Plus
 //! `0x9F98xx` namespace.
 //!
 //! - `sd_info_req` (`9F 98 00`, Table 31) — Host → CICAM, header-only.

@@ -285,9 +285,9 @@ impl broadcast_core::Serialize for VpsDataField {
 /// `[13:6]` and byte2 holds wss bits `[5:0]` then the 2-bit RFU tail.
 ///
 /// Unlike [`TeletextDataField`], no bit-reversal applies here: EN 301 775
-/// §4.7.2 states "WSS bit 0 corresponds to the left-most bit of
-/// `wss_data_block`, so data bits are inserted in the PES packet in the same
-/// order they appear in the VBI" — `wss_data_block` is already in logical
+/// §4.7.2 maps WSS bit 0 to the left-most bit of `wss_data_block`: the data
+/// bits go into the PES packet in the order they have in the VBI. Thus
+/// `wss_data_block` is already in logical
 /// (EN 300 294) order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -380,9 +380,9 @@ impl broadcast_core::Serialize for WssDataField {
 /// (`data_unit_id` `0xC5`).
 ///
 /// Unlike [`TeletextDataField`], no bit-reversal applies here: EN 301 775
-/// §4.8.2 states "CC bit b0 of character one corresponds to the left-most
-/// bit of `closed_captioning_data_block`, so data bits are inserted in the
-/// PES packet in the same order they appear in the VBI" — already in
+/// §4.8.2 maps CC bit b0 of character one to the left-most bit of
+/// `closed_captioning_data_block`: the data bits go into the PES packet in
+/// their VBI order. Already in
 /// logical (EIA-608) order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

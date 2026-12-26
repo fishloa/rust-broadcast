@@ -203,7 +203,7 @@ fn every_request_in_every_state() {
     }
 }
 
-/// "If the response code is a 4xx, the session state is unchanged"; so is it by a 5xx and by 304.
+/// A 4xx response leaves the session state unchanged; a 5xx and a 304 do the same.
 #[test]
 fn a_refused_request_changes_nothing() {
     for &(state, streams, request, then) in ROWS {

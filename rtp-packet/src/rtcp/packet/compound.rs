@@ -189,9 +189,9 @@ impl CompoundPacket {
     }
 
     /// Enforce RFC 3550 §6.1: a compound packet must start with SR or RR —
-    /// relaxed per RFC 5506 §3.4.2 ("the payload type numbers for the
-    /// (first) RTCP in the lower-layer datagram may differ from 200 or 201
-    /// (SR or RR)") to also accept a leading packet of unrecognized PT.
+    /// relaxed per RFC 5506 §3.4.2 (a lower-layer datagram's first RTCP
+    /// packet need not carry payload type 200 or 201, SR or RR) to also
+    /// accept a leading packet of unrecognized PT.
     fn check_leading_report(&self) -> Result<()> {
         match self.packets.first() {
             Some(p)

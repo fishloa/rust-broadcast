@@ -1,8 +1,8 @@
 //! UNT descriptor namespace — [`AnyUntDescriptor`] + [`parse_unt_loop`].
 //!
 //! The Update Notification Table (ETSI TS 102 006 §9.4) has its OWN descriptor
-//! tag space for `0x00..=0x3F` (Table 19, clause 9.5.1): "MPEG descriptors in
-//! the range 0x00 to 0x3F cannot be used in the UNT". So UNT tag 0x02 is
+//! tag space for `0x00..=0x3F` (Table 19, clause 9.5.1): the UNT cannot use
+//! descriptors in the MPEG range 0x00-0x3F. So UNT tag 0x02 is
 //! `update_descriptor`, never MPEG `video_stream_descriptor`; 0x03 is
 //! `SSU_location_descriptor` (not `audio_stream`), 0x04 `message_descriptor`
 //! (not `hierarchy`), … (issue #1285). The tags 0x06..=0x0A are the

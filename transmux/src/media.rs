@@ -711,8 +711,8 @@ impl HlsPackager {
         // non-muxable track before either packager runs, in the real
         // pipeline). Apple's HLS Authoring Specification requires an
         // `#EXT-X-MAP` on every fMP4 Media Segment even when it is
-        // self-initializing (mediastreamvalidator 1.25.36: "Each fMP4 Segment
-        // in a Media Playlist MUST have an EXT-X-MAP tag applied to it" —
+        // self-initializing (mediastreamvalidator 1.25.36 and RFC 8216bis: every
+        // fMP4 segment of a Media Playlist requires an `EXT-X-MAP` tag —
         // issue #870 caught this gap: no `#EXT-X-MAP` was emitted at all). The
         // Media Initialization Section is the leading `ftyp`+`moov` — exactly
         // `build_init_segment`'s output length — so every segment's
@@ -1322,8 +1322,8 @@ fn overlay_display_info(
 /// Prefers a `SamplingRateBox` (`srat`, ISO/IEC 14496-12:2026 §12.2.3.1) in the
 /// entry's config children over the entry's 16.16 fixed-point `samplerate`
 /// field: the box is present precisely when the rate does not fit that field
-/// (rates above 65535 Hz — 96 kHz, 192 kHz, …), and it "overrides the
-/// samplerate field and documents the actual sampling rate". Without it,
+/// (rates above 65535 Hz — 96 kHz, 192 kHz, …), and it overrides the
+/// `samplerate` field with the true sampling rate. Without it,
 /// `192000 << 16` reads back as 60928 Hz.
 fn entry_sampling_rate(samplerate_16_16: u32, config_boxes: &[OpaqueBox]) -> u32 {
     sampling_rate_override(config_boxes).unwrap_or(samplerate_16_16 >> u16::BITS)
