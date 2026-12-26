@@ -6,7 +6,7 @@
 //! absent) and 5.3.9.6.1 (`S@t`).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -52,7 +52,8 @@ enum Event {
     Pause,
     /// The MPD is answered 503 for four segments.
     MpdOutage,
-    /// Every seventh segment is answered 503 once.
+    /// Every seventh segment is answered 503 three times, longer than the MPD
+    /// refresh takes.
     SegmentErrors,
     /// One segment is never served.
     Hole,
@@ -106,7 +107,7 @@ struct Packager {
     pool: Pool,
     names: BTreeMap<String, usize>,
     mpds: u64,
-    refused: BTreeSet<String>,
+    refused: BTreeMap<String, u32>,
 }
 
 impl Packager {
@@ -136,7 +137,7 @@ impl Packager {
             pool: Pool::load(),
             names: BTreeMap::new(),
             mpds: 0,
-            refused: BTreeSet::new(),
+            refused: BTreeMap::new(),
         }
     }
 
@@ -323,10 +324,11 @@ impl Origin for Packager {
         let Some(index) = index else {
             return Outcome::Resp(HttpResp::status(404));
         };
-        if self.case.event == Event::SegmentErrors
-            && index.is_multiple_of(7)
-            && self.refused.insert(format!("{rep}/{index}"))
-        {
+        if self.case.event == Event::SegmentErrors && index.is_multiple_of(7) && {
+            let times = self.refused.entry(format!("{rep}/{index}")).or_default();
+            *times += 1;
+            *times <= 3
+        } {
             return Outcome::Resp(HttpResp::status(503));
         }
         let mut answer = HttpResp::ok(pool[index % pool.len()].clone());
