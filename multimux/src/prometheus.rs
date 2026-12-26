@@ -234,8 +234,7 @@ pub(crate) const PUSH_OUTPUT_UNITS_SENT_TOTAL: &str = "multimux_push_output_unit
 
 /// Counter: samples (segments for a DASH-IF push) a push output dropped or
 /// gave up. Labels: `route`, `kind`, `output`.
-pub(crate) const PUSH_OUTPUT_UNITS_DROPPED_TOTAL: &str =
-    "multimux_push_output_units_dropped_total";
+pub(crate) const PUSH_OUTPUT_UNITS_DROPPED_TOTAL: &str = "multimux_push_output_units_dropped_total";
 
 /// Counter: payload bytes a push output delivered. Labels: `route`, `kind`,
 /// `output`.

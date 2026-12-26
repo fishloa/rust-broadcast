@@ -45,11 +45,11 @@ pub(crate) mod cmaf;
 pub(crate) mod dashif;
 pub(crate) mod egress;
 pub(crate) mod pacer;
-pub(crate) mod status;
 pub(crate) mod rtcp;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
+pub(crate) mod status;
 pub mod udp;
 
 pub use pacer::{PacerSpec, pacer_defaults};
@@ -983,16 +983,7 @@ pub(crate) async fn drive_push_reporting<T: PushTransport>(
     cancel: CancellationToken,
     status: Arc<status::PushOutputStatus>,
 ) -> PushMetrics {
-    drive_push_counted::<T>(
-        trunk,
-        url,
-        config,
-        reconnect,
-        cancel,
-        None,
-        Some(status),
-    )
-    .await
+    drive_push_counted::<T>(trunk, url, config, reconnect, cancel, None, Some(status)).await
 }
 
 /// A push driver's loop-iteration counter. Production passes `None`; the

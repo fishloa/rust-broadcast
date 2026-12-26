@@ -535,7 +535,13 @@ mod reporting {
         until("segments sent", || status.report().units_sent >= 2).await;
         assert_eq!(status.state(), PushState::Live);
         assert!(status.report().bytes_sent > 0);
-        assert!(series("multimux_push_output_units_sent_total", route, "output=\"1\"") >= Some(2.0));
+        assert!(
+            series(
+                "multimux_push_output_units_sent_total",
+                route,
+                "output=\"1\""
+            ) >= Some(2.0)
+        );
         assert_eq!(
             series("multimux_push_output_state", route, "state=\"live\""),
             Some(1.0)
@@ -558,7 +564,11 @@ mod reporting {
         })
         .await;
         assert!(
-            series("multimux_push_output_reconnects_total", route, "output=\"1\"") >= Some(1.0)
+            series(
+                "multimux_push_output_reconnects_total",
+                route,
+                "output=\"1\""
+            ) >= Some(1.0)
         );
         no_secret(route, &status);
         drop(push);

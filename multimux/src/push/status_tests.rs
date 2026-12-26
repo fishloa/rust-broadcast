@@ -88,7 +88,9 @@ impl PushTransport for ScriptTransport {
     async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
         let failures = self.script.write_fails.load(Ordering::Relaxed);
         if failures > 0 {
-            self.script.write_fails.store(failures - 1, Ordering::Relaxed);
+            self.script
+                .write_fails
+                .store(failures - 1, Ordering::Relaxed);
             return Err(ScriptError("the write failed".to_owned()));
         }
         self.script.written.fetch_add(1, Ordering::Relaxed);
@@ -226,8 +228,20 @@ async fn a_live_push_shows_its_state_and_counts_while_it_runs() {
         series("multimux_push_output_state", route, "state=\"backing_off\""),
         Some(0.0)
     );
-    assert!(series("multimux_push_output_units_sent_total", route, "output=\"2\"") >= Some(5.0));
-    assert!(series("multimux_push_output_bytes_sent_total", route, "kind=\"srt_push\"") > Some(0.0));
+    assert!(
+        series(
+            "multimux_push_output_units_sent_total",
+            route,
+            "output=\"2\""
+        ) >= Some(5.0)
+    );
+    assert!(
+        series(
+            "multimux_push_output_bytes_sent_total",
+            route,
+            "kind=\"srt_push\""
+        ) > Some(0.0)
+    );
     assert_no_secret(route, &run.status);
     run.stop().await;
 }
@@ -238,7 +252,10 @@ async fn a_dead_target_shows_as_backing_off_with_a_scrubbed_error() {
     let script = Script::default();
     script.connect_fails.store(true, Ordering::Relaxed);
     let run = start(route, script);
-    until("backing off", || run.status.state() == PushState::BackingOff).await;
+    until("backing off", || {
+        run.status.state() == PushState::BackingOff
+    })
+    .await;
     let report = run.status.report();
     assert!(report.last_error.is_some(), "{report:?}");
     assert_eq!(
@@ -284,7 +301,13 @@ async fn a_lost_connection_counts_a_reconnect() {
     until("a reconnect", || run.status.report().reconnects >= 1).await;
     publish(&run.trunk, 3);
     until("live again", || run.status.state() == PushState::Live).await;
-    assert!(series("multimux_push_output_reconnects_total", route, "output=\"2\"") >= Some(1.0));
+    assert!(
+        series(
+            "multimux_push_output_reconnects_total",
+            route,
+            "output=\"2\""
+        ) >= Some(1.0)
+    );
     run.stop().await;
 }
 

@@ -103,7 +103,16 @@ pub(crate) async fn run_cmaf_push(
             return;
         }
     };
-    drive_cmaf_push(&client, trunk, target, config, reconnect, cancel, Some(status)).await;
+    drive_cmaf_push(
+        &client,
+        trunk,
+        target,
+        config,
+        reconnect,
+        cancel,
+        Some(status),
+    )
+    .await;
 }
 
 /// Drive one Interface-1 push session: the Trunk's samples, losses and

@@ -1384,10 +1384,13 @@ async fn a_push_to_a_dead_tcp_port_shows_as_backing_off() {
     let (video, _) = fixture_specs();
     let rtsp_url = format!("rtsp://admin:hunter2@{closed}/STREAMKEY123?token=abc");
     let rtmp_url = format!("rtmp://admin:hunter2@{closed}/live/STREAMKEY123?token=abc");
-    let rtmp_target = rtmp_runtime::target::RtmpTarget::parse_or_default(&rtmp_url, "live", "")
-        .expect("target");
+    let rtmp_target =
+        rtmp_runtime::target::RtmpTarget::parse_or_default(&rtmp_url, "live", "").expect("target");
     let mut runs = Vec::new();
-    for (route, kind) in [("pushmet-rtsp-dead", "rtsp_push"), ("pushmet-rtmp-dead", "rtmp_push")] {
+    for (route, kind) in [
+        ("pushmet-rtsp-dead", "rtsp_push"),
+        ("pushmet-rtmp-dead", "rtmp_push"),
+    ] {
         let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
         trunk
             .writer()
@@ -1419,7 +1422,10 @@ async fn a_push_to_a_dead_tcp_port_shows_as_backing_off() {
     for (route, status, cancel, task) in runs {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while status.state() != crate::push::status::PushState::BackingOff {
-            assert!(tokio::time::Instant::now() < deadline, "{route}: no backing off");
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{route}: no backing off"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let report = status.report();

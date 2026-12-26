@@ -2010,7 +2010,8 @@ fn spawn_push_outputs_into(
     let mut handles = Vec::new();
     for (index, kind) in route.outputs.iter().enumerate() {
         let mut new_status = || {
-            let status = crate::push::status::PushOutputStatus::new(&route.name, kind.name(), index);
+            let status =
+                crate::push::status::PushOutputStatus::new(&route.name, kind.name(), index);
             statuses.push(Arc::clone(&status));
             status
         };

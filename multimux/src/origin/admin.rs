@@ -2453,7 +2453,10 @@ mod tests {
             6,
             "one live state per output: {ours:#?}"
         );
-        registry.remove_route("pushmet-status").await.expect("remove");
+        registry
+            .remove_route("pushmet-status")
+            .await
+            .expect("remove");
         let render = crate::prometheus::install().render();
         let after: Vec<&str> = render
             .lines()
