@@ -2356,13 +2356,13 @@ mod tests {
             ),
             (
                 serde_json::json!({
-                    "type": "rtp", "addr": "127.0.0.1:5000", "sdp": "v=0", "socket": {},
+                    "type": "rtp", "addr": "127.0.0.1:5000", "sdp": "v=0",
                 }),
                 "rtp",
             ),
             (
                 serde_json::json!({
-                    "type": "ts_udp", "addr": "127.0.0.1:5000", "socket": {},
+                    "type": "ts_udp", "addr": "127.0.0.1:5000",
                 }),
                 "ts_udp",
             ),
