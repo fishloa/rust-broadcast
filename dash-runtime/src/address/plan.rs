@@ -47,7 +47,7 @@ fn duration_micros(d: Duration) -> i128 {
     i128::from(d.as_secs()) * MICROS + i128::from(d.subsec_micros())
 }
 
-fn micros_to_signed(us: i128) -> SignedDuration {
+pub(crate) fn micros_to_signed(us: i128) -> SignedDuration {
     let fallback = if us < 0 {
         SignedDuration::MIN
     } else {
@@ -167,7 +167,9 @@ impl<'a> PlanInput<'a> {
 pub struct SegmentRef {
     /// Zero-based position in the plan.
     pub index: u64,
-    /// `$Number$`.
+    /// `$Number$` as this MPD derives it: counted from `@startNumber`, or
+    /// from 1 when that is absent (5.3.9.5.3), so a later MPD whose window
+    /// has moved may give the same segment another number.
     pub number: u64,
     /// `$Number$` counted per Partial Segment (5.3.9.7.1 NOTE 3); equal to
     /// `number` outside a Segment Sequence. Unique within the plan.
@@ -192,6 +194,8 @@ pub struct SegmentRef {
     /// Start relative to the Period start
     /// (`(time - PTO) / timescale` for a timeline).
     pub start: SignedDuration,
+    /// [`Self::start`] before rounding, in ticks.
+    pub(crate) start_ticks: i128,
     /// Duration.
     pub duration: Duration,
     /// The URL reference to resolve against the BaseURL chain; empty means the
@@ -849,6 +853,7 @@ impl SegmentPlan {
             duration_ticks: duration,
             timescale: self.timescale,
             start: micros_to_signed(start_us),
+            start_ticks,
             duration: micros_to_duration(duration_us),
             reference,
             byte_range: range,

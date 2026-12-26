@@ -18,8 +18,6 @@ use super::*;
 /// Divisor splitting a measured round trip into its outbound half.
 const RTT_HALVING_DIVISOR: u32 = 2;
 
-/// Standby bound used when the segment count is unknown.
-const UNBOUNDED_COUNT: u64 = u64::MAX / 2;
 use crate::client::action::{MpdValidators, UtcId};
 use crate::client::config::DashClockPolicy;
 use crate::client::meta::UtcResponse;
@@ -1198,7 +1196,7 @@ impl DashClient {
                 match joined.map(|idx| idx.max(index_after(plan, issued))) {
                     Some(idx) => {
                         let last = match idx.checked_sub(1).map_or(Ok(None), |i| plan.get(i)) {
-                            Ok(s) => s.map(|s| s.time_ticks),
+                            Ok(s) => s.map(|s| Place::of(&s)),
                             Err(e) => return Candidate::Unaddressable(address_name(&e)),
                         };
                         let entry = plan.get(idx).ok().flatten().map(|s| s.start.as_micros());
@@ -1211,7 +1209,7 @@ impl DashClient {
                         let rep = &mut lane.reps[ri];
                         rep.next_issue = idx;
                         rep.joined = true;
-                        rep.last_time = last;
+                        rep.last = last;
                         continue;
                     }
                     None => {
@@ -1292,10 +1290,10 @@ impl DashClient {
                     _ => None,
                 };
                 let last = match &read {
-                    Some((Ok(_), Ok(last))) => last.as_ref().map(|s| s.time_ticks),
+                    Some((Ok(_), Ok(last))) => last.as_ref().map(Place::of),
                     _ => None,
                 };
-                lane.reps[ri].last_time = last;
+                lane.reps[ri].last = last;
                 push_marker(lane);
                 if let Some(cause) = fail {
                     self.drop_rep(pi, li, cause);
@@ -1461,7 +1459,7 @@ impl DashClient {
                         .unwrap_or(Ok(None));
                     let fail = match read {
                         Ok(s) => {
-                            lane.reps[ri].last_time = s.map(|s| s.time_ticks);
+                            lane.reps[ri].last = s.map(|s| Place::of(&s));
                             None
                         }
                         Err(e) => Some(DropCause::Addressing(address_name(&e))),
@@ -1782,8 +1780,8 @@ impl DashClient {
             lane.current()
                 .and_then(|c| c.plan.as_ref().map(|p| p.get(c.next_issue)))
         };
-        let switch_us = match switch {
-            Some(Ok(seg)) => seg.map(|s| s.start),
+        let switch = match switch {
+            Some(Ok(seg)) => seg.map(|s| Place::of(&s)),
             Some(Err(e)) => {
                 self.drop_rep(pi, li, DropCause::Addressing(address_name(&e)));
                 None
@@ -1798,11 +1796,8 @@ impl DashClient {
         };
         match self.build_rep(at) {
             Ok(mut rep) => {
-                if let (Some(plan), Some(us)) = (rep.plan.as_ref(), switch_us) {
-                    rep.next_issue = match plan.index_at_or_before(us) {
-                        Ok(Some(i)) => i,
-                        _ => 0,
-                    };
+                if let (Some(plan), Some(switch)) = (rep.plan.as_ref(), switch) {
+                    rep.next_issue = switch.index_in(plan);
                     rep.joined = true;
                     match rep
                         .next_issue
@@ -1810,7 +1805,7 @@ impl DashClient {
                         .map_or(Ok(None), |i| plan.get(i))
                     {
                         Ok(seg) => {
-                            rep.last_time = seg.map(|s| s.time_ticks);
+                            rep.last = seg.map(|s| Place::of(&s));
                         }
                         Err(e) => {
                             self.outputs.push_back(Output::TrackDropped {
@@ -1883,18 +1878,11 @@ impl DashClient {
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined {
-                    let bound = p.plan.len().unwrap_or(UNBOUNDED_COUNT);
-                    rep.next_issue = match rep.last_time {
-                        Some(t) => p
-                            .plan
-                            .leading_true(bound, |s| s.time_ticks <= t)
-                            .unwrap_or(0),
-                        None => 0,
-                    };
+                    rep.next_issue = rep.last.map_or(0, |last| last.next_in(&p.plan));
                 }
                 let empty = p.plan.is_empty();
                 rep.plan = Some(p.plan);
-                rep.joined && !empty && rep.next_issue == 0 && rep.last_time.is_some()
+                rep.joined && !empty && rep.next_issue == 0 && rep.last.is_some()
             };
             if marker {
                 push_marker(&mut self.periods[pi].lanes[li]);
@@ -1917,7 +1905,6 @@ fn push_marker(lane: &mut Lane) {
         lane.queue.push_back(Slot {
             id: None,
             rep: 0,
-            plan_index: 0,
             state: SlotState::Marker,
         });
     }
@@ -2476,14 +2463,14 @@ mod live_decision_tests {
         lane.expired_run = expired_run;
     }
 
-    fn lane_state(c: &DashClient) -> (u64, bool, u32, Option<u64>, bool) {
+    fn lane_state(c: &DashClient) -> (u64, bool, u32, Option<i128>, bool) {
         let lane = &c.periods[0].lanes[0];
         let rep = lane.reps.last().expect("a representation");
         (
             rep.next_issue,
             rep.joined,
             lane.expired_run,
-            rep.last_time,
+            rep.last.map(|l| l.start().as_millis()),
             c.outputs
                 .iter()
                 .any(|o| matches!(o, Output::Notice(Notice::FellBehind))),
