@@ -485,8 +485,8 @@ struct EitPfPairState {
 ///
 /// W-CONF-1 (#1096): a *presence* timer (1.3.a PAT, 1.5.a PMT) is refreshed
 /// only by a **completed section** of the monitored table — TR 101 290
-/// Table 5.0a 1.3.a reads "Sections with table_id 0x00 do not occur at
-/// least every 0,5 s on PID 0x0000", so payload bytes that never assemble
+/// Table 5.0a 1.3.a requires sections with table_id 0x00 on PID 0x0000 to
+/// occur at least every 0,5 s, so payload bytes that never assemble
 /// into a section, or that assemble into a CRC-failing or wrong-table_id
 /// section, must not keep the timer fresh.
 ///

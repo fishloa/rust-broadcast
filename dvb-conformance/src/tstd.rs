@@ -115,8 +115,9 @@ pub(crate) const TB_LEAK_RATE_FLOOR: u64 = 15_625;
 
 /// Maximum data delay through the T-STD buffers.
 ///
-/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.10: "Delay of data (except
-/// still picture video data) through the T-STD buffers superior to 1 second".
+/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.10: data other than
+/// still-picture video taking longer than one second through the T-STD
+/// buffers.
 ///
 /// Note: TR 101 290 allows 60 s for still-picture video data — the monitor
 /// does NOT differentiate still-picture PIDs (see the "Known limitations"
@@ -126,14 +127,14 @@ pub(crate) const DATA_DELAY_LIMIT_SECS: u64 = 1;
 
 /// Interval over which TBn must empty at least once.
 ///
-/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.9: "Transport buffer (TBn)
-/// not empty at least once per second".
+/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.9: the transport buffer TBn
+/// must empty at least once each second.
 pub(crate) const TB_EMPTY_INTERVAL_SECS: u64 = 1;
 
 /// Interval over which TBsys must empty at least once.
 ///
-/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.9: "transport buffer for
-/// system information (TBsys) not empty at least once per second".
+/// ETSI TR 101 290 v1.4.1 Table 5.0c indicator 3.9: the system-information
+/// transport buffer TBsys must empty at least once each second.
 pub(crate) const TB_SYS_EMPTY_INTERVAL_SECS: u64 = 1;
 
 // ── Buffer model state types ─────────────────────────────────────────────────
