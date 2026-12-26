@@ -57,9 +57,13 @@ impl Drop for Admin {
 
 impl Admin {
     async fn start() -> Self {
+        Self::start_with(|config| config).await
+    }
+
+    async fn start_with(change: impl FnOnce(Config) -> Config) -> Self {
         let (media, media_listener) = bind_tcp();
         let (addr, admin_listener) = bind_tcp();
-        let config = admin_config(media, addr, vec![instant_route("cam1")]);
+        let config = change(admin_config(media, addr, vec![instant_route("cam1")]));
         let request = crate::ServeRequest::new(config)
             .with_registry(instant_registry())
             .with_prebound_listeners(media_listener, admin_listener);
@@ -260,7 +264,8 @@ async fn failing_server() -> SocketAddr {
 async fn the_reason_a_source_fails_shows_no_secret() {
     let (log, _guard) = crate::source::damage_log_tests::capture();
     let server = failing_server().await;
-    let admin = Admin::start().await;
+    let admin =
+        Admin::start_with(|config| config.with_ingest_read_timeout(Duration::from_secs(1))).await;
     let kinds = ["rtsp", "ts_http", "hls_pull", "dash_pull", "smooth_pull"];
     let cases = ["refused", "denied", "absent", "moved", "broken"];
     let mut routes = Vec::new();
