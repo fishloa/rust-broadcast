@@ -735,16 +735,30 @@ fn the_configurations_in_the_documents_have_no_unknown_key() {
     let mut read = 0;
     for file in [
         "README.md",
-        "docs/COVERAGE.md",
+        "docs/ADMIN-API.md",
+        "docs/CONFIGURATION.md",
+        "docs/GETTING-STARTED.md",
+        "docs/INPUTS.md",
+        "docs/OUTPUTS.md",
+        "docs/PRODUCTION.md",
+        "docs/RECORDING.md",
+        "docs/SECURITY.md",
+        "docs/STANDARDS.md",
         "examples/broadcast-origin.md",
         "skills/multimux-basics/SKILL.md",
-        "docs/PROGRAM.md",
     ] {
         let text = std::fs::read_to_string(root.join(file)).expect("a document");
-        for block in text.split("```json").skip(1) {
-            let block = block.split("```").next().expect("a block");
+        for (info, body) in text.split("```json").skip(1).map(|rest| {
+            let block = rest.split("```").next().expect("a block");
+            let (info, body) = block.split_once('\n').unwrap_or(("", block));
+            (info.trim().to_string(), body)
+        }) {
+            if info.split_whitespace().any(|word| word == "response") {
+                continue;
+            }
+            let block = body;
             let mut json = String::new();
-            let mut rest = block;
+            let mut rest = body;
             while let Some((before, comment)) = rest.split_once("/*") {
                 json.push_str(before);
                 rest = comment.split_once("*/").expect("a closed comment").1;

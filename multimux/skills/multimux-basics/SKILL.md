@@ -207,8 +207,8 @@ curl -X POST http://127.0.0.1:9090/admin/reload
 `multimux_push_output_state{route,kind,output,state}` (one series per state,
 `1` for the current one) and `multimux_push_output_{units_sent,units_dropped,bytes_sent,reconnects}_total{route,kind,output}`;
 `output` is its position in `outputs`. The admin route status has the same as
-`push_outputs`, with the last error (`multimux/docs/COVERAGE.md`, "Push output
-status").
+`push_outputs`, with the last error (`multimux/docs/OUTPUTS.md`, "What a push output
+shows while it runs").
 
 ## Program quick start
 

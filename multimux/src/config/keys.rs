@@ -16,10 +16,29 @@ use std::fmt::Write as _;
 /// The keys of one object, in groups so that flattened ones are written once.
 type Keys = &'static [&'static [Key]];
 
+/// The object a key is an option of. The key table of the operator pages
+/// names every key under its object (`multimux/src/pages.rs` walks it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Config,
+    Route,
+    RouteKey,
+    Input,
+    Output,
+    Auth,
+    AuthKey,
+    Dvr,
+}
+
 /// A key and what its value holds.
 struct Key {
     name: &'static str,
     shape: Shape,
+    /// The object it is an option of.
+    owner: Owner,
+    /// The other object whose option table describes it too: an input's UDP
+    /// socket keys are an output's as well.
+    also: Option<Owner>,
 }
 
 /// What a JSON value holds, as far as its keys go.
@@ -49,19 +68,88 @@ enum Shape {
 }
 
 const fn key(name: &'static str, shape: Shape) -> Key {
-    Key { name, shape }
+    Key {
+        name,
+        shape,
+        owner: Owner::Config,
+        also: None,
+    }
 }
 
-const fn leaf(name: &'static str) -> Key {
-    key(name, Shape::Leaf)
+/// A key of `owner`.
+const fn opt(owner: Owner, name: &'static str) -> Key {
+    Key {
+        name,
+        shape: Shape::Leaf,
+        owner,
+        also: None,
+    }
 }
 
-const fn path(name: &'static str) -> Key {
-    key(name, Shape::Path)
+/// A secret key of `owner`.
+const fn secret_of(owner: Owner, name: &'static str) -> Key {
+    Key {
+        name,
+        shape: Shape::Secret,
+        owner,
+        also: None,
+    }
 }
 
-const fn secret(name: &'static str) -> Key {
-    key(name, Shape::Secret)
+/// A path key of `owner`.
+const fn path_of(owner: Owner, name: &'static str) -> Key {
+    Key {
+        name,
+        shape: Shape::Path,
+        owner,
+        also: None,
+    }
+}
+
+/// An input key that an output's table describes as well (UDP socket keys).
+const fn in_and_out(name: &'static str) -> Key {
+    Key {
+        name,
+        shape: Shape::Leaf,
+        owner: Owner::Input,
+        also: Some(Owner::Output),
+    }
+}
+
+/// A key whose value is an object of `owner`'s own shape: its keys are
+/// options of `owner` too.
+const fn key_of(owner: Owner, name: &'static str, shape: Shape) -> Key {
+    Key {
+        name,
+        shape,
+        owner,
+        also: None,
+    }
+}
+
+const fn nested(owner: Owner, name: &'static str, shape: Shape) -> Key {
+    Key {
+        name,
+        shape,
+        owner,
+        also: None,
+    }
+}
+
+const fn output_nested(name: &'static str, shape: Shape) -> Key {
+    nested(Owner::Output, name, shape)
+}
+
+const fn input_nested(name: &'static str, shape: Shape) -> Key {
+    nested(Owner::Input, name, shape)
+}
+
+const fn route_nested(name: &'static str, shape: Shape) -> Key {
+    nested(Owner::Route, name, shape)
+}
+
+const fn config_nested(name: &'static str, shape: Shape) -> Key {
+    nested(Owner::Config, name, shape)
 }
 
 const TYPE_TAG: &str = "type";
@@ -69,33 +157,51 @@ const SCHEME_TAG: &str = "scheme";
 const CUSTOM: &str = "custom";
 
 const INPUT_AUTH: Shape = Shape::Forms(&[
-    &[&[leaf("username"), secret("password")]],
-    &[&[secret("bearer_token")]],
+    &[&[
+        opt(Owner::AuthKey, "username"),
+        secret_of(Owner::AuthKey, "password"),
+    ]],
+    &[&[secret_of(Owner::AuthKey, "bearer_token")]],
 ]);
 
-const PLUGIN_KEYS: Keys = &[&[leaf("type_tag"), key("params", Shape::Plugin)]];
+const PLUGIN_KEYS: Keys = &[&[
+    opt(Owner::Input, "type_tag"),
+    input_nested("params", Shape::Plugin),
+]];
 
-const LOGIN_KEYS: Keys = &[&[leaf("username"), secret("password")]];
+const OUTPUT_PLUGIN_KEYS: Keys = &[&[
+    opt(Owner::Output, "type_tag"),
+    output_nested("params", Shape::Plugin),
+]];
+
+const LOGIN_KEYS: Keys = &[&[
+    opt(Owner::AuthKey, "username"),
+    secret_of(Owner::AuthKey, "password"),
+]];
 
 const OUTPUT_AUTH: Shape = Shape::Tagged {
     tag: SCHEME_TAG,
     variants: &[
         ("basic", LOGIN_KEYS),
         ("digest", LOGIN_KEYS),
-        ("bearer", &[&[secret("token")]]),
+        ("bearer", &[&[secret_of(Owner::AuthKey, "token")]]),
         (
             "forwarded",
             &[&[
-                leaf("user_header"),
-                leaf("forwarded_for_header"),
-                leaf("trusted_proxies"),
+                opt(Owner::AuthKey, "user_header"),
+                opt(Owner::AuthKey, "forwarded_for_header"),
+                opt(Owner::AuthKey, "trusted_proxies"),
             ]],
         ),
         (
             "signed_url",
-            &[&[key(
+            &[&[key_of(
+                Owner::AuthKey,
                 "keys",
-                Shape::List(&Shape::Object(&[&[leaf("kid"), secret("secret")]])),
+                Shape::List(&Shape::Object(&[&[
+                    opt(Owner::AuthKey, "kid"),
+                    secret_of(Owner::AuthKey, "secret"),
+                ]])),
             )]],
         ),
         (CUSTOM, PLUGIN_KEYS),
@@ -103,290 +209,348 @@ const OUTPUT_AUTH: Shape = Shape::Tagged {
 };
 
 const UDP_SOCKET: &[Key] = &[
-    leaf("recv_buffer_bytes"),
-    leaf("reuse_address"),
-    leaf("multicast_interface"),
-    leaf("reuse_port"),
-    leaf("send_ttl"),
-    leaf("send_interface"),
+    in_and_out("recv_buffer_bytes"),
+    in_and_out("reuse_address"),
+    in_and_out("multicast_interface"),
+    in_and_out("reuse_port"),
+    in_and_out("send_ttl"),
+    in_and_out("send_interface"),
 ];
 
-const SRT_ENCRYPTION: &[Key] = &[secret("passphrase"), leaf("pbkeylen")];
+const SRT_ENCRYPTION: &[Key] = &[
+    secret_of(Owner::Input, "passphrase"),
+    opt(Owner::Input, "pbkeylen"),
+];
 
-const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
+const PULL_KEYS: Keys = &[&[
+    secret_of(Owner::Input, "url"),
+    input_nested("auth", INPUT_AUTH),
+]];
 
 const INPUT: Shape = Shape::Tagged {
     tag: TYPE_TAG,
     variants: &[
         (
             "rtsp",
-            &[&[secret("url"), key("auth", INPUT_AUTH)], TLS_CLIENT],
+            &[
+                &[
+                    secret_of(Owner::Input, "url"),
+                    input_nested("auth", INPUT_AUTH),
+                ],
+                TLS_CLIENT,
+            ],
         ),
         (
             "rtp",
             &[
-                &[leaf("addr"), path("sdp"), leaf("multicast_group")],
+                &[
+                    opt(Owner::Input, "addr"),
+                    path_of(Owner::Input, "sdp"),
+                    opt(Owner::Input, "multicast_group"),
+                ],
                 UDP_SOCKET,
             ],
         ),
         (
             "ts_udp",
-            &[&[leaf("addr"), leaf("multicast_group")], UDP_SOCKET],
+            &[
+                &[
+                    opt(Owner::Input, "addr"),
+                    opt(Owner::Input, "multicast_group"),
+                ],
+                UDP_SOCKET,
+            ],
         ),
         ("ts_http", PULL_KEYS),
         ("hls_pull", PULL_KEYS),
         (
             "dash_pull",
             &[&[
-                secret("url"),
-                key("auth", INPUT_AUTH),
-                leaf("allow_cross_origin"),
+                secret_of(Owner::Input, "url"),
+                input_nested("auth", INPUT_AUTH),
+                opt(Owner::Input, "allow_cross_origin"),
             ]],
         ),
         ("smooth_pull", PULL_KEYS),
         (
             "rtmp",
-            &[&[leaf("listen"), leaf("app"), secret("stream_key")]],
+            &[&[
+                opt(Owner::Input, "listen"),
+                opt(Owner::Input, "app"),
+                secret_of(Owner::Input, "stream_key"),
+            ]],
         ),
         #[cfg(feature = "whip")]
-        ("whip", &[&[leaf("listen")]]),
+        ("whip", &[&[opt(Owner::Input, "listen")]]),
         (
             "dashif_ingest",
             &[&[
-                leaf("listen"),
-                leaf("publishing_point"),
-                key("auth", OUTPUT_AUTH),
-                leaf("max_object_bytes"),
-                leaf("body_timeout_secs"),
+                opt(Owner::Input, "listen"),
+                opt(Owner::Input, "publishing_point"),
+                input_nested("auth", OUTPUT_AUTH),
+                opt(Owner::Input, "max_object_bytes"),
+                opt(Owner::Input, "body_timeout_secs"),
             ]],
         ),
         (
             "dashif_interface2",
             &[&[
-                leaf("listen"),
-                leaf("publishing_point"),
-                key("auth", OUTPUT_AUTH),
-                leaf("max_object_bytes"),
-                leaf("max_stored_objects"),
-                leaf("max_stored_bytes"),
-                leaf("on_full"),
-                leaf("body_timeout_secs"),
-                leaf("max_in_flight_bytes"),
+                opt(Owner::Input, "listen"),
+                opt(Owner::Input, "publishing_point"),
+                input_nested("auth", OUTPUT_AUTH),
+                opt(Owner::Input, "max_object_bytes"),
+                opt(Owner::Input, "max_stored_objects"),
+                opt(Owner::Input, "max_stored_bytes"),
+                opt(Owner::Input, "on_full"),
+                opt(Owner::Input, "body_timeout_secs"),
+                opt(Owner::Input, "max_in_flight_bytes"),
             ]],
         ),
         (
             "srt",
             &[
                 &[
-                    leaf("listen"),
-                    leaf("remote"),
-                    secret("stream_id"),
-                    leaf("latency"),
+                    opt(Owner::Input, "listen"),
+                    opt(Owner::Input, "remote"),
+                    secret_of(Owner::Input, "stream_id"),
+                    opt(Owner::Input, "latency"),
                 ],
                 UDP_SOCKET,
                 SRT_ENCRYPTION,
             ],
         ),
         (CUSTOM, PLUGIN_KEYS),
-        ("file", &[&[path("path"), leaf("loop")]]),
+        (
+            "file",
+            &[&[path_of(Owner::Input, "path"), opt(Owner::Input, "loop")]],
+        ),
     ],
 };
 
-const DURATION: Shape = Shape::Object(&[&[leaf("secs"), leaf("nanos")]]);
+const DURATION: Shape =
+    Shape::Object(&[&[opt(Owner::Output, "secs"), opt(Owner::Output, "nanos")]]);
 
 const PUSH: &[Key] = &[
-    secret("url"),
-    leaf("format"),
-    key(
+    secret_of(Owner::Output, "url"),
+    opt(Owner::Output, "format"),
+    output_nested(
         "reconnect",
         Shape::Object(&[&[
-            key(
+            output_nested(
                 "backoff",
-                Shape::Object(&[&[key("steps", Shape::List(&DURATION)), key("cap", DURATION)]]),
+                Shape::Object(&[&[
+                    output_nested("steps", Shape::List(&DURATION)),
+                    output_nested("cap", DURATION),
+                ]]),
             ),
-            leaf("max_attempts"),
+            opt(Owner::Output, "max_attempts"),
         ]]),
     ),
 ];
 
-const PACER: Key = key(
+const PACER: Key = output_nested(
     "pacer",
     Shape::Object(&[&[
-        leaf("max_anchor_offset_secs"),
-        leaf("drift_rebase_interval_secs"),
-        leaf("drift_rebase_tolerance_secs"),
-        leaf("pcr_step_max_secs"),
-        leaf("behind_threshold_secs"),
-        leaf("offset_settle_secs"),
-        leaf("latency_budget_secs"),
-        leaf("latency_decay_windows"),
-        leaf("max_slew_rate_secs"),
+        opt(Owner::Output, "max_anchor_offset_secs"),
+        opt(Owner::Output, "drift_rebase_interval_secs"),
+        opt(Owner::Output, "drift_rebase_tolerance_secs"),
+        opt(Owner::Output, "pcr_step_max_secs"),
+        opt(Owner::Output, "behind_threshold_secs"),
+        opt(Owner::Output, "offset_settle_secs"),
+        opt(Owner::Output, "latency_budget_secs"),
+        opt(Owner::Output, "latency_decay_windows"),
+        opt(Owner::Output, "max_slew_rate_secs"),
     ]]),
 );
 
-const CLIENT_CERTIFICATE: Key = key(
+const CLIENT_CERTIFICATE: Key = output_nested(
     "client_certificate",
-    Shape::Object(&[&[path("certificate_pem_file"), path("private_key_pem_file")]]),
+    Shape::Object(&[&[
+        path_of(Owner::Output, "certificate_pem_file"),
+        path_of(Owner::Output, "private_key_pem_file"),
+    ]]),
 );
 
-const TLS_CLIENT: &[Key] = &[path("ca_certificate_pem_file"), CLIENT_CERTIFICATE];
+const TLS_CLIENT: &[Key] = &[
+    path_of(Owner::Input, "ca_certificate_pem_file"),
+    input_nested(
+        "client_certificate",
+        Shape::Object(&[&[
+            path_of(Owner::Input, "certificate_pem_file"),
+            path_of(Owner::Input, "private_key_pem_file"),
+        ]]),
+    ),
+];
 
 const OUTPUT: Shape = Shape::Named(&[&[
-    leaf("llhls"),
-    leaf("dash"),
-    leaf("ll_dash"),
-    leaf("smooth"),
-    leaf("ts_hls"),
-    leaf("catchup"),
-    key(
+    opt(Owner::Output, "llhls"),
+    opt(Owner::Output, "dash"),
+    opt(Owner::Output, "ll_dash"),
+    opt(Owner::Output, "smooth"),
+    opt(Owner::Output, "ts_hls"),
+    opt(Owner::Output, "catchup"),
+    output_nested(
         "srt_push",
         Shape::Object(&[PUSH, UDP_SOCKET, SRT_ENCRYPTION]),
     ),
-    key("rtmp_push", Shape::Object(&[PUSH, TLS_CLIENT])),
-    key("rtsp_push", Shape::Object(&[PUSH, &[PACER], TLS_CLIENT])),
-    key(
+    output_nested("rtmp_push", Shape::Object(&[PUSH, TLS_CLIENT])),
+    output_nested("rtsp_push", Shape::Object(&[PUSH, &[PACER], TLS_CLIENT])),
+    output_nested(
         "udp_push",
-        Shape::Object(&[PUSH, UDP_SOCKET, &[leaf("datagram_packets"), PACER]]),
+        Shape::Object(&[
+            PUSH,
+            UDP_SOCKET,
+            &[opt(Owner::Output, "datagram_packets"), PACER],
+        ]),
     ),
-    key(
+    output_nested(
         "dashif_push",
         Shape::Object(&[&[
-            secret("url"),
-            leaf("playlist_name"),
-            leaf("delete_after_secs"),
-            key("auth", INPUT_AUTH),
+            secret_of(Owner::Output, "url"),
+            opt(Owner::Output, "playlist_name"),
+            opt(Owner::Output, "delete_after_secs"),
+            output_nested("auth", INPUT_AUTH),
             CLIENT_CERTIFICATE,
-            leaf("manifest"),
+            opt(Owner::Output, "manifest"),
         ]]),
     ),
-    key(
+    output_nested(
         "dashif_cmaf_push",
         Shape::Object(&[&[
-            secret("url"),
-            leaf("naming"),
-            key("auth", INPUT_AUTH),
+            secret_of(Owner::Output, "url"),
+            opt(Owner::Output, "naming"),
+            output_nested("auth", INPUT_AUTH),
             CLIENT_CERTIFICATE,
         ]]),
     ),
-    key(CUSTOM, Shape::Object(PLUGIN_KEYS)),
+    output_nested(CUSTOM, Shape::Object(OUTPUT_PLUGIN_KEYS)),
     #[cfg(feature = "whep")]
-    key("whep", Shape::Object(&[&[leaf("listen")]])),
+    output_nested("whep", Shape::Object(&[&[opt(Owner::Output, "listen")]])),
 ]]);
 
-const AUDIO_TRACK: Shape = Shape::Named(&[&[leaf("index"), leaf("track_id")]]);
+const AUDIO_TRACK: Shape = Shape::Named(&[&[
+    opt(Owner::RouteKey, "index"),
+    opt(Owner::RouteKey, "track_id"),
+]]);
 
 const DVR: Shape = Shape::Object(&[&[
-    leaf("enabled"),
-    path("archive_root"),
-    leaf("period_duration_secs"),
-    leaf("retention_periods"),
-    leaf("retention_bytes"),
-    leaf("overrun"),
-    leaf("dvb_service_id"),
-    leaf("store_retries"),
-    leaf("index_cache_entries"),
-    leaf("index_cache_segments"),
-    leaf("lock_retry_first_ms"),
-    leaf("lock_retry_max_ms"),
-    leaf("final_poll_attempts"),
-    leaf("catchup_concurrent_scans"),
-    leaf("max_queued_inits"),
-    leaf("max_playlist_bytes"),
+    opt(Owner::Dvr, "enabled"),
+    path_of(Owner::Dvr, "archive_root"),
+    opt(Owner::Dvr, "period_duration_secs"),
+    opt(Owner::Dvr, "retention_periods"),
+    opt(Owner::Dvr, "retention_bytes"),
+    opt(Owner::Dvr, "overrun"),
+    opt(Owner::Dvr, "dvb_service_id"),
+    opt(Owner::Dvr, "store_retries"),
+    opt(Owner::Dvr, "index_cache_entries"),
+    opt(Owner::Dvr, "index_cache_segments"),
+    opt(Owner::Dvr, "lock_retry_first_ms"),
+    opt(Owner::Dvr, "lock_retry_max_ms"),
+    opt(Owner::Dvr, "final_poll_attempts"),
+    opt(Owner::Dvr, "catchup_concurrent_scans"),
+    opt(Owner::Dvr, "max_queued_inits"),
+    opt(Owner::Dvr, "max_playlist_bytes"),
+]]);
+
+const AUDIO_RENDITION_KEYS: Keys = &[&[
+    opt(Owner::RouteKey, "group_id"),
+    opt(Owner::RouteKey, "name"),
+    opt(Owner::RouteKey, "language"),
+    opt(Owner::RouteKey, "default"),
+    opt(Owner::RouteKey, "autoselect"),
+    opt(Owner::RouteKey, "channels"),
+    opt(Owner::RouteKey, "characteristics"),
+    opt(Owner::RouteKey, "uri"),
+]];
+
+const AUDIO_RENDITION: Shape = Shape::Object(AUDIO_RENDITION_KEYS);
+
+const CLOSED_CAPTION: Shape = Shape::Object(&[&[
+    opt(Owner::RouteKey, "instream_id"),
+    opt(Owner::RouteKey, "name"),
+    opt(Owner::RouteKey, "language"),
+]]);
+
+const AUDIO_PROFILE: Shape = Shape::Object(&[&[
+    route_nested("track", AUDIO_TRACK),
+    opt(Owner::RouteKey, "audio_profile"),
 ]]);
 
 const ROUTE: Shape = Shape::Object(&[&[
-    leaf("name"),
-    key("input", INPUT),
-    key("outputs", Shape::List(&OUTPUT)),
-    leaf("declared_bandwidth_bps"),
-    key(
-        "audio_renditions",
-        Shape::List(&Shape::Object(&[&[
-            leaf("group_id"),
-            leaf("name"),
-            leaf("language"),
-            leaf("default"),
-            leaf("autoselect"),
-            leaf("channels"),
-            leaf("characteristics"),
-            leaf("uri"),
-        ]])),
-    ),
-    key("audio_rendition_sources", Shape::List(&AUDIO_TRACK)),
-    key(
-        "closed_caption_overrides",
-        Shape::List(&Shape::Object(&[&[
-            leaf("instream_id"),
-            leaf("name"),
-            leaf("language"),
-        ]])),
-    ),
-    key(
-        "audio_profiles",
-        Shape::List(&Shape::Object(&[&[
-            key("track", AUDIO_TRACK),
-            leaf("audio_profile"),
-        ]])),
-    ),
-    leaf("subtitles"),
-    key("dvr", DVR),
-    leaf("ts_hls_cut"),
-    key(
+    opt(Owner::Route, "name"),
+    route_nested("input", INPUT),
+    route_nested("outputs", Shape::List(&OUTPUT)),
+    opt(Owner::Route, "declared_bandwidth_bps"),
+    route_nested("audio_renditions", Shape::List(&AUDIO_RENDITION)),
+    route_nested("audio_rendition_sources", Shape::List(&AUDIO_TRACK)),
+    route_nested("closed_caption_overrides", Shape::List(&CLOSED_CAPTION)),
+    route_nested("audio_profiles", Shape::List(&AUDIO_PROFILE)),
+    opt(Owner::Route, "subtitles"),
+    route_nested("dvr", DVR),
+    opt(Owner::Route, "ts_hls_cut"),
+    route_nested(
         "ts_hls_idr_fallback",
-        Shape::Named(&[&[leaf("auto"), leaf("never"), leaf("targets")]]),
+        Shape::Named(&[&[
+            opt(Owner::Route, "auto"),
+            opt(Owner::Route, "never"),
+            opt(Owner::Route, "targets"),
+        ]]),
     ),
-    key(
+    route_nested(
         "damage_policy",
-        Shape::Object(&[&[leaf("informational"), leaf("degraded"), leaf("kinds")]]),
+        Shape::Object(&[&[
+            opt(Owner::Route, "informational"),
+            opt(Owner::Route, "degraded"),
+            opt(Owner::Route, "kinds"),
+        ]]),
     ),
 ]]);
 
+const ADMIN_KEYS: Keys = &[&[
+    opt(Owner::Auth, "bind"),
+    key("auth", OUTPUT_AUTH),
+    path_of(Owner::Auth, "allowed_roots"),
+]];
+
 const CONFIG: Shape = Shape::Object(&[&[
-    leaf("bind"),
-    leaf("target_duration_secs"),
-    leaf("part_target_ms"),
-    leaf("window_segments"),
+    opt(Owner::Config, "bind"),
+    opt(Owner::Config, "target_duration_secs"),
+    opt(Owner::Config, "part_target_ms"),
+    opt(Owner::Config, "window_segments"),
     key("routes", Shape::List(&ROUTE)),
-    leaf("request_timeout_secs"),
-    leaf("max_concurrent_requests"),
-    leaf("max_concurrent_requests_per_ip"),
-    leaf("max_blocking_reloads_per_route"),
-    leaf("max_concurrent_warms_per_route"),
-    leaf("whep_media_sockets_per_ip"),
-    leaf("max_request_body_bytes"),
-    leaf("max_ingest_pes_unit_bytes"),
-    leaf("damaged_units"),
-    leaf("max_http_body_bytes"),
-    leaf("max_inflight_fetches"),
-    leaf("live_event_queue_bytes"),
-    leaf("signalling_max_pending_requests"),
-    leaf("signalling_max_body_bytes"),
-    leaf("signalling_read_timeout_secs"),
-    leaf("signalling_establish_timeout_secs"),
-    leaf("concurrency_queue_timeout_secs"),
-    leaf("idle_write_timeout_secs"),
-    leaf("h2_idle_timeout_secs"),
-    leaf("ingest_connect_timeout_secs"),
-    leaf("ingest_read_timeout_secs"),
-    leaf("healthy_connection_secs"),
-    leaf("blocking_wait_timeout_secs"),
-    leaf("damage_log_interval_secs"),
-    leaf("reconnect_first_wait_secs"),
-    leaf("reconnect_max_wait_secs"),
-    leaf("reconnect_growth"),
-    leaf("playlist_name"),
-    leaf("program_date_time"),
-    leaf("hold_cold_playlist"),
+    opt(Owner::Config, "request_timeout_secs"),
+    opt(Owner::Config, "max_concurrent_requests"),
+    opt(Owner::Config, "max_concurrent_requests_per_ip"),
+    opt(Owner::Config, "max_blocking_reloads_per_route"),
+    opt(Owner::Config, "max_concurrent_warms_per_route"),
+    opt(Owner::Config, "whep_media_sockets_per_ip"),
+    opt(Owner::Config, "max_request_body_bytes"),
+    opt(Owner::Config, "max_ingest_pes_unit_bytes"),
+    opt(Owner::Config, "damaged_units"),
+    opt(Owner::Config, "max_http_body_bytes"),
+    opt(Owner::Config, "max_inflight_fetches"),
+    opt(Owner::Config, "live_event_queue_bytes"),
+    opt(Owner::Config, "signalling_max_pending_requests"),
+    opt(Owner::Config, "signalling_max_body_bytes"),
+    opt(Owner::Config, "signalling_read_timeout_secs"),
+    opt(Owner::Config, "signalling_establish_timeout_secs"),
+    opt(Owner::Config, "concurrency_queue_timeout_secs"),
+    opt(Owner::Config, "idle_write_timeout_secs"),
+    opt(Owner::Config, "h2_idle_timeout_secs"),
+    opt(Owner::Config, "ingest_connect_timeout_secs"),
+    opt(Owner::Config, "ingest_read_timeout_secs"),
+    opt(Owner::Config, "healthy_connection_secs"),
+    opt(Owner::Config, "blocking_wait_timeout_secs"),
+    opt(Owner::Config, "damage_log_interval_secs"),
+    opt(Owner::Config, "reconnect_first_wait_secs"),
+    opt(Owner::Config, "reconnect_max_wait_secs"),
+    opt(Owner::Config, "reconnect_growth"),
+    opt(Owner::Config, "playlist_name"),
+    opt(Owner::Config, "program_date_time"),
+    opt(Owner::Config, "hold_cold_playlist"),
     key("output_auth", OUTPUT_AUTH),
-    key(
-        "admin",
-        Shape::Object(&[&[
-            leaf("bind"),
-            key("auth", OUTPUT_AUTH),
-            path("allowed_roots"),
-        ]]),
-    ),
-    leaf("allow_open_ingest"),
+    config_nested("admin", Shape::Object(ADMIN_KEYS)),
+    opt(Owner::Config, "allow_open_ingest"),
 ]]);
 
 /// The longest part of an unknown key a message repeats.
@@ -399,6 +563,168 @@ const CONTAINED_KEY_MIN: usize = 3;
 const LETTERS_PER_TYPO: usize = 3;
 
 const PLUGIN_PARAMS: &str = "a plug-in scheme's own keys go inside `params`";
+
+/// One line for each option of the key table, for the documentation test:
+/// `<owner> <name> <variant> <shape> <details> <place>`, tabs between the
+/// fields. `owner` is the object the key is an option of; `variant` is the
+/// input `type` or auth `scheme` the key is for, or `-` when it is for any;
+/// `shape` is one of `leaf`, `path`, `secret`, `plugin`, `object`, `list`,
+/// `tag`, `choice`.
+#[doc(hidden)]
+pub fn dump() -> String {
+    let mut rows = std::collections::BTreeSet::new();
+    walk_shape(&CONFIG, "root", None, &mut rows);
+    let mut out = String::new();
+    for row in rows {
+        out.push_str(&row.join("\t"));
+        out.push('\n');
+    }
+    out
+}
+
+type Variant = (&'static str, &'static str);
+
+type Rows = std::collections::BTreeSet<Vec<String>>;
+
+/// The variant cell of a dump line: the input type or auth scheme the key
+/// is for, or `-` when it is for any.
+fn variant_cell(variant: Option<Variant>) -> String {
+    match variant {
+        Some((_, name)) => name.to_string(),
+        None => String::from("-"),
+    }
+}
+
+fn walk_shape(shape: &'static Shape, place: &str, variant: Option<Variant>, rows: &mut Rows) {
+    match shape {
+        Shape::List(item) => {
+            walk_shape(item, &format!("{place}[]"), variant, rows);
+        }
+        Shape::Named(keys) => {
+            for group in *keys {
+                for key in *group {
+                    walk_key(key, place, variant, rows);
+                }
+            }
+        }
+        Shape::Object(keys) => {
+            for group in *keys {
+                for key in *group {
+                    walk_key(key, place, variant, rows);
+                }
+            }
+        }
+        Shape::Forms(forms) => {
+            for keys in *forms {
+                for group in *keys {
+                    for key in *group {
+                        walk_key(key, place, variant, rows);
+                    }
+                }
+            }
+        }
+        Shape::Tagged { tag, variants } => {
+            for (name, keys) in *variants {
+                for group in *keys {
+                    for key in *group {
+                        walk_key(key, place, Some((tag, name)), rows);
+                    }
+                }
+            }
+        }
+        Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin => {}
+    }
+}
+
+fn walk_key(key: &'static Key, place: &str, variant: Option<Variant>, rows: &mut Rows) {
+    let (kind, details) = match &key.shape {
+        Shape::Leaf => ("leaf", String::new()),
+        Shape::Path => ("path", String::new()),
+        Shape::Secret => ("secret", String::new()),
+        Shape::Plugin => ("plugin", String::new()),
+        Shape::Object(_) => ("object", String::new()),
+        Shape::Named(keys) => {
+            let names: Vec<&str> = keys
+                .iter()
+                .filter_map(|group| group.first().map(|k| k.name))
+                .collect();
+            ("choice", format!("one of {}", names.join(",")))
+        }
+        Shape::Forms(_) => ("choice", String::new()),
+        Shape::List(item) => {
+            let item_kind = match *item {
+                Shape::Object(_) | Shape::Named(_) | Shape::Forms(_) => "object",
+                Shape::Path => "path",
+                Shape::Secret => "secret",
+                _ => "leaf",
+            };
+            ("list", item_kind.to_string())
+        }
+        Shape::Tagged { tag, variants } => {
+            let names: Vec<&str> = variants.iter().map(|(name, _)| *name).collect();
+            ("tag", format!("tag={tag} one of {}", names.join(",")))
+        }
+    };
+    let variant_name = variant_cell(variant);
+    let inner = format!("{place}.{}", key.name);
+    for owner in std::iter::once(key.owner).chain(key.also) {
+        rows.insert(vec![
+            owner.label().to_string(),
+            key.name.to_string(),
+            variant_name.clone(),
+            kind.to_string(),
+            details.clone(),
+            inner.clone(),
+        ]);
+    }
+    match &key.shape {
+        Shape::Object(keys) | Shape::Named(keys) => {
+            for group in *keys {
+                for child in *group {
+                    walk_key(child, &inner, variant, rows);
+                }
+            }
+        }
+        Shape::Forms(forms) => {
+            for keys in *forms {
+                for group in *keys {
+                    for child in *group {
+                        walk_key(child, &inner, variant, rows);
+                    }
+                }
+            }
+        }
+        Shape::List(item) => walk_shape(item, &inner, variant, rows),
+        Shape::Tagged {
+            tag: field,
+            variants,
+        } => {
+            for (name, keys) in *variants {
+                for group in *keys {
+                    for child in *group {
+                        walk_key(child, &inner, Some((field, name)), rows);
+                    }
+                }
+            }
+        }
+        Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin => {}
+    }
+}
+
+impl Owner {
+    fn label(self) -> &'static str {
+        match self {
+            Owner::Config => "config",
+            Owner::Route => "route",
+            Owner::RouteKey => "route-key",
+            Owner::Input => "input",
+            Owner::Output => "output",
+            Owner::Auth => "auth",
+            Owner::AuthKey => "auth-key",
+            Owner::Dvr => "dvr",
+        }
+    }
+}
 
 /// Parse a whole configuration file.
 pub(super) fn read_config(bytes: &[u8]) -> Result<super::Config, String> {
