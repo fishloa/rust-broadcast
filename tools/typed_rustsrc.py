@@ -39,7 +39,7 @@ class Item:
     variants: list[str] = field(default_factory=list)
     tuple_fields: list[str] = field(default_factory=list)
     private_fields: bool = False
-    accessors: list[str] = field(default_factory=list)
+    accessors: list[tuple[str, str]] = field(default_factory=list)
     read: bool = False
     write: bool = False
     line: int = 0
@@ -181,9 +181,9 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
         for m in re.finditer(r"^impl(?:<[^>{]*>)?\s+(\w+)(?:<[^>{]*>)?\s*(?:where[^{]*)?\{", text, re.M):
             end = match_close(text, m.end() - 1, "{", "}")
             body = text[m.end() : end]
-            for am in re.finditer(r"pub (?:const )?fn (\w+)\(\s*&?self\s*\)\s*->", body):
+            for am in re.finditer(r"pub (?:const )?fn (\w+)\(\s*&?self\s*\)\s*->\s*([^{;]+?)\s*(?:where\b[^{;]*)?(?=[{;])", body):
                 if not re.match(r"(serialize|to_|try_to|parse|into_|write|encode|as_bytes|fmt|clone|eq|hash|len$|is_empty|name$)", am.group(1)):
-                    inh_acc.setdefault(m.group(1), []).append(am.group(1))
+                    inh_acc.setdefault(m.group(1), []).append((am.group(1), re.sub(r"\s+", " ", am.group(2))))
             if re.search(r"pub (?:const )?fn parse\w*", body):
                 inh_read.add(m.group(1))
             if re.search(r"pub (?:const )?fn (?:serialize\w*|write\w*|to_bytes|try_to_bytes|encode\w*)", body):
@@ -265,3 +265,59 @@ def module_doc_lines(path: Path) -> str:
 
 def md_escape(s: str) -> str:
     return s.replace("|", "\\|")
+
+
+ROUND_TRIP = re.compile(r"^(?:reserved\w*|bits|trailing|order)$")
+VARIANTS_SHOWN = 14
+TYPE_WORD = re.compile(r"\b([A-Z][A-Za-z0-9]*)\b")
+
+
+def render_type(ty: str, url_of) -> str:
+    ty = re.sub(r"\s+", " ", ty).strip()
+    out: list[str] = []
+    pos = 0
+    plain = ""
+    for m in TYPE_WORD.finditer(ty):
+        url = url_of(m.group(1))
+        if not url:
+            continue
+        plain += ty[pos : m.start()]
+        if plain:
+            out.append("`" + plain + "`")
+        out.append(f"[`{m.group(1)}`]({url})")
+        plain = ""
+        pos = m.end()
+    plain += ty[pos:]
+    if plain:
+        out.append("`" + plain + "`")
+    return md_escape("".join(out))
+
+
+def field_lines(it: Item, url_of) -> tuple[list[str], list[str]]:
+    primary: list[str] = []
+    secondary: list[str] = []
+    if it.fields:
+        for f in it.fields:
+            line = f"`{f.name}`: {render_type(f.ty, url_of)}" + (" (deprecated)" if f.deprecated else "")
+            (secondary if ROUND_TRIP.match(f.name) else primary).append(line)
+        if it.private_fields and it.accessors:
+            primary += [f"`{n}()`: {render_type(t, url_of)}" for n, t in it.accessors]
+    elif it.variants:
+        shown = it.variants[:VARIANTS_SHOWN]
+        extra = len(it.variants) - len(shown)
+        primary.append("variants: " + ", ".join(f"`{v}`" for v in shown) + (f" and {extra} more" if extra else ""))
+    elif it.tuple_fields:
+        primary += [f"`.{n}`: {render_type(t, url_of)}" for n, t in enumerate(it.tuple_fields)]
+    elif it.private_fields:
+        primary += [f"`{n}()`: {render_type(t, url_of)}" for n, t in it.accessors] or ["private fields, no accessors"]
+    else:
+        primary.append("no fields")
+    return primary, secondary
+
+
+def fields_cell(it: Item, url_of) -> str:
+    primary, secondary = field_lines(it, url_of)
+    parts = list(primary)
+    if secondary:
+        parts.append("<sub>round trip: " + ", ".join(secondary) + "</sub>")
+    return "<br>".join(parts)

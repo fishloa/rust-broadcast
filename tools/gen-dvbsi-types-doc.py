@@ -23,7 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from typed_rustsrc import Item, md_escape, read_items  # noqa: E402
+from typed_rustsrc import ROUND_TRIP, Item, field_lines, fields_cell as _fields_cell, md_escape, read_items  # noqa: E402
 
 P = argparse.ArgumentParser()
 P.add_argument("--check", action="store_true")
@@ -68,23 +68,21 @@ def link(it: Item) -> str:
     return f"[`{it.name}`]({DOCS_RS}/{path}/{kind}.{it.name}.html)"
 
 
+def url_of(name: str) -> str | None:
+    c = BY_NAME.get(name)
+    if not c:
+        return None
+    it = c[0]
+    kind = "struct" if it.kind == "struct" else "enum"
+    return f"{DOCS_RS}/{'/'.join(it.module.split('::'))}/{kind}.{it.name}.html"
+
+
 def fields_cell(it: Item) -> str:
-    if it.fields:
-        names = [f"`{f.name}`" + (" (bytes)" if f.opaque else "") + (" (deprecated)" if f.deprecated else "") for f in it.fields]
-        if it.private_fields and it.accessors:
-            names.append("accessors: " + ", ".join(f"`{a}`" for a in it.accessors))
-        return ", ".join(names)
-    if it.variants:
-        return "variants: " + ", ".join(f"`{v}`" for v in it.variants)
-    if it.tuple_fields:
-        return "(" + ", ".join(f"`{t}`" for t in it.tuple_fields) + ")"
-    if it.private_fields:
-        return ("accessors: " + ", ".join(f"`{a}`" for a in it.accessors)) if it.accessors else "private fields, no accessors"
-    return "no fields"
+    return _fields_cell(it, url_of)
 
 
 def opaque_fields(it: Item) -> list[str]:
-    return [f.name for f in it.fields if f.opaque]
+    return [f.name for f in it.fields if f.opaque and not ROUND_TRIP.match(f.name)]
 
 
 def rw(it: Item) -> str:
@@ -93,10 +91,38 @@ def rw(it: Item) -> str:
     return "read" if it.read else ("write" if it.write else "-")
 
 
+ACRONYMS = {"Hevc": "HEVC", "Vvc": "VVC", "Evc": "EVC", "Avc": "AVC", "Mpeg": "MPEG", "Mpeg2": "MPEG-2", "Av1": "AV1", "Ac3": "AC-3", "Ac4": "AC-4",
+            "Eac3": "E-AC-3", "Dts": "DTS", "Aac": "AAC", "Ait": "AIT", "Sat": "SAT", "Nit": "NIT", "Sdt": "SDT", "Eit": "EIT", "Pmt": "PMT",
+            "Pat": "PAT", "Cat": "CAT", "Tdt": "TDT", "Tot": "TOT", "Bat": "BAT", "Rst": "RST", "Ip": "IP", "Mac": "MAC", "Ssu": "SSU", "Drc": "DRC",
+            "Tva": "TVA", "Ipv6": "IPv6", "Ipv4": "IPv4", "Dvb": "DVB", "Hrd": "HRD", "Jxs": "JXS", "Lcevc": "LCEVC", "Ca": "CA", "Es": "ES", "Id": "ID", "Rnt": "RNT"}
+
+
+def humanize(rust: str) -> str:
+    words = re.findall(r"[A-Z][a-z]+[0-9]*|[A-Z]+(?![a-z])|[0-9]+", rust)
+    out = [ACRONYMS.get(w, w) for w in words]
+    return " ".join([out[0]] + [w if w.isupper() or w in ACRONYMS.values() else w.lower() for w in out[1:]])
+
+
+HEAD_COUNT: dict[str, int] = defaultdict(int)
+
+
+def clean_head(head: str) -> str:
+    head = re.sub(r"\(\)", "", head).replace("_", " ").strip()
+    head = re.sub(r"\s*\([A-Z0-9]{2,6}\)$", "", re.sub(r"\s+", " ", head))
+    words = head.split(" ")
+    fixed = {"ipv6": "IPv6", "ipv4": "IPv4", "mac": "MAC", "ip": "IP", "ssu": "SSU", "isp": "ISP", "uri": "URI", "ca": "CA"}
+    out = [words[0][:1].upper() + words[0][1:]]
+    for w in words[1:]:
+        out.append(fixed.get(w.lower(), w.lower() if re.fullmatch(r"[A-Z]?[a-z]+", w) else w))
+    return " ".join(out)
+
+
 def name_of(i) -> str:
-    doc = G.module_doc(i.module)
-    head = doc.split(" — ", 1)[0].strip()
-    return head if head and len(head) < 90 else i.rust_type
+    head = G.module_doc(i.module).split(" — ", 1)[0].strip()
+    n = clean_head(head)
+    if not n or len(n) > 60 or HEAD_COUNT[n] > 1 or re.search(r"\bbodies\b|descriptors$", n):
+        n = humanize(i.rust_type)
+    return n
 
 
 def cite_of(i) -> str:
@@ -112,14 +138,17 @@ def row(code: str, i, extra_note: str = "", name_override: str | None = None) ->
         notes.append(i.note)
     if extra_note:
         notes.append(extra_note)
+    name = md_escape(name_override or name_of(i))
+    std = md_escape(cite_of(i))
     if it is None:
-        return f"| {code} | **{md_escape(name_override or name_of(i))}**<br>`{i.rust_type}`<br>{md_escape(cite_of(i))}{('<br>' + md_escape('; '.join(notes))) if notes else ''} |"
+        return f"| {code} | **{name}**<br>`{i.rust_type}`{('<br>' + md_escape('; '.join(notes))) if notes else ''} | not read by the generator | {std} |"
     if it.deprecated:
         notes.append("type deprecated")
     ob = opaque_fields(it)
     if ob:
         notes.append("bytes kept: " + ", ".join(f"`{n}`" for n in ob))
-    return f"| {code} | **{md_escape(name_override or name_of(i))}**<br>{link(it)}<br>Fields: {md_escape(fields_cell(it))}<br>{md_escape(cite_of(i))}<br>{rw(it)}{('; ' + md_escape('; '.join(notes))) if notes else ''} |"
+    what = f"**{name}**<br>{link(it)}<br>{rw(it)}" + ((" · " + md_escape("; ".join(notes))) if notes else "")
+    return f"| {code} | {what} | {fields_cell(it)} | {std} |"
 
 
 def code_of(i) -> str:
@@ -141,9 +170,9 @@ def table_page(title, intro, header, rows):
     return "\n".join([f"# {title}", "", intro, ""]) + "\n" + gen(title.lower().replace(" ", "-"), "\n".join([header] + rows))
 
 
-H_TABLE = "| table_id | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
-H_DESC = "| Tag | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
-H_EXT = "| Extension tag | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
+H_TABLE = "| table_id | What it is | Fields | Standard |\n|---|---|---|---|"
+H_DESC = "| Tag | What it is | Fields | Standard |\n|---|---|---|---|"
+H_EXT = "| Extension tag | What it is | Fields | Standard |\n|---|---|---|---|"
 
 
 def carousel_items():
@@ -191,6 +220,8 @@ def splice_block(text: str, name: str, block: str) -> str:
 
 def main():
     tables, descriptors, private, ext, mpeg2ext, ait, scoped, dii = build()
+    for i in tables + descriptors + private + ext + mpeg2ext + ait + scoped + dii:
+        HEAD_COUNT[clean_head(G.module_doc(i.module).split(" — ", 1)[0].strip())] += 1
     int_ = [i for i in scoped if i.namespace == "int_descriptor_tag"]
     unt = [i for i in scoped if i.namespace == "unt_descriptor_tag"]
     rnt = [i for i in scoped if i.namespace == "rnt_descriptor_tag"]
@@ -279,10 +310,10 @@ def main():
         + gen("dvb-si-private-descriptors", "\n".join([H_DESC.replace("| Tag |", "| Tag |")] + rows))
     )
 
-    rows = ["| Type, module, typed fields, read/write |", "|---|"]
+    rows = ["| What it is | Fields |", "|---|---|"]
     for it in car:
         ob = opaque_fields(it)
-        rows.append(f"| {link(it)}<br>`{it.module}`, {rw(it)}<br>Fields: {md_escape(fields_cell(it))}{' (bytes kept: ' + ', '.join(ob) + ')' if ob else ''} |")
+        rows.append(f"| {link(it)}<br>`{it.module}`<br>{rw(it)}{' · bytes kept: ' + ', '.join(f'`{n}`' for n in ob) if ob else ''} | {fields_cell(it)} |")
     outs["dvb-si-types/carousel.md"] = (
         "# DVB-SI data carousel types\n\nDSM-CC sections, download messages and the BIOP object-carousel messages. "
         "Generated: see the [index](TYPES.md).\n\n" + gen("dvb-si-carousel", "\n".join(rows))

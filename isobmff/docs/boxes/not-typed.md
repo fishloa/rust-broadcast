@@ -5,6 +5,16 @@
 Every MP4RA code the crate does not type, from the pinned partition in `isobmff::coverage::mp4ra`. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
 
 <!-- BEGIN GENERATED: mp4-boxes-not-typed (tools/gen-mp4-boxes-doc.py) -->
+## Listed as typed, but nothing parses them
+
+The coverage tables count these codes, but no type in the crate reads or writes a box of this code: an entry or box of this type stays an opaque `Unknown` value with its bytes kept. They are not counted as typed anywhere in these pages.
+
+| Code | Role | Where the code appears |
+|---|---|---|
+| `encv` | sample entry | named in module `cenc`, `init_segment`, where no type reads it |
+
+## MP4 Registration Authority codes the crate does not type
+
 | MP4RA table | Codes | Typed | Held, not typed | Not held | Not an ISOBMFF structure |
 |---|---|---|---|---|---|
 | `aux-info-types` | 7 | 2 | 0 | 5 | 0 |

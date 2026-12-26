@@ -27,7 +27,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typed_rustsrc import Item, match_close, md_escape, module_doc_lines, read_items  # noqa: E402
+from typed_rustsrc import ROUND_TRIP, Item, blank_test_modules, fields_cell as _fields_cell, match_close, md_escape, module_doc_lines, module_of, read_items, render_type  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "isobmff" / "src"
@@ -137,6 +137,116 @@ for f in sorted(SRC.rglob("*.rs")):
     for m in re.finditer(r'b"([ -~]{4})"', t):
         LITERAL_HOME[m.group(1).rstrip()].add(top)
 
+
+CODE_HOMES: dict[str, list[tuple[str, str, str | None]]] = defaultdict(list)
+NOT_HOME_TYPES = {"Self", "Box", "Some", "Ok", "Err", "Option", "Vec", "Reader", "Error", "Result", "SampleEntryVariant", "String", "Cow", "Writer"}
+LIT = r'b"[ -~]{4,5}"'
+CONST_REF = r"(?:\w+::)*[A-Z][A-Z0-9_]+"
+ARM = re.compile(r"((?:(?:" + LIT + "|" + CONST_REF + r")\s*\|\s*)*(?:" + LIT + "|" + CONST_REF + r"))\s*(?:if .*?)?=>")
+MACRO_HOME = re.compile(r'\b([A-Z][A-Za-z0-9]*),\s*(?:[A-Z][A-Z0-9_]*,\s*)?\*?b?"([ -~]{4})"')
+MACRO_CONST = re.compile(r"\b([A-Z][A-Za-z0-9]*),\s*([A-Z][A-Z0-9_]+),")
+CONST_DEF = re.compile(r"const (\w+): [^=]+?=\s*[^;]*?b\"([ -~]{4})\"")
+DOC_TABLE = re.compile(r"\[`(\w+)`\]\s*\|\s*`([ -~]{4})`")
+IMPL_HEAD = re.compile(r"^impl(?:<[^>{]*>)?\s+(?:[\w:]+(?:<[^>{]*>)?\s+for\s+)?(\w+)", re.M)
+CONSTMAP: dict[str, str] = {}
+
+
+def source_files():
+    for f in sorted(SRC.rglob("*.rs")):
+        rel = f.relative_to(SRC)
+        if rel.parts[0] in SKIP_LIT or "tests" in rel.parts or f.stem in SKIP_LIT or f.stem in ("tests",) or f.stem.endswith("_tests"):
+            continue
+        yield f, blank_test_modules(f.read_text(encoding="utf-8")), module_of(f, SRC)
+
+
+def synth(nm, f, mod, names):
+    if nm in names:
+        return True
+    if not re.search(r"(?:Box|Entry|Record|Property|Atom|Group)$", nm):
+        return False
+    it = Item(nm, "struct", "", f, mod, private_fields=True, read=True, write=True)
+    ITEMS.append(it)
+    BY_NAME[nm].append(it)
+    names.add(nm)
+    return True
+
+
+def scan_code_homes() -> None:
+    names = {i.name for i in ITEMS}
+    files = list(source_files())
+    for f, text, mod in files:
+        for m in CONST_DEF.finditer(text):
+            CONSTMAP[m.group(1)] = m.group(2).rstrip()
+    for f, text, mod in files:
+        heads = [(m.start(), m.group(1)) for m in IMPL_HEAD.finditer(text)]
+        for m in ARM.finditer(text):
+            codes = []
+            for el in re.split(r"\s*\|\s*", m.group(1)):
+                if el.startswith('b"'):
+                    codes.append(el[2:-1].rstrip())
+                else:
+                    c = CONSTMAP.get(el.split("::")[-1])
+                    if c:
+                        codes.append(c)
+            if not codes:
+                continue
+            expr = text[m.end() : m.end() + 500]
+            cut = re.search(r'\n\s*(?:\|?\s*(?:b"[ -~]{4,5}"|' + CONST_REF + r")\s*(?:\||=>|if )|_\s*=>|\}\s*\n)", expr)
+            expr = expr[: cut.start()] if cut else expr
+            hit = None
+            sm = re.match(r"\s*Self::(\w+)", expr)
+            if sm:
+                enc = [n for pos, n in heads if pos < m.start()]
+                if enc and enc[-1] in names:
+                    hit = ("variant", enc[-1], sm.group(1))
+            if hit is None:
+                vm = re.match(r"\s*(?:(?:Some|Ok)\()?\s*(?:\w+::)*([A-Z]\w+)::([A-Z]\w*)\b", expr)
+                if vm and vm.group(1) in names and vm.group(1) not in NOT_HOME_TYPES and not re.match(r"(Parse|From|New)", vm.group(2)) and vm.group(2)[:1].isupper() and not vm.group(2).isupper():
+                    hit = ("variant", vm.group(1), vm.group(2))
+            if hit is None:
+                tm = re.search(r"(?:<)?(?:\w+::)*([A-Z]\w+)(?: as [\w:<>]+>)?::(?:bare_parse|parse\w*|from_\w+|try_from\w*)\(", expr)
+                if tm and tm.group(1) in names and tm.group(1) not in NOT_HOME_TYPES:
+                    hit = ("type", tm.group(1), None)
+            if hit:
+                for c in codes:
+                    CODE_HOMES[c].append(hit + (mod,))
+        for m in MACRO_HOME.finditer(text):
+            if m.group(1) not in NOT_HOME_TYPES and synth(m.group(1), f, mod, names):
+                CODE_HOMES[m.group(2).rstrip()].append(("type", m.group(1), None, mod))
+        for m in MACRO_CONST.finditer(text):
+            c = CONSTMAP.get(m.group(2))
+            if c and m.group(1) not in NOT_HOME_TYPES and synth(m.group(1), f, mod, names):
+                CODE_HOMES[c].append(("type", m.group(1), None, mod))
+    for f in sorted(SRC.rglob("*.rs")):
+        if "tests" in f.relative_to(SRC).parts:
+            continue
+        for m in DOC_TABLE.finditer("\n".join(l.strip()[3:] for l in f.read_text(encoding="utf-8").splitlines() if l.strip().startswith("//!"))):
+            if synth(m.group(1), f, module_of(f, SRC), names):
+                CODE_HOMES[m.group(2).rstrip()].append(("type", m.group(1), None, module_of(f, SRC)))
+    for f, text, mod in files:
+        for m in re.finditer(r"fn is_(\w+?)(?:_key)?\([^)]*\)[^{]*\{(.*?)\n\}", text, re.S):
+            cands = sorted((i for i in ITEMS if i.module.split("::")[0] == mod.split("::")[0] and m.group(1).title().replace("_", "") in i.name), key=lambda i: len(i.name))
+            if cands:
+                for c in re.findall(r'b"([a-z]{4})"', m.group(2)):
+                    CODE_HOMES[c].append(("type", cands[0].name, None, mod))
+    for f, text, mod in files:
+        for im in re.finditer(r"impl(?:<[^>{]*>)?\s+(?:[\w:]+::)?Parse(?:With)?(?:<[^>{]*>)?\s+for\s+(\w+)[^{]*\{", text):
+            body = text[im.end() : match_close(text, im.end() - 1, "{", "}")]
+            for cm in re.finditer(r"&(?:\w+::)*([A-Z][A-Z0-9_]+)\b", body):
+                c = CONSTMAP.get(cm.group(1))
+                if c and im.group(1) in names:
+                    CODE_HOMES[c].append(("type", im.group(1), None, mod))
+    lower = {n.lower(): n for n in names}
+    for f, text, mod in files:
+        for m in re.finditer(r"((?:///[^\n]*\n)+)\s*(?:pub(?:\([^)]*\))? )?const \w+: [^=;]+=\s*[^;]*?b\"([ -~]{4})\"", text):
+            for w in re.findall(r"[A-Z]\w{4,}", m.group(1)):
+                if w.lower() in lower:
+                    CODE_HOMES[m.group(2).rstrip()].append(("type", lower[w.lower()], None, mod))
+                    break
+
+
+scan_code_homes()
+
 MOD_VISIBLE: dict[str, str] = {}
 
 
@@ -231,7 +341,23 @@ def resolve(kind: str, code: str, typed_boxes) -> tuple[list[Item], str]:
         it = pick(name, mod)
         if it:
             return [it], "type"
+    homes = [h for h in CODE_HOMES.get(code, []) if h[0] == "type"]
+    if kind == "SampleEntry":
+        homes = [h for h in homes if "sample_entries" in h[3] or "init_segment" in h[3]] or homes
+    for _, tname, _, hmod in homes:
+        it = pick(tname, hmod.split("::")[0])
+        if it:
+            return [it], "type"
+    for _, ename, var, hmod in [h for h in CODE_HOMES.get(code, []) if h[0] == "variant"]:
+        it = pick(ename, hmod.split("::")[0])
+        if it:
+            return [it], f"variant:{var}"
     mods = sorted(LITERAL_HOME.get(code, ()))
+    if len(mods) >= 1:
+        for md in mods:
+            sole = [i for i in ITEMS if top_mod(i) == md and i.kind == "struct" and i.read and i.write and not i.name.endswith(("Error", "Iter", "Builder")) and "::" not in i.module]
+            if len(sole) == 1 and re.search(r"(?:Box|Record|Entry)$", sole[0].name):
+                return [sole[0]], "type"
     if mods:
         return [], "module:" + ",".join(f"`{m}`" for m in mods[:3])
     return [], "identifier"
@@ -244,7 +370,73 @@ CLAUSE = re.compile(r"\(([^()]*§[^()]*)\)")
 STD = re.compile(r"((?:ISO/IEC|ISO|ITU-T|ETSI|3GPP|SMPTE|DASH-IF|AOMedia|AV1|Apple|QuickTime|Dolby|DTS|Microsoft|Adobe|OMA|GoPro|W3C|IETF|RFC)[^()§;,]{0,60}?\d{2,}[^()§;,]{0,25}|Apple[^()§;]{0,50}|QuickTime[^()§;]{0,40})")
 
 
-def standard_of(it: Item) -> str:
+STD_RANK = [(re.compile(r"^(?:ISO|ITU-T|ETSI|3GPP|SMPTE|AOMedia|W3C|IETF|RFC|ANSI)"), 0),
+            (re.compile(r"^(?:AV1|Dolby|DTS|OMA|Microsoft|Adobe|Apple|QuickTime)"), 1)]
+STD_CLAUSE = re.compile(r"((?:ISO/IEC|ISO|ITU-T|ETSI|3GPP|SMPTE|DASH-IF|AOMedia|AV1|Apple|QuickTime|Dolby|DTS|Microsoft|Adobe|OMA|GoPro|W3C|IETF|RFC)[^§;()`|]{0,70}?)\s*§\s?([0-9A-Z][0-9A-Za-z.]*[0-9a-z]?)")
+
+
+def std_rank(name: str) -> int:
+    for rx, r in STD_RANK:
+        if rx.match(name):
+            return r
+    return 2
+
+
+def standards_of(it: Item) -> str:
+    texts = [it.doc] + [f.doc for f in it.fields]
+    md = module_doc_lines(it.file)
+    found: list[tuple[int, int, str]] = []
+    for pos, t in enumerate(texts + [md]):
+        for m in STD_CLAUSE.finditer(t):
+            name = re.sub(r"\s+", " ", m.group(1)).strip(" ,.:")
+            if re.search(r"\d{2,}", name) or name.startswith(("DASH-IF", "GoPro", "Apple", "QuickTime")):
+                found.append((std_rank(name), pos, f"{name} §{m.group(2)}"))
+    if not found:
+        return standard_of_legacy(it)
+    found.sort(key=lambda x: (x[0], x[1]))
+    seen: list[str] = []
+    for _, _, f in found:
+        if f not in seen:
+            seen.append(f)
+    out = seen[0]
+    if len(seen) > 1:
+        out += "<br>also " + "; ".join(seen[1:3])
+    return out
+
+
+ACRONYMS = {"Avc": "AVC", "Hevc": "HEVC", "Vvc": "VVC", "Evc": "EVC", "Mpeg": "MPEG", "Av1": "AV1", "Vp9": "VP9", "Vp8": "VP8", "Ac3": "AC-3", "Ac4": "AC-4",
+            "Ec3": "E-AC-3", "Dts": "DTS", "Aac": "AAC", "Cenc": "CENC", "Hdr": "HDR", "Jpeg": "JPEG", "Mp4": "MP4", "Mp4a": "MP4 audio", "Mp4v": "MP4 visual",
+            "Mp4s": "MP4 systems", "Sdp": "SDP", "Rtp": "RTP", "Srtp": "SRTP", "Pat": "PAT", "Pmt": "PMT", "Ts": "TS", "Od": "OD", "Id": "ID", "Uri": "URI",
+            "Xml": "XML", "Url": "URL", "Uuid": "UUID", "Dash": "DASH", "Emsg": "Event Message", "Cvo": "CVO", "Pcm": "PCM", "Dvb": "DVB", "Drc": "DRC", "Atsc": "ATSC", "Hls": "HLS",
+            "Camm": "CAMM", "Gpmf": "GPMF", "Avs": "AVS", "Avs3": "AVS3", "Iamf": "IAMF", "Opus": "Opus", "Flac": "FLAC", "Alac": "ALAC", "Cmaf": "CMAF",
+            "Heif": "HEIF", "Avif": "AVIF", "Exif": "Exif", "Xmp": "XMP", "Oma": "OMA", "Drm": "DRM", "Mvc": "MVC", "Svc": "SVC", "Nalu": "NAL unit", "Mhas": "MHAS",
+            "Iso": "ISO", "Qt": "QuickTime", "Cuvv": "CUVV", "Dovi": "Dolby Vision", "Hrd": "HRD", "Sei": "SEI", "Mdcv": "MDCV", "Clli": "CLLI", "Ipma": "IPMA",
+            "Iloc": "ILOC", "Iinf": "IINF", "Pssh": "PSSH", "Tenc": "TENC", "Senc": "SENC", "Saio": "SAIO", "Saiz": "SAIZ", "Sidx": "SIDX", "Ssix": "SSIX"}
+
+
+def humanize(rust: str, title: bool = True) -> str:
+    rust = rust.replace("ThreeGpp2", "Gpp2Three").replace("ThreeGpp", "3GPP")
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z]+[0-9]*|[0-9]+|[a-z]+[0-9]*", rust)
+    out = []
+    for w in words:
+        w = ACRONYMS.get(w.capitalize() if w.islower() else w, w)
+        out.append(w if (title or w.isupper()) else w.lower())
+    return " ".join(out)
+
+
+NAME_END = re.compile(r"(?:Box|Entry|Atom|Record|Property|Group|Configuration|Header)$")
+
+
+def box_name(it: Item) -> str:
+    d = re.split(r" \(|\s—\s|\. |: |, ", it.doc)[0].strip()
+    d = re.sub(r"^(?:A|An|The)\s+(?:parsed/owned\s+)?", "", d)
+    if d and "`" not in d and len(d.split()) <= 8 and NAME_END.search(d) and not re.search(r"\b(?:of|for|that|which|with)\b", d):
+        return d[:1].upper() + d[1:]
+    return humanize(it.name)
+
+
+def standard_of_legacy(it: Item) -> str:
+
     texts = [it.doc] + [f.doc for f in it.fields] + [module_doc_lines(it.file)]
     mod_std = ""
     md = module_doc_lines(it.file)
@@ -269,46 +461,34 @@ def standard_of(it: Item) -> str:
     return mod_std + " (no clause cited)" if mod_std else "not cited"
 
 
-def plain_name(it: Item) -> str:
-    d = it.doc
-    if not d:
-        return it.name
-    d = re.split(r" \(`| — |\. |: ", d)[0]
-    d = d.replace("`", "").strip(" .")
-    if len(d) > 70:
-        d = d[:70].rsplit(" ", 1)[0] + " …"
-    return d if d else it.name
+def item_url(it: Item) -> str:
+    return re.search(r"\]\((.*)\)$", link(it)).group(1)
+
+
+def url_of(name: str) -> str | None:
+    c = BY_NAME.get(name)
+    if not c or c[0].module.startswith("coverage"):
+        return None
+    u = item_url(c[0])
+    return None if "?search=" in u else u
 
 
 def fields_cell(it: Item) -> str:
-    if it.fields:
-        names = []
-        for f in it.fields:
-            names.append(f"`{f.name}`" + (" (bytes)" if f.opaque else "") + (" (deprecated)" if f.deprecated else ""))
-        if it.private_fields and it.accessors:
-            names.append("accessors: " + ", ".join(f"`{a}`" for a in it.accessors))
-        return ", ".join(names)
-    if it.variants:
-        return "variants: " + ", ".join(f"`{v}`" for v in it.variants)
-    if it.tuple_fields:
-        return "(" + ", ".join(f"`{t}`" for t in it.tuple_fields) + ")"
-    if it.private_fields:
-        return ("accessors: " + ", ".join(f"`{a}`" for a in it.accessors)) if it.accessors else "private fields, no accessors"
-    return "no fields"
+    return _fields_cell(it, url_of)
 
 
 def typing_note(it: Item) -> str:
-    body_fields = [f for f in it.fields if f.name not in ("version", "flags")]
+    body_fields = [f for f in it.fields if f.name not in ("version", "flags") and not ROUND_TRIP.match(f.name)]
     if body_fields and all(f.opaque for f in body_fields):
         return "payload kept as bytes"
-    ob = [f.name for f in it.fields if f.opaque]
+    ob = [f.name for f in it.fields if f.opaque and not ROUND_TRIP.match(f.name)]
     if ob:
         return "bytes kept: " + ", ".join(f"`{n}`" for n in ob)
     return ""
 
 
 def rw(it: Item) -> str:
-    return ("read" if it.read else "") + (" + write" if it.write else "") if (it.read or it.write) else "via parent"
+    return " + ".join(x for x, on in (("read", it.read), ("write", it.write)) if on) or "via parent"
 
 
 # ------------------------------------------------------------------ grouping
@@ -409,46 +589,46 @@ def build():
     for enum, (_, rows) in registered.items():
         reg_rows[enum] = {c.rstrip(): d for c, d in rows}
 
-    unresolved_boxes = []
+    not_typed_codes: list[tuple[str, str, str]] = []
     rows_by_page: dict[str, list[tuple]] = defaultdict(list)
     for kind in KIND_ORDER:
         codes = by_kind.get(kind, [])
         for code in codes:
+            counts[kind][0] += 1
             if kind in IDENT_KINDS:
                 enum = IDENT_ENUM.get(kind)
                 desc = reg_rows.get(enum, {}).get(code, "") if enum else ""
                 rows_by_page["identifiers"].append((kind, code, None, "identifier", desc))
-                counts[kind][0] += 1
-                counts[kind][3] += 1
+                counts[kind][2] += 1
                 continue
             its, how = resolve(kind, code, typed_boxes)
-            counts[kind][0] += 1
-            if kind == "SampleGroup":
-                desc = reg_rows.get("SampleGroupType", {}).get(code, "")
-                its2 = its
-                rows_by_page["sample-groups"].append((kind, code, its2, how, desc))
-                counts[kind][1 if its2 else 3] += 1
-                continue
-            if its:
+            if how == "type":
                 counts[kind][1] += 1
-            elif how.startswith("module"):
+            elif how.startswith("variant") or (how == "identifier" and kind == "SampleGroup"):
                 counts[kind][2] += 1
             else:
                 counts[kind][3] += 1
+                not_typed_codes.append((kind, code, how))
+                continue
+            if kind == "SampleGroup":
+                desc = reg_rows.get("SampleGroupType", {}).get(code, "")
+                rows_by_page["sample-groups"].append((kind, code, its, how, desc))
+                continue
             if kind == "Box":
-                if its:
-                    page = page_of(its[0])
-                elif how.startswith("module"):
-                    mods = how[7:].replace("`", "").split(",")
-                    page = BOX_PAGE_BY_MODULE.get(mods[0], "other-boxes")
-                else:
-                    page = "other-boxes"
-                    unresolved_boxes.append(code)
+                page = page_of(its[0]) if its else "other-boxes"
             else:
                 page = KIND_PAGE[kind]
             rows_by_page[page].append((kind, code, its, how, ""))
     return dict(kinds=kinds, not_registered=not_registered, spec_only=spec_only, tables=tables, registered=registered,
-                typed_boxes=typed_boxes, counts=counts, rows_by_page=rows_by_page, by_kind=by_kind, enum_map=enum_map)
+                typed_boxes=typed_boxes, counts=counts, not_typed_codes=not_typed_codes, rows_by_page=rows_by_page, by_kind=by_kind, enum_map=enum_map)
+
+
+def carrying(enum_name: str):
+    for it in ITEMS:
+        for f in it.fields:
+            if re.search(r"\b" + enum_name + r"\b", f.ty):
+                return it, f
+    return None
 
 
 def box_row(kind, code, its, how, desc, m):
@@ -457,38 +637,38 @@ def box_row(kind, code, its, how, desc, m):
     if code in m["spec_only"]:
         notes.append("typed from the specification only, no real file")
     if nr:
-        notes.append("not in any MP4RA table")
-    if its:
-        it = its[0]
-        if it.deprecated:
-            notes.append("type deprecated")
-        tn = typing_note(it)
-        if tn:
-            notes.append(tn)
-        tcell = " / ".join(link(i) for i in its)
-        std = standard_of(it)
-        tail = md_escape(std) + "<br>" + rw(it) + ("; " + md_escape("; ".join(notes)) if notes else "")
-        return f"| {cell_code(code)} | **{md_escape(plain_name(it))}**<br>{tcell}<br>Fields: {md_escape(fields_cell(it))}<br>{tail} |"
-    where = ""
-    if how.startswith("module"):
-        where = "named in module " + how[7:].replace(",", ", ") + "; no type of its own"
-    elif how == "identifier":
-        where = "recognised identifier; no struct of its own"
-    notes.insert(0, where)
-    return f"| {cell_code(code)} | {md_escape(desc) if desc else '-'}<br>{md_escape('; '.join(n for n in notes if n))} |"
+        notes.append("in no MP4RA table")
+    it = its[0]
+    if how.startswith("variant"):
+        var = how.split(":", 1)[1]
+        car = carrying(it.name)
+        fields = (f"selects the layout of {link(car[0])} (`{car[1].name}`)" if car else "no fields: names the type")
+        what = f"**{md_escape(humanize(var))}**<br>value `{it.name}::{var}` of {link(it)}<br>identifier" + ("<br>" + md_escape("; ".join(notes)) if notes else "")
+        return f"| {cell_code(code)} | {what} | {fields} | {md_escape(standards_of(it))} |"
+    if it.deprecated:
+        notes.append("type deprecated")
+    tn = typing_note(it)
+    if tn:
+        notes.append(tn)
+    tcell = " / ".join(link(i) for i in its)
+    what = f"**{md_escape(box_name(it))}**<br>{tcell}<br>{rw(it)}" + (" · " + md_escape("; ".join(notes)) if notes else "")
+    return f"| {cell_code(code)} | {what} | {fields_cell(it)} | {md_escape(standards_of(it))} |"
 
 
-HEADER = "| Code | Name, Rust type, typed fields, standard and clause, read/write |\n|---|---|"
+HEADER = "| Code | What it is | Fields | Standard |\n|---|---|---|---|"
 
 
 def render(m):
     out: dict[str, str] = {}
     counts = m["counts"]
-    total_codes = sum(c[0] for c in counts.values())
+    tot = [sum(counts[k][i] for k in KIND_ORDER) for i in range(4)]
+    reg_rows = sum(t["rows"] for t in m["tables"])
+    reg_typed = sum(t["rows"] - len(t["held"]) - len(t["unheld"]) - len(t["na"]) for t in m["tables"])
+    reg_na = sum(len(t["na"]) for t in m["tables"])
+    reg_unheld = sum(len(t["unheld"]) for t in m["tables"])
+    nots = len(m["not_registered"])
+    m["totals"] = dict(structs=tot[1], idents=tot[2], notyped=tot[3], entries=tot[0], reg_rows=reg_rows, reg_typed=reg_typed, reg_na=reg_na, reg_unheld=reg_unheld, nots=nots)
     tb = len(m["typed_boxes"])
-    nitems = len(ITEMS)
-    both = sum(1 for i in ITEMS if i.read and i.write and (i.fields or i.variants or i.tuple_fields))
-    notes_not_reg = len(m["not_registered"])
 
     def gen(name, body):
         return f"<!-- BEGIN GENERATED: {name} ({SCRIPT}) -->\n{body.rstrip()}\n<!-- END GENERATED: {name} -->\n"
@@ -501,25 +681,25 @@ def render(m):
     body = []
     body.append("## Totals")
     body.append("")
-    body.append(f"- **{total_codes}** four-character codes and identifier values are typed, across {len(m['tables'])} MP4 Registration Authority tables "
-                f"(`isobmff::coverage::mp4ra`, each with a proof in `tests/it/mp4ra.rs`).")
-    body.append(f"- **{tb}** registry box types are in `isobmff::coverage::TYPED_BOXES`, each with a parse proof (`tests/it/coverage.rs`).")
-    body.append(f"- **{nitems}** public structs and enums are declared in the crate; **{both}** of them carry fields or variants and have both a read and a write path.")
-    body.append(f"- {notes_not_reg} typed codes are in no MP4RA table (a vendor or specification-only code); the pages mark each.")
+    body.append(f"- **{tot[1]}** four-character codes are *structures*: a Rust type parses and writes the box, entry, property or group, field by field.")
+    body.append(f"- **{tot[2]}** are *identifiers*: a value of a typed enum (a brand, a handler type, a scheme, an item or grouping type) that names something, with no body of its own.")
+    body.append(f"- {tot[3]} listed in the coverage tables are *not typed* by anything the generator can find; [the not-typed page](mp4-boxes/not-typed.md) says which and why.")
+    body.append(f"- The MP4 Registration Authority publishes {reg_rows} codes in {len(m['tables'])} tables. {reg_typed} of those rows are typed by the crate, {reg_na} are not ISOBMFF structures (reserved, removed) "
+                f"and {reg_unheld} are defined by documents this repository does not hold. {nots} more typed codes are in no table (a vendor or specification-only code), and a few codes play two roles "
+                f"(a box that is also a QuickTime atom), so the {tot[0]} entries below are counted per role.")
+    body.append(f"- {tb} box types are in `isobmff::coverage::TYPED_BOXES`, each with a parse proof (`tests/it/coverage.rs`): the 167 of ISO/IEC 14496-12:2026, `iods` and the spec-only boxes.")
     body.append(f"- {len(m['spec_only'])} codes are typed from the specification alone, because no real file carrying them was available: "
                 + ", ".join(f"`{c}`" for c in sorted(m["spec_only"])) + ".")
     body.append("")
-    body.append("| What | Codes typed | With a named Rust type | Named in a module | Identifier only |")
+    body.append("| What | Entries | Structures | Identifiers | Not typed |")
     body.append("|---|---|---|---|---|")
     for kind in KIND_ORDER:
         c = counts[kind]
         body.append(f"| {plural(kind)} | {c[0]} | {c[1]} | {c[2]} | {c[3]} |")
-    tot = [sum(counts[k][i] for k in KIND_ORDER) for i in range(4)]
     body.append(f"| **all** | **{tot[0]}** | **{tot[1]}** | **{tot[2]}** | **{tot[3]}** |")
     body.append("")
-    body.append("*With a named Rust type*: the type's own documentation (or `TYPED_BOXES`) names the code. "
-                "*Named in a module*: the four-CC appears in that module but no type's documentation names it, so no Rust type is claimed. "
-                "*Identifier only*: a value of a typed enum (brand, handler, scheme, ...) with no structure behind it.")
+    body.append("*Structures* are named by the type that parses them, found from the crate's own sample-entry and box dispatch, its macros and its documentation. "
+                "*Identifiers* are enum values (a variant of the item-type, grouping-type or reference-type enum, a brand, a handler type) and are listed with the structure that carries them where there is one.")
     body.append("")
     body.append("## Pages")
     body.append("")
@@ -534,8 +714,11 @@ def render(m):
     body.append("")
     body.append("## What \"typed\" means here")
     body.append("")
+    body.append("- Fields are shown as `name`: Rust type, the type linked where it is one of the crate's. Fields that only carry what an exact round trip needs "
+                "(reserved bits, `bits`, `trailing` bytes, `order`) come last, in small type, after *round trip*: ignore them when reading a layout. "
+                "A struct whose fields are private lists its accessors with their return types instead.")
     body.append("- A box is typed when the crate parses it into a Rust struct whose public fields are the box's syntax elements and writes it back byte for byte. "
-                "A field marked *(bytes)* is kept as bytes because the standard leaves it to another specification (a codec bitstream, a private payload); "
+                "A field of type `Vec<u8>` or `&[u8]` is kept as bytes because the standard leaves it to another specification (a codec bitstream, a private payload); "
                 "a row whose note says *payload kept as bytes* has no typed fields beyond the box header.")
     body.append("- *Read/write*: `read + write` means the type implements `Parse` (or `ParseWith`, or an inherent parse function) and `Serialize` (or an inherent writer); "
                 "*via parent* means it is read and written as part of the box that contains it.")
@@ -575,14 +758,21 @@ def render(m):
             b.append("")
             b.append(f"Identified by [`SampleGroupType`]({DOCS_RS}/registered/enum.SampleGroupType.html); a group's entry is typed where a type is named below.")
             b.append("")
-            b.append("| Code | Meaning and standard, entry type, typed fields |\n|---|---|")
+            b.append("| Code | What it is | Fields | Standard |\n|---|---|---|---|")
             for kind, code, its, how, desc in rows:
-                if its:
+                d, std = desc, ""
+                mm = re.match(r"(.*?)\s*\(([^()]*)\)\s*$", desc)
+                if mm:
+                    d, std = mm.group(1), mm.group(2)
+                extra = "<br>typed from the specification only, no real file" if code in m["spec_only"] else ""
+                if its and how == "type":
                     it = its[0]
-                    b.append(f"| {cell_code(code)} | {md_escape(desc)}<br>{link(it)}, {rw(it)}<br>Fields: {md_escape(fields_cell(it))} |")
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>{link(it)}<br>{rw(it)}{extra} | {fields_cell(it)} | {md_escape(std)} |")
+                elif its and how.startswith("variant"):
+                    var = how.split(":", 1)[1]
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>value `{its[0].name}::{var}` of {link(its[0])}<br>identifier{extra} | selects the layout of the entry | {md_escape(std)} |")
                 else:
-                    extra = " (spec only)" if code in m["spec_only"] else ""
-                    b.append(f"| {cell_code(code)} | {md_escape(desc)}{extra}<br>identifier; the entry is read through the group-description box |")
+                    b.append(f"| {cell_code(code)} | **{md_escape(d)}**<br>identifier{extra} | the entry is read through the group-description box | {md_escape(std)} |")
             b.append("")
         else:
             by_kind_rows = defaultdict(list)
@@ -608,7 +798,16 @@ def render(m):
     nt = ["# What is held but not typed", "",
           "Every MP4RA code the crate does not type, from the pinned partition in `isobmff::coverage::mp4ra`. "
           f"Generated: see the [index](../MP4-BOXES.md).", ""]
-    b = ["| MP4RA table | Codes | Typed | Held, not typed | Not held | Not an ISOBMFF structure |", "|---|---|---|---|---|---|"]
+    b = []
+    if m["not_typed_codes"]:
+        b += ["## Listed as typed, but nothing parses them", "",
+              "The coverage tables count these codes, but no type in the crate reads or writes a box of this code: an entry or box of this type stays an opaque `Unknown` value with its bytes kept. "
+              "They are not counted as typed anywhere in these pages.", "", "| Code | Role | Where the code appears |", "|---|---|---|"]
+        for kind, code, how in sorted(m["not_typed_codes"], key=lambda r: r[1].lower()):
+            where = "only in the coverage table" if how == "identifier" else "named in module " + how[7:].replace(",", ", ") + ", where no type reads it"
+            b.append(f"| {cell_code(code)} | {KIND_LABEL[kind]} | {where} |")
+        b.append("")
+    b += ["## MP4 Registration Authority codes the crate does not type", "", "| MP4RA table | Codes | Typed | Held, not typed | Not held | Not an ISOBMFF structure |", "|---|---|---|---|---|---|"]
     for t_ in m["tables"]:
         typed = t_["rows"] - len(t_["held"]) - len(t_["unheld"]) - len(t_["na"])
         b.append(f"| `{t_['csv']}` | {t_['rows']} | {typed} | {len(t_['held'])} | {len(t_['unheld'])} | {len(t_['na'])} |")
@@ -659,19 +858,18 @@ def main():
         v = v.replace("\n\n", "\n\n" + nav + "\n\n", 1)
         outs[key] = v
     counts = m["counts"]
-    total = sum(c[0] for c in counts.values())
-    held = sum(len(t["held"]) for t in m["tables"])
-    unheld = sum(len(t["unheld"]) for t in m["tables"])
+    tt = m["totals"]
     rows = ["| Area | Codes | Fields, types, standards |", "|---|---|---|"]
     for slug, title, _ in PAGES:
         if slug == "not-typed":
             continue
         n = len(m["rows_by_page"].get(slug, []))
         rows.append(f"| {title} | {n} | [boxes/{slug}.md](" + base + f"boxes/{slug}.md) |")
-    blurb = (f"**{total}** four-character codes and identifier values are typed, across {len(m['tables'])} MP4 Registration Authority tables; "
-             f"{str(held) + ' more are held but not typed and ' if held else ''}{unheld} are defined by documents this repository does not hold. "
-             f"A box is typed when it parses into a struct whose fields are its syntax elements and writes back byte for byte; "
-             f"a field kept as bytes is marked in the pages. Rust type, fields and standard clause for each code, generated from the source: "
+    blurb = (f"**{tt['structs']}** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **{tt['idents']}** as identifiers "
+             f"(values of a typed enum: brands, handler types, item and grouping types). {tt['notyped']} listed in the coverage tables are not typed by anything. "
+             f"Of the {tt['reg_rows']} codes the MP4 Registration Authority publishes, {tt['reg_typed']} are typed, {tt['reg_na']} are not ISOBMFF structures and {tt['reg_unheld']} "
+             f"are defined by documents this repository does not hold; {tt['nots']} typed codes are in no registry table. "
+             f"A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: "
              f"[BOXES.md](" + base + "BOXES.md).\n\n" + "\n".join(rows))
     rp = TARGET / "isobmff" / "README.md"
     outs["isobmff/README.md"] = splice_block(rp.read_text(encoding="utf-8"), "mp4-boxes-readme", blurb)
