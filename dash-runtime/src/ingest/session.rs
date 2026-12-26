@@ -39,6 +39,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use broadcast_core::damage::{Damage, DamageError, DamageKind, DamagePolicy, Severity};
 use broadcast_core::ids::TrackId;
+use broadcast_core::impl_spec_display;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
@@ -93,6 +94,7 @@ struct RepData {
     local_to_global: Option<HashMap<TrackId, TrackId>>,
     buffered: Vec<(TrackId, transmux::ir::Sample)>,
     demux: Option<SegmentStage>,
+    position: TrackPosition,
 }
 
 /// Handle for a streaming (chunked) segment being fed via
@@ -104,6 +106,116 @@ pub struct SegmentHandle {
     skip: bool,
     buf: Vec<u8>,
     scanned: usize,
+    media: SegmentMedia,
+    timeline: Option<Timeline>,
+}
+
+impl SegmentHandle {
+    /// The media demuxed from this upload so far. Nothing for a duplicate
+    /// segment, which is not demuxed.
+    #[must_use]
+    pub fn media(&self) -> SegmentMedia {
+        self.media
+    }
+
+    /// How the upload's first fragment follows the track's media so far; `None`
+    /// until it is demuxed.
+    #[must_use]
+    pub fn timeline(&self) -> Option<Timeline> {
+        self.timeline
+    }
+}
+
+/// How a segment follows the media its track has had so far, by its decode
+/// time (`tfdt`, DASH-IF Live Media Ingest v1.3 §6.2 item 10). The sequence
+/// number (`mfhd`) says nothing: a source may share one counter among its
+/// tracks or start it again in every segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Timeline {
+    /// It starts where the last one ended, give or take a sample, or is one of
+    /// the last segments again, or the track's first.
+    Continues,
+    /// It starts anywhere else.
+    Jumps,
+}
+
+impl Timeline {
+    /// The lowercase label of this relation.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Timeline::Continues => "continues",
+            Timeline::Jumps => "jumps",
+        }
+    }
+}
+
+impl_spec_display!(Timeline);
+
+/// The start of a segment, kept until its first `moof` is whole, for a host
+/// that must know the [`Timeline`] before it begins the segment
+/// ([`Takeover::is_open_question`](super::takeover::Takeover::is_open_question)).
+#[derive(Debug, Default)]
+pub struct SegmentStart {
+    buf: Vec<u8>,
+    scanned: usize,
+}
+
+impl SegmentStart {
+    /// Add the next bytes of the body; whether the first `moof` is whole.
+    pub fn push(&mut self, bytes: &[u8]) -> bool {
+        self.buf.extend_from_slice(bytes);
+        next_box_end(&self.buf, &mut self.scanned, isobmff::segments::MOOF).is_some()
+    }
+
+    /// The bytes so far.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.buf
+    }
+}
+
+/// How many of a track's last segments are known again when they are repeated:
+/// the one a redundant source is behind by, and the one a source resends after
+/// an error (§6.2 item 5).
+const KNOWN_SEGMENTS: usize = 2;
+
+/// Where a track's media stands.
+#[derive(Debug, Default)]
+struct TrackPosition {
+    end: Option<u64>,
+    /// The length of its last sample.
+    sample: u64,
+    /// Where its last segments started, the first of the session left out:
+    /// a source that starts again may start there too.
+    starts: VecDeque<u64>,
+}
+
+/// How much media one upload carried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SegmentMedia {
+    /// All of it.
+    pub duration: std::time::Duration,
+    /// The longest `moof`+`mdat` group in it.
+    pub longest_fragment: std::time::Duration,
+}
+
+impl SegmentMedia {
+    /// `duration` of media whose longest fragment is `longest_fragment`.
+    #[must_use]
+    pub const fn new(duration: std::time::Duration, longest_fragment: std::time::Duration) -> Self {
+        Self {
+            duration,
+            longest_fragment,
+        }
+    }
+
+    fn add(&mut self, fragment: std::time::Duration) {
+        self.duration = self.duration.saturating_add(fragment);
+        self.longest_fragment = self.longest_fragment.max(fragment);
+    }
 }
 
 /// The limits a DASH-IF ingest host enforces on what a publisher sends. The
@@ -364,13 +476,14 @@ impl DashifIngestSession {
             return Err(SessionError::Ingest(IngestError::BadRequest));
         }
 
-        // Identical repeat header: idempotent restart (§6.2.19).
-        let is_identical = self
-            .reps
-            .get(rep_id)
-            .and_then(|r| r.header_bytes.as_ref())
-            .map(|prev| prev == bytes)
-            .unwrap_or(false);
+        // A repeat header describing the same tracks: idempotent restart
+        // (§6.2.19), whatever time stamps it carries.
+        let info = demux::init_info(bytes, self.config.isobmff_limits);
+        let is_identical = self.reps.get(rep_id).is_some_and(|rep| {
+            rep.header_bytes.as_deref() == Some(bytes)
+                || (rep.local_tracks.is_some()
+                    && rep.local_tracks.as_deref() == info.as_ref().ok().map(|i| &*i.specs))
+        });
         if is_identical {
             debug!("dashif-ingest: identical header repeat ignored for {rep_id}");
             self.ingest_state.on_header(rep_id);
@@ -388,8 +501,7 @@ impl DashifIngestSession {
         }
 
         // Demux init: must carry at least one track.
-        let info =
-            demux::init_info(bytes, self.config.isobmff_limits).map_err(SessionError::Demux)?;
+        let info = info.map_err(SessionError::Demux)?;
         if info.specs.is_empty() {
             return Err(SessionError::Ingest(IngestError::BadRequest));
         }
@@ -580,7 +692,82 @@ impl DashifIngestSession {
             skip: disp == super::SegmentDisposition::Duplicate,
             buf: Vec::new(),
             scanned: 0,
+            media: SegmentMedia::default(),
+            timeline: None,
         })
+    }
+
+    /// Go on with an upload another session began, whose Representation has
+    /// the same header here ([`Successor`](super::takeover::Successor)).
+    pub fn resume_segment(&mut self, handle: &SegmentHandle) -> Result<(), SessionError> {
+        if !self.ingest_state.has_header(&handle.rep_id) {
+            return Err(SessionError::Ingest(IngestError::SegmentWithoutHeader));
+        }
+        if !self.active_segments.insert(handle.rep_id.clone()) {
+            return Err(SessionError::Ingest(IngestError::SegmentInProgress));
+        }
+        Ok(())
+    }
+
+    /// How the segment that starts with `bytes` follows the media of `rep` so
+    /// far; `None` while its first `moof` is not whole.
+    #[must_use]
+    pub fn timeline(&self, rep: &str, bytes: &[u8]) -> Option<Timeline> {
+        let start = super::cmaf_sender::first_decode_time(bytes)?;
+        let position = self.reps.get(rep).map(|r| &r.position);
+        let Some((position, end)) = position.and_then(|p| Some((p, p.end?))) else {
+            return Some(Timeline::Continues);
+        };
+        let apart = start.max(end) - start.min(end);
+        let known = apart <= position.sample || position.starts.contains(&start);
+        Some(if known {
+            Timeline::Continues
+        } else {
+            Timeline::Jumps
+        })
+    }
+
+    fn note_segment(&mut self, rep_id: &str, group: &[u8]) {
+        if let Some(start) = super::cmaf_sender::first_decode_time(group)
+            && let Some(rep) = self.reps.get_mut(rep_id)
+            && rep.position.end.is_some()
+        {
+            rep.position.starts.truncate(KNOWN_SEGMENTS - 1);
+            rep.position.starts.push_front(start);
+        }
+    }
+
+    /// Record one demuxed fragment and return the duration of its longest
+    /// track.
+    fn note_fragment(
+        &mut self,
+        rep_id: &str,
+        group: &[u8],
+        staged: &Staged,
+    ) -> std::time::Duration {
+        let Some(rep) = self.reps.get_mut(rep_id) else {
+            return std::time::Duration::ZERO;
+        };
+        let specs = rep.local_tracks.as_deref().unwrap_or_default();
+        let ticks = |sample: &transmux::ir::Sample| {
+            u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0))
+        };
+        let longest = staged
+            .tracks
+            .iter()
+            .filter_map(|(local, samples)| {
+                let spec = specs.iter().find(|s| s.track_id.value() == *local)?;
+                let length: u64 = samples.iter().map(ticks).sum();
+                let duration = super::cmaf_source::ticks_to_duration(length, spec.timescale.get());
+                Some((duration, length, samples.last().map_or(0, ticks)))
+            })
+            .max();
+        let (duration, length, sample) = longest.unwrap_or_default();
+        if let Some(start) = super::cmaf_sender::first_decode_time(group) {
+            rep.position.end = Some(start.saturating_add(length));
+            rep.position.sample = sample;
+        }
+        duration
     }
 
     /// Supply the next bytes of an open segment. Complete `styp`/`moof`/`mdat`
@@ -609,8 +796,15 @@ impl DashifIngestSession {
             let group = handle.buf[..e].to_vec();
             self.detect_styp_lmsg(&handle.rep_id, &group);
 
+            if handle.timeline.is_none() {
+                handle.timeline = self.timeline(&handle.rep_id, &group);
+                self.note_segment(&handle.rep_id, &group);
+            }
             let staged = self.demux_group(&handle.rep_id, &group)?;
             self.report_staged(&staged)?;
+            handle
+                .media
+                .add(self.note_fragment(&handle.rep_id, &group, &staged));
 
             if self.new_program_emitted {
                 let l2g = self
@@ -717,16 +911,25 @@ fn truncated_segment(what: &'static str) -> Damage {
     Damage::new(DamageKind::InputTruncated, Severity::Degraded, what)
 }
 
-/// The end of the next complete `mdat` group in the handle's buffer, resuming
-/// where the last call stopped. A box other than `mdat` that runs to the end
-/// of the buffer (`size` 0) is never passed, as it never ends.
+/// The end of the next complete `mdat` group in the handle's buffer.
 fn next_group_end(handle: &mut SegmentHandle) -> Option<usize> {
-    let base = handle.scanned;
+    next_box_end(&handle.buf, &mut handle.scanned, isobmff::segments::MDAT)
+}
+
+/// The end of the next whole box of type `wanted` in `buf`, resuming where the
+/// last call stopped. Another box that runs to the end of the buffer (`size` 0)
+/// is never passed, as it never ends.
+fn next_box_end(
+    buf: &[u8],
+    resume_at: &mut usize,
+    wanted: [u8; isobmff::box_types::BOX_TYPE_SIZE],
+) -> Option<usize> {
+    let base = *resume_at;
     let mut scanned = base;
     let mut end = None;
-    for step in isobmff::BoxIter::new(&handle.buf[base..]) {
+    for step in isobmff::BoxIter::new(&buf[base..]) {
         let Ok(bx) = step else { break };
-        if bx.header.box_type.is(&isobmff::segments::MDAT) {
+        if bx.header.box_type.is(&wanted) {
             end = Some(base + bx.end);
             break;
         }
@@ -735,7 +938,7 @@ fn next_group_end(handle: &mut SegmentHandle) -> Option<usize> {
         }
         scanned = base + bx.end;
     }
-    handle.scanned = scanned;
+    *resume_at = scanned;
     end
 }
 
@@ -863,6 +1066,8 @@ mod tests {
             skip: false,
             buf: Vec::new(),
             scanned: 0,
+            media: super::SegmentMedia::default(),
+            timeline: None,
         }
     }
 

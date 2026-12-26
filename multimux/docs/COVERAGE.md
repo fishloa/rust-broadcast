@@ -175,6 +175,32 @@ report means: the default counts it and keeps ingesting, and `{"degraded":
 "fail"}` ends that input's run, which the supervisor restarts like any other
 input failure — the origin and its other routes carry on. The policy acts on the `hls_pull` and `smooth_pull` inputs; every other input (`whip` among them) counts and logs its reports, and a strict policy never ends one of them. WHIP packet loss is a degraded `media_unit_dropped` report like an RTSP one. A `dashif_push` output logs the segments it lost before upload the same way (first one at once, then a summary).
 
+## Push output status
+
+Every push output (`srt_push`, `rtmp_push`, `rtsp_push`, `udp_push`,
+`dashif_cmaf_push`, `dashif_push`) shows while it runs, not when it ends. The
+series are labelled `route`, `kind` (the output type) and `output` (the
+output's position in the route's `outputs`, from 0), so their number is set by
+the configuration and no label holds a URL, host, path or key.
+
+| Metric | Type | Extra label | Meaning |
+|---|---|---|---|
+| `multimux_push_output_state` | gauge | `state` | `1` for the state the output is in, `0` for the other four: `connecting` (not connected yet), `live`, `backing_off` (the target could not be reached or was lost; the next attempt waits or is in flight), `refused` (the target answered and refused: credentials, tracks, setup), `given_up` (the reconnect policy's attempts are used up) |
+| `multimux_push_output_units_sent_total` | counter | | samples delivered (for the DASH-IF pushes, the media objects uploaded: segments, and a CMAF track's header) |
+| `multimux_push_output_units_dropped_total` | counter | | samples dropped while disconnected, or segments given up or lost before upload |
+| `multimux_push_output_bytes_sent_total` | counter | | payload bytes delivered (for the DASH-IF pushes, the bodies of accepted requests) |
+| `multimux_push_output_reconnects_total` | counter | | connections made again after the first (for the DASH-IF pushes, recoveries after a failure or refusal) |
+
+A removed or replaced output leaves its series at `0` in every `state`, as every
+other multimux gauge does (the metrics facade cannot remove a series); a
+replacement output of the same position takes the series over.
+
+`GET /admin/routes` and `GET /admin/routes/{name}` carry the same per output as
+`push_outputs`: `output`, `kind`, `state`, `units_sent`, `units_dropped`,
+`bytes_sent`, `reconnects` and `last_error`, the last error's text with the
+destination's secrets removed. `/readyz` stays about live serving: a push
+output that is down does not make a route not ready.
+
 ## Reference
 
 ## Inputs
@@ -322,12 +348,18 @@ What an ingest source sends, and what it gets back (DASH-IF 1.3 §5.3):
 | Object | Recognised by | Answer |
 |---|---|---|
 | probe | empty body (§6.2.1) | `200` |
-| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
-| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` |
+| manifest | `.mpd` / `.m3u8` (HLS is accepted and ignored; a re-sent MPD with the same tracks is ignored) | `200`, or `400` when it breaks §6.2.16 (multiple Periods, a `BaseURL`, templates that differ between AdaptationSets, ...) |
+| CMAF header | the MPD's `SegmentTemplate@initialization` | `200`; an identical repeat is a no-op, a *changed* header is `400` while the source runs, see **Restart** |
 | segment / chunk | the MPD's `SegmentTemplate@media` (`$Number$` or `$Time$`) | `200`; `412` without a header yet; a re-POST of the same number is accepted and publishes nothing twice |
 
 - **Order**: the MPD first, then a header for **every** track (§6.2.2), then segments. The program is announced once all headers are in; segments that arrive earlier are held (bounded, then `500`).
-- **Low latency**: send a segment with `Transfer-Encoding: chunked` and every complete CMAF chunk (`moof`+`mdat`) is published — and served as an LL-HLS part — *while the request is still open*. A second concurrent segment for the same track is `409`; a stalled body is `408`, an oversized one `413` (chunks already published stay published).
+- **Restart** (#5224): an encoder that starts again with other settings replaces the old session with its first segment: a discontinuity, a new init segment and the new track set in the master playlist and MPD, while old segments stay served and catch-up recording goes on. The specification has no signal for this and redundant sources use the same URLs, so the running source comes first:
+  - The old source must have been silent for three of its segments, at least 10 s and at most 30 s, with no upload open. An encoder that starts again sooner has the answer to its changed header, or to a header its new MPD adds, held until then; tracks whose header did not change play meanwhile.
+  - Post every track's header again (§6.2 item 19) and wait for the answers: after a quick restart a segment sent before them gets the header refused. A header offered while the running source sends is `400`, as before; try it again.
+  - A source that stalls and then goes on where it stopped keeps its stream, whatever another one posted meanwhile. A second sender, a repeated MPD, a header with only another time stamp and an MPD whose URLs clash with the running ones change nothing.
+  - An open upload on which nothing arrives for 30 s no longer speaks for the old source. It is dropped when a new session starts and is left alone otherwise.
+  - Not detected: a track set that changes without a new MPD. A redundant pair must stop together to change its settings.
+- **Low latency**: send a segment with `Transfer-Encoding: chunked` and every complete CMAF chunk (`moof`+`mdat`) is published — and served as an LL-HLS part — *while the request is still open*. A second concurrent segment for the same track is `409`; a stalled body is `408`, an oversized one `400`, with a log line that says so (chunks already published stay published).
 - **Auth** (`auth`): Basic, Digest, Bearer or any `OutputAuthSpec`; every request is authenticated before it is read. A challenge is `401` + `WWW-Authenticate` (RFC 9110), not the `403` §5.3.4 names. A non-loopback listener with no `auth` is refused unless `allow_open_ingest` is set.
 - **gzip**: request bodies with `Content-Encoding: gzip` are decompressed; the size cap applies to the decompressed bytes.
 - One bad request never affects the route: each error is answered to its own sender only.
