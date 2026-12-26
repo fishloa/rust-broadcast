@@ -352,10 +352,11 @@ fn v2_keeps_the_daterange_on_the_first_kept_segment() {
     );
 }
 
-/// RFC 8216bis §6.2.5.1: `RECENTLY-REMOVED-DATERANGES` lists what left the playlist within
-/// `CAN-SKIP-UNTIL` seconds (24 here), not what the update leaves out.
+/// RFC 8216bis §6.2.1, §4.4.5.1: a date range with unknown duration (no DURATION or
+/// END-DATE; a PLANNED-DURATION is not an end) never ends, so it stays in the playlist
+/// after the segment it came in has left, and is never in `RECENTLY-REMOVED-DATERANGES`.
 #[test]
-fn v2_lists_a_daterange_as_removed_for_the_skip_boundary_after_it_left() {
+fn v2_keeps_a_daterange_with_unknown_duration() {
     const WINDOW: u32 = 8;
     let (trunk, writer) = trunk_with(WINDOW as usize);
     let origin = origin_for(&trunk, WINDOW as usize, true, "media.m3u8");
@@ -375,22 +376,25 @@ fn v2_lists_a_daterange_as_removed_for_the_skip_boundary_after_it_left() {
         .expect("trunk writer")
         .publish_event(event, EventAnchor::Media(at(1)));
 
-    let mut listed = Vec::new();
     for seq in 1..=2 * WINDOW {
         publish(&writer, seq, 4, false, &[1; 8]);
+        let body = playlist(&origin, None);
+        assert!(
+            body.contains("#EXT-X-DATERANGE:ID=\"2002\""),
+            "seq {seq}: the range has no end and stays listed: {body}"
+        );
         let body = playlist(&origin, Some(SkipDirective::V2));
-        assert!(body.contains("RECENTLY-REMOVED-DATERANGES="), "{body}");
-        if body.contains("RECENTLY-REMOVED-DATERANGES=\"2002\"") {
-            listed.push(seq);
-        }
+        assert!(
+            body.contains("RECENTLY-REMOVED-DATERANGES=\"\""),
+            "seq {seq}: nothing has left the playlist: {body}"
+        );
     }
-    assert_eq!(listed, Vec::from_iter(9..=15));
 }
 
-/// An `ID` is removed once, and only when no segment of the playlist brings it any more; what a
-/// source had before the origin's first segment was never in the playlist.
+/// A range with unknown duration is never removed, wherever its event was; what a source had
+/// before the origin's first segment was never in the playlist and is never listed.
 #[test]
-fn v2_lists_a_removed_daterange_once_and_only_when_it_is_gone() {
+fn a_daterange_with_unknown_duration_is_never_removed() {
     const WINDOW: u32 = 8;
     let removed = |events_at: &[u32], published: core::ops::RangeInclusive<u32>| {
         let (trunk, writer) = trunk_with(WINDOW as usize);
@@ -417,8 +421,8 @@ fn v2_lists_a_removed_daterange_once_and_only_when_it_is_gone() {
         let at = body.find("RECENTLY-REMOVED-DATERANGES=").expect("stated");
         body[at..].split('"').nth(1).expect("quoted").to_string()
     };
-    assert_eq!(removed(&[1, 3], 1..=11), "2002", "two left, one ID");
-    assert_eq!(removed(&[1, 5], 1..=11), "", "segment 5 still brings it");
+    assert_eq!(removed(&[1, 3], 1..=11), "", "unknown duration never ends");
+    assert_eq!(removed(&[1, 5], 1..=11), "", "unknown duration never ends");
     assert_eq!(removed(&[4], 5..=11), "", "never in the playlist");
 }
 

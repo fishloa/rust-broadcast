@@ -22,6 +22,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Origin: a date range whose span reaches into the window stays listed after the segment it was announced in leaves the window, until its range has ended before the window's start (RFC 8216bis §6.2.1). It was dropped with its segment, losing the rest of the range; a range with unknown duration (no `DURATION` or `END-DATE`, only a `PLANNED-DURATION`) never ends and so stays listed (#5294).
 - Client: a segment under `EXT-X-GAP` is not requested (RFC 8216bis §6.3.3) and playback goes on with the next one; it was asked for, so a gap an origin announces cost failed requests and an error. A discontinuity it carries comes before the next segment (#5286).
 - Client: a playlist that hints the next part and its map gets both asked for ahead; only the last of the two was (#5286).
 - Origin: `RECENTLY-REMOVED-DATERANGES` of an `_HLS_skip=v2` answer lists the date ranges that left the playlist within `CAN-SKIP-UNTIL` seconds (RFC 8216bis §6.2.5.1). It listed the ones the update leaves out, which are still in the playlist, so a client that skips date ranges dropped ad markers that were still valid. The attribute is there, empty, when none left (#5286).
