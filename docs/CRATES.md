@@ -28,7 +28,7 @@ code. To change a description, edit `crates-index.toml` (or the crate's
 | Package to HLS, LL-HLS, DASH, LL-DASH or Smooth | [`transmux`](#transmux) (segmenters) | [`broadcast-hls`](#broadcast-hls) for playlist syntax only |
 | Parse or write an `.m3u8` playlist | [`broadcast-hls`](#broadcast-hls) | |
 | Encrypt or decrypt CENC/CBCS content | [`transmux`](#transmux) (`cenc` feature) | |
-| Run a live origin: ingest RTSP/SRT/RTMP/TS/HLS and serve LL-HLS/DASH | [`multimux`](#multimux) or the [`multimux-cli`](#multimux-cli) binary | [`media-plane`](#media-plane) if you are building your own |
+| Run a live origin: ingest RTSP/SRT/RTMP/TS/HLS and serve LL-HLS/DASH | [`multimux`](#multimux) (also the `multimux` program) | [`media-plane`](#media-plane) if you are building your own |
 | Speak RTSP as a client or server | [`rtsp-runtime`](#rtsp-runtime) | [`rtp-packet`](#rtp-packet) (RTP and its `rtcp` module) |
 | Accept an RTMP publish | [`rtmp-runtime`](#rtmp-runtime) | |
 | Send or receive SRT | [`srt-runtime`](#srt-runtime) | |
@@ -80,7 +80,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**77 workspace members.** 62 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**76 workspace members.** 61 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -146,7 +146,6 @@ builds (see the table above against the in-tree versions below).
 | [`media-plane`](#media-plane) | Servers, runtimes and tools | 0.16.2 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
 | [`compliance-probe`](#compliance-probe) | Servers, runtimes and tools | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
 | [`multimux`](#multimux) | Servers, runtimes and tools | 0.25.0 | [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux) | no | 9 | on crates.io |
-| [`multimux-cli`](#multimux-cli) | Servers, runtimes and tools | 0.23.0 | [![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli) | no | 10 | on crates.io |
 | [`rdd29`](#rdd29) | Professional media (SMPTE / AES / Dolby) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/rdd29.svg)](https://crates.io/crates/rdd29) | yes | 1 | on crates.io |
 | [`st337`](#st337) | Professional media (SMPTE / AES / Dolby) | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st337.svg)](https://crates.io/crates/st337) | yes | 1 | on crates.io |
 | [`st12-1`](#st12-1) | Professional media (SMPTE / AES / Dolby) | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st12-1.svg)](https://crates.io/crates/st12-1) | yes | 2 | on crates.io |
@@ -857,19 +856,8 @@ Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push 
 - **Cargo description:** Multi-input (RTSP/RTP/TS-UDP/TS-HTTP/SRT/HLS-pull/DASH-pull/Smooth-pull/RTMP/file), multi-output (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/catch-up + SRT/RTMP/RTSP push) just-in-time repackaging HTTP origin (library: tokio + axum), with shared output auth and an external scheme plugin registry.
 - **Version (in-tree):** 0.25.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 9
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-client`](#broadcast-client), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-matroska`](#broadcast-matroska), [`broadcast-net`](#broadcast-net), [`broadcast-smooth`](#broadcast-smooth), [`buffering-runtime`](#buffering-runtime), [`container-probe`](#container-probe), [`dash-runtime`](#dash-runtime), [`dvb-si`](#dvb-si), [`dvr-runtime`](#dvr-runtime), [`hls-runtime`](#hls-runtime), [`isobmff`](#isobmff), [`isobmff-tokio`](#isobmff-tokio), [`media-plane`](#media-plane), [`mpeg-ps`](#mpeg-ps), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`timed-metadata`](#timed-metadata), [`transmux`](#transmux), [`webrtc-runtime`](#webrtc-runtime)
-- **Used by (workspace):** [`multimux-cli`](#multimux-cli)
-- **Links:** [README](../multimux/README.md) · [CHANGELOG](../multimux/CHANGELOG.md) · [docs + spec pointer](../multimux/docs/) · [crates.io](https://crates.io/crates/multimux) · [docs.rs](https://docs.rs/multimux)
-
-#### multimux-cli
-
-The `multimux` program now lives in the `multimux` crate; this crate depends on it with the same `tls`/`whip`/`whep` features so that an update keeps working.
-
-- **Standards:** see multimux
-- **Cargo description:** Superseded by `cargo install multimux`: the same `multimux` program, kept so that an update of this crate keeps working.
-- **Version (in-tree):** 0.23.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 10
-- **Depends on (workspace):** [`multimux`](#multimux)
 - **Used by (workspace):** none
-- **Links:** [README](../multimux-cli/README.md) · [CHANGELOG](../multimux-cli/CHANGELOG.md) · [crates.io](https://crates.io/crates/multimux-cli)
+- **Links:** [README](../multimux/README.md) · [CHANGELOG](../multimux/CHANGELOG.md) · [docs + spec pointer](../multimux/docs/) · [crates.io](https://crates.io/crates/multimux) · [docs.rs](https://docs.rs/multimux)
 
 ### Professional media (SMPTE / AES / Dolby)
 
@@ -1078,7 +1066,6 @@ layer 6: media-doctor, media-plane
 layer 7: compliance-probe, dash-runtime, dvr-runtime, hls-runtime, smooth-runtime
 layer 8: broadcast-client
 layer 9: multimux, test-harness
-layer 10: multimux-cli
 ```
 
 The same graph as a diagram (transitive edges removed, so an arrow means "depends on directly, and not already through another arrow"; the internal test helpers are omitted):
@@ -1176,9 +1163,6 @@ flowchart BT
   subgraph L9["layer 9"]
     multimux["multimux"]
   end
-  subgraph L10["layer 10"]
-    multimux_cli["multimux-cli"]
-  end
   atsc3_route --> rmt_flute
   broadcast_auth --> broadcast_net
   broadcast_bitstream --> isobmff
@@ -1248,7 +1232,6 @@ flowchart BT
   multimux --> dvr_runtime
   multimux --> isobmff_tokio
   multimux --> webrtc_runtime
-  multimux_cli --> multimux
   playout_runtime --> scte35_splice
   playout_runtime --> ssai_runtime
   rdd29 --> broadcast_core

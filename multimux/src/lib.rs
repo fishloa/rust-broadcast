@@ -3,8 +3,8 @@
 //! and cursors, drives `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`,
 //! `hls-runtime`, `dash-runtime` and `smooth-runtime` ingest sessions, and
 //! renders manifests from the segment summaries those runtimes emit. It depends
-//! on `broadcast-auth`, `broadcast-net` and `transmux`; the `multimux-cli`
-//! binary consumes this crate. It defines no wire format of its own.
+//! on `broadcast-auth`, `broadcast-net` and `transmux`; the `multimux`
+//! program (feature `cli`) is built from it. It defines no wire format of its own.
 //!
 //! # Quickstart
 //!

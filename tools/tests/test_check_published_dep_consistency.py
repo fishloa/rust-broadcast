@@ -469,7 +469,7 @@ class TestMainExitCode:
         "mpeg-ps": "0.1.0",
         "mpeg-ts": "0.3.1",
         "multimux": "0.5.1",
-        "multimux-cli": "0.3.0",
+        "media-doctor": "0.3.0",
         "rdd29": "0.1.0",
         "rtcp-packet": "0.2.0",
         "rtmp-runtime": "0.3.0",
@@ -719,7 +719,7 @@ def _mock_latest_published(crate: str) -> str | None:
         "mpeg-ps": "0.1.0",
         "mpeg-ts": "0.3.1",
         "multimux": "0.5.0",
-        "multimux-cli": "0.3.0",
+        "media-doctor": "0.3.0",
         "rdd29": "0.1.0",
         "rtcp-packet": "0.2.0",
         "rtmp-runtime": "0.2.0",
@@ -1013,16 +1013,16 @@ class TestCratesReleasedAtHead:
         "dvb-si": "15.1.0",
         "dvb-tools": "15.1.0",
         "dvb-ci-runtime": "0.21.0",
-        "multimux-cli": "0.3.0",
+        "media-doctor": "0.3.0",
     }
 
     def test_independent_and_lockstep_tags(self) -> None:
-        tags = {"v15.1.0", "dvb-ci-runtime-v0.21.0", "multimux-cli-v0.3.0", "not-a-release"}
+        tags = {"v15.1.0", "dvb-ci-runtime-v0.21.0", "media-doctor-v0.3.0", "not-a-release"}
         assert dut.crates_released_at_head(self.MEMBERS, tags) == {
             "dvb-si",
             "dvb-tools",
             "dvb-ci-runtime",
-            "multimux-cli",
+            "media-doctor",
         }
 
     def test_version_mismatch_excluded(self) -> None:

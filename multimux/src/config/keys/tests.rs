@@ -591,7 +591,7 @@ fn the_configurations_in_the_documents_have_no_unknown_key() {
         "docs/COVERAGE.md",
         "examples/broadcast-origin.md",
         "skills/multimux-basics/SKILL.md",
-        "../multimux-cli/README.md",
+        "docs/PROGRAM.md",
     ] {
         let text = std::fs::read_to_string(root.join(file)).expect("a document");
         for block in text.split("```json").skip(1) {

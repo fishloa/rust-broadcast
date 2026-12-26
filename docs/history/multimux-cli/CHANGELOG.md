@@ -2,20 +2,9 @@
 
 All notable changes to `multimux-cli` will be documented in this file.
 
-## [Unreleased]
-### Changed
+## Closed
 
-- Superseded by `cargo install multimux`: the program moved into the `multimux` crate and this crate is a thin wrapper that builds it with the same `tls`, `whip` and `whep` features (all default), so an update keeps working. It holds no code of its own. Cargo refuses to install either while the other is installed: `cargo uninstall multimux-cli` first.
-
-### Added
-
-- Features `tls`, `whip` and `whep`, all default, passing on to `multimux`: the installed program now runs a `whip` input and a `whep` output (#5274). `--no-default-features` builds without WebRTC and TLS.
-
-- Builds against `multimux` 0.25 (`broadcast-client` 0.11).
-
-### Fixed
-
-- `--rtsp-push rtsps://...` runs over TLS with the server's certificate verified; it went out over plain TCP (#5227, in `multimux`).
+The crate is removed and gets no new versions; the program is `cargo install multimux` (the `multimux` crate, feature `cli`). What was unreleased here moved to the `multimux` changelog.
 
 ## [0.22.0] - 2026-12-19
 ### Changed

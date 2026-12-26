@@ -256,7 +256,7 @@ def test_plan_dry_run_prints_the_release_order_from_the_pair_list(tmp_path):
     assert tags[0] == "broadcast-common-v10.0.0"
     assert len(tags) == len(set(tags)) == len(pairs) - 4  # the lockstep five share one slot
     assert tags.index("mpeg-ts-v0.6.0") < tags.index("v12.0.0") < tags.index("transmux-v0.27.0")
-    assert tags[-1] == "multimux-cli-v0.11.0"
+    assert tags[-1] == "media-doctor-v0.11.0"
     assert "v12.0.0  (lockstep: " in r.stdout
 
 

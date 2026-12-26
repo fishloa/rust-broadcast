@@ -50,7 +50,7 @@
 //!
 //! `examples/custom-scheme.json` is the on-disk counterpart of the inline
 //! JSON built below: the same single-route config (a `"demo"`-tagged
-//! `InputSpec::Custom`) as a standalone file, for a `multimux-cli --config`
+//! `InputSpec::Custom`) as a standalone file, for a `multimux --config`
 //! invocation naming this exact scheme.
 //!
 //! # Usage

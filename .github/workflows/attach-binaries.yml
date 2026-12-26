@@ -19,7 +19,7 @@ on:
         required: true
         type: string
       bin:
-        description: 'Binary name if different from crate (e.g. multimux for multimux-cli)'
+        description: 'Binary name if different from crate (e.g. multimux)'
         required: false
         type: string
       features:

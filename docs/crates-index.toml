@@ -505,14 +505,6 @@ what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RT
 crates_io = true
 lifecycle = "active"
 
-[crate.multimux-cli]
-domain = "servers"
-summary = "Superseded by `cargo install multimux`: a thin wrapper that builds the same `multimux` program."
-standards = "see multimux"
-what = "The `multimux` program now lives in the `multimux` crate; this crate depends on it with the same `tls`/`whip`/`whep` features so that an update keeps working."
-crates_io = true
-lifecycle = "active"
-
 [crate.media-doctor]
 domain = "servers"
 summary = "Media diagnostics: lint-style TS checks, HLS/DASH/fMP4/CMAF validation, optional Prometheus endpoint and CLI."

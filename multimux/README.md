@@ -12,7 +12,7 @@ cargo install multimux
 multimux --rtsp rtsp://cam.local/stream --name cam1
 ```
 
-Flags, config files and examples: [the program's guide](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PROGRAM.md). It replaces `cargo install multimux-cli`; if that is installed, `cargo uninstall multimux-cli` first, since cargo does not overwrite the binary of another package.
+Flags, config files and examples: [the program's guide](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PROGRAM.md).
 
 ## Quickstart
 

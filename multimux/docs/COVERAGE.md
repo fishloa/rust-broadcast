@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux)
 [![docs.rs](https://img.shields.io/docsrs/multimux)](https://docs.rs/multimux)
 
-Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven network ingest transports (RTSP, RTP, TS over UDP, TS over HTTP, HLS pull, DASH pull, Smooth pull, RTMP, WHIP, DASH-IF ingest, SRT), a file, or a `Custom` plug-in, and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate; the `multimux` binary is `multimux-cli`.
+Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven network ingest transports (RTSP, RTP, TS over UDP, TS over HTTP, HLS pull, DASH pull, Smooth pull, RTMP, WHIP, DASH-IF ingest, SRT), a file, or a `Custom` plug-in, and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate with the `multimux` program (feature `cli`).
 
 ```text
   RTSP   ─┐                                          ┌─▶  LL-HLS   (media.m3u8 + parts, fMP4)
@@ -144,7 +144,7 @@ let config: Config = serde_json::from_str(json).unwrap();
 assert!(config.validate().is_err(), "unauthenticated non-loopback RTMP needs allow_open_ingest");
 ```
 
-From the shell (the `multimux` binary from `multimux-cli`):
+From the shell (the `multimux` program, `cargo install multimux`):
 
 ```bash
 multimux --rtsp rtsp://cam.local/stream --name cam1     # one camera
@@ -899,7 +899,7 @@ One ingest architecture for every input: `media-plane`'s `Dialer` (the inputs th
 
 ## Related crates
 
-`multimux-cli` (the `multimux` binary). Built on `transmux` (depayload, segmentation, DASH and Smooth packaging), `media-plane` (ingest drivers, `Trunk`, egress shapes), `hls-runtime` (LL-HLS origin and HLS pull), `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `webrtc-runtime` (features `whip`, `whep`), `broadcast-auth`, `broadcast-hls`, `container-probe` (file input detection) and `rtp-packet`.
+The `multimux` program (feature `cli`). Built on `transmux` (depayload, segmentation, DASH and Smooth packaging), `media-plane` (ingest drivers, `Trunk`, egress shapes), `hls-runtime` (LL-HLS origin and HLS pull), `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `webrtc-runtime` (features `whip`, `whep`), `broadcast-auth`, `broadcast-hls`, `container-probe` (file input detection) and `rtp-packet`.
 
 ## MSRV and licence
 

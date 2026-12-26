@@ -817,7 +817,7 @@ def _check4_publish_order(
 
     # `in_degree[d]` counts how many crates DEPEND ON `d`, so Kahn's algorithm
     # above starts from the crates nobody depends on (media-doctor,
-    # multimux-cli, …) and walks DOWN to the foundation. That is the reverse of
+    # multimux, …) and walks DOWN to the foundation. That is the reverse of
     # a publish order: `cargo publish` requires every dependency to be on the
     # index already, so `broadcast-common` must go FIRST, not last.
     #

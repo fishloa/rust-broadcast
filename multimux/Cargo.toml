@@ -272,7 +272,7 @@ rcgen            = { version = "0.14", default-features = false, features = ["ri
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }
-# Captures the log lines of the damage-log tests (already in the lock through multimux-cli).
+# Captures the log lines of the damage-log tests.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 workspace-guards = { path = "../workspace-guards" }
 # Issue #4057: `tests/file_memory.rs` proves TS file playout holds a bounded

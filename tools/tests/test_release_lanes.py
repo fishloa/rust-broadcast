@@ -311,7 +311,7 @@ def test_package_check_workflow_is_manual_only_and_runs_the_package_step():
         "**(d) Yank vs patch-republish.**",
         "**(e) Rate limits and the three-tag rule.**",
         "Published-dependency consistency",
-        "attach-binaries.yml -f tag=multimux-cli-v0.11.0",
+        "attach-binaries.yml -f tag=media-doctor-v0.11.0",
         "zenith-tv",
         "axis-origin",
         "migration-notes-downstream.md",

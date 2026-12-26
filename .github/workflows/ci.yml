@@ -705,7 +705,7 @@ jobs:
       # listed here so neither can quietly become a lie again.
       #
       # Deliberately NOT here (they genuinely require `std`, verified):
-      # `dvb-ci-runtime`, `multimux`, `multimux-cli`, `dvb-tools`,
+      # `dvb-ci-runtime`, `multimux`, `dvb-tools`,
       # `dvb-stream`.
       # `webrtc-runtime` left the list at W1 (SP2.2): its WHIP/WHEP core is `std` (`http`/`headers`).
       - name: Build each library crate for bare-metal (no_std)
