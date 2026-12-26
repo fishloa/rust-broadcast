@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Reading a document no longer copies every namespace declaration in scope for every element. The declarations the model keeps (`scoped_namespaces`, the prefix and namespace of foreign attributes and unknown elements) are bounded by `XmlLimits::max_namespace_ratio`; past it the document is refused with `Error::TooLarge` naming `namespace_bytes` (#5214).
+- Reading a document no longer copies every namespace declaration in scope for every element. The declarations the model keeps (`scoped_namespaces`, the prefix and namespace of foreign attributes and unknown elements) are bounded by `XmlLimits::max_namespace_ratio` and `namespace_floor_bytes`; past it the document is refused with `Error::TooLarge` naming `namespace_bytes` (#5214).
 
 ### Fixed
 

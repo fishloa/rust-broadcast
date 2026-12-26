@@ -9,7 +9,7 @@
 ### Added
 
 - `xml_reader::ScopedReader` (feature `xml`): the pull reader under the tree and the pull parsers. It resolves each namespace declaration once and shares it (`ScopedAttribute::namespace`, `PrefixBinding`) instead of copying it for every name, as `xml_chars::{namespace_of, read_event, read_attributes}` do; those keep their signatures and now document that cost.
-- `XmlLimits::max_namespace_ratio` and `with_max_namespace_ratio`: the most namespace text copied into a result, as a multiple of the document's length (32 for `Embedded`, 64 for the others). `XmlLimit::NamespaceBytes`, `XmlBudget::for_document` and `XmlBudget::admit_namespace` enforce it.
+- `XmlLimits::max_namespace_ratio` and `with_max_namespace_ratio`: the most namespace text copied into a result, as a multiple of the document's length (32 for `Embedded`, 64 for the others). `XmlLimits::namespace_floor_bytes` and `with_namespace_floor_bytes`: what is allowed however short the document (1 MiB for `Embedded`, 4 MiB for the others), so a short document with many vendor namespaces is read in full. `XmlLimit::NamespaceBytes`, `XmlBudget::for_document` and `XmlBudget::admit_namespace` enforce it.
 - `xml::Namespace::keeps_uri` (default `true`): an owner that never reads the URI of a namespace it recognises returns `false`, and `ns_uri` is then `None` and costs nothing.
 
 ## [15.3.0] - 2026-12-17
