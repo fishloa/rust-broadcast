@@ -500,18 +500,23 @@ pub async fn supervise_driver<F, Fut>(
         }
         let reached_live = route_handle.health() == HealthState::Live;
 
+        let described = result
+            .as_ref()
+            .err()
+            .map(|e| route_handle.describe_source_error(e))
+            .unwrap_or_default();
         match &result {
             Ok(()) if reached_live => tracing::info!("ingest ended after being live"),
             Ok(()) => {
                 attempt_no += 1;
                 tracing::warn!(attempt = attempt_no, "ended before ever becoming live");
             }
-            Err(e) if reached_live => tracing::warn!(error = %e, "pipeline stopped"),
+            Err(_) if reached_live => tracing::warn!(error = %described, "pipeline stopped"),
             Err(e) => {
                 attempt_no += 1;
-                route_handle.fail_source(e);
+                route_handle.fail_source(&described);
                 record_source_failure(&name, e);
-                tracing::warn!(error = %e, attempt = attempt_no, "failed to connect");
+                tracing::warn!(error = %described, attempt = attempt_no, "failed to connect");
             }
         }
 
@@ -539,7 +544,7 @@ pub async fn supervise_driver<F, Fut>(
                 || consecutive_auth_failures > MAX_AUTH_ATTEMPTS_BEFORE_PERMANENT
             {
                 tracing::error!(
-                    error = %e,
+                    error = %described,
                     attempts = attempt_no,
                     "permanent failure — giving up, not retrying (issue #957)"
                 );

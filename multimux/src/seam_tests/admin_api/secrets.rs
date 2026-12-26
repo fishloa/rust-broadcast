@@ -203,3 +203,168 @@ fn the_params_of_a_plug_in_are_hidden_and_refused_when_sent_back() {
         assert!(told.to_string().contains("in place of a secret"), "{told}");
     }
 }
+
+const TOKEN_ELSEWHERE: &str = "T0KEN";
+
+/// A server for HTTP and RTSP whose answer is the first segment of the path.
+async fn failing_server() -> SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (addr, listener) = bind_tcp();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = socket.read_u8().await else {
+                        return;
+                    };
+                    request.push(byte);
+                }
+                let request = String::from_utf8_lossy(&request).into_owned();
+                let has = |answer: &str| request.contains(&format!("/{answer}/"));
+                let rtsp = request.contains(" RTSP/1.0");
+                let elsewhere = if rtsp { "rtsp" } else { "http" };
+                let (status, header, body) = if has("denied") {
+                    (
+                        "401 Unauthorized",
+                        "WWW-Authenticate: Basic realm=\"x\"".into(),
+                        "",
+                    )
+                } else if has("absent") {
+                    ("404 Not Found", "X-None: 1".to_string(), "")
+                } else if has("moved") {
+                    let to =
+                        format!("{elsewhere}://127.0.0.1:1/{TOKEN_ELSEWHERE}?s={TOKEN_ELSEWHERE}");
+                    ("302 Found", format!("Location: {to}"), "")
+                } else {
+                    ("200 OK", "Content-Type: video/mp2t".into(), "cut short")
+                };
+                let length = if body.is_empty() { 0 } else { 100_000 };
+                let cseq = request.lines().find(|line| line.starts_with("CSeq:"));
+                let answer = format!(
+                    "{} {status}\r\n{}\r\n{header}\r\nContent-Length: {length}\r\n\r\n{body}",
+                    if rtsp { "RTSP/1.0" } else { "HTTP/1.1" },
+                    cseq.unwrap_or("X-Http: 1"),
+                );
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+/// #5276: the reason a source fails is shown and logged; `reqwest` writes the
+/// whole URL into its text, the target of a redirect included.
+#[tokio::test]
+async fn the_reason_a_source_fails_shows_no_secret() {
+    let (log, _guard) = crate::source::damage_log_tests::capture();
+    let server = failing_server().await;
+    let admin = Admin::start().await;
+    let kinds = ["rtsp", "ts_http", "hls_pull", "dash_pull", "smooth_pull"];
+    let cases = ["refused", "denied", "absent", "moved", "broken"];
+    let mut routes = Vec::new();
+    for kind in kinds {
+        for case in cases {
+            let scheme = if kind == "rtsp" { "rtsp" } else { "http" };
+            let at = match case {
+                "refused" => "127.0.0.1:1".to_string(),
+                _ => server.to_string(),
+            };
+            let url = format!("{scheme}://u:S3CRET@{at}/{case}/S3CRET?t=S3CRET");
+            let name = format!("{kind}-{case}");
+            let input = json!({"type": kind, "url": url});
+            let (status, created) = admin.add(&name, &input, &json!(["llhls"])).await;
+            assert_eq!(status, 201, "{created}");
+            routes.push(name);
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let shown = admin.get("/admin/routes").await;
+        let lines = log.all_lines().join("\n");
+        for text in [&shown, &lines] {
+            for secret in [SECRET, TOKEN_ELSEWHERE] {
+                let line = text.lines().find(|line| line.contains(secret));
+                assert!(line.is_none(), "{line:?}");
+            }
+        }
+        let all: Vec<Value> = serde_json::from_str(&shown).expect("JSON");
+        // These two pulls ask again for a list that breaks off without a word.
+        let quiet = ["hls_pull-broken", "dash_pull-broken"];
+        let told = |name: &String| {
+            let route = all.iter().find(|r| r["name"] == name.as_str());
+            route.is_some_and(|r| r["source_error"].is_string())
+                || lines
+                    .lines()
+                    .any(|l| l.contains(&format!("route={name}")) && l.contains("cause="))
+        };
+        let silent: Vec<&String> = routes
+            .iter()
+            .filter(|name| !told(name) && !quiet.contains(&name.as_str()))
+            .collect();
+        if silent.is_empty() {
+            let error = |name: &str| {
+                let route = all.iter().find(|r| r["name"] == name).expect("route");
+                route["source_error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            for name in ["rtsp-refused", "ts_http-refused"] {
+                let error = error(name);
+                assert!(error.contains("127.0.0.1:1"), "{error}");
+                assert!(error.contains("refused"), "{error}");
+            }
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{silent:?}\n{lines}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The inputs whose secrets are no part of a URL, and a plug-in's.
+#[test]
+fn every_input_names_its_secrets() {
+    for (input, secret) in [
+        (
+            json!({"type": "rtsp", "url": "rtsp://h/x", "auth": {"username": "S3CRET", "password": "S3CRET"}}),
+            SECRET,
+        ),
+        (
+            json!({"type": "ts_http", "url": "http://h/x", "auth": {"bearer_token": "S3CRET"}}),
+            SECRET,
+        ),
+        (
+            json!({"type": "rtmp", "listen": "127.0.0.1:1", "app": "live", "stream_key": "S3CRET"}),
+            SECRET,
+        ),
+        (
+            json!({"type": "srt", "remote": "127.0.0.1:1", "stream_id": "S3CRET"}),
+            SECRET,
+        ),
+        (
+            json!({"type": "srt", "remote": "127.0.0.1:1", "passphrase": "S3CRET-S3CRET"}),
+            "S3CRET-S3CRET",
+        ),
+        (
+            json!({"type": "custom", "type_tag": "x", "params": {"a": ["x://u:S3CRET@h/S3CRET"]}}),
+            SECRET,
+        ),
+        (
+            json!({"type": "custom", "type_tag": "x", "params": {"key": "S3CRET"}}),
+            SECRET,
+        ),
+    ] {
+        let spec: crate::config::InputSpec = serde_json::from_value(input).expect("an input");
+        let shown = spec
+            .secrets()
+            .scrub(&format!("127.0.0.1:1 refused {secret}"));
+        assert!(!shown.contains(SECRET), "{spec:?}: {shown}");
+        assert!(shown.starts_with("127.0.0.1:1 refused"), "{shown}");
+    }
+}

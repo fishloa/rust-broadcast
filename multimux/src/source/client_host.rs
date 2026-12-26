@@ -194,7 +194,7 @@ pub(crate) fn http_client_with(
     if let Some(timeout) = connect_timeout {
         builder = builder.connect_timeout(timeout);
     }
-    builder.build().map_err(|e| e.to_string())
+    builder.build().map_err(crate::redact::http_error)
 }
 
 /// Events handed to the driver between two yields to the runtime, so a large queued burst cannot
@@ -1212,7 +1212,7 @@ async fn fetch(request: reqwest::RequestBuilder, conn: ConnId, tx: mpsc::Sender<
     let response = match request.send().await {
         Ok(response) => response,
         Err(e) => {
-            let _ = tx.send(closed(Some(e.to_string()))).await;
+            let _ = tx.send(closed(Some(crate::redact::http_error(e)))).await;
             return;
         }
     };
@@ -1232,7 +1232,7 @@ async fn fetch(request: reqwest::RequestBuilder, conn: ConnId, tx: mpsc::Sender<
                 bytes: bytes.to_vec(),
             },
             Err(e) => {
-                let _ = tx.send(closed(Some(e.to_string()))).await;
+                let _ = tx.send(closed(Some(crate::redact::http_error(e)))).await;
                 return;
             }
         };

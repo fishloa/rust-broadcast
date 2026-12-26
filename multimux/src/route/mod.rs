@@ -2170,6 +2170,7 @@ pub struct RouteHandle {
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
     source_error: Mutex<Option<String>>,
+    source_secrets: crate::redact::SourceSecrets,
     /// Why each WHEP output that cannot listen now cannot, by its address.
     deaf_outputs: Mutex<BTreeMap<String, String>>,
     /// The archives that cannot be recorded into (see
@@ -2336,6 +2337,7 @@ impl RouteHandle {
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
             source_error: Mutex::new(None),
+            source_secrets: Default::default(),
             deaf_outputs: Mutex::new(BTreeMap::new()),
             archive_faults: Arc::default(),
             created_at: jiff::Timestamp::now(),
@@ -2621,8 +2623,20 @@ impl RouteHandle {
         self.source_error.lock().clone()
     }
 
-    pub(crate) fn fail_source(&self, error: &crate::MultimuxError) {
-        *self.source_error.lock() = Some(error.to_string());
+    /// Sets what no text about this route's source may show.
+    #[must_use]
+    pub(crate) fn with_source_secrets(mut self, secrets: crate::redact::SourceSecrets) -> Self {
+        self.source_secrets = secrets;
+        self
+    }
+
+    /// `error` of this route's source as it may be logged and shown.
+    pub(crate) fn describe_source_error(&self, error: &crate::MultimuxError) -> String {
+        self.source_secrets.scrub(&error.to_string())
+    }
+
+    pub(crate) fn fail_source(&self, described: &str) {
+        *self.source_error.lock() = Some(described.to_owned());
     }
 
     pub(crate) fn has_deaf_output(&self) -> bool {
