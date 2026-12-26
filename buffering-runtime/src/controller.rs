@@ -56,6 +56,11 @@ const TICKS_PER_US_I: i64 = TICKS_PER_US as i64;
 /// Fewest known tracks for a limiting track to be meaningful.
 const MIN_LIMITING_TRACKS: usize = 2;
 
+/// How often one fill starts over for a jump seen on a track itself: a stray end
+/// and the way back, on each of two tracks. A track that goes on alternating
+/// between two timelines does not put off the start any longer.
+const FILL_RESTARTS: u8 = 4;
+
 /// Signed lead in microseconds of `media_end` over `from` (PTS domain).
 fn lead_between(from: Clock27, media_end: Clock27) -> i64 {
     pcr_signed_distance(from.ticks(), media_end.ticks()) / TICKS_PER_US_I
@@ -105,6 +110,8 @@ pub struct BufferController {
     pcr_seen: bool,
     fed_media: bool,
     media_ref: Option<u32>,
+    /// Jumps found on a track itself since the last start or resume.
+    fill_restarts: u8,
     below_since: Option<Instant>,
     over_armed: bool,
     reported_target: u64,
@@ -153,6 +160,7 @@ impl BufferController {
             pcr_seen: false,
             fed_media: false,
             media_ref: None,
+            fill_restarts: 0,
             below_since: None,
             over_armed: true,
             reported_target: window_micros(cfg.policy.min),
@@ -313,6 +321,20 @@ impl BufferController {
         self.latest = now;
         self.jitter.anchor(now);
         self.tracks.make_room(track, self.cfg.track_silence_timeout);
+        if self
+            .tracks
+            .jumps(track, now, media_end, self.cfg.jitter.discontinuity)
+            && !self.pcr_seen
+            && self.fill_restarts < FILL_RESTARTS
+            && self.estimator_is_blind(track)
+        {
+            self.fill_restarts += 1;
+            if self.state == State::Playing {
+                self.rebaseline(now, true);
+            } else {
+                self.restart_pending_fill();
+            }
+        }
         let rules = self.step_rules();
         let Some(first) = self.tracks.deliver(track, now, media_end, rules) else {
             return;
@@ -333,6 +355,15 @@ impl BufferController {
             }
             Some(_) => {}
         }
+    }
+
+    /// Without a PCR, does nothing show the estimator a jump of `track`? No end is fed while a
+    /// registered track is waited for, nor while the followed track has reported only one.
+    fn estimator_is_blind(&self, track: u32) -> bool {
+        self.effective().is_none()
+            || self
+                .media_ref
+                .is_some_and(|r| r != track && self.tracks.reported_once(r))
     }
 
     /// A track taking over the PCR-less feed starts a fresh baseline: its
@@ -550,6 +581,7 @@ impl BufferController {
             self.returned_at = Some(now);
         }
         self.state = State::Playing;
+        self.fill_restarts = 0;
         self.fill_from = None;
         self.left_at = None;
         self.neutral_pause = false;
@@ -654,6 +686,24 @@ impl BufferController {
             }
             Hint::SyncLoss | Hint::PcrDiscontinuity => self.rebaseline(now, true),
         }
+    }
+
+    /// The timeline jumped while a registered track is still waited for and there is no PCR:
+    /// nothing feeds the estimator then. The fill starts over on the new timeline, the wait
+    /// goes on.
+    fn restart_pending_fill(&mut self) {
+        self.jitter.reset_baseline();
+        self.discontinuities = self.discontinuities.saturating_add(1);
+        self.tracks.restart_fill();
+        self.queue_start = None;
+        self.left_at = None;
+        self.fill_from = None;
+        if self.state == State::Starved {
+            self.state = State::Buffering;
+            self.reason = Reason::Discontinuity;
+            self.neutral_pause = true;
+        }
+        self.events.push(Event::Rebaselined);
     }
 
     fn rebaseline(&mut self, now: Instant, reset_jitter: bool) {
@@ -783,6 +833,7 @@ impl BufferController {
         self.pcr_seen = false;
         self.fed_media = false;
         self.media_ref = None;
+        self.fill_restarts = 0;
         self.below_since = None;
         self.over_armed = true;
         self.lead = 0;

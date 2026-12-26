@@ -96,6 +96,10 @@ pub const COALESCE: Duration = Duration::from_millis(1);
 /// window has closed, so two steps were measured.
 pub const LEARN_STEPS: u32 = 2;
 
+/// Short steps in a row after which a long one of the same track is a jump and
+/// not the spacing of a sparse track.
+const DENSE_STEPS: u8 = 2;
+
 /// Wrap-safe: is `a` strictly before `b`?
 fn before(a: Clock27, b: Clock27) -> bool {
     pcr_signed_distance(a.ticks(), b.ticks()) > 0
@@ -155,6 +159,11 @@ struct Track {
     windows: u32,
     /// Largest delivery step (microseconds) with hold and decay.
     gran: MaxHold,
+    /// Only one end was reported since the slot was (re)started.
+    single: bool,
+    /// Steps of the end in a row that were no longer than a jump, up to
+    /// [`DENSE_STEPS`]. A jump does not end the row.
+    short_steps: u8,
 }
 
 /// The reduction result.
@@ -322,6 +331,8 @@ impl TrackSet {
                         window_micros(self.gran_hold),
                         window_micros(self.gran_decay),
                     ),
+                    single: true,
+                    short_steps: 0,
                 });
                 self.v.len() - 1
             }
@@ -340,6 +351,52 @@ impl TrackSet {
         self.v.retain(|t| t.id != id);
     }
 
+    /// Does `end` leave the timeline of the last end of `id`? Only a track
+    /// known to be dense can tell.
+    pub(crate) fn jumps(
+        &mut self,
+        id: u32,
+        now: Instant,
+        end: Clock27,
+        discontinuity: Duration,
+    ) -> bool {
+        let Some(t) = self.v.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        let Some(last) = t.end else { return false };
+        let step = distance(last, end);
+        let allowed = if before(end, last) {
+            discontinuity
+        } else {
+            discontinuity.saturating_add(now.saturating_duration_since(t.seen_at))
+        };
+        let dense = t.short_steps >= DENSE_STEPS;
+        if step <= discontinuity {
+            t.short_steps = t.short_steps.saturating_add(1).min(DENSE_STEPS);
+        } else if !dense || step <= allowed {
+            t.short_steps = 0;
+        }
+        dense && step > allowed
+    }
+
+    /// Has `id` reported one end only?
+    pub(crate) fn reported_once(&self, id: u32) -> bool {
+        self.v
+            .iter()
+            .any(|t| t.id == id && t.end.is_some() && t.single)
+    }
+
+    /// Forget every end; who is waited for, and since when, stays.
+    pub(crate) fn restart_fill(&mut self) {
+        self.v.retain(|t| t.registered);
+        self.moved = false;
+        for t in &mut self.v {
+            t.end = None;
+            t.start = None;
+            t.step = None;
+        }
+    }
+
     /// Record a delivery. `None` when the track cap was hit; otherwise whether
     /// this was the track's first delivery since the last (re)start.
     pub(crate) fn deliver(
@@ -353,6 +410,7 @@ impl TrackSet {
         let near = rules.pcr.is_none_or(|p| distance(p, end) <= self.gran_hold);
         let t = self.slot(id, now)?;
         let first = t.end.is_none();
+        t.single = first;
         t.end = Some(end);
         let wait = now.saturating_duration_since(t.seen_at);
         if !first && !wait.is_zero() {
