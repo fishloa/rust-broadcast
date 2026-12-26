@@ -201,14 +201,19 @@ impl BitReader {
         if n == 0 {
             return Ok(0);
         }
-        let mut reader =
-            broadcast_core::bits::BitReader::starting_at(self.data.as_slice(), self.bit_pos)
-                .map_err(|_| self.short(n, what))?;
-        let val = reader
-            .read_bits(u32::try_from(n).map_err(|_| self.short(n, what))?, "val")
-            .map_err(|_| self.short(n, what))?;
-        self.bit_pos = reader.bits_read();
-        Ok(val)
+        let data = self.data.as_slice();
+        let mut value = 0u64;
+        let mut left = n;
+        while left > 0 {
+            let available = u8::BITS as usize - self.bit_pos % u8::BITS as usize;
+            let take = left.min(available);
+            let bits = (data[self.bit_pos / u8::BITS as usize] >> (available - take))
+                & (u8::MAX >> (u8::BITS as usize - take));
+            value = (value << take) | u64::from(bits);
+            self.bit_pos += take;
+            left -= take;
+        }
+        Ok(value)
     }
 
     /// Running out of data with `n` bits wanted from the current position:
