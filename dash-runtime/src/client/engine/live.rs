@@ -30,6 +30,7 @@ use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
 use crate::address::plan::SegmentRef;
+use crate::address::timeline::Restart;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
 use broadcast_net::url_ref;
@@ -99,6 +100,8 @@ struct Listed {
     until: Option<i128>,
 }
 
+type LaneRestarts = Vec<(SetClass, Option<u64>, Restart)>;
+
 /// How far a timeline runs behind the clock that `@availabilityStartTime`
 /// puts it on.
 #[derive(Clone, Copy)]
@@ -121,6 +124,8 @@ pub(super) struct Live {
     fetch_utc_us: Option<i128>,
     pub(super) reach: Reach,
     pub(super) astray: Option<Astray>,
+    /// Where the timeline of each lane went back, already followed.
+    restarts: LaneRestarts,
     lag: Option<Lag>,
 }
 
@@ -152,6 +157,7 @@ impl Live {
             fetch_utc_us: None,
             reach: Reach::default(),
             astray: None,
+            restarts: LaneRestarts::new(),
             lag: None,
         }
     }
@@ -1112,12 +1118,11 @@ impl DashClient {
     /// all lie before the last one requested, or have left the time-shift
     /// buffer by the clock.
     ///
-    /// An older copy of the MPD looks the same, so the client waits first, as
-    /// long as a copy can take to list the next segment: while the time-shift
-    /// buffer keeps that segment ([`Self::dispute_ends`]), or
-    /// [`DashConfig::max_doubt`] when the times listed were played before.
-    /// Any MPD with a segment to go on with ends the wait, and a list that
-    /// did not grow is never followed.
+    /// A list that itself goes back, with the media before and after, proves
+    /// it and is followed at once. Any other may be an older copy of the MPD,
+    /// which comes to the next segment by itself: it is followed only after
+    /// [`DashConfig::max_doubt`]. An MPD with a segment to go on with ends the
+    /// wait, and a list that did not grow is not followed.
     fn follow_timeline(&mut self, now: Instant, doubted_since: Instant) {
         let pi = self.issue;
         if self.alt.playing.is_some() || pi >= self.periods.len() || !self.period_open(pi, now) {
@@ -1130,8 +1135,11 @@ impl DashClient {
         let Some(live) = self.live.as_mut().filter(|l| l.ready) else {
             return;
         };
+        let lanes = &self.periods[pi].lanes;
+        let restarts = restarts_in(lanes, &live.restarts);
         let mut listed: Option<Listed> = None;
-        for lane in &self.periods[pi].lanes {
+        let mut proven = false;
+        for lane in lanes {
             let Some((rep, plan)) = lane.current().and_then(|r| Some((r, r.plan.as_ref()?))) else {
                 continue;
             };
@@ -1156,12 +1164,16 @@ impl DashClient {
             if let Some(next) = next.as_ref().filter(|_| !gone) {
                 if available_from(next).is_none_or(|f| f <= latest) {
                     live.astray = None;
+                    live.restarts = restarts;
                     return;
                 }
                 if live.lag.is_none() {
                     continue;
                 }
             }
+            proven |= plan
+                .restart()
+                .is_some_and(|r| !live.restarts.contains(&(lane.kind, lane.set_id, r)));
             listed = listed.max(Some(Listed { from, until }));
         }
         let Some(listed) = listed else {
@@ -1172,14 +1184,14 @@ impl DashClient {
             listed: listed.from,
         });
         astray.listed = astray.listed.min(listed.from);
-        let astray = *astray;
-        let behind = utc.saturating_sub(listed.from).saturating_abs();
-        let due = if behind > span_micros(self.dash.max_doubt) {
-            self.dispute_ends(astray.since)
-        } else {
-            astray.since.checked_add(self.dash.max_doubt)
-        };
-        if listed.from > astray.listed && due.is_some_and(|due| now >= due) {
+        let waited = astray
+            .since
+            .checked_add(self.dash.max_doubt)
+            .is_some_and(|due| now >= due);
+        if proven || (waited && listed.from > astray.listed) {
+            if let Some(live) = self.live.as_mut() {
+                live.restarts = restarts;
+            }
             self.start_on_timeline(utc, latest, listed);
         }
     }
@@ -2071,6 +2083,26 @@ impl DashClient {
         self.clear_requests();
         self.on_clock_ready(now);
     }
+}
+
+/// Where the list of each lane goes back now, else where it did in `known`.
+fn restarts_in(lanes: &[Lane], known: &LaneRestarts) -> LaneRestarts {
+    lanes
+        .iter()
+        .filter_map(|lane| {
+            let listed = lane
+                .current()
+                .and_then(|r| r.plan.as_ref()?.restart())
+                .map(|r| (lane.kind, lane.set_id, r));
+            let held = || {
+                known
+                    .iter()
+                    .find(|(kind, id, _)| *kind == lane.kind && *id == lane.set_id)
+                    .copied()
+            };
+            listed.or_else(held)
+        })
+        .collect()
 }
 
 fn available_from(segment: &SegmentRef) -> Option<i128> {

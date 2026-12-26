@@ -1,0 +1,177 @@
+//! A live packager whose media time goes back within one Period, or that gives a new Period the
+//! `@id` of the one before, behind edges that may serve older copies of its MPD (#5258).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use broadcast_net::failures::Failure;
+
+use super::synth::{MPD_URL, Pool};
+use super::world::{HttpReq, HttpResp, MICROS, Origin, Outcome, xs_datetime_ms};
+
+pub const UTC_URL: &str = "http://utc.test/xsdate";
+pub const SEGMENT_US: i64 = 2 * MICROS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    None,
+    /// The media time goes back by this many segments. `listed` keeps the segments before it in
+    /// the list, as Shaka Packager and nginx-rtmp do.
+    Back {
+        segments: i64,
+        listed: bool,
+    },
+    /// The old Period is replaced by a new one of the same `@id`.
+    SamePeriodId,
+}
+
+/// The segments answered, in order: `(audio, segment)`.
+pub type Served = Rc<RefCell<Vec<(bool, i64)>>>;
+
+pub struct GoesBack {
+    pub ast_us: i64,
+    pub window: i64,
+    /// The first segment after the change.
+    pub at: i64,
+    pub change: Change,
+    /// The first segment with the old media times again.
+    pub returns_at: i64,
+    /// How many segments each MPD answer in turn is behind.
+    pub behind: Vec<i64>,
+    /// From this segment on only the copies that are behind answer.
+    pub only_copies_from: i64,
+    /// From this segment on no MPD changes any more.
+    pub frozen_from: i64,
+    /// Whether a copy states its own `@publishTime`, not that of the MPD it copies.
+    pub stamped: bool,
+    pub served: Served,
+    pool: Pool,
+    mpds: usize,
+}
+
+impl GoesBack {
+    pub fn new(ast_us: i64, window: i64, at: i64, change: Change) -> Self {
+        Self {
+            ast_us,
+            window,
+            at,
+            change,
+            returns_at: i64::MAX,
+            behind: vec![0],
+            only_copies_from: i64::MAX,
+            frozen_from: i64::MAX,
+            stamped: false,
+            served: Served::default(),
+            pool: Pool::load(),
+            mpds: 0,
+        }
+    }
+
+    /// The media time of `segment`, in segments.
+    fn media_index(&self, segment: i64) -> i64 {
+        match self.change {
+            Change::Back { segments, .. } if (self.at..self.returns_at).contains(&segment) => {
+                segment - segments
+            }
+            Change::SamePeriodId if segment >= self.at => segment - self.at,
+            _ => segment,
+        }
+    }
+
+    fn listed(&self, complete: i64) -> core::ops::Range<i64> {
+        let first = (complete - self.window).max(0);
+        let changed = [self.returns_at, self.at]
+            .into_iter()
+            .find(|at| complete > *at);
+        match (self.change, changed) {
+            (Change::None | Change::Back { listed: true, .. }, _) | (_, None) => first..complete,
+            (_, Some(at)) => first.max(at)..complete,
+        }
+    }
+
+    fn mpd(&self, complete: i64, published: i64) -> String {
+        let listed = self.listed(complete);
+        let period_start = match self.change {
+            Change::SamePeriodId if complete > self.at => self.at * SEGMENT_US / MICROS,
+            _ => 0,
+        };
+        let set = |kind: &str, codecs: &str, timescale: i64| {
+            let d = SEGMENT_US / MICROS * timescale;
+            let entries: String = listed
+                .clone()
+                .map(|segment| format!(r#"<S t="{}" d="{d}"/>"#, self.media_index(segment) * d))
+                .collect();
+            format!(
+                r#"<AdaptationSet contentType="{kind}" mimeType="{kind}/mp4" segmentAlignment="true" startWithSAP="1"><SegmentTemplate timescale="{timescale}" media="seg/{kind}/$Time$.m4s" initialization="seg/{kind}/init.mp4"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate><Representation id="{kind}" codecs="{codecs}" bandwidth="62440"/></AdaptationSet>"#
+            )
+        };
+        format!(
+            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}" publishTime="{}" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S"><Period id="P0" start="PT{period_start}S">{}{}</Period><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
+            xs_datetime_ms(self.ast_us),
+            xs_datetime_ms(self.ast_us + published),
+            self.window * SEGMENT_US / MICROS,
+            set("video", "avc1.4d400d", 90_000),
+            set("audio", "mp4a.40.2", 48_000),
+        )
+    }
+
+    fn answer_mpd(&mut self, at_us: i64) -> HttpResp {
+        let complete = (at_us / SEGMENT_US).min(self.frozen_from);
+        let behind = if complete >= self.only_copies_from {
+            self.behind.iter().copied().max()
+        } else {
+            self.behind.get(self.mpds % self.behind.len()).copied()
+        }
+        .unwrap_or(0);
+        self.mpds += 1;
+        let copied = complete - behind;
+        let published = if self.stamped {
+            at_us
+        } else {
+            copied * SEGMENT_US
+        };
+        HttpResp::ok(self.mpd(copied, published).into_bytes())
+    }
+}
+
+impl Origin for GoesBack {
+    fn serve(&mut self, at_utc_us: i64, req: &HttpReq) -> Outcome {
+        if req.url == UTC_URL {
+            return Outcome::Resp(HttpResp::ok(xs_datetime_ms(at_utc_us).into_bytes()));
+        }
+        let at_us = at_utc_us - self.ast_us;
+        if req.url == MPD_URL {
+            return Outcome::Resp(self.answer_mpd(at_us));
+        }
+        let mut parts = req.url.rsplit('/');
+        let (Some(file), Some(kind)) = (parts.next(), parts.next()) else {
+            return Outcome::Fail(Failure::Transport);
+        };
+        let audio = kind == "audio";
+        let (init, media, timescale) = if audio {
+            (&self.pool.audio_init, &self.pool.audio, 48_000)
+        } else {
+            (&self.pool.video_init, &self.pool.video, 90_000)
+        };
+        if file == "init.mp4" {
+            return Outcome::Resp(HttpResp::ok(init.clone()));
+        }
+        let Some(time) = file
+            .strip_suffix(".m4s")
+            .and_then(|t| t.parse::<i64>().ok())
+        else {
+            return Outcome::Fail(Failure::Transport);
+        };
+        let index = time * MICROS / timescale / SEGMENT_US;
+        let complete = at_us / SEGMENT_US;
+        let segment = (0..complete).rev().find(|s| self.media_index(*s) == index);
+        match segment {
+            Some(segment) => {
+                self.served.borrow_mut().push((audio, segment));
+                let body = &media[segment as usize % media.len()];
+                Outcome::Resp(HttpResp::ok(body.clone()))
+            }
+            None => Outcome::Resp(HttpResp::status(404)),
+        }
+    }
+}

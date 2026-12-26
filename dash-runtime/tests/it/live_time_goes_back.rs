@@ -1,0 +1,230 @@
+//! A live presentation whose media time goes back within its Period, or whose Period `@id` is
+//! used again (#5258): it is followed within `DashConfig::max_doubt` with one discontinuity, and
+//! an older copy of the MPD is not.
+//!
+//! **Spec:** ISO/IEC 23009-1:2026 5.4.1 (`Period@id` and `Period@start` across MPD updates) and
+//! 5.3.9.6.1 (`S@t`).
+
+use crate::common;
+
+use common::scenario::AST_US;
+use common::synth::MPD_URL;
+use common::world::{MICROS, Sim, World};
+use dash_runtime::client::Output;
+use test_harness::dash::goes_back::{Change, GoesBack, SEGMENT_US, Served};
+
+const JOINED: i64 = 300;
+const CHANGED: i64 = JOINED + 20;
+const WINDOWS: [i64; 3] = [4, 30, 200];
+
+fn bound_s() -> i64 {
+    i64::try_from(test_harness::dash::dash_config().max_doubt.as_secs()).expect("small")
+}
+
+fn origin(window: i64, change: Change) -> GoesBack {
+    GoesBack::new(AST_US, window, CHANGED, change)
+}
+
+fn join(origin: GoesBack, segment: i64) -> (Sim, Served) {
+    let served = origin.served.clone();
+    let world = World::new(AST_US + segment * SEGMENT_US + 120_000);
+    let sim = Sim::new(
+        MPD_URL,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+        world,
+        Box::new(origin),
+    );
+    (sim, served)
+}
+
+fn discontinuities(sim: &Sim) -> usize {
+    sim.count(|o| matches!(o, Output::Discontinuity))
+}
+
+/// The longest time without a new segment, in seconds, over the next `seconds`.
+fn longest_stall(sim: &mut Sim, served: &Served, seconds: i64) -> i64 {
+    let (mut longest, mut waited, mut seen) = (0, 0, served.borrow().len());
+    for _ in 0..seconds {
+        sim.run_for(MICROS as u64);
+        let now = served.borrow().len();
+        waited = if now > seen { 0 } else { waited + 1 };
+        longest = longest.max(waited);
+        seen = now;
+    }
+    longest
+}
+
+fn assert_played_once_in_order(served: &Served, label: &str) {
+    for audio in [false, true] {
+        let played: Vec<i64> = served
+            .borrow()
+            .iter()
+            .filter(|(a, _)| *a == audio)
+            .map(|(_, segment)| *segment)
+            .collect();
+        assert!(
+            played.windows(2).all(|w| w[0] < w[1]),
+            "{label}: {played:?}"
+        );
+    }
+}
+
+fn last_played(served: &Served) -> i64 {
+    served
+        .borrow()
+        .iter()
+        .map(|(_, segment)| *segment)
+        .max()
+        .expect("a segment")
+}
+
+fn assert_at_the_edge(sim: &Sim, served: &Served, label: &str) {
+    let complete = (sim.world.true_utc() - AST_US) / SEGMENT_US;
+    let last = last_played(served);
+    assert!(complete - last <= 5, "{label}: {last} of {complete}");
+}
+
+#[test]
+fn a_timeline_that_goes_back_is_followed_within_the_bound() {
+    for window in WINDOWS {
+        for segments in [100, CHANGED] {
+            for listed in [false, true] {
+                let label = format!("window {window}, back {segments}, listed {listed}");
+                let (mut sim, served) =
+                    join(origin(window, Change::Back { segments, listed }), JOINED);
+                let stall = longest_stall(&mut sim, &served, 400);
+                println!("{label}: {stall} s without a segment");
+                let most = if listed { 20 } else { bound_s() + 10 };
+                assert!(stall <= most, "{label}: {stall} s");
+                assert_eq!(discontinuities(&sim), 1, "{label}");
+                assert_played_once_in_order(&served, &label);
+                assert_at_the_edge(&sim, &served, &label);
+                assert!(sim.fatal().is_none(), "{label}: {:?}", sim.fatal());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_client_that_joins_after_the_time_went_back_plays() {
+    for window in WINDOWS {
+        for listed in [false, true] {
+            let label = format!("window {window}, listed {listed}");
+            let change = Change::Back {
+                segments: 250,
+                listed,
+            };
+            let (mut sim, served) = join(origin(window, change), CHANGED + 2);
+            sim.run_for((bound_s() + 60) as u64 * MICROS as u64);
+            assert!(!served.borrow().is_empty(), "{label}: nothing played");
+            assert_played_once_in_order(&served, &label);
+            assert_at_the_edge(&sim, &served, &label);
+        }
+    }
+}
+
+#[test]
+fn a_timeline_that_returns_to_the_old_time_is_followed_too() {
+    for listed in [false, true] {
+        let label = format!("listed {listed}");
+        let change = Change::Back {
+            segments: 250,
+            listed,
+        };
+        let mut packager = origin(30, change);
+        packager.returns_at = CHANGED + 100;
+        let (mut sim, served) = join(packager, JOINED);
+        let stall = longest_stall(&mut sim, &served, 700);
+        println!("{label}: {stall} s without a segment");
+        assert!(stall <= bound_s() + 10, "{label}: {stall} s");
+        assert_played_once_in_order(&served, &label);
+        assert_at_the_edge(&sim, &served, &label);
+    }
+}
+
+#[test]
+fn a_period_id_used_again_plays_on() {
+    for window in WINDOWS {
+        let label = format!("window {window}");
+        let (mut sim, served) = join(origin(window, Change::SamePeriodId), JOINED);
+        let stall = longest_stall(&mut sim, &served, 300);
+        assert!(stall <= 10, "{label}: {stall} s");
+        assert_eq!(discontinuities(&sim), 1, "{label}");
+        assert_played_once_in_order(&served, &label);
+        assert_at_the_edge(&sim, &served, &label);
+    }
+}
+
+#[test]
+fn an_older_copy_of_the_mpd_is_not_followed() {
+    for window in [30, 200] {
+        for behind in [
+            vec![0, 3],
+            vec![0, 9, 9],
+            vec![1, 4, 20],
+            vec![0, 50],
+            vec![25],
+        ] {
+            for stamped in [false, true] {
+                for only_copies_from in [i64::MAX, CHANGED] {
+                    let label = format!(
+                        "window {window}, behind {behind:?}, stamped {stamped}, only copies {only_copies_from}"
+                    );
+                    let mut packager = origin(window, Change::None);
+                    packager.behind = behind.clone();
+                    packager.stamped = stamped;
+                    packager.only_copies_from = only_copies_from;
+                    let (mut sim, served) = join(packager, JOINED);
+                    sim.run_for(400 * MICROS as u64);
+                    assert_eq!(discontinuities(&sim), 0, "{label}");
+                    assert_played_once_in_order(&served, &label);
+                    let complete = (sim.world.true_utc() - AST_US) / SEGMENT_US;
+                    assert!(complete - last_played(&served) <= 60, "{label}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_copy_that_never_changes_is_not_followed() {
+    for behind in [vec![0], vec![5], vec![0, 0, 40]] {
+        let label = format!("behind {behind:?}");
+        let mut packager = origin(30, Change::None);
+        packager.behind = behind;
+        packager.stamped = true;
+        packager.frozen_from = CHANGED;
+        let (mut sim, served) = join(packager, JOINED);
+        sim.run_for(900 * MICROS as u64);
+        assert_eq!(discontinuities(&sim), 0, "{label}");
+        assert_played_once_in_order(&served, &label);
+    }
+}
+
+/// The edges are not all at the restart yet: some still answer with the MPD before it.
+#[test]
+fn a_restart_behind_edges_that_lag_is_followed_once() {
+    for listed in [false, true] {
+        for behind in [vec![0, 2], vec![0, 4, 9], vec![1, 3]] {
+            for stamped in [false, true] {
+                let label = format!("listed {listed}, behind {behind:?}, stamped {stamped}");
+                let mut packager = origin(
+                    30,
+                    Change::Back {
+                        segments: 250,
+                        listed,
+                    },
+                );
+                packager.behind = behind.clone();
+                packager.stamped = stamped;
+                let (mut sim, served) = join(packager, JOINED);
+                let stall = longest_stall(&mut sim, &served, 500);
+                println!("{label}: {stall} s without a segment");
+                assert!(stall <= bound_s() + 20, "{label}: {stall} s");
+                assert_eq!(discontinuities(&sim), 1, "{label}");
+                assert_played_once_in_order(&served, &label);
+            }
+        }
+    }
+}

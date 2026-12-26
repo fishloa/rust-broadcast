@@ -42,10 +42,11 @@ pub fn expand(
     let multi = &info.multi;
     let mut out = Vec::with_capacity(urls.len());
     if let Some(t) = timeline {
-        if t.len() != urls.len() as u64 {
+        let listed = t.len().saturating_add(t.dropped());
+        if listed != urls.len() as u64 {
             return Err(AddressError::ListTimelineMismatch {
                 urls: urls.len(),
-                segments: t.len(),
+                segments: listed,
             });
         }
     } else if multi.duration.is_none() && urls.len() > 1 {
@@ -55,7 +56,9 @@ pub fn expand(
         if entry.media.is_none() && entry.media_range.is_none() {
             return Err(AddressError::EmptySegmentUrl);
         }
-        let idx = i as u64;
+        let Some(idx) = (i as u64).checked_sub(timeline.map_or(0, TimelineIndex::dropped)) else {
+            continue;
+        };
         let (number, time, duration) = match timeline.and_then(|t| t.segment(idx)) {
             Some(seg) => (seg.partial_number, seg.time, seg.duration),
             None => {

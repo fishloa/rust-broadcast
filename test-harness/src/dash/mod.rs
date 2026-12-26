@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod goes_back;
 pub mod loopback;
 pub mod synth;
 pub mod world;
