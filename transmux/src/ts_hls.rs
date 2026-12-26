@@ -271,6 +271,9 @@ pub struct TsHlsTimings {
     pub catch_up_hold: Duration,
 }
 
+/// Added before the cut to whole ticks: `core` has no `f64::round`.
+const HALF_A_TICK: f64 = 0.5;
+
 struct StreamTrackState {
     /// A sample has been pushed: the decode clock is running.
     started: bool,
@@ -326,7 +329,7 @@ impl StreamTrackState {
     }
 
     fn ticks(&self, secs: f64) -> u64 {
-        (secs * f64::from(self.spec.timescale.get())).round() as u64
+        (secs * f64::from(self.spec.timescale.get()) + HALF_A_TICK) as u64
     }
 
     /// How many buffered samples start before `at_secs`, and the ticks they
