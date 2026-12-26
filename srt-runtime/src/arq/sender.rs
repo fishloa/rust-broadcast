@@ -127,6 +127,8 @@ pub struct Sender {
     /// from. A submitted packet carries its origin time, not the current one, so
     /// the timer is never started from it.
     ack_progress_at: Option<Instant>,
+    /// The highest acknowledged point the receiver has reported.
+    acked_to: Option<u32>,
     /// `RexmitCount` (`srt-livecc.md` L3267-3270): consecutive timeouts since
     /// the acknowledged point last moved, starting at one.
     rexmit_count: u32,
@@ -144,6 +146,7 @@ impl Sender {
             lookup_steps: 0,
             bounds,
             ack_progress_at: None,
+            acked_to: None,
             rexmit_count: 1,
         }
     }
@@ -494,8 +497,13 @@ impl Sender {
         {
             return None;
         }
+        let advanced = self
+            .acked_to
+            .is_none_or(|acked| seq::seq_gt(last_ack_seq.value(), acked));
+        if advanced {
+            self.acked_to = Some(last_ack_seq.value());
+        }
         // rule 8: every seq strictly before `last_ack_seq` is acknowledged.
-        let mut freed_any = false;
         while self
             .buffer
             .front()
@@ -503,10 +511,11 @@ impl Sender {
         {
             if let Some(freed) = self.buffer.pop_front() {
                 self.pending_retransmit.remove(&freed.seq); // rule 17
-                freed_any = true;
             }
         }
-        if freed_any {
+        // Also when nothing was freed: what this acknowledges may have been
+        // dropped as too late, and the path is alive all the same.
+        if advanced {
             self.restart_retransmit_timer(Some(now));
         }
         // rule 17: nothing more to purge — `on_nak` only ever queues a seq
