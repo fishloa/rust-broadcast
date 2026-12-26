@@ -117,7 +117,10 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
+mod recording;
+
 use parking_lot::{Mutex, RwLock};
+use recording::{ArchiveFaults, ArchiveUse};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -446,11 +449,11 @@ pub(crate) struct ProgramServing {
     /// under; `None` on a non-TS source.
     program_number: Option<u16>,
     /// Which archive of the route this program records into (issue #3950):
-    /// `None` for a program that is not recorded. Changes once, from the
+    /// `Unnamed` or `Withheld` for a program that is not recorded. Changes once, from the
     /// default archive to `<route>@<program_number>`, when an input without
     /// `dvb_service_id` turns out to carry several programs
     /// ([`Self::move_archive`]).
-    archive: Mutex<Option<crate::dvr::ProgramArchive>>,
+    archive: Mutex<ArchiveUse>,
     /// The archive this program moves to, taken over at its next archive
     /// poll.
     dvr_moving: Mutex<Option<ArchiveMove>>,
@@ -466,6 +469,9 @@ pub(crate) struct ProgramServing {
     dvr_final_polls: u8,
     /// The monotonic clock the recorder's period age is measured on.
     dvr_clock: crate::clock::SystemHostClock,
+    /// The faults of the route's archives, where a recorder that cannot be
+    /// created is reported.
+    archive_faults: Arc<ArchiveFaults>,
     /// Whether `dvr` still holds a recorder; cleared when a persist panic
     /// drops it.
     dvr_recording: std::sync::atomic::AtomicBool,
@@ -663,7 +669,7 @@ impl ProgramServing {
         route: &RouteHandle,
         params: SiblingParams,
         program: ProgramId,
-        archive: Option<crate::dvr::ProgramArchive>,
+        archive: ArchiveUse,
         previous: Option<&ProgramContinuation>,
         trunk: &Arc<Trunk>,
     ) -> (
@@ -672,15 +678,16 @@ impl ProgramServing {
         u8,
     ) {
         let route_name = route.name.as_str();
-        let dvr_config = route.recording_config().cloned();
-        if dvr_config.is_some() && archive.is_none() {
+        let dvr_config = route.dvr_config().cloned();
+        if dvr_config.is_some() && archive == ArchiveUse::Unnamed {
             tracing::warn!(
                 route = %route_name,
                 ?program,
                 "DVR: this program has no program_number to name its archive by; not recorded"
             );
         }
-        let described = dvr_config.as_ref().zip(archive).and_then(|(cfg, archive)| {
+        let recorded = dvr_config.as_ref().zip(archive.recorded());
+        let described = recorded.and_then(|(cfg, archive)| {
             describe_archive(
                 cfg,
                 route_name,
@@ -752,7 +759,7 @@ impl ProgramServing {
     fn new(
         program: ProgramId,
         program_number: Option<u16>,
-        archive: Option<crate::dvr::ProgramArchive>,
+        archive: ArchiveUse,
         trunk: Arc<Trunk>,
         route: &RouteHandle,
         epoch: dash_runtime::server::PresentationEpoch,
@@ -855,6 +862,7 @@ impl ProgramServing {
             fail_next_polls: std::sync::atomic::AtomicU32::new(0),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
+            archive_faults: Arc::clone(&route.archive_faults),
             dvr_recording: std::sync::atomic::AtomicBool::new(slot.is_some()),
             dvr_feed,
             dvr_final_polls,
@@ -1022,7 +1030,24 @@ impl ProgramServing {
 
     /// The archive this program records into, if any.
     pub(crate) fn archive(&self) -> Option<crate::dvr::ProgramArchive> {
-        *self.archive.lock()
+        self.archive.lock().recorded()
+    }
+
+    /// The archive this program records into, or would if it could be used.
+    fn named_archive(&self) -> Option<crate::dvr::ProgramArchive> {
+        self.archive.lock().named()
+    }
+
+    /// Whether this program waited for an archive that can be used now. It is
+    /// told once: the source is opened again, and the program that follows
+    /// this one is recorded.
+    fn stop_waiting(&self, faults: &ArchiveFaults) -> bool {
+        let mut archive = self.archive.lock();
+        let usable = archive.withheld().is_some_and(|a| !faults.blocks(a));
+        if usable {
+            *archive = ArchiveUse::Unnamed;
+        }
+        usable
     }
 
     /// Move this recording program from the default archive to `to`: the
@@ -1030,7 +1055,8 @@ impl ProgramServing {
     /// with a cursor taken now, so nothing closed from here on is missed, and
     /// the slot moves at the next archive poll, after a final poll of the
     /// current recorder; what was recorded in the default archive stays
-    /// there.
+    /// there. A program that is not recorded because its archive cannot be used
+    /// waits for `to` from now on ([`RouteHandle::retry_archives`]).
     fn move_archive(
         &self,
         to: crate::dvr::ProgramArchive,
@@ -1038,7 +1064,13 @@ impl ProgramServing {
         container: Container,
     ) {
         let mut archive = self.archive.lock();
-        if *archive == Some(to) || !self.dvr_recording.load(Ordering::SeqCst) {
+        if let Some(from) = archive.withheld() {
+            if from != to {
+                *archive = ArchiveUse::Withheld(to);
+            }
+            return;
+        }
+        if *archive == ArchiveUse::Recorded(to) || !self.dvr_recording.load(Ordering::SeqCst) {
             return;
         }
         let Some((name, config)) = describe_archive(
@@ -1056,7 +1088,7 @@ impl ProgramServing {
             config,
             cursor: self.trunk.subscribe_segments(),
         });
-        *archive = Some(to);
+        *archive = ArchiveUse::Recorded(to);
     }
 
     /// Finish this program's recorder and release its archive, pruned to its
@@ -1553,12 +1585,33 @@ impl ProgramServing {
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let before = || {};
         let report = slot.poll_guarded(now, Some(jiff::Timestamp::now()), before);
+        let failed = report.events.iter().find_map(|event| match event {
+            dvr_runtime::lifecycle::LifecycleEvent::CreationFailed { error } => {
+                Some(crate::dvr::creation_fault(slot.archive(), error))
+            }
+            _ => None,
+        });
         if report.verdict == dvr_runtime::lifecycle::Verdict::Stop {
             *dvr_guard = None;
             self.stop_recording();
         }
         drop(dvr_guard);
         self.record_dvr(report.events);
+        if let Some(fault) = failed {
+            self.withhold(fault);
+        }
+    }
+
+    /// No recorder can be created for this program: it waits for its archive.
+    fn withhold(&self, fault: String) {
+        self.dvr_moving.lock().take();
+        let mut archive = self.archive.lock();
+        if let Some(named) = archive.recorded() {
+            *archive = ArchiveUse::Withheld(named);
+            drop(archive);
+            self.archive_faults
+                .creation_failed(&self.route_name, named, fault);
+        }
     }
 
     /// Feed raw TS bytes to this program's DVR recorder for EIT p/f
@@ -1573,10 +1626,10 @@ impl ProgramServing {
     }
 }
 
-fn has_program_archive(floors: &crate::dvr::ArchiveFloors) -> bool {
-    floors
-        .keys()
-        .any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
+fn has_program_archive<'a>(
+    mut archives: impl Iterator<Item = &'a crate::dvr::ProgramArchive>,
+) -> bool {
+    archives.any(|archive| matches!(archive, crate::dvr::ProgramArchive::Program(_)))
 }
 
 /// An archive move queued by [`ProgramServing::move_archive`].
@@ -1664,11 +1717,7 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
                 "DVR could not act on an EIT programme change; retried on the next poll"
             );
         }
-        LifecycleEvent::CreationFailed { error } => tracing::error!(
-            route,
-            error = %error,
-            "DVR recorder creation failed; recording disabled for this program"
-        ),
+        LifecycleEvent::CreationFailed { .. } => {}
         LifecycleEvent::PollFailed { error } => tracing::error!(
             route,
             error = %error,
@@ -2089,8 +2138,11 @@ pub struct RouteHandle {
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
-    /// Why this route is not recorded (see [`Self::recording_error`]).
-    recording_error: Mutex<Option<String>>,
+    /// Why each WHEP output that cannot listen now cannot, by its address.
+    deaf_outputs: Mutex<BTreeMap<String, String>>,
+    /// The archives that cannot be recorded into (see
+    /// [`Self::recording_error`]).
+    archive_faults: Arc<ArchiveFaults>,
     created_at: jiff::Timestamp,
     /// Egress-resolvable `ProgramId -> Arc<ProgramServing>` registry:
     /// `media_plane::IngestDriver` mints one `Trunk` per program the instant
@@ -2251,7 +2303,8 @@ impl RouteHandle {
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
             output_error: Mutex::new(None),
-            recording_error: Mutex::new(None),
+            deaf_outputs: Mutex::new(BTreeMap::new()),
+            archive_faults: Arc::default(),
             created_at: jiff::Timestamp::now(),
             programs: RwLock::new(BTreeMap::new()),
             name: DEFAULT_ROUTE_NAME.to_string(),
@@ -2372,6 +2425,10 @@ impl RouteHandle {
             }
         }
         *self.archive_predecessors.lock() = parked;
+        old.archive_faults.replaced();
+        if old.dvr_config().is_some() {
+            self.archive_faults.publish(&self.name);
+        }
         if old.multi_program.load(Ordering::SeqCst) {
             self.multi_program.store(true, Ordering::SeqCst);
         }
@@ -2429,7 +2486,7 @@ impl RouteHandle {
             self.archive_predecessors.lock().values().cloned().collect();
         let mut shown = crate::dvr::ArchiveFloors::new();
         for serving in self.programs.read().values().chain(parked.iter()) {
-            if let Some(archive) = serving.archive() {
+            if let Some(archive) = serving.named_archive() {
                 let next =
                     u32::try_from(serving.ll_hls.next_media_sequence().value()).unwrap_or(u32::MAX);
                 let floor = shown.entry(archive).or_default();
@@ -2515,86 +2572,152 @@ impl RouteHandle {
         true
     }
 
-    /// The text of the typed error that failed this route's output, if any.
+    /// The text of the typed error that failed this route's output, if any,
+    /// and why a WHEP output cannot listen, while it cannot.
     pub fn output_error(&self) -> Option<String> {
-        self.output_error.lock().clone()
+        let failed = self.output_error.lock().clone();
+        let deaf = self.deaf_outputs.lock();
+        let all: Vec<String> = failed.into_iter().chain(deaf.values().cloned()).collect();
+        (!all.is_empty()).then(|| all.join("; "))
     }
 
-    /// Why this route is served but not recorded, when its DVR archive could
-    /// not be read as the route started; `None` once it could.
+    pub(crate) fn has_deaf_output(&self) -> bool {
+        !self.deaf_outputs.lock().is_empty()
+    }
+
+    /// A WHEP output listens on `listen`, or cannot.
+    #[cfg(feature = "whep")]
+    pub(crate) fn report_whep_listener(&self, listen: &str, error: Option<&std::io::Error>) {
+        let mut deaf = self.deaf_outputs.lock();
+        match error {
+            Some(error) => {
+                let why = format!("whep output cannot listen on {listen}: {error}");
+                deaf.insert(listen.to_string(), why);
+            }
+            None => {
+                deaf.remove(listen);
+            }
+        }
+        self.set_whep_listening(listen, error.is_none());
+    }
+
+    /// The WHEP output on `listen` stopped.
+    #[cfg(feature = "whep")]
+    pub(crate) fn whep_listener_ended(&self, listen: &str) {
+        self.deaf_outputs.lock().remove(listen);
+        self.set_whep_listening(listen, false);
+    }
+
+    #[cfg(feature = "whep")]
+    fn set_whep_listening(&self, listen: &str, listening: bool) {
+        metrics::gauge!(
+            crate::prometheus::WHEP_LISTENING,
+            "route" => self.name.clone(),
+            "listen" => listen.to_string()
+        )
+        .set(if listening { 1.0 } else { 0.0 });
+    }
+
+    /// Why this route, or a program of it, is served but not recorded: each
+    /// DVR archive that could not be read as the route started, by name
+    /// (`<route>` or `<route>@<program_number>`), and each one no recorder can
+    /// be created for while it runs; `None` once all can be used.
     ///
-    /// Without the archive its last sequence number is unknown, and recording
-    /// from a guess could reuse numbers it holds. The archive is not touched.
-    /// It is read again while the route runs, and the source is opened again
-    /// when that succeeds, so the recording starts above what the archive
-    /// holds.
+    /// Without its archive a program's last sequence number is unknown, and
+    /// recording from a guess could reuse numbers it holds. The archive is not
+    /// touched, and the route's other programs are recorded. It is read again
+    /// while the route runs, and the source is opened again when that succeeds
+    /// for a program of the input, so the recording starts above what the
+    /// archive holds.
     pub fn recording_error(&self) -> Option<String> {
-        self.recording_error.lock().clone()
+        self.archive_faults.describe()
+    }
+
+    pub(crate) fn has_unreadable_archive(&self) -> bool {
+        self.archive_faults.kinds().0
+    }
+
+    pub(crate) fn has_uncreatable_recorder(&self) -> bool {
+        self.archive_faults.kinds().1
     }
 
     /// Take what the route found of its archives; before the first program.
     #[must_use]
     pub(crate) fn with_archive_start(self, start: crate::dvr::ArchiveStart) -> Self {
-        let route = self.with_archive_floors(start.floors);
-        if route.dvr_config().is_some() {
-            route.set_archive_unreadable(false);
+        if self.dvr_config().is_some() {
+            self.archive_faults.read_all(&self.name, &start);
         }
-        if let Some(fault) = &start.fault {
-            route.suspend_recording(fault);
+        if has_program_archive(start.faults.keys()) {
+            self.multi_program.store(true, Ordering::SeqCst);
         }
-        route
+        self.with_archive_floors(start.floors)
     }
 
-    fn set_archive_unreadable(&self, unreadable: bool) {
-        metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => self.name.clone())
-            .set(if unreadable { 1.0 } else { 0.0 });
-    }
-
-    fn suspend_recording(&self, fault: &crate::MultimuxError) {
-        self.set_archive_unreadable(true);
-        let fault = fault.to_string();
-        let known = self.recording_error.lock().replace(fault.clone());
-        if known.as_ref() != Some(&fault) {
-            tracing::error!(
-                route = %self.name,
-                error = %fault,
-                "DVR archive cannot be read: the route is served and NOT recorded; the archive \
-                 is left as it is and read again until it can be"
-            );
-        }
-    }
-
-    /// Read the archives again. Returns whether they could be read: programs
-    /// published from then on number above them and are recorded.
-    pub(crate) async fn retry_archive(&self) -> bool {
+    /// Try the archives that cannot be recorded into again. Returns whether the
+    /// source is to be opened again: a program that is not recorded could be
+    /// now, numbered above its archive.
+    pub(crate) async fn retry_archives(&self) -> bool {
         let Some(config) = self.dvr_config() else {
             return false;
         };
-        match crate::dvr::archive_seq_floors(config, &self.name, self.container).await {
-            Ok(floors) => {
-                if has_program_archive(&floors) {
-                    self.multi_program.store(true, Ordering::SeqCst);
-                }
-                {
-                    let mut known = self.archive_floors.lock();
-                    let merged = crate::dvr::merge_floors(floors, &known);
-                    *known = merged;
-                }
-                *self.recording_error.lock() = None;
-                self.set_archive_unreadable(false);
-                true
+        let faults = &self.archive_faults;
+        let read = match faults.untouchable() {
+            None => crate::dvr::read_archives(config, &self.name, self.container).await,
+            Some(unreadable) => {
+                let retry = crate::dvr::ArchiveRetry {
+                    unreadable,
+                    uncreatable: faults.uncreatable(),
+                    known: self.known_archives(),
+                };
+                crate::dvr::read_archives_again(config, &self.name, self.container, retry).await
             }
-            Err(fault) => {
-                self.suspend_recording(&fault);
-                false
+        };
+        match read {
+            Ok(start) => {
+                self.raise_archive_floors(&start.floors);
+                faults.read_again(&self.name, &start);
+            }
+            Err(error) => {
+                tracing::error!(route = %self.name, %error, "DVR archives could not be read again");
             }
         }
+        self.programs
+            .read()
+            .values()
+            .filter(|serving| serving.stop_waiting(faults))
+            .count()
+            > 0
     }
 
-    /// [`Self::dvr_config`], while programs of this route are to be recorded.
-    fn recording_config(&self) -> Option<&crate::dvr::DvrConfig> {
-        self.dvr_config()
-            .filter(|_| self.recording_error.lock().is_none())
+    /// The archives this route has seen numbers of, or has a recorder for.
+    fn known_archives(&self) -> std::collections::BTreeSet<crate::dvr::ProgramArchive> {
+        let recorded: Vec<_> = self
+            .programs
+            .read()
+            .values()
+            .filter_map(|serving| serving.archive())
+            .collect();
+        self.archive_floors
+            .lock()
+            .iter()
+            .filter(|(_, floor)| **floor > 0)
+            .map(|(archive, _)| *archive)
+            .chain(recorded)
+            .collect()
+    }
+
+    fn raise_archive_floors(&self, floors: &crate::dvr::ArchiveFloors) {
+        if has_program_archive(floors.keys()) {
+            self.multi_program.store(true, Ordering::SeqCst);
+        }
+        let mut known = self.archive_floors.lock();
+        let merged = crate::dvr::merge_floors(floors.clone(), &known);
+        *known = merged;
+    }
+
+    /// Waits until an archive of this route cannot be recorded into.
+    pub(crate) async fn archive_fault(&self) {
+        self.archive_faults.wait().await;
     }
 
     /// Attach DVR config to this route (issue #746) — a consuming builder,
@@ -2623,13 +2746,13 @@ impl RouteHandle {
 
     /// Start each program's Media Sequence Numbers above its floor, the
     /// highest sequence number that program's DVR archive already holds (see
-    /// `crate::dvr::archive_seq_floors`). Without it a process restart
+    /// `crate::dvr::read_archives`). Without it a process restart
     /// renumbers from `1` while the archive and any HTTP cache still hold the
     /// previous process's `1..=N` for different media (audit r07-C5/C2, issue
     /// #1083). A program with no floor starts above `0`.
     #[must_use]
     pub(crate) fn with_archive_floors(mut self, floors: crate::dvr::ArchiveFloors) -> Self {
-        if has_program_archive(&floors) {
+        if has_program_archive(floors.keys()) {
             *self.multi_program.get_mut() = true;
         }
         *self.archive_floors.get_mut() = floors;
@@ -2838,6 +2961,7 @@ impl RouteHandle {
         let dvr = self.dvr_config()?;
         let known = archive == crate::dvr::ProgramArchive::Default
             || self.archive_floors.lock().contains_key(&archive)
+            || self.archive_faults.names(archive)
             || self.archive_predecessors.lock().contains_key(&archive)
             || self
                 .programs
@@ -2940,7 +3064,7 @@ impl RouteHandle {
         };
         for (id, other) in programs {
             if *id != program
-                && other.archive() == Some(crate::dvr::ProgramArchive::Default)
+                && other.named_archive() == Some(crate::dvr::ProgramArchive::Default)
                 && let Some(number) = other.program_number
             {
                 other.move_archive(
@@ -3045,15 +3169,19 @@ impl RouteHandle {
             }
         }
         let multi_program = self.multi_program.load(Ordering::SeqCst);
-        let archive = match self.recording_error() {
-            Some(_) => None,
-            None => {
-                crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program)
-            }
-        };
-        let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
+        let archive =
+            crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program)
+                .map_or(ArchiveUse::Unnamed, |archive| {
+                    if self.archive_faults.blocks(archive) {
+                        ArchiveUse::Withheld(archive)
+                    } else {
+                        ArchiveUse::Recorded(archive)
+                    }
+                });
+        let archive_predecessor =
+            self.take_archive_predecessor(&programs, program, archive.recorded());
         let archive_floors = [
-            u64::from(self.archive_floor(archive)),
+            u64::from(self.archive_floor(archive.named())),
             u64::from(self.archive_floor(program_number.map(crate::dvr::ProgramArchive::Program))),
         ];
         let archive_predecessor_next = archive_predecessor
@@ -3113,7 +3241,7 @@ impl RouteHandle {
         }
         if let Some(displaced) = displaced
             && let Some(displaced_archive) = displaced.archive()
-            && archive != Some(displaced_archive)
+            && archive != ArchiveUse::Recorded(displaced_archive)
             && displaced.dvr_recording.load(Ordering::SeqCst)
         {
             self.archive_predecessors
@@ -3662,13 +3790,15 @@ impl RouteHandle {
         servings.extend(std::mem::take(&mut *self.archive_predecessors.lock()).into_values());
         let name = self.name.clone();
         let container = self.container;
-        let readable = self.recording_error().is_none();
+        let unreadable = self.archive_faults.untouchable();
         let finish = move || {
             for serving in &servings {
                 serving.retire_recorder();
             }
-            if readable {
-                crate::dvr::prune_family(&config, &name, container);
+            if let Some(unreadable) = unreadable {
+                crate::dvr::prune_family(&config, &name, container, &|archive| {
+                    unreadable.contains(&archive)
+                });
             }
         };
         if let Err(e) = tokio::task::spawn_blocking(finish).await {

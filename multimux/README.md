@@ -45,7 +45,7 @@ Support: `error`, `registry`, `prometheus`, `redact`.
 
 ## Features
 
-`tls` (default) for `rtsps://` sources and push targets; `whip` for WHIP ingest.
+`tls` (default) for `rtsps://` sources and push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them; `whip` for WHIP ingest.
 
 ## Spec citations
 

@@ -26,6 +26,9 @@ struct Key {
 enum Shape {
     /// No object.
     Leaf,
+    /// A string that names a file or a directory, or may:
+    /// `super::check_route_paths` confines it.
+    Path,
     /// A string that is a secret or may hold one.
     Secret,
     /// A plug-in scheme's own configuration, which only its factory reads.
@@ -51,6 +54,10 @@ const fn key(name: &'static str, shape: Shape) -> Key {
 
 const fn leaf(name: &'static str) -> Key {
     key(name, Shape::Leaf)
+}
+
+const fn path(name: &'static str) -> Key {
+    key(name, Shape::Path)
 }
 
 const fn secret(name: &'static str) -> Key {
@@ -111,11 +118,14 @@ const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
 const INPUT: Shape = Shape::Tagged {
     tag: TYPE_TAG,
     variants: &[
-        ("rtsp", PULL_KEYS),
+        (
+            "rtsp",
+            &[&[secret("url"), key("auth", INPUT_AUTH)], RTSPS_TLS],
+        ),
         (
             "rtp",
             &[
-                &[leaf("addr"), leaf("sdp"), leaf("multicast_group")],
+                &[leaf("addr"), path("sdp"), leaf("multicast_group")],
                 UDP_SOCKET,
             ],
         ),
@@ -177,7 +187,7 @@ const INPUT: Shape = Shape::Tagged {
             ],
         ),
         (CUSTOM, PLUGIN_KEYS),
-        ("file", &[&[leaf("path"), leaf("loop")]]),
+        ("file", &[&[path("path"), leaf("loop")]]),
     ],
 };
 
@@ -215,8 +225,10 @@ const PACER: Key = key(
 
 const CLIENT_CERTIFICATE: Key = key(
     "client_certificate",
-    Shape::Object(&[&[leaf("certificate_pem_file"), leaf("private_key_pem_file")]]),
+    Shape::Object(&[&[path("certificate_pem_file"), path("private_key_pem_file")]]),
 );
+
+const RTSPS_TLS: &[Key] = &[path("ca_certificate_pem_file"), CLIENT_CERTIFICATE];
 
 const OUTPUT: Shape = Shape::Named(&[&[
     leaf("llhls"),
@@ -227,7 +239,7 @@ const OUTPUT: Shape = Shape::Named(&[&[
     leaf("catchup"),
     key(SRT_PUSH, Shape::Object(&[PUSH, UDP_SOCKET])),
     key("rtmp_push", Shape::Object(&[PUSH])),
-    key("rtsp_push", Shape::Object(&[PUSH, &[PACER]])),
+    key("rtsp_push", Shape::Object(&[PUSH, &[PACER], RTSPS_TLS])),
     key(
         "udp_push",
         Shape::Object(&[PUSH, UDP_SOCKET, &[leaf("datagram_packets"), PACER]]),
@@ -261,7 +273,7 @@ const AUDIO_TRACK: Shape = Shape::Named(&[&[leaf("index"), leaf("track_id")]]);
 
 const DVR: Shape = Shape::Object(&[&[
     leaf("enabled"),
-    leaf("archive_root"),
+    path("archive_root"),
     leaf("period_duration_secs"),
     leaf("retention_periods"),
     leaf("retention_bytes"),
@@ -367,7 +379,7 @@ const CONFIG: Shape = Shape::Object(&[&[
         Shape::Object(&[&[
             leaf("bind"),
             key("auth", OUTPUT_AUTH),
-            leaf("allowed_roots"),
+            path("allowed_roots"),
         ]]),
     ),
     leaf("allow_open_ingest"),
@@ -458,7 +470,7 @@ impl Shape {
         }
         let scalar = !json.is_object() && !json.is_array();
         match self {
-            Shape::Leaf | Shape::Plugin => None,
+            Shape::Leaf | Shape::Path | Shape::Plugin => None,
             Shape::Secret => (!json.is_string()).then(|| "a string".to_string()),
             Shape::List(_) => (!json.is_array()).then(|| "a list".to_string()),
             Shape::Object(_) | Shape::Tagged { .. } | Shape::Forms(_) => {
@@ -482,7 +494,9 @@ impl Shape {
     fn object<'a>(&self, json: &'a Value) -> Option<Object<'a>> {
         let map = json.as_object()?;
         let (keys, tag, variant) = match self {
-            Shape::Leaf | Shape::Secret | Shape::Plugin | Shape::List(_) => return None,
+            Shape::Leaf | Shape::Path | Shape::Secret | Shape::Plugin | Shape::List(_) => {
+                return None;
+            }
             Shape::Object(keys) | Shape::Named(keys) => (*keys, None, None),
             Shape::Tagged { tag, variants } => {
                 let named = map.get(*tag)?.as_str()?;
