@@ -785,6 +785,26 @@ impl AnySegmenter {
         }
     }
 
+    /// Take the tracks that are not in `keep` out of a running TS-HLS
+    /// segmenter. Returns whether it is left without video, so that the next
+    /// video track has to start on a random-access point.
+    fn retain_tracks(&mut self, keep: &[TrackSpec]) -> bool {
+        let AnySegmenter::Ts(seg) = self else {
+            return false;
+        };
+        let gone: Vec<TrackId> = seg
+            .tracks()
+            .map(|t| t.track_id)
+            .filter(|id| !keep.iter().any(|k| k.track_id == *id))
+            .collect();
+        for track_id in gone {
+            if let Err(e) = seg.remove_track(track_id) {
+                tracing::warn!(error = %e, %track_id, "TS-HLS segmenter kept a removed track");
+            }
+        }
+        !seg.tracks().any(|t| t.config.is_video())
+    }
+
     /// Apply a changed track spec in place (issue #1425). fMP4 cannot, and
     /// reports `Unknown` so the caller keeps its rebuild path.
     fn update_track(
@@ -938,7 +958,7 @@ pub struct ProgramSegmenter {
     reported_break: bool,
     /// The segments that breaks opened, each until its first part is queued.
     opened_by_break: BTreeSet<u32>,
-    /// Set when an fMP4 rebuild re-armed [`Self::start_gate_open`] mid-stream:
+    /// Set when a track change re-armed [`Self::start_gate_open`] mid-stream:
     /// the gate then holds back only video, so audio that is not part of the
     /// change keeps flowing.
     gate_video_only: bool,
@@ -1338,18 +1358,15 @@ impl ProgramSegmenter {
         Some(sample)
     }
 
-    fn rearm_start_gate(&mut self, fmp4: bool) {
+    fn rearm_start_gate(&mut self, video_only: bool) {
         self.start_gate_open = false;
         self.start_gate_dropped = 0;
         self.start_gate_video_dropped = 0;
         self.start_gate_opened_logged = false;
-        if fmp4 {
-            self.gate_video_only = true;
-        } else {
-            self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
-            self.idr_hold.clear();
-            self.idr_hold_bytes = 0;
-        }
+        self.gate_video_only = video_only;
+        self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
+        self.idr_hold.clear();
+        self.idr_hold_bytes = 0;
     }
 
     /// Start this run's media timeline where `route_handle` says `program`'s
@@ -1916,8 +1933,11 @@ impl ProgramSegmenter {
     /// Keep `sample` for the IDR-fallback replay: collection starts at the
     /// first non-IDR sync sample of a video track and takes every sample after
     /// it, so the replay opens on the oldest random-access point the wait saw.
+    /// Nothing is kept while the other tracks play on: a replay would be
+    /// behind them.
     fn hold_for_fallback(&mut self, is_video: bool, track_id: TrackId, sample: Sample) {
-        if self.idr_hold.is_empty() && !(is_video && sample.flags.is_sync) {
+        let replays = !self.gate_video_only;
+        if !replays || (self.idr_hold.is_empty() && !(is_video && sample.flags.is_sync)) {
             return;
         }
         self.idr_hold_bytes = self.idr_hold_bytes.saturating_add(sample.data.len());
@@ -1960,10 +1980,10 @@ impl ProgramSegmenter {
     /// [`Trunk::track_generation`] advancing past `self.track_generation`
     /// (issue #781).
     ///
-    /// For [`Container::MpegTs`], [`StreamingTsHlsSegmenter::add_track`]
-    /// admits new tracks into the running segmenter in place — the next
-    /// muxed segment carries them. Removals are handled by the trunk alone
-    /// (samples stop arriving for the removed track).
+    /// For [`Container::MpegTs`], the running segmenter changes its tracks in
+    /// place: [`StreamingTsHlsSegmenter::remove_track`] for each one the set
+    /// no longer has, then [`StreamingTsHlsSegmenter::add_track`] for each new
+    /// one. It is rebuilt only after a gap, or when it refuses a track.
     ///
     /// For [`Container::Fmp4`], [`LlHlsSegmenter`] has no `add_track` so
     /// the segmenter is rebuilt from the trunk's current track set. Rebuilding
@@ -2014,21 +2034,23 @@ impl ProgramSegmenter {
             return TrackChange::NoMuxableMedia;
         }
 
-        let mut any_admitted = false;
-        for spec in new_specs.iter().filter(|_| self.gap.is_none()) {
-            match self.seg.update_track(spec, events) {
-                Ok(transmux::UpdateTrackOutcome::Unchanged) => {}
-                Ok(transmux::UpdateTrackOutcome::Unknown) => {
-                    any_admitted |= self.seg.add_track(spec, events);
-                }
-                Ok(_) => any_admitted = true,
-                Err(_) => {
-                    any_admitted |= self.seg.add_track(spec, events);
-                }
+        let mut admitted = is_ts && self.gap.is_none();
+        if admitted {
+            let without_video = self.seg.retain_tracks(&new_specs);
+            for spec in &new_specs {
+                admitted &= match self.seg.update_track(spec, events) {
+                    Ok(transmux::UpdateTrackOutcome::Unknown) | Err(_) => {
+                        self.seg.add_track(spec, events)
+                    }
+                    Ok(_) => true,
+                };
+            }
+            if without_video && new_specs.iter().any(|t| t.config.is_video()) {
+                self.rearm_start_gate(self.start_gate_open || self.gate_video_only);
             }
         }
 
-        if matches!(self.config.container, Container::Fmp4) || !any_admitted {
+        if !admitted {
             let mut first_segment = None;
             // Rebuild the segmenter from the trunk's current complete
             // track set. The previous segmenter's buffered samples have
@@ -2122,8 +2144,8 @@ impl ProgramSegmenter {
                     }
                 }
                 Container::MpegTs => {
-                    // TS segmenter: the rebuild path. Should only be reached
-                    // if add_track failed on every new track (unusual).
+                    // TS segmenter: the rebuild path, after a gap or when a
+                    // track could not be admitted (unusual).
                     //
                     // Seeded from `self.segment_writer.next_sequence_number()`
                     // — same reasoning as `try_new`'s own Ts arm: the plain
