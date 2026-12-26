@@ -808,7 +808,8 @@ pub(crate) async fn finish_and_close<T: PushTransport>(
         .close_gracefully_within(remaining)
         .await
     {
-        let error = crate::redact::scrub_destination_secrets(&error.to_string(), url);
+        let error =
+            crate::redact::scrub_destination_secrets(&crate::error::with_causes(&error), url);
         tracing::warn!(error, "push close failed");
     }
 }
@@ -818,8 +819,8 @@ async fn write_held_tail<T: PushTransport>(
     deadline: tokio::time::Instant,
     url: &str,
 ) {
-    let scrub = |error: &dyn std::fmt::Display| {
-        crate::redact::scrub_destination_secrets(&error.to_string(), url)
+    let scrub = |error: &dyn std::error::Error| {
+        crate::redact::scrub_destination_secrets(&crate::error::with_causes(error), url)
     };
     match egress.finish() {
         Ok(()) => match tokio::time::timeout_at(deadline, egress.flush_transmit()).await {
@@ -935,8 +936,8 @@ async fn drive_push_counted<T: PushTransport>(
     let log_url = crate::redact::redact_destination(&url);
     // Transport errors may echo what they were asked to dial; scrub every
     // secret derived from the URL out of their text before logging.
-    let scrub = |err: &dyn std::fmt::Display| {
-        crate::redact::scrub_destination_secrets(&err.to_string(), &url)
+    let scrub = |err: &dyn std::error::Error| {
+        crate::redact::scrub_destination_secrets(&crate::error::with_causes(err), &url)
     };
     let metrics = PushMetrics::default();
     let mut session: PushSession<PushTransportEgress<T>> = PushSession::new();
