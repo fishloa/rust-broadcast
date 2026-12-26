@@ -11,7 +11,7 @@ use common::scenario::AST_US;
 use common::synth::MPD_URL;
 use common::world::{MICROS, Sim, World};
 use dash_runtime::client::Output;
-use test_harness::dash::goes_back::{Change, GoesBack, SEGMENT_US, Served};
+use test_harness::dash::goes_back::{Change, Fault, GoesBack, SEGMENT_US, Served};
 
 const JOINED: i64 = 300;
 const CHANGED: i64 = JOINED + 20;
@@ -251,4 +251,86 @@ fn a_period_listed_twice_is_entered_once() {
     assert_eq!(discontinuities(&sim), 0);
     assert_played_once_in_order(&served, "twice");
     assert_at_the_edge(&sim, &served, "twice");
+}
+
+#[test]
+fn a_malformed_list_is_not_a_restart() {
+    for fault in [
+        Fault::StrayZero,
+        Fault::Repeated,
+        Fault::Reversed,
+        Fault::Rotated,
+    ] {
+        for window in [6, 30] {
+            for malformed_for in [1, 100] {
+                let label = format!("{fault:?}, window {window}, for {malformed_for}");
+                let mut packager = origin(window, Change::None);
+                packager.stamped = true;
+                packager.malformed = Some((fault, CHANGED, CHANGED + malformed_for));
+                let (mut sim, served) = join(packager, JOINED);
+                let stall = longest_stall(&mut sim, &served, 300);
+                assert!(stall <= 6, "{label}: {stall} s");
+                assert_eq!(discontinuities(&sim), 0, "{label}");
+                assert_played_once_in_order(&served, &label);
+                assert_at_the_edge(&sim, &served, &label);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_source_that_loops_plays_on_in_every_round() {
+    for window in [4, 10, 60] {
+        for length in [12, 30] {
+            let label = format!("window {window}, a loop of {length}");
+            let (mut sim, served) = join(origin(window, Change::Loop(length)), JOINED);
+            let stall = longest_stall(&mut sim, &served, 400);
+            println!("{label}: {stall} s without a segment");
+            assert!(stall <= 20, "{label}: {stall} s");
+            assert_played_once_in_order(&served, &label);
+            assert_at_the_edge(&sim, &served, &label);
+        }
+    }
+}
+
+/// The edge that is up to date ends where playback did, so the one that lags is no restart.
+#[test]
+fn a_long_pause_with_an_edge_that_lags_further_is_waited_out() {
+    let mut packager = origin(200, Change::None);
+    packager.behind = vec![0, 70];
+    packager.stamped = true;
+    packager.pause = 75;
+    let (mut sim, served) = join(packager, JOINED);
+    sim.run_for(400 * MICROS as u64);
+    assert_eq!(discontinuities(&sim), 0);
+    assert_played_once_in_order(&served, "a pause");
+}
+
+/// The clock of the packager goes back too: the wait for the `publishTime` counts.
+#[test]
+fn a_restart_with_an_older_publish_time_is_one_wait() {
+    let change = Change::Back {
+        segments: 250,
+        listed: false,
+    };
+    let mut packager = origin(30, change);
+    packager.published_back = 3_600;
+    let (mut sim, served) = join(packager, JOINED);
+    let stall = longest_stall(&mut sim, &served, 400);
+    println!("{stall} s without a segment");
+    assert!(stall <= bound_s() + 10, "{stall} s");
+    assert_played_once_in_order(&served, "a clock gone back");
+}
+
+#[test]
+fn segments_listed_long_before_they_are_available_are_waited_for() {
+    let change = Change::Back {
+        segments: -100,
+        listed: true,
+    };
+    let (mut sim, served) = join(origin(200, change), JOINED);
+    sim.run_for(400 * MICROS as u64);
+    assert_eq!(discontinuities(&sim), 0);
+    assert_played_once_in_order(&served, "announced ahead");
+    assert!(last_played(&served) > CHANGED);
 }

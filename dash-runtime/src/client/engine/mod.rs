@@ -2280,7 +2280,10 @@ impl DashClient {
                 .map_err(|_| DropCause::UnusableUrl)?;
         let applies = params.includes("segment");
         let query = applies.then(|| params.query()).flatten();
-        let planned = plan_representation(mpd, at, &self.plan_options());
+        let planned = plan_representation(mpd, at, &self.plan_options().after_restart())
+            .ok()
+            .filter(|p| self.may_start_after(p.plan.restart()))
+            .map_or_else(|| plan_representation(mpd, at, &self.plan_options()), Ok);
         let init = Self::init_reference(mpd, at, &planned)?.ok_or(DropCause::NoInitialization)?;
         let (plan, index) = match planned {
             Ok(p) => {
@@ -3254,7 +3257,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return Ok(None);
         };
-        let planned = plan_representation(mpd, at, &PlanOptions::new(self.dash.address));
+        let planned = plan_representation(mpd, at, &self.plan_options().after_restart());
         let Some((reference, _)) = Self::init_reference(mpd, at, &planned)? else {
             return Ok(None);
         };

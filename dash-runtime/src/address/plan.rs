@@ -139,6 +139,8 @@ pub struct PlanInput<'a> {
     pub index: Option<(&'a SegmentIndexBox, u64)>,
     /// The caller's bound on a `SegmentTimeline`'s expanded segment count.
     pub max_timeline_segments: u64,
+    /// Read a `SegmentTimeline` that steps back from its last step on.
+    pub(crate) after_restart: bool,
 }
 
 impl<'a> PlanInput<'a> {
@@ -159,6 +161,7 @@ impl<'a> PlanInput<'a> {
             dynamic: None,
             index: None,
             max_timeline_segments,
+            after_restart: false,
         }
     }
 }
@@ -512,7 +515,7 @@ impl SegmentPlan {
         start_number: u64,
         end: Option<u64>,
     ) -> Result<TimelineIndex, AddressError> {
-        let build = if input.dynamic.is_some() {
+        let build = if input.after_restart {
             TimelineIndex::build_live
         } else {
             TimelineIndex::build

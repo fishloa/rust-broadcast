@@ -21,10 +21,24 @@ pub enum Change {
         segments: i64,
         listed: bool,
     },
+    /// The media time starts at 0 again every so many segments, all in one list.
+    Loop(i64),
     /// The old Period is replaced by a new one of the same `@id`.
     SamePeriodId,
     /// The same, with the old Period still listed until its segments leave the window.
     TwoPeriodsOfOneId,
+}
+
+/// What is wrong with a malformed list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A last segment at time 0 that does not exist.
+    StrayZero,
+    /// An earlier segment is listed again at the end.
+    Repeated,
+    Reversed,
+    /// The newest segments come first.
+    Rotated,
 }
 
 /// The segments answered, in order: `(audio, segment)`.
@@ -46,6 +60,13 @@ pub struct GoesBack {
     pub frozen_from: i64,
     /// Whether a copy states its own `@publishTime`, not that of the MPD it copies.
     pub stamped: bool,
+    /// The lists of the MPDs answered from the first of these segments until the second are
+    /// malformed, all of them or every second one.
+    pub malformed: Option<(Fault, i64, i64)>,
+    /// The packager makes no segment for this many, from [`Self::at`] on.
+    pub pause: i64,
+    /// How far `@publishTime` goes back at the change, in seconds.
+    pub published_back: i64,
     /// Whether every MPD lists its last Period twice.
     pub period_twice: bool,
     pub served: Served,
@@ -65,6 +86,9 @@ impl GoesBack {
             only_copies_from: i64::MAX,
             frozen_from: i64::MAX,
             stamped: false,
+            malformed: None,
+            pause: 0,
+            published_back: 0,
             period_twice: false,
             served: Served::default(),
             pool: Pool::load(),
@@ -78,11 +102,38 @@ impl GoesBack {
             Change::Back { segments, .. } if (self.at..self.returns_at).contains(&segment) => {
                 segment - segments
             }
+            Change::Loop(length) if segment >= self.at => (segment - self.at) % length,
             Change::SamePeriodId | Change::TwoPeriodsOfOneId if segment >= self.at => {
                 segment - self.at
             }
             _ => segment,
         }
+    }
+
+    fn complete(&self, at_us: i64) -> i64 {
+        let segments = at_us / SEGMENT_US;
+        if segments < self.at {
+            segments
+        } else {
+            (segments - self.pause).max(self.at)
+        }
+    }
+
+    /// The media times of a list, in segments.
+    fn times(&self, listed: core::ops::Range<i64>) -> Vec<i64> {
+        let last = listed.end - 1;
+        let mut times: Vec<i64> = listed.map(|segment| self.media_index(segment)).collect();
+        let faulty = |(_, from, until): &(Fault, i64, i64)| {
+            (*from..*until).contains(&last) && (until - from == 1 || last % 2 == 0)
+        };
+        match self.malformed.filter(faulty).map(|(fault, ..)| fault) {
+            Some(Fault::StrayZero) => times.push(0),
+            Some(Fault::Repeated) => times.push(times[times.len() / 2]),
+            Some(Fault::Reversed) => times.reverse(),
+            Some(Fault::Rotated) => times.rotate_right(2),
+            None => {}
+        }
+        times
     }
 
     fn listed(&self, complete: i64) -> core::ops::Range<i64> {
@@ -91,7 +142,9 @@ impl GoesBack {
             .into_iter()
             .find(|at| complete > *at);
         match (self.change, changed) {
-            (Change::None | Change::Back { listed: true, .. }, _) | (_, None) => first..complete,
+            (Change::None | Change::Loop(_) | Change::Back { listed: true, .. }, _) | (_, None) => {
+                first..complete
+            }
             (_, Some(at)) => first.max(at)..complete,
         }
     }
@@ -123,11 +176,12 @@ impl GoesBack {
     }
 
     fn period(&self, listed: core::ops::Range<i64>, start: i64, duration: &str) -> String {
+        let times = self.times(listed);
         let set = |kind: &str, codecs: &str, timescale: i64| {
             let d = SEGMENT_US / MICROS * timescale;
-            let entries: String = listed
-                .clone()
-                .map(|segment| format!(r#"<S t="{}" d="{d}"/>"#, self.media_index(segment) * d))
+            let entries: String = times
+                .iter()
+                .map(|time| format!(r#"<S t="{}" d="{d}"/>"#, time * d))
                 .collect();
             format!(
                 r#"<AdaptationSet contentType="{kind}" mimeType="{kind}/mp4" segmentAlignment="true" startWithSAP="1"><SegmentTemplate timescale="{timescale}" media="seg/{kind}/$Time$.m4s" initialization="seg/{kind}/init.mp4"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate><Representation id="{kind}" codecs="{codecs}" bandwidth="62440"/></AdaptationSet>"#
@@ -141,7 +195,7 @@ impl GoesBack {
     }
 
     fn answer_mpd(&mut self, at_us: i64) -> HttpResp {
-        let complete = (at_us / SEGMENT_US).min(self.frozen_from);
+        let complete = self.complete(at_us).min(self.frozen_from);
         let behind = if complete >= self.only_copies_from {
             self.behind.iter().copied().max()
         } else {
@@ -149,11 +203,15 @@ impl GoesBack {
         }
         .unwrap_or(0);
         self.mpds += 1;
-        let copied = complete - behind;
+        let copied = complete.min(self.complete(at_us - behind * SEGMENT_US));
         let published = if self.stamped {
             at_us
         } else {
-            copied * SEGMENT_US
+            at_us - behind * SEGMENT_US
+        } - if copied > self.at {
+            self.published_back * MICROS
+        } else {
+            0
         };
         HttpResp::ok(self.mpd(copied, published).into_bytes())
     }
@@ -188,7 +246,7 @@ impl Origin for GoesBack {
             return Outcome::Fail(Failure::Transport);
         };
         let index = time * MICROS / timescale / SEGMENT_US;
-        let complete = at_us / SEGMENT_US;
+        let complete = self.complete(at_us);
         let segment = (0..complete).rev().find(|s| self.media_index(*s) == index);
         match segment {
             Some(segment) => {
