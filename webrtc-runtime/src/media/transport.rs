@@ -249,10 +249,9 @@ fn stun_url(server: SocketAddr) -> String {
 /// only one of them needs tracking in practice when (as here, the default
 /// per §4.3) SRTP and SRTCP session keys share one master key:
 ///
-/// > when 2^48 SRTP packets or 2^31 SRTCP packets have been secured with
-/// > the same key (whichever occurs before), the key management MUST be
-/// > called to provide new master key(s) (previously stored and used keys
-/// > MUST NOT be used again), or the session MUST be terminated.
+/// Once 2^48 SRTP packets or 2^31 SRTCP packets are secured under one key,
+/// whichever comes first, key management must supply new master keys (old
+/// keys may not be reused) or the session must end.
 ///
 /// i.e. the *binding* limit is `min(2^48, 2^31) == 2^31`, always. This
 /// crate applies that single 2^31 figure as [`MediaTransport::needs_rekey`]'s
@@ -267,12 +266,10 @@ const MAXIMUM_LIFETIME_PACKETS: u64 = 1 << 31;
 
 /// RFC 5764 §5.2 ("Rehandshake and Rekey"):
 ///
-/// > Because of packet reordering, packets protected by the previous set
-/// > of keys can appear on the wire after the handshake has completed. To
-/// > compensate for this fact, receivers SHOULD maintain both sets of keys
-/// > for some time in order to be able to decrypt and verify older
-/// > packets. The keys should be maintained for the duration of the
-/// > maximum segment lifetime (MSL).
+/// Reordering can bring packets protected under the old keys onto the wire
+/// after a completed handshake, so receivers should hold both key sets for a
+/// while to decrypt and verify older packets; keys should be kept for one
+/// maximum segment lifetime (MSL).
 ///
 /// RFC 5764 does not itself give MSL a numeric value. This crate uses the
 /// same 2-minute figure RFC 793 §3.3 assumes for TCP's own MSL — the
@@ -763,8 +760,8 @@ pub struct DecryptedRtpExtension {
     /// or a single-purpose extension such as RFC 5285's predecessor uses
     /// (CVO video orientation, AV1 dependency descriptor, `mid`/`rid`).
     pub profile_id: u16,
-    /// The extension data, opaque at this layer (RFC 3550 §5.3.1: "the
-    /// actual format of the extension is specified by the profile").
+    /// The extension data, opaque at this layer (RFC 3550 §5.3.1 leaves the
+    /// extension's format to the profile).
     pub data: Bytes,
 }
 
@@ -2737,9 +2734,8 @@ type KeyMaterial<'a> = (&'a [u8], &'a [u8]);
 /// pairs a side reads inbound traffic with vs. writes outbound traffic
 /// with, given whether this side is the DTLS client.
 ///
-/// > the server MUST only use \[`client_write_*`\] keys to decrypt inbound
-/// > traffic ... the client MUST only use \[`server_write_*`\] keys to
-/// > decrypt inbound traffic
+/// the server decrypts inbound traffic only with the `client_write_*` keys;
+/// the client decrypts inbound traffic only with the `server_write_*` keys
 ///
 /// i.e. each side reads with the *other* side's write material and writes
 /// with its *own*. Returns `(read, write)`.

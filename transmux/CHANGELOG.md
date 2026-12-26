@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Documented: doc comments, changelogs and release notes state the rules of ITU-T H.222.0, RFC 8216bis and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
 - SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
@@ -2162,8 +2163,8 @@ Fixes for twelve security issues. Upgrade if transmux parses or encrypts untrust
   is either there for every sample or for none, and neither dropping the supplied
   values nor writing `0` for the gaps is acceptable. A `tfhd` that would carry
   both `default-base-is-moof` and an explicit `base_data_offset` is now
-  **accepted and preserved**: §8.8.7.1 says of `default-base-is-moof` "if
-  base-data-offset-present is 1, this flag is ignored", so such a box is
+  **accepted and preserved**: §8.8.7.1 has `default-base-is-moof` ignored when
+  base-data-offset-present is 1, so such a box is
   well-formed (merely redundant) and a parser must be liberal — it parses and
   re-serialises byte-identically rather than being rejected. A `trun`'s
   `version` is also derived: any negative
@@ -3271,8 +3272,8 @@ rewrite of `cenc_decrypt`'s remaining box walker (#1081).
   prefix, a declared length past the buffer) is skipped with a reason rather than passed on.
 - **`vpcC` boxes whose FullBox version is not 1 are now rejected outright** (#1080, audit
   r04-W44). The VP Codec ISO Media File Format Binding v1.0 declares
-  `FullBox('vpcC', version = 1, 0)` and states "Version 0 is deprecated and should not be
-  used" — it publishes no v0 syntax for the record. The parser previously accepted any
+  `FullBox('vpcC', version = 1, 0)` and deprecates version 0, publishing no v0
+  syntax for the record. The parser previously accepted any
   version and always read the v1 layout, so a **version-0 box (written by some early
   ffmpeg/libwebm muxers) parsed to wrong bit depth / chroma / colour values and was then
   re-serialized as v1**. Such boxes are now `Error::InvalidValue` on both parse and
@@ -3311,9 +3312,9 @@ rewrite of `cenc_decrypt`'s remaining box walker (#1081).
   the terminating `;` (or the whole malformed `&`-run) every iteration, so it is linear in the
   input rather than rescanning each `&`.
 - **`RtpPacketiser` now stamps each access unit's RTP timestamp with the sample's
-  `pts`, not its `dts`** (audit r04-W29). RFC 6184 §5.1: "The RTP timestamp is set
-  to the sampling timestamp of the content", and receivers "SHOULD use the RTP
-  timestamp for synchronizing the display process" — a *presentation* time. On a
+  `pts`, not its `dts`** (audit r04-W29). RFC 6184 §5.1 makes the RTP timestamp
+  the sampling instant, i.e. the presentation time, of the content, and has
+  receivers use it to synchronize the display process. On a
   B-frame stream the two differ substantially (`fixtures/ts/h264/high.ts`: 12 of
   its 15 samples), and stamping decode times made a receiver present frames in
   decode order at the wrong instants.
@@ -3448,8 +3449,8 @@ rewrite of `cenc_decrypt`'s remaining box walker (#1081).
   Dolby Atmos `dec3` (whose extension signalling lives in those reserved bytes) now survives a
   parse/serialize round trip instead of being dropped (#1079, audit r04-W6).
 - `ac3`'s `chanmap`->`chan_loc` derivation is corrected against ETSI TS 102 366 §E.1.3.1.8 / §F.6.2.13:
-  Table E.1.4 numbers its bits **MSB-first** ("bit 0 … is stored in the most significant bit of the
-  `chanmap` field"), so the previous `1 << n` test read every location mirrored. The `bsi()` walk
+  Table E.1.4 numbers its bits **MSB-first** (bit 0 sits in the most significant bit of
+  the `chanmap` field), so the previous `1 << n` test read every location mirrored. The `bsi()` walk
   also gates the programme-mix block on `strmtyp == 0x0` rather than "not a dependent stream", since
   `strmtyp == 0x2` is an AC-3-derived *independent* stream with no programme-mix block. Both tables
   and the `bsi()` structure are transcribed with clause citations in
@@ -3816,8 +3817,8 @@ shipping additive API as a patch.
   the self-initializing CMAF artifact each segment names (issue #870).
   Previously no `#EXT-X-MAP` was emitted at all — a real conformance gap
   caught by wiring Apple's `mediastreamvalidator` in as an independent
-  oracle over the packager's actual output ("Each fMP4 Segment in a Media
-  Playlist MUST have an EXT-X-MAP tag applied to it"), not by any of this
+  oracle over the packager's actual output (RFC 8216bis: every fMP4 segment of
+  a Media Playlist requires an `EXT-X-MAP` tag), not by any of this
   crate's own round-trip tests, which shared the same blind spot.
 
 ### Changed (BREAKING)
@@ -5147,11 +5148,10 @@ re-encrypted with colliding IVs; take the 0.20.0 IV semantics below.
   eviction-based bookkeeping was correct; the "fix" was not.** #629 diagnosed
   the header as reflecting the window's leading segment's discontinuity-count
   one cut too late, and changed it to stamp each segment's absolute count at
-  cut time. A pre-tag audit re-derived RFC 8216 §6.2.1's literal definition —
-  *"a segment's Discontinuity Sequence Number is the value of the
-  EXT-X-DISCONTINUITY-SEQUENCE tag (or zero if none) plus the number of
-  EXT-X-DISCONTINUITY tags in the Playlist preceding the URI line of the
-  segment"* — and found the "fix" double-counts: the inline `#EXT-X-
+  cut time. A pre-tag audit re-derived RFC 8216 §6.2.1's definition — a
+  segment's Discontinuity Sequence Number is the tag value, zero when there
+  is none, plus the count of `EXT-X-DISCONTINUITY` tags that come before the
+  segment's URI line in the Playlist — and found the "fix" double-counts: the inline `#EXT-X-
   DISCONTINUITY` tag rendered on a discontinuous segment (while it's still in
   the window) already accounts for that segment's boundary, so advancing the
   header *at the same time* makes every segment still sharing the window with

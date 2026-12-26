@@ -703,8 +703,8 @@ Security fix. Upgrade if you use `client::tokio_client::TokioClient` with
 
 ### Changed
 - `HlsOrigin`'s `_HLS_msn` abuse bound tightened from +4 to the spec's +2
-  (RFC 8216bis §6.2.5.2 SHOULD: "greater than the Media Sequence Number of
-  the last Media Segment in the current Playlist plus two").
+  (RFC 8216bis §6.2.5.2 SHOULD: a `_HLS_msn` in excess of the Media Sequence
+  Number of the current Playlist's last Media Segment plus two).
 - The client/origin engines parse and render HLS playlists via `broadcast-hls`
   directly instead of reaching through `transmux::hls` for it (issue #878).
   `Error::PlaylistParse` now wraps `broadcast_hls::Error` instead of

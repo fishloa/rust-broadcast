@@ -2,8 +2,8 @@
 //! (PDF pp. 32-37). See `private/specs-verified/dvb/dvb-ci/ci_plus/input-modules.md`.
 //!
 //! A Type 'B' input module presents a **ServiceGateway** (Generic Service
-//! Gateway) resource for **service-level** access. These calls are inherited by
-//! all network-specific gateway resources (e.g. [`super::broadcast_service_gateway`]).
+//! Gateway) resource reached at **service level**. All network-specific
+//! gateway resources inherit these calls (e.g. [`super::broadcast_service_gateway`]).
 //! The Generic Service Gateway is never instantiated on its own (Table 87 NOTE);
 //! its objects are modelled here so the network-specific gateways can route them.
 //!

@@ -1,5 +1,6 @@
-//! Stream Event Descriptor — ISO/IEC 13818-6 stream descriptor (tag 0x1A), the
-//! trigger HbbTV and MHP broadcasters send to fire an application event.
+//! Stream Event Descriptor — ISO/IEC 13818-6 stream descriptor (tag 0x1A):
+//! the trigger HbbTV and MHP broadcasters use to make an application event
+//! fire.
 //!
 //! ISO/IEC 13818-6 is not held. The layout rests on the BSD-2-Clause TSDuck
 //! source at commit `9b064e6a`

@@ -82,8 +82,7 @@ const PBKDF2_SALT_LEN: usize = 8;
 const IV_SALT_LEN: usize = 14;
 
 /// AES block size in bytes (FIPS 197) — also the AES-CTR counter width
-/// (§6.1.2: "The counter for AES-CTR is the size of the cipher's block, i.e.
-/// 128 bits").
+/// (§6.1.2 sets the AES-CTR counter to one cipher block, 128 bits).
 pub const AES_BLOCK_LEN: usize = 16;
 
 /// A key length not one of AES-128/192/256's 16/24/32 bytes (`KLen/4` ∈
@@ -125,8 +124,8 @@ pub fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &
 ///
 /// `salt` is the Key Material message's 128-bit `Salt` field; `klen` is the
 /// desired KEK length in bytes (16/24/32, matching the handshake's
-/// Encryption Field / the Key Material message's `KLen/4` — "the KEK has to
-/// be at least as long as the SEK", §6.1.4).
+/// Encryption Field / the Key Material message's `KLen/4` — §6.1.4 requires
+/// the KEK to be at least as long as the SEK).
 ///
 /// The KEK is returned in a [`Zeroizing`] buffer, wiped when dropped.
 ///

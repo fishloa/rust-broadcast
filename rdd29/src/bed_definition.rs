@@ -1,6 +1,6 @@
 //! `BedDefinition1` element — RDD 29:2019 §2.2/§4.3/§5.3.
 //!
-//! A Dolby Atmos "bed" is a collection of audio channels played back with a
+//! A Dolby Atmos "bed" is a group of audio channels rendered at a
 //! nominal location or function (e.g. "Left", "LFE"); this element lists the
 //! bed's channels and, for each, the [`crate::AudioDataDlc`] audio asset it
 //! points to.

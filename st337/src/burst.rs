@@ -41,8 +41,8 @@ pub const SYNC_WORD_PB: u16 = 0x4E1F;
 /// (§7.2.1/§7.2.4.2).
 pub const EXTENDED_DATA_TYPE_MARKER: u8 = 31;
 
-/// Maximum `length_code` (`Pd`) value in 16-bit mode: "from 0 to 65,535 bits
-/// in the 16-bit mode" (§7.2.5).
+/// Maximum `length_code` (`Pd`) value in 16-bit mode: 0 to 65,535 bits
+/// (§7.2.5).
 pub const MAX_LENGTH_CODE_BITS: u32 = 0xFFFF;
 
 /// Maximum `data_type` / `data_type_dependent` value — both 5-bit fields
@@ -169,9 +169,9 @@ pub struct ExtendedPreamble {
     /// (Table 6). This crate does not interpret the value.
     pub extended_data_type: u16,
     /// `Pf` — reserved (Table 6). Preserved verbatim on round-trip rather
-    /// than forced to zero: ST 337 §2's conformance notation defines
-    /// "reserved" as "not defined at this time... may be defined in the
-    /// future," not "must be zero," so silently zeroing it could corrupt a
+    /// than forced to zero: ST 337 §2's conformance notation calls a field
+    /// reserved when it is not defined yet and may be later, which is not the
+    /// same as requiring zero, so silently zeroing it could corrupt a
     /// real wire value from equipment using a not-yet-defined convention.
     pub reserved_pf: u16,
 }
@@ -213,9 +213,8 @@ pub struct BurstPreamble {
     pub data_stream_number: u8,
     /// `Pd` — `length_code`, the raw wire value: the number of **bits** in
     /// `burst_payload`, **plus** 32 when [`Self::extended`] is `Some` (`Pe`
-    /// and `Pf`'s bits are counted here too — §7.2.5/Table 6, "The
-    /// `length_code` shall indicate the length of the `burst_payload` in
-    /// bits"). Stored verbatim (not recomputed) so a parsed burst
+    /// and `Pf`'s bits are counted here too — §7.2.5/Table 6 has
+    /// `length_code` give the burst_payload length in bits). Stored verbatim (not recomputed) so a parsed burst
     /// re-serializes byte-identically even from an otherwise-unremarkable
     /// real capture; [`Burst::new`] computes it for you from a payload
     /// length.

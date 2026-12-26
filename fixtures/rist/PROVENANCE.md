@@ -143,9 +143,9 @@ committed file itself, not the pre-trim capture)
   - 6× Subtype=3 — RTT Echo Response (§5.2.6)
 - **0× Generic NACK (bitmask, `PT=205`, `FMT=1`, §5.3.2.1/RFC 4585 §6.2)** —
   this build of librist's Simple Profile implementation only emits the
-  Range-Based request type. TR-06-1 §4.2 permits this: "RIST senders shall
-  support both [request types]. RIST receivers may implement either one, or
-  both." librist's receiver-side choice is range-based only. **This fixture
+  Range-Based request type. TR-06-1 §4.2 permits this: RIST senders support
+  both request types, while a RIST receiver may implement either or both.
+  librist's receiver-side choice is range-based only. **This fixture
   therefore does not exercise Generic NACK parsing** — if `rist-runtime`
   needs a bitmask-format fixture too, it will need a different source (a
   RIST implementation that emits Generic NACK, or a hand-built wire-format

@@ -54,7 +54,7 @@ const COUNTING_DROP_UNSPECIFIED_NUMBERS: u8 = 6;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CountingType {
-    /// 0: no dropping of `n_frames` count values and no use of `time_offset_value`.
+    /// 0: `n_frames` count values are never dropped and `time_offset_value` is unused.
     NoDroppingNoOffset,
     /// 1: no dropping of `n_frames` count values.
     NoDropping,

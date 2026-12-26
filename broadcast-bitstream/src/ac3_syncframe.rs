@@ -43,10 +43,10 @@ const BYTES_PER_WORD: usize = 2;
 const BITS_PER_KILOBIT: u32 = 1000;
 
 /// Samples per AC-3/E-AC-3 audio block (`audblk()`) — ETSI TS 102 366 §3.1
-/// (Definitions): "audio block: set of 512 audio samples consisting of 256
-/// samples of the preceding audio block, and 256 new time samples. NOTE 1: A
-/// new audio block occurs every 256 audio samples." (Verified against the
-/// spec; excerpt appended to `private/specs-verified/mpeg/transmux/codec/ac3-syncframe.md`.)
+/// (Definitions): an audio block spans 512 samples, the 256 of the block
+/// before plus 256 new ones, so a new block starts every 256 samples
+/// (verified against the spec; excerpt appended to
+/// `private/specs-verified/mpeg/transmux/codec/ac3-syncframe.md`.)
 pub const SAMPLES_PER_AUDIO_BLOCK: u32 = 256;
 
 /// AC-3 blocks per syncframe — ETSI TS 102 366 §4.3.0 `syncframe()`:
@@ -54,14 +54,14 @@ pub const SAMPLES_PER_AUDIO_BLOCK: u32 = 256;
 const AC3_BLOCKS_PER_SYNCFRAME: u32 = 6;
 
 /// Samples per AC-3 syncframe: `AC3_BLOCKS_PER_SYNCFRAME` ×
-/// `SAMPLES_PER_AUDIO_BLOCK` = 1536 — stated directly in ETSI TS 102 366
-/// §7.2.1.2: "each AC-3 syncframe contains 1 536 samples of audio per
-/// channel" (excerpt appended to `private/specs-verified/mpeg/transmux/codec/ac3-syncframe.md`).
+/// `SAMPLES_PER_AUDIO_BLOCK` = 1536 — ETSI TS 102 366 §7.2.1.2 gives 1536
+/// audio samples per channel in an AC-3 syncframe (excerpt appended to
+/// `private/specs-verified/mpeg/transmux/codec/ac3-syncframe.md`).
 pub const AC3_SAMPLES_PER_SYNCFRAME: u32 = AC3_BLOCKS_PER_SYNCFRAME * SAMPLES_PER_AUDIO_BLOCK;
 
-/// Largest `bsid` of an AC-3 syncframe (ETSI TS 102 366 §4.4.2.1: "01000 (= 8)
-/// in this version ... values of bsid smaller than 8 will be used for versions
-/// of AC-3 which are backward compatible"); an E-AC-3 syncframe has `bsid`
+/// Largest `bsid` of an AC-3 syncframe (ETSI TS 102 366 §4.4.2.1: 8 means
+/// this version, and lower values serve the backward-compatible AC-3
+/// versions); an E-AC-3 syncframe has `bsid`
 /// 11..=16 (§E.1.3.1.6). Both put `bsid` at the same bit offset (40), so byte 5
 /// tells the two framings apart.
 const AC3_MAX_BSID: u8 = 8;
@@ -751,9 +751,8 @@ impl Ec3SyncframeInfo {
         let need = off + EAC3_SYNCFRAME_MIN_LEN;
         need_in(data, need, "E-AC-3 syncframe")?;
         // An AC-3 syncframe (bsid <= 8) is a valid independent substream 0 of an
-        // E-AC-3 bit stream: ETSI TS 102 366 §E.1.3.1.2 "If an AC-3 bit stream is
-        // present in the Enhanced AC-3 bit stream, then the AC-3 bit stream shall
-        // be treated as an independent substream assigned substream ID 0", and
+        // E-AC-3 bit stream: ETSI TS 102 366 §E.1.3.1.2 treats an AC-3 bit stream
+        // inside an Enhanced AC-3 stream as an independent substream with ID 0, and
         // Annex J.1.5.2.2 (CMAF) allows independent substream 0 of a stream with a
         // dependent substream to have bsid 6 or 8. Real 7.1 / Atmos streams carry
         // exactly that: an AC-3 core frame followed by a dependent E-AC-3 frame.
@@ -894,8 +893,8 @@ impl Ec3SyncframeInfo {
     /// **provably complete**: a following independent frame for a substreamid
     /// already seen was parsed, i.e. the next access unit has begun (the
     /// independent-frame-plus-dependents structure of ETSI TS 102 366 §E.1.3.1.2:
-    /// "Dependent substreams shall immediately follow the independent substream
-    /// with which they are associated", see `private/specs-verified/mpeg/transmux/codec/eac3-syncframe.md`).
+    /// dependent substreams come right after the independent substream they
+    /// belong to, see `private/specs-verified/mpeg/transmux/codec/eac3-syncframe.md`).
     /// `None` while the data may still be missing one of the
     /// AU's dependent frames (it ends at, or before, the data's end) — a
     /// `dec3` built then would silently drop the dependent substreams and
@@ -947,9 +946,9 @@ impl Ec3SyncframeInfo {
     /// The `bsmod` the *stream* signals for independent substream
     /// `substreamid`, searched over **every** CRC-valid frame in `data`
     /// (not only the first access unit's): the first one whose `infomdate` is
-    /// set. `dec3.bsmod` is "set to the same value as the bsmod field in the
-    /// independent substream", and `0` only "when the infomdate field in the
-    /// independent substream is set to '0'" (ETSI TS 102 366 §F.6.2.8), but an
+    /// set. `dec3.bsmod` copies the independent substream's `bsmod` field,
+    /// and is 0 only when that substream's `infomdate` field is 0
+    /// (ETSI TS 102 366 §F.6.2.8), but an
     /// encoder may send `infomdate` in some frames only, so one frame without it
     /// says nothing about the stream's mode (the real TNT audio-description
     /// track alternates, `bsmod` 2 with `infomdate` 1 / absent with 0). `None`
@@ -1116,10 +1115,9 @@ impl Ec3SplitFrame {
 /// concatenated into that access unit (Annex E §E.1.2.2 `bsi()`). Stops at the
 /// first bad sync word / truncated tail (mirrors [`split_ac3_syncframes`]).
 ///
-/// Frame length is `(frmsiz + 1) * 2` bytes — ETSI TS 102 366 §E.1.3.1.3:
-/// "The frmsiz field indicates a value one less than the overall size of the
-/// coded syncframe in 16-bit words" (excerpt appended to
-/// `private/specs-verified/mpeg/transmux/codec/eac3-syncframe.md`).
+/// Frame length is `(frmsiz + 1) * 2` bytes — ETSI TS 102 366 §E.1.3.1.3
+/// makes `frmsiz` one less than the coded syncframe's size in 16-bit words
+/// (excerpt appended to `private/specs-verified/mpeg/transmux/codec/eac3-syncframe.md`).
 ///
 /// A dependent-substream syncframe with no independent frame before it (an
 /// orphan: the payload starts on one, e.g. after a lost PES) is dropped, not
@@ -1150,9 +1148,9 @@ pub fn split_eac3_syncframes(payload: &[u8], findings: &mut Findings) -> Vec<Ec3
         let frame_bytes = &payload[off..off + len];
         if info.strmtyp == EAC3_STRMTYP_DEPENDENT {
             // A dependent substream is only meaningful with the independent
-            // substream it follows (ETSI TS 102 366 §E.1.3.1.2: "Dependent
-            // substreams shall immediately follow the independent substream
-            // with which they are associated"). One with no independent frame
+            // substream it follows (ETSI TS 102 366 §E.1.3.1.2: dependent
+            // substreams come right after their independent substream). One
+            // with no independent frame
             // before it (stream start, or the independent frame was lost) is
             // an orphan: it cannot be decoded and must not become an access
             // unit of its own, so it is dropped.
@@ -1715,8 +1713,8 @@ fn chan_loc_for_frame(f: &Ec3SyncframeInfo) -> u16 {
     };
     let mut loc: u16 = 0;
     for (chanmap_bit, loc_bit) in EAC3_CHANMAP_TO_CHAN_LOC {
-        // §E.1.3.1.8: "Bit 0, which indicates the presence of the left channel,
-        // is stored in the most significant bit of the chanmap field." Table
+        // §E.1.3.1.8: bit 0, the left channel's presence flag, sits in the most
+        // significant bit of the chanmap field. Table
         // E.1.4 numbers its bits MSB-first, while `chan_loc` (Table F.6.1)
         // numbers from *its* MSB as bit 8. The two tables therefore read in
         // opposite directions and cannot share one shift.

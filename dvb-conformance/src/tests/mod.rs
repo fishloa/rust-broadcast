@@ -272,9 +272,9 @@ fn make_pes_header_with_pts(stream_id: u8, pes_packet_length: u16) -> Vec<u8> {
         stream_id,
         (pes_packet_length >> 8) as u8,
         (pes_packet_length & 0xFF) as u8,
-        // Byte 6: marker bits '10' + PES_scrambling_control(00) +
-        //   PES_priority(0) + data_alignment_indicator(0) + copyright(0) +
-        //   original_or_copy(0) = 0b1000_0000 = 0x80
+        // Byte 6: leading `10` marker, then zero for PES_scrambling_control
+        //   (2 bits), PES_priority, data_alignment_indicator, copyright and
+        //   original_or_copy = 0b1000_0000 = 0x80
         0x80,
         // Byte 7: PTS_DTS_flags(10) + ESCR_flag(0) + ES_rate_flag(0) +
         //   DSM_trick_mode(0) + additional_copy_info(0) + PES_CRC(0) +

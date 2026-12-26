@@ -329,8 +329,8 @@ impl Serialize for SegmentTypeBox {
 
 /// Track Type Box (`ttyp`) — ISO/IEC 14496-12:2026 §8.3.5.
 ///
-/// "The payload of TrackTypeBox has the same syntax as the payload of
-/// FileTypeBox" (§8.3.5.1), so this wraps a [`FileTypeBox`] payload under the
+/// Its payload has the same syntax as the `FileTypeBox` payload (§8.3.5.1),
+/// so this wraps a [`FileTypeBox`] payload under the
 /// `ttyp` four-CC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

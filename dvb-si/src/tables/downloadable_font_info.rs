@@ -1,8 +1,8 @@
 //! Downloadable Font Information Section (DFIS) — ETSI EN 303 560 v1.1.1
 //! §5.3.2.3.1 (table_id 0x7C).
 //!
-//! The DFIS conveys download location and font metadata for a single font or
-//! font family. Sections of a Downloadable Font Information Table (DFIT) are
+//! A DFIS gives the download location and metadata of one font or font
+//! family. Sections of a Downloadable Font Information Table (DFIT) are
 //! carried together on one PID, signalled in the PMT by a `data_broadcast_id`
 //! descriptor with `data_broadcast_id` 0x000D (§5.3.2.3.1) — there is no
 //! well-known PID, so this module exports no `PID` constant (`dsmcc.rs` convention).
@@ -11,8 +11,8 @@
 //!
 //! EN 303 560 v1.1.1 §5.3.2.3.1 says `table_id` 0x4C — an acknowledged
 //! allocation accident: 0x4C was already the INT. EN 300 468 V1.19.1 Table 2
-//! NOTE 2 ("table_id 0x4C was previously accidentally assigned to both of
-//! these two DVB specifications, this has now been corrected") reassigns the
+//! NOTE 2 (0x4C had gone by mistake to both DVB specifications; that has
+//! since been fixed) reassigns the
 //! DFIS to **0x7C**, which is what [`TABLE_ID`] and the crate registry use.
 //!
 //! ## The 0x02 conditional (resolved against the PDF, pp. 30-31)
