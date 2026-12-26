@@ -22,6 +22,7 @@ Each ends with something that works; no knowledge of this repository is needed.
 | [GETTING-STARTED.md](GETTING-STARTED.md) | How do I write a first program with the libraries? |
 | [WHAT-TO-USE.md](WHAT-TO-USE.md) | Which crate or program do I use for my task? |
 | [PROTOCOLS.md](PROTOCOLS.md) | Which network protocols are there: client, server, encryption, what `multimux` takes and offers, what it was tested against? |
+| [multimux pages](../multimux/README.md) | The server that runs it all: [getting started](../multimux/docs/GETTING-STARTED.md), [configuration](../multimux/docs/CONFIGURATION.md), [inputs](../multimux/docs/INPUTS.md), [outputs](../multimux/docs/OUTPUTS.md), [security](../multimux/docs/SECURITY.md), [admin API](../multimux/docs/ADMIN-API.md), [recording](../multimux/docs/RECORDING.md), [production](../multimux/docs/PRODUCTION.md), [standards](../multimux/docs/STANDARDS.md). |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How do the crates fit together, and why do the engines open no sockets? |
 
 ## Looking things up

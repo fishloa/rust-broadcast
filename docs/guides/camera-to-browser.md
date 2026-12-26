@@ -32,8 +32,9 @@ INFO route{route=cam1}: media_plane::segmenter::program: start gate opened on fi
 ...
 ```
 
-The camera must send H.264 video; look for "codec" or "encoding" in its settings if
-it is set to H.265. `--bind 127.0.0.1:8080` keeps the server on your own
+The camera can send H.264 or H.265 video and AAC audio; look for "codec" or "encoding" in its
+settings. A browser plays H.264 here; H.265 plays only in browsers that support HEVC (Safari on
+Apple devices) and not on `ts_hls`, which refuses it. `--bind 127.0.0.1:8080` keeps the server on your own
 machine for now. Without it, everyone in your network can watch.
 
 **Without a camera**, let `ffmpeg` make a test picture with a tone. It publishes
@@ -114,8 +115,8 @@ picture (a key frame). Set the camera to send one every second or two.
 
 **DASH** is there for players that want it: add `"dash"` or `"ll_dash"` to
 `outputs`, and give dash.js the address `cam1/manifest.mpd` or
-`cam1/manifest-ll.mpd`. <!-- #5276 --> In a browser this works for a camera without
-sound only; with sound, use HLS.
+`cam1/manifest-ll.mpd`. Browsers play a DASH stream with sound too (dash.js 5.2 and
+Shaka Player 4.16 were tested, with audio and video).
 
 ## 4. Record, and go back in time
 
@@ -163,13 +164,13 @@ As it stands, anyone who reaches the port can watch every camera, over plain
 HTTP. Before you change `bind` to an address that others can reach:
 
 1. Ask viewers to log in: `output_auth`, see
-   [Shared output auth](../../multimux/docs/COVERAGE.md#shared-output-auth).
+   [output_auth](../../multimux/docs/SECURITY.md#one-credential-for-every-output).
 2. Put a web server with a certificate (Caddy, nginx) in front, because
    `multimux` itself serves HTTP only. How to share the login with it is in
-   [Reverse-proxy deployment](../../multimux/docs/COVERAGE.md#reverse-proxy-deployment-forwarded).
-3. Read [Security defaults](../../multimux/docs/COVERAGE.md#security-defaults):
-   limits per viewer, and why an RTMP input on a public address needs a
-   `stream_key`.
+   [the reverse proxy](../../multimux/docs/SECURITY.md#reverse-proxy).
+3. Read [Who can watch](../../multimux/docs/SECURITY.md#who-can-watch) and
+   [Open ingest](../../multimux/docs/SECURITY.md#open-ingest): limits per viewer, and
+   why an RTMP input on a public address needs a `stream_key`.
 4. The configuration file holds the camera's password. Let only the server's user
    read it.
 
@@ -180,7 +181,7 @@ Work from the camera towards the browser.
 | What you see | What it means |
 |---|---|
 | `error: failed to parse config file ...` | A mistake in the file. The message names the key and the line. |
-| The log repeats `failed to connect` and `reconnecting after backoff` | The server cannot get the stream. Try the same address with `ffplay`: `401` is a wrong password, `404` or `400` a wrong path, no answer a wrong address or a firewall. <!-- #5276 --> The log itself does not name a wrong password: it can say `no media within 10s` instead. |
+| The log repeats `failed to connect` and `reconnecting after backoff` | The server cannot get the stream. Try the same address with `ffplay`: `401` is a wrong password, `404` or `400` a wrong path, no answer a wrong address or a firewall. |
 | `master.m3u8` answers `503 not serving yet` | No picture has arrived yet. If it stays so, look at the log for the line above. |
 | `404` | The name in the address is not the `name` of a route, or that output is not in `outputs`. |
 | The playlist is there, the page stays black | Open the browser's console. A message about a codec means that the browser cannot decode what the camera sends. |

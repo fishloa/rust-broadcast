@@ -3,20 +3,42 @@
 [![Crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux)
 [![docs.rs](https://img.shields.io/docsrs/multimux)](https://docs.rs/multimux)
 
-Multi-input, multi-output live repackaging HTTP origin. It builds tokio+axum servers over `media-plane` trunks and cursors, drives RTSP, RTMP, SRT, HLS, DASH and Smooth ingest sessions, and renders HLS/DASH/Smooth manifests from segment summaries. The crate also ships the `multimux` program (feature `cli`); this crate is `std` only and defines no wire format.
+A server that takes live streams from cameras and encoders and serves them as HTTP streams that
+players can watch: Low-Latency HLS, DASH, Smooth Streaming, TS-HLS, with recording and catch-up
+and relays to SRT, RTMP and RTSP. It repackages without changing the picture or sound. The crate
+holds the library, and the `multimux` program (feature `cli`); it is `std` only and defines no
+wire format.
 
-## Install the program
+## Install
 
-```bash
+```console
 cargo install multimux
-multimux --rtsp rtsp://cam.local/stream --name cam1
+multimux --rtsp rtsp://cam.local/stream --name cam1 --bind 127.0.0.1:8080
+curl http://127.0.0.1:8080/cam1/master.m3u8
 ```
 
-Flags, config files and examples: [the program's guide](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PROGRAM.md).
+The program has TLS, WHIP and WHEP built in. A configuration that needs a feature this build
+lacks is refused, naming the feature.
 
-## Quickstart
+## Pages
 
-Load and validate a config in code, then hand it to `Server`:
+Each page has one subject and starts with what you can do after it.
+
+| Page | What it covers |
+|---|---|
+| [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) | Install, one camera, open it in a browser, stop it. |
+| [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) | The file: routes, inputs, outputs, defaults, unknown keys, reload. |
+| [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) | Every input: smallest example, options, what to do when it fails. |
+| [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) | Every output: addresses, options, players it works with. |
+| [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) | Who can watch, TLS, tokens and signed URLs, reverse proxy, what the log shows. |
+| [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) | Each endpoint with a request and its answer. |
+| [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) | DVR, catch-up, disk layout, retention, after a crash. |
+| [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) | Reverse proxy, metrics, health, limits, many cameras, upgrades. |
+| [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md) | What can be used of each standard, read or written, and what is missing. |
+
+The same pages are on [docs.rs](https://docs.rs/multimux), as the modules of `multimux::pages`.
+
+## Use the library
 
 ```rust
 use multimux::config::{Config, InputSpec};
@@ -25,46 +47,33 @@ let config = Config::from_json_file(std::path::Path::new("examples/multi-output.
 config.validate().unwrap();
 assert!(!config.routes.is_empty());
 assert!(matches!(config.routes[0].input, InputSpec::Rtsp { .. }));
-
-// Running it inside a tokio runtime:
-// let request = multimux::ServeRequest::new(config);
-// multimux::Server::new(request).serve().await?;
 ```
 
-`ServeRequest::from_json_file` keeps the file path so `POST /admin/reload` can re-read it. Nothing binds until `Server::serve`.
+Load and validate a config, then hand it to `Server::new(ServeRequest::new(config))` (from
+`ServeRequest::from_json_file` keeps the path for `POST /admin/reload`). Nothing binds until
+`Server::serve`.
 
-## How do I...
-
-- Load, validate and inspect a config? `config::Config`, `examples/load_config.rs`.
-- Serve an RTSP source to HTTP outputs? `Source`, `Server`, `examples/serve_rtsp.rs`.
-- Serve many inputs and outputs from one JSON file? `ServeRequest`, `examples/multi-output.json` (loaded by `examples/load_config.rs`).
-- Add an input, output or auth scheme from another crate? `SchemeRegistry`, `InputFactory`, `examples/custom_scheme.rs`.
-- Push a trunk to a remote RTMP, RTSP or SRT server, encrypted with `rtmps://`, `rtsps://` or an SRT `passphrase`, or MPEG-2 TS over UDP/RTP to a `udp://`/`rtp://` destination (`udp_push`, PCR-paced)? `push::PushTransport`, `examples/broadcast-origin.json`.
-- Receive or send DASH-IF Live Media Ingest? Inputs `dashif_ingest` (Interface-1) and `dashif_interface2`, outputs `dashif_cmaf_push` (Interface-1) and `dashif_push` (Interface-2); see [docs/COVERAGE.md](docs/COVERAGE.md#dash-if-live-media-ingest).
-- Cap one client's share of the request pool? `max_concurrent_requests_per_ip` (opt-in; set it when viewers reach the origin directly), see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
-- Decide when a client that stops reading is disconnected? `idle_write_timeout_secs`, see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
-- Expose health and Prometheus metrics? `prometheus`, `origin::router`, `examples/broadcast-origin.md`. A push output's state, counts and reconnects: `multimux_push_output_*`, see [docs/COVERAGE.md](docs/COVERAGE.md#push-output-status).
-- Inspect or change routes at runtime? `RouteHandle`, `origin::admin`, `examples/broadcast-origin.md`.
-
-## Modules
-
-Configuration and startup: `config`, `dvr`, `origin`.
-Data plane: `source`, `route`, `output`, `push`.
-Support: `error`, `registry`, `prometheus`, `redact`.
+To add an input, an output or an output-auth scheme from another crate, see `SchemeRegistry`
+and `examples/custom_scheme.rs`.
 
 ## Features
 
-All four are on by default, so `cargo install multimux` gives the whole program. A program that embeds the library takes `default-features = false` and names what it needs.
+| Feature | Default | Adds |
+|---|---|---|
+| `cli` | yes | The `multimux` program. |
+| `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets. |
+| `whip` | yes | The WHIP input, H.264 video only. |
+| `whep` | yes | The WHEP output, H.264 video only. |
 
-| Feature | Adds |
-|---|---|
-| `cli` | the `multimux` program: command line and logging subscriber (`clap`, `tracing-subscriber`) |
-| `tls` | `rtsps://` sources, `rtsps://` and `rtmps://` push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them |
-| `whip` | the WHIP input (WebRTC ingest) |
-| `whep` | the WHEP output (WebRTC playback) |
+A program that embeds the library takes `default-features = false` and names what it needs.
 
-## Spec citations
+## Modules
 
-This is an HTTP application, not a wire parser. HLS is RFC 8216/8216bis, DASH ISO/IEC 23009-1, Smooth MS-SSTR, RTSP RFC 2326 and WHIP/WHEP RFC 9725; the layouts stay in their own crates.
+Configuration and startup: `config`, `dvr`, `origin`. Data plane: `source`, `route`, `output`,
+`push`. Support: `error`, `registry`, `prometheus`, `redact`.
 
-Full configuration shape, input/output coverage, security defaults, admin API and design notes: [docs/COVERAGE.md](docs/COVERAGE.md).
+See the [workspace crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+
+## MSRV and licence
+
+MSRV 1.95.0. Licensed under MIT OR Apache-2.0.
