@@ -4,12 +4,49 @@
 //! data component, plus an `id_selector_byte` tail whose interpretation depends
 //! on the `data_broadcast_id` (see ETSI TS 101 162).
 //!
-//! The `id_selector` is decoded into [`IdSelector`]:
+//! [`DataBroadcastIdDescriptor::typed_selector`] reads it as an [`IdSelector`]:
 //!
-//! - `data_broadcast_id = 0x000A` (SSU) → [`IdSelector::Ssu`] carrying a typed
-//!   [`SsuIdSelector`] (TS 102 006 §7.1 Table 4).
-//! - All other ids → [`IdSelector::Raw`] carrying the raw bytes, preserving
-//!   unknown-id behaviour for all non-SSU users.
+//! - 0x000A (software update): [`SsuIdSelector`], TS 102 006 §7.1 Table 4;
+//! - 0x000B (IP/MAC notification): [`IpMacNotificationInfo`], EN 301 192
+//!   §8.3.1 Table 12;
+//! - 0x00F0, 0x00F1 (DVB/MHP object carousel, MHP multiprotocol
+//!   encapsulation): the application types of TS 102 809 §5.3.5.2.2 Table 19.
+//!
+//! No standard gives the other ids a selector here: EN 301 192 defines those
+//! of 0x0005..=0x0007 and 0x0009 for the `data_broadcast_descriptor` only
+//! (TR 101 202 §4.6.7.2), and TS 102 796 V1.7.1 §7.2.3.1 leaves the bytes of
+//! 0x0123 (HbbTV) undefined. Those bytes are [`IdSelector::Raw`].
+//!
+//! Build the descriptor from a typed selector and read it back:
+//!
+//! ```
+//! use broadcast_core::{Parse, Serialize};
+//! use dvb_si::descriptors::data_broadcast_id::{
+//!     AutostartApplicationType, DATA_BROADCAST_ID_MHP_OBJECT_CAROUSEL,
+//!     DataBroadcastIdDescriptor, IdSelector,
+//! };
+//! use dvb_si::tables::ait::ApplicationType;
+//!
+//! let selector = IdSelector::ApplicationTypes(vec![AutostartApplicationType::new(
+//!     ApplicationType::HbbTv,
+//! )]);
+//! let mut storage = Vec::new();
+//! let d = DataBroadcastIdDescriptor::with_selector(
+//!     DATA_BROADCAST_ID_MHP_OBJECT_CAROUSEL,
+//!     &selector,
+//!     &mut storage,
+//! )
+//! .unwrap();
+//! let bytes = d.try_to_bytes().unwrap();
+//! assert_eq!(bytes, [0x66, 4, 0x00, 0xF0, 0x80, 0x10]);
+//! assert_eq!(DataBroadcastIdDescriptor::parse(&bytes).unwrap().typed_selector(), selector);
+//! ```
+
+mod selector;
+
+pub use selector::{
+    AutostartApplicationType, INT_VERSION_RESERVED_BITS, IntSubTable, IpMacNotificationInfo,
+};
 
 use super::descriptor_body;
 use crate::error::{Error, Result};
@@ -89,8 +126,28 @@ const HEADER_LEN: usize = 2;
 /// Fixed prefix length: the 16-bit data_broadcast_id (EN 300 468 Table 32).
 const ID_LEN: usize = 2;
 
+/// `data_broadcast_id` of multiprotocol encapsulation (EN 301 192 §7.2.1).
+pub const DATA_BROADCAST_ID_MPE: u16 = 0x0005;
+/// `data_broadcast_id` of a DVB data carousel (EN 301 192 §10.3.1).
+pub const DATA_BROADCAST_ID_DATA_CAROUSEL: u16 = 0x0006;
+/// `data_broadcast_id` of a DVB object carousel (EN 301 192 §11.3.2).
+pub const DATA_BROADCAST_ID_OBJECT_CAROUSEL: u16 = 0x0007;
+/// `data_broadcast_id` of a higher protocol on asynchronous data streams
+/// (EN 301 192 §12.2.1).
+pub const DATA_BROADCAST_ID_HIGHER_PROTOCOL: u16 = 0x0009;
 /// `data_broadcast_id` value for DVB System Software Update (TS 102 006).
 pub const DATA_BROADCAST_ID_SSU: u16 = 0x000A;
+/// `data_broadcast_id` of an IP/MAC Notification Table (EN 301 192 §8.3.1).
+pub const DATA_BROADCAST_ID_INT: u16 = 0x000B;
+/// `data_broadcast_id` of a DVB/MHP object carousel (TS 102 809 Table 38).
+pub const DATA_BROADCAST_ID_MHP_OBJECT_CAROUSEL: u16 = 0x00F0;
+/// `data_broadcast_id` of MHP multiprotocol encapsulation (TS 102 727
+/// Table 90; reserved in TS 102 809 Table 38).
+pub const DATA_BROADCAST_ID_MHP_MPE: u16 = 0x00F1;
+/// `data_broadcast_id` of an application announcement (TS 102 809 Table 38).
+pub const DATA_BROADCAST_ID_APPLICATION_PRESENCE: u16 = 0x00F2;
+/// `data_broadcast_id` of HbbTV (TS 102 796 §7.2.3.1 and §7.2.6).
+pub const DATA_BROADCAST_ID_HBBTV: u16 = 0x0123;
 
 // SSU id_selector constants (TS 102 006 Table 4).
 /// OUI_data_length field: 1 byte.
@@ -115,7 +172,8 @@ const SSU_UPDATE_TYPE_MASK: u8 = 0x0F;
 /// V1.2.1-V1.4.1): `1111`. **UNVERIFIED value**: no edition of TS 102 006
 /// states a value for the selector's `reserved` rows (audit §2/§5), so the
 /// current emitted default (all ones, the H.222.0/DVB convention) is kept;
-/// no fixture carries an SSU selector. Parse preserves whatever is read.
+/// the one real capture with an SSU selector (TSDuck `test-002.ts`) writes
+/// zeros. Parse preserves whatever is read.
 pub const SSU_RESERVED_4_DEFAULT: ReservedOnes<SSU_RESERVED_UPDATE_TYPE_BITS> =
     ReservedOnes::<SSU_RESERVED_UPDATE_TYPE_BITS>::FILL;
 /// Width of the 4-bit `reserved` in an OUI entry.
@@ -237,24 +295,72 @@ pub struct SsuIdSelector<'a> {
     pub private_data: &'a [u8],
 }
 
-/// Typed or raw `id_selector` — dispatch on `data_broadcast_id`.
+/// The `id_selector` typed by `data_broadcast_id`.
 ///
-/// Unknown ids fall through to `Raw`, preserving byte-exact content for
-/// non-SSU callers.
+/// [`Self::read`] returns every variant. The deprecated [`Self::parse`] keeps
+/// its 17.4 behaviour: only `Ssu` and `Raw`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum IdSelector<'a> {
     /// `data_broadcast_id = 0x000A` — TS 102 006 §7.1 Table 4 SSU selector.
     Ssu(SsuIdSelector<'a>),
-    /// All other `data_broadcast_id` values — raw bytes, no interpretation.
+    /// The bytes of an id for which no selector is defined; empty when the
+    /// descriptor carries none.
     #[cfg_attr(feature = "serde", serde(borrow))]
     Raw(&'a [u8]),
+    /// `data_broadcast_id = 0x000B` — EN 301 192 §8.3.1 Table 12.
+    IpMacNotification(IpMacNotificationInfo<'a>),
+    /// `data_broadcast_id = 0x00F0` or `0x00F1` — TS 102 809 §5.3.5.2.2
+    /// Table 19. An empty list says nothing about the types carried.
+    ApplicationTypes(Vec<AutostartApplicationType>),
+    /// The bytes of an id whose layout is known, but which do not follow it.
+    /// They are kept and serialize unchanged.
+    Unparsed {
+        /// The selector as carried.
+        bytes: &'a [u8],
+        /// Why it is not typed.
+        #[cfg_attr(
+            feature = "serde",
+            serde(serialize_with = "crate::descriptors::serialize_display")
+        )]
+        error: Error,
+    },
 }
 
 impl<'a> IdSelector<'a> {
-    /// Parse bytes as the appropriate selector type for `data_broadcast_id`.
+    /// Read `bytes` as the selector of `data_broadcast_id`. Never fails: see
+    /// [`Self::Raw`] and [`Self::Unparsed`]. A structured selector that is
+    /// absent (no bytes) is an empty [`Self::Raw`].
+    #[must_use]
+    pub fn read(data_broadcast_id: u16, bytes: &'a [u8]) -> Self {
+        let typed = match data_broadcast_id {
+            DATA_BROADCAST_ID_SSU | DATA_BROADCAST_ID_INT if bytes.is_empty() => {
+                Ok(Self::Raw(bytes))
+            }
+            DATA_BROADCAST_ID_SSU => SsuIdSelector::parse(bytes).map(Self::Ssu),
+            DATA_BROADCAST_ID_INT => {
+                IpMacNotificationInfo::parse(bytes).map(Self::IpMacNotification)
+            }
+            DATA_BROADCAST_ID_MHP_OBJECT_CAROUSEL | DATA_BROADCAST_ID_MHP_MPE => {
+                AutostartApplicationType::read_all(bytes).map(Self::ApplicationTypes)
+            }
+            _ => Ok(Self::Raw(bytes)),
+        };
+        typed.unwrap_or_else(|error| Self::Unparsed { bytes, error })
+    }
+
+    /// Parse bytes as [`Self::Ssu`] for `0x000A` and [`Self::Raw`] for every
+    /// other id.
+    #[deprecated(
+        since = "17.5.0",
+        note = "use `IdSelector::read`, which types every defined selector; removed in the next breaking version (#5270)"
+    )]
     pub fn parse(data_broadcast_id: u16, bytes: &'a [u8]) -> Result<Self> {
+        Self::ssu_or_raw(data_broadcast_id, bytes)
+    }
+
+    fn ssu_or_raw(data_broadcast_id: u16, bytes: &'a [u8]) -> Result<Self> {
         if data_broadcast_id == DATA_BROADCAST_ID_SSU {
             Ok(IdSelector::Ssu(SsuIdSelector::parse(bytes)?))
         } else {
@@ -267,7 +373,30 @@ impl<'a> IdSelector<'a> {
     pub fn serialized_len(&self) -> usize {
         match self {
             IdSelector::Ssu(s) => s.serialized_len(),
-            IdSelector::Raw(b) => b.len(),
+            IdSelector::IpMacNotification(i) => i.serialized_len(),
+            IdSelector::ApplicationTypes(types) => types.len() * AutostartApplicationType::LEN,
+            IdSelector::Raw(b) | IdSelector::Unparsed { bytes: b, .. } => b.len(),
+        }
+    }
+}
+
+impl Serialize for IdSelector<'_> {
+    type Error = crate::error::Error;
+
+    fn serialized_len(&self) -> usize {
+        self.serialized_len()
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        match self {
+            IdSelector::Ssu(s) => s.serialize_into(buf),
+            IdSelector::IpMacNotification(i) => i.serialize_into(buf),
+            IdSelector::ApplicationTypes(types) => AutostartApplicationType::write_all(types, buf),
+            IdSelector::Raw(b) | IdSelector::Unparsed { bytes: b, .. } => {
+                need_out(buf, b.len(), "IdSelector")?;
+                buf[..b.len()].copy_from_slice(b);
+                Ok(b.len())
+            }
         }
     }
 }
@@ -390,27 +519,95 @@ impl Serialize for SsuIdSelector<'_> {
     }
 }
 
+/// Fields of the JSON form of [`DataBroadcastIdDescriptor`].
+#[cfg(feature = "serde")]
+const JSON_FIELDS: usize = 3;
+
 /// Data Broadcast Id Descriptor (tag 0x66).
+///
+/// The JSON form carries the `id_selector` bytes and, for the ids whose
+/// selector a standard defines, [`Self::typed_selector`] beside them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "yoke", derive(yoke::Yokeable))]
 pub struct DataBroadcastIdDescriptor<'a> {
     /// 16-bit data_broadcast_id (ETSI TS 101 162 registration).
     pub data_broadcast_id: u16,
-    /// Raw `id_selector_byte` tail (wire bytes, unchanged on round-trip).
-    /// Decode it on demand with [`Self::id_selector_decoded`] — typed for
-    /// `data_broadcast_id = 0x000A` (SSU), raw for all other ids.
-    #[cfg_attr(feature = "serde", serde(borrow))]
+    /// The `id_selector_byte` run (wire bytes, unchanged on round-trip).
+    ///
+    /// **Deprecated:** read it through [`Self::typed_selector`]
+    /// ([`IdSelector::Raw`] and [`IdSelector::Unparsed`] carry the bytes that
+    /// have no typed form) and build with [`Self::with_selector`]. The field is
+    /// removed in the next breaking version (#5270).
+    #[deprecated(
+        since = "17.5.0",
+        note = "read through `typed_selector`, build with `with_selector`; the field is removed in the next breaking version (#5270)"
+    )]
     pub id_selector: &'a [u8],
 }
 
 impl<'a> DataBroadcastIdDescriptor<'a> {
-    /// Decode the `id_selector` tail according to `data_broadcast_id`:
-    /// [`IdSelector::Ssu`] for `0x000A` (TS 102 006 §7.1 Table 4), else
-    /// [`IdSelector::Raw`]. Decode-on-demand; the raw bytes remain in
-    /// [`Self::id_selector`] and round-trip verbatim.
+    #[expect(deprecated)]
+    const fn assemble(data_broadcast_id: u16, id_selector: &'a [u8]) -> Self {
+        Self {
+            data_broadcast_id,
+            id_selector,
+        }
+    }
+
+    #[expect(deprecated)]
+    const fn selector_bytes(&self) -> &'a [u8] {
+        self.id_selector
+    }
+
+    /// Build a descriptor that carries `selector`, whose wire form is written
+    /// to `storage` (cleared first) and borrowed from it.
+    ///
+    /// # Errors
+    /// Those of serializing `selector`.
+    pub fn with_selector(
+        data_broadcast_id: u16,
+        selector: &IdSelector<'_>,
+        storage: &'a mut Vec<u8>,
+    ) -> Result<Self> {
+        storage.clear();
+        selector.serialize_append(storage)?;
+        Ok(Self::assemble(data_broadcast_id, storage))
+    }
+
+    /// The `id_selector` typed by `data_broadcast_id`. Bytes that do not
+    /// follow their layout are [`IdSelector::Unparsed`] and never fail the
+    /// descriptor.
+    #[must_use]
+    pub fn typed_selector(&self) -> IdSelector<'a> {
+        IdSelector::read(self.data_broadcast_id, self.selector_bytes())
+    }
+
+    /// Decode the `id_selector` tail: [`IdSelector::Ssu`] for `0x000A`
+    /// (TS 102 006 §7.1 Table 4), [`IdSelector::Raw`] for every other id.
+    #[deprecated(
+        since = "17.5.0",
+        note = "use `typed_selector`, which types every defined selector and never fails; removed in the next breaking version (#5270)"
+    )]
     pub fn id_selector_decoded(&self) -> Result<IdSelector<'a>> {
-        IdSelector::parse(self.data_broadcast_id, self.id_selector)
+        IdSelector::ssu_or_raw(self.data_broadcast_id, self.selector_bytes())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for DataBroadcastIdDescriptor<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> core::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = serializer.serialize_struct("DataBroadcastIdDescriptor", JSON_FIELDS)?;
+        st.serialize_field("data_broadcast_id", &self.data_broadcast_id)?;
+        st.serialize_field("id_selector", &self.selector_bytes())?;
+        match self.typed_selector() {
+            IdSelector::Raw(_) => st.skip_field("typed_selector")?,
+            typed => st.serialize_field("typed_selector", &typed)?,
+        }
+        st.end()
     }
 }
 
@@ -430,22 +627,19 @@ impl<'a> Parse<'a> for DataBroadcastIdDescriptor<'a> {
                     reason: "data_broadcast_id_descriptor body shorter than 2 bytes",
                 })?;
         let data_broadcast_id = u16::from_be_bytes(*id_bytes);
-        Ok(Self {
-            data_broadcast_id,
-            id_selector,
-        })
+        Ok(Self::assemble(data_broadcast_id, id_selector))
     }
 }
 
 impl Serialize for DataBroadcastIdDescriptor<'_> {
     type Error = crate::error::Error;
     fn serialized_len(&self) -> usize {
-        HEADER_LEN + ID_LEN + self.id_selector.len()
+        HEADER_LEN + ID_LEN + self.selector_bytes().len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        let body = ID_LEN + self.id_selector.len();
+        let body = ID_LEN + self.selector_bytes().len();
         if body > u8::MAX as usize {
             return Err(Error::InvalidDescriptor {
                 tag: TAG,
@@ -455,7 +649,7 @@ impl Serialize for DataBroadcastIdDescriptor<'_> {
         need_out(buf, len, "DataBroadcastIdDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         buf[HEADER_LEN..HEADER_LEN + ID_LEN].copy_from_slice(&self.data_broadcast_id.to_be_bytes());
-        buf[HEADER_LEN + ID_LEN..len].copy_from_slice(self.id_selector);
+        buf[HEADER_LEN + ID_LEN..len].copy_from_slice(self.selector_bytes());
         Ok(len)
     }
 }
@@ -473,14 +667,11 @@ mod tests {
 
     #[test]
     fn parse_extracts_id_and_raw_selector() {
-        let bytes = [TAG, 0x05, 0x00, 0x0B, 0xAA, 0xBB, 0xCC];
+        let bytes = [TAG, 0x05, 0x00, 0x0C, 0xAA, 0xBB, 0xCC];
         let d = DataBroadcastIdDescriptor::parse(&bytes).unwrap();
-        assert_eq!(d.data_broadcast_id, 0x000B);
-        assert_eq!(d.id_selector, &[0xAA, 0xBB, 0xCC][..]);
-        assert_eq!(
-            d.id_selector_decoded().unwrap(),
-            IdSelector::Raw(&[0xAA, 0xBB, 0xCC])
-        );
+        assert_eq!(d.data_broadcast_id, 0x000C);
+        assert_eq!(d.selector_bytes(), &[0xAA, 0xBB, 0xCC][..]);
+        assert_eq!(d.typed_selector(), IdSelector::Raw(&[0xAA, 0xBB, 0xCC]));
     }
 
     #[test]
@@ -489,8 +680,8 @@ mod tests {
         let bytes = [TAG, 0x02, 0x00, 0x0B];
         let d = DataBroadcastIdDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.data_broadcast_id, 0x000B);
-        assert!(d.id_selector.is_empty());
-        assert_eq!(d.id_selector_decoded().unwrap(), IdSelector::Raw(&[]));
+        assert!(d.selector_bytes().is_empty());
+        assert_eq!(d.typed_selector(), IdSelector::Raw(&[]));
     }
 
     #[test]
@@ -555,10 +746,7 @@ mod tests {
 
     #[test]
     fn raw_round_trip() {
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: 0x0123,
-            id_selector: &[0xDE, 0xAD, 0xBE, 0xEF],
-        };
+        let d = DataBroadcastIdDescriptor::assemble(0x0123, &[0xDE, 0xAD, 0xBE, 0xEF]);
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
         let re = DataBroadcastIdDescriptor::parse(&buf).unwrap();
@@ -567,10 +755,7 @@ mod tests {
 
     #[test]
     fn serialize_rejects_too_small_buffer() {
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: 0x0001,
-            id_selector: &[0x01],
-        };
+        let d = DataBroadcastIdDescriptor::assemble(0x0001, &[0x01]);
         let mut tiny = [0u8; 2];
         let err = d.serialize_into(&mut tiny).unwrap_err();
         assert!(matches!(err, Error::OutputBufferTooSmall(..)));
@@ -580,10 +765,7 @@ mod tests {
     fn serialize_rejects_over_range_body() {
         // 254 selector bytes + 2 id bytes = 256 > 255.
         let sel = vec![0u8; 254];
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: 0x0001,
-            id_selector: &sel,
-        };
+        let d = DataBroadcastIdDescriptor::assemble(0x0001, &sel);
         let mut buf = vec![0u8; d.serialized_len()];
         let err = d.serialize_into(&mut buf).unwrap_err();
         assert!(matches!(err, Error::InvalidDescriptor { tag: TAG, .. }));
@@ -593,10 +775,7 @@ mod tests {
     fn serialize_accepts_max_255_byte_body() {
         // 253 selector bytes + 2 id bytes = 255, the largest legal body.
         let sel = vec![0u8; 253];
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: 0x0001,
-            id_selector: &sel,
-        };
+        let d = DataBroadcastIdDescriptor::assemble(0x0001, &sel);
         assert_eq!(d.serialized_len(), HEADER_LEN + 255);
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
@@ -606,10 +785,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn serde_serialize_is_stable() {
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: 0x000B,
-            id_selector: &[0x01, 0x02],
-        };
+        let d = DataBroadcastIdDescriptor::assemble(0x000B, &[0x01, 0x02]);
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"data_broadcast_id\""));
         assert!(json.contains("\"id_selector\""));
@@ -738,10 +914,7 @@ mod tests {
         let sel = sample_ssu_selector();
         let mut sel_bytes = vec![0u8; sel.serialized_len()];
         sel.serialize_into(&mut sel_bytes).unwrap();
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: DATA_BROADCAST_ID_SSU,
-            id_selector: &sel_bytes,
-        };
+        let d = DataBroadcastIdDescriptor::assemble(DATA_BROADCAST_ID_SSU, &sel_bytes);
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
         // Sanity-check descriptor framing.
@@ -751,10 +924,7 @@ mod tests {
         let re = DataBroadcastIdDescriptor::parse(&buf).unwrap();
         assert_eq!(re, d);
         // The raw id_selector decodes to the typed SSU selector.
-        assert_eq!(
-            re.id_selector_decoded().unwrap(),
-            IdSelector::Ssu(sample_ssu_selector())
-        );
+        assert_eq!(re.typed_selector(), IdSelector::Ssu(sample_ssu_selector()));
         // Byte-identical re-serialize.
         let mut buf2 = vec![0u8; re.serialized_len()];
         re.serialize_into(&mut buf2).unwrap();
@@ -855,14 +1025,11 @@ mod tests {
         let sel = sample_ssu_selector();
         let mut sel_bytes = vec![0u8; sel.serialized_len()];
         sel.serialize_into(&mut sel_bytes).unwrap();
-        let d = DataBroadcastIdDescriptor {
-            data_broadcast_id: DATA_BROADCAST_ID_SSU,
-            id_selector: &sel_bytes,
-        };
+        let d = DataBroadcastIdDescriptor::assemble(DATA_BROADCAST_ID_SSU, &sel_bytes);
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"data_broadcast_id\":10"));
         // The typed SSU fields appear in the decoded selector's JSON.
-        let decoded = d.id_selector_decoded().unwrap();
+        let decoded = d.typed_selector();
         let sj = serde_json::to_string(&decoded).unwrap();
         assert!(sj.contains("\"update_type\""));
         assert!(sj.contains("\"update_versioning_flag\":true"));

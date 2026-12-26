@@ -501,15 +501,7 @@ lifecycle = "active"
 domain = "servers"
 summary = "Multi-input, multi-output just-in-time repackaging HTTP origin (tokio + axum)."
 standards = "Composes the live and container crates (RTSP, RTP, SRT, RTMP, HLS, DASH, Smooth, WHIP/WHEP)"
-what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Requires `std`."
-crates_io = true
-lifecycle = "active"
-
-[crate.multimux-cli]
-domain = "servers"
-summary = "The multimux command-line binary: JSON multi-route config or a single-route RTSP quick start."
-standards = "see multimux"
-what = "Runs a `multimux` origin. The quick-start flags accept RTSP input and LL-HLS/DASH output (plus shorthands for the push outputs); every other input and output kind is reachable through `--config`."
+what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Also the `multimux` program (feature `cli`; `cargo install multimux`, with TLS, WHIP and WHEP on by default). Requires `std`."
 crates_io = true
 lifecycle = "active"
 

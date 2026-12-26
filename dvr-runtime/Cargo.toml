@@ -22,7 +22,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-featur
 broadcast-hls    = { path = "../broadcast-hls",    version = "0.11.1",  default-features = false, features = ["std"] }
 media-plane      = { path = "../media-plane",      version = "0.16.2", default-features = false, features = ["std"] }
 mpeg-ts          = { path = "../mpeg-ts", version = "0.12.2" }
-dvb-si           = { path = "../dvb-si",           version = "17.4.0", default-features = false, features = ["std", "jiff", "ts"] }
+dvb-si           = { path = "../dvb-si",           version = "17.5.0", default-features = false, features = ["std", "jiff", "ts"] }
 isobmff          = { path = "../isobmff",          version = "0.2.2", default-features = false }
 bytes            = "1"
 jiff             = "1"

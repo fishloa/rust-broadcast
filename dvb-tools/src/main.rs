@@ -62,6 +62,7 @@
 //! named flags, auto `--help`/`--version`.
 #![deny(missing_docs)]
 
+mod content;
 mod dump;
 mod epg;
 mod pids;

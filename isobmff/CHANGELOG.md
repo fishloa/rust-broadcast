@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Documentation
+
+- `Ac4SpecificBox::ac4_dsi` names `broadcast_bitstream::ac4_dsi::Ac4DsiV1` as the typed reader of its bytes.
+
 
 ### Fixed
 
@@ -15,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `track_select`: one track taken out of a multiplexed fragmented movie (#5276): `init_for_track`, `segment_for_track` (data offsets and the `saio` of a protected track restated, a `sidx`/`ssix` left out) and `segment_track_sizes`, what each track of a segment would take on its own.
 - `driver::read_up_to` reads into its output instead of through a zeroed 8 KiB chunk per call: a read of 137 bytes no longer clears 8 KiB first (#5219). A source that ends early still costs only what it delivered, a failed read leaves `out` as it was before that read, and `AsPlanned` documents that a plan built from samples has no chunk table.
 - `driver::WindowReader`: a `Read + Seek` window over one file position, so a reader that seeks to every range does not cost a system call per range; the caller sets its size, reads as large as the window go straight to the source, the end of the file is never remembered (a growing file is read to its new end) (#5219).
 - `j2k`: JPEG 2000 in HEIF and ISOBMFF (ITU-T T.815, the 2021 edition; the 2025 edition is in force, paid and not held): the `j2kH` header (`J2kHeaderBox`, an `ItemProperty::J2kH` and a sample-entry child, over the existing `cdef`/`cmap`/`pclr` types), the `j2kL` layers box, the `j2kP` prefix, the `j2ki` visual sample entry (`SampleEntryVariant::J2ki`), the `j2k1` item type (`ItemType::J2k1`) and the `j2ki`/`j2is` brands. Read from files libheif 1.23.1 wrote through OpenJPEG 2.5.4; `j2kL`, `j2kP`, `cmap`/`pclr` inside `j2kH` and `lsel` on a JPEG 2000 item have no installed writer and are tested on hand-built values. Example `j2k_info`.

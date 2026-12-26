@@ -168,7 +168,8 @@
 //!
 //! Audio: [`aac_asc`] (`AudioSpecificConfig` and ADTS, `aac`),
 //! [`ac3_syncframe`] (AC-3/E-AC-3 syncframes, `ac3`), [`ac4_syncframe`]
-//! (AC-4 sync frames, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
+//! (AC-4 sync frames, `ac4`), [`ac4_toc`] and [`ac4_dsi`] (the AC-4 table of
+//! contents, read and written, and its DSI, `ac4`), [`dts_core`] (DTS core frames, `dts`), [`mhas`]
 //! (MPEG-H Audio Stream packets, `mpegh`), [`mpeg_audio`] (MPEG-1/2/2.5
 //! audio frame headers, `mpeg-audio`), [`frame`] (the shared audio sync
 //! walk).

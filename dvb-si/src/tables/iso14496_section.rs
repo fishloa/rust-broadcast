@@ -5,9 +5,11 @@
 //!
 //! The header (`table_id_extension`, version, section numbers) is typed. The
 //! payload is one of `SL_Packet()` / `M4MuxPacket()`s / reserved bytes
-//! depending on the descriptors of the *carrying PMT* (out of band) and on
-//! ISO/IEC 14496-1 (held; not typed yet, #5273), so it is carried as one
-//! opaque byte run.
+//! depending on the descriptors of the *carrying PMT* (out of band). The header
+//! of an `SL_Packet()` (ISO/IEC 14496-1:2010 §7.3.2.3) has no fixed layout: the
+//! presence and width of its fields come from the `SLConfigDescriptor` of the
+//! elementary stream, inside its `ES_Descriptor`. A section parser has neither,
+//! so the payload is carried as one opaque byte run, by design.
 
 use crate::error::{Error, Result};
 use broadcast_core::len::{need_in, need_out};
@@ -49,7 +51,8 @@ pub struct Iso14496Section<'a> {
     /// `last_section_number`.
     pub last_section_number: u8,
     /// `SL_Packet()` / `M4MuxPacket()`s / `reserved` bytes up to the CRC
-    /// (opaque: depends on the PMT and on ISO/IEC 14496-1; not typed yet, #5273).
+    /// (opaque: its layout depends on the PMT and on the stream's
+    /// `SLConfigDescriptor`, see the module documentation).
     pub payload: &'a [u8],
     /// Header bit fields (`private_indicator`, the two `reserved(2)`; default
     /// [`SectionBits::psi`](super::SectionBits::psi)).

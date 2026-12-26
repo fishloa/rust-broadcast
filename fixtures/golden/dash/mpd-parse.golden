@@ -82,6 +82,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -289,6 +290,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -494,6 +496,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -708,6 +711,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -892,6 +896,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -1178,6 +1183,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -1397,6 +1403,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -1534,6 +1541,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -1800,6 +1808,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -2114,6 +2123,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -2364,6 +2374,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -2589,6 +2600,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -2918,6 +2930,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -3065,6 +3078,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -3318,6 +3332,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -3484,6 +3499,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -3778,6 +3794,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -4138,6 +4155,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -4398,6 +4416,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -4782,6 +4801,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -5042,6 +5062,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -5404,6 +5425,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -5666,6 +5688,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -6028,6 +6051,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -6352,6 +6376,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -6522,6 +6547,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -6853,6 +6879,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -7021,6 +7048,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -7321,6 +7349,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -7521,6 +7550,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -7775,6 +7805,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -7916,6 +7947,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -8102,6 +8134,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -8243,6 +8276,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -8470,6 +8504,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -8626,6 +8661,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -8862,6 +8898,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -9014,6 +9051,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -9268,6 +9306,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -9467,6 +9506,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -9762,6 +9802,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -9928,6 +9969,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -10210,6 +10252,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -10370,6 +10413,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -10650,6 +10694,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -10823,6 +10868,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -11057,6 +11103,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -11261,6 +11308,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -11499,6 +11547,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -11699,6 +11748,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -11899,6 +11949,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -12164,6 +12215,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -12431,6 +12483,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -12633,6 +12686,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -12833,6 +12887,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -13062,6 +13117,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -13245,6 +13301,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -13605,6 +13662,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -13780,6 +13838,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -14012,6 +14071,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -14243,6 +14303,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -14498,6 +14559,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -14782,6 +14844,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -15008,6 +15071,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -15181,6 +15245,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -15426,6 +15491,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -15601,6 +15667,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -15848,6 +15915,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -15997,6 +16065,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -16239,6 +16308,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -16401,6 +16471,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -16574,6 +16645,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -16689,6 +16761,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -17124,6 +17197,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -17542,6 +17616,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -17859,6 +17934,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -18082,6 +18158,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -18399,6 +18476,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -18673,6 +18751,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -18901,6 +18980,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -19140,6 +19220,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -19383,6 +19464,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -19627,6 +19709,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -19914,6 +19997,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -20294,6 +20378,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -20467,6 +20552,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -20720,6 +20806,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -20889,6 +20976,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -21083,6 +21171,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -21263,6 +21352,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -21516,6 +21606,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -21685,6 +21776,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -21852,6 +21944,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -22019,6 +22112,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -22426,6 +22520,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -22582,6 +22677,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -23054,6 +23150,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -23248,6 +23345,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -23508,6 +23606,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -23728,6 +23827,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -24007,6 +24107,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -24251,6 +24352,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -24403,6 +24505,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -24667,6 +24770,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -24951,6 +25055,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -25190,6 +25295,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -25570,6 +25676,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -25883,6 +25990,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -26337,6 +26445,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -26590,6 +26699,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -26820,6 +26930,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -27132,6 +27243,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -27390,6 +27502,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -27757,6 +27870,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -27998,6 +28112,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -28444,6 +28559,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -28782,6 +28898,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -29140,6 +29257,7 @@ Ok(
                         start_with_sap: Some(
                             0,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -29576,6 +29694,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -29874,6 +29993,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -30167,6 +30287,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -30437,6 +30558,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -30719,6 +30841,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -31024,6 +31147,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -31409,6 +31533,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -31954,6 +32079,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -32361,6 +32487,7 @@ Ok(
                         subsegment_alignment: true,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -32652,6 +32779,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33022,6 +33150,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33181,6 +33310,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33327,6 +33457,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33488,6 +33619,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33711,6 +33843,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -33862,6 +33995,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -34111,6 +34245,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -34476,6 +34611,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -34782,6 +34918,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -34937,6 +35074,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35169,6 +35307,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35286,6 +35425,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35403,6 +35543,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35505,6 +35646,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35799,6 +35941,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -35935,6 +36078,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -36071,6 +36215,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -36219,6 +36364,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -36549,6 +36695,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -36793,6 +36940,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -36970,6 +37118,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -37185,6 +37334,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -37345,6 +37495,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -37570,6 +37721,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -37888,6 +38040,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38206,6 +38359,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38273,6 +38427,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38340,6 +38495,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38472,6 +38628,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38593,6 +38750,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38714,6 +38872,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -38835,6 +38994,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -39382,6 +39542,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -39531,6 +39692,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -39760,6 +39922,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -39984,6 +40147,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -40340,6 +40504,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -40595,6 +40760,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -40789,6 +40955,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -41072,6 +41239,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -41481,6 +41649,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -41870,6 +42039,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -42045,6 +42215,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -42318,6 +42489,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -42546,6 +42718,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -42721,6 +42894,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -42990,6 +43164,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -43191,6 +43366,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -43452,6 +43628,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -43614,6 +43791,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -43787,6 +43965,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -43902,6 +44081,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -44337,6 +44517,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -44755,6 +44936,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -45072,6 +45254,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -45295,6 +45478,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -45612,6 +45796,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -45886,6 +46071,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -46114,6 +46300,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -46353,6 +46540,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -46596,6 +46784,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -46840,6 +47029,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -47127,6 +47317,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -47507,6 +47698,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -47680,6 +47872,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -47933,6 +48126,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -48102,6 +48296,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -48296,6 +48491,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -48476,6 +48672,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -48729,6 +48926,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -48898,6 +49096,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -49065,6 +49264,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -49232,6 +49432,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -49639,6 +49840,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -49795,6 +49997,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -50267,6 +50470,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -50461,6 +50665,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -50721,6 +50926,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -50941,6 +51147,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -51220,6 +51427,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -51464,6 +51672,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -51616,6 +51825,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -51880,6 +52090,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -52164,6 +52375,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -52403,6 +52615,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -52783,6 +52996,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -53096,6 +53310,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -53550,6 +53765,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -53803,6 +54019,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -54033,6 +54250,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -54345,6 +54563,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -54603,6 +54822,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -54970,6 +55190,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -55211,6 +55432,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -55657,6 +55879,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -55995,6 +56218,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -56353,6 +56577,7 @@ Ok(
                         start_with_sap: Some(
                             0,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -56789,6 +57014,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -57087,6 +57313,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -57380,6 +57607,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -57650,6 +57878,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -57932,6 +58161,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -58237,6 +58467,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -58622,6 +58853,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -59167,6 +59399,7 @@ Ok(
                         start_with_sap: Some(
                             2,
                         ),
+                        selection_priority: None,
                         bitstream_switching: Some(
                             true,
                         ),
@@ -59574,6 +59807,7 @@ Ok(
                         subsegment_alignment: true,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -59865,6 +60099,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -60235,6 +60470,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -60394,6 +60630,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -60540,6 +60777,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -60701,6 +60939,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -60924,6 +61163,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -61075,6 +61315,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -61324,6 +61565,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -61689,6 +61931,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -61995,6 +62238,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -62150,6 +62394,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -62382,6 +62627,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -62499,6 +62745,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -62616,6 +62863,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -62718,6 +62966,7 @@ Ok(
                             2,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -63012,6 +63261,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -63148,6 +63398,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -63284,6 +63535,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -63432,6 +63684,7 @@ Ok(
                         subsegment_alignment: false,
                         subsegment_starts_with_sap: None,
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -63762,6 +64015,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -64006,6 +64260,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -64183,6 +64438,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -64398,6 +64654,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -64558,6 +64815,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -64783,6 +65041,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65101,6 +65360,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65419,6 +65679,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65486,6 +65747,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65553,6 +65815,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65685,6 +65948,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65806,6 +66070,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -65927,6 +66192,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -66048,6 +66314,7 @@ Ok(
                             1,
                         ),
                         start_with_sap: None,
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,
@@ -66595,6 +66862,7 @@ Ok(
                         start_with_sap: Some(
                             1,
                         ),
+                        selection_priority: None,
                         bitstream_switching: None,
                         common: CommonAttributes {
                             profiles: None,

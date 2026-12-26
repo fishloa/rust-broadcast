@@ -137,6 +137,14 @@ def clean_doc(lines: list[str]) -> str:
     return re.sub(r"\s+", " ", doc)
 
 
+ATTRIBUTE = re.compile(r'#\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*"|\[[^\]]*\])*\]', re.S)
+
+
+def one_line_attributes(text: str) -> str:
+    """Attributes that span lines, joined onto their first line (line count kept)."""
+    return ATTRIBUTE.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(0)) + "\n" * m.group(0).count("\n"), text)
+
+
 def parse_chunk(chunk: str):
     docs, rest = [], []
     dep = False
@@ -161,28 +169,44 @@ def module_of(path: Path, src: Path) -> str:
     return "::".join(parts)
 
 
+def deprecated_before(body: str, at: int) -> bool:
+    """Whether the attributes and doc comments directly above `at` hold `#[deprecated]`."""
+    for line in reversed(body[:at].splitlines()):
+        s = line.strip()
+        if s.startswith("#[deprecated"):
+            return True
+        if s and not s.startswith(("#[", "//")):
+            return False
+    return False
+
+
 def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) -> list[Item]:
     items: list[Item] = []
     impl_read: set[str] = set()
     impl_write: set[str] = set()
     inh_read: set[str] = set()
     inh_write: set[str] = set()
-    inh_acc: dict[str, list[str]] = {}
+    inh_acc: dict[str, list[tuple[str, str]]] = {}
     for f in sorted(src.rglob("*.rs")):
         rel = f.relative_to(src)
         if any(p in skip_dirs for p in rel.parts[:-1]) or f.name in ("tests.rs",) or f.stem.endswith("_tests"):
             continue
-        text = blank_test_modules(f.read_text(encoding="utf-8"))
+        text = one_line_attributes(blank_test_modules(f.read_text(encoding="utf-8")))
         mod = module_of(f, src)
         for m in re.finditer(
-            r"impl(?:<[^>{]*>)?\s+(?:[\w:]+::)?(Parse|ParseWith|Serialize)(?:<[^>{]*>)?\s+for\s+(\w+)", text
+            r"impl(?:<[^>{]*>)?\s+(?!serde::)(?:[\w:]+::)?(Parse|ParseWith|Serialize)(?:<[^>{]*>)?\s+for\s+(\w+)", text
         ):
             (impl_read if m.group(1) != "Serialize" else impl_write).add(m.group(2))
+        for m in re.finditer(r"^impl_h222_descriptor!\(\s*(\w+)", text, re.M):
+            impl_read.add(m.group(1))
+            impl_write.add(m.group(1))
         for m in re.finditer(r"^impl(?:<[^>{]*>)?\s+(\w+)(?:<[^>{]*>)?\s*(?:where[^{]*)?\{", text, re.M):
             end = match_close(text, m.end() - 1, "{", "}")
             body = text[m.end() : end]
             for am in re.finditer(r"pub (?:const )?fn (\w+)\(\s*&?self\s*\)\s*->\s*([^{]+?)\s*(?:where\b[^{]*)?(?=\{)", body):
                 if not re.match(r"(serialize|to_|try_to|parse|into_|write|encode|as_bytes|fmt|clone|eq|hash|len$|is_empty|name$)", am.group(1)):
+                    if deprecated_before(body, am.start()):
+                        continue
                     inh_acc.setdefault(m.group(1), []).append((am.group(1), re.sub(r"\s+", " ", am.group(2))))
             if re.search(r"pub (?:const )?fn parse\w*", body):
                 inh_read.add(m.group(1))
@@ -308,8 +332,12 @@ def field_lines(it: Item, url_of) -> tuple[list[str], list[str]]:
             sep = ":<br>&emsp;" if len(f.name) + len(f.ty) > WRAP_AT else ": "
             line = f"`{f.name}`{sep}{render_type(f.ty, url_of)}" + (" (deprecated)" if f.deprecated else "")
             (secondary if ROUND_TRIP.match(f.name) else primary).append(line)
-        if it.private_fields and it.accessors:
-            primary += [acc_line(n, t, url_of) for n, t in it.accessors]
+        replaced = any(f.deprecated for f in it.fields)
+        primary += [
+            acc_line(n, t, url_of)
+            for n, t in it.accessors
+            if it.private_fields or replaced or n.startswith("typed_")
+        ]
     elif it.variants:
         shown = it.variants[:VARIANTS_SHOWN]
         extra = len(it.variants) - len(shown)

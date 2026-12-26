@@ -3,13 +3,27 @@
 ## [Unreleased]
 ### Added
 
+- `LinkageDescriptor::typed_data()` reads the tail of `linkage_type` 0x09 and 0x0A (TS 102 006), 0x0B and 0x0C (EN 301 192), 0x20 (EN 303 560) and 0x21 (TS 103 876) as the new `LinkageData::{SsuService, SsuScan, IpMacNotification, IpMacScan, DownloadableFonts, NativeIpBootstrap}`; a user-defined tail is `LinkageData::UserDefined`, a tail that does not follow its standard is `LinkageData::Unparsed { bytes, error }` and never fails the descriptor. Every new variant serializes, so a descriptor is built from typed values. Parsing still yields `LinkageData::Other` for these types; the JSON form gains `typed_data` beside it.
+- `DataBroadcastDescriptor::typed_selector()` reads the selector as `data_broadcast::Selector`: multiprotocol encapsulation (0x0005), data carousel (0x0006), object carousel (0x0007) and higher protocols (0x0009) per EN 301 192, the application announcement of TS 102 809 Table 36 (0x00F2, and 0x0123 per TS 102 796 §7.2.6). `DataBroadcastIdDescriptor::typed_selector()` reads the `id_selector` as the extended `IdSelector`: `IpMacNotification` (0x000B, EN 301 192 Table 12) and `ApplicationTypes` (0x00F0 and 0x00F1, TS 102 809 Table 19) beside `Ssu`. Bytes that do not follow their layout are `Unparsed { bytes, error }`, ids without a defined selector stay `Raw`. `with_selector` builds either descriptor from the typed value, and the JSON form gains `typed_selector`.
+- `DATA_BROADCAST_ID_*` constants for the ids above; `IdSelector` implements `Serialize`.
+- `MuxcodeDescriptor::typed_entries()` reads the `MuxCodeTableEntry()` run (ISO/IEC 14496-1:2010 §7.4.2.5) as `MuxCodeTable::{Entries, Unparsed}`; `FmxBufferSizeDescriptor::typed_buffers()` reads the default and per-channel M4Mux buffer sizes (§7.4.2.7, §7.4.2.8); `Mpeg4AudioExtensionDescriptor::typed_audio_specific_config()` reads the `audioSpecificConfig()` as `AudioConfig::{Absent, Typed, Unparsed}` through `broadcast-bitstream`. `with_entries`, `with_buffers` and `with_audio_specific_config` build the descriptors from the typed values, and their JSON forms gain the typed value beside the bytes.
+- `Ac4::dsi()` reads the descriptor's `ac4_toc_len` run as a typed `ac4_dsi_v1()` (`broadcast_bitstream::ac4_dsi::Ac4DsiV1`: presentations, channel modes, dialogue enhancement, languages), on demand. `Ac4Dsi::{Absent, Typed, Unparsed { bytes, error }}` tells an absent record from a typed one and from one that is damaged or of another version, which carries its bytes; it never fails the descriptor. `Ac4DsiV1::to_bytes` gives the bytes to build a descriptor from. EN 300 468 D.7 names the run `ac4_toc` but defines it as the `ac4_dsi` record, so it is not an `ac4_toc()` frame table. The JSON of `Ac4` gains an `ac4_dsi` entry beside `toc`.
+- `dvb-si` now depends on `broadcast-bitstream` (`default-features = false`, features `aac` and `ac4`, no_std).
 - `descriptors::stream::StreamEventDescriptor` (tag 0x1A, the HbbTV/MHP "do it now" trigger and scheduled stream event) and `NptReferenceDescriptor` (tag 0x17), both dispatched by `AnyDescriptor` and `DescriptorTag`. The 33-bit NPT and the scale fields keep the unsigned wire bit pattern (the standards disagree on signedness) with `*_signed()` views; reserved runs round-trip as read. 0x16, 0x18 and 0x19 stay `Unknown`.
 - `descriptors::stream::{AnyStreamDescriptor, parse_stream_loop, StreamDescriptorLoop}`: the descriptor list of a `table_id` 0x3D section in its own tag space, so ARIB's tag 0x40 there is carried as `Unknown`, never read as `network_name`.
 - `DsmccSection::stream_descriptors` and `stream_descriptor_selector`; `StreamDescriptorSelector` types the `table_id_extension` per TS 102 727 Table B.32 (do-it-now event id, NPT references, other stream descriptors, reserved), lossless from and to `u16`.
 - Example `stream_events`.
 
+### Deprecated
+
+- `LinkageData::Other` (since 17.5.0): read through `LinkageDescriptor::typed_data`, build with the typed variants or `LinkageData::UserDefined`. Removed in the next breaking version (#5270).
+- `DataBroadcastDescriptor::selector`, `DataBroadcastIdDescriptor::id_selector`, `DataBroadcastIdDescriptor::id_selector_decoded` and `IdSelector::parse` (since 17.5.0): read through `typed_selector` (or `IdSelector::read`) and build with `with_selector`. The old readings are unchanged until they are removed in the next breaking version (#5270).
+- `MuxcodeDescriptor::mux_code_table_entries`, `FmxBufferSizeDescriptor::{default_flex_mux_buffer_descriptor, flex_mux_buffer_descriptors}` and `Mpeg4AudioExtensionDescriptor::audio_specific_config` (since 17.5.0): use the typed accessors and constructors above. Removed in the next breaking version (#5270).
+- `Ac4::toc` (since 17.5.0): read the run through `Ac4::dsi`; the field is removed in the next breaking version (#5270).
+
 ### Documentation
 
+- The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
 - Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
 
 ## [17.4.0] - 2026-12-19
