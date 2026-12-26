@@ -4,6 +4,11 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ## [0.11.1] - 2026-12-17
 ### Added
 

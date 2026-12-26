@@ -44,16 +44,16 @@ a measurement with the Chinese GY/T targets.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-R BS.1770 — Algorithms to measure audio programme loudness and true-peak audio level | BS.1770-5 (11/2023) | K-weighting (Annex 1 biquads, coefficients derived for any rate by bilinear transform; match the tabulated 48 kHz values to floating-point epsilon), channel weights G_i (mono, stereo, 5.1, custom), 400 ms blocks, absolute (-70 LUFS) and relative (-10 LU) gating, true-peak by 4x oversampling with a 48-tap polyphase FIR (Annex 2) | Full | Layouts beyond 5.1 only through `ChannelLayout::Custom` weights |
-| EBU R 128 — Loudness normalisation and permitted maximum level of audio signals | v5 (Nov 2023) | The measurement set it mandates: momentary (400 ms), short-term (3 s), integrated, LRA, true peak | Partial | Targets / tolerances not encoded |
-| EBU Tech 3341 — Loudness metering: 'EBU Mode' metering to supplement EBU R 128 | v4 (Nov 2023) | Minimum-requirements compliance tests: cases 1-6, 9-12 (synthesised signals) and true-peak cases 15-19 pass; true-peak cases 20-23 pass against the EBU reference WAVs (private fixtures) | Partial | Cases 7, 8, 13, 14 are not exercised |
-| EBU Tech 3342 — Loudness Range: a measure to supplement EBU R 128 loudness normalisation | v4 (Nov 2023) | LRA (relative-gated percentile range); test cases 1-4 pass | Partial | Cases 5-6 need real programme files; not exercised |
-| EBU R 128 (2023) — loudness normalisation and permitted maximum level | 2023 | `EBU_R_128` (-23 LUFS +-0.2 LU, <= -1 dBTP +0.3 dB) and `EBU_R_128_LIVE` (+-1.0 LU), recommendations h), i), m) | Full (profile constants) | R 128 s1 and s2 not held |
-| NRTA GY/T 282-2014 — DTV programme loudness and true-peak requirements | 2014 | `GY_T_282_2014` profile: -24 LKFS +-2 LU, <= -2 dBTP (clauses 4.3, 4.4, 4.6) | Full (profile constants) | Constants pinned to the standard text by unit tests |
-| NRTA GY/T 377-2023 — online audio/video programme loudness requirements | 2023 | `GY_T_377_2023_QUIET` (-24 LKFS +-2 LU, <= -1 dBTP) and `GY_T_377_2023_NOISY` (-15 LKFS +-2 LU, <= -1 dBTP), clause 5.1 a), c) | Full (profile constants) | |
-| NRTA GY/T 379-2023 — DTV audio loudness monitoring | 2023 | Channel monitoring (clauses 9, 10): over-limit at -22 LKFS, M10 / S3 ratios, Table 1 verdicts (<= 20 % acceptable, <= 40 % over limit, > 40 % severely over limit) | Full (helpers) | `MonitorUnit`, `MonitorVerdict` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-R BS.1770-5 (11/2023) | K-weighting (Annex 1; coefficients derived for any sample rate and equal to the tabulated 48 kHz values to floating-point epsilon), channel weights for mono, stereo and 5.1, 400 ms blocks, absolute (-70 LUFS) and relative (-10 LU) gating, true peak by 4x oversampling with a 48-tap polyphase filter (Annex 2) | measure | Weights for layouts beyond 5.1 are given by the caller (`ChannelLayout::Custom`) |
+| EBU R 128 v5 (11/2023) | The measurements it mandates: momentary (400 ms), short-term (3 s), integrated loudness, loudness range, true peak | measure | none known (not compared with the text) |
+| EBU R 128 v5 (11/2023) | The targets, checked against a measurement: `EBU_R_128` (-23 LUFS +-0.2 LU, true peak at most -1 dBTP with 0.3 dB tolerance) and `EBU_R_128_LIVE` (+-1.0 LU) (recommendations h, i, m) | check | the targets of the supplements for short programmes and streaming (s1, s2; texts not held) |
+| EBU Tech 3341 v4 (11/2023) | The minimum-requirement test cases: 1 to 6 and 9 to 12 with synthesised signals, true-peak cases 15 to 19, and cases 20 to 23 against the EBU reference WAVs (private fixtures) all pass | measure | Cases 7, 8, 13 and 14 are not exercised |
+| EBU Tech 3342 v4 (11/2023) | Loudness range (relative-gated percentile range); test cases 1 to 4 pass | measure | Cases 5 and 6 need real programme files and are not exercised |
+| NRTA GY/T 282-2014 | The profile `GY_T_282_2014`: -24 LKFS +-2 LU, true peak at most -2 dBTP (clauses 4.3, 4.4, 4.6), checked against a measurement; the constants are pinned to the text by unit tests | check | none known (not compared with the text) |
+| NRTA GY/T 377-2023 | The profiles `GY_T_377_2023_QUIET` (-24 LKFS +-2 LU, at most -1 dBTP) and `GY_T_377_2023_NOISY` (-15 LKFS +-2 LU, at most -1 dBTP) (clause 5.1 a, c) | check | none known (not compared with the text) |
+| NRTA GY/T 379-2023 | Channel monitoring (clauses 9, 10): over-limit at -22 LKFS, M10 and S3 ratios, the Table 1 verdicts (at most 20 % acceptable, at most 40 % over limit, above that severely over limit): `MonitorUnit`, `MonitorVerdict` | check | none known (not compared with the text) |
 
 Editions were checked against the vendored texts in `private/specs-md/`
 (`itu_r_bs1770-5_202311_loudness`, `ebu_r128_v5_202311_...`,

@@ -34,7 +34,7 @@ it, and how do I call it.
    standards row, a feature description or a "supports X" sentence is written
    by reading the module that implements it and the spec transcription it
    cites, not from memory, the issue text or another README. If it cannot be
-   confirmed, write **unverified**. Never round "most of" up to "full".
+   confirmed, write **unverified**. Never round "most of" up to "complete".
 3. **Editions come from the vendored spec.** Cite the edition the code was
    written against, exactly as the module doc or the spec transcription
    header names it (`ETSI EN 300 468 V1.20.1`, `ANSI/SCTE 35 2023r1`,
@@ -52,8 +52,8 @@ it, and how do I call it.
    (`tools/gen-crate-index.py --check`) is the model.
 6. **Say what it does not do.** Gaps are part of the contract: unimplemented
    clauses, payloads kept opaque, features that need `std`, profiles not
-   covered. A partial implementation documented as partial is fine; one that
-   reads as complete is a bug.
+   covered. A part that is missing and named is fine; one that reads as there is
+   a bug.
 7. **Quick start compiles.** The quick-start block is a doctest (no `ignore`,
    no `no_run` unless it does I/O, and then still compiled). Dependency lines
    such as `my-crate = "0.5"` are checked against the manifest version by
@@ -121,22 +121,43 @@ of a crate must be reachable, and no link may be dead.
 `cargo doc` adds the docs.rs items. CI runs both forms. Crates that do not comply
 yet are listed in `DEBT` in that file; take yours out when it is clean.
 
-## Status vocabulary
+## Standards tables
 
-Use exactly these words in the standards table (they match
-[STANDARDS.md](STANDARDS.md)):
+A standards table answers what a user asks: what of this standard can I use here,
+can I read it, write it, or both, and what is still missing. It measures the part
+we offer, not our distance from the whole standard. Four columns, with these
+headings ([STANDARDS.md](STANDARDS.md) has `Crate(s)` as well):
 
-| Status | Meaning |
-|---|---|
-| **Full** | Every syntax structure in the stated scope parses and serializes, typed, with round-trip tests. |
-| **Partial** | Some structures are implemented; the Notes column says which and which not. |
-| **Typed-opaque** | The framing is typed, but a payload the standard defines is deliberately kept as bytes (encrypted payloads, codec bitstreams, private data). Say which. |
-| **Label-only** | Only identifiers are known (tag values, type codes, names); no parser for the structure. |
-| **Reference** | The standard supplies constants, validation rules or semantics; it is not implemented as a wire format. |
-| **Not implemented** | Transcribed or planned; no code. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 300 743 V1.6.1 | All subtitling segments and the pixel data | both | nothing |
+| ITU-T H.264 (08/2024) | Sequence parameter set: profile, level, picture size, frame rate | read | buffer sizes, scaling lists |
 
-"Full" always has a scope: "Full (§6 RTCP packets)" is correct; a bare "Full"
-on a 300-page standard is not.
+- **Standard and edition**: the edition the code was written against. If neither
+  the code nor its transcription records one, write "edition not recorded".
+- **What you can use**: the part in words ("sequence and picture parameter sets"),
+  a clause number after it if it helps. One row per part: if one half is complete
+  and the other is not, write two rows. If all we give is bytes, names or limits,
+  say so here: "type and payload, as bytes", "the names of the codes".
+- **Read / write**: `read`, `write` or `both`; for what is not a data format, the
+  verb or role (`check`, `measure`, `decrypt`, `client`, `server`, `client and server`).
+- **Still missing**: `nothing`, or what is not there yet, the most useful to a
+  user first. Never empty. `nothing` is a promise about the part named in the row:
+  someone went through the text element by element and found each one in the code,
+  read, kept in a typed field and, for `both`, written back; for a protocol, a
+  check or an algorithm, each rule. Finding the names of the fields in the code is
+  not enough. If nobody has done that, or the text is not held, the cell says
+  exactly `none known (not compared with the text)`.
+- **By design** is not missing. Say it once above or under the table ("By design:
+  no decoding of pictures or sound"), or as `nothing; by design: ...` in a row it
+  alone concerns.
+- What has no code at all has no row. One sentence under the table names it:
+  "Not there at all: ...".
+- Plain words: "not reported", not "walked and not reported". The words "partial",
+  "full" and "as listed" do not stand alone in a cell: they do not say which part.
+
+`tools/check-readme-claims.py` checks the headings, that no cell is empty, that
+none of those words stands alone, and that "none known" stands in its exact form.
 
 ## Checklist
 
@@ -147,10 +168,10 @@ Copy this into the PR description when you write or rewrite a crate README.
 - [ ] Badges: crates.io version, docs.rs, licence, MSRV.
 - [ ] **What it does / what it does not do** section, the "does not" list
       non-empty unless the crate genuinely covers its whole standard.
-- [ ] **Standards supported** table with a row per standard: number and title,
-      edition implemented, scope (clauses/tables), status from the vocabulary
-      above, notes. Every row traced to a module doc citation or a spec
-      transcription (private: `private/specs-verified/`).
+- [ ] **Standards supported** table in the form of [Standards tables](#standards-tables),
+      a row per usable part. Every `nothing` under "Still missing" compared element
+      by element with the text (private: `private/specs-verified/`, `private/specs/`);
+      otherwise `none known (not compared with the text)`.
 - [ ] **Feature flags** table: every feature in `Cargo.toml`, its default, what
       it enables, and whether it needs `std`. Must match `[features]` exactly.
 - [ ] **Quick start**: a compiling doctest of the most common use, plus the
@@ -206,9 +227,11 @@ says it may be deleted.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| <ETSI EN 300 468 — DVB Service Information> | <V1.20.1> | <§5 tables, §6 descriptors, Annex A> | <Full / Partial / Typed-opaque / Label-only / Reference> | <what is and is not covered> |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| <ETSI EN 300 468 V1.20.1, DVB Service Information> | <tables (§5), descriptors (§6), text (Annex A)> | <read / write / both> | <nothing, or what is not there yet> |
+
+By design: <what this crate leaves out on purpose, once>. Not there at all: <parts without code>.
 
 <If the crate has pages under `docs/`: one line per page with its full GitHub URL.>
 
@@ -268,7 +291,7 @@ Licensed under either of MIT or Apache-2.0, at your option.
 ```rust
 //! <Same first sentence as the README.>
 //!
-//! | Standard | Edition | Status |
+//! | Standard and edition | What you can use | Read / write |
 //! |---|---|---|
 //! | <...> | <...> | <...> |
 //!

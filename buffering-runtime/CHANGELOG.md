@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - A jump of a stream without PCRs is no longer missed while a registered track is waited for, or while the track the estimator follows has reported only once (#5254). Playout started on the old timeline and stayed there, or never started; now the fill starts over on the new timeline (`DESIGN.md` section 0.11).

@@ -42,11 +42,14 @@ It does **not**:
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|----------|---------|-----------------|--------|-------|
-| SMPTE ST 377-1 - MXF File Format Specification | 2019 (vendored, 187 pp.; revision of 377-1-2009) | KLV and BER framing (6.3), Partition Pack (7.1-7.4, Tables 4-8), Primer Pack (9.2), local-set framing (9.3), Header Metadata Set identification (Table 17), Random Index Pack (12), Annex A root sets, Annex B/E structural sets | Partial | Typed vs opaque split listed below |
-| SMPTE ST 378 - MXF Operational Pattern 1a | 2004 (378M-2004, vendored) | OP1a Operational Pattern UL identification and qualifier bits (`op1a` module) | Partial | UL helpers only; the minimum-file requirement for an `EssenceDescriptor` is not met |
-| Essence-container mapping specs (ST 379 family and siblings) | not vendored | none | Not implemented | Essence stays opaque |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE ST 377-1:2019 | KLV and BER framing (§6.3), the Partition Pack (§7.1 to §7.4, Tables 4 to 8), the Primer Pack (§9.2), local set framing (§9.3), the Random Index Pack (§12) | both | none known (not compared with the text) |
+| SMPTE ST 377-1:2019 | Header Metadata sets read field by field: Preface, Identification, ContentStorage, EssenceContainerData, MaterialPackage, SourcePackage, TimelineTrack, EventTrack, StaticTrack, Sequence, SourceClip, TimecodeComponent, FillerComponent (Annex A, B, E) | both | Properties the crate does not name (for example the package marker, user comments and attributes of a package) are kept as bytes (`dark`) and written back unchanged |
+| SMPTE ST 377-1:2019 | The other sets of Table 17 (descriptors of every kind, locators, DM segment and DM source clip, package marker, plug-in objects) found by name; their properties as bytes; an unknown set is kept too | both | The properties of these sets as typed fields |
+| SMPTE ST 378:2004 (378M-2004) | The Operational Pattern 1a label and its qualifier bits (`op1a`) | both | The minimum file requirement of OP1a (an `EssenceDescriptor`) is not checked |
+
+Not there at all: other Operational Patterns (OP1b, OP2x, OP3x, OPAtom); essence container mappings (ST 379 and siblings), so essence stays opaque. Each piece parses and serializes on its own; nothing stitches the pieces into a playable OP1a file.
 
 Typed Header Metadata Sets (dedicated struct, decoded field by field,
 byte-identical re-serialization):

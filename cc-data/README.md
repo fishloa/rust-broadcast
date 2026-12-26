@@ -32,12 +32,14 @@ or `transmux`, does that), render pixels, or decode the XDS metadata catalogue
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|---|---|---|---|---|
-| ETSI TS 101 154 DVB audio/video coding | V2.6.1 (2019-09), as transcribed in `private/specs-verified/captions/cc-data/ts_101_154/b9-cc-data.md`; also present in `private/specs-md` as V2.6.1 and V2.10.1 | §B.5 / Table B.9 `cc_data()` | Full | `process_em_data_flag` / `additional_data_flag` preserved verbatim (real A/53 captures carry `process_em_data_flag = 0`). |
-| ANSI/CTA-608-E (line-21 captions) | -E; **not vendored** (copyright, cart-gated; no copy in `private/specs` or `private/specs-verified/`). `private/specs-verified/captions/cc-data/decode/cea608-decode.md` was transcribed in June 2026 from a locally held PDF copy that is no longer retrievable, so its tables cannot be re-verified | pop-on / roll-up / paint-on, PACs, mid-row codes, tab offsets, Western-European character sets, CC1-CC4, doubling, XDS detect-and-skip | Partial (decode) | feature `decode`; XDS content is not decoded |
-| ANSI/CTA-708-E (DTVCC) | -E; **not vendored**, same caveat for `private/specs-verified/captions/cc-data/decode/cea708-decode.md`. Vendored cross-source: GY/T 270-2013 (`private/specs/nrta_gyt_270_2013_dtv_closed_caption_system.pdf`, a Chinese adaptation: check differences from CTA-708) | CCP reassembly, Service Blocks (extended service), C0/C1/G0/G1/G2/G3, windows (DF0-7, attributes, show/hide/toggle/delete), pens, DLY/DLC/RST; services 1-6 | Partial (decode) | feature `decode` |
-| 47 CFR §79.102 (US decoder requirements) | public domain; transcribed in `private/specs-verified/captions/cc-data/decode/cea708-conformance.md` | 708 semantic model, window/pen enumerations | Full as a grounding source | |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TS 101 154 V2.6.1 (2019-09) §B.5 Table B.9 | The `cc_data()` structure: flags, caption triplets (`cc_valid`, `cc_type`, the two data bytes), the 608 and 708 split; `process_em_data_flag` and `additional_data_flag` are kept as read | both | none known (not compared with the text) |
+| ANSI/CTA-608-E | Line-21 caption decoding (feature `decode`): pop-on, roll-up and paint-on, preamble address codes, mid-row codes, tab offsets, Western European character sets, CC1 to CC4, doubled control codes | read | Background and foreground attribute codes are ignored; XDS (field 2) is detected and skipped, its content is not decoded |
+| ANSI/CTA-708-E | DTVCC decoding (feature `decode`): packet reassembly, service blocks including the extended service, C0, C1, G0 to G3 sets, windows (define, attributes, show, hide, toggle, delete), pens, services 1 to 6 | read | Delay commands (DLY, DLC) are counted and not acted on; C3 variable-length commands are skipped by their length; a G2 character without a mapping shows as an underscore |
+| 47 CFR §79.102 | The 708 window and pen semantics, used as the grounding source for the decoder | check | none known (not compared with the text) |
+
+Neither CTA edition is held as text: the decoder rests on transcriptions made from a copy that can no longer be fetched (`private/specs-verified/captions/cc-data/decode/`), cross-read with the Chinese adaptation GY/T 270-2013 (check differences from CTA-708). The completeness of the decoders was not checked field by field.
 
 ## Feature flags
 

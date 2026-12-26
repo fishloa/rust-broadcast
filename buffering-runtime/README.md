@@ -50,16 +50,14 @@ The 1 s PCR step limit is ten times the 100 ms maximum PCR repetition of ISO/IEC
 
 ## Standards and sources
 
-Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns follow `docs/DOC-STANDARD.md`.
+Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns follow the [documentation standard](https://github.com/fishloa/rust-broadcast/blob/main/docs/DOC-STANDARD.md).
 
-| Source | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| RFC 3550, RTP | July 2003 | s6.4.1 and A.8 interarrival jitter `J` (integer form, x16 scaled) | Reference | reported as the RFC 3550 `J` (`rfc3550_jitter`), never used for sizing; tested against the A.8 algorithm |
-| RFC 5481, Packet Delay Variation Metrics | March 2009 | s4.2 / s7.1.2 PDV = `D - Dmin` | Reference | the sample definition of the estimator |
-| RFC 6298, TCP RTO | June 2011 | exponential back-off (1x/2x/4x) | Reference | source of the 1x/2x/4x stall pattern in the synthetic suite only (a transport that retransmits with exponential backoff); NOT the diagnosis of the real ~1.4 s stalls, whose cause is undetermined |
-| RFC 9002 s5, QUIC loss detection (RTT estimation) | May 2021 | minimum-filter idea | Reference | idea only |
-| ExoPlayer/Media3, hls.js, Shaka (Apache-2.0), dash.js, libwebrtc (BSD-3) | n/a | live-offset adaptation, 60 s stability window, NetEq 500 ms interval maxima and forgetting histogram, `VCMTiming` 100 ms/s slew | Not implemented as code | ideas only, no code taken; GStreamer (LGPL) idea only |
-| Queue/target heuristics (the policy) | n/a | start/resume thresholds, stall max-hold, hysteresis | **Implementation-defined** | every default is tagged tuned / sourced / guess in the design |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| RFC 3550 (RTP) | The interarrival jitter `J` of §6.4.1 and A.8, integer form scaled by 16, reported as `rfc3550_jitter` and never used for sizing; tested against the A.8 algorithm | measure | none known (not compared with the text) |
+| RFC 5481 (packet delay variation) | The packet delay variation `D - Dmin` of §4.2 and §7.1.2, the sample definition of the estimator | measure | none known (not compared with the text) |
+
+Not standards, so no rows: the queue and target policy (start and resume thresholds, stall max-hold, hysteresis) is implementation-defined, and every default is tagged tuned, sourced or guess in the design. RFC 6298 (the 1x, 2x, 4x back-off) is the source of the stall pattern in the synthetic suite only, and is not the diagnosis of the real stalls of about 1.4 s, whose cause is undetermined. RFC 9002 §5 (a minimum filter) and the buffer adaptation ideas of ExoPlayer, hls.js, Shaka, dash.js and libwebrtc are ideas only; no code was taken from them.
 
 ## Defaults
 
