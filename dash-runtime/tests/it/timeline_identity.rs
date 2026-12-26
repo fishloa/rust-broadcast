@@ -76,6 +76,12 @@ enum Event {
     /// `Period@start` and `@presentationTimeOffset` move together; the media
     /// times stay.
     PeriodStart,
+    /// `Period@start` alone moves, by three segments.
+    PeriodStartAlone,
+    /// Every seventh segment is answered 425 until the window has moved.
+    TooEarly,
+    /// `SegmentErrors` with switches between two Representations.
+    SwitchErrors,
     /// Segments of 5 s and 0.2 s in turn, stated as in `Jitter`.
     Unequal,
     /// Segment Sequences: `S@k` of 2.
@@ -83,6 +89,12 @@ enum Event {
     /// Two Representations; the coarse clock of the second cannot write the
     /// 2.002 s of a segment exactly.
     TwoClocks,
+}
+
+impl Event {
+    fn switches(self) -> bool {
+        matches!(self, Self::TwoClocks | Self::SwitchErrors)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +182,7 @@ impl Packager {
     fn period_start(&self, at_ms: u64) -> u64 {
         match self.case.event {
             Event::PeriodStart if self.changed(at_ms) => 50 * SEG_MS,
+            Event::PeriodStartAlone if self.changed(at_ms) => 3 * SEG_MS,
             _ => 0,
         }
     }
@@ -240,13 +253,17 @@ impl Packager {
         } else {
             String::new()
         };
+        let offset = match self.case.event {
+            Event::PeriodStartAlone => 0,
+            _ => self.period_start(at_ms),
+        };
         let media = match self.case.media {
             Media::Time => "$Time$",
             Media::Number => "$Number$",
         };
         format!(
             "<SegmentTemplate timescale=\"{timescale}\" presentationTimeOffset=\"{}\"{number} media=\"seg/$RepresentationID$/{media}{sub}.m4s\" initialization=\"seg/$RepresentationID$/init.mp4\"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>",
-            ticks(origin + self.period_start(at_ms))
+            ticks(origin + offset)
         )
     }
 
@@ -254,7 +271,7 @@ impl Packager {
         let end = self.complete(at_ms);
         let first = end.saturating_sub(self.case.window);
         self.mpds += 1;
-        let two = self.case.event == Event::TwoClocks;
+        let two = self.case.event.switches();
         let depth = (at_ms - self.segs[first].start_ms) as f64 / 1e3;
         let mut set = |id: u32, kind: &str, codecs: &str, reps: &[(&str, u64)]| {
             let reps: String = reps
@@ -324,12 +341,20 @@ impl Origin for Packager {
         let Some(index) = index else {
             return Outcome::Resp(HttpResp::status(404));
         };
-        if self.case.event == Event::SegmentErrors && index.is_multiple_of(7) && {
-            let times = self.refused.entry(format!("{rep}/{index}")).or_default();
-            *times += 1;
-            *times <= 4
-        } {
-            return Outcome::Resp(HttpResp::status(503));
+        let refusal = match self.case.event {
+            Event::SegmentErrors | Event::SwitchErrors => Some(503),
+            Event::TooEarly => Some(425),
+            _ => None,
+        };
+        if let Some(status) = refusal
+            && index.is_multiple_of(7)
+            && {
+                let times = self.refused.entry(format!("{rep}/{index}")).or_default();
+                *times += 1;
+                *times <= 4
+            }
+        {
+            return Outcome::Resp(HttpResp::status(status));
         }
         let mut answer = HttpResp::ok(pool[index % pool.len()].clone());
         let partials = 1 + usize::from(self.case.event == Event::Sequences);
@@ -378,7 +403,7 @@ fn play(case: Case, start_number: bool) -> Played {
         }
         answer
     }));
-    if case.event == Event::TwoClocks {
+    if case.event.switches() {
         for switch in 1..=SWITCHES {
             sim.run_for(PLAYED_SEGMENTS * SEG_MS * 1_000 / SWITCHES);
             sim.client
@@ -509,6 +534,9 @@ fn what_happens_to_a_packager_costs_the_same_with_and_without_start_number() {
         (Event::Jitter, 0),
         (Event::MediaOriginInWindow, 0),
         (Event::PeriodStart, 0),
+        (Event::PeriodStartAlone, 0),
+        (Event::TooEarly, 0),
+        (Event::SwitchErrors, 0),
         (Event::TwoClocks, 0),
     ] {
         let case = Case {
@@ -578,14 +606,16 @@ fn live_segment_sequences_play_on() {
 /// The number in the URL of a request sent again is the one the MPD held by then gives.
 #[test]
 fn a_number_without_start_number_is_looked_up_again_for_a_retry() {
-    let case = Case {
-        media: Media::Number,
-        entries: Entries::Runs,
-        event: Event::SegmentErrors,
-        window: 8,
-        refresh_ms: SEG_MS / 2,
-    };
-    assert_whole("retry", &play(case, false), 0);
+    for event in [Event::SegmentErrors, Event::TooEarly, Event::SwitchErrors] {
+        let case = Case {
+            media: Media::Number,
+            entries: Entries::Runs,
+            event,
+            window: 8,
+            refresh_ms: SEG_MS / 2,
+        };
+        assert_whole(&format!("{event:?}"), &play(case, false), 0);
+    }
 }
 
 /// 5.3.9.5.3: without `@startNumber` the first segment listed is number 1, so the URL says where

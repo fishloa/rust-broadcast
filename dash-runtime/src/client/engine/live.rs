@@ -1694,50 +1694,54 @@ impl DashClient {
             let mut kept_audio: Option<Option<RepRef>> = None;
             for (li, lane) in run.lanes.iter_mut().enumerate() {
                 let audio_lane = lane.kind == SetClass::Audio;
-                let Some(ri) = lane.reps.len().checked_sub(1) else {
-                    continue;
-                };
-                let rep = &mut lane.reps[ri];
-                let new_set = period
-                    .adaptation_sets
-                    .iter()
-                    .position(|s| match rep.set_id {
-                        Some(id) => s.id == Some(id),
-                        None => false,
-                    });
-                let new_set = new_set.or_else(|| {
-                    (rep.set_id.is_none() && rep.set_pos < period.adaptation_sets.len())
-                        .then_some(rep.set_pos)
-                });
-                let found = new_set.and_then(|si| {
-                    period.adaptation_sets[si]
-                        .representations
-                        .iter()
-                        .position(|r| r.id == rep.rep_key)
-                        .map(|rj| (si, rj))
-                });
-                match found {
-                    Some((si, rj)) => {
-                        rep.at = RepRef::at(ni, si, rj);
-                        rep.set_pos = si;
-                        if audio_lane {
-                            kept_audio = Some((!rep.dead).then_some(rep.at));
-                        }
-                        if let Some((p, s, r)) = rep.at.resolve(mpd) {
-                            rep.candidates = super::filter_candidates(
-                                representation_candidates(
-                                    mpd,
-                                    p,
-                                    s,
-                                    r,
-                                    self.dash.address.max_base_candidates,
-                                ),
-                                self.doc_url.as_ref(),
-                                self.dash.cross_origin_urls,
-                            );
-                        }
+                let last = lane.reps.len().saturating_sub(1);
+                for (ri, rep) in lane.reps.iter_mut().enumerate() {
+                    let current = ri == last;
+                    if rep.released && !current {
+                        continue;
                     }
-                    None => vanished.push((pi, li)),
+                    let new_set = period
+                        .adaptation_sets
+                        .iter()
+                        .position(|s| match rep.set_id {
+                            Some(id) => s.id == Some(id),
+                            None => false,
+                        });
+                    let new_set = new_set.or_else(|| {
+                        (rep.set_id.is_none() && rep.set_pos < period.adaptation_sets.len())
+                            .then_some(rep.set_pos)
+                    });
+                    let found = new_set.and_then(|si| {
+                        period.adaptation_sets[si]
+                            .representations
+                            .iter()
+                            .position(|r| r.id == rep.rep_key)
+                            .map(|rj| (si, rj))
+                    });
+                    match found {
+                        Some((si, rj)) => {
+                            rep.at = RepRef::at(ni, si, rj);
+                            rep.set_pos = si;
+                            if audio_lane && current {
+                                kept_audio = Some((!rep.dead).then_some(rep.at));
+                            }
+                            if let Some((p, s, r)) = rep.at.resolve(mpd) {
+                                rep.candidates = super::filter_candidates(
+                                    representation_candidates(
+                                        mpd,
+                                        p,
+                                        s,
+                                        r,
+                                        self.dash.address.max_base_candidates,
+                                    ),
+                                    self.doc_url.as_ref(),
+                                    self.dash.cross_origin_urls,
+                                );
+                            }
+                        }
+                        None if current => vanished.push((pi, li)),
+                        None => {}
+                    }
                 }
             }
             let chosen = run
@@ -1851,10 +1855,10 @@ impl DashClient {
                 continue;
             }
             for (li, lane) in run.lanes.iter().enumerate() {
-                if let Some(ri) = lane.reps.len().checked_sub(1)
-                    && !lane.reps[ri].dead
-                {
-                    targets.push((pi, li, ri));
+                for (ri, rep) in lane.reps.iter().enumerate() {
+                    if !rep.dead {
+                        targets.push((pi, li, ri));
+                    }
                 }
             }
         }
@@ -1873,9 +1877,21 @@ impl DashClient {
         }
         let planned = {
             let mpd = self.mpd.as_ref().expect("mpd present");
+            let lane = &self.periods[pi].lanes[li];
+            let listed = at
+                .resolve(mpd)
+                .is_some_and(|(_, _, r)| r.id == lane.reps[ri].rep_key);
+            if !listed && ri + 1 != lane.reps.len() {
+                return;
+            }
             plan_representation(mpd, at, &self.plan_options())
         };
         if let Ok(p) = planned {
+            let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
+            if !current {
+                self.periods[pi].lanes[li].reps[ri].plan = Some(p.plan);
+                return;
+            }
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined {
@@ -1975,6 +1991,56 @@ mod live_decision_tests {
         let _ = c.poll(now);
         c.on_mpd(text.as_bytes(), now).unwrap();
         c
+    }
+
+    #[test]
+    fn a_segment_requested_again_has_the_url_and_range_of_the_mpd_held_now() {
+        let list = |file: &str, first: u64| {
+            let urls: String = (0..5)
+                .map(|n| {
+                    let from = first + n * 100;
+                    let to = from + 99;
+                    format!(r#"<SegmentURL media="{file}" mediaRange="{from}-{to}"/>"#)
+                })
+                .collect();
+            mpd_of(
+                r#"type="dynamic" availabilityStartTime="2025-12-31T23:59:00Z" minBufferTime="PT2S" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT60S""#,
+                &format!(
+                    r#"<Period id="P0" start="PT0S"><AdaptationSet contentType="video" mimeType="video/mp4"><SegmentList timescale="1"><Initialization sourceURL="init.mp4"/><SegmentTimeline><S t="50" d="2" r="4"/></SegmentTimeline>{urls}</SegmentList><Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#
+                ),
+            )
+        };
+        let request = |c: &mut DashClient, now: Instant| {
+            std::iter::from_fn(|| c.poll(now)).find_map(|a| match a {
+                Action::FetchSegment {
+                    id,
+                    url,
+                    byte_range,
+                    ..
+                } => Some((
+                    id,
+                    url.path().to_owned(),
+                    byte_range.expect("a range").offset(),
+                )),
+                _ => None,
+            })
+        };
+        let mut c = fresh(mono(0), &list("one.mp4", 1_000));
+        let (id, path, start) = request(&mut c, mono(0)).expect("a segment");
+        assert_eq!(path, "/one.mp4");
+        let nth = start - 1_000;
+        c.on_failure(id, Failure::Status(503), mono(0)).unwrap();
+        while let Some(action) = c.poll(mono(3_000_000)) {
+            if matches!(action, Action::FetchMpd { .. }) {
+                c.on_mpd(list("two.mp4", 7_000).as_bytes(), mono(3_000_000))
+                    .unwrap();
+            }
+        }
+        assert!(c.retry(id, mono(3_000_000)));
+        assert_eq!(
+            request(&mut c, mono(3_000_000)),
+            Some((id, "/two.mp4".to_owned(), 7_000 + nth))
+        );
     }
 
     #[test]

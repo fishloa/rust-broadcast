@@ -21,6 +21,7 @@ pub(super) struct Place {
     media_time: u64,
     start_ticks: i128,
     period_start_us: i128,
+    timeline_offset: Option<u64>,
     duration_ticks: u64,
     timescale: Timescale,
 }
@@ -69,6 +70,7 @@ impl Place {
             media_time: segment.time_ticks,
             start_ticks: segment.start_ticks,
             period_start_us: segment.period_start_us,
+            timeline_offset: segment.timeline_offset,
             duration_ticks: segment.duration_ticks,
             timescale: segment.timescale,
         }
@@ -119,10 +121,11 @@ impl Place {
             .unwrap_or(0)
     }
 
-    /// The index in `plan` of the segment standing here: the one at this
-    /// presentation time; else, when a new MPD moved the Period under
-    /// unchanged media, the one with this media time; else, for a packager
-    /// whose times are not exact, the nearest one.
+    /// The index in `plan` of the segment standing here: the one a
+    /// `SegmentTimeline` with the same offset gives this media time, wherever
+    /// the Period starts by now; else the one at this presentation time; else
+    /// the one with this media time under another offset; else, for a
+    /// packager whose times are not exact, the nearest one.
     pub(super) fn same_in(&self, plan: &SegmentPlan) -> Option<u64> {
         let nearest = self.nearest_in(plan);
         let within = |bound: fn(&Self, Clocks) -> i128| {
@@ -131,8 +134,15 @@ impl Place {
                 .filter(|(_, s)| self.until(s).saturating_abs() <= bound(self, self.clocks(s)))
                 .map(|(i, _)| *i)
         };
-        within(|_, clocks| clocks.coarser_tick())
-            .or_else(|| self.same_media_time_in(plan))
+        let same_time = self.same_media_time_in(plan);
+        same_time
+            .as_ref()
+            .filter(|(_, s)| {
+                self.timeline_offset.is_some() && s.timeline_offset == self.timeline_offset
+            })
+            .map(|(i, _)| *i)
+            .or_else(|| within(|_, clocks| clocks.coarser_tick()))
+            .or_else(|| same_time.as_ref().map(|(i, _)| *i))
             .or_else(|| {
                 within(|place, clocks| {
                     clocks.of_a(i128::from(place.duration_ticks)) / SAME_SEGMENT_SHARE
@@ -140,7 +150,7 @@ impl Place {
             })
     }
 
-    fn same_media_time_in(&self, plan: &SegmentPlan) -> Option<u64> {
+    fn same_media_time_in(&self, plan: &SegmentPlan) -> Option<(u64, SegmentRef)> {
         if plan.timescale() != self.timescale {
             return None;
         }
@@ -149,7 +159,7 @@ impl Place {
             .ok()?
             .checked_sub(1)?;
         let found = plan.get(at).ok().flatten()?;
-        (found.time_ticks == self.media_time).then_some(at)
+        (found.time_ticks == self.media_time).then_some((at, found))
     }
 
     /// The index in `plan` of the first segment after the one standing here.
@@ -324,6 +334,52 @@ mod tests {
             let media_only = period(start_ms, pto, &grid(10_000));
             assert_eq!(place(&old, 4).next_in(&media_only), 5, "{start_ms} {pto}");
         }
+    }
+
+    #[test]
+    fn a_period_that_starts_elsewhere_does_not_rename_a_timeline() {
+        let old = period(8_000, 500, &grid(10_000));
+        for start_ms in [2_000, 6_000, 10_000, 14_000] {
+            let new = period(start_ms, 500, &grid(12_000));
+            assert_eq!(place(&old, 4).next_in(&new), 4, "{start_ms}");
+        }
+    }
+
+    #[test]
+    fn a_period_that_moves_with_its_times_keeps_its_segments() {
+        let old = period(0, 0, &grid(10_000));
+        let new = period(6_000, 0, &grid(4_000));
+        assert_eq!(place(&old, 4).next_in(&new), 5);
+    }
+
+    #[test]
+    fn a_duration_template_is_counted_from_the_period_start() {
+        let numbered = |start: u64| {
+            plan_of(&format!(
+                r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1H"><Period start="PT{start}S"><AdaptationSet mimeType="video/mp4"><SegmentTemplate duration="2" media="$Number$.m4s"/><Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
+            ))
+        };
+        assert_eq!(place(&numbered(0), 4).next_in(&numbered(2)), 4);
+    }
+
+    #[test]
+    fn equal_ticks_of_another_timescale_are_another_time() {
+        let entries = |timescale: u64| {
+            plan_of(&format!(
+                r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1H"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="{timescale}" media="$Time$.m4s"><SegmentTimeline><S t="0" d="{}" r="19"/></SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#,
+                2 * timescale
+            ))
+        };
+        assert_eq!(place(&entries(1_000), 4).next_in(&entries(2_000)), 5);
+    }
+
+    #[test]
+    fn beyond_rounding_equal_media_times_outweigh_a_changed_offset() {
+        let old = period(0, 10_000, &grid(20_000));
+        let rounded = period(0, 5_999, &grid(20_000));
+        assert_eq!(place(&old, 2).next_in(&rounded), 1, "one tick: rounding");
+        let corrected = period(0, 5_998, &grid(20_000));
+        assert_eq!(place(&old, 2).next_in(&corrected), 3, "two: a new offset");
     }
 
     #[test]

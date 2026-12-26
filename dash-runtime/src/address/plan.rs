@@ -198,6 +198,9 @@ pub struct SegmentRef {
     pub(crate) start_ticks: i128,
     /// PeriodStart from the presentation start, in microseconds.
     pub(crate) period_start_us: i128,
+    /// `@presentationTimeOffset` in ticks, of a segment a `SegmentTimeline`
+    /// times.
+    pub(crate) timeline_offset: Option<u64>,
     /// Duration.
     pub duration: Duration,
     /// The URL reference to resolve against the BaseURL chain; empty means the
@@ -276,6 +279,7 @@ pub struct SegmentPlan {
     index: Option<(String, Option<ByteRangeSpec>)>,
     end_number_len: Option<u64>,
     sequence_k: u64,
+    has_timeline: bool,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
@@ -410,6 +414,7 @@ impl SegmentPlan {
             (Kind::Fixed(vec![seg]), None)
         };
         Ok(Self {
+            has_timeline: matches!(kind, Kind::Timeline(_)),
             kind,
             timescale: ts,
             pto: m.presentation_time_offset,
@@ -538,6 +543,7 @@ impl SegmentPlan {
             index: m.base.representation_index.as_ref().map(url_ref),
             end_number_len: None,
             sequence_k: 1,
+            has_timeline: timeline.is_some(),
             uses_sub_number: false,
         })
     }
@@ -579,6 +585,7 @@ impl SegmentPlan {
                 index,
                 end_number_len: None,
                 sequence_k: 1,
+                has_timeline: false,
                 uses_sub_number: false,
             });
         }
@@ -602,6 +609,7 @@ impl SegmentPlan {
             index,
             end_number_len: None,
             sequence_k: 1,
+            has_timeline: false,
             uses_sub_number: false,
         })
     }
@@ -862,6 +870,7 @@ impl SegmentPlan {
             start: micros_to_signed(start_us),
             start_ticks,
             period_start_us: self.period_start_us,
+            timeline_offset: self.has_timeline.then_some(self.pto),
             duration: micros_to_duration(duration_us),
             reference,
             byte_range: range,
