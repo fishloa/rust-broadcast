@@ -513,6 +513,8 @@ pub(crate) struct ProgramServing {
     next_timeline_ns: AtomicU64,
     /// Sibling audio renditions (issue #1428 slice 2b).
     pub(crate) audio_rendition_servings: Vec<AudioServing>,
+    /// Segments with one track taken out, for the DASH viewers.
+    pub(crate) track_segments: crate::origin::track::TrackSegments,
     /// Sibling WebVTT subtitle renditions, declared once the stream shows its
     /// teletext subtitle pages (issue #1428).
     subtitle_servings: Mutex<Vec<SubtitleServing>>,
@@ -834,6 +836,12 @@ impl ProgramServing {
             ll_hls.instance(),
             previous.map_or(&[][..], |p| p.window.as_slice()),
         );
+        if let Some(replaced) = previous
+            .and_then(|p| p.servings.last())
+            .and_then(|retained| retained.serving.upgrade())
+        {
+            dash.rates().inherit(replaced.dash.rates());
+        }
 
         let (slot, dvr_feed, dvr_final_polls) =
             Self::build_dvr_slot(route, params, program, archive, previous, &trunk);
@@ -875,6 +883,7 @@ impl ProgramServing {
             segment_writer: Mutex::new(None),
             next_timeline_ns: AtomicU64::new(epoch.media_start_ns),
             audio_rendition_servings: audio_servings,
+            track_segments: Default::default(),
             subtitle_servings: Mutex::new(Vec::new()),
             sibling_params: SiblingParams {
                 target_duration,
@@ -1107,6 +1116,20 @@ impl ProgramServing {
 
     pub(crate) fn audio_servings(&self) -> &[AudioServing] {
         &self.audio_rendition_servings
+    }
+
+    /// Before the first segment closes, `Representation@bandwidth` is estimated
+    /// from its finished parts.
+    pub(crate) fn estimate_rates(&self) {
+        let rates = self.dash.rates();
+        if rates.is_measured() {
+            return;
+        }
+        let (open, _) = self.latest_progress();
+        let parts = self.trunk.parts_in_segment(open);
+        let duration = parts.iter().map(|part| part.duration).sum();
+        let bytes: Vec<Bytes> = parts.into_iter().map(|part| part.bytes).collect();
+        rates.estimate(&bytes.concat(), duration);
     }
 
     pub(crate) fn subtitle_servings(&self) -> Vec<SubtitleServing> {

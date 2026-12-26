@@ -52,6 +52,11 @@ pub(crate) const PCR_MAX_STEP: Duration = Duration::from_millis(100);
 /// the stream after the router is built.
 pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
 
+/// How many segments with one track taken out a program keeps for the DASH
+/// viewers at the live edge: two segments of a program with four tracks.
+/// Viewers further back get theirs made anew.
+pub(crate) const TRACK_SEGMENTS_KEPT: usize = 8;
+
 /// How many spliced segments a program keeps: enough for the live edge's
 /// segments across every track, so a request for a segment already spliced for
 /// another viewer copies nothing.

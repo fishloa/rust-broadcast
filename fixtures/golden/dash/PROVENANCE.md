@@ -256,3 +256,10 @@ carry. Nothing outside a `ServiceDescription` moved.
 `mpd-parse.golden` was edited when the DASH range type was renamed from `ByteRange` to
 `ByteRangeSpec` (#4672). The file records the model's `Debug` output, which prints the type name:
 the 36 changed rows are that name and nothing else. It was substituted, not re-recorded.
+
+`mpd-parse.golden` was re-recorded when `AdaptationSet::selection_priority` was modelled (#5276). Every
+changed row is that new field, `None`.
+
+`dash-mpd.golden`, `dash-mpd-window60.golden`, `dash-mpd-frac.golden` and `ll-dash-mpd.golden` were
+re-recorded when `Representation@bandwidth` began to state the segments' rate (#5276): that attribute
+is the only change. The `*-main.golden` files keep main's `1`; the tests fold the rate back to it.

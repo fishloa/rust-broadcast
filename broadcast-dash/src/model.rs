@@ -1055,6 +1055,9 @@ pub struct AdaptationSet {
     pub subsegment_starts_with_sap: Option<u8>,
     /// `@startWithSAP`.
     pub start_with_sap: Option<u8>,
+    /// `@selectionPriority` (5.3.7.2); `None` when absent (the schema default
+    /// is `1`, a higher number is preferred).
+    pub selection_priority: Option<u32>,
     /// `@bitstreamSwitching`.
     pub bitstream_switching: Option<bool>,
     /// Common attributes.

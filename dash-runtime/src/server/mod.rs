@@ -32,7 +32,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use broadcast_core::ParseWith;
-use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
 use broadcast_core::units::{NANOS_PER_MILLI, NANOS_PER_SEC};
 use broadcast_dash::duration::xs_duration;
@@ -45,6 +44,11 @@ use media_plane::trunk::SegmentCursorItem;
 use transmux::mux_stage::TrackPart;
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{Addressing, DashPackager, TrackSegments, TrackSpec};
+
+mod rates;
+mod tracks;
+
+pub use rates::TrackRates;
 
 /// Divisor of the rounding term added before a nanosecond-to-tick conversion.
 const ROUNDING_DIVISOR: u128 = 2;
@@ -614,6 +618,19 @@ pub trait DashServing {
 
     /// The init generation the program's current init segment is.
     fn current_init_generation(&self) -> Generation;
+
+    /// Whether the origin answers for one track of a multiplexed segment: the
+    /// names `track-{track_id}-{name}`, where `{name}` is an ordinary init or
+    /// segment name, serve that resource with the one track in it.
+    ///
+    /// Then each audio and video track of a multiplexed program is an
+    /// `AdaptationSet` of its own, as DASH-IF IOP 4.3 asks (3.2.1: only
+    /// non-multiplexed Representations, each with a single media component); a
+    /// browser refuses a segment with more tracks than its `Representation`
+    /// names. Otherwise the MPD describes one track of the program.
+    fn serves_tracks(&self) -> bool {
+        false
+    }
 }
 
 /// One program's DASH origin state: the window of closed segments, the
@@ -629,6 +646,7 @@ pub struct DashState {
     period: Mutex<PeriodCursor>,
     instance: u64,
     cache: Mutex<MpdCache>,
+    rates: TrackRates,
 }
 
 /// What a replacement program continues from its predecessor: the public
@@ -677,7 +695,13 @@ impl DashState {
             track_epoch: AtomicU64::new(0),
             presentation_origin: epoch.presentation_origin,
             cache: Mutex::new(MpdCache::default()),
+            rates: TrackRates::default(),
         }
+    }
+
+    /// The bit rates `Representation@bandwidth` states.
+    pub fn rates(&self) -> &TrackRates {
+        &self.rates
     }
 
     /// The presentation's start: `MPD@availabilityStartTime`'s source.
@@ -784,6 +808,7 @@ impl DashState {
                 .seq_offset
                 .saturating_add(u64::from(entry.sequence_number.value()));
             let gap = entry.bytes.is_empty();
+            self.rates.measure(&entry.bytes, entry.duration);
             let init_generation = generation_of(entry.sequence_number);
             let timeline_position_ns = entry.timeline_position.as_nanos();
             kept.push_back(DashWindowSegment {
@@ -995,13 +1020,15 @@ fn render_periods(
 ) -> Result<Option<String>, DurationError> {
     let plans = period_plans(state, window, serving);
     let first_number = state.epoch.first_number;
+    let serves_tracks = serving.is_some_and(DashServing::serves_tracks);
     if let [only] = plans.as_slice()
         && only.end_seq.is_none()
         && only.anchor == first_period(first_number)
     {
-        return render_period_document(
+        return tracks::render_period(
             window,
             &only.specs,
+            &state.rates,
             PeriodDocument::new(
                 first_number,
                 only.has_segments,
@@ -1012,7 +1039,8 @@ fn render_periods(
                 part_target,
                 min_buffer_time,
                 flavour,
-            )?,
+            )?
+            .with_serves_tracks(serves_tracks),
             limits,
         );
     }
@@ -1020,9 +1048,10 @@ fn render_periods(
     let mut xml_of_first = String::new();
     let mut rendered: Vec<u64> = Vec::new();
     for plan in &plans {
-        let Some(xml) = render_period_document(
+        let Some(xml) = tracks::render_period(
             window,
             &plan.specs,
+            &state.rates,
             PeriodDocument::new(
                 plan.anchor.first_public_seq,
                 plan.has_segments,
@@ -1033,7 +1062,8 @@ fn render_periods(
                 part_target,
                 min_buffer_time,
                 flavour,
-            )?,
+            )?
+            .with_serves_tracks(serves_tracks),
             limits,
         )?
         else {
@@ -1341,6 +1371,8 @@ pub struct PeriodDocument {
     min_buffer_time: Duration,
     /// The flavour to render.
     flavour: DashFlavour,
+    /// The origin serves the tracks of a multiplexed segment one by one.
+    serves_tracks: bool,
 }
 
 impl PeriodDocument {
@@ -1379,7 +1411,16 @@ impl PeriodDocument {
             part_target,
             min_buffer_time,
             flavour,
+            serves_tracks: false,
         })
+    }
+
+    /// Sets whether the origin serves one track of a multiplexed segment, see
+    /// [`DashServing::serves_tracks`].
+    #[must_use]
+    pub const fn with_serves_tracks(mut self, serves_tracks: bool) -> Self {
+        self.serves_tracks = serves_tracks;
+        self
     }
 
     /// The Period's `SegmentTemplate@startNumber`.
@@ -1462,6 +1503,25 @@ pub fn render_period_document(
     period: PeriodDocument,
     limits: &broadcast_dash::limits::Limits,
 ) -> Result<Option<String>, DurationError> {
+    tracks::render_period(window, specs, &TrackRates::default(), period, limits)
+}
+
+/// One `Representation`: its track, how its resources are named and its rate.
+struct Described {
+    spec: TrackSpec,
+    /// What comes before the ordinary resource names.
+    prefix: &'static str,
+    /// The track id the ordinary resource names carry.
+    file_track: &'static str,
+    bits_per_second: Option<u64>,
+}
+
+fn render_representation(
+    window: &[DashWindowSegment],
+    described: &Described,
+    period: PeriodDocument,
+    limits: &broadcast_dash::limits::Limits,
+) -> Result<Option<String>, DurationError> {
     let start_number = period.start_number();
     let has_segments = period.has_segments();
     let instance = period.instance();
@@ -1472,10 +1532,12 @@ pub fn render_period_document(
     let min_buffer_time = period.min_buffer_time();
     let flavour = period.flavour();
     let target_duration_secs = target_duration.as_secs_f64();
-    let Some(mut spec) = select_representable_track(specs) else {
-        return Ok(None);
-    };
-    spec.track_id = TrackId::new(DEFAULT_REPRESENTATION_TRACK);
+    let Described {
+        spec,
+        prefix,
+        file_track,
+        bits_per_second,
+    } = described;
     let timescale = spec.timescale;
     let scaled = target_duration
         .as_nanos()
@@ -1499,7 +1561,8 @@ pub fn render_period_document(
                     start: 0,
                     duration: nominal_ticks,
                     timescale: timescale.get(),
-                    bytes: 0,
+                    bytes: bits_per_second
+                        .map_or(0, |rate| rates::bytes_over(rate, nominal_ticks, timescale)),
                     samples: 0,
                 },
                 true,
@@ -1511,7 +1574,7 @@ pub fn render_period_document(
     }
     let time_shift_buffer_depth_secs = target_duration_secs * (window.len().max(1) as f64);
     let init_template = format!(
-        "init-$RepresentationID$-{}-{}.mp4",
+        "{prefix}init-{file_track}-{}-{}.mp4",
         instance,
         init_generation.value()
     );
@@ -1525,7 +1588,7 @@ pub fn render_period_document(
         addressing: Addressing::Number,
         start_number,
         init_template,
-        media_template: "seg-$RepresentationID$-$Number$.m4s".to_string(),
+        media_template: format!("{prefix}seg-{file_track}-$Number$.m4s"),
         availability_start_time: Some(availability_start_time),
         publish_time: Some(published),
         minimum_update_period: Some(xs_duration_secs(if flavour == DashFlavour::LowLatency {
@@ -1552,11 +1615,14 @@ pub fn render_period_document(
             scheme_id_uri: "urn:scte:scte35:2013:bin".to_string(),
             value: None,
         });
-    let Ok(xml) = packager.render(core::slice::from_ref(&spec), &log) else {
+    let Ok(xml) = packager.render(core::slice::from_ref(spec), &log) else {
         return Ok(None);
     };
     if flavour != DashFlavour::LowLatency {
-        return Ok(Some(xml));
+        return Ok(match bits_per_second {
+            Some(rate) if !has_segments => rates::state_bandwidth(&xml, *rate, limits),
+            _ => Some(xml),
+        });
     }
     let part_target_ms = u32::try_from(part_target.as_millis().max(1)).unwrap_or(u32::MAX);
     let chunk_duration_secs = f64::from(part_target_ms) / MILLIS_PER_SEC_F64;
