@@ -301,7 +301,8 @@ fn linf_layout_p102_9_6_3_2() {
 
 #[test]
 fn linf_reserved_header_bits_are_written() {
-    // 0x03 = reserved top 2 bits, 0x40 = three layers; 0xC1 = reserved top 2 bits 3, count 1.
+    // 0xC1 = the two reserved header bits (value 3) and count 1; one 3-byte layer
+    // record (reserved 0, layer_id 0x10, min 0, max 1, reserved-bit 0, flags 5).
     let one = [0xC1u8, 0x40, 0x00, 0x05];
     let e = LayerInfoGroupEntry::parse(&one).expect("linf");
     assert_eq!(e.reserved, 3);

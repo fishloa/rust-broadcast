@@ -1036,7 +1036,6 @@ impl LayerInfoGroupEntry {
             )
             .map_err(bits_err("linf sub_layer_presence_flags"))?;
         }
-        bits.align_to_byte().map_err(bits_err("linf trailing bits"))?;
         Ok(need)
     }
 }
