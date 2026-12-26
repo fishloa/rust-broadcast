@@ -1856,28 +1856,12 @@ impl ProgramSegmenter {
     /// step with the others again ([`track_gaps`]).
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let follows = self.followers.iter().any(|f| f.source_track_id == track_id);
-        if let Some(gap) = self.gaps.before(track_id, &sample, follows) {
-            if let Err(e) = self.leave_gap(track_id, gap, &sample) {
-                tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
-            }
-        } else if self.gaps.judges()
-            && let Some(served) = self.served_by_a_follower(track_id, &sample)
+        if let Some(gap) = self.gaps.before(track_id, &sample, follows)
+            && let Err(e) = self.leave_gap(track_id, gap, &sample)
         {
-            self.gaps.placed(track_id, served);
+            tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
         self.ingest_sample(track_id, sample);
-    }
-
-    /// How far behind the source a rendition of its own would serve `sample`.
-    fn served_by_a_follower(&self, track_id: TrackId, sample: &Sample) -> Option<i64> {
-        let mut followers = self.followers.iter();
-        let follower = followers.find(|f| f.source_track_id == track_id)?;
-        let dts = sample.timing.and_then(|t| t.dts())?;
-        let Some(&(from, to)) = self.timescale_moves.get(&track_id) else {
-            return Some(follower.served(dts));
-        };
-        let served = follower.served(rescale_i64(dts, from, to, Rounding::Nearest));
-        Some(rescale_i64(served, to, from, Rounding::Nearest))
     }
 
     fn leave_gap(

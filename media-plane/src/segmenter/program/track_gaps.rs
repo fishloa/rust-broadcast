@@ -144,20 +144,6 @@ impl TrackGaps {
         }
     }
 
-    /// Whether a step of any track is still to be judged.
-    pub(super) fn judges(&self) -> bool {
-        self.tracks.values().any(|t| t.unsure)
-    }
-
-    /// The rendition of `id` puts the last sample `served` ticks behind the source: it is put back
-    /// in its place after a segment without media, and moved by a jump.
-    pub(super) fn placed(&mut self, id: TrackId, served: i64) {
-        let video_us = self.beside(id).map_or(0, |t| t.off_us);
-        if let Some(track) = self.tracks.get_mut(&id) {
-            track.off_us = track.us(served) + video_us - track.us(track.level);
-        }
-    }
-
     /// The time that `id` has to leave out before `sample`.
     pub(super) fn before(&mut self, id: TrackId, sample: &Sample, follows: bool) -> Option<Gap> {
         let beside = self.beside(id).map(|t| (t.level_us(), t.end_us()));
@@ -484,25 +470,6 @@ mod tests {
         let sample = sample.expect("valid timing");
         rig.gaps.before(TrackId::new(SECOND), &sample, true);
         assert_eq!(place(rig.track(SECOND)), -30_000);
-        rig.gaps.placed(TrackId::new(SECOND), -5 * 44_100);
-        assert_eq!(place(rig.track(SECOND)), -25_000);
-    }
-
-    /// A jump has put the rendition 3 s behind its place, and the video loses as much: they are
-    /// together then, and nothing is left out.
-    #[test]
-    fn the_real_place_of_a_rendition_decides() {
-        for (behind, left) in [(3, 0), (0, 3_000)] {
-            let mut rig = Rig::playing();
-            rig.one(AUDIO, 100..160);
-            assert!(!rig.gaps.judges());
-            rig.one(VIDEO, 130..140);
-            assert!(rig.gaps.judges());
-            let ticks = i64::from(rig.track(AUDIO).timescale.get());
-            rig.gaps.placed(TrackId::new(AUDIO), -behind * ticks);
-            let gaps = rig.one(VIDEO, 140..200);
-            assert_eq!(gaps.iter().map(|(_, ms)| ms).sum::<i64>(), left);
-        }
     }
 
     /// The audio is served 2 s early from the start. Without half a second of video it is nearer
