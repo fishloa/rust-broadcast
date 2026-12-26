@@ -27,14 +27,19 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| IETF RFC 2326 "Real Time Streaming Protocol" | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`) | Appendix A state machines, §10 methods listed above, §10.12 interleaved framing, §12.37 `Session`, §12.39 `Transport`, §14 authentication, CSeq (§12.17) | Partial | See the methods table below |
-| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B, App. F | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: no SRTP or MIKEY | Both sides send and answer requests: the server PLAY_NOTIFY, REDIRECT and TEARDOWN; `text/parameters` (App. F); see [RTSP 2.0](#rtsp-20) |
-| IETF RFC 7617 / RFC 7616 / RFC 6750 (Basic, Digest, Bearer) | not vendored, unverified here | Client side, and the RTSP 2.0 server, via `broadcast-auth` | Full | The RTSP 1.0 server session has no authentication |
-| IETF RFC 8866 (SDP) | RFC 8866 (vendored) | Lossy typed view (`sdp::SdpDescription::parse`) and DESCRIBE body builder (`sdp::session_description`) | Typed view + builder | Parse with `sdp::SdpDescription::parse`; no `sdp-types` type is in the public API |
-| IETF RFC 3550 (RTP/RTCP) | RFC 3550 | Interleaved payload is carried as bytes | Typed-opaque | Decode with `rtp-packet` (`rtp_packet::rtcp` for RTCP) |
-| `rtsps://` (RTSP over TLS, default port 322) | n/a | Client `connect_tls`, server `accept_tls` | Full, behind `tls` | the OS trust store (`TlsClientConfig::platform_roots`) by default, or the DER certificates a `TlsRoots::Certificates` names; the crate's own `tls::{TlsClientConfig, TlsServerConfig, TlsIdentity}` carry roots, client identity and ALPN, and no TLS library type is in the API |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF RFC 2326 | The client and server session state machines (Appendix A), requests and answers matched by `CSeq` (§12.17), the methods in the table below | client and server | `Range`, `Scale` and `Speed` on PLAY (no seeking); requests from the server, such as REDIRECT and OPTIONS, are dropped without an answer; no SET_PARAMETER builder; the server does not end a silent session, does not answer `Require` and has no authentication; the end of a range does not lead back to `Ready` |
+| IETF RFC 2326 | `Transport` header (§12.39) | both | a single channel or port (`interleaved=6`) is read and written as a pair of the same number |
+| IETF RFC 2326 | `Session` header (§12.37) | both | nothing |
+| IETF RFC 2326 | Interleaved RTP and RTCP on `$` channels (§10.12), with a streaming de-framer | both | nothing |
+| IETF RFC 7826 | RTSP 2.0, module `v2` (feature `rtsp2`): client and server engines; the state function of App. B; typed header values (§4, §10, §12, §13, §18, §20); `text/parameters` (App. F). The server sends PLAY_NOTIFY, REDIRECT and TEARDOWN, and the client answers them. Checked against GStreamer 1.28.10. See [RTSP 2.0](#rtsp-20) | client and server | SRTP and MIKEY (App. C.1.4); RTP over its own TCP connections; OPTIONS, GET_PARAMETER and SET_PARAMETER from the server; TLS through proxies (§19.3); headers other than those listed under RTSP 2.0 below are not typed |
+| IETF RFC 7617, RFC 7616, RFC 6750 | Basic, Digest and Bearer for the client and the RTSP 2.0 server, through `broadcast-auth` | client and server | The RTSP 1.0 server session has no authentication; a proxy's `407` is not answered; the Digest variants named as missing in `broadcast-auth`'s README; not compared with the Basic and Digest texts, which are not held |
+| IETF RFC 8866 | The media lines and attributes of a session description (`sdp::SdpDescription::parse`) | read | origin, name, connection address, bandwidth, times, keys and the port count are dropped |
+| IETF RFC 8866 | A builder for DESCRIBE bodies (`sdp::session_description`): origin, name, one connection address, media lines with their attributes | write | session attributes, bandwidth, times other than `0 0`, a connection address per medium |
+| IETF RFC 7826 §19.2, RTSP over TLS, `rtsps://` (default port 322) | Client `connect_tls` and server `accept_tls`, feature `tls`: roots from the OS trust store or given DER certificates, client identity, ALPN | client and server | the server does not ask for a client certificate; no redirect from `rtsp` to `rtsps`; no TLS through proxies (§19.3) |
+
+Rules used: RTP and RTCP in the interleaved payload are carried as bytes; decode them with `rtp-packet`.
 
 | Method | Client builds | Server session handles | State effect |
 |---|---|---|---|

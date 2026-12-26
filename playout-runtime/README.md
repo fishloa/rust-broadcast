@@ -48,10 +48,11 @@ orchestrator that owns the clock and the media.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ANSI/SCTE 35 | 2023r1 (vendored, `private/specs-md/ansi_scte_35_2023r1_dpi_cueing.md`) | `splice_insert()` (section 9.7.3, Table 10) built via `scte35-splice`: event id, `out_of_network_indicator`, program splice, `splice_time()`, `break_duration()` with `auto_return`; clear `splice_info_section` wrapper | Partial | Only `splice_insert`; no `time_signal`, segmentation descriptors, encryption or components. Units must be 90 kHz ticks |
-| (none: schedule model) | n/a | Programme / ad / slate schedule | Not a standard | SCTE 224 deliberately not adopted |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ANSI/SCTE 35:2023r1 | Build a `splice_insert()` (§9.7.3, Table 10) through `scte35-splice`: event id, out of network indicator, program splice, `splice_time()`, `break_duration()` with `auto_return`, in a clear `splice_info_section` | write | `time_signal`, segmentation descriptors, encryption and component splices; times must be 90 kHz ticks |
+
+The programme, ad and slate schedule is not a standard; SCTE 224 is deliberately not adopted.
 
 ## Features
 

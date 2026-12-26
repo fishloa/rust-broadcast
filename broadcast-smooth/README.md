@@ -12,7 +12,7 @@ broadcast-smooth = "0.5"
 
 ## What it does / what it does not
 
-**Does:** parse an MS-SSTR client Manifest (the `SmoothStreamingMedia` document a Smooth server serves at `/Manifest`) into `SmoothManifest`/`StreamIndex`/`QualityLevel`/`C`, and render it back with `to_xml()`. It covers every element and attribute of the client manifest: `MajorVersion`/`MinorVersion`/`Duration`/`TimeScale`, the live/DVR attributes (`IsLive`, `DVRWindowLength`, `LookAheadFragmentCount`), `Protection`/`ProtectionHeader`, each `StreamIndex` (`Type`, `Name`, `Subtype`, `Chunks`, `QualityLevels`, `TimeScale`, `Url`), its `QualityLevel`s (bitrate, FourCC, `CodecPrivateData`, geometry and audio parameters) and its `c` timeline (`t`/`d`/`r`/`n`). The `FourCc` of a `QualityLevel` is typed, `<CustomAttributes>` are parsed and written, and fragment-URL templates resolve through `StreamIndex::resolve_fragment_url` (with `FragmentUrlPattern` and `stream_name`, shared with the origins), and the `c` timeline expands (bounded) through `StreamIndex::enumerate_chunks`. It was extracted from `transmux` (issue #2356) so a caller that only needs the manifest does not pull in the container-muxing hub; `transmux` keeps the Smooth fragments and the codec-config glue (`track_spec_from_quality_level`).
+**Does:** parse an MS-SSTR client Manifest (the `SmoothStreamingMedia` document a Smooth server serves at `/Manifest`) into `SmoothManifest`/`StreamIndex`/`QualityLevel`/`C`, and render it back with `to_xml()`. It covers the elements and attributes of the client manifest listed under "Standards supported": `MajorVersion`/`MinorVersion`/`Duration`/`TimeScale`, the live/DVR attributes (`IsLive`, `DVRWindowLength`, `LookAheadFragmentCount`), `Protection`/`ProtectionHeader`, each `StreamIndex` (`Type`, `Name`, `Subtype`, `Chunks`, `QualityLevels`, `TimeScale`, `Url`), its `QualityLevel`s (bitrate, FourCC, `CodecPrivateData`, geometry and audio parameters) and its `c` timeline (`t`/`d`/`r`/`n`). The `FourCc` of a `QualityLevel` is typed, `<CustomAttributes>` are parsed and written, and fragment-URL templates resolve through `StreamIndex::resolve_fragment_url` (with `FragmentUrlPattern` and `stream_name`, shared with the origins), and the `c` timeline expands (bounded) through `StreamIndex::enumerate_chunks`. It was extracted from `transmux` (issue #2356) so a caller that only needs the manifest does not pull in the container-muxing hub; `transmux` keeps the Smooth fragments and the codec-config glue (`track_spec_from_quality_level`).
 
 **Does not:** fetch anything or run a client (`broadcast-client` drives Smooth pull, `multimux` serves it), produce fragments (`transmux`'s `SmoothPackager`), synthesise an init segment from `CodecPrivateData` (`transmux::track_spec_from_quality_level`), or interpret the `ProtectionHeader` text (it is carried opaquely; PlayReady parsing belongs to a DRM crate).
 
@@ -29,9 +29,13 @@ Every `c` element is written exactly as the model holds it — one element per e
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| Microsoft Smooth Streaming Protocol, MS-SSTR | client Manifest §2.2.2 (transcription: `private/specs-verified/mpeg/transmux/smooth/ms-sstr.md`) | Client Manifest structure, live attributes, `c` timeline, fragment-URL token substitution | Full for the client manifest | Fragment responses (§2.2.4) are `transmux`'s |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| Microsoft MS-SSTR, client manifest (section 2.2.2; held revision 11.0, 19 Nov 2024) | `SmoothStreamingMedia`: version, duration, timescale, `IsLive`, DVR window; `Protection` headers with their system id; `StreamIndex` type, name, subtype, chunks, URL pattern, largest and display size, parent stream; `QualityLevel` bitrate, FourCC, codec private data, size, NAL length size, audio parameters; custom attributes; the look-ahead count under both names (`LookaheadCount` of the text, `LookAheadFragmentCount` that real manifests write); the `c` timeline | both | the `HTTPLiveStreamingMedia` element; vendor attributes of another XML namespace |
+| MS-SSTR section 2.2.2.4 | Fragment URL pattern: substitute bitrate and start time, expand the `c` timeline (bounded) | read | none known (not compared with the text) |
+| MS-SSTR | `ProtectionHeader` content | read | kept as text, not taken apart (PlayReady is not parsed here) |
+
+Not there at all: fragment responses (section 2.2.4; `transmux` has them). By design: no fetching and no client (`smooth-runtime`).
 
 ## Features
 

@@ -29,11 +29,15 @@ It does **not**:
 
 ## Standards supported
 
-| Standard | Edition | Scope covered | Status | Notes |
-|----------|---------|---------------|--------|-------|
-| ATSC A/331 — Signaling, Delivery, Synchronization, and Error Protection, Annex A (ROUTE) | Code cites A/331:2025-06; the vendored transcription is A/331:2026-04 (the workspace transcription notes record no differing value in the clauses transcribed) | §A.3.4 / §A.3.6 constrained LCT fields (`V`=1, `C`=00, `S`=1, `O`=01, `H`=0, PSI/SPI rule); §A.3.5.1 / §A.3.5.2 source and repair FEC Payload IDs; §A.3.6 Table A.3.6 Codepoint semantics and Table A.3.2 format IDs; §A.3.7.1 and §A.3.8.1 extension HET constants | Partial | Extension bodies (`EXT_ROUTE_PRESENTATION_TIME`, `EXT_TOL`) not decoded: HET constants only. Repair-flow Payload ID is verified against the spec figure only, not a real capture. |
-| IETF RFC 5651 / RFC 5775 / RFC 6726 (LCT / ALC / FLUTE) | October 2009 / April 2010 / November 2012 | Base wire formats | Delegated | Implemented by `rmt-flute`; this crate wraps its `LctHeader`. |
-| IETF RFC 6330 — RaptorQ FEC Scheme §3.2 | Not vendored: unverified | `SBN`/`ESI` FEC Payload ID field widths only | Typed-opaque | No encode/decode procedure. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ATSC A/331 Annex A, ROUTE (the code cites A/331:2025-06; the held text is A/331:2026-04, with no differing value noted in the clauses used) | The LCT header fields ROUTE fixes (§A.3.4, §A.3.6), source and repair FEC Payload IDs (§A.3.5.1, §A.3.5.2), the Codepoint table and format ids (§A.3.6, Table A.3.2), the HET numbers of the two ROUTE header extensions (§A.3.7.1, §A.3.8.1) | both | The bodies of `EXT_ROUTE_PRESENTATION_TIME` and `EXT_TOL` (only their HET numbers; no public capture carries them). The repair Payload ID is checked against the spec figure only, not a real capture |
+| IETF RFC 5651, RFC 5775, RFC 6726 | LCT, ALC and FLUTE headers, through `rmt-flute` | both | See `rmt-flute` |
+| IETF RFC 6330 §3.2 (RaptorQ; not held) | The `SBN` and `ESI` field widths of the FEC Payload ID | both | The RaptorQ encoding and decoding |
+
+Not there at all: the ROUTE signalling documents (S-TSID, USBD, MPD, FDT Instance XML), which ride as payload bytes.
+
+By design: no receiver or sender session. ATSC 3.0 work is archived.
 
 ## Feature flags
 

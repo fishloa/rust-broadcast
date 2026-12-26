@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
 - `Document::to_xml` leaves the document as it is: it no longer changes the namespace of a preserved attribute or element whose prefix the document binds to another URI elsewhere (#5233).

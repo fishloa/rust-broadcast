@@ -44,10 +44,12 @@ per-session ad breaks without per-viewer media copies.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| IETF draft-pantos-hls-rfc8216bis, Appendix D (Interstitials) | the vendored draft dated 1 May 2026 (`private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`), an Internet-Draft, not an RFC | `EXT-X-DATERANGE` Interstitial schema (D.2): `CLASS`, `X-ASSET-URI` / `X-ASSET-LIST` (URI only, JSON not fetched), `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`; `START-DATE` required on the base playlist (RFC 8216bis section 4.4.5.1) | Partial | Skip-button control (D.3) and the asset-list JSON schema are not implemented. Attribute values are validated against tag injection |
-| ANSI/SCTE 35 2023r1 | 2023r1 | Cue semantics only: `splice_insert()` out-of-network / break duration / event id as inputs (`BreakContext`), 33-bit `pts_time` wrap handling | Partial | The core takes ticks, not SCTE-35 wire types; decoding the cue is `scte35-splice` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF draft-pantos-hls-rfc8216bis (draft dated 1 May 2026, an Internet-Draft, not an RFC), Appendix D | The interstitial `EXT-X-DATERANGE` (D.2): `CLASS`, `ID`, `START-DATE` (required, §4.4.5.1), `DURATION`, `X-ASSET-URI` or `X-ASSET-LIST` (the URI only; the JSON is not fetched), `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`; attribute values are checked against tag injection | both | The skip button control (D.3), the asset list JSON schema, and the other D.2 attributes (for example `X-CONTENT-MAY-VARY`, `X-TIMELINE-OCCUPIES`, `X-TIMELINE-STYLE`) |
+| ANSI/SCTE 35:2023r1 | The meaning of a cue as input: out of network flag, break duration, event id (`BreakContext`), and 33-bit `pts_time` wrap | check | The crate takes ticks, not SCTE 35 wire types; decoding the cue is `scte35-splice` |
+
+By design: HLS Interstitials only (no DASH period insertion); no HTTP wiring.
 
 ## Features
 

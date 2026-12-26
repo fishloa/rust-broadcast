@@ -42,13 +42,14 @@ test tools and protocol analysers.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI TS 103 197, DVB; Head-end implementation of DVB SimulCrypt | V1.5.1 (`etsi_ts_103_197_v01.05.01_simulcrypt`, in `private/specs-md/INDEX.md`) | §4.4.1 Table 1b `generic_message`: 5-byte header plus TLV parameters; Table 2 protocol version | Full | `message_length` and `parameter_length` recomputed on serialize; `SimulcryptMessage::frame_len` for stream reassembly |
-| | | Clause 5 ECMG-SCS: message types (Table 3 incl. `CW_provision` `0x0201`, `ECM_response` `0x0202`), parameter types (Table 5), error status (Table 6) | Typed-opaque | Type codes typed; CW/ECM payloads opaque |
-| | | Clause 6 EMMG/PDG-MUX: message types, parameter types (Table 7), error status (Table 8), `DataType` (§6.2.3), `SectionTspktFlag` | Typed-opaque | `datagram` payload opaque |
-| | | Clause 8 C(P)SIG-(P)SIG: message types `0x0301`-`0x0321`, parameter types (Table 36) | Typed-opaque | Registry only |
-| | | Other interfaces (EIS-SCS, (P)SIG-MUX, ACG-EIS, SIMCOMP-MUXCONFIG), XML-based protocols (Table 4), annex N DVB-H | Not implemented | Registries not modelled; the generic framing is the same |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TS 103 197 V1.5.1 §4.4.1 Tables 1b and 2 | The generic message: 5-byte header (protocol version, message type, length) and its TLV parameters; lengths are recomputed on write; `SimulcryptMessage::frame_len` finds a message boundary in a stream | both | none known (not compared with the text) |
+| ETSI TS 103 197 V1.5.1 clause 5 (ECMG to SCS) | The names of the message types (Table 3), parameter types (Table 5) and error status values (Table 6) | both | The values of the parameters are bytes: control words, ECMs and the other parameter values are not typed |
+| ETSI TS 103 197 V1.5.1 clause 6 (EMMG/PDG to MUX) | The names of the message types, parameter types (Table 7), error status values (Table 8), `DataType` (§6.2.3), `SectionTspktFlag` | both | The values of the parameters, including the `datagram`, are bytes |
+| ETSI TS 103 197 V1.5.1 clause 8 (C(P)SIG to (P)SIG) | The names of message types `0x0301` to `0x0321` and parameter types (Table 36) | both | The values of the parameters are bytes |
+
+Not there at all: the other interfaces (EIS to SCS, (P)SIG to MUX, ACG to EIS, SIMCOMP to MUXCONFIG), the XML-based protocols (Table 4) and annex N (DVB-H). The generic framing is the same for them. No state machines of the interfaces.
 
 ## Interface scoping
 

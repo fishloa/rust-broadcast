@@ -33,11 +33,11 @@ conformance tools.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| DVB-CSA (version 1/2) | none public: the algorithm was confidential, licensed through ETSI | Block cipher, stream cipher, chained mode, short-payload pass-through | Full (oracle-validated) | Correctness is established by byte-exact agreement with libdvbcsa 1.1.0: 18 committed golden vectors (`../fixtures/crypto/libdvbcsa-vectors.hex`, 13 full 184-byte TS payloads plus 8, 16, 32, 64 and 100 byte payloads) |
-| ISO/IEC 13818-1 (MPEG-2 Systems) | as cited in `src/ts.rs` | §2.4.3.3 `transport_scrambling_control`, §2.4.3.4 adaptation field: payload location in a 188-byte packet | Full | Packets with no payload return `Error::NoPayload` |
-| ETSI TS 100 289 V1.1.1 (2011-09), Support for use of the DVB Scrambling Algorithm version 3 | V1.1.1 (`etsi_ts_100_289_v01.01.01_dvb_scrambling_ca`, in `private/specs-md/INDEX.md`) | §5.1 Table 1 even/odd `transport_scrambling_control` values (`KeyParity`) | Partial | Only the even/odd signalling is used; the CSA3 cipher it describes is Not implemented |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| DVB-CSA version 1/2 (no public text: the algorithm was confidential, licensed through ETSI) | The block cipher, the stream cipher, the chained mode and the pass-through of short payloads, with an 8-byte control word; agrees byte for byte with libdvbcsa 1.1.0 on 18 committed vectors (`../fixtures/crypto/libdvbcsa-vectors.hex`: 13 full 184-byte TS payloads and payloads of 8, 16, 32, 64 and 100 bytes) | both (scramble and descramble) | none known (not compared with the text) |
+| ISO/IEC 13818-1 (edition not recorded; the code cites §2.4.3.3 and §2.4.3.4) | Where the payload sits in a 188-byte packet (`transport_scrambling_control`, adaptation field); a packet without payload is `Error::NoPayload` | both | none known (not compared with the text) |
+| ETSI TS 100 289 V1.1.1 (2011-09) §5.1 Table 1 | The even and odd key values of `transport_scrambling_control` (`KeyParity`) | both | The cipher the standard describes (DVB-CSA3) |
 
 Reverse-engineered, not spec-cited: a round-trip test proves nothing for a
 cipher (any invertible function passes), so the libdvbcsa vectors are the gate.

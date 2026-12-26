@@ -44,12 +44,12 @@ A green dashboard must mean "checked and passing", never "not checked":
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI TR 101 290, *Measurement guidelines for DVB systems* | V1.4.1 (2020-06) (vendored; verified) | Priority 1/2/3 indicators as implemented by `dvb-conformance` | Partial (inherits `dvb-conformance`: 27 of 28 indicators emitted) | Continuity-count errors are one indicator (`indicator="Continuity_count_error"`), not a separate metric. |
-| ANSI/SCTE 35 | 2023r1 (vendored; verified) | §9.7.3.1 `splice_insert` `time_specified_flag` / `pts_time`: future-vs-past judgement, immediate splices, malformed section (wire path) | Partial: `splice_insert` only | Other command types (`splice_null`, `time_signal`, `splice_schedule`) report `NotSpliceInsert` and are not judged. |
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) | §2.4.2.2 PCR clock, §2.4.3.4/§2.4.3.5 `discontinuity_indicator` resets the drift baseline | Used | Modular 27 MHz arithmetic from `broadcast_common::clock33`. |
-| Container/stream structural checks | via `media-doctor` | `SyncByteCheck`, `PatPmtVersionCheck`, `CcAnomalyCheck`, `PcrCheck`, `PtsCheck`, `CodecSignallingCheck`, `Scte35Check` | Delegated | `run_structural_checks` runs them over a whole buffer. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI TR 101 290 V1.4.1 (2020-06) | The indicators `dvb-conformance` emits, as metrics; continuity-count errors are one indicator (`indicator="Continuity_count_error"`), not a separate metric | measure | PCR accuracy error 2.4 (not emitted by `dvb-conformance`); 3.3, 3.9 and 3.10 carry the limits of its buffer model (see its page) |
+| ANSI/SCTE 35 2023r1 §9.7.3.1 | `splice_insert` cue checks: `time_specified_flag` and `pts_time` judged future or past, immediate splices, a malformed section (wire path) | check | `splice_null`, `time_signal` and `splice_schedule` report `NotSpliceInsert` and are not judged |
+| ITU-T H.222.0 (08/2023) §2.4.2.2, §2.4.3.4, §2.4.3.5 | The PCR clock and the `discontinuity_indicator` that resets the drift baseline, used for the PCR drift and jitter estimate (27 MHz arithmetic from `broadcast_common::clock33`); this estimate is not TR 101 290 indicator 2.4 | measure | none known (not compared with the text) |
+| Container and stream structural checks, through `media-doctor` | `SyncByteCheck`, `PatPmtVersionCheck`, `CcAnomalyCheck`, `PcrCheck`, `PtsCheck`, `CodecSignallingCheck`, `Scte35Check`; `run_structural_checks` runs them over a whole buffer | check | none known (not compared with the text) |
 
 ## The clock you feed is part of the measurement
 

@@ -42,11 +42,12 @@ It does **not**:
 
 ## Standards supported
 
-| Standard | Edition | Scope / clauses | Status | Notes |
-|----------|---------|-----------------|--------|-------|
-| SMPTE ST 337 - Format for Non-PCM Audio and Data in an AES3 Serial Digital Audio Interface | 2015 (vendored; revision of 337-2008) | Section 7.1/7.2 burst and preamble: `Pa`/`Pb` sync, `Pc` (data_type, data_mode, error_flag, data_type_dependent, data_stream_number), `Pd` length code, extended-type `Pe`/`Pf` (7.2.4), Table 8 `data_mode` | Partial | 16-bit mode only; word sequence as little-endian 16-bit words in a byte stream |
-| SMPTE ST 338 - Non-PCM data_type registry | not vendored | none | Not implemented | `data_type` is an opaque validated number |
-| AES3-3 / IEC 61937 | n/a | none | Not implemented | Cross-checked against a real E-AC-3 capture (`ffmpeg -f spdif`) for sync constants and `Pc` layout |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| SMPTE ST 337:2015 (revision of 337-2008) | The burst: `Pa` and `Pb` sync, `Pc` (data type, data mode, error flag, data type dependent bits, data stream number), `Pd` length code, extended `Pe` and `Pf` (§7.1, §7.2, §7.2.4, Table 8); the payload as bytes | both | 20-bit and 24-bit data modes: they parse as values and `BurstPreamble` refuses them with `Error::UnsupportedDataMode`; the 16-bit words are read as little-endian in a byte stream |
+| SMPTE ST 338 (not held) | `data_type` as a validated number | read | The names of the data types |
+
+By design: the payload (compressed audio) stays opaque bytes. Not there at all: IEC 61937 (S/PDIF); `length_code` is read as bits as ST 337 says, while a real IEC 61937 E-AC-3 capture writes bytes. The sync constants and `Pc` layout were cross-checked against a real E-AC-3 capture (`ffmpeg -f spdif`).
 
 ## Features
 

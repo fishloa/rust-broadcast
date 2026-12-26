@@ -84,9 +84,10 @@ The files are from this repository's `fixtures/smooth/`. In an application the t
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| MS-SSTR (Smooth Streaming) | as cited in `broadcast-smooth` | Client manifest and fragments | Partial: no protection, no text playback in the client |
+| Microsoft MS-SSTR (the revision `broadcast-smooth` cites) | Client: the manifest and its refresh, fragment requests and responses of video and audio streams, live join and DVR window | client | text streams (the client does not play them), protected content (refused with a typed error), the manifest element listed as missing in `broadcast-smooth` |
+| Microsoft MS-SSTR | Server: the client manifest and fragment responses from a `media_plane::Trunk` (feature `server`) | server | protection signalling |
 
 ## Feature flags
 

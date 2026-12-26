@@ -25,23 +25,24 @@ reads more and re-probes, guided by `Insufficient`).
 
 Detection needs only each format's framing, so the table lists what each prober
 checks. Editions are the ones cited in the prober's module docs; where the
-specification is not in `private/specs-verified/`, the edition is marked
-unverified.
+module names none, the table says "edition not recorded". Every prober always
+runs and scores its evidence; the highest score wins and a near tie is reported
+as ambiguous.
 
-| Format | Specification (as cited in code) | Edition | Probe scope | Status | Notes |
-|---|---|---|---|---|---|
-| MPEG-2 TS | ISO/IEC 13818-1 §2.4; 192-byte M2TS/BDAV (Blu-ray Disc Association); ETSI EN 300 421/300 744 RS-coded 204-byte; 208-byte TP_extra_header + 204 variant | H.222.0 08/2023 (vendored) | Sync-byte lattice over strides 188/192/204/208 with phase search; 50% coverage rule | Full detection | 204-stride covered only by a marked synthetic fixture; 208-stride has no fixture. |
-| ISOBMFF | ISO/IEC 14496-12:2026 §4.2 | 2026 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`) | Top-level box-chain walk; `ftyp` major brand; fragmented vs progressive layout | Full detection | Reports `IsobmffLayout`. |
-| Matroska / WebM | RFC 8794 (EBML), RFC 9559 (Matroska) | RFCs as published (unverified against a vendored copy) | EBML magic + `DocType` | Full detection | Unknown `DocType` reports Matroska with `DocType::Other`. |
-| MXF | SMPTE ST 377-1 §7.1 Partition Pack | module cites ST 377-1.1:2004; the vendored copy is ST 377-1:2019 (Partition Pack unchanged for this purpose, unverified) | Partition-pack key + BER length; decodes `PartitionKind` | Full detection | |
-| MPEG-PS | ISO/IEC 13818-1 §2.5.3, Table 2-39 | H.222.0 08/2023 (vendored) | Pack start code + SCR/mux-rate marker bits | Full detection | `HEURISTIC` when only the start code matches. |
-| FLV | Adobe Flash Video File Format Specification, Annex E | v10.1 (vendored) | `"FLV"` + header fields; audio/video flags | Full detection | |
-| WAV | Microsoft RIFF/WAVE | edition unverified | `"RIFF".."WAVE"` | Full detection | |
-| Ogg | Xiph Ogg page header | edition unverified | `"OggS"` | Full detection | |
-| ASF | Microsoft ASF Specification §3.1.2.1 | edition unverified | Header Object GUID | Full detection | |
-| ADTS AAC | ISO/IEC 13818-7 §6.2 | edition unverified | Frame-length chain | Full detection | |
-| MP3 | ISO/IEC 11172-3 §2.4.2.3 | edition unverified | Frame-header chain | Full detection | 18 239 MP3 syncwords occur inside one TS fixture; chaining, not counting, rejects them. |
-| Annex B | ITU-T H.264 §7.4 / Annex B | H.264 vendored (edition per `private/specs-md/INDEX.md`) | Start-code NAL chain, 1-byte header | H.264 only | **HEVC is not detected** (2-byte NAL header; no real fixture exists, and the workspace does not implement without one). |
+| Format and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| MPEG-2 TS: ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) §2.4; 192-byte M2TS/BDAV (no standard text held); 204-byte RS-coded (ETSI EN 300 421, EN 300 744); 208-byte | Detect the stream by the sync byte lattice over strides 188, 192, 204 and 208, with phase search and a 50% coverage rule; the 204 stride is tested only with a marked synthetic fixture and the 208 stride has no fixture | detect | none known (not compared with the text) |
+| ISOBMFF: ISO/IEC 14496-12:2026 §4.2 | Detect by the top-level box chain, the `ftyp` major brand, and report fragmented or progressive layout (`IsobmffLayout`) | detect | none known (not compared with the text) |
+| Matroska / WebM: RFC 8794 (EBML), RFC 9559 | Detect by the EBML magic and `DocType`; an unknown `DocType` is reported as Matroska with `DocType::Other` | detect | none known (not compared with the text) |
+| MXF: SMPTE ST 377-1.1:2004 §7.1 (the held copy is ST 377-1:2019) | Detect by the Partition Pack key and BER length, and report the partition kind | detect | none known (not compared with the text) |
+| MPEG-PS: ITU-T H.222.0 (08/2023) §2.5.3, Table 2-39 | Detect by the pack start code and the SCR and mux rate marker bits; weaker evidence when only the start code matches | detect | none known (not compared with the text) |
+| FLV: Adobe Flash Video File Format Specification v10.1, Annex E | Detect by `"FLV"` and the header fields, with the audio and video flags | detect | none known (not compared with the text) |
+| WAV: Microsoft RIFF/WAVE (edition not recorded) | Detect `"RIFF"` and `"WAVE"` | detect | none known (not compared with the text) |
+| Ogg: Xiph Ogg page header (edition not recorded) | Detect `"OggS"` | detect | none known (not compared with the text) |
+| ASF: Microsoft ASF Specification §3.1.2.1 (edition not recorded) | Detect the Header Object GUID | detect | none known (not compared with the text) |
+| ADTS AAC: ISO/IEC 13818-7 §6.2 (edition not recorded) | Detect by a chain of frame lengths | detect | none known (not compared with the text) |
+| MP3: ISO/IEC 11172-3 §2.4.2.3 (edition not recorded) | Detect by a chain of frame headers; one TS fixture holds 18 239 MP3 syncwords, and chaining rather than counting rejects them | detect | none known (not compared with the text) |
+| Annex B byte stream: ITU-T H.264 §7.4 and Annex B (edition not recorded) | Detect an H.264 start code and NAL chain with the 1-byte NAL header | detect | H.265 (2-byte NAL header; no real fixture exists, so it is not detected) |
 
 ## Feature flags
 

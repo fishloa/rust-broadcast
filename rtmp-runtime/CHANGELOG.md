@@ -14,6 +14,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - The package description says that the client plays as well as publishes.
 - The idle time of a publishing `RtmpConnection` is restarted only by media bytes, a message still being reassembled included (#5217). Once `publish` is accepted, `Timeouts::read_idle` no longer restarts for an event or for pings, acknowledgements and other control traffic: a publisher that sends only Data AMF3, shared-object or unknown messages (each an `Unsupported` event) used to keep its connection for ever. Before `publish` nothing changes (any event still restarts it, and the handshake budget applies), and neither does the client adapter. A publisher paused for longer than `read_idle` with its connection still open is now dropped with a `TimedOut` error and has to reconnect; a large frame that arrives steadily is not cut.
 

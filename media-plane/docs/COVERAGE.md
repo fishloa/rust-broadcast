@@ -27,17 +27,19 @@ Dialer|Listener ──► [ByteStage]* ──► IngestSession ──► [IrTran
 
 A `Trunk` is bounded everywhere: sample, segment, part and event rings evict their oldest entry rather than block the writer, and a slow reader is told so in-band (`Lagged`), never silently skipped. Writer cost is linear in the number of *cursors*, so a cursor is per distinct consumer, not per peer (single-digit reader counts by design).
 
-**Does not:** open sockets or speak any wire protocol (`rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `multimux` and others supply `IngestSession` implementors), mux or demux containers (that is `transmux`), implement ST 2022-7 hitless merge (`MergePolicy` has no such variant, tracked as #752), provide a disk or object-store archive (the caller supplies a `SegmentSink`), or support pull-style sources (HLS/DASH/Smooth) in the ingest session yet (a recorded seam: `IngestSession::poll_transmit` cannot express "issue a GET").
+**Does not:** open sockets or speak any wire protocol (`rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `multimux` and others supply `IngestSession` implementors), mux or demux containers (that is `transmux`), provide a disk or object-store archive (the caller supplies a `SegmentSink`), or support pull-style sources (HLS/DASH/Smooth) in the ingest session yet (a recorded seam: `IngestSession::poll_transmit` cannot express "issue a GET").
 
 ## Standards supported
 
 media-plane implements an architecture, not a wire standard, so there is no spec edition to cite. The standards it touches:
 
-| Standard | Edition | Scope here | Status | Notes |
-|---|---|---|---|---|
-| ISO/IEC 13818-1 (MPEG-2 Systems) | n/a | 90 kHz timestamp clock for the event log; 33-bit PTS wrap-unroll via `timed-metadata` | Time base only | Container parsing lives in `transmux` |
-| ANSI/SCTE 35, DASH `emsg`, HLS `EXT-X-DATERANGE` | n/a | Timed events stored as `timed_metadata::TimedEvent`, anchored by media time or segment, never given a fabricated time | Typed (via `timed-metadata`) | |
-| SMPTE ST 2022-7 | 2019 (vendored) | `MergePolicy::Hitless2022_7` hands each message to `st2022`'s `SeamlessMerger`; `ByteMerge::take_damage` reports lost packets | Partial: merging is `st2022`'s; this crate maps sources to paths and bounds the queue | |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ISO/IEC 13818-1 (edition not recorded) | The 90 kHz time base of the event log, with 33-bit PTS wrap-unroll through `timed-metadata` | convert | no container parsing (`transmux`) |
+| ANSI/SCTE 35, DASH `emsg`, HLS `EXT-X-DATERANGE` | Timed events stored as `timed_metadata::TimedEvent`, anchored by media time or segment, never given an invented time | both | the conversions are `timed-metadata`'s |
+| SMPTE ST 2022-7:2019 | `MergePolicy::Hitless2022_7` hands each message to `st2022`'s `SeamlessMerger`; `ByteMerge::take_damage` reports lost packets | merge | the merging is `st2022`'s; this crate maps sources to paths and bounds the queue |
+
+By design: media-plane implements an architecture, not a wire standard.
 
 ## Features
 

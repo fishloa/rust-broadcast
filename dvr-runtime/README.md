@@ -95,10 +95,10 @@ With the `fs` feature the host loop is `FsRecorder::poll(now, now_wall)`, which 
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| HLS Media Playlist, RFC 8216 / RFC 8216bis | as vendored | §4.1, §4.2, §4.4.4, §4.4.5, §6.3.1 | Partial: the playlist subset the archive uses, through `broadcast-hls` |
-| ETSI EN 300 468 | as used by `dvb-si` | §5.2.4 EIT present/following | Reference: programme boundaries, decoded by `dvb-si` |
+| RFC 8216 and `draft-pantos-hls-rfc8216bis` (the vendored editions) | The archive's period index is an HLS Media Playlist (`EVENT` type, one byte-range segment per record, closed with `ENDLIST`) with a private marker tag and timing tag; catch-up playlists over the archive (sections 4.1, 4.2, 4.4.4, 4.4.5, 6.3.1) | both | every tag the archive does not use (playlist syntax comes from `broadcast-hls`) |
+| ETSI EN 300 468 (edition as used by `dvb-si`), section 5.2.4 | Programme boundaries from EIT present/following of one configured service (`ProgrammeService`), decoded by `dvb-si`; a programme change starts a new period | read | EIT schedule and other-TS tables are not used |
 
 ## Feature flags
 

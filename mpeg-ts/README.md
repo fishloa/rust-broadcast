@@ -32,7 +32,7 @@ It does:
 - recover packet alignment from a raw byte stream (188-, 192- and 204-byte
   strides);
 - reassemble a payload unit across TS packets (`unit::UnitReassembler`,
-  including PUSI-delimited `emsg`);
+  PSI, T2-MI, ULE and PES carriers);
 - provide an owned, mutable packet type for in-place edits (continuity counter,
   PCR).
 
@@ -42,13 +42,22 @@ stream conformance (see `dvb-conformance`), or do any I/O.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1, *Generic coding of moving pictures and associated audio information: Systems* | H.222.0 v9 (08/2023); vendored copy verified in `private/specs-md` | §2.4.3.2 TS packet layer, §2.4.3.3 field semantics, §2.4.3.4 adaptation field (incl. PCR/OPCR, splice, LTW, piecewise rate, extension), §2.4.4 PSI `pointer_field` and section framing | Full for the listed clauses | Other H.222.0 clauses (PES §2.4.3.6, program streams §2.5, descriptors) are not this crate's job. Layouts cited by clause in module docs; 2007-era layouts for these clauses are unchanged. |
-| ETSI EN 300 468 | V1.19.1 (the edition vendored; a V1.20.1 copy is also present) | §5.1.1 generic section header, §5.1.3 Table 1 well-known PIDs, CRC_32 placement | Partial: framing and PID constants only | Table bodies and descriptors live in `dvb-si`. The TOT's CRC is not handled by the short-form path (use `dvb-si`). |
-| ISO/IEC 23009-1 | not pinned by this crate | §5.10.3.3.5 PUSI-delimited `emsg` carriage on PID `0x0004` | Partial: generic PUSI reassembly only | The `emsg` box itself is parsed by `isobmff`. |
-| 204-byte RS-coded packets (188 + 16 parity) | n/a | Stride detection in `TsResync` | Partial | Parity bytes are stripped, never checked. |
-| 192-byte M2TS/BDAV packets (188 + 4 `TP_extra_header`) | n/a | Stride detection in `TsResync` (`PacketStride::M2ts192`, `M2TS_PACKET_SIZE`, `M2TS_EXTRA_HEADER_LEN`) | Full | The 4-byte extra header is stripped; a packet is emitted as soon as its 188 bytes arrive. |
+What you can use of each standard, whether anything of that part is missing, and whether it is read or written.
+
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | The 4-byte TS packet header: PID, payload unit start, error flag, scrambling control, adaptation field control, continuity counter (§2.4.3.2, §2.4.3.3) | both | `transport_priority` as a field of `TsHeader`: it is read and written beside it (`TsPacket::transport_priority`, `TsHeader::to_bytes_with_priority`) |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | The adaptation field: flags, PCR, OPCR, splice countdown, transport private data (bytes, private by the standard), and the extension with legal time window, piecewise rate and seamless splice (§2.4.3.4, §2.4.3.5) | both | The `af_descriptor()` loop of the extension is kept as bytes |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | The generic section header (table id, syntax and private indicators, length, table id extension, version, current/next, section numbers, `CRC_32`), the `pointer_field`, section reassembly across packets and packetisation back (§2.4.4) | both | nothing |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | Legal duplicate packets: tell the one repeat the standard allows from a continuity fault (§2.4.3.3) | check | nothing |
+| ITU-T H.222.0 / ISO/IEC 13818-1 (08/2023) | PCR values (base and extension), the byte-time model between PCRs and the bit rate it gives (§2.4.2.3) | both for the value; measure for the timeline | The system clock model beyond PCR (T-STD buffers) |
+| ETSI TR 101 290 V1.4.1 | The PCR step test of indicator 2.3b, shared by `dvb-conformance`, `ts-fix` and `ts-remux` | check | The other indicators: crate `dvb-conformance` |
+| ETSI EN 300 468 V1.19.1 | The well-known PIDs of Table 1 as constants (§5.1.3) | read | Table bodies and descriptors: crate `dvb-si` |
+| 188-byte packets in 192-byte (M2TS, 4-byte extra header) and 204-byte (16 Reed-Solomon parity bytes) strides; no standard text held | Find the packet alignment in a byte stream and cut it into 188-byte packets | read | Checking the parity bytes (they are stripped); the M2TS extra header (timestamp) is stripped, not reported |
+| Payload units in other carriers: ETSI TS 102 773 (T2-MI), RFC 4326 (ULE), PES | One reassembler with the rules of each carrier (pointer, stuffing, gaps), every loss reported | read | `emsg` (ISO/IEC 23009-1 §5.10.3.3.5): no code of its own; the box is parsed by `isobmff` |
+
+By design: no PES parsing (crate `mpeg-pes`), no table bodies or descriptors (crate `dvb-si`), no descrambling (crate `dvb-csa`), no I/O.
 
 ## Feature flags
 

@@ -45,14 +45,15 @@ caption-extraction tools.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ANSI/CTA-608-E, ANSI/CTA-708-E (decoded by `cc-data`) | -E editions as cited by `cc-data` (CTA not vendored; cross-source for 708: GY/T 270-2013, vendored, a Chinese adaptation) | CC1 pop-on / roll-up / paint-on; one 708 service | Partial (lossy) | feature `cc-data` |
-| ETSI EN 300 706 Enhanced Teletext; ETSI EN 301 775 §4.5 carriage | V1.2.1 each (`private/specs-md/INDEX.md`) | Level-1 subtitle page, one `(magazine, page)` | Partial (lossy) | feature `teletext`; English national option only |
-| W3C WebVTT | curated rules `private/specs-verified/rules/webvtt-rules.md` | write and parse cues; cue settings, `NOTE`/`STYLE`/`REGION` flagged lossy on conversion to SRT | Partial | no cue-setting emission |
-| SRT (SubRip) | no formal specification; de facto ffmpeg/VLC-compatible form | index, `hh:mm:ss,ttt --> hh:mm:ss,ttt`, blank-line separated | Full for that form | `.` millisecond separator accepted on parse |
-| ETSI EN 300 743 DVB subtitling | V1.6.1 (`dvb-subtitle`) | bitmap | Not converted | see above |
-| W3C TTML2 / IMSC 1.1 | see `ttml-subtitle` | source: timing, text, bold/italic/underline, WebVTT cue identifier; target: IMSC 1.1 Text with tick times and regions | Partial (lossy) | feature `ttml`; the IMSC Text output is validated with `ttml-subtitle`'s own validator (self-validation, no independent tool) |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ANSI/CTA-608-E, ANSI/CTA-708-E (decoded by `cc-data`, feature `cc-data`) | CC1 captions (pop-on, roll-up, paint-on) and one 708 service as cues; editions as cited by `cc-data` (CTA is not held; cross-source for 708: GY/T 270-2013) | convert | Other 608 channels and 708 services; what the conversion drops (module docs) |
+| ETSI EN 300 706 V1.2.1, ETSI EN 301 775 V1.2.1 §4.5 (feature `teletext`) | One Level 1 subtitle page, one `(magazine, page)`, as cues | convert | The English national option only; Level 1.5 and above |
+| W3C WebVTT (rules in `private/specs-verified/rules/webvtt-rules.md`) | Parse and write cues; `NOTE`, `STYLE` and `REGION` blocks and cue settings are flagged as lost on conversion to SRT | both | Writing cue settings |
+| SRT (SubRip; no formal specification, the ffmpeg and VLC form) | Index, `hh:mm:ss,ttt --> hh:mm:ss,ttt` timing, blank-line separated cues; a `.` millisecond separator is accepted on read | both | none known (not compared with the text) |
+| W3C TTML2, IMSC 1.1 (see `ttml-subtitle`; feature `ttml`) | Source: timing, text, bold, italic, underline, WebVTT cue identifier. Target: IMSC 1.1 Text with tick times and a region per CEA-608 placement; the output is checked with `ttml-subtitle`'s own validator (no independent tool) | convert | Other style and layout; IMSC Image |
+
+Not there at all: conversion of ETSI EN 300 743 DVB bitmap subtitles (see the matrix).
 
 ### Conversion matrix
 

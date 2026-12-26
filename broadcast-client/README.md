@@ -21,7 +21,18 @@ Does not: open sockets, run a TLS stack, spawn threads or read a clock. The host
 
 ## Standards supported
 
-The client defers each protocol to the crate that implements it: the `tshttp` module (TS over HTTP, the former `tshttp-runtime` crate), `hls-runtime` (RFC 8216 and RFC 8216bis), `dash-runtime` (ISO/IEC 23009-1), `smooth-runtime` (MS-SSTR Smooth Streaming), `rtsp-runtime` (RFC 2326), `rtmp-runtime` (RTMP 1.0), `srt-runtime` (SRT) and `rtp-packet` (RFC 3550). The per-source sections below state the behaviour each source has under this client.
+The client defers each protocol to the crate that implements it. The per-source sections below state the behaviour each source has under this client.
+
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| MPEG-2 transport stream over HTTP (`tshttp` module, the former `tshttp-runtime`) | Pull session with reconnect and backoff, start and stall timers, 404 and 410 events | client | See the sections below |
+| IETF RFC 8216 and RFC 8216bis, HLS (`hls-runtime`) | TS and fMP4 segments, VOD and live, variant and audio rendition choice, encrypted HLS | client | See [Encrypted HLS](#encrypted-hls) |
+| ISO/IEC 23009-1, DASH (`dash-runtime`; edition not recorded here) | Static and dynamic MPDs, see the table under [DASH](#dash) | client | See the table under [DASH](#dash) |
+| MS-SSTR, Smooth Streaming (`smooth-runtime`) | Pull of live and VOD presentations | client | Protected content (refused) |
+| IETF RFC 2326 (`rtsp-runtime`) and RFC 3550 (`rtp-packet`) | RTSP pull, aligned across tracks by RTCP | client | RTSP 2.0 (RFC 7826) is a separate feature, `rtsp2` |
+| Adobe RTMP 1.0 (`rtmp-runtime`) | RTMP play | client | See `rtmp-runtime` |
+| IETF draft-sharabayko-srt (`srt-runtime`) | SRT caller with passphrase encryption | client | Listener and Rendezvous roles |
+| IETF RFC 3550, RFC 3551 payload type 33 (`rtp-packet`) | UDP and RTP sources with an RTP reorder buffer | client | Other RTP payload types |
 
 ## What is implemented
 
@@ -519,20 +530,19 @@ for a live one), `InitFetchFailed`, `InitDecodeFailed` and `BodyTooLarge`.
 
 **Supported and not.**
 
-| Feature | Status |
-|---|---|
-| Static MPD, VOD to `Ended` | supported |
-| Dynamic MPD, live edge, time-shift window, refresh | supported; needs a clock (see above) |
-| `SegmentTemplate` (`$Number$`, `$Time$`, `$Bandwidth$`, `$RepresentationID$`, widths), `SegmentTimeline`, `SegmentList`, `SegmentBase` + `sidx` | supported |
-| Periods, `period-continuity` | supported (continuity honoured, `period-connectivity` treated as a discontinuity) |
-| `UTCTiming` `direct`, `http-xsdate`, `http-iso`, `http-ntp`, `http-head` | supported; `ntp`/`sntp` skipped (`UnsupportedFeature`) |
-| `BaseURL` alternates, DVB `@priority` | supported; `@weight` is not used |
-| Video and audio Representation switching, audio set switching | supported (`select_variant`, `select_audio_rendition`); no automatic ABR |
-| Low-latency DASH | plays at segment granularity (`UnsupportedFeature { feature: "low_latency" }`) |
-| `EventStream`/`InbandEventStream`, `Preselection`, MPD patch, xlink | reported, not used (xlink `resolve-to-zero` is honoured) |
-| Subtitles, WebM, MPEG-2 TS segments, trick modes | dropped (`TrackDropped`) |
-| CENC/CBCS | never decrypted (`UnsupportedEncryption`) |
-| Seeking, `MPD@type="list"`, segment sequences, hierarchical `sidx`, `data:` URLs, open-ended byte ranges | not supported (typed errors) |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ISO/IEC 23009-1, static MPD | VOD play to `Ended` | client | Seeking |
+| ISO/IEC 23009-1, dynamic MPD | Live edge, time-shift window, refresh (needs a clock, see above) | client | none known (not compared with the text) |
+| ISO/IEC 23009-1, segment addressing | `SegmentTemplate` (`$Number$`, `$Time$`, `$Bandwidth$`, `$RepresentationID$`, widths), `SegmentTimeline`, `SegmentList`, `SegmentBase` with `sidx` | client | Hierarchical `sidx`, open-ended byte ranges, `data:` URLs, segment sequences, `MPD@type="list"` (typed errors) |
+| ISO/IEC 23009-1, Periods | `period-continuity` is honoured; `period-connectivity` is treated as a discontinuity | client | none known (not compared with the text) |
+| ISO/IEC 23009-1, `UTCTiming` | `direct`, `http-xsdate`, `http-iso`, `http-ntp`, `http-head` | client | `ntp` and `sntp` (skipped with `UnsupportedFeature`) |
+| ISO/IEC 23009-1, `BaseURL` | Alternates and DVB `@priority` | client | `@weight` is not used |
+| ISO/IEC 23009-1, Representations | Video and audio Representation switching, audio set switching (`select_variant`, `select_audio_rendition`) | client | Automatic ABR |
+| ISO/IEC 23009-1, low latency | Played at segment granularity (`UnsupportedFeature { feature: "low_latency" }`) | client | Part-level low-latency play |
+| ISO/IEC 23009-1, events and patches | `EventStream`, `InbandEventStream`, `Preselection`, MPD patch and xlink are reported and not used; xlink `resolve-to-zero` is honoured | client | Using them |
+| ISO/IEC 23009-1, tracks | Video and audio in fragmented MP4 | client | Subtitles, WebM, MPEG-2 TS segments and trick modes are dropped (`TrackDropped`) |
+| ISO/IEC 23001-7, CENC and CBCS | Encrypted streams are refused (`UnsupportedEncryption`) | client | Decryption |
 
 **Verification.** `tests/it/dash_matrix.rs` injects 45 fault kinds (transport and status faults, `UTCTiming`,
 MPD-refresh, Period-churn, `sidx`, `425`/`Retry-After`, container and host-clock faults) into eight presentation

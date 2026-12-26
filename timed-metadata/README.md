@@ -36,12 +36,12 @@ CEA-608/708 and Teletext cue extractors and the WebVTT/SRT writers, over
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ANSI/SCTE 35 | 2023r1 (via `scte35-splice`) | `splice_info_section` carried verbatim and parsed for id/time/duration | Full | |
-| IETF RFC 8216 / draft-pantos-hls-rfc8216bis | draft -22 (1 May 2026, `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4.5.1 `EXT-X-DATERANGE` attributes incl. `SCTE35-CMD/OUT/IN` | Partial | SCTE-35 to DATERANGE and DATERANGE tag-line parse/render; no DATERANGE to SCTE-35 event conversion. |
-| ANSI/SCTE 214-1 | 2024, `private/specs-verified/scte/dash/scte-214-1-2024.md` | §7.7.1 inband events, §7.7.3 SCTE 35 inband `emsg` | Full for the binary scheme | The 214-3 2015 transcription only held the scheme identity; the rules moved into 214-1 2024. MPD `EventStream` (§7.7.2.1) is not implemented. |
-| ISO/IEC 23009-1 (via `isobmff`) | unverified | §5.10.3.3 Event Message Box, v0 <-> v1 re-timing | Full | `emsg_to_v0` / `emsg_to_v1` |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ANSI/SCTE 35:2023r1 (through `scte35-splice`) | Carry a `splice_info_section` as bytes and read its id, time and duration | both | The section is not interpreted further here |
+| IETF draft-pantos-hls-rfc8216bis-22 (1 May 2026) | The `EXT-X-DATERANGE` tag line, including `SCTE35-CMD`, `SCTE35-OUT` and `SCTE35-IN` (§4.4.5.1): SCTE 35 to DATERANGE, and DATERANGE tag line parse and render | both | DATERANGE to a SCTE 35 event: only the raw bytes are available |
+| ANSI/SCTE 214-1:2024 | SCTE 35 in an inband `emsg` with the binary scheme (§7.7.1, §7.7.3) | both | The MPD `EventStream` (§7.7.2.1) |
+| ISO/IEC 23009-1 (edition not recorded; through `isobmff`) | The Event Message Box, re-timing between version 0 and version 1 (§5.10.3.3): `emsg_to_v0`, `emsg_to_v1` | both | none known (not compared with the text) |
 
 ### Conversion matrix
 

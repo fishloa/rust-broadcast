@@ -7,7 +7,7 @@ Any-to-any media **container** muxing hub. Demux TS, fMP4/CMAF, progressive MP4,
 
 ## What it does / what it does not
 
-**Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix](docs/COVERAGE.md) lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
+**Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md) lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
 
 AV1 subsample encryption follows the AV1 ISO Media binding v1.3.0 §4.1.
 Callers supply the OBU/tile walk bounds with `EncryptConfig::with_av1_limits`;
@@ -27,7 +27,7 @@ refused for VP9 under `SubsamplePolicy::Video` as for AV1.
 
 ## Standards, containers and codecs
 
-The standards table, input x output matrix and codec matrix are in [`docs/COVERAGE.md`](docs/COVERAGE.md), with the verified cell-by-cell CLI evidence and the carriage exceptions.
+The standards table, input x output matrix and codec matrix are in [`docs/COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md), with the verified cell-by-cell CLI evidence and the carriage exceptions.
 
 ## Features
 
@@ -288,7 +288,7 @@ An opaque data track crosses container families only when mapped: `--data-identi
 
 Input detection uses `container-probe`, which scores structural evidence over the leading bytes (MPEG-TS including 192-byte M2TS and mid-packet captures, ISOBMFF, MPEG-PS, WebM and Matroska, FLV). A container it recognises but this CLI has no demuxer for (MXF, WAV, Ogg, ADTS, MP3, Annex B) is reported as unsupported, and an inconclusive probe asks for the format to be given explicitly.
 
-The per-area implementation inventory, including validation evidence and the CMAF oracle results, is in [`docs/COVERAGE.md`](docs/COVERAGE.md).
+The per-area implementation inventory, including validation evidence and the CMAF oracle results, is in [`docs/COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md).
 
 ## Design notes
 

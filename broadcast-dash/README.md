@@ -65,7 +65,7 @@ assert_eq!(Mpd::parse_with(rendered.as_bytes(), &limits)?, mpd);
 - Writes an `Mpd` back with `Mpd::to_xml`, the parser's inverse for everything the model represents.
 - Resolves inherited attributes down Period, AdaptationSet and Representation (`inherit`), expands the `$Identifier$` and `%0Nd` template grammar (`template`), and reads `xs:duration` and `xs:dateTime` (`duration`, `xs_datetime`).
 - Models the sixth edition's `ByteRangeSpec`, `ServiceDescription` children, `SegmentTimeline` patterns, `SegmentSequenceProperties`, `RequestParam`, and `BaseURL@byteRange` and `@rangeAccess`; the changelog lists the full set.
-- Keeps a construct it cannot represent as a typed `Unsupported` instead of dropping it.
+- Marks what it reads but cannot represent in an `Event`, a `Preselection` or a `SegmentTimeline` as a typed `Unsupported`. Other elements it does not model are dropped: see "Still missing" below.
 
 ## What it does not do
 
@@ -75,9 +75,13 @@ assert_eq!(Mpd::parse_with(rendered.as_bytes(), &limits)?, mpd);
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| ISO/IEC 23009-1 (MPEG-DASH) | 2026, sixth edition | MPD model, segment addressing, descriptors, `xs:duration` | Partial: the model above; writer checked against the ISO edition 6 XSD |
+| ISO/IEC 23009-1:2026 (sixth edition), MPD | Presentation, Period, AdaptationSet, Representation, the three segment addressing layers with `SegmentTimeline`, `UTCTiming`, `EventStream`, `ContentProtection`, descriptors, `Preselection`, `ContentSteering`, `ServiceDescription`, `ProducerReferenceTime`, `PatchLocation`, `Resync`, Linked Periods (`MPD@type="list"`) and segment sequences; the writer is checked against the ISO edition 6 XSD | both | Dropped when an MPD is read and written back: elements of other namespaces, such as `mspr:pro` (only `cenc`, `dvb` and the URL parameter ones are read); `ContentProtection` of the MPD and the Period, and its `robustness`, `ref` and `refId`; `Viewpoint`, `Rating`, `ContentComponent`, `FramePacking`, `GroupLabel`, `Switching`, `scanType`, `selectionPriority` and `tag` of an AdaptationSet; `Label`, `startWithSAP`, `SubRepresentation` and `ExtendedBandwidth` of a Representation; `timescale` of an `InbandEventStream`; `ProgramInformation`, `Metrics`, `InitializationSet`, `LeapSecondInformation`, `Subset`, `EmptyAdaptationSet`, `FailoverContent`, and rarer ones. Refused on write: an `Event` with XML of another namespace, a `Preselection` with `Switching`, `RandomAccess` or `ContentPopularityRate` |
+| ISO/IEC 23009-1:2026 | `$Identifier$` and `%0Nd` template grammar (5.3.9.4), inheritance of segment information and common attributes down the tree | convert | a `%0Nd` width over 20 is an error; the `BitstreamSwitching` element is not inherited; the common attributes not modelled above |
+| ISO/IEC 23009-1:2026 | `xs:duration` and `xs:dateTime` values | both | durations with years or months, or negative ones, are an error; years outside 0001 to 9999; the time zone is not kept (all times are UTC) |
+
+By design: no segment planning, fetching, clock or live edge (`dash-runtime`).
 
 ## Feature flags
 

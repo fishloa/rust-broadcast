@@ -37,12 +37,12 @@ containers (see `media-doctor`).
 The tool adds no wire format of its own; it reports what the library crates
 decode.
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI EN 300 468 (DVB SI) | via `dvb-si`: V1.19.1 / V1.20.1 vendored | All allocated tables and the descriptors `dvb-si` implements; SDT/NIT service tree; EIT schedule | Full (as `dvb-si`) | Subcommands: `dump`, `services`, `epg`. |
-| NorDig / EACEM logical channel number descriptors | NorDig Unified IRD v3.2.2 (2025-11) vendored (§12.2.9 `logical_channel_descriptor`, Table 12.12 v1 tag 0x83, v2 tag 0x87); EACEM / D-Book not vendored | LCN shown by `dump` and `services` | Partial | Whatever `dvb-si` decodes for these private descriptors. |
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) | PAT/PMT/CAT/TSDT, PID table, PCR-based bitrate | Full for PSI | `pids` bitrate is `n/a` when at most one PCR is seen. |
-| ETSI TS 102 773 (T2-MI) | V1.4.1 via `dvb-t2mi` | `t2mi` packet dump; `--inner` recovers the inner TS through `dvb-bbframe` | Full (as `dvb-t2mi`) | HEM frames with NPD are skipped. |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 300 468 (V1.19.1 and V1.20.1 through `dvb-si`) | `dump` of every table and descriptor `dvb-si` decodes, `services` (SDT and NIT service tree), `epg` (EIT schedule) | read | Whatever `dvb-si` does not decode; see its page |
+| NorDig Unified IRD v3.2.2 (2025-11) §12.2.9, Table 12.12 (tags 0x83 and 0x87); EACEM and D-Book are not held | The logical channel number shown by `dump` and `services` | read | Only what `dvb-si` decodes of these private descriptors |
+| ITU-T H.222.0 (08/2023) | `dump` of PAT, PMT, CAT and TSDT; `pids` (PID table, PCR-based bitrate) | read | Other tables of H.222.0; the bitrate is `n/a` when at most one PCR is seen |
+| ETSI TS 102 773 V1.4.1 (through `dvb-t2mi`) | `t2mi`: a dump of T2-MI packets; `--inner` recovers the inner Transport Stream through `dvb-bbframe` | read | Frames with null-packet deletion set are skipped |
 
 ## Quick start
 

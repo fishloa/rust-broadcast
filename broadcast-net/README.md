@@ -49,10 +49,13 @@ Every module: [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/m
 
 ## Standards
 
-| Standard | Scope | Status |
-|---|---|---|
-| RFC 9110 §5.6.7, §14.2, §14.4 | `http_date`, `range` and `range_request`, `content_range` | Partial: the forms the runtimes read and write |
-| RFC 3986 §5 | `url_ref` | Reference: resolution through the `url` crate, ASCII controls refused |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF RFC 9110 §5.6.7 | HTTP dates (the IMF-fixdate and the two obsolete forms) in `Date` and `Retry-After`, feature `http-date` | read | Writing a date |
+| IETF RFC 9110 §14.1 to §14.4, §15.5.17 | The `Range: bytes=` header value for a byte range (`range`); which bytes a `GET` gets and with what status, including `If-Range` (`range_request`); `Content-Range` of a 206 answer (`content_range`) | both | Several ranges in one request are answered with the whole representation (no `multipart/byteranges`); an `If-Range` is never matched, because a resource here has no validator |
+| IETF RFC 3986 §5 | Reference resolution (`url_ref`, feature `url`), through the `url` crate, with ASCII control characters refused first | convert | none known (not compared with the text) |
+
+By design: no clock and no I/O; every timeout, schedule and bound belongs to the caller. The other modules (`backoff`, `failures`, `timeouts`, `abr`, `net`, `weighted_queue`, `mono_utc`) implement no standard.
 
 ## Feature flags
 

@@ -30,12 +30,14 @@ on real DVB-S2 streams, so check that counter before assuming full coverage.
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ETSI EN 302 755, *DVB-T2 frame structure, channel coding and modulation* | V1.4.1 (vendored; verified) | §5.1.6 per-UP CRC-8; §5.1.7 BBHEADER and High Efficiency Mode; §5.1.8 user-packet carriage (stride derived from `UPL`/ISSYI/NPD); Annex C ISSY; Annex F CRC-8 | Full for the header and TS user packets; Partial for HEM | HEM with NPD set is skipped (see above). |
-| ETSI EN 302 307-1, *DVB-S2* | V1.4.1 (vendored; verified) | §5.1.4 BBHEADER and CRC-8; Annex D ISSY | Full for the header and ISSY | Same BBHEADER layout as T2 for NM. |
-| ETSI EN 302 307-2, *DVB-S2X* | V1.4.1 (vendored; verified) | The shared BBHEADER; MATYPE roll-off `0b11` is exposed as `RollOff::Reserved` (reserved / S2X low roll-off). | Partial: header fields only | S2X-specific content (MODCOD, constellations, VL-SNR) is transcribed in `docs/` but not implemented; the S2X-extended BBHEADER semantics were not audited against the vendored text. |
-| ISO/IEC 13818-1 §2.4.3.2 | H.222.0 08/2023 | Transport Error Indicator set on a packet whose NM CRC-8 check failed | Used | |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| ETSI EN 302 307-1 V1.4.1 (DVB-S2), ETSI EN 302 755 V1.4.1 (DVB-T2) | The 10-byte BBHEADER: mode, MATYPE (stream type, single or multiple input stream, CCM or ACM, ISSY indicator, null-packet deletion, input stream identifier), UPL, DFL, SYNC, SYNCD and the CRC-8 (EN 302 307-1 §5.1.4, EN 302 755 §5.1.7, Annex F) | both | none known (not compared with the text) |
+| ETSI EN 302 307-1 V1.4.1 Annex D, ETSI EN 302 755 V1.4.1 Annex C | ISSY, short (2 bytes) and long (3 bytes): input stream clock reference, buffer size, buffer status, time to output | read | Writing an ISSY field |
+| ETSI EN 302 755 V1.4.1 §5.1.6 to §5.1.8, EN 302 307-1 V1.4.1 | Transport Stream user packets of a data field, Normal Mode and High Efficiency Mode: split into 188-byte packets (Normal Mode: per-packet CRC-8 checked; High Efficiency Mode: sync byte rebuilt), carry-over between frames | read | High Efficiency Mode frames with null-packet deletion set yield no packets (counted in `CarryOverStats::npd_unsupported`); deleted null packets are not reinserted |
+| ETSI EN 302 307-2 V1.4.1 (DVB-S2X) | The shared BBHEADER, including the roll-off code `0b11` as `RollOff::Reserved` | both | S2X-specific content (MODCOD tables, constellations, very low SNR frames); the S2X header semantics were not checked against the text |
+
+By design: no GSE (hand the data field to the [`dvb-gse`](https://crates.io/crates/dvb-gse) crate), and nothing below the base-band frame (no modulation, no FEC). A frame whose CRC-8 check failed is reported through the Transport Error Indicator of its packets (ISO/IEC 13818-1 §2.4.3.2).
 
 ## Feature flags
 

@@ -23,6 +23,7 @@
 - Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
 - An HLS, DASH or Smooth pull that gives no new media for longer than `ingest_read_timeout` while its manifests still arrive (an encoder pause, an event that has not started) is told to the operator: one `WARN` line, `multimux_source_media_stalls_total{route}`, and one `INFO` line when media goes on (#5193). The attempt goes on as before.
 - Smooth pulls take the new limits of `smooth_runtime::SmoothTuning` (32 streams, 800 000 chunks and 16 fetches at once) (#5193).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Added
 

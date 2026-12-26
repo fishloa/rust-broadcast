@@ -5,6 +5,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 ## [Unreleased]
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
 ## [0.11.1] - 2026-12-19

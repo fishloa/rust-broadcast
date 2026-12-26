@@ -23,12 +23,17 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| SRT protocol, IETF Internet-Draft `draft-sharabayko-srt` | -01 (private repo: `private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt`; rules in `private/specs-verified/rules/srt-*.md`) | §3 packet structure (data, every control type, handshake extensions, Key Material, Stream ID, Group Membership); §4.3.1 Caller/Listener; §4.3.2 Rendezvous (HSv5); §4.5-§4.7 TSBPD and too-late drop; §4.8, §4.10 ARQ and RTT; §5.1 LiveCC; §5.2 FileCC; §6 encryption | Partial | A draft, not a ratified RFC. Omissions: V4 rendezvous, CUBIC/BBR, CC wired into the sender |
-| RFC 3394 AES Key Wrap | RFC 3394 (private/specs-verified/ietf/srt-runtime/rfc3394-aes-key-wrap.md) | Wrapping the SEK | Full, behind `crypto` | Verified against RFC 3394 §4 vectors (tests/it/rfc_vectors.rs) |
-| RFC 8018 PBKDF2 (HMAC-SHA1) | private/specs-verified/ietf/srt-runtime/rfc8018-pbkdf2.md (PBKDF2) + rfc6070-pbkdf2-hmac-sha1-vectors.md (vectors) | KEK derivation from a passphrase | Full, behind `crypto` | Verified against RFC 6070 vectors (tests/it/rfc_vectors.rs); SRT uses LSB(64, Salt), 2048 iterations |
-| libsrt 1.5.5 (reference implementation) | Used as an interop oracle, not a standard | Handshake, key exchange, loss recovery, rendezvous, MPEG-TS media | Verified | `tests/libsrt_*.rs`, see below |
+| Standard and edition | What you can use | Read / write | Still missing |
+|---|---|---|---|
+| IETF draft-sharabayko-srt -01 (a draft, not an RFC) | Packets: data and every control type, the handshake with its extensions, Key Material, Stream ID and Group Membership (§3) | both | The 512-byte limit of a Stream ID is not checked; the contents of the congestion control and packet filter extensions are bytes (the draft does not define them) |
+| IETF draft-sharabayko-srt -01 | Handshake as Caller, Listener and Rendezvous (HSv5) (§4.3.1, §4.3.2); checked against libsrt 1.5.5 | client and server | Stream ID and Group Membership in Rendezvous (not sent, not reported); using the cipher the other side advertises; refusing a peer with another transmission mode; the version 4 Rendezvous path |
+| IETF draft-sharabayko-srt -01 | Timestamp-based delivery and too-late drop (§4.5 to §4.7), loss recovery and round trip time (§4.8, §4.10) | client and server | Messages of several packets and buffer mode (§4.2); dropping too-late packets on the sending side (§4.6) and sending drop requests; resent packets wait behind new ones already queued (§4.8.2); receiving rate and link capacity are 0 in an ACK; ACKs go on every 10 ms when nothing new arrives |
+| IETF draft-sharabayko-srt -01 | Live congestion control (§5.1) and file congestion control (§5.2) | control | File control is not connected to `Link`, which paces with live control; estimating receiving rate and link capacity (§5.2.1.3); measuring the input rate for the estimated mode (the caller gives it); CUBIC and BBR |
+| IETF draft-sharabayko-srt -01 | Payload encryption: AES-CTR with 128, 192 or 256 bit keys, key refresh, on the Caller, Listener and Rendezvous paths (§6), feature `crypto` (the refresh runs in feature `link`); verified against a real libsrt peer | both | nothing |
+| IETF RFC 3394 | AES key wrap for the stream key, feature `crypto`; checked with the §4 vectors | both | nothing |
+| IETF RFC 8018 §5.2 | PBKDF2 with HMAC-SHA1 for the key from a passphrase (2048 iterations, as SRT states), feature `crypto`; checked with the RFC 6070 vectors | both | nothing |
+
+By design: the crate wraps no MPEG-TS and chooses no payload.
 
 ## Features
 

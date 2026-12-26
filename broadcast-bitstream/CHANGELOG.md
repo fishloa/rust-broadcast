@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - The exp-Golomb reader (`BitReader::read_bits`, `read_ue`, `read_se`) reads whole bytes and finds the leading zeros of a `ue(v)` by counting them, instead of one reader per bit: CENC slice-header location 18 % faster on real H.264, 44 % on access units of many NAL units. Same values, cursor and errors, pinned by a differential test against the bit-by-bit definition (#5220).
 
 ### Fixed

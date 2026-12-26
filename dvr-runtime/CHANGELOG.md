@@ -9,6 +9,11 @@ All notable changes to this crate are documented here. The format follows
 
 - `FsArchive::survey`, `advance`, `plan_catchup` (`fs::CatchupSurvey`, `fs::CatchupPlan`) and `period_in_passing`: a catch-up playlist over the archive or a window of it is planned from the period index and written one period at a time, the text `read::merge`, `read::window` and `read::render_catchup` give, so its memory does not follow the window (#5192).
 - `read::PeriodSummary` with `PeriodPlaylist::{summary, summary_from, segment}`, `read::CatchupSummary::observe_period`, `read::CatchupFold::{starting_at, skip}`; `FsArchive::indexed_periods` and `FsArchive::reads` (`fs::ArchiveReads`, what was read from the disk, with the directory listings and file statuses). `read::PlaylistError` and `read::ReadError` are `Clone`.
+
+### Changed
+
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - The cost of a catch-up request no longer follows the number of periods (#5225). Every windowed playlist and every lookup of a number not in the archive listed the directory, and a number below the archive asked for the status of every playlist: 3 to 5 ms at 1000 periods, 90 to 300 ms at 40 000, now under 0.1 ms at both. The listing is kept while the directory's modification time stays the same, so a period another process adds or removes is still noticed; one taken within 2 s of that time (the coarsest step a file system keeps) is not reused. A period read as sound that starts above the number is not looked at again for it: damage done to it later in place is found when one of its own numbers, or a playlist that lists it, is asked for.

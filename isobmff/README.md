@@ -95,12 +95,25 @@ for item in BoxIter::new(&bytes) {
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| ISO/IEC 14496-12:2026 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
-| ISO/IEC 23001-7 (CENC) | with Amd 1:2019 for multi-key `senc` | Box syntax | Typed-opaque: no cipher |
-| ISO/IEC 23009-1 | as cited in the module | §5.10.3.3 `emsg` | Partial: the `emsg` box only |
-| ISO/IEC 23008-12 with Amd 1, AVIF | 2025; v1.2.0 | Item layer and properties | Partial |
+| ISO/IEC 14496-12:2026 (ISOBMFF) | Every box type of the registry as a typed box (sections 4.2, 7.3.4, 8.11, 8.15: movie, track, sample table, fragments, items, sample group boxes, `emsg`), a streaming reader, and progressive and fragmented writers. Eight boxes of other specifications are typed from the text alone, no real file (listed in COVERAGE.md) | both | none known (not compared with the text) |
+| ISO/IEC 14496-12:2026, clause 10 | Sample group descriptions: `roll` and `prol` field by field; `rap `, `tele`, `sap `, `edrp`, `alst`, `it35`, `esgh`, `rash` by name, their entries as bytes | both | typed fields of those eight, and of the preselection entity group (`prsl`) |
+| ISO/IEC 14496-14:2003 | `iods` | both | the rest of the standard |
+| ISO/IEC 14496-15:2017 | Configuration boxes `avcC`, `hvcC`, `vvcC` and the visual and audio sample entries that carry them | both | the 2022 and 2024 editions (not held); `vvcC` rests on GPAC and FFmpeg output and MPEG conformance files, not on the edition |
+| ISO/IEC 14496-30:2018 | `stpp`, `wvtt` with `vttC`, `vttc`, `vtte`, `vtta`, `payl`, `sttg`, `iden`, checked against MPEG conformance files and GPAC | both | `vlab` is kept as bytes (one source); text not held, clause numbers from previews |
+| ISO/IEC 23001-7 (edition not recorded; Amd 1:2019 for multi-key `senc`) | CENC boxes: `senc`, `saiz`, `saio`, `tenc`, `pssh`, `seig`, `ienc`, and the sample-offset resolver | both | by design: no cipher (in `transmux`); base text not held |
+| ISO/IEC 23009-1:2026, section 5.10.3.3 | The `emsg` box, versions 0 and 1 | both | none known (not compared with the text) |
+| ISO/IEC 23008-12:2025 with Amd 1, AVIF v1.2.0 | Still images: items (`iloc`, `iinf`, `iref`, `iprp`), properties, grids, overlays, derived images, groups, brands, regions, image sequences, an item reader and writer | both | only clauses 6, 7, 8, 10 and 11 are covered |
+| ISO/IEC 23000-22 (MIAF; text not held) | The MIAF brand codes | names | MIAF constraints are not checked |
+| ISO/IEC 23090-10 (V3C; text not held) | The V3C codes from the MP4RA tables | names | V3C boxes, entries and properties |
+| ISO/IEC 23001-17:2024 (text not held; single-source on GPAC 26.07) | `uncv`, `cmpd`, `uncC`, `cpal`, `cpat`, `sbpm`, `cloc`, `fpac` | both | the other 23001-17 boxes |
+| ISO/IEC 18181-2 (JPEG XL container; text not held, libjxl and `cjxl` 0.12.0) | `JXL `, `jxll`, `jxlc`, `jxlp` with codestream reassembly, `jxli`, `jbrd`, `brob`, `Exif` | both | `jhgm`, `jumb`, `jxpl`; the codestream stays bytes |
+| ITU-T T.815 (06/2021), JPEG 2000 in HEIF | `j2kH`, `j2kL`, `j2kP`, `j2ki`, the `j2k1` item and brands | both | the 03/2025 edition (not held); `j2kL`, `j2kP`, `cmap`/`pclr` and `lsel` rest on hand-built values |
+| Google CAMM (page of 2025-08-28) | The `camm` entry and packet types 0 to 7 | both | types 0, 1 and 4 rest on the page alone; `gps_fix_type` width is read after one writer |
+| QuickTime atoms and GoPro GPMF (`udta`, `meta`) | Typed `udta` and `meta` metadata and the QuickTime atoms of a `.mov`; `GPMF` telemetry with `FIRM`, `LENS`, `CAME`, `MUID` | both | no edition recorded; MP4RA codes not held are listed in COVERAGE.md |
+
+By design: box syntax only, no codec bitstream and no decryption.
 
 Registry counts, MP4RA partitions and evidence tables: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/COVERAGE.md).
 

@@ -14,6 +14,8 @@ remaining prose claims that drifted in #4797:
   table tools/gen-dvbsi-coverage.py writes into dvb-si/docs/STANDARDS.md) and of
   `isobmff` (the box count isobmff/tests/it/coverage.rs holds
   isobmff/docs/COVERAGE.md to);
+* a standards table (docs/DOC-STANDARD.md, "Standards tables") has the agreed
+  headings, no empty last cell, and no cell that is only "partial" or "full";
 * the overview at the top of docs/PROTOCOLS.md must agree with its details.
 
 Pure Python (tomllib, 3.11+); no cargo and no network. Usage:
@@ -141,58 +143,125 @@ def table_rows(text: str) -> list[list[str]]:
 
 
 def standard_numbers(cell: str) -> list[str]:
-    """`GY/T 420-2025, GY/T 422-2025` -> both numbers, without the year."""
-    parts = re.split(r",\s*|\s*\\\|\s*", cell)
-    return [re.sub(r"^Rec\. |-(?:19|20)\d\d$", "", part) for part in parts]
+    """`GY/T 420-2025, GY/T 422-2025, title; edition` -> both numbers, without the year."""
+    numbers = []
+    for part in re.split(r",\s*|\s*\\\|\s*", cell):
+        if numbers and not re.match(r"(?:ISO/IEC|T/|GY/T|ETSI|Rec\.) ?", part):
+            break
+        numbers.append(re.sub(r"^Rec\. |-(?:19|20)\d\d$", "", part))
+    return numbers
 
 
-def status_word(cell: str) -> str:
-    return re.split(r"[ (]", cell, maxsplit=1)[0]
+def says_nothing(cell: str) -> bool:
+    return bool(re.match(r"nothing\b", cell)) or cell == NOT_COMPARED
 
 
 def check_standards_matrix(root: Path) -> list[str]:
     """STANDARDS.md against the generated dvb-si and isobmff coverage.
 
-    A row shared by several crates states the status of all of them together, so
-    only a row of `dvb-si` alone must repeat the generated status; every
-    standard of the generated table must have a row that names the crate.
+    Every standard of the generated dvb-si table must have a row that names the
+    crate, and a standard whose generated rows all say `nothing` must say so too
+    where the crate is alone. The row of the box registry says `nothing` while the
+    coverage page of isobmff says that all types are typed, and only then.
     """
     matrix_path = root / "docs" / "STANDARDS.md"
     if not matrix_path.is_file():
         return []
     matrix = [
-        (cells[0], set(re.findall(BACKTICK, cells[3])), cells[4])
+        (cells[0], set(re.findall(BACKTICK, cells[1])), says_nothing(cells[4]))
         for cells in table_rows(matrix_path.read_text())
-        if len(cells) == 7
+        if len(cells) == 5
     ]
     problems = []
     generated = (root / "dvb-si" / "docs" / "STANDARDS.md").read_text()
     begin = generated.index("### Standards supported")
     end = generated.index("<!-- END GENERATED", begin)
+    typed: dict[str, bool] = {}
     for cells in table_rows(generated[begin:end])[2:]:
         for number in standard_numbers(cells[0]):
-            exact = re.compile(re.escape(number) + r"(?![\w.])")
-            rows = [r for r in matrix if exact.search(r[0]) and "dvb-si" in r[1]]
-            if not rows:
-                problems.append(f"docs/STANDARDS.md: no row with `dvb-si` for {number}")
-            for name, crates, status in rows:
-                if crates == {"dvb-si"} and status_word(status) != status_word(cells[4]):
-                    problems.append(
-                        f"docs/STANDARDS.md: {name} is `{status}`, "
-                        f"the generated dvb-si table says `{cells[4]}`"
-                    )
+            typed[number] = typed.get(number, True) and says_nothing(cells[3])
+    for number, all_typed in typed.items():
+        exact = re.compile(re.escape(number) + r"(?![\w.])")
+        rows = [r for r in matrix if exact.search(r[0]) and "dvb-si" in r[1]]
+        if not rows:
+            problems.append(f"docs/STANDARDS.md: no row with `dvb-si` for {number}")
+        alone = [nothing for _, crates, nothing in rows if crates == {"dvb-si"}]
+        if alone and all(alone) != all_typed:
+            problems.append(
+                f"docs/STANDARDS.md: {number} {'misses nothing' if all(alone) else 'misses something'}, "
+                f"the generated dvb-si table says otherwise"
+            )
     boxes = "ISO/IEC 14496-12:2026"
     coverage = (root / "isobmff" / "docs" / "COVERAGE.md").read_text()
     all_typed = bool(re.search(rf"\ball \d+ {re.escape(boxes)}\s+types\b", coverage))
-    rows = [r for r in matrix if r[0] == boxes and "isobmff" in r[1]]
+    rows = [r for r in matrix if r[0].startswith(boxes) and "isobmff" in r[1]]
     if not rows:
         problems.append(f"docs/STANDARDS.md: no row with `isobmff` for {boxes}")
-    for _, _, status in rows:
-        if (status_word(status) == "Full") != all_typed:
-            problems.append(
-                f"docs/STANDARDS.md: {boxes} is `{status}`, but isobmff/docs/COVERAGE.md "
-                f"{'says' if all_typed else 'does not say'} that all registered types are typed"
-            )
+    if rows and any(nothing for _, _, nothing in rows) != all_typed:
+        problems.append(
+            f"docs/STANDARDS.md: {boxes} misses {'something' if all_typed else 'nothing'}, but "
+            f"isobmff/docs/COVERAGE.md {'says' if all_typed else 'does not say'} that all "
+            "registered types are typed"
+        )
+    return problems
+
+
+STANDARDS_HEADINGS = ["What you can use", "Read / write", "Still missing"]
+NOT_COMPARED = "none known (not compared with the text)"
+STATUS_HEADING_RE = re.compile(r"(?:status|coverage|support|complete\??)$", re.I)
+EMPTY_WORDS_RE = re.compile(r"(?:partial(?:ly)?|full(?:y)?|as listed|complete)\b[\s.]*(?:$|[(:;,])", re.I)
+
+
+def standards_pages(root: Path) -> list[Path]:
+    return sorted(
+        path
+        for pattern in ("README.md", "docs/*.md", "*/README.md", "*/docs/*.md", "*/src/lib.rs")
+        for path in root.glob(pattern)
+        if path.relative_to(root).parts[0] not in {"target", "private"}
+    )
+
+
+def is_standards_table(headings: list[str], next_line: str) -> bool:
+    return next_line.startswith("|--") and headings[0].startswith("Standard") and len(headings) > 2
+
+
+def check_standards_tables(root: Path) -> list[str]:
+    problems = []
+    for path in standards_pages(root):
+        rust = path.suffix == ".rs"
+        lines = path.read_text().splitlines()
+        if rust:
+            lines = [re.sub(r"^//! ?", "", line) for line in lines]
+        in_table = False
+        status: int | None = None
+        for number, line in enumerate(lines, 1):
+            where = f"{path.relative_to(root)}:{number}"
+            rows = table_rows(line)
+            if not rows or not rows[0]:
+                in_table = False
+                status = None
+                continue
+            cells = rows[0]
+            following = lines[number] if number < len(lines) else ""
+            if following.startswith("|--"):
+                status = next((i for i, c in enumerate(cells) if STATUS_HEADING_RE.match(c)), None)
+            elif status is not None and status < len(cells) and not in_table:
+                if EMPTY_WORDS_RE.match(cells[status].replace("*", "")):
+                    problems.append(f"{where}: `{cells[status]}` as a status does not say which part")
+            if not in_table and is_standards_table(cells, following):
+                in_table = True
+                wanted = STANDARDS_HEADINGS[:-1] if rust and len(cells) == 3 else STANDARDS_HEADINGS
+                if cells[-len(wanted):] != wanted:
+                    problems.append(f"{where}: a standards table ends with the columns {' | '.join(wanted)}")
+                    in_table = False
+            elif in_table and not line.startswith("|--"):
+                if not all(cells):
+                    problems.append(f"{where}: empty cell; the last one is `nothing` or what is still missing")
+                if re.match(r"none\b", cells[-1], re.I) and cells[-1] != NOT_COMPARED:
+                    problems.append(f"{where}: write `nothing`, or exactly `{NOT_COMPARED}`")
+                for cell in cells[1:]:
+                    if EMPTY_WORDS_RE.match(cell.replace("*", "")):
+                        problems.append(f"{where}: `{cell}` does not say which part")
     return problems
 
 
@@ -304,7 +373,12 @@ def check(root: Path = ROOT) -> list[str]:
                 problems.append(
                     f"{relative}:{number}: expected `{required}`, not `{forbidden}`"
                 )
-    return problems + check_standards_matrix(root) + check_protocols(root)
+    return (
+        problems
+        + check_standards_matrix(root)
+        + check_standards_tables(root)
+        + check_protocols(root)
+    )
 
 
 def main() -> int:

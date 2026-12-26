@@ -68,12 +68,14 @@ Module table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/
 
 ## Standards
 
-| Standard | Edition | Scope | Status |
+| Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| RFC 8794 EBML | as published | §4 to §8, §11.2, §11.3 | Partial: the clauses the module docs cite |
-| RFC 9559 Matroska | as published | §5, §6, §11, §12, §27.1 | Partial: the element registry and the demux and mux subset |
+| RFC 8794 (EBML) | Element ID and size numbers (sections 4 to 6, known and unknown size), the element types (section 7), document structure (section 8), the EBML header and `Void`/`CRC-32` (sections 11.2 and 11.3) | both | none known (not compared with the text) |
+| RFC 9559 (Matroska) | Every element of the registry as a typed element (section 5, ids in section 27.1): `Segment`, `SeekHead`, `Info`, `Tracks`, `Cluster`, `Cues`, `Chapters`, `Tags`, `Attachments`; the `SimpleBlock` and `Block` header with all four lacing forms (section 12) | both | an element the crate does not name stays untyped, with its id and bytes |
+| RFC 9559 | Reading a file: `Info`, `Tracks` and `Cues`, one Cluster header and one Block at a time, unknown-size `Segment` and `Cluster`, seeking through the Cues | read | `Chapters`, `Tags` and `Attachments` are reported by their byte range and parsed on request; encrypted content is flagged, not decrypted |
+| RFC 9559 | Writing a file: EBML header, unknown-size `Segment`, `SeekHead`, `Info`, `Tracks`, Clusters, `Cues` and the `Info.Duration` patch | write | writing `Chapters`, `Tags` and `Attachments` |
 
-Citations by clause: [docs/README.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md).
+By design: no media model and no codec bitstream (`transmux`). Clause citations: [docs/README.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md).
 
 ## Feature flags
 
