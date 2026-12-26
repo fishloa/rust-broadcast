@@ -456,6 +456,9 @@ pub struct StreamingTsHlsSegmenter {
     /// A segment boundary the anchor reached while an audio track had not yet
     /// delivered the media up to it; see [`DeferredCut`].
     deferred_cut: Option<DeferredCut>,
+    /// How much earlier than its anchor the open segment starts: the media of
+    /// the other tracks since a change, before the new anchor's first sample.
+    led_by_secs: f64,
     /// Anchor-progress clock: advances `anchor_pending_dur` from each anchor
     /// sample's `duration`, or from its `dts` delta when `duration` is absent
     /// or zero (see [`MediaClock`]).
@@ -666,6 +669,7 @@ impl StreamingTsHlsSegmenter {
             target_ticks,
             anchor_pending_dur: 0,
             deferred_cut: None,
+            led_by_secs: 0.0,
             anchor_clock: MediaClock::new(),
             origin_secs: None,
             pending_discontinuity: false,
@@ -958,11 +962,15 @@ impl StreamingTsHlsSegmenter {
     /// The anchor media after which the open segment closes. One that holds
     /// the end of a video track goes on past the target for the first
     /// random-access point of the video announced after it, so the change is
-    /// one boundary; it waits for at most a target more.
+    /// one boundary; it waits for at most a target more, and for what the
+    /// anchor may be ahead of the video.
     fn closing_ticks(&self) -> u64 {
         let awaits = self.tracks.iter().any(|t| t.needs_rap);
         if awaits && self.tracks.iter().any(StreamTrackState::is_closing_video) {
-            self.target_ticks.saturating_mul(AWAITED_VIDEO_TARGETS)
+            let ahead = self.timings.catch_up_hold.as_secs_f64();
+            self.target_ticks
+                .saturating_mul(AWAITED_VIDEO_TARGETS)
+                .saturating_add(self.tracks[self.anchor].ticks(ahead))
         } else {
             self.target_ticks
         }
@@ -1053,9 +1061,8 @@ impl StreamingTsHlsSegmenter {
         let closing = self.anchor;
         let opened = self.tracks[closing].secs(self.tracks[closing].base_decode);
         let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
-        let fresh = self.pending_discontinuity
-            && !self.tracks.iter().any(|t| t.gone && holds(t))
-            && at - opened <= self.timings.catch_up_hold.as_secs_f64();
+        let fresh =
+            self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
         let closes = !fresh && self.tracks.iter().any(holds);
         let anchor = &self.tracks[closing];
         let closed_anchor_dur = anchor.ticks(at).saturating_sub(anchor.base_decode);
@@ -1081,6 +1088,9 @@ impl StreamingTsHlsSegmenter {
         self.join_beside(idx, sample);
         if closes {
             return self.try_complete_deferred();
+        }
+        if fresh {
+            self.led_by_secs = (at - opened).max(0.0);
         }
         self.pending_discontinuity = self.total_segments > 0;
         self.settle_tracks(Some(idx));
@@ -1429,7 +1439,9 @@ impl StreamingTsHlsSegmenter {
         if replaced != spec.track_id {
             self.hls_state.rename(replaced, spec.track_id);
         }
-        if track.started && (index == self.anchor || !spec.config.is_video()) {
+        let started = track.started;
+        let video_changes = |t: &StreamTrackState| t.needs_rap || t.is_closing_video();
+        if started && !self.tracks.iter().any(video_changes) {
             self.break_at_next_segment();
         }
         self.update_track(spec).map(|_| ())
@@ -1643,12 +1655,13 @@ impl StreamingTsHlsSegmenter {
             self.anchor_pending_dur = 0;
         }
 
+        let led_by_ticks = self.tracks[anchor].ticks(core::mem::take(&mut self.led_by_secs));
         let spans: Vec<(MediaPreference, u64)> = self
             .tracks
             .iter()
             .map(|t| {
                 let span = if t.spec.track_id == self.tracks[anchor].spec.track_id {
-                    closed_anchor_dur
+                    closed_anchor_dur + led_by_ticks
                 } else {
                     parts
                         .iter()
