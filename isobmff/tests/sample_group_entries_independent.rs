@@ -236,8 +236,18 @@ fn lbli_layout_p98_9_6_1_2() {
     assert!(!e2.bl_irap_pic_flag);
     assert_eq!(e2.bl_irap_nal_unit_type, 0x15);
     assert_eq!(e2.sample_offset, 127);
+    assert!(e2.reserved);
     assert_eq!(bytes_of(&e2), other);
     check_entry(b"lbli", &v, |x| matches!(x, SgpdEntry::Lbli(_)));
+    // Syntax says reserved = '1'b; a body with the bit 0 still round-trips.
+    let zero = [0x15, 0x7F];
+    let e = LhvcExternalBaseLayerInfo::parse(&zero).expect("lbli bit 0");
+    assert!(!e.reserved);
+    assert!(!e.bl_irap_pic_flag);
+    assert_eq!(e.bl_irap_nal_unit_type, 0x15);
+    assert_eq!(bytes_of(&e), zero);
+    check_entry(b"lbli", &zero, |x| matches!(x, SgpdEntry::Lbli(_)));
+    assert!(LhvcExternalBaseLayerInfo::new(true, 1, 0).reserved);
 }
 
 #[test]

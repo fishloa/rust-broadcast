@@ -605,6 +605,8 @@ impl StepwiseTemporalLayerEntry {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct LhvcExternalBaseLayerInfo {
+    /// The reserved bit (the syntax states `'1'b`), as read.
+    pub reserved: bool,
     /// `bl_irap_pic_flag`.
     pub bl_irap_pic_flag: bool,
     /// `bl_irap_nal_unit_type` (6 bits).
@@ -614,10 +616,11 @@ pub struct LhvcExternalBaseLayerInfo {
 }
 
 impl LhvcExternalBaseLayerInfo {
-    /// An entry with the fields as given.
+    /// An entry with the fields as given and the reserved bit set.
     #[must_use]
     pub const fn new(bl_irap_pic_flag: bool, bl_irap_nal_unit_type: u8, sample_offset: i8) -> Self {
         Self {
+            reserved: true,
             bl_irap_pic_flag,
             bl_irap_nal_unit_type,
             sample_offset,
@@ -637,7 +640,7 @@ impl LhvcExternalBaseLayerInfo {
             return Err(Error::InvalidInput("lbli"));
         }
         let mut bits = BitReader::new(&body[..U8_LEN]);
-        let _reserved = bits
+        let reserved = bits
             .read_bits(LBLI_HIGH_BITS, "lbli reserved")
             .map_err(bits_err("lbli reserved"))?;
         let irap = bits
@@ -647,6 +650,7 @@ impl LhvcExternalBaseLayerInfo {
             .read_bits(LBLI_NAL_TYPE_BITS, "lbli bl_irap_nal_unit_type")
             .map_err(bits_err("lbli"))?;
         Ok(Self {
+            reserved: reserved != 0,
             bl_irap_pic_flag: irap != 0,
             bl_irap_nal_unit_type: u8::try_from(nal_type)
                 .map_err(|_| Error::InvalidInput("lbli"))?,
@@ -654,13 +658,13 @@ impl LhvcExternalBaseLayerInfo {
         })
     }
 
-    /// Write the entry body with the reserved bit set (`'1'b`).
+    /// Write the entry body with the reserved bit as carried.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, LBLI_ENTRY_LEN, "LhvcExternalBaseLayerInfo")?;
         write_fields(
             &mut buf[..U8_LEN],
             &[
-                (1, LBLI_HIGH_BITS),
+                (u64::from(self.reserved), LBLI_HIGH_BITS),
                 (u64::from(self.bl_irap_pic_flag), LBLI_IRAP_FLAG_BITS),
                 (u64::from(self.bl_irap_nal_unit_type), LBLI_NAL_TYPE_BITS),
             ],
