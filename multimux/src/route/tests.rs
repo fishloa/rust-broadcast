@@ -2998,7 +2998,7 @@ mod program_registry_tests {
         let tmp = dvr_test_dir("swaps");
         let route = reconnecting_route()
             .with_name("swaps")
-            .with_dvr(dvr_config(&tmp, None).with_retention_periods(0));
+            .with_dvr(dvr_config(&tmp, None).with_retention_periods(SESSIONS as usize));
         let mut trunks = Vec::new();
         for _ in 0..SESSIONS {
             trunks.push(session(&route, 1));

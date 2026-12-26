@@ -2209,8 +2209,9 @@ mod tests {
     /// sessions the window no longer lists are freed.
     #[tokio::test]
     async fn a_reconnecting_publisher_leaves_a_bounded_number_of_sessions() {
-        const WINDOW: usize = 2;
-        const SESSIONS: usize = 12;
+        const WINDOW: usize = 8;
+        const SESSIONS: usize = 24;
+        const SEGMENTS_A_SESSION: usize = 3;
         let route = RtmpRoute::new("cam-rtmp-again", "127.0.0.1:0");
         let addr = route.bound_addr().await.expect("bind the RTMP listener");
         let route_handle = Arc::new(RouteHandle::new(
@@ -2246,7 +2247,8 @@ mod tests {
             trunks.push(trunk);
         }
         let live = trunks.iter().filter(|t| t.strong_count() > 0).count();
-        assert!(live <= WINDOW + 2, "{live} of {SESSIONS} sessions alive");
+        let needed = WINDOW.div_ceil(SEGMENTS_A_SESSION) + 2;
+        assert!(live <= needed, "{live} of {SESSIONS} sessions alive");
         run_task.abort();
     }
 
