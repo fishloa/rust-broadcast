@@ -14,7 +14,91 @@ pub const TABLE: &[Crate] = &[
     plain("broadcast-bitstream"),
     plain("broadcast-matroska"),
     plain("broadcast-auth"),
-    plain("dvb-si"),
+    Crate {
+        name: "dvb-si",
+        allow: &[
+            (
+                "src/descriptors/data_broadcast.rs",
+                "const fn assemble(",
+                "the one construction of the deprecated `DataBroadcastDescriptor::selector` (#5270)",
+            ),
+            (
+                "src/descriptors/data_broadcast.rs",
+                "const fn selector_bytes(&self) -> &'a [u8] {",
+                "the one read of the deprecated `DataBroadcastDescriptor::selector` (#5270)",
+            ),
+            (
+                "src/descriptors/data_broadcast_id.rs",
+                "const fn assemble(data_broadcast_id: u16, id_selector: &'a [u8]) -> Self {",
+                "the one construction of the deprecated `DataBroadcastIdDescriptor::id_selector` (#5270)",
+            ),
+            (
+                "src/descriptors/data_broadcast_id.rs",
+                "const fn selector_bytes(&self) -> &'a [u8] {",
+                "the one read of the deprecated `DataBroadcastIdDescriptor::id_selector` (#5270)",
+            ),
+            (
+                "src/descriptors/data_broadcast_id/selector.rs",
+                "fn the_deprecated_reading_is_unchanged() {",
+                "pins that 17.4 callers still get `IdSelector::Raw` (#5270)",
+            ),
+            (
+                "src/descriptors/linkage.rs",
+                "const fn uninterpreted(tail: &'a [u8]) -> Self {",
+                "the one construction of the deprecated `LinkageData::Other` (#5270)",
+            ),
+            (
+                "src/descriptors/linkage.rs",
+                "const fn uninterpreted_tail(&self) -> Option<&'a [u8]> {",
+                "the one read of the deprecated `LinkageData::Other` (#5270)",
+            ),
+            (
+                "src/descriptors/linkage/companion.rs",
+                "fn parsing_still_yields_the_deprecated_raw_variant() {",
+                "pins that 17.4 callers still get `LinkageData::Other` (#5270)",
+            ),
+            (
+                "src/descriptors/extension/ac4.rs",
+                "fn raw_toc(&self) -> Option<&'a [u8]> {",
+                "the one read of the deprecated `Ac4::toc` (#5270)",
+            ),
+            (
+                "src/descriptors/extension/ac4.rs",
+                "pub const fn new(",
+                "the one construction of the deprecated `Ac4::toc` (#5270)",
+            ),
+            (
+                "src/descriptors/muxcode.rs",
+                "const fn from_body(mux_code_table_entries: &'a [u8]) -> Self {",
+                "the one construction of the deprecated `MuxcodeDescriptor::mux_code_table_entries` (#5270)",
+            ),
+            (
+                "src/descriptors/muxcode.rs",
+                "const fn body(&self) -> &'a [u8] {",
+                "the one read of the deprecated `MuxcodeDescriptor::mux_code_table_entries` (#5270)",
+            ),
+            (
+                "src/descriptors/fmx_buffer_size.rs",
+                "const fn from_parts(default_buffer: &'a [u8], channel_buffers: &'a [u8]) -> Self {",
+                "the one construction of the deprecated `FmxBufferSizeDescriptor` fields (#5270)",
+            ),
+            (
+                "src/descriptors/fmx_buffer_size.rs",
+                "const fn parts(&self) -> (&'a [u8], &'a [u8]) {",
+                "the one read of the deprecated `FmxBufferSizeDescriptor` fields (#5270)",
+            ),
+            (
+                "src/descriptors/mpeg4_audio_extension.rs",
+                "pub fn new(",
+                "the one construction of the deprecated `Mpeg4AudioExtensionDescriptor::audio_specific_config` (#5270)",
+            ),
+            (
+                "src/descriptors/mpeg4_audio_extension.rs",
+                "fn config_bytes(&self) -> Option<&[u8]> {",
+                "the one read of the deprecated `Mpeg4AudioExtensionDescriptor::audio_specific_config` (#5270)",
+            ),
+        ],
+    },
     plain("dvb-t2mi"),
     plain("dvb-bbframe"),
     plain("dvb-conformance"),

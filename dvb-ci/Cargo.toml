@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-dvb-si     = { path = "../dvb-si", version = "17.4.0", default-features = false }
+dvb-si     = { path = "../dvb-si", version = "17.5.0", default-features = false }
 mpeg-ts    = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
 thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }

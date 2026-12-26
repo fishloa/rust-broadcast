@@ -24,7 +24,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-featur
 broadcast-dash     = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-auth     = { path = "../broadcast-auth", version = "0.11.0" }
 transmux           = { path = "../transmux", version = "0.35.4", default-features = false, features = ["std", "flv", "rtp"] }
-dvb-si             = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts", "std"] }
+dvb-si             = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts", "std"] }
 mpeg-ts            = { path = "../mpeg-ts", version = "0.12.2", default-features = false, features = ["std"] }
 buffering-runtime  = { path = "../buffering-runtime", version = "0.7.1", default-features = false, features = ["std"] }
 hls-runtime        = { path = "../hls-runtime", version = "0.18.2" }

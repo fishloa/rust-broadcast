@@ -58,7 +58,7 @@ assert_eq!(iter_annexb_nals(&back).count(), 3);
 ## What it does
 
 - Video: H.264, H.265 and H.266 NAL units, sequence parameter sets, H.264 and H.265 slice headers, interlace and HDR facts; AV1 OBUs and headers; VP9 frame headers and superframes; MPEG-2 video sequence headers.
-- Audio: AAC (`AudioSpecificConfig`, ADTS), AC-3/E-AC-3, AC-4, DTS core, MPEG-H MHAS, MPEG-1/2/2.5 audio frame headers.
+- Audio: AAC (`AudioSpecificConfig`, ADTS), AC-3/E-AC-3, AC-4 (sync frames, the whole table of contents and the `ac4_dsi_v1` record, read and written), DTS core, MPEG-H MHAS, MPEG-1/2/2.5 audio frame headers.
 - Stream formats: Annex B scanning and conversion, an incremental access-unit splitter, RFC 6381 codec strings, ATSC A/53 captions, AFD and bar data.
 - With feature `isobmff`: `avcC`, `hvcC`, `vvcC` and audio configuration boxes built from parameter sets.
 - Damaged input does not stop a splitter: it carries on and records what it skipped as a `ParseFinding`.

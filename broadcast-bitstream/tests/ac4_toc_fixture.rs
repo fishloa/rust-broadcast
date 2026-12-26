@@ -3,6 +3,7 @@
 
 use broadcast_bitstream::ac4_syncframe::split_syncframes;
 use broadcast_bitstream::ac4_toc::Ac4Toc;
+use broadcast_core::Serialize;
 
 #[test]
 fn every_sync_frame_in_the_real_stream_has_a_parseable_toc() {
@@ -16,6 +17,30 @@ fn every_sync_frame_in_the_real_stream_has_a_parseable_toc() {
         assert_eq!(toc.header().frame_rate_index(), 13, "frame {i}");
         assert_eq!(toc.header().sequence_counter(), i as u16, "frame {i}");
         assert_eq!(toc.presentations().len(), 1, "frame {i}");
+    }
+}
+
+#[test]
+fn every_toc_of_the_real_stream_is_written_back_byte_for_byte() {
+    let es = test_fixtures::read("ts/ac4/ac4-channel.ac4");
+    let frames = split_syncframes(&es);
+    assert_eq!(frames.len(), 88, "the committed stream's sync frames");
+    for (i, frame) in frames.iter().enumerate() {
+        let raw = frame.raw_frame();
+        let toc = Ac4Toc::parse(raw).unwrap_or_else(|e| panic!("frame {i}: {e}"));
+        let end = toc.toc_bits() / 8;
+        assert_eq!(toc.toc_bits() % 8, 0, "frame {i}: the TOC ends on a byte");
+        assert_eq!(
+            toc.try_to_bytes().expect("a parsed TOC is writable"),
+            raw[..end],
+            "frame {i}"
+        );
+        assert_eq!(toc.serialized_len(), end, "frame {i}");
+        let sizes: u64 = toc.substream_sizes().iter().sum();
+        assert!(
+            end as u64 + toc.header().payload_base() + sizes <= raw.len() as u64,
+            "frame {i}: the substreams the TOC lists fit in the frame"
+        );
     }
 }
 
