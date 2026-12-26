@@ -42,7 +42,7 @@ use crate::jitter::{DeliveryJitter, SampleOutcome};
 use crate::policy::Policy;
 use crate::stall_memory::StallMemorySnapshot;
 use crate::time::{instant_micros, micros_as_duration, window_micros};
-use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet};
+use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet, nearer};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 
@@ -55,11 +55,6 @@ const TICKS_PER_US_I: i64 = TICKS_PER_US as i64;
 
 /// Fewest known tracks for a limiting track to be meaningful.
 const MIN_LIMITING_TRACKS: usize = 2;
-
-/// How often one fill starts over for a jump seen on a track itself: a stray end
-/// and the way back, on each of two tracks. A track that goes on alternating
-/// between two timelines does not put off the start any longer.
-const FILL_RESTARTS: u8 = 4;
 
 /// Signed lead in microseconds of `media_end` over `from` (PTS domain).
 fn lead_between(from: Clock27, media_end: Clock27) -> i64 {
@@ -110,8 +105,6 @@ pub struct BufferController {
     pcr_seen: bool,
     fed_media: bool,
     media_ref: Option<u32>,
-    /// Jumps found on a track itself since the last start or resume.
-    fill_restarts: u8,
     below_since: Option<Instant>,
     over_armed: bool,
     reported_target: u64,
@@ -160,7 +153,6 @@ impl BufferController {
             pcr_seen: false,
             fed_media: false,
             media_ref: None,
-            fill_restarts: 0,
             below_since: None,
             over_armed: true,
             reported_target: window_micros(cfg.policy.min),
@@ -321,24 +313,17 @@ impl BufferController {
         self.latest = now;
         self.jitter.anchor(now);
         self.tracks.make_room(track, self.cfg.track_silence_timeout);
-        if self
-            .tracks
-            .jumps(track, now, media_end, self.cfg.jitter.discontinuity)
-            && !self.pcr_seen
-            && self.fill_restarts < FILL_RESTARTS
-            && self.estimator_is_blind(track)
-        {
-            self.fill_restarts += 1;
-            if self.state == State::Playing {
-                self.rebaseline(now, true);
-            } else {
-                self.restart_pending_fill();
-            }
-        }
+        self.tracks
+            .note_jump(track, now, media_end, self.cfg.jitter.discontinuity);
         let rules = self.step_rules();
         let Some(first) = self.tracks.deliver(track, now, media_end, rules) else {
             return;
         };
+        if !self.pcr_seen && self.has_jumped(now, track, media_end) {
+            self.start_over(now, track);
+            let rules = self.step_rules();
+            self.tracks.deliver(track, now, media_end, rules);
+        }
         if self.granularity_need(now) > self.policy.target() {
             // a coarser delivery cadence than the target covers: raise it now,
             // not at the next PCR chunk
@@ -357,13 +342,33 @@ impl BufferController {
         }
     }
 
-    /// Without a PCR, does nothing show the estimator a jump of `track`? No end is fed while a
-    /// registered track is waited for, nor while the followed track has reported only one.
-    fn estimator_is_blind(&self, track: u32) -> bool {
-        self.effective().is_none()
-            || self
-                .media_ref
-                .is_some_and(|r| r != track && self.tracks.reported_once(r))
+    /// Without a PCR: has the timeline jumped, whether or not the estimator sees it? It gets no
+    /// end while a registered track is waited for, and none that jumps while it follows a track
+    /// that reports once in minutes. A `track` that has jumped has taken the timeline along when
+    /// the position is nearer to where it would be, and the others are nearer to where it is.
+    fn has_jumped(&self, now: Instant, track: u32, end: Clock27) -> bool {
+        let Some(unjumped) = self.tracks.unjumped(track, end) else {
+            return false;
+        };
+        let position = if self.state == State::Playing {
+            self.last_playback
+        } else {
+            self.fill_origin(now)
+        };
+        position.is_some_and(|p| nearer(p, unjumped, end))
+            && self
+                .tracks
+                .other_ends(track, now, self.cfg.track_silence_timeout)
+                .all(|e| nearer(e, end, unjumped))
+    }
+
+    fn start_over(&mut self, now: Instant, track: u32) {
+        if self.state == State::Playing {
+            self.rebaseline(now, true);
+        } else {
+            self.restart_pending_fill();
+        }
+        self.media_ref = Some(track);
     }
 
     /// A track taking over the PCR-less feed starts a fresh baseline: its
@@ -581,7 +586,6 @@ impl BufferController {
             self.returned_at = Some(now);
         }
         self.state = State::Playing;
-        self.fill_restarts = 0;
         self.fill_from = None;
         self.left_at = None;
         self.neutral_pause = false;
@@ -639,6 +643,7 @@ impl BufferController {
             self.after_sample(now);
         }
         self.state = State::Starved;
+        self.tracks.settle(hold_at);
         self.fill_from = Some(hold_at);
         let rested = self
             .returned_at
@@ -833,7 +838,6 @@ impl BufferController {
         self.pcr_seen = false;
         self.fed_media = false;
         self.media_ref = None;
-        self.fill_restarts = 0;
         self.below_since = None;
         self.over_armed = true;
         self.lead = 0;
@@ -1221,5 +1225,19 @@ mod tests {
         c.on_tick(Instant::after_epoch(ms(1_040)), Some(ticks(54_000_000)));
         assert_eq!(c.state(), State::Playing);
         assert_eq!(c.stats().last_stall_depth, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_end_that_jumps_is_the_first_of_the_new_timeline() {
+        let mut c = BufferController::new(plain_config(), None).expect("config validates");
+        c.register_track(1);
+        for n in 0..4 {
+            c.on_track_media(Instant::from_millis(40 * n), 0, ticks(1_080_000 * n));
+        }
+        let jumped = ticks(270_000_000);
+        c.on_track_media(Instant::from_millis(160), 0, jumped);
+        assert_eq!(c.stats().discontinuities, 1);
+        assert_eq!(c.queue_start, Some(jumped));
+        assert_eq!(c.tracks.end_of(0), Some(jumped));
     }
 }

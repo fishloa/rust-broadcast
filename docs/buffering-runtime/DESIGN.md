@@ -84,14 +84,20 @@ Known limits, as before the change: a first end less than 30 s from the PCR is t
 
 Known limits: with PCRs 2 s apart, a jump or a loss of less than one spacing is played through and not skipped. Tests: `buffering-runtime/tests/it/pcr_spacing.rs`, `broadcast-client/tests/it/read_size.rs`.
 
-**0.11 A jump the estimator cannot see (2026-12-26, #5254).** Without PCRs the estimator follows the ends of one track, and only once there is an effective end. While a registered track is pending, or while the followed track has reported a single end (subtitles that report once and then nothing for minutes), a jump of the other tracks was missed: playout started on the old timeline and stayed there, or never started. Feeding the estimator earlier changes the track it follows and made other streams worse, so it is left as it is. Instead a track is checked against its own last end, and only in that state: a step past `jitter.discontinuity` (plus the time elapsed, ahead) starts the fill over on the new timeline. The wait for the pending track goes on and does not begin again, so a stray end costs nothing while it lasts. Two short steps in a row must come first, because a burst of a sparse track also steps by seconds. One fill starts over at most four times, so a track that alternates between two timelines does not put off the start for good.
+**0.11 A jump the estimator cannot see (2026-12-26, #5254).** Without PCRs the estimator follows the ends of one track, and only once there is an effective end. While a registered track is pending, or while the followed track has reported a single end (subtitles that report once and then nothing for minutes), a jump of the other tracks was missed: playout started on the old timeline and stayed there, or never started. Feeding the estimator earlier changes the track it follows and made other streams worse. Instead each track is also checked against its own last end, and the fill starts over on the new timeline when three things hold:
 
-| random streams, old against new | total paused and frozen | worse by over 1 s | better by over 1 s |
+1. The track jumped: a step past `jitter.discontinuity` (plus the time elapsed, ahead), after two short steps in a row, because a burst of a sparse track also steps by seconds. A jump there and back is none.
+2. The position (of playback, or the origin of the fill) is nearer to where the track would be without its jumps than to where it is. A track that comes back to playback therefore changes nothing.
+3. The ends of the other tracks that go on are nearer to where the track is. One track that strays beside a steady one is not the timeline, however often it does.
+
+The wait for a pending track goes on and does not begin again, and the estimator follows the track that jumped from then on. A first version started over at any jump, at most four times in a fill: video that stepped between two timelines five times beside silent audio then never played again.
+
+| random streams, old against new | paused, frozen or away from the media | worse by over 1 s | better by over 1 s |
 |---|---|---|---|
-| 8000 healthy | 82 351 s, 80 755 s | 0 | 27 |
-| 8000 damaged | 182 454 s, 182 288 s | 14 (at most 8 s) | 20 |
+| 16 000 healthy | 166 197 s, 164 562 s | 27 (at most 6.4 s) | 70 |
+| 16 000 damaged | 367 711 s, 363 117 s | 60 (at most 19.5 s) | 146 |
 
-Of 915 streams without PCRs, with a subtitle track that reports once and a jump in the first 3 s, 148 never played again before and 1 after; 39 were worse by over 1 s, mostly jumps of 1 to 2 s that used to be played through. Known limits: video of 1 picture a second or slower is not a dense track, so its own jump is not found this way; a track that alternates while playing without PCRs can cost up to 8 s more than before. Tests: `buffering-runtime/tests/it/pending_track_jump.rs`.
+Of 1913 streams without PCRs, with a subtitle track that reports once and a jump in the first 3 s, 323 never played again before and none after; 37 were worse by over 1 s, at most 7.7 s. What is worse: a jump of 1 to 2 s, or a lost second of a track with steps of 0.75 s or more, that used to be played through; and a single track that keeps alternating, for as long as it does. Known limit: video of 1 picture a second or slower is not a dense track, so its own jump is not found this way. Tests: `buffering-runtime/tests/it/pending_track_jump.rs`.
 
 ## 0.8 Input log format
 
