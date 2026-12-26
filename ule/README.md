@@ -7,6 +7,13 @@ ULE (Unidirectional Lightweight Encapsulation, RFC 4326) with Extension Headers 
 
 The [crate-root guide](https://docs.rs/ule) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+ule = "0.11"
+```
+
 ## What it does / what it does not
 
 ULE is the IETF's lightweight alternative to MPE (multi-protocol encapsulation) for sending IP over DVB-S/-T/-C MPEG-2 TS links. This crate gives you:

@@ -10,6 +10,13 @@ Depends on `broadcast-common`, `broadcast-core` and `quick-xml`; complements
 [crate-root guide](https://docs.rs/dvb-mabr) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-mabr = "0.9"
+```
+
 ## What it does / what it does not
 
 **Does.** DVB-MABR delivers adaptive-bitrate streaming (DASH/HLS) over

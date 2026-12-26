@@ -11,6 +11,13 @@ Depends only on `broadcast-core`; pairs with `dvb-csa`, `dvb-ci` and
 The [crate-root guide](https://docs.rs/dvb-simulcrypt) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-simulcrypt = "0.12"
+```
+
 ## What it does / what it does not
 
 **Does.** A DVB SimulCrypt head-end lets several conditional-access systems
