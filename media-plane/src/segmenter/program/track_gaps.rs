@@ -193,7 +193,8 @@ impl TrackGaps {
             };
             let apart_us = over.level_us() - track.level_us();
             let ahead_us = track.end_us() - over.end_us();
-            if ahead_us > track.ahead_us.saturating_add(apart_us / 2) {
+            let further_us = ahead_us.saturating_sub(track.ahead_us);
+            if further_us > apart_us.saturating_sub(further_us) {
                 continue;
             }
             let owes = track.ticks(apart_us);
