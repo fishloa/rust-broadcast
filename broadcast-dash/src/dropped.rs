@@ -3,7 +3,7 @@
 //! it (ISO/IEC 23009-1:2026, Annex B schema).
 //!
 //! The parser reads what the model holds; anything else an MPD carries is not
-//! kept, so writing the model out loses it. [`Mpd::parse_with_dropped`] names
+//! kept, so writing the model out loses it. [`crate::Mpd::parse_with_dropped`] names
 //! each one instead of losing it silently.
 
 use std::collections::BTreeSet;
