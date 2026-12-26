@@ -322,7 +322,15 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
                     )
                         .into_response(),
                 ),
-                Ok(Err(ReadBodyError::TooLarge | ReadBodyError::Broken)) | Err(_) => {
+                Ok(Err(ReadBodyError::TooLarge)) => {
+                    tracing::warn!(
+                        route = &*state.route,
+                        limit = state.config.limits().max_object_bytes,
+                        "dashif interface-2: object over max_object_bytes refused (400, ingest v1.3 5.3 item 5e)",
+                    );
+                    Some(StatusCode::BAD_REQUEST.into_response())
+                }
+                Ok(Err(ReadBodyError::Broken)) | Err(_) => {
                     Some(StatusCode::BAD_REQUEST.into_response())
                 }
             };

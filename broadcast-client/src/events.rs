@@ -534,6 +534,18 @@ pub enum ErrorKind {
         /// The [`Config`] field whose cap was exceeded.
         field: &'static str,
     },
+    /// An HTTP pull asked for `Accept-Encoding: identity` and the server answered with another
+    /// `Content-Encoding` and a body that really is in it (a gzip or zstd header, or bytes that
+    /// do not begin like a playlist, manifest or media): the answer is refused whole, never read
+    /// as media, a playlist or a manifest, and the request is retried like any other server
+    /// fault. Reported once per run of such answers, non-fatal; the session goes on when the
+    /// server stops compressing. A body that begins like what was asked for is read as it is,
+    /// whatever the header says (the host decoded it); if it then fails to parse, this error
+    /// precedes the parse failure and names the declared coding.
+    ContentEncoding {
+        /// The first coding other than `identity`, lower-case (`gzip` for `x-gzip`).
+        encoding: String,
+    },
     /// [`crate::Session::set_rendered_tracks`] named a track id that no [`Event::Tracks`] has
     /// announced. The id is ignored until an announcement names it (then it takes effect), and
     /// reported once per declaration. A declaration none of whose ids is announced renders the
@@ -835,6 +847,23 @@ impl Event {
     }
 }
 
+impl Event {
+    /// A failure to read a playlist, manifest, init section or stream: what a body the session
+    /// took for plain but that is really encoded ends in.
+    pub(crate) fn is_unreadable_body(&self) -> bool {
+        matches!(
+            self,
+            Self::Error {
+                kind: ErrorKind::MpdParse { .. }
+                    | ErrorKind::PlaylistParse { .. }
+                    | ErrorKind::InitDecodeFailed
+                    | ErrorKind::UnsupportedContainer { .. },
+                ..
+            } | Self::Status(Status::DemuxError { .. })
+        )
+    }
+}
+
 impl ErrorKind {
     /// `true` when the error ended the connection the session was reading from, so a host that
     /// owns reconnection (rather than letting the session rebuild the link) should treat the
@@ -904,6 +933,7 @@ impl ErrorKind {
             Self::UnknownRenderedTrack { .. } => "unknown_rendered_track",
             Self::UnsupportedContainer { .. } => "unsupported_container",
             Self::BodyTooLarge { .. } => "body_too_large",
+            Self::ContentEncoding { .. } => "content_encoding",
             Self::MpdParse { .. } => "mpd_parse",
             Self::PlaylistParse { .. } => "playlist_parse",
             Self::MpdInvalid { .. } => "mpd_invalid",
@@ -949,7 +979,14 @@ pub enum Action {
         method: http::Method,
         /// URL to request.
         url: url::Url,
-        /// Headers to send. A request resuming a transfer closed for inactivity (see
+        /// Headers to send. A pull that sets no `Accept-Encoding` of its own sends
+        /// `Accept-Encoding: identity`; a host may drop or replace it (a browser forbids a
+        /// script to set it, an HTTP client may add its own) and nothing depends on it. The
+        /// session never decompresses and does not trust `Content-Encoding` alone: a 2xx answer
+        /// that declares a coding is read from the first bytes of its body, refused when they
+        /// are really gzip, zstd or otherwise not what was asked for ([`ErrorKind::ContentEncoding`]),
+        /// and played as it is when a decoding host left the header on text or media it already
+        /// decoded. A resume or range answer is judged the same way. A request resuming a transfer closed for inactivity (see
         /// [`Config::segment_inactivity_timeout`]) carries its own `Range` and `If-Range`
         /// headers here and a `byte_range` of `None`; send them as given.
         headers: http::HeaderMap,

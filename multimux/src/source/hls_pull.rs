@@ -84,7 +84,7 @@ fn retry_schedule() -> broadcast_net::backoff::BackoffSteps {
     }
 }
 
-fn session_config(route: &HlsPullRoute) -> Config {
+pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
     let mut config = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
         broadcast_client::SourceKind::Auto,
@@ -1355,5 +1355,36 @@ mod tests {
             matches!(result, Err(crate::error::MultimuxError::Connect { .. })),
             "a stalled playlist fetch must fail, not hang forever"
         );
+    }
+
+    /// A server that answers in `gzip` is named in one warning, retried, and the pull plays once
+    /// it stops (#5228): a compressed playlist and a compressed segment, each on loopback.
+    #[tokio::test]
+    async fn a_pull_whose_server_compresses_names_the_encoding_retries_and_plays() {
+        for (only, compress) in [("media.m3u8", 2), ("seg0.m4s", 1)] {
+            let (url, origin) = start_cmaf_fixture_server(None).await;
+            let (through, compressed, proxy) =
+                crate::testutil::gzip_proxy(&url, only, compress).await;
+            let (log, _guard) = crate::testutil::LogCapture::install();
+            let route = HlsPullRoute::new("pulled-cam", through);
+            let (result, specs, per_track) = pull_to_end(&route).await;
+            assert!(result.is_ok(), "{only}: {result:?}");
+            assert_eq!(compressed.load(Ordering::SeqCst), compress, "{only}");
+            assert_eq!(specs.len(), 1, "{only}");
+            assert_eq!(
+                per_track.get(&TRACK_ID).copied().unwrap_or(0),
+                FRAME_COUNT as usize,
+                "{only}: every sample arrives once the server stops compressing"
+            );
+            let text = log.text();
+            assert_eq!(
+                text.matches("cause=\"content_encoding\"").count(),
+                1,
+                "{text}"
+            );
+            assert!(text.contains("encoding=\"gzip\""), "{text}");
+            proxy.abort();
+            origin.abort();
+        }
     }
 }

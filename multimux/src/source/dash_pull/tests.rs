@@ -1999,3 +1999,33 @@ async fn a_dropped_segment_reaches_the_route_damage_metric() {
          must reach the route's damage metric"
     );
 }
+
+/// A DASH server that answers in `gzip` is named in one warning, retried, and the pull plays once
+/// it stops (#5228): the MPD, then a segment.
+#[tokio::test]
+async fn a_dash_server_that_compresses_is_named_retried_and_then_played() {
+    for (only, count) in [("manifest.mpd", 2), ("chunk-stream0-00002.m4s", 1)] {
+        let origin = serve_files(fixture(""), None, None, false).await;
+        let (through, compressed, proxy) =
+            crate::testutil::gzip_proxy(&origin.url("manifest.mpd"), only, count).await;
+        let (log, _guard) = crate::testutil::LogCapture::install();
+        let (delivered, result) = Pull::start(route(through), SkewedClock::new(0))
+            .finish()
+            .await;
+        result.expect("a static presentation ends cleanly");
+        assert_eq!(compressed.load(Ordering::SeqCst), count, "{only}");
+        assert_same(
+            &delivered.video(),
+            &expected("", "init-stream0.m4s", &FFMPEG_VIDEO),
+            only,
+        );
+        let text = log.text();
+        assert_eq!(
+            text.matches("cause=\"content_encoding\"").count(),
+            1,
+            "{only}: {text}"
+        );
+        assert!(text.contains("encoding=\"gzip\""), "{text}");
+        proxy.abort();
+    }
+}
