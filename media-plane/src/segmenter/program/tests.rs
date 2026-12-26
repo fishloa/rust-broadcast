@@ -144,11 +144,7 @@ pub(crate) mod segmenter_tests {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
-            gaps: crate::segmenter::program::track_gaps::TrackGaps::new(
-                Some(test_timeline_jump()),
-                test_harness::pending_limits(),
-            ),
-            after_own_gap: false,
+            gaps: crate::segmenter::program::track_gaps::TrackGaps::default(),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };
         ps.timeline.on_tracks(&ps.published_tracks);

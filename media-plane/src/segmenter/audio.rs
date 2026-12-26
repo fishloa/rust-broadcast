@@ -137,10 +137,7 @@ pub struct AudioFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    /// Samples before the first leader boundary, each with the ticks its track
-    /// has no media for before it.
-    held: VecDeque<(u64, Sample)>,
-    held_gap: u64,
+    held: VecDeque<Sample>,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     timescale: broadcast_core::timescale::Timescale,
     cuts: VecDeque<PartCutReady>,
@@ -230,7 +227,6 @@ impl AudioFollower {
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
-            held_gap: 0,
             origin: None,
             timescale: spec.timescale,
             cuts: VecDeque::new(),
@@ -358,8 +354,7 @@ impl AudioFollower {
                     "audio follower held samples before the first cut",
                 );
             }
-            let gap = std::mem::take(&mut self.held_gap);
-            self.held.push_back((gap, sample));
+            self.held.push_back(sample);
             return;
         }
         self.push_now(sample);
@@ -367,14 +362,16 @@ impl AudioFollower {
         self.publish_ready(leaders);
     }
 
-    /// The source track has no media for `ticks` of its timescale after the
-    /// last sample pushed.
-    pub(crate) fn leave_gap(&mut self, ticks: u64) -> transmux::Result<()> {
-        if self.origin.is_none() {
-            self.held_gap = self.held_gap.saturating_add(ticks);
-            return Ok(());
+    /// Serve the sample that decodes at `dts`, and what follows it, `level`
+    /// ticks behind the source, unless it is served that late already: a
+    /// rendition is put back in its place after a segment without media.
+    pub(crate) fn serve_at(&mut self, level: i64, dts: i64) -> transmux::Result<()> {
+        let served = self.seg.follower_offset(self.source_track_id, dts);
+        let late = served.map_or(0, |served| level.saturating_sub(served));
+        match u64::try_from(late) {
+            Ok(ticks) if ticks > 0 => self.seg.leave_gap(self.source_track_id, ticks),
+            _ => Ok(()),
         }
-        self.seg.leave_gap(self.source_track_id, ticks)
     }
 
     fn precedes_origin(&self, sample: &Sample) -> bool {
@@ -449,16 +446,11 @@ impl AudioFollower {
             tracing::warn!(error = %e, "audio follower follow_part failed");
         }
         if first {
-            for (gap, sample) in std::mem::take(&mut self.held) {
+            for sample in std::mem::take(&mut self.held) {
                 let at_or_after = sample.timing.and_then(|t| t.dts()).is_some_and(|d| {
                     cmp_ticks(d, self.timescale, cut.start_dts, cut.timescale).is_ge()
                 });
                 if at_or_after {
-                    if gap > 0
-                        && let Err(e) = self.seg.leave_gap(self.source_track_id, gap)
-                    {
-                        tracing::warn!(error = %e, "audio follower gap failed");
-                    }
                     self.push_now(sample);
                 }
             }
@@ -767,7 +759,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
+                .and_then(|s| s.timing.and_then(|t| t.dts())),
             Some(0)
         );
         follower.push(
@@ -779,7 +771,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
+                .and_then(|s| s.timing.and_then(|t| t.dts())),
             Some(3_000),
             "the oldest sample is dropped first"
         );
