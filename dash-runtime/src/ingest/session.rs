@@ -94,7 +94,7 @@ struct RepData {
     local_to_global: Option<HashMap<TrackId, TrackId>>,
     buffered: Vec<(TrackId, transmux::ir::Sample)>,
     demux: Option<SegmentStage>,
-    position: Option<TrackPosition>,
+    position: TrackPosition,
 }
 
 /// Handle for a streaming (chunked) segment being fed via
@@ -126,19 +126,18 @@ impl SegmentHandle {
     }
 }
 
-/// How a fragment follows the media its track has had so far, by its decode
-/// time (`tfdt`) and its sequence number (`mfhd`): DASH-IF Live Media Ingest
-/// v1.3 §6.2 items 10 and 11.
+/// How a segment follows the media its track has had so far, by its decode
+/// time (`tfdt`, DASH-IF Live Media Ingest v1.3 §6.2 item 10). The sequence
+/// number (`mfhd`) says nothing: a source may share one counter among its
+/// tracks or start it again in every segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Timeline {
-    /// It goes on where the last one ended, under the same or the next
-    /// sequence number, or is the track's first.
+    /// It starts where the last one ended, give or take a sample, or is one of
+    /// the last segments again, or the track's first.
     Continues,
-    /// Media is missing or its numbering differs.
+    /// It starts anywhere else.
     Jumps,
-    /// Both the decode time and the sequence number went back.
-    StartsAgain,
 }
 
 impl Timeline {
@@ -148,7 +147,6 @@ impl Timeline {
         match self {
             Timeline::Continues => "continues",
             Timeline::Jumps => "jumps",
-            Timeline::StartsAgain => "starts again",
         }
     }
 }
@@ -178,13 +176,20 @@ impl SegmentStart {
     }
 }
 
+/// How many of a track's last segments are known again when they are repeated:
+/// the one a redundant source is behind by, and the one a source resends after
+/// an error (§6.2 item 5).
+const KNOWN_SEGMENTS: usize = 2;
+
 /// Where a track's media stands.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default)]
 struct TrackPosition {
-    sequence: u32,
-    end: u64,
-    /// The length of its last fragment.
-    fragment: u64,
+    end: Option<u64>,
+    /// The length of its last sample.
+    sample: u64,
+    /// Where its last segments started, the first of the session left out:
+    /// a source that starts again may start there too.
+    starts: VecDeque<u64>,
 }
 
 /// How much media one upload carried.
@@ -704,23 +709,32 @@ impl DashifIngestSession {
         Ok(())
     }
 
-    /// How the fragment that starts `bytes` follows the media of `rep` so
-    /// far; `None` while its `moof` is not whole.
+    /// How the segment that starts with `bytes` follows the media of `rep` so
+    /// far; `None` while its first `moof` is not whole.
     #[must_use]
     pub fn timeline(&self, rep: &str, bytes: &[u8]) -> Option<Timeline> {
-        let (sequence, start) = super::cmaf_sender::fragment_start(bytes)?;
-        let Some(last) = self.reps.get(rep).and_then(|r| r.position) else {
+        let start = super::cmaf_sender::first_decode_time(bytes)?;
+        let position = self.reps.get(rep).map(|r| &r.position);
+        let Some((position, end)) = position.and_then(|p| Some((p, p.end?))) else {
             return Some(Timeline::Continues);
         };
-        let next = last.sequence.checked_add(1) == Some(sequence);
-        let near = start.max(last.end) - start.min(last.end) <= last.fragment;
-        Some(if near && (next || sequence == last.sequence) {
+        let apart = start.max(end) - start.min(end);
+        let known = apart <= position.sample || position.starts.contains(&start);
+        Some(if known {
             Timeline::Continues
-        } else if start < last.end && sequence < last.sequence {
-            Timeline::StartsAgain
         } else {
             Timeline::Jumps
         })
+    }
+
+    fn note_segment(&mut self, rep_id: &str, group: &[u8]) {
+        if let Some(start) = super::cmaf_sender::first_decode_time(group)
+            && let Some(rep) = self.reps.get_mut(rep_id)
+            && rep.position.end.is_some()
+        {
+            rep.position.starts.truncate(KNOWN_SEGMENTS - 1);
+            rep.position.starts.push_front(start);
+        }
     }
 
     /// Record one demuxed fragment and return the duration of its longest
@@ -731,36 +745,27 @@ impl DashifIngestSession {
         group: &[u8],
         staged: &Staged,
     ) -> std::time::Duration {
-        let specs = self
-            .reps
-            .get(rep_id)
-            .and_then(|r| r.local_tracks.as_deref())
-            .unwrap_or_default();
+        let Some(rep) = self.reps.get_mut(rep_id) else {
+            return std::time::Duration::ZERO;
+        };
+        let specs = rep.local_tracks.as_deref().unwrap_or_default();
+        let ticks = |sample: &transmux::ir::Sample| {
+            u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0))
+        };
         let longest = staged
             .tracks
             .iter()
             .filter_map(|(local, samples)| {
                 let spec = specs.iter().find(|s| s.track_id.value() == *local)?;
-                let ticks: u64 = samples
-                    .iter()
-                    .map(|s| u64::from(s.timing.and_then(|t| t.duration()).unwrap_or(0)))
-                    .sum();
-                let timescale = spec.timescale.get();
-                Some((
-                    super::cmaf_source::ticks_to_duration(ticks, timescale),
-                    ticks,
-                ))
+                let length: u64 = samples.iter().map(ticks).sum();
+                let duration = super::cmaf_source::ticks_to_duration(length, spec.timescale.get());
+                Some((duration, length, samples.last().map_or(0, ticks)))
             })
             .max();
-        let (duration, ticks) = longest.unwrap_or_default();
-        if let Some((sequence, start)) = super::cmaf_sender::fragment_start(group)
-            && let Some(rep) = self.reps.get_mut(rep_id)
-        {
-            rep.position = Some(TrackPosition {
-                sequence,
-                end: start.saturating_add(ticks),
-                fragment: ticks,
-            });
+        let (duration, length, sample) = longest.unwrap_or_default();
+        if let Some(start) = super::cmaf_sender::first_decode_time(group) {
+            rep.position.end = Some(start.saturating_add(length));
+            rep.position.sample = sample;
         }
         duration
     }
@@ -791,9 +796,10 @@ impl DashifIngestSession {
             let group = handle.buf[..e].to_vec();
             self.detect_styp_lmsg(&handle.rep_id, &group);
 
-            handle.timeline = handle
-                .timeline
-                .or_else(|| self.timeline(&handle.rep_id, &group));
+            if handle.timeline.is_none() {
+                handle.timeline = self.timeline(&handle.rep_id, &group);
+                self.note_segment(&handle.rep_id, &group);
+            }
             let staged = self.demux_group(&handle.rep_id, &group)?;
             self.report_staged(&staged)?;
             handle

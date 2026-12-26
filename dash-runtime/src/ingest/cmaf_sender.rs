@@ -511,25 +511,7 @@ pub(crate) fn first_decode_time(segment: &[u8]) -> Option<u64> {
     let moof = isobmff::BoxIter::new(segment)
         .filter_map(Result::ok)
         .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
-    decode_time(moof.body)
-}
-
-/// The sequence number and `baseMediaDecodeTime` of a CMAF segment's first
-/// fragment (ISO/IEC 14496-12:2026 §8.8.5 and §8.8.12).
-#[cfg(feature = "server")]
-pub(crate) fn fragment_start(segment: &[u8]) -> Option<(u32, u64)> {
-    let moof = isobmff::BoxIter::new(segment)
-        .filter_map(Result::ok)
-        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
-    let mfhd = isobmff::BoxIter::new(moof.body)
-        .filter_map(Result::ok)
-        .find(|b| b.header.box_type.is(&isobmff::movie_fragment::MFHD))?;
-    let mfhd = isobmff::movie_fragment::MovieFragmentHeaderBox::parse_body(mfhd.body).ok()?;
-    Some((mfhd.sequence_number, decode_time(moof.body)?))
-}
-
-fn decode_time(moof: &[u8]) -> Option<u64> {
-    let traf = isobmff::BoxIter::new(moof)
+    let traf = isobmff::BoxIter::new(moof.body)
         .filter_map(Result::ok)
         .find(|b| b.header.box_type.is(&isobmff::movie_fragment::TRAF))?;
     let tfdt = isobmff::BoxIter::new(traf.body)

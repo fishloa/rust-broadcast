@@ -32,7 +32,8 @@
 //! running presentation, asks here first, and builds a new session from the
 //! [`Successor`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::Profile;
@@ -116,7 +117,7 @@ pub struct Posted {
 
 #[derive(Debug, Clone)]
 enum Content {
-    Manifest(ManifestGrouping),
+    Manifest(Arc<ManifestGrouping>),
     Header(String, Header),
     /// Nothing a presentation starts with, or unreadable: the running session
     /// answers it.
@@ -143,7 +144,7 @@ impl Posted {
         let content = match &kind {
             ObjectKind::Manifest(ManifestFormat::Dash) => {
                 ManifestGrouping::from_mpd(&body, &config.mpd_limits)
-                    .map_or(Content::Other, Content::Manifest)
+                    .map_or(Content::Other, |g| Content::Manifest(Arc::new(g)))
             }
             ObjectKind::Header { representation_id } => {
                 match demux::init_info(&body, config.isobmff_limits) {
@@ -201,10 +202,10 @@ pub struct Successor {
     pub manifest: Bytes,
     /// The tracks whose CMAF header is held so far, in MPD order, each with it.
     pub tracks: Vec<(String, Bytes)>,
-    /// The open uploads that go on in the new session, because their track
-    /// keeps its header
+    /// The open uploads that go on in the new session: the new source's, of
+    /// tracks that keep their header
     /// ([`DashifIngestSession::resume_segment`](super::DashifIngestSession::resume_segment)).
-    /// Every other open upload is dead.
+    /// Every other open upload is the old source's and dead.
     pub uploads: Vec<u64>,
 }
 
@@ -224,8 +225,6 @@ struct Track {
     restarted: Option<Instant>,
     /// When the last media before that arrived.
     old_media: Option<Instant>,
-    /// A changed header that waits to be taken.
-    asked: Option<Header>,
     cadence: VecDeque<Duration>,
 }
 
@@ -239,7 +238,6 @@ impl Track {
             media: None,
             restarted: None,
             old_media: None,
-            asked: None,
             cadence: VecDeque::new(),
         }
     }
@@ -258,7 +256,7 @@ impl Track {
 }
 
 struct Presentation {
-    grouping: ManifestGrouping,
+    grouping: Arc<ManifestGrouping>,
     manifest: Bytes,
     /// Media of the old source is older than this.
     since: Instant,
@@ -269,7 +267,7 @@ struct Presentation {
 }
 
 impl Presentation {
-    fn new(grouping: ManifestGrouping, manifest: Bytes, since: Instant, now: Instant) -> Self {
+    fn new(grouping: Arc<ManifestGrouping>, manifest: Bytes, since: Instant, now: Instant) -> Self {
         let tracks = ids(&grouping)
             .map(|id| (id.clone(), Track::new(now)))
             .collect();
@@ -293,7 +291,7 @@ impl Presentation {
 }
 
 struct Proposal {
-    grouping: ManifestGrouping,
+    grouping: Arc<ManifestGrouping>,
     manifest: Bytes,
     since: Instant,
 }
@@ -317,7 +315,6 @@ pub struct Takeover {
     next: Option<Presentation>,
     proposal: Option<Proposal>,
     uploads: HashMap<u64, Upload>,
-    replaced_at: Option<Instant>,
 }
 
 fn ids(grouping: &ManifestGrouping) -> impl Iterator<Item = &String> {
@@ -340,8 +337,8 @@ fn same_layout(a: &ManifestGrouping, b: &ManifestGrouping) -> bool {
 /// Whether an init segment URL of `names` is a media segment under `other`, or
 /// the other way round.
 fn misread(names: &ManifestGrouping, other: &ManifestGrouping) -> bool {
-    let known: Vec<&str> = ids(other).map(String::as_str).collect();
-    ids(names).any(|id| {
+    let named: HashSet<&String> = ids(other).collect();
+    ids(names).filter(|id| named.contains(id)).any(|id| {
         [
             (&names.init_template, &other.media_template),
             (&names.media_template, &other.init_template),
@@ -349,7 +346,7 @@ fn misread(names: &ManifestGrouping, other: &ManifestGrouping) -> bool {
         .into_iter()
         .any(|(template, opposite)| {
             substitute(template, id, Some(1), Some(1), 1)
-                .map_or(true, |url| match_url(opposite, &url, &known).is_some())
+                .map_or(true, |url| match_url(opposite, &url, &[id]).is_some())
         })
     })
 }
@@ -368,14 +365,13 @@ impl Takeover {
             next: None,
             proposal: None,
             uploads: HashMap::new(),
-            replaced_at: None,
         }
     }
 
     /// The groupings of the presentations that may follow the running one,
     /// newest first. A request path that names no object of the running
     /// session is matched against these.
-    pub fn groupings(&self) -> impl Iterator<Item = &ManifestGrouping> {
+    pub fn groupings(&self) -> impl Iterator<Item = &Arc<ManifestGrouping>> {
         self.proposal
             .iter()
             .map(|p| &p.grouping)
@@ -416,17 +412,11 @@ impl Takeover {
         self.running.as_mut()?.tracks.get_mut(id)
     }
 
-    /// Whether what the next segment of `track` is depends on its
-    /// [`Timeline`]: the host then reads its first fragment before it begins
-    /// the segment.
+    /// Whether what the next segment is depends on its [`Timeline`]: the host
+    /// then reads its first fragment before it begins the segment.
     #[must_use]
-    pub fn is_open_question(&self, track: &str) -> bool {
+    pub fn is_open_question(&self) -> bool {
         self.next.is_some()
-            || self
-                .running
-                .as_ref()
-                .and_then(|r| r.tracks.get(track))
-                .is_some_and(|t| t.asked.is_some())
     }
 
     /// A segment of `track` begins with `timeline`. `Some` when it is the
@@ -441,9 +431,7 @@ impl Takeover {
         self.settle(now);
         let running = self.running.as_ref()?;
         let current = running.tracks.get(track);
-        let Some(next) = &self.next else {
-            return self.starts_again(track, timeline, now);
-        };
+        let next = self.next.as_ref()?;
         if timeline == Some(Timeline::Continues)
             && current.is_some_and(|t| !t.restarted_after(next.since))
         {
@@ -474,33 +462,11 @@ impl Takeover {
         self.promote(now)
     }
 
-    /// A source that did not wait for the answer to its changed header: its
-    /// media starts from the beginning, which the running source's does not
-    /// without posting its own header first.
-    fn starts_again(
-        &mut self,
-        id: &str,
-        timeline: Option<Timeline>,
-        now: Instant,
-    ) -> Option<Successor> {
-        let recent = self
-            .replaced_at
-            .is_some_and(|at| after(at, self.timings.min_silence) > now);
-        let track = self.running.as_ref()?.tracks.get(id)?;
-        if timeline != Some(Timeline::StartsAgain) || track.posted || recent {
-            return None;
-        }
-        let header = track.asked.clone()?;
-        self.follow_up(id, &header, now);
-        self.promote(now)
-    }
-
     /// Upload `upload` of `track` was begun.
     pub fn began(&mut self, upload: u64, track: &str, now: Instant) {
         let mut fresh = false;
         if let Some(track) = self.track_mut(track) {
             fresh = std::mem::take(&mut track.posted);
-            track.asked = None;
             if !fresh {
                 track.began = Some(now);
                 track.media = Some(now);
@@ -565,15 +531,6 @@ impl Takeover {
             track.cadence.truncate(CADENCE_UPLOADS - 1);
             track.cadence.push_front(idle);
         }
-    }
-
-    /// Whether bytes still arrive on `upload`; one that is not live is a dead
-    /// connection the host may end.
-    #[must_use]
-    pub fn is_live(&self, upload: u64, now: Instant) -> bool {
-        self.uploads
-            .get(&upload)
-            .is_some_and(|u| self.lives(u, now))
     }
 
     fn lives(&self, upload: &Upload, now: Instant) -> bool {
@@ -695,7 +652,12 @@ impl Takeover {
         next
     }
 
-    fn offer_manifest(&mut self, grouping: &ManifestGrouping, body: &Bytes, now: Instant) -> Offer {
+    fn offer_manifest(
+        &mut self,
+        grouping: &Arc<ManifestGrouping>,
+        body: &Bytes,
+        now: Instant,
+    ) -> Offer {
         let Some(running) = &self.running else {
             return Offer::Running;
         };
@@ -742,9 +704,6 @@ impl Takeover {
             let quiet_since = track.media.unwrap_or(track.posted_at);
             let open = self.live_uploads(quiet_since, now).any(|u| !u.fresh);
             if open || self.went_on(since) {
-                if let Some(track) = self.track_mut(id) {
-                    track.asked = None;
-                }
                 return Offer::Running;
             }
         }
@@ -767,9 +726,6 @@ impl Takeover {
             .silent_from(quiet_since, now)
             .max(after(track.posted_at, self.patience(track)));
         if silent > now {
-            if let Some(track) = self.track_mut(id) {
-                track.asked = Some(header.clone());
-            }
             return Offer::Wait(silent);
         }
         self.follow_up(id, header, now);
@@ -852,14 +808,17 @@ impl Takeover {
             };
             track.cadence.clone_from(&old.cadence);
         }
-        let kept = |id: &str| next.header(id).is_some() && next.header(id) == running.header(id);
-        self.uploads.retain(|_, u| kept(&u.track));
+        let since = next.since;
+        self.uploads.retain(|_, u| {
+            let old = running.tracks.get(&u.track);
+            old.is_some_and(|t| t.header.as_ref() == next.header(&u.track))
+                && (u.fresh || old.is_some_and(|t| t.restarted_after(since)))
+        });
         let tracks = ids(&next.grouping)
             .filter_map(|id| Some((id.clone(), next.header(id)?.body.clone())))
             .collect();
         let manifest = next.manifest.clone();
         self.running = Some(next);
-        self.replaced_at = Some(now);
         Some(Successor {
             manifest,
             tracks,

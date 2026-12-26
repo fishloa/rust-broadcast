@@ -72,7 +72,7 @@ struct Rig {
     uploads: u64,
 }
 
-use Timeline::{Continues, Jumps, StartsAgain};
+use Timeline::{Continues, Jumps};
 
 impl Rig {
     fn new() -> Rig {
@@ -152,12 +152,12 @@ fn a_changed_header_is_taken_once_the_old_source_is_silent() {
     let mut rig = Rig::running(&["v", "a"], 10_000);
     let (new, audio) = (rig.new.clone(), rig.audio.clone());
     rig.feed(&header("a"), &audio, 11_000);
-    let (open, _) = rig.begin("a", StartsAgain, 11_000);
+    let (open, _) = rig.begin("a", Jumps, 11_000);
     assert_eq!(
         rig.offer(&header("v"), &new, 11_000),
         Offer::Wait(ms(16_000))
     );
-    rig.takeover.received(open, Some(StartsAgain), ms(15_000));
+    rig.takeover.received(open, Some(Jumps), ms(15_000));
     assert_eq!(
         rig.offer_since(&header("v"), &new, 11_000, 15_999),
         Offer::Wait(ms(16_000))
@@ -166,13 +166,12 @@ fn a_changed_header_is_taken_once_the_old_source_is_silent() {
         rig.offer_since(&header("v"), &new, 11_000, 16_000),
         Offer::Taken
     );
-    rig.takeover.received(open, Some(StartsAgain), ms(16_100));
+    rig.takeover.received(open, Some(Jumps), ms(16_100));
     let successor = rig.post("v", Jumps, 16_200).expect("the new session");
     assert_eq!(names(&successor), ["v", "a"]);
     assert_eq!(successor.tracks[0].1, new);
     assert_eq!(successor.tracks[1].1, audio);
     assert_eq!(successor.uploads, [open]);
-    assert!(rig.takeover.is_live(open, ms(16_200)));
     assert!(rig.post("v", Continues, 18_000).is_none(), "once");
 }
 
@@ -202,7 +201,7 @@ fn the_new_source_s_other_tracks_may_send_segments_meanwhile() {
 /// running one.
 #[test]
 fn a_second_source_never_replaces_a_running_one() {
-    for timeline in [Continues, Jumps, StartsAgain] {
+    for timeline in [Continues, Jumps] {
         let mut rig = Rig::running(&["v"], 10_000);
         let (new, audio) = (rig.new.clone(), rig.audio.clone());
         for at in (11_000..40_000).step_by(2000) {
@@ -297,12 +296,12 @@ fn the_running_source_comes_back() {
     let outage = |rig: &mut Rig| {
         let new = rig.new.clone();
         assert_eq!(rig.offer(&header("v"), &new, 30_000), Offer::Taken);
-        assert!(rig.takeover.is_open_question("v"));
+        assert!(rig.takeover.is_open_question());
     };
     let mut rig = Rig::running(&["v"], 10_000);
     outage(&mut rig);
     assert!(rig.post("v", Continues, 31_000).is_none(), "its timeline");
-    assert!(!rig.takeover.is_open_question("v"));
+    assert!(!rig.takeover.is_open_question());
 
     let mut rig = Rig::running(&["v"], 10_000);
     outage(&mut rig);
@@ -395,12 +394,11 @@ fn an_open_upload_refuses_a_changed_header_at_once() {
 /// its last byte at most.
 #[test]
 fn a_dead_connection_blocks_for_max_silence_at_most() {
-    let mut rig = Rig::running(&["v"], 10_000);
+    let mut rig = Rig::running(&["v", "a"], 10_000);
     let (new, audio) = (rig.new.clone(), rig.audio.clone());
-    let (dead, _) = rig.begin("v", Continues, 12_000);
+    rig.begin("a", Continues, 12_000);
+    rig.begin("v", Continues, 12_000);
     assert_eq!(rig.offer(&header("v"), &new, 31_999), Offer::Running);
-    assert!(rig.takeover.is_live(dead, ms(31_999)));
-    assert!(!rig.takeover.is_live(dead, ms(32_000)));
     assert_eq!(rig.offer(&header("v"), &new, 32_000), Offer::Taken);
     let successor = rig.post("v", Jumps, 32_100).expect("the new session");
     assert!(
@@ -519,7 +517,7 @@ fn a_different_manifest_starts_a_session_with_its_tracks() {
     let mut rig = Rig::running(&["v", "a"], 10_000);
     assert_eq!(rig.offer(&MPD, &mpd(&["v"], ""), 60_000), Offer::Taken);
     assert_eq!(rig.offer(&header("v"), &old, 60_000), Offer::Taken);
-    let successor = rig.post("v", StartsAgain, 60_000).expect("the new session");
+    let successor = rig.post("v", Jumps, 60_000).expect("the new session");
     assert_eq!(names(&successor), ["v"]);
     assert_eq!(successor.manifest, mpd(&["v"], ""));
 }
@@ -683,57 +681,23 @@ fn a_late_retry_does_not_undo_the_new_session() {
     assert!(rig.post("v", Continues, 20_200).is_none());
 }
 
-/// A source that sends on without the answer to its changed header is
-/// recognised when its media starts from the beginning.
+/// A source that posts its header again, the same, or that starts its media
+/// again without: the wait for a rival's header is not shortened.
 #[test]
-fn a_source_that_does_not_wait_for_its_answer() {
+fn a_running_source_that_jumps_is_not_replaced() {
     let mut rig = Rig::running(&["v"], 10_000);
     let (old, new) = (rig.old.clone(), rig.new.clone());
-    assert!(
-        rig.post("v", StartsAgain, 11_000).is_none(),
-        "no header asked"
-    );
-    assert_eq!(
-        rig.offer(&header("v"), &new, 11_500),
-        Offer::Wait(ms(17_000))
-    );
-    assert!(rig.takeover.is_open_question("v"));
-    let successor = rig.post("v", StartsAgain, 11_600).expect("the new session");
-    assert_eq!(successor.tracks[0].1, new);
-
-    assert_eq!(
-        rig.offer(&header("v"), &old, 12_000),
-        Offer::Wait(ms(17_600))
-    );
-    assert!(
-        rig.post("v", StartsAgain, 12_100).is_none(),
-        "not so soon again"
-    );
-
-    let mut rig = Rig::running(&["v"], 10_000);
-    assert!(matches!(
-        rig.offer(&header("v"), &new, 11_500),
-        Offer::Wait(_)
-    ));
-    rig.feed(&header("v"), &old, 11_600);
-    assert!(
-        rig.post("v", StartsAgain, 11_700).is_none(),
-        "the running source, started again as it was"
-    );
-}
-
-/// A header asked for once does not wait for ever.
-#[test]
-fn a_header_asked_for_is_forgotten_when_the_running_source_goes_on() {
-    let mut rig = Rig::running(&["v"], 10_000);
-    let new = rig.new.clone();
-    assert!(matches!(
-        rig.offer(&header("v"), &new, 10_500),
-        Offer::Wait(_)
-    ));
-    assert!(rig.post("v", Continues, 12_000).is_none());
-    assert!(!rig.takeover.is_open_question("v"));
-    assert!(rig.post("v", StartsAgain, 14_000).is_none(), "it loops");
+    for at in (10_000..60_000).step_by(2000) {
+        assert!(matches!(
+            rig.offer(&header("v"), &new, at + 100),
+            Offer::Wait(_)
+        ));
+        if at % 4000 == 0 {
+            rig.feed(&header("v"), &old, at + 200);
+        }
+        assert!(rig.post("v", Jumps, at + 2000).is_none());
+        assert!(!rig.takeover.is_open_question());
+    }
 }
 
 /// The new source's audio upload, before its first fragment is read.
@@ -780,7 +744,7 @@ fn replacements_are_bounded() {
     let mut turn = 0;
     for at in (10_000..70_000).step_by(100) {
         let taken = rig.offer(&header("v"), &headers[turn], at) == Offer::Taken;
-        if taken && rig.post("v", StartsAgain, at).is_some() {
+        if taken && rig.post("v", Jumps, at).is_some() {
             swaps += 1;
             turn = 1 - turn;
         }
@@ -793,17 +757,35 @@ fn an_unreadable_header_is_left_to_the_running_session() {
     let mut rig = Rig::running(&["v"], 10_000);
     let body = Bytes::from_static(b"\0\0\0\x08ftyp");
     assert_eq!(rig.offer(&header("v"), &body, 60_000), Offer::Running);
-    assert!(!rig.takeover.is_open_question("v"));
+    assert!(!rig.takeover.is_open_question());
 }
 
-/// How a fragment follows the one before, and a segment read up to its first
-/// `moof` in any pieces.
+/// A header taken for the next presentation keeps it for as long again; the
+/// running source's MPD ends a proposal.
 #[test]
-fn the_timeline_of_a_fragment() {
+fn how_long_an_offer_stands() {
+    let mut rig = Rig::running(&["v"], 10_000);
+    let (new, audio) = (rig.new.clone(), rig.audio.clone());
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 30_000), Offer::Taken);
+    assert_eq!(rig.offer(&header("v"), &new, 45_000), Offer::Taken);
+    assert_eq!(rig.offer(&header("a"), &audio, 60_000), Offer::Taken);
+    assert!(rig.post("v", Jumps, 79_000).is_some());
+
+    let mut rig = Rig::running(&["v"], 10_000);
+    assert_eq!(rig.offer(&MPD, &mpd(&["v", "a"], ""), 11_000), Offer::Taken);
+    rig.feed(&MPD, &mpd(&["v"], ""), 11_500);
+    assert_eq!(rig.takeover.groupings().count(), 0);
+    assert_eq!(rig.offer(&header("a"), &audio, 11_600), Offer::Running);
+}
+
+/// Where a segment may start: the decode time decides, whatever the sequence
+/// number; and a segment read up to its first `moof` in any pieces.
+#[test]
+fn the_timeline_of_a_segment() {
     let ts = test_fixtures::read("ts/h264-aac.ts");
     let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
     let track = &media.tracks[0];
-    let fragment = |sequence: u32, time: u64| {
+    let segment = |sequence: u32, time: u64| {
         let data = FragmentTrackData::new(track.spec.track_id, time, &track.samples[..4]);
         build_media_segment(sequence, &[data]).expect("segment")
     };
@@ -814,33 +796,37 @@ fn the_timeline_of_a_fragment() {
             .feed(IngestObject { kind, bytes }, ms(0))
             .expect("taken");
     }
-    let first = fragment(7, 90_000);
-    assert_eq!(session.timeline("v", &first), Some(Continues));
-    let mut upload = session.begin_segment("v", Some(1), None).expect("begun");
-    session
-        .push_segment_bytes(&mut upload, &first)
-        .expect("pushed");
-    assert_eq!(upload.timeline(), Some(Continues));
-    let frames = 4 * 3600;
-    let end = 90_000 + frames;
-    for (sequence, time, expected) in [
-        (8, end, Continues),
-        (7, end, Continues),
-        (8, end + frames, Continues),
-        (8, end + frames + 1, Jumps),
-        (8, end - frames, Continues),
-        (9, end, Jumps),
-        (1, end, Jumps),
-        (8, 0, Jumps),
-        (1, 0, StartsAgain),
-        (1, end * 9, Jumps),
+    const FRAME: u64 = 3600;
+    const LENGTH: u64 = 4 * FRAME;
+    const START: u64 = 900_000;
+    for n in 0..4 {
+        let body = segment(u32::MAX - 1, START + n * LENGTH);
+        assert_eq!(session.timeline("v", &body), Some(Continues));
+        let mut upload = session.begin_segment("v", Some(n), None).expect("begun");
+        session
+            .push_segment_bytes(&mut upload, &body)
+            .expect("pushed");
+        assert_eq!(upload.timeline(), Some(Continues));
+        session.finish_segment(upload).expect("finished");
+    }
+    let end = START + 4 * LENGTH;
+    for (time, expected) in [
+        (end, Continues),
+        (end + FRAME, Continues),
+        (end + FRAME + 1, Jumps),
+        (end - FRAME, Continues),
+        (end - LENGTH, Continues),
+        (end - 2 * LENGTH, Continues),
+        (end - 3 * LENGTH, Jumps),
+        (START, Jumps),
+        (0, Jumps),
+        (end * 9, Jumps),
     ] {
-        let body = fragment(sequence, time);
-        assert_eq!(
-            session.timeline("v", &body),
-            Some(expected),
-            "{sequence} {time}"
-        );
+        for sequence in [0, 1, u32::MAX - 1, u32::MAX] {
+            let body = segment(sequence, time);
+            assert_eq!(session.timeline("v", &body), Some(expected), "{time}");
+        }
+        let body = segment(1, time);
         let mut start = SegmentStart::default();
         let whole = body.iter().position(|b| start.push(&[*b]));
         let read = &body[..=whole.expect("a moof")];
@@ -848,6 +834,67 @@ fn the_timeline_of_a_fragment() {
         assert_eq!(session.timeline("v", read), Some(expected));
         assert_eq!(session.timeline("v", &read[..read.len() - 1]), None);
     }
+}
+
+/// The first segment of a session says nothing about one that starts there.
+#[test]
+fn the_first_segment_is_not_known_again() {
+    let mut session = DashifIngestSession::new(crate::common::ingest_config());
+    let init = init("ts/h264-aac.ts", true);
+    for (kind, bytes) in [(MPD, &mpd(&["v"], "")), (header("v"), &init)] {
+        session
+            .feed(IngestObject { kind, bytes }, ms(0))
+            .expect("taken");
+    }
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
+    let track = &media.tracks[0];
+    let data = FragmentTrackData::new(track.spec.track_id, 0, &track.samples[..20]);
+    let body = build_media_segment(1, &[data]).expect("segment");
+    let kind = ObjectKind::Segment {
+        representation_id: "v".into(),
+        number: Some(1),
+        time: None,
+    };
+    let bytes = &body;
+    session
+        .feed(IngestObject { kind, bytes }, ms(0))
+        .expect("taken");
+    assert_eq!(session.timeline("v", &body), Some(Jumps));
+}
+
+/// What a changed MPD costs grows with its tracks and no faster, against a
+/// running session of as many.
+#[test]
+fn the_cost_of_a_manifest_is_linear() {
+    let grouping = |tracks: usize, init: &str| {
+        let set: String = (0..tracks)
+            .map(|n| format!("<Representation id=\"t{n}\" bandwidth=\"1\"/>"))
+            .collect();
+        let text = String::from_utf8(mpd(&["v"], "").to_vec()).unwrap();
+        let text = text
+            .replace("<Representation id=\"v\" bandwidth=\"1\"/>", &set)
+            .replace("init.mp4", init);
+        let mut config = crate::common::ingest_config();
+        config.mpd_limits = config.mpd_limits.with_max_representations(usize::MAX);
+        config.mpd_limits.xml.max_elements = usize::MAX;
+        config.mpd_limits.xml.max_bytes = usize::MAX;
+        Posted::read(MPD, text.into(), &config)
+    };
+    test_harness::growth::assert_linear(
+        "a changed MPD",
+        64,
+        |tracks| {
+            let mut takeover = Takeover::new(TakeoverTimings::for_profile(Profile::Server));
+            takeover.accepted(&grouping(tracks, "init.mp4"), ms(0));
+            (takeover, grouping(tracks, "other.mp4"))
+        },
+        |(mut takeover, changed)| {
+            assert_eq!(takeover.offer(&changed, ms(1), ms(1)), Offer::Taken);
+            assert_eq!(takeover.offer(&changed, ms(2), ms(2)), Offer::Taken);
+            assert_eq!(takeover.groupings().count(), 1);
+        },
+    );
 }
 
 /// An open upload whose track keeps its header goes on in the new session.

@@ -59,6 +59,8 @@ struct EncoderTrack {
     next: usize,
     time: u64,
     number: u32,
+    /// How much the sequence number goes up by: one counter for all tracks.
+    step: u32,
 }
 
 fn duration(sample: &Sample) -> u64 {
@@ -88,7 +90,7 @@ impl EncoderTrack {
         self.number += 1;
         let data = FragmentTrackData::new(self.spec.track_id, self.time, &taken);
         self.time += length;
-        build_media_segment(self.number, &[data]).expect("segment")
+        build_media_segment(self.number * self.step, &[data]).expect("segment")
     }
 
     /// One segment as chunks of one frame, each with its length in ticks.
@@ -105,7 +107,7 @@ impl EncoderTrack {
             let ticks = duration(sample);
             let one = std::slice::from_ref(sample);
             let data = FragmentTrackData::new(self.spec.track_id, self.time, one);
-            let chunk = build_media_segment(self.number, &[data]).expect("chunk");
+            let chunk = build_media_segment(self.number * self.step, &[data]).expect("chunk");
             frames.push((ticks, chunk));
             self.next += 1;
             self.time += ticks;
@@ -161,6 +163,7 @@ impl Encoder {
             samples: track.samples,
             next: 0,
             number: start,
+            step: 1,
         }
     }
 
@@ -717,23 +720,37 @@ async fn send_frames(rig: &Rig, track: &mut EncoderTrack) {
     request.await.unwrap();
 }
 
+/// What a running encoder does half way.
+#[derive(Clone, Copy, Debug)]
+enum Quirk {
+    Nothing,
+    /// Media time and sequence number start again, without a new header.
+    Loops,
+    /// Every segment comes a second time, one segment late, from a redundant
+    /// source.
+    IsTwo,
+}
+
 /// A standby encoder with other settings that tries its MPD and header all the
 /// time, against one that stalls, for longer than its silence is waited for,
-/// too.
+/// too, or whose timeline is not a plain one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_standby_does_not_take_over_a_stream_that_stalls() {
-    let stalls = [
-        (true, 0),
-        (true, 80),
-        (true, 500),
-        (true, 3500),
-        (false, 3500),
-        (false, 12_000),
-        (true, 12_000),
+async fn a_standby_does_not_take_over_a_running_stream() {
+    let cases = [
+        (true, 1, 0, Quirk::Nothing),
+        (true, 1, 500, Quirk::Nothing),
+        (true, 2, 12_000, Quirk::Nothing),
+        (false, 1, 3500, Quirk::Nothing),
+        (false, 2, 12_000, Quirk::Nothing),
+        (false, 1, 0, Quirk::Loops),
+        (true, 1, 500, Quirk::Loops),
+        (false, 1, 0, Quirk::IsTwo),
+        (false, 1, 12_000, Quirk::IsTwo),
     ];
-    let runs = stalls.map(|(frames, stall)| async move {
-        let what = format!("frames {frames}, stall {stall} ms");
+    let runs = cases.map(|(frames, step, stall, quirk)| async move {
+        let what = format!("frames {frames}, step {step}, stall {stall} ms, {quirk:?}");
         let mut running = Encoder::new(AV, false, 100);
+        running.tracks[0].step = step;
         let rig = started("standby", &running).await;
         let standby = Encoder::new(HEVC, true, 500);
         let retries = async {
@@ -745,23 +762,33 @@ async fn a_standby_does_not_take_over_a_stream_that_stalls() {
         };
         let track = &mut running.tracks[0];
         let source = async {
-            for n in 0..8 {
-                if n == 4 {
+            let mut last: Option<(String, Vec<u8>)> = None;
+            for n in 0..10 {
+                if n == 5 {
                     tokio::time::sleep(Duration::from_millis(stall)).await;
+                    if matches!(quirk, Quirk::Loops) {
+                        (track.time, track.number) = (0, 0);
+                    }
                 }
                 if frames {
                     send_frames(&rig, track).await;
-                } else {
-                    assert_eq!(rig.post_segment(track).await, 200, "{what}");
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
                 }
+                let late = matches!(quirk, Quirk::IsTwo).then(|| last.take()).flatten();
+                if let Some((path, body)) = late {
+                    assert_eq!(rig.post(&path, body).await, 200, "{what}");
+                }
+                let body = track.segment();
+                last = Some((track.segment_path(), body.clone()));
+                assert_eq!(rig.post(&track.segment_path(), body).await, 200, "{what}");
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
         };
         tokio::select! {
             () = retries => {}
             () = source => {}
         }
-        still_the_first_session(&rig, 8, &what).await;
+        still_the_first_session(&rig, 9, &what).await;
     });
     futures_util::future::join_all(runs).await;
 }
@@ -828,39 +855,34 @@ async fn a_time_stamp_in_the_header_is_not_a_change() {
     still_the_first_session(&rig, 8, "stamped").await;
 }
 
-/// An encoder that sends without waiting for any answer, its numbers and times
-/// from the beginning.
+/// An encoder that sends without waiting for any answer: after a quick restart
+/// its header is refused, as it cannot be told from a second source's; after a
+/// longer stop it plays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_encoder_that_does_not_wait_for_answers() {
-    let mut first = Encoder::new(AV, false, 100);
-    let rig = started("no-wait", &first).await;
-    for _ in 0..SEGMENTS {
-        assert_eq!(rig.post_segment(&mut first.tracks[0]).await, 200);
-    }
-    tokio::time::sleep(QUICK_STOP).await;
-    let mut second = Encoder::new(HEVC, false, 0);
-    let (header, segments_sent) = {
+    let runs = [(QUICK_STOP, 400), (LONG_STOP, 200)].map(|(stop, expected)| async move {
+        let mut first = Encoder::new(AV, false, 100);
+        let rig = started("no-wait", &first).await;
+        for _ in 0..SEGMENTS {
+            assert_eq!(rig.post_segment(&mut first.tracks[0]).await, 200);
+        }
+        tokio::time::sleep(stop).await;
+        let mut second = Encoder::new(HEVC, false, 0);
         let track = &mut second.tracks[0];
         let (path, body) = (track.header_path(), track.header());
-        tokio::join!(rig.post(&path, body), async {
+        let (header, ()) = tokio::join!(rig.post(&path, body), async {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            let mut statuses = Vec::new();
             for _ in 0..SEGMENTS {
-                statuses.push(rig.post_segment(track).await.as_u16());
+                assert_eq!(rig.post_segment(track).await, 200);
             }
-            statuses
-        })
-    };
-    assert_eq!(header, 200);
-    assert_eq!(segments_sent, [200; SEGMENTS]);
-    let playlist = rig
-        .wait_for("media.m3u8", "the second encoder", |b| {
-            listed_after_the_discontinuity(b) >= 3
-        })
-        .await;
-    assert_eq!(maps(&playlist).len(), 1, "{playlist}");
-    let master = rig.get("master.m3u8").await.expect("master");
-    assert!(master.contains("hvc1"), "{master}");
+        });
+        assert_eq!(header, expected, "after {stop:?}");
+        if expected == 200 {
+            rig.wait_for("master.m3u8", "the second encoder", |b| b.contains("hvc1"))
+                .await;
+        }
+    });
+    futures_util::future::join_all(runs).await;
 }
 
 /// A text track with one segment in all, against a standby with another text

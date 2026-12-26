@@ -548,14 +548,14 @@ struct HandlerState {
 /// those of the presentations that may replace it, newest first
 /// ([`Takeover::groupings`]), and of the one it replaced.
 #[derive(Clone, Default)]
-struct OtherGroupings(Arc<Mutex<Vec<ManifestGrouping>>>);
+struct OtherGroupings(Arc<Mutex<Vec<Arc<ManifestGrouping>>>>);
 
 /// What `meta` is by the object names of the running session, or else by the
 /// `others`.
 fn classify_request(
     meta: &RequestMeta<'_>,
     running: Option<&ManifestGrouping>,
-    others: &[ManifestGrouping],
+    others: &[Arc<ManifestGrouping>],
 ) -> Result<ObjectKind, IngestError> {
     classify(meta, running).or_else(|refusal| {
         others
@@ -586,7 +586,6 @@ enum OpenSegment {
         number: Option<u64>,
         time: Option<u64>,
         start: SegmentStart,
-        heard: stage::Instant,
     },
 }
 
@@ -599,13 +598,12 @@ struct Pump {
     route: Arc<RouteHandle>,
     grouping: Arc<Mutex<Option<ManifestGrouping>>>,
     others: OtherGroupings,
-    replaced: Option<ManifestGrouping>,
+    replaced: Option<Arc<ManifestGrouping>>,
     driver: IngestDriver<TolerantSession>,
     progress: DriverProgress,
     /// In-progress segments keyed by representation id (P3b).
     uploads: Uploads<OpenSegment>,
     takeover: Takeover,
-    max_silence: std::time::Duration,
     waiting: Vec<Waiting>,
     start: tokio::time::Instant,
 }
@@ -632,7 +630,6 @@ impl Pump {
             progress: DriverProgress::new(),
             uploads: Uploads::new(),
             takeover: Takeover::new(route.takeover),
-            max_silence: route.takeover.max_silence,
             waiting: Vec::new(),
             start: tokio::time::Instant::now(),
         }
@@ -773,16 +770,14 @@ impl Pump {
             return Err(IngestError::BadRequest.into());
         };
         let now = self.now();
-        self.end_dead_upload(&rep_id, now);
         if self.uploads.is_open(&rep_id) {
             return Err(IngestError::SegmentInProgress.into());
         }
-        if self.takeover.is_open_question(&rep_id) {
+        if self.takeover.is_open_question() {
             let undecided = OpenSegment::Undecided {
                 number,
                 time,
                 start: SegmentStart::default(),
-                heard: now,
             };
             self.uploads.insert(rep_id, upload, undecided);
             return Ok(());
@@ -799,30 +794,10 @@ impl Pump {
         Ok(())
     }
 
-    /// End the open upload of `rep_id` when no byte has arrived on it for
-    /// [`TakeoverTimings::max_silence`]: its connection died without closing.
-    fn end_dead_upload(&mut self, rep_id: &str, now: stage::Instant) {
-        let Some((upload, open)) = self.uploads.open.get(rep_id) else {
-            return;
-        };
-        let upload = *upload;
-        let live = match open {
-            OpenSegment::Session(_) => self.takeover.is_live(upload, now),
-            OpenSegment::Undecided { heard, .. } => {
-                now.saturating_duration_since(*heard) < self.max_silence
-            }
-        };
-        if !live {
-            self.abort(rep_id, upload);
-        }
-    }
-
     async fn chunk(&mut self, rep_id: &str, upload: u64, bytes: &[u8]) -> Result<(), SessionError> {
-        let now = self.now();
         match self.uploads.get_mut(rep_id, upload) {
             Some(OpenSegment::Session(_)) => self.push(rep_id, upload, bytes).await,
-            Some(OpenSegment::Undecided { start, heard, .. }) => {
-                *heard = now;
+            Some(OpenSegment::Undecided { start, .. }) => {
                 if start.push(bytes) || start.bytes().len() > self.config.max_buffered_object_bytes
                 {
                     return self.decide(rep_id, upload).await;
@@ -916,7 +891,7 @@ impl Pump {
         self.driver.finish();
         self.publish().await;
         crate::source::release_route(&self.driver, &self.route);
-        self.replaced = self.driver.session().inner.grouping();
+        self.replaced = self.driver.session().inner.grouping().map(Arc::new);
         self.driver = new_driver(self.config, self.trunk_config, self.handshake);
         self.progress = DriverProgress::new();
 
