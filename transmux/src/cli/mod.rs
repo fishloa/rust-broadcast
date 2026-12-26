@@ -1312,6 +1312,16 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
     let in_path = input_path(&args).to_path_buf();
     let from_stdin = in_path == Path::new(STDIN_INPUT);
     let to_stdout = args.output == Path::new(STDIN_INPUT);
+    #[cfg(feature = "cenc")]
+    let encryption = match args.encrypt {
+        Some(scheme) => {
+            if from_stdin {
+                return Err(CliError::EncryptNeedsFileInput);
+            }
+            Some(decrypt_keys::encryption(scheme, &args, format)?)
+        }
+        None => None,
+    };
     let manifest = matches!(
         format,
         OutputFormat::Hls
@@ -1331,7 +1341,7 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
 
     #[cfg(feature = "cenc")]
     let keys = if args.decrypt {
-        Some(decrypt_keys::key_map(&args.keys)?)
+        Some(decrypt_keys::key_map(&decrypt_keys::all_specs(&args)?)?)
     } else {
         None
     };
@@ -1375,6 +1385,19 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
         let window =
             core::num::NonZeroUsize::new(READ_CHUNK_BYTES).unwrap_or(core::num::NonZeroUsize::MIN);
         let mut file = isobmff::driver::WindowReader::new(file, window);
+        #[cfg(feature = "cenc")]
+        if let Some(stage) = encryption {
+            run_seekable_with(
+                &mut file,
+                container,
+                len,
+                &opts,
+                &mut *emit,
+                stage,
+                TS_MUX_HELD_LIMIT_BYTES,
+            )?;
+            return Ok((container, format));
+        }
         run_seekable_keyed(&mut file, container, len, &opts, &mut *emit, keys)?;
     }
     Ok((container, format))
@@ -1383,8 +1406,79 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
 /// Content-key handling for `--decrypt`.
 #[cfg(feature = "cenc")]
 mod decrypt_keys {
-    use super::{CliResult, parse_key};
+    use super::{CliError, CliResult, KEY_ID_LEN, OutputFormat, PROFILE, parse_key};
     use crate::cenc_decrypt::KeyMap;
+    use crate::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
+    use broadcast_core::cenc::CencScheme;
+
+    /// Every key specification the arguments name: `--key`, the lines of each
+    /// `--key-file` and the entries of each `--key-env` variable.
+    pub(super) fn all_specs(args: &super::Args) -> CliResult<Vec<String>> {
+        let mut specs = args.keys.clone();
+        for path in &args.key_files {
+            let text = std::fs::read_to_string(path).map_err(|error| {
+                CliError::KeySource(format!("cannot read {}: {}", path.display(), error.kind()))
+            })?;
+            specs.extend(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(str::to_owned),
+            );
+        }
+        for name in &args.key_envs {
+            let value = std::env::var(name).map_err(|_| {
+                CliError::KeySource(format!("environment variable {name} is not set"))
+            })?;
+            specs.extend(
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+        Ok(specs)
+    }
+
+    /// The encrypting stage for `--encrypt`: the one key, a fresh random IV
+    /// source, NAL-aware subsamples.
+    pub(super) fn encryption(
+        scheme: super::EncryptSchemeArg,
+        args: &super::Args,
+        format: OutputFormat,
+    ) -> CliResult<CencEncryptStage> {
+        if !matches!(
+            format,
+            OutputFormat::Cmaf | OutputFormat::Hls | OutputFormat::LlHls | OutputFormat::Dash
+        ) {
+            return Err(CliError::EncryptOutput(format.name()));
+        }
+        let specs = all_specs(args)?;
+        let [spec] = specs.as_slice() else {
+            return Err(CliError::EncryptKeyCount(specs.len()));
+        };
+        let (kid, key) = parse_key(spec)?;
+        let mut random = [0u8; KEY_ID_LEN];
+        getrandom::fill(&mut random).map_err(|_| CliError::NoRandomness)?;
+        let (scheme, iv) = match scheme {
+            super::EncryptSchemeArg::Cenc => {
+                let mut base = [0u8; size_of::<u64>()];
+                base.copy_from_slice(&random[..size_of::<u64>()]);
+                (
+                    CencScheme::Cenc,
+                    IvGen::Counter {
+                        base: u64::from_be_bytes(base),
+                    },
+                )
+            }
+            super::EncryptSchemeArg::Cbcs => (CencScheme::Cbcs, IvGen::Constant(random)),
+        };
+        let config = EncryptConfig::new(scheme, kid, SubsamplePolicy::Video, iv)
+            .with_av1_limits(broadcast_bitstream::av1::Av1Limits::for_profile(PROFILE))
+            .with_vp9_limits(broadcast_bitstream::vp9::Vp9Limits::for_profile(PROFILE));
+        Ok(CencEncryptStage::new(key, config)?)
+    }
 
     /// Parse every `--key <KID>:<key>` argument into a [`KeyMap`].
     pub(super) fn key_map(keys: &[String]) -> CliResult<KeyMap> {

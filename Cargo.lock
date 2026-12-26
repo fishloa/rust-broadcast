@@ -4585,6 +4585,7 @@ dependencies = [
  "dvb-conformance",
  "dvb-si",
  "dvb-vbi",
+ "getrandom 0.4.3",
  "isobmff",
  "jiff",
  "motion-imagery-metadata",
