@@ -85,6 +85,73 @@ fn a_gap_part_is_never_requested_in_a_closed_or_open_segment() {
     );
 }
 
+/// RFC 8216bis §6.3.3: a segment under `EXT-X-GAP` is not loaded. Playback goes past it, and a
+/// discontinuity it carries comes before the next segment.
+#[test]
+fn a_gap_segment_is_never_requested_and_playback_goes_on_behind_it() {
+    for discontinuous in [false, true] {
+        let tag = if discontinuous {
+            "#EXT-X-DISCONTINUITY\n"
+        } else {
+            ""
+        };
+        let text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:8\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\
+             #EXTINF:4,\ns0.ts\n{tag}#EXT-X-GAP\n#EXTINF:4,\ns1.ts\n#EXTINF:4,\ns2.ts\n\
+             #EXT-X-ENDLIST\n"
+        );
+        let mut client = client();
+        let _ = drain(&mut client);
+        client.on_playlist(text.as_bytes()).expect("parses");
+        let mut urls = Vec::new();
+        loop {
+            let actions = drain(&mut client);
+            if actions.is_empty() {
+                break;
+            }
+            for action in actions {
+                if let Action::FetchResource { id, url, .. } = action {
+                    urls.push(url.as_str().to_string());
+                    let ts = test_fixtures::read("ts/h264-aac.ts");
+                    client.on_resource(id, &ts).expect("a TS segment");
+                }
+            }
+        }
+        let outputs = outputs(&mut client);
+        assert_eq!(
+            urls,
+            ["http://example.com/s0.ts", "http://example.com/s2.ts"]
+        );
+        assert_eq!(
+            outputs
+                .iter()
+                .filter(|o| matches!(o, Output::Discontinuity))
+                .count(),
+            usize::from(discontinuous),
+        );
+        assert!(
+            matches!(outputs.last(), Some(Output::EndOfStream)),
+            "{:?}",
+            outputs.last()
+        );
+    }
+}
+
+#[test]
+fn a_hinted_part_and_a_hinted_map_are_both_asked_for() {
+    let text = "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:4\n\
+                #EXT-X-PART-INF:PART-TARGET=0.5\n#EXTINF:4,\ns0.m4s\n\
+                #EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"p1.m4s\"\n\
+                #EXT-X-PRELOAD-HINT:TYPE=MAP,URI=\"init2.mp4\"\n";
+    let mut client = client();
+    let _ = drain(&mut client);
+    client.on_playlist(text.as_bytes()).expect("parses");
+    let urls = fetch_urls(&drain(&mut client));
+    for hinted in ["p1.m4s", "init2.mp4"] {
+        assert!(urls.iter().any(|u| u.ends_with(hinted)), "{urls:?}");
+    }
+}
+
 fn keyed_playlist(first_msn: u64, key_uri: &str, segments: &[&str]) -> String {
     let mut text = format!(
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\

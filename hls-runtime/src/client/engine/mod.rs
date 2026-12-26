@@ -16,7 +16,8 @@ use broadcast_core::timescale::Timescale;
 use broadcast_hls::limits::Limits;
 use broadcast_hls::{
     DecimalSeconds, EncryptionMethod, MapTag, MasterPlaylist, MediaKey, MediaPlaylist,
-    MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHintType, SubRange,
+    MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHint, PreloadHintType,
+    SubRange,
 };
 use broadcast_net::url_ref;
 use isobmff::cenc::KEY_LEN;
@@ -2168,23 +2169,23 @@ impl HlsClient {
         next_msn: broadcast_hls::MediaSequence,
         first_error: &mut Option<Error>,
     ) -> Result<()> {
-        let Some(ll) = &playlist.low_latency else {
-            return Ok(());
-        };
-        let Some(hint_uri) = &ll.preload_hint_part else {
-            return Ok(());
-        };
-        match ll.preload_hint_type {
-            PreloadHintType::Part => {
-                self.prefetch_hinted_part(playlist, next_msn, hint_uri, first_error);
-                Ok(())
+        let hints = playlist
+            .low_latency
+            .iter()
+            .flat_map(|ll| ll.preload_hints());
+        for hint in hints {
+            match hint.hint_type {
+                PreloadHintType::Part => {
+                    self.prefetch_hinted_part(playlist, next_msn, &hint, first_error);
+                }
+                PreloadHintType::Map => self.prefetch_hinted_map(&hint, first_error)?,
+                // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a future
+                // hint type is not prefetched (`PreloadHintType` is
+                // `#[non_exhaustive]`).
+                _ => {}
             }
-            PreloadHintType::Map => self.prefetch_hinted_map(hint_uri, ll, first_error),
-            // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a future hint
-            // type from a newer transmux is simply not prefetched rather than
-            // treated as an error (`PreloadHintType` is `#[non_exhaustive]`).
-            _ => Ok(()),
         }
+        Ok(())
     }
 
     /// Request the hinted next part of the open segment, unless it is already
@@ -2193,12 +2194,9 @@ impl HlsClient {
         &mut self,
         playlist: &MediaPlaylist,
         next_msn: broadcast_hls::MediaSequence,
-        hint_uri: &str,
+        hint: &PreloadHint,
         first_error: &mut Option<Error>,
     ) {
-        let Some(ll) = &playlist.low_latency else {
-            return;
-        };
         let part_idx = playlist
             .open_segment
             .as_ref()
@@ -2212,10 +2210,10 @@ impl HlsClient {
         if self.requested.contains(&id) || self.delivered_parts.contains(&(next_msn, part_index)) {
             return;
         }
-        let Ok(url) = url_ref::resolve_http(self.base(), hint_uri) else {
+        let Ok(url) = url_ref::resolve_http(self.base(), &hint.uri) else {
             return;
         };
-        match Self::hint_byte_range(url.as_str(), ll) {
+        match Self::hint_byte_range(url.as_str(), hint) {
             Ok(byte_range) => self.request_resource(id, url, byte_range),
             Err(error) => {
                 first_error.get_or_insert(error);
@@ -2226,11 +2224,10 @@ impl HlsClient {
     /// Request the hinted `EXT-X-MAP` as if the playlist had carried it.
     fn prefetch_hinted_map(
         &mut self,
-        hint_uri: &str,
-        ll: &broadcast_hls::LowLatencyConfig,
+        hint: &PreloadHint,
         first_error: &mut Option<Error>,
     ) -> Result<()> {
-        let range = match Self::hint_byte_range(hint_uri, ll) {
+        let range = match Self::hint_byte_range(&hint.uri, hint) {
             Ok(range) => range,
             Err(error) => {
                 first_error.get_or_insert(error);
@@ -2238,7 +2235,7 @@ impl HlsClient {
             }
         };
         let map = MapTag {
-            uri: String::from(hint_uri),
+            uri: hint.uri.clone(),
             byte_range: range.map(|range| SubRange {
                 length: range.len(),
                 offset: Some(range.offset()),
@@ -3696,6 +3693,13 @@ impl HlsClient {
         if self.delivered_segments.contains(&msn) {
             return Ok(());
         }
+        if seg.gap
+            && !self.requested.contains(&ResourceId::Segment { msn })
+            && !self.has_delivered_part(msn)
+        {
+            self.pass_over_gap(msn, seg);
+            return Ok(());
+        }
         match key {
             Some(key) => self.prepare_encrypted_segment(msn, seg, key, iframes_only)?,
             None => {
@@ -3756,6 +3760,18 @@ impl HlsClient {
             self.delivered_segments.insert(msn);
         }
         Ok(())
+    }
+
+    /// Go on without a segment that has no media (`EXT-X-GAP`, RFC 8216bis
+    /// §4.4.4.7: it SHOULD NOT be loaded). A discontinuity it carries holds for
+    /// the next segment, which is what follows the last one played.
+    fn pass_over_gap(&mut self, msn: broadcast_hls::MediaSequence, seg: &MediaSegment) {
+        if self.discontinuous_msns.contains(&msn)
+            && let Some(next) = msn.checked_next()
+        {
+            self.discontinuous_msns.insert(next);
+        }
+        self.skip_segment(msn, seg);
     }
 
     /// Request one segment or part of `seg` unless it is already in flight,
@@ -4127,12 +4143,9 @@ impl HlsClient {
     ///
     /// # Errors
     /// [`Error::ByteRangeOverflow`] if `start + length` overflows `u64`.
-    fn hint_byte_range(
-        url: &str,
-        ll: &broadcast_hls::LowLatencyConfig,
-    ) -> Result<Option<ByteRange>> {
-        let start = ll.preload_hint_byte_range_start;
-        let Some(length) = ll.preload_hint_byte_range_length else {
+    fn hint_byte_range(url: &str, hint: &PreloadHint) -> Result<Option<ByteRange>> {
+        let start = hint.byte_range_start;
+        let Some(length) = hint.byte_range_length else {
             return Ok(start.map(|start| {
                 ByteRange::new(
                     start,

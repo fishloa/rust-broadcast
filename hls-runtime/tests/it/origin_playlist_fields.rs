@@ -342,14 +342,49 @@ fn v2_keeps_the_daterange_on_the_first_kept_segment() {
 
     let body = playlist(&origin, Some(SkipDirective::V2));
     assert!(
-        body.contains("RECENTLY-REMOVED-DATERANGES=\"2002\""),
-        "only the skipped segment's daterange is removed: {body}"
+        body.contains("SKIPPED-SEGMENTS=1,RECENTLY-REMOVED-DATERANGES=\"\"\n"),
+        "a skipped daterange is still in the playlist, so none is removed: {body}"
     );
     assert_eq!(
         body.matches("#EXT-X-DATERANGE").count(),
         1,
         "the first kept segment's daterange stays: {body}"
     );
+}
+
+/// RFC 8216bis §6.2.5.1: `RECENTLY-REMOVED-DATERANGES` lists what left the playlist within
+/// `CAN-SKIP-UNTIL` seconds (24 here), not what the update leaves out.
+#[test]
+fn v2_lists_a_daterange_as_removed_for_the_skip_boundary_after_it_left() {
+    const WINDOW: u32 = 8;
+    let (trunk, writer) = trunk_with(WINDOW as usize);
+    let origin = origin_for(&trunk, WINDOW as usize, true, "media.m3u8");
+    writer.set_time_anchor(TimeAnchor {
+        pts_90k: 0,
+        utc_epoch_ms: UTC_EPOCH_MS,
+    });
+    let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
+    let event = timed_metadata::Timeline::default()
+        .push_scte35(&splice)
+        .expect("a valid SCTE-35 cue");
+    let at = |seq: u32| MediaTime::from_90khz_ticks(u64::from(seq - 1) * 4 * PTS_TICKS_PER_SEC);
+    writer.note_segment_start(SegmentSeq::new(1), at(1));
+    writer.note_segment_start(SegmentSeq::new(2), at(2));
+    trunk
+        .writer()
+        .expect("trunk writer")
+        .publish_event(event, EventAnchor::Media(at(1)));
+
+    let mut listed = Vec::new();
+    for seq in 1..=2 * WINDOW {
+        publish(&writer, seq, 4, false, &[1; 8]);
+        let body = playlist(&origin, Some(SkipDirective::V2));
+        assert!(body.contains("RECENTLY-REMOVED-DATERANGES="), "{body}");
+        if body.contains("RECENTLY-REMOVED-DATERANGES=\"2002\"") {
+            listed.push(seq);
+        }
+    }
+    assert_eq!(listed, Vec::from_iter(9..=15));
 }
 
 fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {
