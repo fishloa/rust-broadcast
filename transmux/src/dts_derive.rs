@@ -235,6 +235,21 @@ impl DtsDeriver {
         self.reset_run();
     }
 
+    #[cfg(feature = "rtp")]
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.held.iter().map(|s| s.data.len()).sum()
+    }
+
+    #[cfg(feature = "rtp")]
+    pub(crate) fn release_held(
+        &mut self,
+        period: Option<i64>,
+        out: &mut Vec<Sample>,
+        exceeded: &mut Vec<DepthExceeded>,
+    ) {
+        self.drain(period, out, exceeded);
+    }
+
     fn drain(
         &mut self,
         period: Option<i64>,
@@ -556,6 +571,20 @@ impl DecodeStepDurations {
             let held = self.held.remove(0);
             out.push(with_duration(held, self.fallback()));
         }
+    }
+
+    #[cfg(feature = "rtp")]
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.held.iter().map(|s| s.data.len()).sum()
+    }
+
+    #[cfg(feature = "rtp")]
+    pub(crate) fn release_oldest(&mut self, out: &mut Vec<Sample>) {
+        if self.held.is_empty() {
+            return;
+        }
+        let held = self.held.remove(0);
+        out.push(with_duration(held, self.fallback()));
     }
 
     pub(crate) fn finish(&mut self, out: &mut Vec<Sample>) {

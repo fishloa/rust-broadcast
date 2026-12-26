@@ -16,6 +16,7 @@
 ### Fixed
 
 - An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
+- A `ts_udp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session (#5208), as `rtp` does. Its start timeout was the preset's 15 s and is now the configured one, 10 s by default; its stall notice was 5 s and is now half the read timeout, 15 s by default (the stall reconnect is 30 s, as before). Every other pull input (`ts_http`, `srt` caller, `rtsp`, `hls_pull`, `dash_pull`, `smooth_pull`) already applied the route's timeouts; `rtmp` takes no client session.
 - An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.
 - WHEP sends media to the candidate pair ICE selected, and follows the viewer to another one it nominates (a phone that changes network), instead of to the source of the last datagram (#5184). One 76-byte check with valid credentials from a second socket drew the whole stream there.
 - WHIP and WHEP end a session at once when the peer closes its DTLS association (`close_notify`), with one log line (#5184). A viewer who left held its slot for 30 s and caused a warning for each RTP packet, about 8000.

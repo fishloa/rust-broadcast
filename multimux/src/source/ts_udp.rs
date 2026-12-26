@@ -157,7 +157,7 @@ impl TsUdpRoute {
         config.ts_http.ts_demux =
             crate::source::ts_demux_limits(self.max_pes_unit_bytes, self.damaged_units);
         crate::source::udp::apply_socket_options(&mut config, &self.socket)?;
-        Ok(config)
+        Ok(config.with_timeouts(self.timeouts))
     }
 }
 
@@ -252,6 +252,41 @@ mod tests {
             route.session_config().expect("config").max_queued_bytes,
             QUEUE_BYTES
         );
+    }
+
+    /// #5208: the session kept the preset's 15 s start timeout.
+    #[tokio::test]
+    async fn the_session_start_timeout_is_the_routes_connect_timeout() {
+        const START: Duration = Duration::from_millis(700);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let route = TsUdpRoute::with_socket("cam-ts", socket).with_timeouts(
+            crate::source::default_timeouts()
+                .with_connect(START)
+                .with_read_idle(Duration::from_secs(60)),
+        );
+        assert_eq!(
+            route
+                .session_config()
+                .expect("config")
+                .ts_http
+                .start_timeout,
+            START
+        );
+        let started = std::time::Instant::now();
+        let error = tokio::time::timeout(
+            Duration::from_secs(8),
+            run_ts_udp(
+                &route,
+                trunk_config(),
+                handshake(),
+                &route_handle(),
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("a silent socket ends the run at the start timeout, not the preset's 15 s");
+        assert!(matches!(error, MultimuxError::Connect { .. }), "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(8));
     }
 
     const TRUNK_WAIT: Duration = Duration::from_secs(10);

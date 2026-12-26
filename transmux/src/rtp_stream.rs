@@ -292,7 +292,7 @@ use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
 use rtp_packet::payload::boundary::{UnitBoundaries, UnitHead};
-use rtp_packet::payload::{aac, h264, h265};
+use rtp_packet::payload::{NAL_UNIT_OVERHEAD, aac, h264, h265};
 use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{
     Discarded, ReorderBuffer, SeqValidity, SeqVerdict, SourceLimits, SourceSelector, Takeover,
@@ -323,7 +323,8 @@ pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
 #[non_exhaustive]
 pub struct RtpStreamLimits {
     /// Bytes one track's in-progress access unit (the raw RTP packets since
-    /// the last completed AU, which feed the FU-A reassembly) may reach. A
+    /// the last completed AU, which feed the FU-A reassembly, and
+    /// [`NAL_UNIT_OVERHEAD`] more for each NAL unit they will become) may reach. A
     /// dropped final FU-A fragment or a marker bit that never arrives would
     /// otherwise grow it for the life of the session. On overflow the AU is
     /// dropped, [`RtpStreamDepacketiser::push`] returns the recoverable
@@ -781,7 +782,7 @@ struct TrackState {
     cur_ts: Option<u32>,
     /// Packets accumulated for the current (not-yet-complete) RTP timestamp.
     cur_pkts: Vec<Vec<u8>>,
-    /// Total bytes across `cur_pkts` — tracked incrementally so
+    /// Total bytes across `cur_pkts`, with the overhead of each NAL unit they hold — tracked incrementally so
     /// [`RtpStreamLimits::max_au_bytes`] can be enforced without re-summing the vec on
     /// every packet.
     cur_bytes: usize,
@@ -1225,6 +1226,9 @@ fn derive_dts(
             st.dts.declare_field_coded();
         }
         st.dts.feed(s, period, &mut out, &mut exceeded);
+        if st.dts.held_bytes() > st.limits.max_au_bytes {
+            st.dts.release_held(period, &mut out, &mut exceeded);
+        }
     }
     if finish {
         st.dts.finish(period, &mut out, &mut exceeded);
@@ -1241,6 +1245,9 @@ fn derive_dts(
         let mut timed = Vec::with_capacity(out.len());
         for s in out {
             st.timing.push(s, &mut timed);
+            while st.timing.held_bytes() > st.limits.max_au_bytes {
+                st.timing.release_oldest(&mut timed);
+            }
         }
         if finish {
             st.timing.finish(&mut timed);
@@ -1963,7 +1970,7 @@ impl RtpStreamDepacketiser {
             // No media, and no word on which unit it is of; but it has a sequence
             // number, which must not look like a hole inside the open unit.
             return match st.cur_ts {
-                Some(open) => Self::accumulate(st, rtp_packet, open, false),
+                Some(open) => Self::accumulate(st, rtp_packet, open, false, 0),
                 None => Ok(()),
             };
         }
@@ -1972,6 +1979,12 @@ impl RtpStreamDepacketiser {
             RtpMediaKind::H265 => h265::unit_start(hdr.payload),
             RtpMediaKind::Aac => aac::unit_start(hdr.payload),
         };
+        let units_overhead = match st.kind {
+            RtpMediaKind::H264 => h264::nal_units(hdr.payload),
+            RtpMediaKind::H265 => h265::nal_units(hdr.payload),
+            RtpMediaKind::Aac => 0,
+        }
+        .saturating_mul(NAL_UNIT_OVERHEAD);
         let head = st.boundaries.received(ts, marker, start);
         if head == UnitHead::Lost || (head == UnitHead::Unproven && !st.kind.is_video()) {
             Self::drop_unit(st, loss_events, track_id, ts);
@@ -2003,7 +2016,7 @@ impl RtpStreamDepacketiser {
             st.head = head;
         }
         st.cur_ts = Some(ts);
-        Self::accumulate(st, rtp_packet, ts, marker)?;
+        Self::accumulate(st, rtp_packet, ts, marker, units_overhead)?;
 
         // The marker bit ends an AU immediately for both payload formats
         // (RFC 6184 §5.1 for H.264, RFC 3640 §3.1 for AAC). Draining here
@@ -2018,8 +2031,17 @@ impl RtpStreamDepacketiser {
     }
 
     /// Add a packet to the open unit, the one of timestamp `ts`.
-    fn accumulate(st: &mut TrackState, rtp_packet: Vec<u8>, ts: u32, marker: bool) -> Result<()> {
-        st.cur_bytes += rtp_packet.len();
+    fn accumulate(
+        st: &mut TrackState,
+        rtp_packet: Vec<u8>,
+        ts: u32,
+        marker: bool,
+        units_overhead: usize,
+    ) -> Result<()> {
+        st.cur_bytes = st
+            .cur_bytes
+            .saturating_add(rtp_packet.len())
+            .saturating_add(units_overhead);
         st.cur_pkts.push(rtp_packet);
 
         // Runaway AU — a dropped final FU-A fragment or a marker bit that
@@ -3123,6 +3145,39 @@ mod tests {
             .is_err()
         });
         assert_eq!(tripped, Some(7), "the eighth fragment passes 16 KiB");
+    }
+
+    /// #5208: the start-of-run probe held eight units whatever their size.
+    #[test]
+    fn the_start_of_run_probe_counts_against_the_access_unit_cap() {
+        const PICTURE: usize = 1000;
+        const CAP: usize = 2500;
+        const PICTURES: u16 = 12;
+        const TICKS: u32 = 3600;
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            crate::rtp_stream::test_rtp_limits().with_max_au_bytes(CAP),
+        );
+        let mut nal = alloc::vec![0x65u8];
+        nal.extend(core::iter::repeat_n(0xAB, PICTURE));
+        let mut first_sample_after = None;
+        let mut samples = 0usize;
+        for i in 0..PICTURES {
+            let out = d
+                .push(TrackId::new(1), &vpkt(i, u32::from(i) * TICKS, true, &nal))
+                .expect("push");
+            samples += out.len();
+            if samples > 0 && first_sample_after.is_none() {
+                first_sample_after = Some(i);
+            }
+        }
+        let first = first_sample_after.expect("samples leave the probe");
+        assert!(first < 4, "first sample left after picture {first}");
     }
 
     #[test]

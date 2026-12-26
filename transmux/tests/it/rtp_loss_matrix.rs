@@ -1360,7 +1360,7 @@ fn a_renumbered_source_does_not_begin_with_a_beheaded_unit() {
 /// and packets released in the same call are not lost with the error.
 #[test]
 fn a_unit_over_the_bound_takes_its_rest_and_nothing_else() {
-    let bound = 2 * slice(0, 0, false, true).len();
+    let bound = 2 * (slice(0, 0, false, true).len() + rtp_packet::payload::NAL_UNIT_OVERHEAD);
     let in_order = [
         slice(0, 0, true, true),
         slice(1, 3000, false, true),
@@ -1838,26 +1838,28 @@ fn a_lone_field_waits_for_the_stream_to_show_how_it_sends_fields() {
 /// against the caller's `max_au_bytes`: at the bound the oldest is dropped.
 #[test]
 fn units_held_for_the_field_question_stay_within_max_au_bytes() {
-    let together = interlaced("fields-together", true, false);
+    /// The captured frame is 21 bytes, less than its units cost in memory; slice data this long
+    /// makes the byte bound the one that is reached.
+    const SLICE_DATA: [u8; 1000] = [0xAB; 1000];
+    let mut together = interlaced("fields-together", true, false);
     let frame = (0..together.units.len())
         .find(|&n| together.units[n].nals.len() == 2)
         .expect("a frame");
     let pair = 4;
-    let bytes = |unit: usize| -> usize {
-        together.units[unit]
-            .nals
-            .iter()
-            .map(|nal| nal.len() + 4)
-            .sum()
-    };
+    let last = together.units[frame].packets.end - 1;
+    together.packets[last].extend_from_slice(&SLICE_DATA);
+    let nals = &mut together.units[frame].nals;
+    nals.last_mut()
+        .expect("a slice")
+        .extend_from_slice(&SLICE_DATA);
+    let frame_bytes: usize = nals.iter().map(|nal| nal.len() + 4).sum();
     let mut units = vec![frame, pair];
     units.extend([frame; 8]);
     let roomy = test_harness::collect::rtp_limits().max_au_bytes;
     let (before, _, dropped) = replay_bounded(&together, &units, 2..4, roomy);
     assert!(before.len() <= 1, "{} while they all wait", before.len());
     assert_eq!(dropped, [1]);
-    let bound = 3 * bytes(frame);
-    let (before, after, dropped) = replay_bounded(&together, &units, 2..4, bound);
+    let (before, after, dropped) = replay_bounded(&together, &units, 2..4, 3 * frame_bytes);
     assert_eq!(dropped, [1], "the field is reported, once");
     assert!(before.len() >= 5, "{} came before the end", before.len());
     assert_eq!(before.len() + after.len(), 9, "every frame is delivered");

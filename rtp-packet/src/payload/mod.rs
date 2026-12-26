@@ -26,6 +26,7 @@ pub mod h265;
 pub mod klv;
 pub mod mp2t;
 pub(crate) mod nal;
+pub use nal::NAL_UNIT_OVERHEAD;
 pub mod st2110_20;
 pub mod st2110_30;
 

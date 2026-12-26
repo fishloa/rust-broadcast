@@ -318,6 +318,34 @@ fn role(nal: &[u8]) -> NalRole {
     }
 }
 
+/// How many NAL units reassembly takes from `payload`: those of a STAP-A as far as its sizes
+/// read, one for a single-NAL packet or the start of an FU-A, none for the rest of an FU-A.
+/// Counted from the sizes alone, with no copy, so a reader can charge the memory a run of
+/// tiny units takes ([`NAL_UNIT_OVERHEAD`](super::NAL_UNIT_OVERHEAD)) before it reassembles.
+#[must_use]
+pub fn nal_units(payload: &[u8]) -> usize {
+    let Some(&first) = payload.first() else {
+        return 0;
+    };
+    match first & NAL_TYPE_MASK {
+        NAL_TYPE_STAP_A => {
+            let mut off = 1usize;
+            let mut units = 0usize;
+            while let Some(size) = payload.get(off..off + STAP_A_SIZE_LEN) {
+                let size = usize::from(u16::from_be_bytes([size[0], size[1]]));
+                off += STAP_A_SIZE_LEN + size;
+                if off > payload.len() {
+                    break;
+                }
+                units += 1;
+            }
+            units
+        }
+        NAL_TYPE_FU_A => usize::from(payload.get(1).is_some_and(|h| h & FU_START_MASK != 0)),
+        _ => 1,
+    }
+}
+
 fn payload_step<'a>(
     context: &ParseContext<'a>,
     damage: &mut Vec<Damage>,

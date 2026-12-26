@@ -15,6 +15,17 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::timescale::Timescale;
 
+/// The smallest block the system allocator hands out for a NAL unit's bytes: 16 on macOS
+/// (`malloc_size` of a one-byte request), 32 for a glibc chunk (`MINSIZE`, `malloc.c`), the
+/// larger of the two.
+const ALLOCATOR_MIN_BLOCK: usize = 32;
+
+/// What one NAL unit of an access unit costs in memory beyond its bytes: the `Vec` that holds
+/// it ([`AccessUnit::nals`](super::h264::AccessUnit::nals) is a `Vec<Vec<u8>>`) and the allocator's
+/// smallest block. A reader that bounds the memory an access unit takes counts this for each
+/// unit it will hold, so an aggregate of tiny units is not taken for its wire size.
+pub const NAL_UNIT_OVERHEAD: usize = size_of::<Vec<u8>>() + ALLOCATOR_MIN_BLOCK;
+
 /// The header of a fragmented NAL unit: one octet (H.264) or two (H.265).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FragHeader {
