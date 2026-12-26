@@ -534,6 +534,16 @@ pub enum ErrorKind {
         /// The [`Config`] field whose cap was exceeded.
         field: &'static str,
     },
+    /// An HTTP pull asked for `Accept-Encoding: identity` and the server answered with another
+    /// `Content-Encoding`: the answer is refused whole, never read as media, a playlist or a
+    /// manifest, and the request is retried like any other server fault. Reported once per run
+    /// of such answers, non-fatal; the session goes on when the server stops compressing. A host
+    /// whose HTTP client decodes the body itself removes `Content-Encoding` from the headers it
+    /// passes to [`crate::Session::on_response`].
+    ContentEncoding {
+        /// The first coding other than `identity`, lower-case (`gzip` for `x-gzip`).
+        encoding: String,
+    },
     /// [`crate::Session::set_rendered_tracks`] named a track id that no [`Event::Tracks`] has
     /// announced. The id is ignored until an announcement names it (then it takes effect), and
     /// reported once per declaration. A declaration none of whose ids is announced renders the
@@ -904,6 +914,7 @@ impl ErrorKind {
             Self::UnknownRenderedTrack { .. } => "unknown_rendered_track",
             Self::UnsupportedContainer { .. } => "unsupported_container",
             Self::BodyTooLarge { .. } => "body_too_large",
+            Self::ContentEncoding { .. } => "content_encoding",
             Self::MpdParse { .. } => "mpd_parse",
             Self::PlaylistParse { .. } => "playlist_parse",
             Self::MpdInvalid { .. } => "mpd_invalid",
@@ -949,7 +960,13 @@ pub enum Action {
         method: http::Method,
         /// URL to request.
         url: url::Url,
-        /// Headers to send. A request resuming a transfer closed for inactivity (see
+        /// Headers to send. A pull that sets no `Accept-Encoding` of its own sends
+        /// `Accept-Encoding: identity`, and the session refuses a 2xx answer whose
+        /// `Content-Encoding` is anything else ([`ErrorKind::ContentEncoding`]); it never
+        /// decompresses. A host whose HTTP client decompresses (or that sets its own
+        /// `Accept-Encoding`) must remove `Content-Encoding` from the headers it passes to
+        /// [`crate::Session::on_response`] once it has decoded the body, or turn the client's
+        /// decompression off. A request resuming a transfer closed for inactivity (see
         /// [`Config::segment_inactivity_timeout`]) carries its own `Range` and `If-Range`
         /// headers here and a `byte_range` of `None`; send them as given.
         headers: http::HeaderMap,

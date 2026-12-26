@@ -107,6 +107,7 @@ pub struct Session {
     next_conn: u32,
     live_conn: Option<ConnId>,
     known_conns: HashMap<ConnId, Url>,
+    encoding_refused: bool,
     refused_conns: HashSet<ConnId>,
     conn_auth: HashMap<ConnId, ConnAuth>,
     ts_wake: Option<Instant>,
@@ -342,6 +343,7 @@ impl Session {
             next_conn: FIRST_CONN_ID,
             live_conn: None,
             known_conns: HashMap::new(),
+            encoding_refused: false,
             refused_conns: HashSet::new(),
             conn_auth: HashMap::new(),
             ts_wake: None,
@@ -419,6 +421,9 @@ impl Session {
                 continue;
             }
             self.attach_identity(&mut action);
+            if let Action::HttpRequest { headers, .. } = &mut action {
+                crate::content_encoding::ask_for_identity(headers);
+            }
             return Some(action);
         }
         None
@@ -449,6 +454,16 @@ impl Session {
             return;
         }
         self.now_us = now_us;
+        if status.is_success() {
+            match crate::content_encoding::refused(headers) {
+                Some(encoding) if self.is_pull_conn(conn) => {
+                    self.refuse_encoded(conn, encoding, now);
+                    return;
+                }
+                Some(_) => {}
+                None => self.encoding_refused = false,
+            }
+        }
         if let Some(h) = self.adaptive.as_mut() {
             h.on_response(
                 conn,
@@ -602,6 +617,25 @@ impl Session {
             }
         }
         self.drain_source();
+    }
+
+    fn is_pull_conn(&self, conn: ConnId) -> bool {
+        match &self.adaptive {
+            Some(h) => h.conns().contains(&conn),
+            None => self.known_conns.contains_key(&conn),
+        }
+    }
+
+    fn refuse_encoded(&mut self, conn: ConnId, encoding: String, now: Instant) {
+        self.actions.push_back(Action::Close { conn });
+        let reason = format!("content-encoding {encoding}");
+        if !core::mem::replace(&mut self.encoding_refused, true) {
+            self.events.push_back(Event::Error {
+                kind: ErrorKind::ContentEncoding { encoding },
+                fatal: false,
+            });
+        }
+        self.on_closed(conn, Some(TransportError::other(reason)), now);
     }
 
     /// Data callback.
