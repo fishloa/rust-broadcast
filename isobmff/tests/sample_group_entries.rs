@@ -495,6 +495,27 @@ fn real_files_carry_typed_entries_written_back_identical() {
             found += 1;
         }
     }
+    // Private fixtures with a `rap ` group (skipped when private is absent).
+    for rel in PRIVATE_RAP_FILES {
+        let Some(path) = test_fixtures::private(rel) else {
+            eprintln!("SKIP private fixture {rel}: private checkout absent");
+            continue;
+        };
+        let data = std::fs::read(&path).expect("read private fixture");
+        let boxes = sgpd_boxes(&data, b"rap ");
+        assert!(!boxes.is_empty(), "{rel} has no rap sgpd");
+        for bytes in boxes {
+            let parsed =
+                isobmff::sample_groups::SampleGroupDescriptionBox::parse(&bytes).expect("sgpd");
+            assert_eq!(bytes_of(&parsed), bytes, "{rel}");
+            assert!(
+                parsed.entries.iter().all(|e| entry_is(e, b"rap ")),
+                "{rel}: entry not typed: {:?}",
+                parsed.entries
+            );
+            found += 1;
+        }
+    }
     assert!(found > 0, "no real file carried these grouping types");
 }
 
@@ -519,6 +540,12 @@ const CONFORMANCE_FILES: [(&str, &[u8; 4], &str); 4] = [
         b"alst",
         "AlternativeStartupEntry",
     ),
+];
+
+const PRIVATE_RAP_FILES: [&str; 3] = [
+    "video/hlg/sollevante-hlg-derived-1080p24-10s.mp4",
+    "video/hdr10/meridian-hdr10-60f-hvc1-mdcv-clli.mp4",
+    "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4",
 ];
 
 const PUBLIC_RAP_FILES: [&str; 2] = [
