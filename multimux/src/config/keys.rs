@@ -403,9 +403,60 @@ const PLUGIN_PARAMS: &str = "a plug-in scheme's own keys go inside `params`";
 /// Parse a whole configuration file.
 pub(super) fn read_config(bytes: &[u8]) -> Result<super::Config, String> {
     let json: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    missing_feature(&json)?;
     CONFIG.check(&json, Place::ROOT)?;
     serde_json::from_slice(bytes).map_err(|e| without_value(&e.to_string()))
 }
+
+/// Refuses a route this build has no code for, naming the Cargo feature that
+/// would add it, where the key table would only say the key is unknown.
+fn missing_feature(json: &Value) -> Result<(), String> {
+    let Some(routes) = json.get("routes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for (index, route) in routes.iter().enumerate() {
+        let input = route.get("input");
+        let input_type = input.and_then(|i| i.get("type")).and_then(Value::as_str);
+        let needs = |feature: &str, what: &str| {
+            Err(format!(
+                "routes[{index}]: {what} needs multimux's `{feature}` feature, which this build does not have"
+            ))
+        };
+        if !cfg!(feature = "whip") && input_type == Some("whip") {
+            return needs("whip", "the input `whip`");
+        }
+        if !cfg!(feature = "tls") {
+            let rtsps = |value: Option<&Value>| {
+                value.and_then(Value::as_str).is_some_and(|url| {
+                    url.get(..RTSPS_PREFIX.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(RTSPS_PREFIX))
+                })
+            };
+            if input_type == Some("rtsp") && rtsps(input.and_then(|i| i.get("url"))) {
+                return needs("tls", "an `rtsps://` input");
+            }
+            let outputs = route.get("outputs").and_then(Value::as_array);
+            for output in outputs.into_iter().flatten() {
+                if rtsps(output.get("rtsp_push").and_then(|o| o.get("url"))) {
+                    return needs("tls", "an `rtsps://` push output");
+                }
+            }
+        }
+        if !cfg!(feature = "whep") {
+            let outputs = route.get("outputs").and_then(Value::as_array);
+            if outputs
+                .into_iter()
+                .flatten()
+                .any(|o| o.get("whep").is_some())
+            {
+                return needs("whep", "the output `whep`");
+            }
+        }
+    }
+    Ok(())
+}
+
+const RTSPS_PREFIX: &str = "rtsps://";
 
 /// serde's type and value errors without the value they quote: after the
 /// check above none is of a key that holds a secret, except for a key that is

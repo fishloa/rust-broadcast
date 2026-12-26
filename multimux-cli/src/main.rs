@@ -1,6 +1,6 @@
 //! CLI for the `multimux` multi-input (RTSP/RTP, SRT, TS-UDP, TS-HTTP,
-//! HLS-pull, DASH-pull, Smooth-pull, RTMP, file; WHIP not yet wired), multi-output
-//! (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/DVR + SRT/RTMP/RTSP push) just-in-time
+//! HLS-pull, DASH-pull, Smooth-pull, RTMP, file, WHIP), multi-output
+//! (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/DVR + WHEP + SRT/RTMP/RTSP push) just-in-time
 //! repackaging HTTP origin and relay/gateway.
 //!
 //! This binary's own flags reach only a slice of that: the single-route

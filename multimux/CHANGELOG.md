@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 
 - An LL-HLS or TS-HLS playlist that is first asked for when the source has run for longer than the segment ring begins without an `EXT-X-DISCONTINUITY` that marked nothing (#5254, in `hls-runtime`). Every source did it.

@@ -102,7 +102,13 @@ More ready-made configs live in [`multimux/examples/`](https://github.com/fishlo
 
 ## Feature flags
 
-None. The binary builds `multimux` with its default `tls` feature (`rtsps://` sources, `rtsps://` and `rtmps://` push targets). WHIP and WHEP are library features (`whip`, `whep`) that this binary does not enable.
+| Feature | Default | Adds |
+|---|---|---|
+| `tls` | yes | `rtsps://` sources, `rtsps://` and `rtmps://` push targets |
+| `whip` | yes | the `whip` input (WHIP, RFC 9725) |
+| `whep` | yes | the `whep` output (WHEP) |
+
+Each passes on to the `multimux` feature of the same name. `--no-default-features` gives a smaller program without WebRTC and TLS; a configuration that needs a missing feature is refused at start with a message that names it. Nothing listens for WebRTC unless a route configures a `whip` input or a `whep` output. A `whip` input has no login check and is refused on an address that is not loopback unless the configuration sets `allow_open_ingest`.
 
 ## Spec citations
 
