@@ -75,11 +75,7 @@ fn assets_dir() -> PathBuf {
 }
 
 fn browser_ready() -> bool {
-    test_fixtures::process::browser::ready(
-        "lldash_dashjs",
-        &assets_dir(),
-        &["dash.all.min.js"],
-    )
+    test_fixtures::process::browser::ready("lldash_dashjs", &assets_dir(), &["dash.all.min.js"])
 }
 
 /// Demux `h264-aac.ts`'s real AVC video track -- same fixture/shape

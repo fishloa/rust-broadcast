@@ -59,7 +59,7 @@ fn launch_failure(assets: &Path) -> Option<String> {
                     "Playwright cannot launch Chromium (run `bunx playwright install chromium`): {}",
                     String::from_utf8_lossy(&out.stderr)
                         .lines()
-                        .next()
+                        .rfind(|line| !line.trim().is_empty())
                         .unwrap_or_default()
                 )),
                 Err(e) => Some(format!("the Chromium launch probe did not finish: {e}")),

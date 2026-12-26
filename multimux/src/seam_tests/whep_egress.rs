@@ -143,7 +143,9 @@ fn run_whep_playback_check(whip_url: &str, whep_url: &str) -> WhepPlaybackResult
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_browser_whep_playback_decodes_real_video() {
     if !test_fixtures::process::browser::long_runs_enabled() {
-        eprintln!("SKIP whep_egress: long real-browser run is opt-in: set RUST_BROADCAST_SOAK=1 or REQUIRE_BROWSER_TESTS=1");
+        eprintln!(
+            "SKIP whep_egress: long real-browser run is opt-in: set RUST_BROADCAST_SOAK=1 or REQUIRE_BROWSER_TESTS=1"
+        );
         return;
     }
     if !browser_ready() {
