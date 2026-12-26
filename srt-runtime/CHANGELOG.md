@@ -12,6 +12,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SrtListener::refusals` (#5248): the handshakes a listener refused over encryption, as a `watch` channel of `ListenerRefusals` (no encryption or an unexpected one, another passphrase, left unanswered, and the last peer), so a host can log them as they happen. A listener refused such callers without telling its host.
+- `IoConfig::refuse_cleartext` and `with_cleartext_refused` (#5248): an encrypted connection of the tokio adapter can refuse a DATA packet sent in the clear and report it as damage, as `CallerParams` already could for a link. Off by default, as before.
+- `SrtUrl::pbkeylen` (#5248): the `pbkeylen` of an `srt://` URL, as written.
 - `ListenerLimits::{key_failures_per_peer, key_failure_window}` with their `with_*` setters, and `SrtListener::key_requests_refused` (#5187).
 
 ### Changed

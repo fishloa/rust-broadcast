@@ -15,10 +15,16 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-multimux           = { path = "../multimux", version = "0.25.0" }
+multimux           = { path = "../multimux", version = "0.25.0", default-features = false }
 tokio              = { version = "1", features = ["rt-multi-thread", "macros"] }
 clap               = { workspace = true, features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+default = ["tls", "whip", "whep"]
+tls     = ["multimux/tls"]
+whip    = ["multimux/whip"]
+whep    = ["multimux/whep"]
 
 [[bin]]
 name = "multimux"

@@ -4,6 +4,7 @@ mod auth;
 mod confinement;
 mod reload;
 mod routes;
+mod secrets;
 
 use crate::config::{
     AdminSpec, Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, OutputAuthSpec, Route,

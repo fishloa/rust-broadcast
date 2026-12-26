@@ -180,6 +180,24 @@ impl Origin {
         Some(self.status(name).await?["recording_error"].clone())
     }
 
+    /// The admin report of the only push output of `name`, once `done` takes it.
+    pub(super) async fn push_report(
+        &self,
+        name: &str,
+        done: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = tokio::time::Instant::now() + DEADLINE;
+        loop {
+            let status = self.status(name).await.expect("an admin API");
+            let report = &status["push_outputs"][0];
+            if done(report) {
+                return report.clone();
+            }
+            assert!(tokio::time::Instant::now() < deadline, "{status}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     pub(super) async fn status(&self, name: &str) -> Option<serde_json::Value> {
         let admin = self.admin.as_ref()?;
         let status: serde_json::Value = self
