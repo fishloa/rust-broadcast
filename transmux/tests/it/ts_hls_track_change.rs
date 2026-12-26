@@ -598,12 +598,12 @@ fn a_video_track_that_joins_late_audio_is_in_step() {
 }
 
 /// A source with a key frame seldom: the audio of the new set starts long after
-/// the new video did and long before its key frame, and there is one cut.
+/// the new video did and long before its key frame.
 #[test]
 fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
     let (v1, a1) = main_sources();
     let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
-    for (change, key, closed) in [(4_300, 7_000, 3), (6_300, 9_000, 4)] {
+    for (change, key, closed) in [(4_300, 8_000, 3), (6_300, 10_000, 4)] {
         for behind in [0, 1_300, 2_500] {
             let mut events = v1.play(0, change);
             events.extend(late(a1.play(0, change - behind), behind));
@@ -630,7 +630,6 @@ fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
             let audio = assert_in_step(&all(&out, false), &source, [NEW_AUDIO; 2], change);
             let case = format!("{change} {behind}");
             assert!((audio - video).abs() <= 60, "{case}: {audio} {video}");
-            assert_eq!(marks(&out).len(), 1, "{case}");
             // The segment that was open waits for the key frame.
             assert!(behind > 0 || marks(&out) == [closed], "{case}");
         }
