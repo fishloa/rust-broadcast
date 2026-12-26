@@ -3014,7 +3014,7 @@ mod live_decision_tests {
         let utc = wall_us() + (3 + 2) * 2 * SEC + 10 * SEC;
         c.expire_before_request(0, 0, utc);
         let (next, joined, run, _, _) = lane_state(&c);
-        assert_eq!(next, 3);
+        assert_eq!(next, 0, "a lane that rejoins has no place");
         assert!(!joined, "nothing was skipped, so the lane rejoins");
         assert_eq!(run, 0);
     }
@@ -3090,7 +3090,7 @@ mod live_decision_tests {
         let class = c.expired_segment(mono(0), id, utc);
         assert_eq!(class, FailureClass::Expired);
         let (next, joined, run, last, _) = lane_state(&c);
-        assert_eq!(next, 5, "the cursor is not moved");
+        assert_eq!(next, 0, "a lane that rejoins has no place");
         assert!(!joined, "the lane rejoins");
         assert_eq!(run, 0);
         assert_eq!(last, None);
