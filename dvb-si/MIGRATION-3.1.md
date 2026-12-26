@@ -247,6 +247,6 @@ See `CHANGELOG.md` for the complete 3.1.0 entry and the
 1.x → 2.0 jump.
 
 [`text::DvbText`]: https://docs.rs/dvb-si/latest/dvb_si/text/struct.DvbText.html
-[`descriptors::DescriptorLoop`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/struct.DescriptorLoop.html
-[`AnyDescriptor`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/enum.AnyDescriptor.html
+[`descriptors::DescriptorLoop`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/any/struct.DescriptorLoop.html
+[`AnyDescriptor`]: https://docs.rs/dvb-si/latest/dvb_si/descriptors/any/enum.AnyDescriptor.html
 [`yoke::Yokeable`]: https://docs.rs/yoke/latest/yoke/trait.Yokeable.html
