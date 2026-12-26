@@ -62,7 +62,8 @@ fn play(config: Config, secs: u64, playlist: &mut dyn FnMut(u64, &Url) -> Answer
     play_over([0, 0], config, secs, playlist)
 }
 
-/// [`play`] where a playlist and a segment take so many milliseconds.
+/// [`play`] where a playlist and a segment take so many milliseconds, and a key twice as long as
+/// a segment.
 fn play_over(
     latency_ms: [u64; 2],
     config: Config,
@@ -89,8 +90,12 @@ fn play_over(
                     } else if url.path().ends_with(".m3u8") {
                         run.playlists.push(now);
                     }
-                    let media = usize::from(!url.path().ends_with(".m3u8"));
-                    waiting.push((now + latency_ms[media] * 1_000, conn, url));
+                    let latency_ms = match url.path().rsplit('.').next() {
+                        Some("m3u8") => latency_ms[0],
+                        Some("key") => 2 * latency_ms[1],
+                        _ => latency_ms[1],
+                    };
+                    waiting.push((now + latency_ms * 1_000, conn, url));
                 }
                 Action::Close { conn } => waiting.retain(|w| w.1 != conn),
                 Action::WakeAt(at) => {
@@ -530,19 +535,27 @@ fn a_restart_with_new_keys_fetches_again_what_is_on_its_way() {
     }
 }
 
-/// A segment that never decrypts costs itself: those that wait behind it for the same slow key
-/// are played.
+/// A segment that never decrypts costs itself: those behind it, for the same slow key or in the
+/// request window, are played.
 #[test]
 fn a_segment_that_never_decrypts_does_not_block_the_next() {
+    const BAD: [u64; 3] = [48, 49, 80];
     for latency_ms in [100, 1_500, 4_500] {
-        let run = play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
-            let list = keyed(50 + now / SEC / SEG_S, "s");
-            Answer::Body(list.replace("s80.enc", "bad80.enc"))
-        });
+        let run = |bad: &[u64]| {
+            play_over([50, latency_ms], hls_config(), 200, &mut |now, _| {
+                let list = keyed(50 + now / SEC / SEG_S, "s");
+                Answer::Body(bad.iter().fold(list, |list, n| {
+                    list.replace(&format!("s{n}.enc"), &format!("bad{n}.enc"))
+                }))
+            })
+        };
+        let (healthy, run) = (run(&[]), run(&BAD));
         println!(
-            "latency {latency_ms} ms: {} samples, last at {} s",
-            run.samples, run.last_sample_s
+            "latency {latency_ms} ms: {} samples of {}, last at {} s",
+            run.samples, healthy.samples, run.last_sample_s
         );
+        let segment = healthy.samples / healthy.delivered.len();
+        assert!(run.samples >= healthy.samples - (BAD.len() + 3) * (segment + 1));
         assert!(run.undecrypted > 0);
         assert!(run.last_sample_s >= 190, "{} s", run.last_sample_s);
         assert!(!run.fatal);

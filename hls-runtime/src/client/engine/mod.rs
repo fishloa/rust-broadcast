@@ -3316,8 +3316,7 @@ impl HlsClient {
         Ok(())
     }
 
-    /// The segments asked for that have not come: what they are decrypted and demuxed by is kept
-    /// after they left the window.
+    /// The segments asked for that have not come.
     fn awaited_msns(&self) -> BTreeSet<broadcast_hls::MediaSequence> {
         self.requested
             .difference(&self.fulfilled)
@@ -3332,7 +3331,8 @@ impl HlsClient {
             return Ok(());
         }
         let first = self.awaited_msns().first().copied();
-        self.decrypt_waiting(|_, msn| first.is_none_or(|first| msn < first))
+        self.decrypt_waiting(|_, msn| first.is_none_or(|first| msn < first))?;
+        self.maybe_emit_end_of_stream()
     }
 
     /// Report that fetching key `id` failed. The next [`Self::on_playlist`]
@@ -4724,9 +4724,7 @@ impl HlsClient {
         self.delivered_segments.retain(|&m| m >= first);
         self.discontinuous_msns.retain(|&m| m >= first);
         self.discontinuity_emitted.retain(|&m| m >= first);
-        let awaited = self.awaited_msns();
-        self.msn_init
-            .retain(|m, _| *m >= first || awaited.contains(m));
+        self.msn_init.retain(|&m, _| m >= first);
         self.segment_durations.retain(|&m, _| m >= first);
         self.duration_spans.retain(|(m, _), _| *m >= first);
         self.prune_inits();
