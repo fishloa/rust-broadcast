@@ -5,7 +5,7 @@ use crate::support::Rng;
 use broadcast_common::clock33::{Clock27, PCR_WRAP_27MHZ};
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use buffering_runtime::{BufferController, ControllerConfig, Event, Reason, State};
+use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, Reason, State};
 use core::time::Duration;
 
 const STEP: u64 = 40;
@@ -299,7 +299,7 @@ fn whole_segments_in_one_report_are_not_a_jump() {
 
 #[test]
 fn a_track_that_has_not_followed_a_jump_is_waited_for() {
-    const LAG: u64 = 1_000;
+    const LAG: u64 = 2_500;
     const LAST_OLD: u64 = 10_080;
     let mut p = Player::new();
     for t in steps(0, 30_000) {
@@ -315,6 +315,83 @@ fn a_track_that_has_not_followed_a_jump_is_waited_for() {
     assert_eq!(p.pauses.len(), 1, "{:?}", p.pauses);
     assert!(p.starts[1].0 >= 10_000 + LAG, "{:?}", p.starts);
     assert!(p.starts[1].0 <= 10_000 + LAG + 400, "{:?}", p.starts);
+}
+
+#[test]
+fn a_track_that_ended_with_the_old_timeline_is_not_the_origin() {
+    for new in [0, BASE + HOUR] {
+        let mut p = Player::new();
+        for t in steps(0, 30_000) {
+            let old = BASE + t as i64;
+            let media = if t < SWITCH { old } else { new + t as i64 };
+            p.chunk(t, Some(media));
+            let end = if t <= SWITCH + 2 * STEP { old } else { media };
+            p.media(t, VIDEO, end + AHEAD);
+            if t <= SWITCH + 2 * STEP {
+                p.media(t, AUDIO, old);
+            }
+            p.tick(t);
+        }
+        assert_eq!(p.pauses.len(), 1, "to {new}: {:?}", p.pauses);
+        assert!(p.starts[1].0 <= SWITCH + 3_200, "to {new}: {:?}", p.starts);
+        let first_new = new + (SWITCH + 3 * STEP) as i64 + AHEAD;
+        assert_eq!(p.starts[1].1, first_new, "to {new}");
+    }
+}
+
+#[test]
+fn a_step_back_inside_the_fill_keeps_the_origin() {
+    let mut cfg = ControllerConfig::for_profile(Profile::Server);
+    cfg.policy.initial = Duration::from_secs(3);
+    let mut p = Player::with(cfg);
+    for t in steps(0, 10_000) {
+        let back = if t >= 2_000 { 1_500 } else { 0 };
+        p.chunk(t, Some(BASE + t as i64));
+        p.media(t, VIDEO, BASE + t as i64 + AHEAD - back);
+        p.tick(t);
+    }
+    assert_eq!(p.starts, [(4_520, BASE + AHEAD)]);
+}
+
+#[test]
+fn a_silent_track_rejoins_wherever_it_now_is() {
+    let mut p = Player::new();
+    for t in steps(0, 30_000) {
+        let media = BASE + t as i64;
+        p.chunk(t, Some(media));
+        p.media(t, VIDEO, media + AHEAD);
+        if t % 10_000 == 0 {
+            let jumped = if t >= 20_000 { HOUR } else { 0 };
+            p.media(t, SUBTITLE, media + AHEAD + jumped);
+        }
+        p.tick(t);
+    }
+    let after: Vec<_> = p.pauses.iter().filter(|x| x.0 >= 20_000).collect();
+    assert!(after.is_empty(), "{after:?}");
+}
+
+#[test]
+fn a_jump_of_one_track_while_starved_resumes_where_playback_holds() {
+    let mut p = Player::new();
+    for t in steps(0, 40_000) {
+        if (20_000..24_000).contains(&t) {
+            p.tick(t);
+            continue;
+        }
+        let media = BASE + t as i64;
+        p.chunk(t, Some(media));
+        p.media(t, VIDEO, media + AHEAD);
+        let off = if t >= 24_000 { HOUR } else { 0 };
+        p.media(t, AUDIO, media + AHEAD + off);
+        p.tick(t);
+    }
+    let held = BASE + 20_000 - STEP as i64 + AHEAD;
+    assert_eq!(p.pauses.len(), 1, "{:?}", p.pauses);
+    assert!(
+        (held - 100..=held).contains(&p.starts[1].1),
+        "{:?}",
+        p.starts
+    );
 }
 
 fn churn(ids: u64, sparse: Option<u32>, registered: Option<u32>) -> Player {
@@ -426,6 +503,18 @@ fn stalls_after_the_pcrs_stop_are_still_learnt() {
     let after = pcr_stops(&[240_000], 245_000).c.target();
     assert_eq!(before, Duration::from_millis(300));
     assert!(after > Duration::from_millis(2_400), "{after:?}");
+}
+
+#[test]
+fn a_reconnect_after_the_pcrs_stopped_is_not_a_stall() {
+    let mut p = pcr_stops(&[], 240_000);
+    p.c.on_hint(at(250_000), Hint::Reconnected);
+    for t in steps(250_000, 252_000) {
+        p.chunk(t, None);
+        p.media(t, VIDEO, BASE + t as i64 + AHEAD);
+        p.tick(t);
+    }
+    assert_eq!(p.c.target(), Duration::from_millis(300));
 }
 
 #[test]

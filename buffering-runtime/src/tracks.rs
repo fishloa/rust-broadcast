@@ -692,6 +692,7 @@ impl TrackSet {
 #[cfg(test)]
 mod tests {
     use super::{StepRules, TrackSet};
+    use alloc::vec::Vec;
     use broadcast_common::clock33::Clock27;
     use broadcast_core::stage::Instant;
     use core::time::Duration;
@@ -986,5 +987,18 @@ mod tests {
             Duration::from_secs(3),
             Duration::MAX
         ));
+    }
+
+    #[test]
+    fn a_registered_track_never_gives_up_its_slot() {
+        let silence = Duration::from_secs(3);
+        let mut s = TrackSet::new(Duration::from_secs(30), Duration::from_secs(30), 2);
+        let r = short(1, None);
+        s.register(1, Instant::ZERO);
+        for ms in (0..200_000).step_by(1_000) {
+            s.deliver(2, Instant::from_millis(ms), clock(ms / 1_000), r);
+        }
+        s.make_room(3, silence);
+        assert_eq!(s.v.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
     }
 }
