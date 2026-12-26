@@ -140,10 +140,7 @@ fn a_clean_playlist_exits_zero() {
 /// stdout stays one valid document either way.
 #[test]
 fn a_warning_fails_only_under_warnings_as_errors() {
-    let text = CLEAN_PLAYLIST.replace(
-        "#EXTINF",
-        "#EXT-X-PROGRAM-DATE-TIME:not-a-date\n#EXTINF",
-    );
+    let text = CLEAN_PLAYLIST.replace("#EXTINF", "#EXT-X-PROGRAM-DATE-TIME:not-a-date\n#EXTINF");
     let path = scratch("warning-only.m3u8", text.as_bytes());
     let input = path.display().to_string();
     let plain = run(&["check-hls", "--input", &input, "--json"]);

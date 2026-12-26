@@ -406,8 +406,7 @@ impl Report {
     /// Whether the report should fail a script: it holds an error, or, when
     /// `warnings_as_errors` is set, a warning.
     pub fn fails(&self, warnings_as_errors: bool) -> bool {
-        self.count(Severity::Error) > 0
-            || (warnings_as_errors && self.count(Severity::Warning) > 0)
+        self.count(Severity::Error) > 0 || (warnings_as_errors && self.count(Severity::Warning) > 0)
     }
 
     /// True if no findings were kept or counted.
