@@ -475,7 +475,7 @@ impl TrackSet {
         self.v
             .iter()
             .filter(|t| !self.is_silent(t, &silence, clock))
-            .filter_map(|t| t.start.filter(|_| t.end.is_some()))
+            .filter_map(|t| t.start)
             .reduce(|a, b| if before(b, a) { b } else { a })
     }
 

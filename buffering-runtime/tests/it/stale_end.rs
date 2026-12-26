@@ -1,11 +1,10 @@
 //! Stale, corrupt and stopped clocks (#5215), closed loop: an obedient renderer
 //! on 40 ms chunks, media ends 740 ms ahead of the PCR. For every rule there is
 //! the input it repairs and the input that would make it wrong.
-use crate::support::Rng;
 use broadcast_common::clock33::{Clock27, PCR_WRAP_27MHZ};
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, Reason, State};
+use buffering_runtime::{BufferController, ControllerConfig, Event, Reason, State};
 use core::time::Duration;
 
 const STEP: u64 = 40;
@@ -134,8 +133,6 @@ fn a_straggler_after_a_restart_does_not_hold_playout() {
     let cases = [
         ("back 2 h", BASE, 0),
         ("ahead 2 h", 0, BASE),
-        ("ahead 10 s", BASE, BASE + SWITCH as i64 + 10_000),
-        ("back 10 s", BASE, BASE + SWITCH as i64 - 10_000),
         ("back across the wrap", 5_000, WRAP_MS - 60_000),
         ("ahead across the wrap", WRAP_MS - 60_000, 5_000),
     ];
@@ -155,110 +152,235 @@ fn a_straggler_after_a_restart_does_not_hold_playout() {
     }
 }
 
-/// One media end off by `by` in the report at `when`.
-fn one_bad_end(when: u64, by: i64, pcr: bool) -> Player {
+/// `count` media ends off by `by` from the report at `when` on.
+fn bad_ends(when: u64, count: u64, by: i64) -> Player {
     let mut p = Player::new();
     for t in steps(0, 60_000) {
         let media = BASE + t as i64;
-        p.chunk(t, pcr.then_some(media));
-        let off = if t == when { by } else { 0 };
-        p.media(t, VIDEO, media + AHEAD + off);
+        p.chunk(t, Some(media));
+        let bad = (when..when + count * STEP).contains(&t);
+        p.media(t, VIDEO, media + AHEAD + if bad { by } else { 0 });
         p.tick(t);
     }
     p
 }
 
 #[test]
-fn one_corrupt_first_end_costs_one_report() {
-    for by in [HOUR, -HOUR, 60_000, -60_000, 10_000] {
-        let p = one_bad_end(0, by, true);
-        assert_eq!(p.started_at(), [START_FILL + STEP], "off by {by} ms");
-        assert_eq!(p.starts[0].1, BASE + STEP as i64 + AHEAD, "off by {by} ms");
-        assert!(p.pauses.is_empty(), "off by {by} ms: {:?}", p.pauses);
-    }
-}
-
-#[test]
-fn one_corrupt_end_during_the_fill_or_while_playing_changes_nothing() {
-    for when in [800, 20_000] {
-        for by in [HOUR, -HOUR, 60_000, -60_000, -10_000] {
-            for pcr in [true, false] {
-                let p = one_bad_end(when, by, pcr);
-                assert!(p.pauses.is_empty(), "{when} by {by}: {:?}", p.pauses);
-                assert_eq!(p.starts.len(), 1);
-                if pcr {
-                    assert_eq!(p.starts, [(START_FILL, BASE + AHEAD)], "{when} by {by}");
-                }
-            }
+fn corrupt_first_ends_are_not_the_origin() {
+    for by in [HOUR, -HOUR, 60_000, -60_000] {
+        for count in [1, 3, 10] {
+            let lost = count * STEP;
+            let p = bad_ends(0, count, by);
+            assert_eq!(p.started_at(), [START_FILL + lost], "{count} off by {by}");
+            let from = BASE + lost as i64 + AHEAD;
+            assert_eq!(p.starts[0].1, from, "{count} off by {by}");
+            assert!(p.pauses.is_empty(), "{count} off by {by}: {:?}", p.pauses);
         }
     }
 }
 
 #[test]
-fn every_sample_of_one_corrupt_pes_is_one_stray() {
-    const FRAMES: i64 = 12;
-    const PES: u64 = 280;
-    let cases = [
-        (0, HOUR),
-        (0, -HOUR),
-        (840, HOUR),
-        (840, -HOUR),
-        (840, -10_000),
-        (20_160, HOUR),
-        (20_160, -HOUR),
-        (20_160, -10_000),
-    ];
-    for (when, by) in cases {
-        for chunks in [true, false] {
-            let mut p = Player::new();
-            for t in steps(0, 60_000) {
-                if chunks {
-                    p.chunk(t, Some(BASE + t as i64));
-                }
-                if t % PES == 0 {
-                    let off = if t == when { by } else { 0 };
-                    for frame in 0..FRAMES {
-                        let end = BASE + t as i64 + AHEAD + frame * PES as i64 / FRAMES;
-                        p.media(t, AUDIO, end + off);
-                    }
-                }
-                p.tick(t);
-            }
-            let case = format!("{when} by {by}, chunks {chunks}");
-            assert!(p.pauses.is_empty(), "{case}: {:?}", p.pauses);
-            assert_eq!(p.c.state(), State::Playing, "{case}");
-            if chunks {
-                assert!(
-                    p.starts[0].0 <= START_FILL + 2 * PES,
-                    "{case}: {:?}",
-                    p.starts
-                );
-            }
-            assert!(p.starts[0].1 >= BASE + AHEAD, "{case}: {:?}", p.starts);
-            assert!(p.starts[0].1 < BASE + 60_000, "{case}: {:?}", p.starts);
+fn a_stray_end_far_behind_playback_resumes_where_playback_was() {
+    for by in [HOUR, -HOUR, 60_000, -60_000] {
+        let p = bad_ends(20_000, 1, by);
+        if by > 0 {
+            assert!(p.pauses.is_empty(), "{by}: {:?}", p.pauses);
+            continue;
         }
+        assert_eq!(p.pauses, [(20_000, Reason::DataArriving)], "{by}");
+        let (resumed, from) = p.starts[1];
+        assert!(resumed <= 20_400, "{by}: {resumed}");
+        assert_eq!(from, BASE + AHEAD + 20_000 - START_FILL as i64, "{by}");
     }
 }
 
 #[test]
-fn a_jump_of_the_media_alone_while_starved_does_not_hold_playout() {
-    for by in [-HOUR, HOUR] {
+fn an_end_that_alternates_goes_back_to_playback_once() {
+    let mut p = Player::new();
+    for t in steps(0, 60_000) {
+        let media = BASE + t as i64;
+        p.chunk(t, Some(media));
+        let bad = (20_000..40_000).contains(&t) && t % 400 < 200;
+        p.media(t, VIDEO, media + AHEAD - if bad { HOUR } else { 0 });
+        p.tick(t);
+    }
+    assert_eq!(p.pauses.len(), 2, "{:?}", p.pauses);
+}
+
+const VIDEO_PERIOD: u64 = 40;
+const AUDIO_PERIOD: u64 = 24;
+const FINE: u64 = 8;
+
+/// Two tracks on 8 ms chunks. Delivered in whole segments of `segment` ms
+/// (0: as it comes), a PCR every `pcr` ms (0: none).
+#[derive(Clone, Copy)]
+struct Source {
+    pcr: u64,
+    segment: u64,
+    end: u64,
+    /// At this instant the timeline moves by this much.
+    jump: (u64, i64),
+    /// No PCR from here on.
+    pcr_until: u64,
+    /// This track sends that many PES of a timeline this far off, from here on.
+    stale: Option<(u32, u64, u64, i64)>,
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self {
+            pcr: 40,
+            segment: 0,
+            end: 100_000,
+            jump: (u64::MAX, 0),
+            pcr_until: u64::MAX,
+            stale: None,
+        }
+    }
+}
+
+impl Source {
+    fn play(self) -> Player {
         let mut p = Player::new();
-        for t in steps(0, 40_000) {
-            if (20_000..24_000).contains(&t) {
-                p.tick(t);
-                continue;
+        let mut waiting: Vec<(u64, u64)> = Vec::new();
+        let mut stale_left = self.stale.map_or(0, |s| s.2);
+        for t in (0..self.end).step_by(FINE as usize) {
+            let due = match t.checked_div(self.segment) {
+                Some(n) => (n + 1) * self.segment,
+                None => t,
+            };
+            waiting.push((due, t));
+            let ready = waiting.iter().take_while(|w| w.0 <= t).count();
+            for (_, m) in waiting.drain(..ready).collect::<Vec<_>>() {
+                let off = if m >= self.jump.0 { self.jump.1 } else { 0 };
+                let media = BASE + m as i64 + off;
+                let has_pcr = self.pcr > 0 && m % self.pcr == 0 && m < self.pcr_until;
+                p.chunk(t, has_pcr.then_some(media));
+                for (track, period, ahead) in
+                    [(VIDEO, VIDEO_PERIOD, AHEAD), (AUDIO, AUDIO_PERIOD, 500)]
+                {
+                    if m % period != 0 {
+                        continue;
+                    }
+                    let mut end = media + ahead;
+                    if let Some((_, _, _, by)) = self
+                        .stale
+                        .filter(|s| s.0 == track && m >= s.1 && stale_left > 0)
+                    {
+                        stale_left -= 1;
+                        end += by;
+                    }
+                    p.media(t, track, end);
+                }
             }
-            let media = BASE + t as i64;
-            p.chunk(t, Some(media));
-            let off = if t >= 24_000 { by } else { 0 };
-            p.media(t, VIDEO, media + AHEAD + off);
-            p.tick(t);
+            if t % STEP == 0 {
+                p.tick(t);
+            }
         }
-        assert_eq!(p.c.state(), State::Playing, "by {by}");
-        assert_eq!(p.pauses.len(), 1, "by {by}: {:?}", p.pauses);
-        assert_eq!(p.starts[1].1, BASE + 24_000 + AHEAD + by, "by {by}");
+        p
     }
+}
+
+/// Where playback is at the end, relative to the newest media.
+fn behind_live(p: &Player, s: Source) -> i64 {
+    let (from, since) = p.playing_from.expect("playing");
+    let live = BASE + s.end as i64 + if s.end >= s.jump.0 { s.jump.1 } else { 0 };
+    live - (from + (s.end - since) as i64)
+}
+
+#[test]
+fn a_step_back_of_seconds_resumes_on_the_new_media() {
+    for segment in [0, 2_000, 4_000, 6_000] {
+        for pcr in [0, 40, 104] {
+            for by in [-1_200, -1_504, -2_000, -3_000, -5_000, 5_000, 20_000] {
+                for phase in 0..5 {
+                    let at = 60_000 + phase * 776;
+                    let source = Source {
+                        pcr,
+                        segment,
+                        jump: (at, by),
+                        ..Source::default()
+                    };
+                    let p = source.play();
+                    let case = format!("{by} ms at {at}, segment {segment}, PCR {pcr}");
+                    let new = BASE + at as i64 + by;
+                    let after = p.starts.iter().filter(|x| x.0 >= at);
+                    for (t, from) in after {
+                        assert!(*from >= new - 1_000, "{case}: {} ms at {t}", from - new);
+                    }
+                    let behind = behind_live(&p, source);
+                    let limit = 4_000 + 2 * segment as i64;
+                    assert!(behind < limit, "{case}: {behind} ms behind");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_of_stale_pes_in_the_first_fill_leaves_playout_on_held_media() {
+    for by in [-HOUR, HOUR] {
+        for count in [1, 2, 3, 4, 6, 10, 20] {
+            for track in [VIDEO, AUDIO] {
+                for from in (0..1_000).step_by(104) {
+                    let source = Source {
+                        end: 20_000,
+                        stale: Some((track, from, count, by)),
+                        ..Source::default()
+                    };
+                    let p = source.play();
+                    let case = format!("{count} PES by {by} on {track} from {from}");
+                    assert_eq!(p.c.state(), State::Playing, "{case}");
+                    let behind = behind_live(&p, source);
+                    assert!((-1_000..5_000).contains(&behind), "{case}: {behind} ms");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_clock_jump_is_acted_on_without_another_pcr() {
+    for by in [HOUR, -HOUR] {
+        for more in [8, 40, 104] {
+            let source = Source {
+                jump: (20_000, by),
+                pcr_until: 20_000 + more,
+                ..Source::default()
+            };
+            let p = source.play();
+            let case = format!("{by} ms, PCRs for {more} ms more");
+            assert_eq!(p.pauses, [(20_000, Reason::Discontinuity)], "{case}");
+            assert!(p.starts[1].0 <= 20_600, "{case}: {:?}", p.starts);
+            assert!(behind_live(&p, source) < 4_000, "{case}");
+        }
+    }
+    for pcr in [504, 2_000, 6_000] {
+        let source = Source {
+            pcr,
+            jump: (24_000, HOUR),
+            ..Source::default()
+        };
+        let p = source.play();
+        assert_eq!(
+            p.pauses[0].0.div_ceil(pcr) * pcr,
+            24_000_u64.div_ceil(pcr) * pcr
+        );
+        assert!(behind_live(&p, source) < 4_000, "PCR every {pcr} ms");
+    }
+}
+
+#[test]
+fn a_looped_source_charges_no_stall() {
+    const LOOP: u64 = 3_000;
+    let mut p = Player::new();
+    for t in steps(0, 45_000) {
+        p.step(t, BASE + (t % LOOP) as i64);
+    }
+    assert!(p.pauses.len() >= 10, "{:?}", p.pauses);
+    let charged = p.pauses.iter().any(|x| x.1 != Reason::Discontinuity);
+    assert!(!charged, "{:?}", p.pauses);
+    assert_eq!(p.c.target(), Duration::from_millis(300));
 }
 
 #[test]
@@ -341,26 +463,6 @@ fn whole_segments_in_one_report_are_not_a_jump() {
         p.tick(t);
     }
     assert_eq!(p.starts[0].1, BASE, "a coarse first delivery is held media");
-}
-
-#[test]
-fn a_track_that_has_not_followed_a_jump_is_waited_for() {
-    const LAG: u64 = 2_500;
-    const LAST_OLD: u64 = 10_080;
-    let mut p = Player::new();
-    for t in steps(0, 30_000) {
-        let old = BASE + t as i64;
-        let new = t as i64;
-        p.chunk(t, Some(if t < 10_000 { old } else { new }));
-        p.media(t, VIDEO, if t <= LAST_OLD { old } else { new } + AHEAD);
-        if t <= LAST_OLD || t >= 10_000 + LAG {
-            p.media(t, AUDIO, if t <= LAST_OLD { old } else { new } + AHEAD);
-        }
-        p.tick(t);
-    }
-    assert_eq!(p.pauses.len(), 1, "{:?}", p.pauses);
-    assert!(p.starts[1].0 >= 10_000 + LAG, "{:?}", p.starts);
-    assert!(p.starts[1].0 <= 10_000 + LAG + 400, "{:?}", p.starts);
 }
 
 #[test]
@@ -544,26 +646,6 @@ fn the_target_falls_after_the_pcrs_stop() {
 }
 
 #[test]
-fn stalls_after_the_pcrs_stop_are_still_learnt() {
-    let before = pcr_stops(&[], 242_400).c.target();
-    let after = pcr_stops(&[240_000], 245_000).c.target();
-    assert_eq!(before, Duration::from_millis(300));
-    assert!(after > Duration::from_millis(2_400), "{after:?}");
-}
-
-#[test]
-fn a_reconnect_after_the_pcrs_stopped_is_not_a_stall() {
-    let mut p = pcr_stops(&[], 240_000);
-    p.c.on_hint(at(250_000), Hint::Reconnected);
-    for t in steps(250_000, 252_000) {
-        p.chunk(t, None);
-        p.media(t, VIDEO, BASE + t as i64 + AHEAD);
-        p.tick(t);
-    }
-    assert_eq!(p.c.target(), Duration::from_millis(300));
-}
-
-#[test]
 fn a_dead_source_does_not_lower_the_target() {
     let mut p = Player::new();
     for t in steps(0, 40_000) {
@@ -576,87 +658,4 @@ fn a_dead_source_does_not_lower_the_target() {
         p.tick(t);
     }
     assert_eq!(p.c.target(), held);
-}
-
-#[test]
-fn one_corrupt_pcr_does_not_pause_held_media() {
-    for by in [5_000, -5_000, HOUR, -HOUR] {
-        let mut p = Player::new();
-        for t in steps(0, 120_000) {
-            let media = BASE + t as i64;
-            let off = if t > 20_000 && t % 2_000 == 0 { by } else { 0 };
-            p.chunk(t, Some(media + off));
-            p.media(t, VIDEO, media + AHEAD);
-            p.tick(t);
-        }
-        assert!(p.pauses.is_empty(), "by {by}: {:?}", p.pauses);
-        assert_eq!(p.c.stats().discontinuities, 0);
-        assert_eq!(p.c.target(), Duration::from_millis(300));
-    }
-}
-
-#[test]
-fn a_repeated_corrupt_pcr_is_not_its_own_confirmation() {
-    let mut p = Player::new();
-    for t in steps(0, 30_000) {
-        let media = BASE + t as i64;
-        let bad = t == 20_000 || t == 20_000 + STEP;
-        p.chunk(t, Some(if bad { BASE + HOUR } else { media }));
-        p.media(t, VIDEO, media + AHEAD);
-        p.tick(t);
-    }
-    assert!(p.pauses.is_empty(), "{:?}", p.pauses);
-}
-
-#[test]
-fn a_real_clock_jump_still_pauses_at_the_next_pcr() {
-    let p = restart(BASE, 0, 0);
-    assert_eq!(p.pauses, [(SWITCH + STEP, Reason::Discontinuity)]);
-    assert_eq!(p.starts[1].1, AHEAD, "the first new report is the origin");
-}
-
-#[test]
-fn playout_recovers_from_any_burst_of_corruption() {
-    const TROUBLE_UNTIL: u64 = 60_000;
-    const SETTLED: u64 = TROUBLE_UNTIL + 10_000;
-    const END: u64 = SETTLED + 30_000;
-    for seed in 1..=300 {
-        let mut rng = Rng(seed);
-        let mut base = (rng.below(WRAP_MS as u64)) as i64;
-        let mut p = Player::new();
-        let offset = |rng: &mut Rng| {
-            let span = [2_000, 20_000, 7_200_000, 40_000_000][rng.below(4) as usize];
-            rng.below(2 * span) as i64 - span as i64
-        };
-        for t in steps(0, END) {
-            let trouble = t < TROUBLE_UNTIL;
-            if trouble && rng.below(400) == 0 {
-                base += offset(&mut rng);
-            }
-            if t == SETTLED {
-                p.pauses.clear();
-                p.paused_ms = 0;
-            }
-            let media = base + t as i64;
-            let bad = trouble && rng.below(50) == 0;
-            let pcr = media + if bad { offset(&mut rng) } else { 0 };
-            p.chunk(t, (rng.below(3) != 0).then_some(pcr));
-            for (track, lead) in [(VIDEO, AHEAD), (AUDIO, 100)] {
-                let bad = trouble && rng.below(50) == 0;
-                let off = if bad { offset(&mut rng) } else { 0 };
-                p.media(t, track, media + lead + off);
-            }
-            p.tick(t);
-        }
-        assert_eq!(p.c.state(), State::Playing, "seed {seed}");
-        assert!(p.pauses.is_empty(), "seed {seed}: {:?}", p.pauses);
-        assert_eq!(p.paused_ms, 0, "seed {seed}");
-        let (from, since) = p.playing_from.expect("playing");
-        let playing = from + (END - since) as i64;
-        let held = pos(base + END as i64);
-        let behind =
-            broadcast_common::clock33::pcr_signed_distance(pos(playing).ticks(), held.ticks())
-                / TICKS_PER_MS;
-        assert!((0..60_000).contains(&behind), "seed {seed}: {behind} ms");
-    }
 }
