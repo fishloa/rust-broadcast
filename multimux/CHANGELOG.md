@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- `dashif_push` and `dashif_cmaf_push` no longer stop for good after one 401 or 403 (#5223). The output backs off under the push reconnect policy the RTSP, RTMP and SRT pushes use (1 s doubling to 30 s, for ever), then starts the session again with the init or CMAF headers, the manifest and current media, not the backlog; a 401 or 403 that keeps coming never makes it faster than that. The Interface-1 output logged nothing when it stopped. The stop is one `WARN` line with the status; if a policy limit is spent it gives up with one `WARN` line. Neither line carries a URL or credential.
 ### Changed
 
 - Damage reports are logged with a limit (#5173): the first report of each kind on a route at once, then one summary line for each `damage_log_interval_secs` (new, default 10 s; `Config::with_damage_log_interval`, `RouteConfig::with_damage_log_interval`) with the number of each kind, and what is left at the end of the pull. They were logged one by one, so a bad line could write many warnings a second. `multimux_source_damage_total` still counts every report. WHIP input loss (a sequence gap, an incomplete access unit) and a decrypted packet that does not re-serialize are damage reports now, counted in `multimux_source_damage_total` and under the same limit, so `whip: RTP loss reported by the depacketiser` and `whip: decrypted RTP packet does not re-serialize` are gone; a route's `damage_policy` does not act on a WHIP input (it acts on `hls_pull` and `smooth_pull`), so a strict policy does not end a WHIP session. The segments a `dashif_push` output lost before upload are logged under the same limit (one line for the first, a summary per interval and at the end) instead of one warning each. One line per request is kept: `whip: offer rejected`, `whep: offer rejected`, `whep: packetise_video failed`, `dashif-ingest: aborted segment refused`.

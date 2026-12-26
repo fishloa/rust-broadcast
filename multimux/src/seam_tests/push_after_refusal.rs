@@ -339,7 +339,15 @@ async fn comes_back_after(output: Output, mode: Mode, auth: bool) {
     .await;
     let refused_from = receiver.count();
     receiver.set(mode);
-    tokio::time::sleep(if auth { REFUSE_FOR } else { BRIEF_FAILURE }).await;
+    if auth {
+        tokio::time::sleep(REFUSE_FOR).await;
+    } else {
+        until("refused request", || {
+            receiver.since(refused_from).iter().any(|s| !s.accepted())
+        })
+        .await;
+        tokio::time::sleep(BRIEF_FAILURE).await;
+    }
     let refused = receiver.since(refused_from);
     let tries = refused.iter().filter(|s| !s.accepted()).count();
     assert!(tries >= 1, "{output:?} {mode:?}: no request was refused");
