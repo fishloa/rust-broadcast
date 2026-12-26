@@ -1663,7 +1663,7 @@ pub(crate) mod segmenter_tests {
 
     /// Audio published between the report and the picture that opens the new
     /// timeline does not use the report up; a report whose marker was evicted
-    /// counts as well.
+    /// is told by the ones kept.
     #[test]
     fn a_report_waits_for_the_leading_track_and_survives_a_full_log() {
         for breaks in [1, 40] {

@@ -1735,10 +1735,7 @@ impl ProgramSegmenter {
                         "segmenter timeline",
                     )));
                 }
-            } else if matches!(
-                item,
-                SampleCursorItem::Discontinuity | SampleCursorItem::HandoversLagged { .. }
-            ) {
+            } else if matches!(item, SampleCursorItem::Discontinuity) {
                 self.reported_break = true;
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
