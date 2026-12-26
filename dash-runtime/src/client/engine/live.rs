@@ -1188,7 +1188,10 @@ impl DashClient {
                 if available_from(next).is_none_or(|f| f <= latest) {
                     live.astray = None;
                     live.restarts = restarts;
-                    live.steps.retain(|s| !s.proven);
+                    let passed = std::mem::take(&mut live.steps);
+                    let (passed, seen) = passed.into_iter().partition(|s| s.proven);
+                    live.steps = seen;
+                    self.mark_steps(pi, &passed);
                     return;
                 }
                 if live.lag.is_none() {
@@ -1223,6 +1226,16 @@ impl DashClient {
                 }
             }
             self.start_on_timeline(utc, listed);
+        }
+    }
+
+    /// The lanes that go on past a step back without starting again have a
+    /// break in their media there.
+    fn mark_steps(&mut self, pi: usize, passed: &[StepBack]) {
+        for lane in &mut self.periods[pi].lanes {
+            if passed.iter().any(|s| s.is_of(lane)) {
+                push_marker(lane);
+            }
         }
     }
 
@@ -2078,8 +2091,8 @@ impl DashClient {
     /// step back in the list ([`SegmentPlan::restart`]) may come of a
     /// malformed MPD, and is taken only once a second MPD has the same step
     /// and lists more after it. A step followed already is known, unless the
-    /// lane has come to the end of the media before it again (a source that
-    /// loops).
+    /// lane has come to the end of the media before it again, not listed after
+    /// it (a source that loops).
     fn admits(&mut self, pi: usize, li: usize, plan: &SegmentPlan) -> bool {
         let Some(at) = plan.restart() else {
             return true;
@@ -2089,7 +2102,9 @@ impl DashClient {
             return false;
         };
         let last = lane.current().and_then(|r| r.last);
-        let again = last.is_some_and(|last| last.ends_at(at.end, plan.timescale()));
+        let again = last.is_some_and(|last| {
+            last.ends_at(at.end, plan.timescale()) && last.same_in(plan).is_none()
+        });
         if !again && live.restarts.contains(&(lane.kind, lane.set_id, at)) {
             return true;
         }

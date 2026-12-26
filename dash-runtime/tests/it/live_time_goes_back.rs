@@ -109,6 +109,24 @@ fn a_timeline_that_goes_back_is_followed_within_the_bound() {
     }
 }
 
+/// The media time is past the step again before the client sees it twice.
+#[test]
+fn a_short_step_back_is_one_discontinuity() {
+    for segments in 1..=6 {
+        let label = format!("back {segments}");
+        let change = Change::Back {
+            segments,
+            listed: true,
+        };
+        let (mut sim, served) = join(origin(60, change), JOINED);
+        let stall = longest_stall(&mut sim, &served, 200);
+        assert!(stall <= 8, "{label}: {stall} s");
+        assert_eq!(discontinuities(&sim), 1, "{label}");
+        assert_played_once_in_order(&served, &label);
+        assert_at_the_edge(&sim, &served, &label);
+    }
+}
+
 #[test]
 fn a_client_that_joins_after_the_time_went_back_plays() {
     for window in WINDOWS {
