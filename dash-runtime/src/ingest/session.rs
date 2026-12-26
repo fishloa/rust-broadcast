@@ -104,6 +104,42 @@ pub struct SegmentHandle {
     skip: bool,
     buf: Vec<u8>,
     scanned: usize,
+    media: SegmentMedia,
+}
+
+impl SegmentHandle {
+    /// The media demuxed from this upload so far. Nothing for a duplicate
+    /// segment, which is not demuxed.
+    #[must_use]
+    pub fn media(&self) -> SegmentMedia {
+        self.media
+    }
+}
+
+/// How much media one upload carried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SegmentMedia {
+    /// All of it.
+    pub duration: std::time::Duration,
+    /// The longest `moof`+`mdat` group in it.
+    pub longest_fragment: std::time::Duration,
+}
+
+impl SegmentMedia {
+    /// `duration` of media whose longest fragment is `longest_fragment`.
+    #[must_use]
+    pub const fn new(duration: std::time::Duration, longest_fragment: std::time::Duration) -> Self {
+        Self {
+            duration,
+            longest_fragment,
+        }
+    }
+
+    fn add(&mut self, fragment: std::time::Duration) {
+        self.duration = self.duration.saturating_add(fragment);
+        self.longest_fragment = self.longest_fragment.max(fragment);
+    }
 }
 
 /// The limits a DASH-IF ingest host enforces on what a publisher sends. The
@@ -580,7 +616,45 @@ impl DashifIngestSession {
             skip: disp == super::SegmentDisposition::Duplicate,
             buf: Vec::new(),
             scanned: 0,
+            media: SegmentMedia::default(),
         })
+    }
+
+    /// Go on with an upload another session began, whose Representation has
+    /// the same header here ([`Successor`](super::takeover::Successor)).
+    pub fn resume_segment(&mut self, handle: &SegmentHandle) -> Result<(), SessionError> {
+        if !self.ingest_state.has_header(&handle.rep_id) {
+            return Err(SessionError::Ingest(IngestError::SegmentWithoutHeader));
+        }
+        if !self.active_segments.insert(handle.rep_id.clone()) {
+            return Err(SessionError::Ingest(IngestError::SegmentInProgress));
+        }
+        Ok(())
+    }
+
+    /// The longest track of one demuxed fragment.
+    fn fragment_duration(&self, rep_id: &str, staged: &Staged) -> std::time::Duration {
+        let specs = self
+            .reps
+            .get(rep_id)
+            .and_then(|r| r.local_tracks.as_deref())
+            .unwrap_or_default();
+        staged
+            .tracks
+            .iter()
+            .filter_map(|(local, samples)| {
+                let spec = specs.iter().find(|s| s.track_id.value() == *local)?;
+                let ticks: u64 = samples
+                    .iter()
+                    .map(|s| u64::from(s.timing.and_then(|t| t.duration()).unwrap_or(0)))
+                    .sum();
+                Some(super::cmaf_source::ticks_to_duration(
+                    ticks,
+                    spec.timescale.get(),
+                ))
+            })
+            .max()
+            .unwrap_or_default()
     }
 
     /// Supply the next bytes of an open segment. Complete `styp`/`moof`/`mdat`
@@ -611,6 +685,9 @@ impl DashifIngestSession {
 
             let staged = self.demux_group(&handle.rep_id, &group)?;
             self.report_staged(&staged)?;
+            handle
+                .media
+                .add(self.fragment_duration(&handle.rep_id, &staged));
 
             if self.new_program_emitted {
                 let l2g = self
@@ -863,6 +940,7 @@ mod tests {
             skip: false,
             buf: Vec::new(),
             scanned: 0,
+            media: super::SegmentMedia::default(),
         }
     }
 
