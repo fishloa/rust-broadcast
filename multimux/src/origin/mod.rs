@@ -1500,18 +1500,29 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    let unrecorded = state
-        .streams
-        .values()
-        .filter(|(store, _)| store.recording_error().is_some())
-        .count();
-    if unrecorded == 0 {
-        return status.into_response();
+    let mut note = String::new();
+    for (what, is) in [
+        (
+            "DVR archive unreadable",
+            RouteHandle::has_unreadable_archive as fn(&RouteHandle) -> bool,
+        ),
+        (
+            "DVR recorder cannot be created",
+            RouteHandle::has_uncreatable_recorder,
+        ),
+    ] {
+        let unrecorded = state
+            .streams
+            .values()
+            .filter(|(store, _)| is(store))
+            .count();
+        if unrecorded > 0 {
+            note.push_str(&format!(
+                "{unrecorded} of {} routes not fully recorded: {what}\n",
+                state.streams.len()
+            ));
+        }
     }
-    let note = format!(
-        "{unrecorded} of {} routes not fully recorded: DVR archive unreadable\n",
-        state.streams.len()
-    );
     (status, note).into_response()
 }
 

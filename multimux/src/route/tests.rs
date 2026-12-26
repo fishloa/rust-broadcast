@@ -1938,6 +1938,27 @@ mod program_registry_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Both gauges carry the route's name only, so once a route is replaced
+    /// they say what the replacement found, whatever the old one still learns.
+    #[tokio::test]
+    async fn a_replaced_route_no_longer_writes_the_recording_gauges() {
+        crate::prometheus::install();
+        let tmp = dvr_test_dir("replaced-gauges");
+        std::fs::write(tmp.join("rg"), b"not a directory").expect("damage");
+        let config = dvr_config(&tmp, None);
+        let found = || crate::dvr::read_archives(&config, "rg", Container::Fmp4);
+        let gauge = || crate::testutil::rendered_total("multimux_dvr_archive_unreadable", "\"rg\"");
+        let old = mpts_route(&tmp, "rg", None).with_archive_start(found().await.expect("start"));
+        assert_eq!(gauge(), Some(1.0));
+        std::fs::remove_file(tmp.join("rg")).expect("repair");
+        let new = mpts_route(&tmp, "rg", None).with_archive_start(found().await.expect("start"));
+        new.continue_from(&old);
+        assert_eq!(gauge(), Some(0.0));
+        old.archive_faults.publish("rg");
+        assert_eq!(gauge(), Some(0.0));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// #3950: an SPTS input without `dvb_service_id` stays in `<route>/`
     /// across a restart: its archive alone gives no reason to split.
     #[tokio::test]

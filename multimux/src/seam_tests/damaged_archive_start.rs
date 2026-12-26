@@ -17,6 +17,7 @@ use transmux::Container;
 const DEADLINE: Duration = Duration::from_secs(30);
 const LAST_ARCHIVED: u32 = 41;
 const UNREADABLE: &str = "multimux_dvr_archive_unreadable";
+const UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
 const TOKEN: &str = "admin-token";
 
 fn route(name: &str, dvr: DvrConfig) -> Route {
@@ -472,4 +473,84 @@ async fn a_damaged_default_archive_does_not_stop_the_programmes_of_a_multiplex()
         wait_until_recorded(&root.join(format!("plex@{service}")).join("p0.m3u8")).await;
     }
     assert_eq!(files(&dir), before, "the damaged archive was altered");
+}
+
+/// A directory where the recorder's lock file goes: the archive can be read,
+/// and no recorder can be created in it.
+fn block_recorder(archive: &Path) {
+    let lock = archive.join(".lock");
+    if lock.exists() {
+        std::fs::remove_file(&lock).expect("the lock of the run before");
+    }
+    std::fs::create_dir_all(&lock).expect("blocker");
+}
+
+/// Waits until `name` is served and reported as not recorded.
+async fn wait_until_uncreatable(origin: &mut Origin, name: &str) {
+    origin.wait_until_played(name).await;
+    let note = origin
+        .wait_for("/readyz", |status, body| status == 200 && !body.is_empty())
+        .await;
+    assert_eq!(
+        note,
+        "1 of 1 routes not fully recorded: DVR recorder cannot be created\n"
+    );
+    let label = format!("\"{name}\"");
+    assert_eq!(rendered_total(UNCREATABLE, &label), Some(1.0));
+    assert_eq!(rendered_total(UNREADABLE, &label), Some(0.0));
+    let error = origin.recording_error(name).await.expect("admin");
+    assert!(
+        error
+            .as_str()
+            .is_some_and(|e| e.contains(&format!("archive {name}: a recorder cannot be created"))),
+        "{error}"
+    );
+}
+
+async fn wait_until_recorded_above(origin: &mut Origin, root: &Path, name: &str) {
+    origin
+        .wait_for("/readyz", |status, body| status == 200 && body.is_empty())
+        .await;
+    wait_until_recorded(&root.join(name).join("p2.m3u8")).await;
+    assert_eq!(
+        rendered_total(UNCREATABLE, &format!("\"{name}\"")),
+        Some(0.0)
+    );
+    assert!(origin.recording_error(name).await.expect("admin").is_null());
+    assert_no_number_twice(root, name);
+    let first_new = scan_archive(root, name, Container::Fmp4)
+        .segments
+        .into_iter()
+        .find(|segment| segment.period.value() == 2)
+        .expect("a new segment");
+    assert!(first_new.seq.value() > LAST_ARCHIVED, "{first_new:?}");
+}
+
+#[tokio::test]
+async fn a_recorder_that_cannot_be_created_is_reported_until_it_can_be() {
+    let root = test_fixtures::process::scratch_dir("multimux-uncreatable");
+    let (dir, newest, healthy) = damaged_archive(&root, "nolock", b"");
+    std::fs::write(newest, healthy).expect("a healthy archive");
+    block_recorder(&dir);
+    let mut origin = Origin::start(vec![route("nolock", recorded(&root))], true);
+    wait_until_uncreatable(&mut origin, "nolock").await;
+    std::fs::remove_dir(dir.join(".lock")).expect("unblock");
+    wait_until_recorded_above(&mut origin, &root, "nolock").await;
+}
+
+/// The archive appears only while the route runs (its disk was mounted late):
+/// the recording starts above what it holds, not above the empty directory
+/// the route started with.
+#[tokio::test]
+async fn a_recording_that_starts_late_numbers_above_an_archive_that_appeared() {
+    let root = test_fixtures::process::scratch_dir("multimux-late-disk");
+    let (disk, mount) = (root.join("disk"), root.join("mount"));
+    let (_, newest, healthy) = damaged_archive(&disk, "late", b"");
+    std::fs::write(newest, healthy).expect("a healthy archive");
+    block_recorder(&mount.join("late"));
+    let mut origin = Origin::start(vec![route("late", recorded(&mount))], true);
+    wait_until_uncreatable(&mut origin, "late").await;
+    std::fs::rename(&mount, root.join("unmounted")).expect("move away");
+    std::fs::rename(&disk, &mount).expect("mount");
+    wait_until_recorded_above(&mut origin, &mount, "late").await;
 }

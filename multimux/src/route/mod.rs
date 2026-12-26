@@ -469,6 +469,9 @@ pub(crate) struct ProgramServing {
     dvr_final_polls: u8,
     /// The monotonic clock the recorder's period age is measured on.
     dvr_clock: crate::clock::SystemHostClock,
+    /// The faults of the route's archives, where a recorder that cannot be
+    /// created is reported.
+    archive_faults: Arc<ArchiveFaults>,
     /// Whether `dvr` still holds a recorder; cleared when a persist panic
     /// drops it.
     dvr_recording: std::sync::atomic::AtomicBool,
@@ -859,6 +862,7 @@ impl ProgramServing {
             fail_next_polls: std::sync::atomic::AtomicU32::new(0),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
+            archive_faults: Arc::clone(&route.archive_faults),
             dvr_recording: std::sync::atomic::AtomicBool::new(slot.is_some()),
             dvr_feed,
             dvr_final_polls,
@@ -1581,12 +1585,33 @@ impl ProgramServing {
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let before = || {};
         let report = slot.poll_guarded(now, Some(jiff::Timestamp::now()), before);
+        let failed = report.events.iter().find_map(|event| match event {
+            dvr_runtime::lifecycle::LifecycleEvent::CreationFailed { error } => {
+                Some(crate::dvr::creation_fault(slot.archive(), error))
+            }
+            _ => None,
+        });
         if report.verdict == dvr_runtime::lifecycle::Verdict::Stop {
             *dvr_guard = None;
             self.stop_recording();
         }
         drop(dvr_guard);
         self.record_dvr(report.events);
+        if let Some(fault) = failed {
+            self.withhold(fault);
+        }
+    }
+
+    /// No recorder can be created for this program: it waits for its archive.
+    fn withhold(&self, fault: String) {
+        self.dvr_moving.lock().take();
+        let mut archive = self.archive.lock();
+        if let Some(named) = archive.recorded() {
+            *archive = ArchiveUse::Withheld(named);
+            drop(archive);
+            self.archive_faults
+                .creation_failed(&self.route_name, named, fault);
+        }
     }
 
     /// Feed raw TS bytes to this program's DVR recorder for EIT p/f
@@ -1692,11 +1717,7 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
                 "DVR could not act on an EIT programme change; retried on the next poll"
             );
         }
-        LifecycleEvent::CreationFailed { error } => tracing::error!(
-            route,
-            error = %error,
-            "DVR recorder creation failed; recording disabled for this program"
-        ),
+        LifecycleEvent::CreationFailed { .. } => {}
         LifecycleEvent::PollFailed { error } => tracing::error!(
             route,
             error = %error,
@@ -2555,7 +2576,8 @@ impl RouteHandle {
 
     /// Why this route, or a program of it, is served but not recorded: each
     /// DVR archive that could not be read as the route started, by name
-    /// (`<route>` or `<route>@<program_number>`); `None` once all could.
+    /// (`<route>` or `<route>@<program_number>`), and each one no recorder can
+    /// be created for while it runs; `None` once all can be used.
     ///
     /// Without its archive a program's last sequence number is unknown, and
     /// recording from a guess could reuse numbers it holds. The archive is not
@@ -2565,6 +2587,14 @@ impl RouteHandle {
     /// archive holds.
     pub fn recording_error(&self) -> Option<String> {
         self.archive_faults.describe()
+    }
+
+    pub(crate) fn has_unreadable_archive(&self) -> bool {
+        self.archive_faults.kinds().0
+    }
+
+    pub(crate) fn has_uncreatable_recorder(&self) -> bool {
+        self.archive_faults.kinds().1
     }
 
     /// Take what the route found of its archives; before the first program.
@@ -2579,7 +2609,7 @@ impl RouteHandle {
         self.with_archive_floors(start.floors)
     }
 
-    /// Read the archives that could not be read again. Returns whether the
+    /// Try the archives that cannot be recorded into again. Returns whether the
     /// source is to be opened again: a program that is not recorded could be
     /// now, numbered above its archive.
     pub(crate) async fn retry_archives(&self) -> bool {
@@ -2590,8 +2620,12 @@ impl RouteHandle {
         let read = match faults.untouchable() {
             None => crate::dvr::read_archives(config, &self.name, self.container).await,
             Some(unreadable) => {
-                crate::dvr::read_archives_again(config, &self.name, self.container, unreadable)
-                    .await
+                let retry = crate::dvr::ArchiveRetry {
+                    unreadable,
+                    uncreatable: faults.uncreatable(),
+                    known: self.known_archives(),
+                };
+                crate::dvr::read_archives_again(config, &self.name, self.container, retry).await
             }
         };
         match read {
@@ -2609,6 +2643,23 @@ impl RouteHandle {
             .filter(|serving| serving.stop_waiting(faults))
             .count()
             > 0
+    }
+
+    /// The archives this route has seen numbers of, or has a recorder for.
+    fn known_archives(&self) -> std::collections::BTreeSet<crate::dvr::ProgramArchive> {
+        let recorded: Vec<_> = self
+            .programs
+            .read()
+            .values()
+            .filter_map(|serving| serving.archive())
+            .collect();
+        self.archive_floors
+            .lock()
+            .iter()
+            .filter(|(_, floor)| **floor > 0)
+            .map(|(archive, _)| *archive)
+            .chain(recorded)
+            .collect()
     }
 
     fn raise_archive_floors(&self, floors: &crate::dvr::ArchiveFloors) {
@@ -2866,7 +2917,7 @@ impl RouteHandle {
         let dvr = self.dvr_config()?;
         let known = archive == crate::dvr::ProgramArchive::Default
             || self.archive_floors.lock().contains_key(&archive)
-            || self.archive_faults.is_unreadable(archive)
+            || self.archive_faults.names(archive)
             || self.archive_predecessors.lock().contains_key(&archive)
             || self
                 .programs

@@ -81,6 +81,12 @@
 //! and the recording starts above it. Meanwhile catch-up serves what can be
 //! read of the archive, without the live tail.
 //!
+//! A recorder that cannot be created while the route runs (a directory that
+//! cannot be created, locked or listed) is the same state for its program:
+//! shown by `multimux_dvr_recorder_uncreatable{route}`, `recording_error` and
+//! `/readyz`, tried again at the same pace, and recorded above what the
+//! archive holds by then.
+//!
 //! # `ArchiveOverrun` in operator terms
 //!
 //! The per-route `overrun` field (default: `"gap"`) surfaces the three-way
@@ -103,7 +109,7 @@
 //! `SegmentEntry` values every other cursor reads, and runs on the blocking
 //! pool, never under a lock the live path needs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
@@ -698,6 +704,24 @@ pub(crate) struct ArchiveStart {
     pub(crate) root_fault: Option<MultimuxError>,
     /// Why these archives could not be read.
     pub(crate) faults: BTreeMap<ProgramArchive, MultimuxError>,
+    /// Why no recorder can be created for these archives.
+    pub(crate) uncreatable: BTreeMap<ProgramArchive, String>,
+}
+
+/// The archives to try again, of a route that runs.
+#[derive(Debug, Default)]
+pub(crate) struct ArchiveRetry {
+    /// Those that could not be read.
+    pub(crate) unreadable: BTreeSet<ProgramArchive>,
+    /// Those no recorder could be created for.
+    pub(crate) uncreatable: BTreeSet<ProgramArchive>,
+    /// Those numbers were seen of, or that a recorder writes.
+    pub(crate) known: BTreeSet<ProgramArchive>,
+}
+
+/// Why no recorder can be created for the archive `name`.
+pub(crate) fn creation_fault(name: &ArchiveName, error: &dvr_runtime::fs::FsError) -> String {
+    format!("archive {name}: a recorder cannot be created: {error}")
 }
 
 /// Read every archive of route `route_name` (the default program's always
@@ -753,22 +777,81 @@ pub(crate) async fn read_archives(
     })
 }
 
-/// Read the archives `members` of route `route_name` again, on the blocking
-/// pool.
+/// Try the archives `retry` names again, on the blocking pool. A directory
+/// that can be used only now (a disk that was mounted late) may hold numbers
+/// its route never saw, so an archive a recorder can be created for is read
+/// before one is, and so is every other archive of the route found there.
 ///
 /// # Errors
 ///
-/// As [`read_archives`], and [`MultimuxError::ArchiveScan`] when the scan did
+/// As [`read_archives`], [`MultimuxError::ArchiveList`] when the archive root
+/// cannot be listed, and [`MultimuxError::ArchiveScan`] when the scan did
 /// not run to completion.
 pub(crate) async fn read_archives_again(
     config: &DvrConfig,
     route_name: &str,
     container: Container,
-    members: std::collections::BTreeSet<ProgramArchive>,
+    retry: ArchiveRetry,
 ) -> Result<ArchiveStart, MultimuxError> {
     let route = route_name.to_owned();
     let config = config.clone();
-    floor_from_scan(move || read_members(&config, &route, container, members)).await?
+    floor_from_scan(move || {
+        let mut members = retry.unreadable;
+        let mut uncreatable = BTreeMap::new();
+        let mut creatable = false;
+        for archive in retry.uncreatable {
+            let name = program_archive_name(&route, archive)?;
+            match try_recorder(&config, name.clone(), archive, container)? {
+                Ok(()) => {
+                    creatable = true;
+                    members.insert(archive);
+                }
+                Err(error) => {
+                    uncreatable.insert(archive, creation_fault(&name, &error));
+                }
+            }
+        }
+        if creatable {
+            let found = dvr_runtime::fs::family(config.archive_root.as_ref(), &route)
+                .map_err(family_error)?;
+            members.extend(
+                std::iter::once(ProgramArchive::Default)
+                    .chain(found)
+                    .filter(|archive| {
+                        !retry.known.contains(archive) && !uncreatable.contains_key(archive)
+                    }),
+            );
+        }
+        let start = read_members(&config, &route, container, members)?;
+        Ok(ArchiveStart {
+            uncreatable,
+            ..start
+        })
+    })
+    .await?
+}
+
+/// Create a recorder for the archive `name` as a program would, and drop it
+/// before it records anything. A directory another recorder holds can be
+/// used: a recorder waits for it.
+fn try_recorder(
+    config: &DvrConfig,
+    name: ArchiveName,
+    archive: ProgramArchive,
+    container: Container,
+) -> Result<Result<(), dvr_runtime::fs::FsError>, MultimuxError> {
+    use dvr_runtime::fs::{FsError, FsRecorder};
+    let archive_config =
+        config
+            .for_program(archive)
+            .to_archive_config(container, UNUSED_TARGET_DURATION, 0)?;
+    let trunk = media_plane::Trunk::new(crate::source::live_trunk_config(NonZeroUsize::MIN));
+    Ok(
+        match FsRecorder::new(config.archive_root.as_ref(), name, archive_config, &trunk) {
+            Ok(_) | Err(FsError::Locked { .. }) => Ok(()),
+            Err(error) => Err(error),
+        },
+    )
 }
 
 fn read_members(
@@ -843,7 +926,7 @@ pub(crate) fn prune_family(
                 name,
                 config.for_program(archive).to_archive_config(
                     container,
-                    PRUNE_TARGET_DURATION,
+                    UNUSED_TARGET_DURATION,
                     0,
                 )?,
             ))
@@ -879,9 +962,9 @@ pub(crate) fn prune_family(
     }
 }
 
-/// The target duration an archive is described with for pruning alone: it
-/// shapes only new playlists, and pruning writes none.
-const PRUNE_TARGET_DURATION: Duration = Duration::from_secs(1);
+/// The target duration an archive is described with to prune or to try it: it
+/// shapes only new playlists, and neither writes one.
+const UNUSED_TARGET_DURATION: Duration = Duration::from_secs(1);
 
 fn family_error(error: FamilyError) -> MultimuxError {
     match error {

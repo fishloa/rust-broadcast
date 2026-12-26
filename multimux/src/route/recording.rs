@@ -46,8 +46,23 @@ struct Faults {
     /// The archives cannot be listed: none of them can be recorded into.
     root: Option<String>,
     unreadable: BTreeMap<ProgramArchive, String>,
+    /// The archives no recorder can be created for.
+    uncreatable: BTreeMap<ProgramArchive, String>,
     /// A replacement of the route reports its state now.
     replaced: bool,
+}
+
+impl Faults {
+    fn of(&self, archive: ProgramArchive) -> bool {
+        self.unreadable.contains_key(&archive) || self.uncreatable.contains_key(&archive)
+    }
+
+    fn kinds(&self) -> (bool, bool) {
+        (
+            self.root.is_some() || !self.unreadable.is_empty(),
+            !self.uncreatable.is_empty(),
+        )
+    }
 }
 
 /// The faults of one route's archives.
@@ -60,12 +75,23 @@ pub(super) struct ArchiveFaults {
 impl ArchiveFaults {
     pub(super) fn blocks(&self, archive: ProgramArchive) -> bool {
         let faults = self.faults.lock();
-        faults.root.is_some() || faults.unreadable.contains_key(&archive)
+        faults.root.is_some() || faults.of(archive)
     }
 
-    /// Whether `archive` was found on the disk and could not be read.
-    pub(super) fn is_unreadable(&self, archive: ProgramArchive) -> bool {
-        self.faults.lock().unreadable.contains_key(&archive)
+    /// Whether `archive` itself has a fault.
+    pub(super) fn names(&self, archive: ProgramArchive) -> bool {
+        self.faults.lock().of(archive)
+    }
+
+    /// Whether some archive cannot be read, and whether no recorder can be
+    /// created for some archive.
+    pub(super) fn kinds(&self) -> (bool, bool) {
+        self.faults.lock().kinds()
+    }
+
+    /// The archives no recorder can be created for.
+    pub(super) fn uncreatable(&self) -> BTreeSet<ProgramArchive> {
+        self.faults.lock().uncreatable.keys().copied().collect()
     }
 
     /// The archives to leave as they are; `None` when none can be told apart.
@@ -84,6 +110,7 @@ impl ArchiveFaults {
             .root
             .iter()
             .chain(faults.unreadable.values())
+            .chain(faults.uncreatable.values())
             .map(String::as_str)
             .collect();
         (!all.is_empty()).then(|| all.join("; "))
@@ -121,16 +148,33 @@ impl ArchiveFaults {
         let mut faults = self.faults.lock();
         for archive in start.floors.keys() {
             faults.unreadable.remove(archive);
+            faults.uncreatable.remove(archive);
         }
         for (archive, fault) in &start.faults {
             let fault = fault.to_string();
             if faults.unreadable.get(archive) != Some(&fault) {
                 log_unreadable(route, &fault);
             }
+            faults.uncreatable.remove(archive);
             faults.unreadable.insert(*archive, fault);
             self.found.notify_one();
         }
+        for (archive, fault) in &start.uncreatable {
+            if faults.uncreatable.get(archive) != Some(fault) {
+                log_uncreatable(route, fault);
+            }
+            faults.uncreatable.insert(*archive, fault.clone());
+        }
         publish(route, &faults);
+    }
+
+    /// No recorder can be created for `archive`.
+    pub(super) fn creation_failed(&self, route: &str, archive: ProgramArchive, fault: String) {
+        log_uncreatable(route, &fault);
+        let mut faults = self.faults.lock();
+        faults.uncreatable.insert(archive, fault);
+        publish(route, &faults);
+        self.found.notify_one();
     }
 
     /// This route was replaced: what its gauges say is the replacement's.
@@ -158,9 +202,22 @@ fn publish(route: &str, faults: &Faults) {
     if faults.replaced {
         return;
     }
-    let unreadable = faults.root.is_some() || !faults.unreadable.is_empty();
-    metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => route.to_string())
-        .set(if unreadable { 1.0 } else { 0.0 });
+    let (unreadable, uncreatable) = faults.kinds();
+    for (gauge, set) in [
+        (crate::prometheus::DVR_ARCHIVE_UNREADABLE, unreadable),
+        (crate::prometheus::DVR_RECORDER_UNCREATABLE, uncreatable),
+    ] {
+        metrics::gauge!(gauge, "route" => route.to_string()).set(if set { 1.0 } else { 0.0 });
+    }
+}
+
+fn log_uncreatable(route: &str, fault: &str) {
+    tracing::error!(
+        route,
+        error = %fault,
+        "DVR recorder cannot be created: the program is served and NOT recorded; it is tried \
+         again until it can be"
+    );
 }
 
 fn log_unreadable(route: &str, fault: &str) {

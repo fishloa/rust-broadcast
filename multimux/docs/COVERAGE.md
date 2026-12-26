@@ -732,7 +732,8 @@ and released.
 An archive that cannot be read when the route starts keeps only its own
 program from being recorded, until it can be read: `recording_error` in the
 admin route status, `multimux_dvr_archive_unreadable{route}` and the body of
-`/readyz` say so.
+`/readyz` say so. A recorder that cannot be created while the route runs is the same
+state, with the gauge `multimux_dvr_recorder_uncreatable{route}`.
 
 The archive format is owned by the [`dvr-runtime`](../dvr-runtime) crate;
 multimux records through its `FsRecorder` and serves catch-up through its

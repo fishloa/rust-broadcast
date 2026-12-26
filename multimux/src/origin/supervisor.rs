@@ -307,8 +307,12 @@ fn record_route_up(name: &str, state: HealthState) {
 /// deleted route as healthy.
 pub(crate) fn record_route_removed(name: &str) {
     record_route_up(name, HealthState::Failed);
-    metrics::gauge!(crate::prometheus::DVR_ARCHIVE_UNREADABLE, "route" => name.to_string())
-        .set(0.0);
+    for gauge in [
+        crate::prometheus::DVR_ARCHIVE_UNREADABLE,
+        crate::prometheus::DVR_RECORDER_UNCREATABLE,
+    ] {
+        metrics::gauge!(gauge, "route" => name.to_string()).set(0.0);
+    }
 }
 
 /// Bumps [`crate::prometheus::SOURCE_RECONNECTS_TOTAL`] for `name`: called

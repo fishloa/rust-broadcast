@@ -47,6 +47,10 @@
 //!   labels `route`, for a route with DVR on: 1.0 while the route, or a program
 //!   of it, is served and not recorded because an archive could not be read
 //!   when it started, else 0.0.
+//! - `multimux_dvr_recorder_uncreatable` (`DVR_RECORDER_UNCREATABLE`) — gauge,
+//!   labels `route`, for a route with DVR on: 1.0 while the route, or a program
+//!   of it, is served and not recorded because no recorder can be created (a
+//!   directory that cannot be created, locked or listed), else 0.0.
 //! - `multimux_dvr_archive_locked_total` (`DVR_ARCHIVE_LOCKED_TOTAL`),
 //!   `multimux_dvr_gap_segments_total` (`DVR_GAP_SEGMENTS_TOTAL`) and
 //!   `multimux_dvr_predecessor_flush_failed_total`
@@ -144,6 +148,10 @@ pub(crate) const DVR_SI_ERRORS_TOTAL: &str = "multimux_dvr_si_errors_total";
 /// because a DVR archive could not be read when it started, else 0.0. Labels:
 /// `route`.
 pub(crate) const DVR_ARCHIVE_UNREADABLE: &str = "multimux_dvr_archive_unreadable";
+
+/// Gauge: 1.0 while a route, or a program of it, is served and not recorded
+/// because no DVR recorder can be created for it, else 0.0. Labels: `route`.
+pub(crate) const DVR_RECORDER_UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
 
 /// Counter: catch-up requests answered `500` because an archive period that
 /// may hold the resource could not be read (an I/O failure or a rejected
