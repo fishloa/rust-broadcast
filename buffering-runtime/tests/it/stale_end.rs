@@ -321,13 +321,13 @@ impl Source {
                 let off = if m >= self.jump.0 { self.jump.1 } else { 0 };
                 let at = m % self.looped;
                 let media = BASE + at as i64 + off;
-                let has_pcr = self.pcr > 0 && at % self.pcr == 0 && m < self.pcr_until;
+                let has_pcr = self.pcr > 0 && at.is_multiple_of(self.pcr) && m < self.pcr_until;
                 p.chunk(t, has_pcr.then_some(media));
                 for (track, period, ahead) in [
                     (VIDEO, VIDEO_PERIOD, AHEAD),
                     (AUDIO, self.audio_period, 500),
                 ] {
-                    if at % period != 0 {
+                    if !at.is_multiple_of(period) {
                         continue;
                     }
                     let mut end = media + ahead;
