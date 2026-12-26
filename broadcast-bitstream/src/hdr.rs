@@ -1,5 +1,15 @@
 //! HDR10 static metadata: the H.265 mastering display colour volume and
-//! content light level SEI messages.
+//! content light level SEI messages, and the alternative transfer
+//! characteristics message that signals HLG over another VUI transfer.
+//!
+//! - H.264 carries the same two messages with the same syntax (D.1.29, D.1.31,
+//!   payloadType 137 and 144), read by [`HdrStaticMetadata::absorb_avc_sei_nal`].
+//! - AV1: `metadata_hdr_cll()` and `metadata_hdr_mdcv()` (§5.8.3, §5.8.4) are
+//!   converted to the H.265 units by [`HdrStaticMetadata::absorb_av1_metadata_obu`].
+//! - Alternative transfer characteristics: ITU-T H.264 D.1.32 / D.2.32 and
+//!   H.265 D.2.38 / D.3.38 (payloadType 147), `preferred_transfer_characteristics`
+//!   `u(8)`; ETSI TS 101 154 V2.10.1 §5.14.4.4.2.1 (HEVC HLG10 streams carry it with
+//!   value 18).
 //!
 //! - SEI syntax: ITU-T H.265 D.2.28 (payloadType 137) and D.2.35 (payloadType
 //!   144), semantics D.3.28 / D.3.35; transcribed in
@@ -11,13 +21,16 @@
 //!   both and the box header is added by the sample-entry writer.
 
 use crate::error::Result;
+use crate::facts::TransferCharacteristics;
 use crate::findings::{Findings, ParseFinding};
 use crate::nal::{
-    HEVC_NAL_HEADER_LEN, HEVC_PREFIX_SEI_NUT, NalCodec, hevc_prefix_sei_nal, nal_unit_type,
-    sei_messages,
+    AVC_NAL_HEADER_LEN, AVC_NAL_SEI, HEVC_NAL_HEADER_LEN, HEVC_PREFIX_SEI_NUT, NalCodec,
+    hevc_prefix_sei_nal, nal_unit_type, sei_messages,
 };
 use alloc::vec::Vec;
 use broadcast_core::{Parse, Serialize};
+#[cfg(feature = "av1")]
+use isobmff::hdr_boxes::ChromaticityXy;
 use isobmff::hdr_boxes::{
     BOX_TYPE_LEN, CLLI_FOURCC, ContentLightLevel, MDCV_FOURCC, MasteringDisplayColourVolume,
 };
@@ -28,13 +41,39 @@ pub const SEI_PAYLOAD_MASTERING_DISPLAY_COLOUR_VOLUME: u32 = 137;
 /// SEI `payloadType` of `content_light_level_info` (H.265 D.2.35).
 pub const SEI_PAYLOAD_CONTENT_LIGHT_LEVEL_INFO: u32 = 144;
 
+/// SEI `payloadType` of `alternative_transfer_characteristics` (H.264 D.1.32,
+/// H.265 D.2.38).
+pub const SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS: u32 = 147;
+
+/// `mdcv` chromaticity increments across the full 0..1 range: 50000 (H.265 D.3.28).
+#[cfg(feature = "av1")]
+const CHROMATICITY_RESOLUTION: u32 = 50_000;
+/// Divisor of the half-unit added before an integer division to round it.
+#[cfg(feature = "av1")]
+const ROUNDING_DIVISOR: u64 = 2;
+/// AV1 0.16 fixed point: the value of 1.0 (§6.7.4).
+#[cfg(feature = "av1")]
+const AV1_CHROMATICITY_FULL_SCALE: u32 = 1 << 16;
+/// `mdcv` luminance increments in one cd/m2: 10000 (H.265 D.3.28).
+#[cfg(feature = "av1")]
+const LUMINANCE_UNITS_PER_CD_M2: u64 = 10_000;
+/// Fractional bits of AV1 `luminance_max`, 24.8 fixed point (§6.7.4).
+#[cfg(feature = "av1")]
+const AV1_LUMINANCE_MAX_FRACTION_BITS: u32 = 8;
+/// Fractional bits of AV1 `luminance_min`, 18.14 fixed point (§6.7.4).
+#[cfg(feature = "av1")]
+const AV1_LUMINANCE_MIN_FRACTION_BITS: u32 = 14;
+
 /// The static HDR10 metadata a video track carries: whichever of the two SEI
-/// messages were seen (the first occurrence of each is kept).
+/// messages were seen (the first occurrence of each is kept), and the
+/// `preferred_transfer_characteristics` of an alternative transfer
+/// characteristics message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct HdrStaticMetadata {
     mastering_display: Option<MasteringDisplayColourVolume>,
     content_light_level: Option<ContentLightLevel>,
+    preferred_transfer: Option<TransferCharacteristics>,
 }
 
 impl HdrStaticMetadata {
@@ -47,7 +86,35 @@ impl HdrStaticMetadata {
         Self {
             mastering_display,
             content_light_level,
+            preferred_transfer: None,
         }
+    }
+
+    /// The same metadata with the `preferred_transfer_characteristics` of an
+    /// alternative transfer characteristics SEI message.
+    #[must_use]
+    pub fn with_preferred_transfer(mut self, preferred: TransferCharacteristics) -> Self {
+        self.preferred_transfer = Some(preferred);
+        self
+    }
+
+    /// `preferred_transfer_characteristics`, when an alternative transfer
+    /// characteristics SEI message (147) was seen.
+    #[must_use]
+    pub fn preferred_transfer(&self) -> Option<TransferCharacteristics> {
+        self.preferred_transfer
+    }
+
+    /// The `transferCharacteristics` of H.264 D.2.32 / H.265 D.3.38: the
+    /// preferred value when the SEI message is present, otherwise the value
+    /// `vui` of the parameter set's colour description (`None` when neither
+    /// is signalled).
+    #[must_use]
+    pub fn effective_transfer(
+        &self,
+        vui: Option<TransferCharacteristics>,
+    ) -> Option<TransferCharacteristics> {
+        self.preferred_transfer.or(vui)
     }
 
     /// `mastering_display_colour_volume`, when signalled.
@@ -65,7 +132,9 @@ impl HdrStaticMetadata {
     /// No metadata present.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.mastering_display.is_none() && self.content_light_level.is_none()
+        self.mastering_display.is_none()
+            && self.content_light_level.is_none()
+            && self.preferred_transfer.is_none()
     }
 
     /// Fold the messages of one HEVC prefix SEI NAL unit (2-byte NAL header
@@ -77,18 +146,73 @@ impl HdrStaticMetadata {
         {
             return;
         }
-        for (payload_type, payload) in sei_messages(&nal[HEVC_NAL_HEADER_LEN..], findings) {
+        self.absorb_messages(&nal[HEVC_NAL_HEADER_LEN..], HEVC_NAL_HEADER_LEN, findings);
+    }
+
+    /// Fold the messages of one H.264 SEI NAL unit (1-byte NAL header
+    /// included) into `self`, keeping any value already present. A message
+    /// whose payload does not parse is recorded in `findings`.
+    pub fn absorb_avc_sei_nal(&mut self, nal: &[u8], findings: &mut Findings) {
+        if nal.len() <= AVC_NAL_HEADER_LEN || nal_unit_type(NalCodec::Avc, nal) != Some(AVC_NAL_SEI)
+        {
+            return;
+        }
+        self.absorb_messages(&nal[AVC_NAL_HEADER_LEN..], AVC_NAL_HEADER_LEN, findings);
+    }
+
+    /// Fold one AV1 `OBU_METADATA` payload (the bytes after the OBU header and
+    /// size field) into `self`, keeping any value already present. The AV1
+    /// fixed-point values are converted to the units of the H.265 messages and
+    /// the `mdcv` / `clli` boxes: a chromaticity `v / 65536` to increments of
+    /// 0.00002, `luminance_max` (24.8) and `luminance_min` (18.14) to
+    /// increments of 0.0001 cd/m2, each rounded half up. A value that does not
+    /// fit its `mdcv` field, and a payload that does not parse, are recorded
+    /// in `findings` and leave `self` as it was.
+    #[cfg(feature = "av1")]
+    pub fn absorb_av1_metadata_obu(&mut self, payload: &[u8], findings: &mut Findings) {
+        use crate::av1::{MetadataObu, parse_metadata_obu};
+        match parse_metadata_obu(payload) {
+            Ok(MetadataObu::HdrCll(c)) if self.content_light_level.is_none() => {
+                self.content_light_level = Some(ContentLightLevel {
+                    max_content_light_level: c.max_cll(),
+                    max_pic_average_light_level: c.max_fall(),
+                });
+            }
+            Ok(MetadataObu::HdrMdcv(m)) if self.mastering_display.is_none() => {
+                match mastering_display_from_av1(&m) {
+                    Some(value) => self.mastering_display = Some(value),
+                    None => findings.push(ParseFinding::hdr_metadata(0)),
+                }
+            }
+            Err(_) => findings.push(ParseFinding::hdr_metadata(0)),
+            Ok(_) => {}
+        }
+    }
+
+    fn absorb_messages(&mut self, body: &[u8], offset: usize, findings: &mut Findings) {
+        for (payload_type, payload) in sei_messages(body, findings) {
             match payload_type {
                 SEI_PAYLOAD_MASTERING_DISPLAY_COLOUR_VOLUME if self.mastering_display.is_none() => {
                     match MasteringDisplayColourVolume::parse(&payload) {
                         Ok(value) => self.mastering_display = Some(value),
-                        Err(_) => findings.push(ParseFinding::hdr_metadata(HEVC_NAL_HEADER_LEN)),
+                        Err(_) => findings.push(ParseFinding::hdr_metadata(offset)),
                     }
                 }
                 SEI_PAYLOAD_CONTENT_LIGHT_LEVEL_INFO if self.content_light_level.is_none() => {
                     match ContentLightLevel::parse(&payload) {
                         Ok(value) => self.content_light_level = Some(value),
-                        Err(_) => findings.push(ParseFinding::hdr_metadata(HEVC_NAL_HEADER_LEN)),
+                        Err(_) => findings.push(ParseFinding::hdr_metadata(offset)),
+                    }
+                }
+                SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS
+                    if self.preferred_transfer.is_none() =>
+                {
+                    match payload.as_slice() {
+                        [preferred] => {
+                            self.preferred_transfer =
+                                Some(TransferCharacteristics::from_wire(*preferred));
+                        }
+                        _ => findings.push(ParseFinding::hdr_metadata(offset)),
                     }
                 }
                 _ => {}
@@ -109,6 +233,12 @@ impl HdrStaticMetadata {
         }
         if let Some(c) = &self.content_light_level {
             payloads.push((SEI_PAYLOAD_CONTENT_LIGHT_LEVEL_INFO, c.try_to_bytes()?));
+        }
+        if let Some(preferred) = &self.preferred_transfer {
+            payloads.push((
+                SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS,
+                alloc::vec![preferred.code()],
+            ));
         }
         if payloads.is_empty() {
             return Ok(None);
@@ -173,6 +303,53 @@ impl HdrStaticMetadata {
         }
         (!m.is_empty()).then_some(m)
     }
+}
+
+/// AV1 0.16 chromaticity to the 0.00002 increments of H.265 D.3.28.
+#[cfg(feature = "av1")]
+fn chromaticity_from_av1((x, y): (u16, u16)) -> Option<ChromaticityXy> {
+    let convert = |v: u16| {
+        let scaled = (u64::from(v) * u64::from(CHROMATICITY_RESOLUTION)
+            + u64::from(AV1_CHROMATICITY_FULL_SCALE) / ROUNDING_DIVISOR)
+            / u64::from(AV1_CHROMATICITY_FULL_SCALE);
+        u16::try_from(scaled).ok()
+    };
+    Some(ChromaticityXy {
+        x: convert(x)?,
+        y: convert(y)?,
+    })
+}
+
+/// AV1 fixed point luminance with `fraction_bits` fractional bits to the
+/// 0.0001 cd/m2 increments of H.265 D.3.28.
+#[cfg(feature = "av1")]
+fn luminance_from_av1(value: u32, fraction_bits: u32) -> Option<u32> {
+    let one = 1u64 << fraction_bits;
+    let scaled = (u64::from(value) * LUMINANCE_UNITS_PER_CD_M2 + one / ROUNDING_DIVISOR) / one;
+    u32::try_from(scaled).ok()
+}
+
+#[cfg(feature = "av1")]
+fn mastering_display_from_av1(
+    m: &crate::av1::MasteringDisplay,
+) -> Option<MasteringDisplayColourVolume> {
+    let [first, second, third] = m.primaries();
+    Some(MasteringDisplayColourVolume {
+        display_primaries: [
+            chromaticity_from_av1(first)?,
+            chromaticity_from_av1(second)?,
+            chromaticity_from_av1(third)?,
+        ],
+        white_point: chromaticity_from_av1(m.white_point())?,
+        max_display_mastering_luminance: luminance_from_av1(
+            m.luminance_max(),
+            AV1_LUMINANCE_MAX_FRACTION_BITS,
+        )?,
+        min_display_mastering_luminance: luminance_from_av1(
+            m.luminance_min(),
+            AV1_LUMINANCE_MIN_FRACTION_BITS,
+        )?,
+    })
 }
 
 #[cfg(test)]
@@ -304,6 +481,157 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn alternative_transfer_characteristics_is_read_from_hevc_and_avc() {
+        let hevc =
+            hevc_prefix_sei_nal(&[(SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS, &[18])]);
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_hevc_sei_nal(&hevc, &mut Findings::new());
+        assert_eq!(
+            m.preferred_transfer(),
+            Some(TransferCharacteristics::AribStdB67)
+        );
+        assert!(!m.is_empty());
+
+        let avc = [AVC_NAL_SEI, 147, 1, 18, 0x80];
+        let mut a = HdrStaticMetadata::default();
+        a.absorb_avc_sei_nal(&avc, &mut Findings::new());
+        assert_eq!(
+            a.preferred_transfer(),
+            Some(TransferCharacteristics::AribStdB67)
+        );
+    }
+
+    #[test]
+    fn avc_sei_carries_the_hdr10_static_messages() {
+        let mut nal = alloc::vec![AVC_NAL_SEI, 137, 24];
+        nal.extend_from_slice(&MDCV_BODY);
+        nal.extend_from_slice(&[144, 4]);
+        nal.extend_from_slice(&CLLI_BODY);
+        nal.push(0x80);
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_avc_sei_nal(&nal, &mut Findings::new());
+        assert_eq!(
+            m.mastering_display().unwrap().try_to_bytes().unwrap(),
+            MDCV_BODY
+        );
+        assert_eq!(
+            m.content_light_level().unwrap().try_to_bytes().unwrap(),
+            CLLI_BODY
+        );
+    }
+
+    #[test]
+    fn a_damaged_avc_message_costs_only_itself() {
+        let mut nal = alloc::vec![AVC_NAL_SEI, 137, 23];
+        nal.extend_from_slice(&MDCV_BODY[..23]);
+        nal.extend_from_slice(&[144, 4]);
+        nal.extend_from_slice(&CLLI_BODY);
+        nal.push(0x80);
+        let mut findings = Findings::new();
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_avc_sei_nal(&nal, &mut findings);
+        assert!(m.mastering_display().is_none());
+        assert!(m.content_light_level().is_some());
+        assert!(!findings.is_empty());
+    }
+
+    #[cfg(feature = "av1")]
+    fn av1_metadata_obu(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut v = alloc::vec![kind];
+        v.extend_from_slice(body);
+        v.push(0x80);
+        v
+    }
+
+    /// The `mdcv` body of the real HDR10 stream above, written as AV1
+    /// fixed point, comes back as the same `mdcv` values.
+    #[cfg(feature = "av1")]
+    #[test]
+    fn av1_mastering_display_converts_to_the_mdcv_units() {
+        let reference = MasteringDisplayColourVolume::parse(&MDCV_BODY).unwrap();
+        let to_av1 = |c: u16| ((u32::from(c) * 65_536 + 25_000) / 50_000) as u16;
+        let mut body = Vec::new();
+        for p in reference.display_primaries {
+            body.extend_from_slice(&to_av1(p.x).to_be_bytes());
+            body.extend_from_slice(&to_av1(p.y).to_be_bytes());
+        }
+        body.extend_from_slice(&to_av1(reference.white_point.x).to_be_bytes());
+        body.extend_from_slice(&to_av1(reference.white_point.y).to_be_bytes());
+        body.extend_from_slice(&(1000u32 << 8).to_be_bytes());
+        body.extend_from_slice(&2u32.to_be_bytes());
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_av1_metadata_obu(&av1_metadata_obu(2, &body), &mut Findings::new());
+        assert_eq!(m.mastering_display(), Some(&reference));
+
+        let mut c = HdrStaticMetadata::default();
+        c.absorb_av1_metadata_obu(
+            &av1_metadata_obu(1, &[0x03, 0xE8, 0x01, 0x90]),
+            &mut Findings::new(),
+        );
+        assert_eq!(
+            c.content_light_level().unwrap().try_to_bytes().unwrap(),
+            CLLI_BODY
+        );
+    }
+
+    #[cfg(feature = "av1")]
+    #[test]
+    fn av1_values_that_do_not_fit_are_reported_not_clamped() {
+        let mut body = Vec::new();
+        for _ in 0..8 {
+            body.extend_from_slice(&0u16.to_be_bytes());
+        }
+        body.extend_from_slice(&u32::MAX.to_be_bytes());
+        body.extend_from_slice(&0u32.to_be_bytes());
+        let mut findings = Findings::new();
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_av1_metadata_obu(&av1_metadata_obu(2, &body), &mut findings);
+        assert!(m.mastering_display().is_none());
+        assert!(!findings.is_empty());
+
+        let mut findings = Findings::new();
+        m.absorb_av1_metadata_obu(&av1_metadata_obu(2, &[0; 5]), &mut findings);
+        assert!(!findings.is_empty());
+    }
+
+    #[test]
+    fn effective_transfer_prefers_the_sei_over_the_vui() {
+        let hlg = HdrStaticMetadata::default()
+            .with_preferred_transfer(TransferCharacteristics::AribStdB67);
+        let vui = Some(TransferCharacteristics::Bt2020_10Bit);
+        assert_eq!(
+            hlg.effective_transfer(vui),
+            Some(TransferCharacteristics::AribStdB67)
+        );
+        assert_eq!(HdrStaticMetadata::default().effective_transfer(vui), vui);
+        assert_eq!(HdrStaticMetadata::default().effective_transfer(None), None);
+    }
+
+    #[test]
+    fn a_damaged_alternative_transfer_message_costs_only_itself() {
+        let nal = hevc_prefix_sei_nal(&[
+            (SEI_PAYLOAD_ALTERNATIVE_TRANSFER_CHARACTERISTICS, &[18, 18]),
+            (SEI_PAYLOAD_CONTENT_LIGHT_LEVEL_INFO, &CLLI_BODY),
+        ]);
+        let mut findings = Findings::new();
+        let mut m = HdrStaticMetadata::default();
+        m.absorb_hevc_sei_nal(&nal, &mut findings);
+        assert_eq!(m.preferred_transfer(), None);
+        assert!(m.content_light_level().is_some());
+        assert!(!findings.is_empty());
+    }
+
+    #[test]
+    fn declarative_sei_nal_keeps_the_preferred_transfer() {
+        let m = HdrStaticMetadata::default()
+            .with_preferred_transfer(TransferCharacteristics::AribStdB67);
+        let nal = m.to_hevc_declarative_sei_nal().unwrap().unwrap();
+        let mut back = HdrStaticMetadata::default();
+        back.absorb_hevc_sei_nal(&nal, &mut Findings::new());
+        assert_eq!(back, m);
     }
 
     #[test]

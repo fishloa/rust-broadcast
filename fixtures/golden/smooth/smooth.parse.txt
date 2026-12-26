@@ -8,6 +8,7 @@ SmoothManifest {
     is_live: false,
     look_ahead_fragment_count: None,
     dvr_window_length: None,
+    extra_attributes: [],
     protection: None,
     streams: [
         StreamIndex {
@@ -23,6 +24,13 @@ SmoothManifest {
             quality_levels: Some(
                 1,
             ),
+            width: None,
+            height: None,
+            display_width: None,
+            display_height: None,
+            parent_stream: None,
+            manifest_output: None,
+            extra_attributes: [],
             url: "QualityLevels({bitrate})/Fragments(video={start time})",
             qualities: [
                 QualityLevel {
@@ -79,6 +87,8 @@ SmoothManifest {
                     bits_per_sample: None,
                     packet_size: None,
                     audio_tag: None,
+                    nal_unit_length_field: None,
+                    extra_attributes: [],
                     custom_attributes: [],
                 },
             ],
@@ -120,6 +130,13 @@ SmoothManifest {
             quality_levels: Some(
                 1,
             ),
+            width: None,
+            height: None,
+            display_width: None,
+            display_height: None,
+            parent_stream: None,
+            manifest_output: None,
+            extra_attributes: [],
             url: "QualityLevels({bitrate})/Fragments(audio={start time})",
             qualities: [
                 QualityLevel {
@@ -145,6 +162,8 @@ SmoothManifest {
                     audio_tag: Some(
                         255,
                     ),
+                    nal_unit_length_field: None,
+                    extra_attributes: [],
                     custom_attributes: [],
                 },
             ],

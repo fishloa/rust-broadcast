@@ -83,6 +83,7 @@ pub struct VvcColourDescription {
     colour_primaries: u8,
     transfer_characteristics: u8,
     matrix_coeffs: u8,
+    full_range: bool,
 }
 
 #[cfg(feature = "vvc")]
@@ -99,7 +100,23 @@ impl VvcColourDescription {
             colour_primaries,
             transfer_characteristics,
             matrix_coeffs,
+            full_range: false,
         }
+    }
+
+    /// The same description with `vui_full_range_flag` set to `full_range`.
+    #[must_use]
+    pub fn with_full_range(mut self, full_range: bool) -> Self {
+        self.full_range = full_range;
+        self
+    }
+
+    /// `vui_full_range_flag`: the black level and range of the luma and chroma
+    /// signals are those of full range rather than narrow range. Read next to
+    /// the colour description; absent that block the flag is inferred 0
+    /// (H.266 §7.4.3.2 inference list).
+    pub fn full_range(&self) -> bool {
+        self.full_range
     }
 
     /// `vui_colour_primaries` wire value (H.273 Table 2).
@@ -116,6 +133,91 @@ impl VvcColourDescription {
     pub fn matrix_coeffs(&self) -> u8 {
         self.matrix_coeffs
     }
+}
+
+/// `vui_aspect_ratio_idc` and, for the extended value, `vui_sar_width` and
+/// `vui_sar_height` of the VUI payload, as signalled. The table that gives the
+/// other `idc` values a ratio belongs to H.274, which is not held; the value is
+/// kept as the wire code and never interpreted here.
+#[cfg(feature = "vvc")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VvcAspectRatio {
+    idc: u8,
+    extended_sar: Option<(u16, u16)>,
+}
+
+#[cfg(feature = "vvc")]
+impl VvcAspectRatio {
+    /// `vui_aspect_ratio_idc`.
+    pub fn idc(&self) -> u8 {
+        self.idc
+    }
+
+    /// `(vui_sar_width, vui_sar_height)`, present when `idc` is 255.
+    pub fn extended_sar(&self) -> Option<(u16, u16)> {
+        self.extended_sar
+    }
+}
+
+/// The clock of `general_timing_hrd_parameters()` and the picture interval of
+/// the highest sub-layer in `ols_timing_hrd_parameters()` (H.266 §7.3.5.1,
+/// §7.3.5.2, semantics §7.4.6.1, §7.4.6.2).
+#[cfg(feature = "vvc")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VvcTiming {
+    num_units_in_tick: u32,
+    time_scale: u32,
+    elemental_duration_in_tc: Option<u32>,
+}
+
+#[cfg(feature = "vvc")]
+impl VvcTiming {
+    /// `num_units_in_tick`.
+    pub fn num_units_in_tick(&self) -> u32 {
+        self.num_units_in_tick
+    }
+
+    /// `time_scale`: clock frequency in Hz.
+    pub fn time_scale(&self) -> u32 {
+        self.time_scale
+    }
+
+    /// `elemental_duration_in_tc_minus1 + 1` of the highest sub-layer, the
+    /// distance in clock ticks between the HRD output times of consecutive
+    /// pictures; `None` unless `fixed_pic_rate_within_cvs_flag` is 1 there.
+    pub fn elemental_duration_in_tc(&self) -> Option<u32> {
+        self.elemental_duration_in_tc
+    }
+
+    /// Pictures per second of the highest sub-layer as an exact fraction in
+    /// lowest terms: `time_scale / (num_units_in_tick * elemental_duration)`
+    /// (the clock tick is `num_units_in_tick / time_scale` seconds, §7.4.6.1).
+    /// A picture is a field when `sps_field_seq_flag` is 1. `None` when the
+    /// picture interval is not fixed or the fraction does not fit `u32`.
+    pub fn picture_rate(&self) -> Option<(u32, u32)> {
+        let duration =
+            u64::from(self.num_units_in_tick) * u64::from(self.elemental_duration_in_tc?);
+        let numerator = u64::from(self.time_scale);
+        if numerator == 0 || duration == 0 {
+            return None;
+        }
+        let divisor = gcd(numerator, duration);
+        Some((
+            u32::try_from(numerator / divisor).ok()?,
+            u32::try_from(duration / divisor).ok()?,
+        ))
+    }
+}
+
+#[cfg(feature = "vvc")]
+fn gcd(a: u64, b: u64) -> u64 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// Decoded fields from an H.266/VVC sequence parameter set (subset needed by
@@ -139,6 +241,8 @@ pub struct VvcSpsInfo {
     ptl: Option<VvcPtl>,
     field_seq_flag: Option<bool>,
     colour: Option<VvcColourDescription>,
+    timing: Option<VvcTiming>,
+    vui_aspect_ratio: Option<VvcAspectRatio>,
     vui_progressive_source_flag: Option<bool>,
     vui_interlaced_source_flag: Option<bool>,
     vui_non_packed_constraint_flag: Option<bool>,
@@ -146,6 +250,19 @@ pub struct VvcSpsInfo {
 
 #[cfg(feature = "vvc")]
 impl VvcSpsInfo {
+    /// The HRD clock and picture interval (H.266 §7.3.5.1, §7.3.5.2), present
+    /// when `sps_timing_hrd_params_present_flag` is 1 and the HRD walk
+    /// succeeded.
+    pub fn timing(&self) -> Option<VvcTiming> {
+        self.timing
+    }
+
+    /// The VUI payload's aspect ratio code, `None` when the SPS has no VUI
+    /// payload or `vui_aspect_ratio_info_present_flag` is 0.
+    pub fn vui_aspect_ratio(&self) -> Option<VvcAspectRatio> {
+        self.vui_aspect_ratio
+    }
+
     /// `sps_max_sublayers_minus1` (3 bits).
     pub fn max_sublayers_minus1(&self) -> u8 {
         self.max_sublayers_minus1
@@ -394,6 +511,8 @@ fn vvc_display_size(
 struct VvcSpsTail {
     field_seq_flag: Option<bool>,
     colour: Option<VvcColourDescription>,
+    timing: Option<VvcTiming>,
+    vui_aspect_ratio: Option<VvcAspectRatio>,
     vui_progressive_source_flag: Option<bool>,
     vui_interlaced_source_flag: Option<bool>,
     vui_non_packed_constraint_flag: Option<bool>,
@@ -520,7 +639,12 @@ fn vvc_sps_tail(r: &mut BitReader, ctx: &VvcSpsTailContext, tail: &mut VvcSpsTai
         // loops `i = firstSubLayer; i <= MaxSubLayersVal` (§7.3.2.4 supplies
         // `sps_max_sublayers_minus1` as `MaxSubLayersVal` and starts at 0 when
         // the sub-layer CPB data is present).
-        skip_ols_timing_hrd(r, first, ctx.sps_max_sublayers_minus1, &general)?;
+        let elemental = skip_ols_timing_hrd(r, first, ctx.sps_max_sublayers_minus1, &general)?;
+        tail.timing = Some(VvcTiming {
+            num_units_in_tick: general.num_units_in_tick,
+            time_scale: general.time_scale,
+            elemental_duration_in_tc: elemental,
+        });
     }
     tail.field_seq_flag = Some(r.read_flag("sps_field_seq_flag")?);
     let vui = r.read_flag("sps_vui_parameters_present_flag")?;
@@ -546,6 +670,8 @@ fn vvc_sps_tail(r: &mut BitReader, ctx: &VvcSpsTailContext, tail: &mut VvcSpsTai
 #[cfg(feature = "vvc")]
 #[derive(Debug, Clone, Copy, Default)]
 struct VvcHrdCaps {
+    num_units_in_tick: u32,
+    time_scale: u32,
     nal_hrd: bool,
     vcl_hrd: bool,
     du_hrd: bool,
@@ -554,11 +680,13 @@ struct VvcHrdCaps {
 
 #[cfg(feature = "vvc")]
 fn read_general_timing_hrd(r: &mut BitReader) -> Result<VvcHrdCaps> {
-    let _ = r.read_bits(u32::BITS as usize, "num_units_in_tick")?;
-    let _ = r.read_bits(u32::BITS as usize, "time_scale")?;
+    let num_units_in_tick = r.read_bits(u32::BITS as usize, "num_units_in_tick")? as u32;
+    let time_scale = r.read_bits(u32::BITS as usize, "time_scale")? as u32;
     let nal_hrd = r.read_flag("general_nal_hrd_params_present_flag")?;
     let vcl_hrd = r.read_flag("general_vcl_hrd_params_present_flag")?;
     let mut caps = VvcHrdCaps {
+        num_units_in_tick,
+        time_scale,
         nal_hrd,
         vcl_hrd,
         ..VvcHrdCaps::default()
@@ -615,7 +743,8 @@ fn skip_ols_timing_hrd(
     first_sub_layer: u8,
     max_sub_layers_minus1: u8,
     caps: &VvcHrdCaps,
-) -> Result<()> {
+) -> Result<Option<u32>> {
+    let mut highest_elemental = None;
     for _ in first_sub_layer..=max_sub_layers_minus1 {
         let fixed_general = r.read_flag("fixed_pic_rate_general_flag")?;
         let fixed_within = if fixed_general {
@@ -623,8 +752,10 @@ fn skip_ols_timing_hrd(
         } else {
             r.read_flag("fixed_pic_rate_within_cvs_flag")?
         };
+        highest_elemental = None;
         if fixed_within {
-            let _ = r.read_ue("elemental_duration_in_tc_minus1")?;
+            let minus1 = r.read_ue("elemental_duration_in_tc_minus1")?;
+            highest_elemental = u32::try_from(minus1).ok().and_then(|m| m.checked_add(1));
         } else if (caps.nal_hrd || caps.vcl_hrd) && caps.cpb_cnt_minus1 == 0 {
             let _ = r.read_flag("low_delay_hrd_flag")?;
         }
@@ -635,7 +766,7 @@ fn skip_ols_timing_hrd(
             skip_sublayer_hrd(r, caps)?;
         }
     }
-    Ok(())
+    Ok(highest_elemental)
 }
 
 /// Walk the SPS coding-tool flags from `sps_log2_min_luma_coding_block_size_minus2`
@@ -917,18 +1048,27 @@ fn decode_vvc_vui_payload(
     let vui_interlaced_source_flag = r.read_flag("vui_interlaced_source_flag")?;
     let vui_non_packed_constraint_flag = r.read_flag("vui_non_packed_constraint_flag")?;
     let _ = r.read_flag("vui_non_projected_constraint_flag")?;
+    let mut aspect_ratio = None;
     if r.read_flag("vui_aspect_ratio_info_present_flag")? {
         let _ = r.read_flag("vui_aspect_ratio_constant_flag")?;
-        if r.read_bits(u8::BITS as usize, "vui_aspect_ratio_idc")? == VVC_ASPECT_RATIO_EXTENDED_IDC
-        {
-            let _ = r.read_bits(u16::BITS as usize, "vui_sar_width")?;
-            let _ = r.read_bits(u16::BITS as usize, "vui_sar_height")?;
-        }
+        let idc = r.read_bits(u8::BITS as usize, "vui_aspect_ratio_idc")?;
+        let sar = if idc == VVC_ASPECT_RATIO_EXTENDED_IDC {
+            let width = r.read_bits(u16::BITS as usize, "vui_sar_width")? as u16;
+            let height = r.read_bits(u16::BITS as usize, "vui_sar_height")? as u16;
+            Some((width, height))
+        } else {
+            None
+        };
+        aspect_ratio = Some(VvcAspectRatio {
+            idc: idc as u8,
+            extended_sar: sar,
+        });
     }
     if r.read_flag("vui_overscan_info_present_flag")? {
         let _ = r.read_flag("vui_overscan_appropriate_flag")?;
     }
     let mut colour = None;
+    let mut full_range = false;
     if r.read_flag("vui_colour_description_present_flag")? {
         colour = Some(VvcColourDescription {
             colour_primaries: r.read_bits(u8::BITS as usize, "vui_colour_primaries")? as u8,
@@ -936,8 +1076,9 @@ fn decode_vvc_vui_payload(
                 .read_bits(u8::BITS as usize, "vui_transfer_characteristics")?
                 as u8,
             matrix_coeffs: r.read_bits(u8::BITS as usize, "vui_matrix_coeffs")? as u8,
+            full_range: false,
         });
-        let _ = r.read_flag("vui_full_range_flag")?;
+        full_range = r.read_flag("vui_full_range_flag")?;
     }
     if r.read_flag("vui_chroma_loc_info_present_flag")? {
         if vui_progressive_source_flag && !vui_interlaced_source_flag {
@@ -960,7 +1101,8 @@ fn decode_vvc_vui_payload(
         let _ = r.read_bits(step, "vui_payload")?;
         rest -= step;
     }
-    tail.colour = colour;
+    tail.colour = colour.map(|c| c.with_full_range(full_range));
+    tail.vui_aspect_ratio = aspect_ratio;
     tail.vui_progressive_source_flag = Some(vui_progressive_source_flag);
     tail.vui_interlaced_source_flag = Some(vui_interlaced_source_flag);
     tail.vui_non_packed_constraint_flag = Some(vui_non_packed_constraint_flag);
@@ -1003,6 +1145,8 @@ fn build_vvc_sps_info(
         ptl,
         field_seq_flag: tail.field_seq_flag,
         colour: tail.colour,
+        timing: tail.timing,
+        vui_aspect_ratio: tail.vui_aspect_ratio,
         vui_progressive_source_flag: tail.vui_progressive_source_flag,
         vui_interlaced_source_flag: tail.vui_interlaced_source_flag,
         vui_non_packed_constraint_flag: tail.vui_non_packed_constraint_flag,
