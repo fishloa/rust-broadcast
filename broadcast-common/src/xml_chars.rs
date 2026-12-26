@@ -307,7 +307,8 @@ const XML_MAX_ATTRIBUTES_HEADEND: usize = 512;
 /// use.
 const XML_MAX_NAMESPACE_RATIO_EMBEDDED: usize = 32;
 /// Device, Server and Headend: the same document in a namespace of 256 bytes,
-/// or one that keeps ten vendor declarations with every 8-byte attribute.
+/// or a TTML document that keeps fifteen vendor declarations (about 100 bytes
+/// each) with every 24-byte element or attribute.
 const XML_MAX_NAMESPACE_RATIO: usize = 64;
 
 /// Hostile-input bounds for a document read from a server the caller does not
@@ -325,8 +326,9 @@ pub struct XmlLimits {
     pub max_attribute_bytes: usize,
     /// Most attributes on one element.
     pub max_attributes: usize,
-    /// Most bytes of namespace declarations (URIs, and prefixes where they are
-    /// kept) copied into the result, as a multiple of the document's length. A
+    /// Most bytes of namespace declarations copied into the result (URIs, and
+    /// whole declarations where a reader keeps them), as a multiple of the
+    /// document's length. A
     /// reader that owns the URI of every element and attribute would otherwise
     /// hold one long declaration once for each name in its scope.
     pub max_namespace_ratio: usize,

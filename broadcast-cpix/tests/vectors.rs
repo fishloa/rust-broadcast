@@ -1113,3 +1113,33 @@ fn an_attested_unsigned_document_decrypts() {
         .expect("explicit trusted transport admits the document");
     assert_eq!(keys.len(), d.content_keys().len());
 }
+
+#[test]
+fn unknown_filters_keep_recognised_namespaces_and_bound_the_others() {
+    let doc = |uri: &str, filters: &str| {
+        format!(
+            r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:ds="{NS_DS}" xmlns:x="{uri}"><ContentKeyUsageRuleList><ContentKeyUsageRule kid="0fc0ab4c-1c3e-4e5b-8b57-6f1c3a7e9d01">{filters}</ContentKeyUsageRule></ContentKeyUsageRuleList></CPIX>"#
+        )
+    };
+    let parsed = broadcast_cpix::parse_str(
+        &doc("urn:x", r#"<New/><ds:New x:a="1"/><x:New ds:a="1"/>"#),
+        &limits(),
+    )
+    .unwrap();
+    let filters = &parsed.usage_rules()[0].unknown_filters;
+    let namespaces: Vec<_> = filters.iter().map(|f| f.namespace_uri()).collect();
+    assert_eq!(
+        namespaces,
+        [Some("urn:dashif:org:cpix"), Some(NS_DS), Some("urn:x")]
+    );
+    let xml = parsed.to_xml().unwrap();
+    assert_eq!(parse(xml.as_ref(), &limits()).unwrap(), parsed);
+
+    let hostile = doc(&"u".repeat(20_000), &"<x:a/>".repeat(3_000));
+    match broadcast_cpix::parse_str(&hostile, &limits()) {
+        Err(broadcast_cpix::Error::Xml(broadcast_common::xml::XmlError::Limit(e))) => {
+            assert_eq!(e.what, "namespace_bytes");
+        }
+        other => panic!("expected the namespace bound, got {other:?}"),
+    }
+}

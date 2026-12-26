@@ -75,3 +75,23 @@ fn committed_ttml_fixture_round_trips_under_the_embedded_preset() {
         .expect("a real TTML fixture flattens under the Embedded preset");
     assert!(!flat.paragraphs.is_empty());
 }
+
+#[test]
+fn namespace_text_copied_into_the_model_is_bounded_by_the_document() {
+    let doc = |children: usize| {
+        format!(
+            r#"<tt xmlns="{NS_TT}" xmlns:v="urn:vendor:{}"><body><div>{}</div></body></tt>"#,
+            "u".repeat(2000),
+            r#"<v:a v:b="1"/>"#.repeat(children)
+        )
+    };
+    let limits = crate::test_limits().with_max_namespace_ratio(8);
+    let parsed = Document::parse_str(&doc(2), limits).expect("a few copies are inside the bound");
+    let div = &parsed.tt.body.as_ref().expect("body").divs[0];
+    assert_eq!(div.unknown_children.len(), 2);
+
+    match Document::parse_str(&doc(100), limits) {
+        Err(Error::TooLarge(e)) => assert_eq!(e.what, "namespace_bytes"),
+        other => panic!("expected the namespace bound, got {other:?}"),
+    }
+}

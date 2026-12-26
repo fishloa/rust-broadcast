@@ -116,7 +116,10 @@ fn capture_scoped_namespaces(node: &StartTag) -> Option<Vec<(String, String)>> {
                 && !KNOWN_FOREIGN_NAMESPACES.iter().any(|(_, ku)| *ku == u)
         })
         .collect();
-    let copied = decls.iter().map(|b| b.prefix.len() + b.uri.len()).sum();
+    let copied = decls
+        .iter()
+        .map(|b| size_of::<(String, String)>() + b.prefix.len() + b.uri.len())
+        .sum();
     if decls.is_empty() || !node.admit_namespace(copied) {
         return None;
     }

@@ -4319,6 +4319,7 @@ dependencies = [
  "broadcast-client",
  "broadcast-common",
  "broadcast-core",
+ "broadcast-cpix",
  "broadcast-dash",
  "broadcast-hls",
  "broadcast-matroska",
@@ -4328,6 +4329,7 @@ dependencies = [
  "bytes",
  "container-probe",
  "dash-runtime",
+ "dvb-mabr",
  "dvb-si",
  "hls-runtime",
  "isobmff",
@@ -4344,6 +4346,7 @@ dependencies = [
  "test-alloc",
  "test-fixtures",
  "transmux",
+ "ttml-subtitle",
  "url",
 ]
 
