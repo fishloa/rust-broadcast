@@ -282,8 +282,8 @@ Lockstep patch alongside `dvb-si` 10.0.1; no source changes in this crate.
   `continuity_counter` on a PID as a legal duplicate — it never compared
   payload bytes. ISO/IEC 13818-1:2023 §2.4.3.3 makes a duplicate a copy of
   the original packet byte for byte, allowing only its PCR fields to carry
-  a freshly encoded valid value, so a same-CC repeat is legal only when it
-  is byte-identical to its predecessor apart from a re-encoded PCR field. Any
+  a freshly encoded valid value, so a same-CC repeat is legal only when the
+  original and the copy differ in nothing but a re-encoded PCR field. Any
   other same-CC repeat is a genuine continuity fault that was previously
   silent.
   - **Behaviour change**: a stream this monitor previously reported clean

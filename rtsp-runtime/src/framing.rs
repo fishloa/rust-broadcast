@@ -5,8 +5,8 @@
 //! *before* the terminator, whatever shape they have, and (b)
 //! `rtsp_types::Message::parse` runs once per message instead of once per
 //! read. A line ends in CRLF, a lone LF or a lone CR (RFC 2326 section 4,
-//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`: a receiver must
-//! accept a bare CR or LF as a line terminator too);
+//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`: receivers should be
+//! ready to read a bare CR or LF as a line terminator too);
 //! `rtsp_types` parses only CRLF, so a head that uses another terminator is
 //! rewritten to CRLF here, inside the same cap, before it reaches the parser.
 //! All header and body interpretation stays in `rtsp_types`.

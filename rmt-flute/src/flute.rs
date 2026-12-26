@@ -4,8 +4,8 @@
 //! fixed-length LCT header extensions — **EXT_FDT** (HET 192) and **EXT_CENC**
 //! (HET 193) — and the **TOI = 0** convention for carrying FDT Instances.
 //!
-//! ⚠ The FDT Instance body itself is an **XML document**, out of scope for
-//! this binary crate (RFC 6726 §3.4.2): it rides as the encoding-symbol payload
+//! ⚠ The FDT Instance body itself is an **XML document** and this binary
+//! crate does not cover it (RFC 6726 §3.4.2): it rides as the encoding-symbol payload
 //! after the FEC Payload ID. This module covers only the binary LCT/ALC framing
 //! extensions; expose the payload bytes and parse the XML in a separate layer.
 
