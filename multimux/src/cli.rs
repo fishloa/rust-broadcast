@@ -133,6 +133,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     };
     for url in &cli.srt_push {
         out.push(OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: crate::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
@@ -141,6 +142,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     }
     for url in &cli.rtmp_push {
         out.push(OutputKind::RtmpPush {
+            tls: Default::default(),
             url: url.clone(),
             format: None,
             reconnect: None,
@@ -237,6 +239,7 @@ fn init_tracing() {
 /// The program: parses the command line, runs the origin until it is told to stop.
 #[tokio::main]
 pub async fn main() {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     init_tracing();
     if let Err(e) = run().await {
         eprintln!("error: {e}");

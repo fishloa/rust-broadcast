@@ -39,7 +39,7 @@ assert!(matches!(config.routes[0].input, InputSpec::Rtsp { .. }));
 - Serve an RTSP source to HTTP outputs? `Source`, `Server`, `examples/serve_rtsp.rs`.
 - Serve many inputs and outputs from one JSON file? `ServeRequest`, `examples/multi-output.json` (loaded by `examples/load_config.rs`).
 - Add an input, output or auth scheme from another crate? `SchemeRegistry`, `InputFactory`, `examples/custom_scheme.rs`.
-- Push a trunk to a remote RTMP/RTSP/SRT server, or MPEG-2 TS over UDP/RTP to a `udp://`/`rtp://` destination (`udp_push`, PCR-paced)? `push::PushTransport`, `examples/broadcast-origin.json`.
+- Push a trunk to a remote RTMP, RTSP or SRT server, encrypted with `rtmps://`, `rtsps://` or an SRT `passphrase`, or MPEG-2 TS over UDP/RTP to a `udp://`/`rtp://` destination (`udp_push`, PCR-paced)? `push::PushTransport`, `examples/broadcast-origin.json`.
 - Receive or send DASH-IF Live Media Ingest? Inputs `dashif_ingest` (Interface-1) and `dashif_interface2`, outputs `dashif_cmaf_push` (Interface-1) and `dashif_push` (Interface-2); see [docs/COVERAGE.md](docs/COVERAGE.md#dash-if-live-media-ingest).
 - Cap one client's share of the request pool? `max_concurrent_requests_per_ip` (opt-in; set it when viewers reach the origin directly), see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
 - Decide when a client that stops reading is disconnected? `idle_write_timeout_secs`, see the security defaults in [docs/COVERAGE.md](docs/COVERAGE.md#security-defaults).
@@ -59,7 +59,7 @@ All four are on by default, so `cargo install multimux` gives the whole program.
 | Feature | Adds |
 |---|---|
 | `cli` | the `multimux` program: command line and logging subscriber (`clap`, `tracing-subscriber`) |
-| `tls` | `rtsps://` sources and push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them |
+| `tls` | `rtsps://` sources, `rtsps://` and `rtmps://` push targets, with a private CA (`ca_certificate_pem_file`) and a client certificate (`client_certificate`) where the server needs them |
 | `whip` | the WHIP input (WebRTC ingest) |
 | `whep` | the WHEP output (WebRTC playback) |
 

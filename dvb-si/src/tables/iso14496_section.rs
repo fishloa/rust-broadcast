@@ -1,4 +1,4 @@
-//! `ISO_IEC_14496_section()` — Rec. ITU-T H.222.0 (08/2023) | ISO/IEC
+//! ISO/IEC 14496 section — Rec. ITU-T H.222.0 (08/2023) | ISO/IEC
 //! 13818-1:2023 §2.11.3.8, Table 2-153 (table_id 0x04 scene description, 0x05
 //! object descriptor, 0x08 other ISO/IEC 14496 streams); syntax in
 //! `private/specs-verified/dvb/dvb-si/tables/iso_13818_1/2-153-2-158-2-162-sections-14496-metadata-green.md`.
@@ -6,8 +6,8 @@
 //! The header (`table_id_extension`, version, section numbers) is typed. The
 //! payload is one of `SL_Packet()` / `M4MuxPacket()`s / reserved bytes
 //! depending on the descriptors of the *carrying PMT* (out of band) and on
-//! ISO/IEC 14496-1 (not vendored), so it is carried as one opaque byte run,
-//! by design.
+//! ISO/IEC 14496-1 (held; not typed yet, #5273), so it is carried as one
+//! opaque byte run.
 
 use crate::error::{Error, Result};
 use broadcast_core::len::{need_in, need_out};
@@ -49,7 +49,7 @@ pub struct Iso14496Section<'a> {
     /// `last_section_number`.
     pub last_section_number: u8,
     /// `SL_Packet()` / `M4MuxPacket()`s / `reserved` bytes up to the CRC
-    /// (opaque: depends on the PMT and on ISO/IEC 14496-1, not vendored).
+    /// (opaque: depends on the PMT and on ISO/IEC 14496-1; not typed yet, #5273).
     pub payload: &'a [u8],
     /// Header bit fields (`private_indicator`, the two `reserved(2)`; default
     /// [`SectionBits::psi`](super::SectionBits::psi)).

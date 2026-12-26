@@ -19,7 +19,7 @@ _Released 2026-12-04._
 
 ### New crate boundaries
 
-`traits`, `len`, `bits`, `error`, `reserved`, `timescale`, `cenc`, `wire` and `impl_spec_display!` moved to `broadcast-core`; `stage` and `units` moved there as well. The runtime and HTTP modules moved to `broadcast-net`. Nothing is re-exported from either crate. See `docs/MIGRATION-UNRELEASED.md` sections 3 and 7.
+`traits`, `len`, `bits`, `error`, `reserved`, `timescale`, `cenc`, `wire` and `impl_spec_display!` moved to `broadcast-core`; `stage` and `units` moved there as well. The runtime and HTTP modules moved to `broadcast-net`. Nothing is re-exported from either crate. See `docs/history/MIGRATION-2026-12.md` sections 3 and 7.
 
 ```rust
 // before

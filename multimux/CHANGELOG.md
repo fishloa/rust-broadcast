@@ -7,7 +7,7 @@
 - **For embedders: the default features are now `cli`, `tls`, `whip` and `whep`** (were `tls`). `cargo install multimux` installs the `multimux` program, WebRTC and TLS included; it replaces `cargo install multimux-cli`. A crate that embeds the library takes `default-features = false` and names the features it needs (`features = ["tls"]` is the former default and pulls no program dependency and no WebRTC). The program's code moved here from `multimux-cli`, behind the new feature `cli` (`clap`, `tracing-subscriber`).
 ### Added
 
-- The `multimux` program (feature `cli`, #5274).
+- The `multimux` program (feature `cli`, #5274). A closed output pipe ends it quietly with success instead of panicking (#5277); `--rtmp-push rtmps://...` runs over TLS with the server's certificate verified (#5248).
 - A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 
@@ -17,8 +17,10 @@
 
 ### Changed
 
-- Breaking: `InputSpec::Rtsp` and `OutputKind::RtspPush` have a new field `tls: RtspTlsSpec` (#5254); `tls: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
-- **For operators: a configuration with one of these no longer loads** (#5243): a key multimux does not know, in any object; an SRT passphrase, which was never used; an `rtmp_push` output to an `rtmps://` target; `username`/`password` together with `bearer_token` in one `auth`; a key beside a plug-in's `params`. The message names the key and its place. Check a file before the upgrade, or keep the old version at hand.
+- Breaking: `InputSpec::Rtsp`, `OutputKind::RtspPush` and `OutputKind::RtmpPush` have a new field `tls: TlsClientSpec` (#5254, #5248); `tls: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
+- Breaking: `InputSpec::Srt` and `OutputKind::SrtPush` have a new field `encryption: SrtEncryptionSpec` (#5248); `encryption: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
+- **For operators: a `passphrase` on an `srt` input or `srt_push` output now encrypts** (#5248). It was ignored, and the stream travelled in clear; with this version the other end must have the same passphrase, or the connection is refused.
+- **For operators: a configuration with one of these no longer loads** (#5243): a key multimux does not know, in any object; an SRT passphrase that is shorter than 10 or longer than 79 bytes; an `rtmps://` target in a build without the `tls` feature; `username`/`password` together with `bearer_token` in one `auth`; a key beside a plug-in's `params`. The message names the key and its place. Check a file before the upgrade, or keep the old version at hand.
 - A `damage_policy` disposition is written `"report"` or `"fail"`, as the documentation always said; only `"Report"` and `"Fail"` were accepted, and they still are (#5243). `DispositionConfig::name` and its `Display` give the lowercase form.
 - The DASH-IF Interface 2 listener logs a warning when it refuses an object over `max_object_bytes` (#5228); the answer stays `400`, which ingest v1.3 §5.3 item 5e makes mandatory for every case it does not name. WHIP and WHEP answer `413` over `signalling.max_body_bytes` for a streamed or `gzip`-labelled body too (nothing is decompressed there), now pinned by tests.
 - An RTMP ingest route hands its own timeouts to the server it binds (#5217); it built it with the defaults whatever the route was configured with. With the default configuration nothing changes (`ingest_read_timeout_secs` 30 s, handshake 10 s and write 10 s are the defaults it used; `connect` is not used by a server). An operator with a configured `ingest_read_timeout_secs` will notice: it now applies to a publishing session and is restarted only by media bytes (a frame still arriving included), so a publisher that sends only pings or unsupported messages (Data AMF3, shared objects, unknown types) after its media loses its session slot after that time instead of after 30 s or never, and **a publisher paused for longer than `ingest_read_timeout_secs` with its connection still open is dropped and has to reconnect**. A value above 30 s is now honoured; it was cut at 30 s.
@@ -30,7 +32,8 @@
 ### Added
 
 - Every push output shows while it runs (#5236): `multimux_push_output_state{route,kind,output,state}` (one series per state: `connecting`, `live`, `backing_off`, `refused`, `given_up`; `1` for the current one) and the counters `multimux_push_output_units_sent_total`, `..._units_dropped_total`, `..._bytes_sent_total` and `..._reconnects_total` (`route`, `kind`, `output`), for the SRT, RTMP, RTSP, UDP/RTP and both DASH-IF pushes. `output` is the output's position in the route's `outputs`, so the series are bounded by the configuration and hold no URL, host, path or key. The admin route status has the same as `push_outputs` (state, counts and `last_error`, scrubbed of the destination's secrets). A removed or replaced output's state series read `0`. `/readyz` is unchanged. `RouteStatus::push_outputs` and `PushOutputReport` are new.
-- `ca_certificate_pem_file` and `client_certificate` on an `rtsp` input and an `rtsp_push` output with an `rtsps://` URL (#5254): the server is verified against a private CA instead of the system's trust store, and is given a client certificate when it asks for one. The files are checked with the configuration, confined by `admin.allowed_roots`, and read again for each connection. `RtspTlsSpec`, `RtspRoute::with_tls`, `RtspTransportConfig::with_tls`. There is no key that turns the verification off.
+- SRT encryption (#5248): `passphrase` (10 to 79 bytes) and `pbkeylen` (16, the default, 24 or 32) on an `srt` input, listener or caller, and on an `srt_push` output, with AES-128, AES-192 or AES-256 and key refresh during the connection, tested both ways against `srt-live-transmit`. A listener with a passphrase refuses a caller that does not encrypt or has another passphrase, and logs it (the first at once, then one line every 10 s); a caller or push with one sends nothing to a peer without it; without a passphrase a peer that encrypts is refused. An encrypted connection drops packets sent in the clear and counts them as damage. A listener with a passphrase needs no `allow_open_ingest`. A `passphrase` in an address is refused with the key it belongs in. It never appears in the log, an error, the metrics or the admin API, whose answers show `***`. `SrtEncryptionSpec`, `SrtRoute::with_encryption`, `SrtTransportConfig::with_encryption`.
+- `ca_certificate_pem_file` and `client_certificate` on an `rtsp` input and an `rtsp_push` output with an `rtsps://` URL, and on an `rtmp_push` output with an `rtmps://` URL (#5254, #5248): the server is verified against a private CA instead of the system's trust store, and is given a client certificate when it asks for one. The files are checked with the configuration, confined by `admin.allowed_roots`, and read again for each connection. `TlsClientSpec`, `RtspRoute::with_tls`, `RtspTransportConfig::with_tls`. There is no key that turns the verification off.
 - `RouteHandle::recording_error`, `recording_error` in the admin API's route status, the `multimux_dvr_archive_unreadable{route}` gauge and a line in the body of `/readyz` say that a route is served and not recorded because its DVR archive could not be read (#5225).
 - An HLS, DASH or Smooth pull logs why its requests fail (#5228): one warning for each cause (`content_encoding`, `server_refused`, `not_found`, every non-fatal session error such as a failed playlist, segment, key or init fetch or an unreadable manifest) until media flows again. These retried failures used to leave no log line at all, so a route sat at 503 with nothing to read. A pull to a server that answers in `gzip` names the encoding (TS over HTTP fails the attempt with `... the server answered with Content-Encoding gzip`). The pulls ask for `Accept-Encoding: identity`; reqwest is built without decompression.
 - `signalling_establish_timeout_secs` (config, default 15 s; `SignallingLimits::establish_timeout`, `with_establish_timeout`): how long a WHIP or WHEP session may take from its `201` to a completed DTLS handshake before it ends (#5184). Offers nobody followed up held every slot for 30 s: 64 small requests filled a WHEP output, 16 a WHIP input. The default leaves room for a slow mobile network, three lost DTLS flights in a row included.
@@ -51,9 +54,12 @@
 - With `admin.allowed_roots`, a path in a directory that does not exist yet inside a root (a disk that is not mounted) no longer stops the start; the route retries (#5225). A link to a missing target is judged by where it leads.
 - A DVR route's archives are pruned to their retention limits after they were all read, so a damaged one is not pruned (#5225).
 - A session that a reconnect replaced is freed (#5246). RTMP and WHIP publishers, and pulls started again by the supervisor, bind a new session each time; when they did so before a full window of new segments was cut, every old session stayed in memory in a chain: 8 MB for each reconnect of a 4 Mbit/s stream every 10 s, without end. An old session now stays as long as the DASH window lists one of its segments, and at most for one full window plus one segment after the swap (36 s by default), also when the new session publishes nothing or nobody asks. Its segments are then no longer listed. A route replaced through the admin API lets go of the replaced media in the same way.
-- **Security:** a key multimux does not know is refused in every object of the configuration, not only at the top level and in `dvr` (#5243). Inside a route, its input, its outputs and everything below them, in `admin` and in `output_auth`, it was ignored without a word: a `passphrase` on an `srt` input or `srt_push` output was dropped and the stream travelled in clear, and a misspelt `auth`, limit or timeout was lost the same way. The message names the key and its place and never prints a value (``unknown key `routes[2].input.passphrase` ``), with the right key or object where one is close. multimux has no SRT encryption, so no place for a passphrase is right, and the message says so. The configuration types refuse such a key for code that deserializes them as well, without the place. **A configuration with a dead key no longer loads**; remove or correct the key the message names. Also refused: `username`/`password` and `bearer_token` together in one `auth` (the token was ignored), and a key beside `params` in a plug-in scheme, which never reached the plug-in. The content of `params` is passed on unchecked, as before.
-- An `rtmp_push` output with an `rtmps://` target is refused when the configuration is validated (#5243). The push has no TLS client, so it failed before dialling and was retried for ever.
-- **Security:** a configuration error never prints a value of the wrong type (#5243). `"password": 12345` printed the number in the error, so in the log and in the admin API's answer. A key that holds a secret or may (`password`, `bearer_token`, `token`, `secret`, `stream_key`, `stream_id`, `url`) is named with the type it must have: `` `output_auth.password` must be a string ``.
+- **Security:** a key multimux does not know is refused in every object of the configuration, not only at the top level and in `dvr` (#5243). Inside a route, its input, its outputs and everything below them, in `admin` and in `output_auth`, it was ignored without a word: a `passphrase` on an `srt` input or `srt_push` output was dropped and the stream travelled in clear (it encrypts now, #5248), and a misspelt `auth`, limit or timeout was lost the same way. The message names the key and its place and never prints a value (``unknown key `routes[2].input.pass_phrase` ``), with the right key or object where one is close. The configuration types refuse such a key for code that deserializes them as well, without the place. **A configuration with a dead key no longer loads**; remove or correct the key the message names. Also refused: `username`/`password` and `bearer_token` together in one `auth` (the token was ignored), and a key beside `params` in a plug-in scheme, which never reached the plug-in. The content of `params` is passed on unchecked, as before.
+- An `rtmp_push` to an `rtmps://` target runs over TLS (#5248). It failed before dialling and was retried for ever. The server's certificate is verified against the operating system's trust store, or `ca_certificate_pem_file`, and the URL's host, on port 443 when the URL names none; a refused certificate, a failed handshake or a server without TLS fails the connect and nothing falls back to plain TCP. A build without the `tls` feature refuses the target when the configuration is read (`RtmpConnectError::TlsNotBuilt`). `RtmpTransportConfig::with_tls`, `RtmpConnectError::{TlsFiles, Tls}`.
+- **Security:** a configuration error never prints a value of the wrong type (#5243). `"password": 12345` printed the number in the error, so in the log and in the admin API's answer. A key that holds a secret or may (`password`, `bearer_token`, `token`, `secret`, `stream_key`, `stream_id`, `passphrase`, `url`) is named with the type it must have: `` `output_auth.password` must be a string ``.
+- A refused `srt` caller input logs the reason the peer gave (`REJ_BADSECRET`, `REJ_UNSECURE`) instead of `srt_rejected` (#5248).
+- **Security:** the admin API no longer answers with the secrets of a route's outputs (#5248). `GET /admin/routes`, `GET /admin/routes/{name}` and the answer of `POST /admin/routes` held every push URL whole, with an RTMP stream key, a login or a query token in it, and a plug-in output's `params`. A URL is shown as `scheme://host[:port]/<redacted>`, `params` and a push's `auth` (left out before) as `***`. A route sent back with a placeholder in a URL, `auth`, `params` or another secret is refused with a message that says so, instead of running without its secret. `OutputKind` serializes this way for library users too.
+- **Security:** the error for a bad `listen` or `remote` address no longer repeats a query or userinfo written there, which may hold a passphrase (#5248).
 - `POST /admin/reload` answers `400`, not `500`, when the configuration file cannot be parsed (#5243); the running routes stay as they are.
 - An `rtsp_push` to an `rtsps://` target runs over TLS (#5227). It went out over plain TCP without a warning, credentials and media in clear. The server's certificate is verified against the operating system's trust store and the URL's host, as for an `rtsps://` source, on port 322 when the URL names none; a refused certificate, a failed handshake or a server without TLS fails the connect and nothing falls back to plain TCP. A build without the `tls` feature refuses the target when the configuration is read (`RtspConnectError::TlsNotBuilt`).
 - An `rtsp_push` whose server sends frames but no answer ends its set-up at the read timeout and reconnects; it waited for ever (#5227, in `rtsp-runtime`).
@@ -2176,7 +2182,7 @@ switching between sources, a rebased shared timeline, and SCTE-35 ad-break
 signalling. **That was cancelled during implementation** and its code reverted
 rather than left half-finished; the complexity was not earning its keep. Only
 the file-input capability above shipped. See
-`docs/superpowers/specs/2026-08-11-linear-playout-design.md`, marked
+`docs/history/specs/2026-08-11-linear-playout-design.md`, marked
 `SUPERSEDED`, for what was dropped and why.
 
 (An earlier draft of this entry claimed the cancelled controller's dependency on
@@ -3513,7 +3519,7 @@ its own merits; the claim does not.)
 
 ### Added
 - **Shared output auth** (issue #663 "shared output auth",
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`): one
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`): one
   Basic/Digest/Bearer credential can now gate **every** media output route
   (`/{stream}/…` — manifests and init/segment/part bytes alike, across every
   configured route, e.g. 40 cameras under `/camN/index.m3u8`) via a new
@@ -3584,7 +3590,7 @@ its own merits; the claim does not.)
     `TsHttpSource`'s streaming GET only ever makes one request per
     `connect()`, so there was nothing further to cache there.
 - **DASH output alongside LL-HLS, from the same shared CMAF segments**
-  (issue #663 P4 — `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`,
+  (issue #663 P4 — `docs/history/specs/2026-07-18-multimux-hub-design.md`,
   "DASH output"): one ingested stream can now serve LL-HLS *and* MPEG-DASH
   simultaneously, both reading the exact same `MediaStore`-produced
   init/segment bytes (ingest-once, many-outputs — no per-output re-mux).
@@ -3636,7 +3642,7 @@ its own merits; the claim does not.)
     list. `multimux-cli` gained `--outputs llhls,dash` (and the `--dash`
     shorthand for "both") on the single-route quick start.
 - **LL-DASH output (low-latency DASH signalling)** (issue #663 P4.2 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "LL-DASH"): a
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "LL-DASH"): a
   new `output::ll_dash::LlDashOutput`/`OutputKind::LlDash` (`"ll_dash"`)
   renders `manifest-ll.mpd`, an LL-DASH-**signalled** MPD carrying
   `availabilityTimeOffset`, `<ServiceDescription><Latency target="…"/></ServiceDescription>`
@@ -3676,7 +3682,7 @@ its own merits; the claim does not.)
     `Config::validate`/serde behave the same as any other `OutputKind`
     (unknown tokens rejected, empty `outputs` rejected).
 - **Generalized input model + UDP-family ingest** (issue #663 P3a —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "Input
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "Input
   adapters"): a route's ingest transport is now a tagged `config::InputSpec`
   (`Rtsp { url }` / `Rtp { addr, sdp, multicast_group }` / `TsUdp { addr,
   multicast_group }`, `#[serde(tag = "type", rename_all = "snake_case")]`),
@@ -3716,7 +3722,7 @@ its own merits; the claim does not.)
     non-empty/parseable) in addition to the existing duplicate-name/timing
     checks.
 - **HTTP-based ingest: TS-over-HTTP + HLS-pull** (issue #663 P3c / #717 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "Input
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "Input
   adapters" / "Shared auth layer"): two new `InputSpec` variants,
   `TsHttp { url }` and `HlsPull { url }`, both `http(s)://` URLs that may
   carry `user:pass@` userinfo (redacted in `Debug`, validated for scheme by
@@ -3811,7 +3817,7 @@ its own merits; the claim does not.)
 ### Changed
 - **LL-HLS origin engine moved to `ll-hls-runtime::server`** (issue
   #663/#717 Stage 2 —
-  `docs/superpowers/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
+  `docs/history/specs/2026-07-18-multimux-hub-design.md`, "ll-hls-runtime
   — client + server in one crate"): `multimux` is now a thin tokio+axum
   adapter over the sans-IO engine, mirroring how it already wraps
   `rtsp-runtime` on the input side. Behaviour-preserving — every existing

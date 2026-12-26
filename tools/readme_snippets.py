@@ -10,7 +10,8 @@ names a workspace crate and a version requirement. Those lines went stale every
 wave (13 crates before this tool existed) because nothing derived them from the
 bump plan. This module owns that derivation:
 
-* `find_snippets(root, versions)` -- every such line in every `README.md`.
+* `find_snippets(root, versions)` -- every such line in every `README.md` and in
+  `docs/GETTING-STARTED.md`.
 * `expected_req(req, version)` -- the requirement the snippet SHOULD say for
   `version`, preserving how many components the author wrote (`"11"` stays a
   major-only requirement, `"0.5"` stays major.minor, `"0.5.1"` stays full); a
@@ -66,6 +67,9 @@ def readmes(root: Path = ROOT) -> list[Path]:
     for p in sorted(root.glob("*/README.md")):
         if p.parent.name not in SKIP_DIRS:
             found.append(p)
+    guide = root / "docs" / "GETTING-STARTED.md"
+    if guide.is_file():
+        found.append(guide)
     return found
 
 

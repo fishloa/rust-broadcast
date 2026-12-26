@@ -127,6 +127,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     match Cli::parse().command {
         Command::Dump { file, json } => dump::run(&file, json),
         Command::Services { file } => services::run(&file),

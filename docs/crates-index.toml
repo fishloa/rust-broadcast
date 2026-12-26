@@ -3,7 +3,7 @@
 # `tools/gen-crate-index.py` merges this file with facts it reads from the
 # repository itself (each member's Cargo.toml: version, description, publish
 # flag, workspace dependencies; ci.yml: the CI-verified no_std list) and
-# regenerates the marked blocks in docs/CRATES.md and README.md.
+# regenerates the marked block in docs/CRATES.md.
 #
 # Every workspace member MUST have exactly one [crate.<name>] entry here, and
 # every entry MUST be a workspace member: `gen-crate-index.py --check` fails
@@ -11,7 +11,7 @@
 #
 # Field rules (see docs/DOC-STANDARD.md):
 #   domain     one of the [[domain]] ids below
-#   summary    one line, used in the README crate table
+#   summary    one line, used in the overview table of docs/CRATES.md
 #   standards  headline standards WITH the edition the code implements, as cited
 #              in the crate's own module docs / docs/ transcriptions. Write
 #              "edition unverified" rather than guess.
@@ -19,7 +19,7 @@
 #              does not do
 #   crates_io  true if the crate is live on crates.io. Not derivable offline:
 #              re-verify with `python3 tools/gen-crate-index.py --verify-live`
-#              (uses tools/crates-io.py). Last verified 2026-10-16.
+#              (uses tools/crates-io.py). Last verified 2026-12-26.
 #   lifecycle  "active" | "archived" | "internal"
 
 [[domain]]
@@ -84,8 +84,8 @@ blurb = "Signal measurement with no wire format."
 
 [[domain]]
 id = "internal"
-title = "Internal test helpers (never published)"
-blurb = "`publish = false` dev-dependencies shared by the workspace's test suites."
+title = "Internal test helpers and retired crates"
+blurb = "The archived crates here are empty: each keeps its crates.io page as a pointer to the crate that replaced it. The rest are `publish = false` dev-dependencies shared by the workspace's test suites."
 
 # ---------------------------------------------------------------- foundation
 
@@ -93,7 +93,7 @@ blurb = "`publish = false` dev-dependencies shared by the workspace's test suite
 domain = "foundation"
 summary = "Codec bitstream parsers: exp-Golomb/RBSP reader, NAL classification, Annex B conversion, access units, parameter sets, slice headers, interlace and HDR facts below the muxing hub."
 standards = "ITU-T H.264 §7.3/§7.4/§9.1 (incl. §7.3.2.2 PPS and §7.3.3 slice header), ITU-T H.265 §7.3/§7.4/§9.2.2, H.264/H.265 Annex D/E (pic_timing, VUI); ISO/IEC 14496-15:2017 §4.3.3 and §5.3.3.1.2 (length-prefix conversion, avcC); SMPTE ST 2094-40 (HDR10+); ITU-T H.265 D.2.28/D.2.35 (mdcv/clli); ATSC A/53 Part 4 (caption SEI)"
-what = "The codec-bitstream layer, so a project that only splits, classifies or describes video does not take the muxing hub: the owning exp-Golomb/RBSP reader over `broadcast_core::bits`, NAL classification with its own `NalCodec`/`AvcNalUnitType`/`HevcNalUnitType`, key-frame/IRAP/random-access detection, the SEI walk and ATSC A/53 caption extraction, Annex B and length-prefixed NAL iteration/conversion, and the incremental `AccessUnitSplitter` whose open-NAL bound is the caller's. The SPS/VUI decoders and coded picture facts, the H.264 slice-header/PPS parsers and the field-pair classifier, the per-access-unit interlace facts, the HDR10+ ST 2094-40 model with its serializer and the HDR10 static metadata SEI codec all live here too, plus the ISOBMFF codec-configuration glue (`avcC` construction, RFC 6381 strings) behind the optional `isobmff` feature. Facts-only in this version (recorded exception in `docs/CRATE-ACCEPTANCE.md`); the audio parsers follow. `no_std`+`alloc`, depends only on `broadcast-core`, `thiserror` and `memchr` (plus optional `serde`/`isobmff`). Published."
+what = "The codec-bitstream layer, so a project that only splits, classifies or describes video does not take the muxing hub: the owning exp-Golomb/RBSP reader over `broadcast_core::bits`, NAL classification with its own `NalCodec`/`AvcNalUnitType`/`HevcNalUnitType`, key-frame/IRAP/random-access detection, the SEI walk and ATSC A/53 caption extraction, Annex B and length-prefixed NAL iteration/conversion, and the incremental `AccessUnitSplitter` whose open-NAL bound is the caller's. The SPS/VUI decoders and coded picture facts, the H.264 slice-header/PPS parsers and the field-pair classifier, the per-access-unit interlace facts, the HDR10+ ST 2094-40 model with its serializer and the HDR10 static metadata SEI codec all live here too, plus the ISOBMFF codec-configuration glue (`avcC` construction, RFC 6381 strings) behind the optional `isobmff` feature. Facts-only in this version (recorded exception in `docs/CRATE-ACCEPTANCE.md`); the audio parsers follow. `no_std`+`alloc`, depends only on `broadcast-core`, `thiserror` and `memchr` (plus optional `serde`/`isobmff`)."
 crates_io = true
 lifecycle = "active"
 
@@ -126,7 +126,7 @@ domain = "foundation"
 summary = "Runtime foundation: retry/reconnect schedules, timeouts, ABR choice, UDP options, byte spans and HTTP range/Date/URL helpers."
 standards = "RFC 9110 (Range, Content-Range, HTTP-date), RFC 3986 reference resolution; policy vocabulary otherwise"
 what = "The policy and network vocabulary that the sans-IO runtimes, clients and the origin share and no wire format needs: `backoff` (the one retry and give-up owner), `failures`, `timeouts`, `abr`, `net` (UDP socket options as data), `range`/`range_request`/`content_range`, `http_date`, `url_ref`, `mono_utc` and `weighted_queue`. It reads no clock, opens no socket and carries no default number; a workspace guard keeps every wire and syntax crate from depending on it. Moved out of `broadcast-common` so a policy change no longer forces a major release on the parsers."
-crates_io = false
+crates_io = true
 lifecycle = "active"
 
 [crate.broadcast-auth]
@@ -278,7 +278,7 @@ domain = "captions"
 summary = "Timed subtitle events for a player: DVB bitmap and teletext subtitles as Show/Clear events."
 standards = "ETSI EN 300 743 V1.6.1 (DVB subtitles, through dvb-subtitle); ETSI EN 300 706 V1.2.1 via ETSI EN 301 775 V1.2.1 (teletext, through dvb-vbi); ETSI EN 300 468 V1.20.1 Tables 26 and 102 (descriptor selection)"
 what = "One event API over the format decoders: `SubtitleSource` picks one subtitle service from a PMT subtitling or teletext descriptor entry, the decoder is fed each PES data field with its 90 kHz PTS, and `poll` returns `Show` (straight-alpha DVB regions premultiplied to RGBA8, or teletext styled rows) or `Clear`. No I/O, no clock read, no rendering; caller-supplied limits with back-pressure."
-crates_io = false
+crates_io = true
 lifecycle = "active"
 
 [crate.caption-convert]
@@ -345,8 +345,8 @@ lifecycle = "active"
 domain = "containers"
 summary = "EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax: the typed element tree, blocks and all lacing forms, no_std."
 standards = "RFC 8794 (EBML); RFC 9559 (Matroska)"
-what = "Parses and serializes the EBML element framing (Element IDs, Element Data Sizes including the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload types, and every Matroska master and leaf element, including the `SimpleBlock`/`Block` header with none, Xiph, EBML and fixed-size lacing, plus typed field accessors. The encoded width of every size and integer and the file's field order are preserved, so a file read and rewritten through it comes back byte for byte. It knows element syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-common`. The reader and writer that move `transmux` off its hand-written WebM code are later slices. Not yet published."
-crates_io = false
+what = "Parses and serializes the EBML element framing (Element IDs, Element Data Sizes including the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload types, and every Matroska master and leaf element, including the `SimpleBlock`/`Block` header with none, Xiph, EBML and fixed-size lacing, plus typed field accessors. The encoded width of every size and integer and the file's field order are preserved, so a file read and rewritten through it comes back byte for byte. It knows element syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`."
+crates_io = true
 lifecycle = "active"
 
 [crate.broadcast-smooth]
@@ -378,7 +378,7 @@ domain = "containers"
 summary = "Async (tokio) driver over the isobmff sans-IO MP4 reader."
 standards = "ISO/IEC 14496-12:2026 (via `isobmff`)"
 what = "Wraps an `AsyncRead + AsyncSeek` source, answers the `isobmff` reader's structure demands itself, and yields `DriverStep::{Tracks, Fragment, Sample, Done}`; `read_sample` fetches one sample's bytes. It reuses the blocking driver's buffer-sizing helpers and error type, so the two cannot drift, and holds one `moov`/`moof` at a time, never a whole file."
-crates_io = false
+crates_io = true
 lifecycle = "active"
 
 [crate.transmux]
@@ -401,9 +401,9 @@ lifecycle = "active"
 
 [crate.rist-runtime]
 domain = "live"
-summary = "RIST Simple Profile RTCP messages (Generic/Range NACK, RTT Echo, compounds) and a sans-IO ARQ engine."
-standards = "VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1"
-what = "Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter."
+summary = "RIST Simple Profile RTCP messages and retransmission engine, and the Main Profile tunnel with pre-shared-key encryption."
+standards = "VSF TR-06-1:2020 (RIST Simple Profile); VSF TR-06-2:2024 (Main Profile tunnel, §5 and §7); RFC 4585 §6.2.1"
+what = "Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. The `tunnel` module is the Main Profile GRE tunnel endpoint, with pre-shared-key encryption behind the `psk` feature; DTLS and EAP-SRP are not implemented. No socket adapter."
 crates_io = true
 lifecycle = "active"
 
@@ -417,9 +417,9 @@ lifecycle = "active"
 
 [crate.rtsp-runtime]
 domain = "live"
-summary = "Sans-IO RTSP 1.0 client + server session engine, interleaved RTP/RTCP, Basic/Digest/Bearer auth."
-standards = "RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth"
-what = "Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds a sans-IO RTSP 2.0 (RFC 7826) client engine and its typed headers; there is no 2.0 server. Requires `std`."
+summary = "Sans-IO RTSP 1.0 and 2.0 client and server engines, interleaved RTP/RTCP, Basic/Digest/Bearer client auth."
+standards = "RFC 7826 (RTSP 2.0, feature `rtsp2`); RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth"
+what = "Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; they have no socket adapter. Requires `std`."
 crates_io = true
 lifecycle = "active"
 
@@ -449,7 +449,7 @@ lifecycle = "active"
 
 [crate.hls-runtime]
 domain = "live"
-summary = "Sans-IO Low-Latency HLS client and origin engines; optional tokio+reqwest client adapter."
+summary = "Sans-IO HLS and Low-Latency HLS client and origin engines; the caller makes every request."
 standards = "RFC 8216; draft-pantos-hls-rfc8216bis (LL-HLS)"
 what = "A caller-driven LL-HLS playback client (blocking reload, part prefetch, fMP4 demux output) and a sans-IO origin (`server`, feature `std`) that renders playlists and serves init/segment/part bytes straight from a `media-plane` `Trunk`."
 crates_io = true
@@ -460,7 +460,7 @@ domain = "live"
 summary = "MPEG-DASH (ISO/IEC 23009-1) manifest syntax: the MPD model, its bounded parser, the SegmentTemplate grammar and the xs:duration reader."
 standards = "ISO/IEC 23009-1:2026 (5.3, 5.7, 5.8, Annex B, Annex I); ETSI TS 103 285 (DVB DASH extensions); W3C XML Schema 1.1 Part 2 (xs:duration, xs:dateTime)"
 what = "The read side of DASH, kept below the container hub: a bounded, namespace-aware MPD parser over the shared `broadcast_common::xml` reader with a typed consume-only model (`Mpd`/`Period`/`AdaptationSet`/`Representation` and the three Segment addressing layers), the descriptor scheme vocabulary, attribute inheritance, the `$Identifier$`/`%0Nd` SegmentTemplate grammar, the `UTCTiming` schemes and the `xs:duration`/`xs:dateTime`/NTP readers. It plans, addresses and fetches nothing; that is `dash-runtime`."
-crates_io = false
+crates_io = true
 lifecycle = "active"
 
 [crate.broadcast-cpix]
@@ -475,16 +475,16 @@ lifecycle = "active"
 domain = "live"
 summary = "Sans-IO MPEG-DASH player over broadcast-dash's MPD model and parser: segment addressing, UTC clock, live-edge arithmetic and a client for static and dynamic presentations."
 standards = "ISO/IEC 23009-1:2026 (5.3, 5.6, 5.8.5.7, Annex A, Annex I); DASH-IF IOP v4.3 (live timing); ETSI TS 103 285 (BaseURL priority)"
-what = "The player on top of `broadcast-dash` (the MPD model and parser live there): a lazy Segment plan (SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase + sidx) with availability windows, a UTC clock fed by UTCTiming measurements, PeriodStart and live-edge arithmetic, and Representation selection. `DashClient` plays static and dynamic MPDs (SegmentTemplate/Timeline/List, on-demand `sidx`, multiple Periods with continuity) to ordered `Mp4Demux` samples, with typed failure classes and an origin pin; live adds a clock ladder (UTCTiming, host clock, response Date), join at the presentation delay, availability gating, MPD refresh and reset, and early/expired/missing classification. No I/O and no clock reads: every instant is an argument. Not yet published."
-crates_io = false
+what = "The player on top of `broadcast-dash` (the MPD model and parser live there): a lazy Segment plan (SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase + sidx) with availability windows, a UTC clock fed by UTCTiming measurements, PeriodStart and live-edge arithmetic, and Representation selection. `DashClient` plays static and dynamic MPDs (SegmentTemplate/Timeline/List, on-demand `sidx`, multiple Periods with continuity) to ordered `Mp4Demux` samples, with typed failure classes and an origin pin; live adds a clock ladder (UTCTiming, host clock, response Date), join at the presentation delay, availability gating, MPD refresh and reset, and early/expired/missing classification. No I/O and no clock reads: every instant is an argument."
+crates_io = true
 lifecycle = "active"
 
 [crate.smooth-runtime]
 domain = "live"
 summary = "Sans-IO Smooth Streaming client engine: manifest refresh, stream selection, chunk plans, track discovery, retry, live join and discontinuity."
 standards = "MS-SSTR (Microsoft Open Specifications), client Manifest and fragment responses (transcription in the private repo)"
-what = "The one Smooth pull client that `broadcast-client` and `multimux` both adapt: `SmoothClient` is driven with `poll`, `on_manifest`, `on_fragment` and `on_failure` and drained with `next_output`. It owns manifest fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a refresh, stream and quality selection, chunk enumeration, fragment URL resolution, first-fragment track-id discovery, the synthetic init segment, the `tfxd` timestamp base, the encrypted-fragment probe, retry with backoff, live join look-ahead inside the DVR window and discontinuity handling. Manifest syntax is `broadcast-smooth`'s and the codec glue is `transmux`'s. No I/O and no clock reads: every instant is an argument. Not yet published."
-crates_io = false
+what = "The one Smooth pull client that `broadcast-client` and `multimux` both adapt: `SmoothClient` is driven with `poll`, `on_manifest`, `on_fragment` and `on_failure` and drained with `next_output`. It owns manifest fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a refresh, stream and quality selection, chunk enumeration, fragment URL resolution, first-fragment track-id discovery, the synthetic init segment, the `tfxd` timestamp base, the encrypted-fragment probe, retry with backoff, live join look-ahead inside the DVR window and discontinuity handling. Manifest syntax is `broadcast-smooth`'s and the codec glue is `transmux`'s. No I/O and no clock reads: every instant is an argument."
+crates_io = true
 lifecycle = "active"
 
 # ------------------------------------------------------------------- servers
@@ -501,7 +501,7 @@ lifecycle = "active"
 domain = "servers"
 summary = "Multi-input, multi-output just-in-time repackaging HTTP origin (tokio + axum)."
 standards = "Composes the live and container crates (RTSP, RTP, SRT, RTMP, HLS, DASH, Smooth, WHIP/WHEP)"
-what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS or catch-up, or push it out over SRT/RTMP/RTSP. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Also the `multimux` program (feature `cli`; `cargo install multimux`, with TLS, WHIP and WHEP on by default). Requires `std`."
+what = "Ingest RTSP, RTP/UDP, TS over UDP or HTTP, SRT, HLS/DASH/Smooth pull, RTMP push WHIP (feature `whip`), DASH-IF Live Media Ingest or a local file, and serve each stream as LL-HLS, DASH, LL-DASH, Smooth, TS-HLS, WHEP (feature `whep`) or catch-up, or push it out over SRT, RTMP, RTSP, UDP, RTP or DASH-IF Live Media Ingest. Muxing only, never transcoding. Includes shared output auth, a scheme plugin registry, Prometheus metrics and supervised reconnect. Also the `multimux` program (feature `cli`; `cargo install multimux`, with TLS, WHIP and WHEP on by default). Requires `std`."
 crates_io = true
 lifecycle = "active"
 
@@ -534,7 +534,7 @@ domain = "servers"
 summary = "MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot."
 standards = "ISO/IEC 13818-1 (H.222.0); ETSI EN 300 468; ETSI TS 101 154"
 what = "A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one constant-bitrate multiplex: programme selection, an injective PID and programme-number map (keep if free, allocate otherwise, caller overrides), PAT/PMT/CAT/SDT regenerated through `dvb-si`, EIT actual forwarded with its identity fields rewritten, ECM/EMM PIDs remapped with the payload untouched, null padding to the stated rate and PCR recomputed from the output slot. Every bound and overload policy is the caller's. No input clock recovery, statistical multiplexing, seamless switching or T-STD verification. The `cli` feature builds the `ts-remux` binary."
-crates_io = false
+crates_io = true
 lifecycle = "active"
 
 [crate.compliance-probe]
@@ -649,10 +649,10 @@ lifecycle = "active"
 
 [crate.broadcast-client]
 domain = "live"
-summary = "Generic sans-IO client session: auth, redirects, TS-over-HTTP, HLS, DASH and RTSP sources."
+summary = "One sans-IO client session that plays HLS, DASH, Smooth, RTSP, RTMP, SRT, and MPEG-TS over HTTP, UDP or RTP."
 standards = "none (implementation-defined policy; requirements from zenith-tv player)"
-what = "Bytes-in/actions-out client session: auth layer, redirects, and TS-over-HTTP (`tshttp` module: reconnect/backoff, start and stall timers, 404/410 events), HLS (hls-runtime), DASH (dash-runtime) and RTSP (rtsp-runtime, RTP interleaved over TCP) sources. Caller-supplied monotonic microseconds plus an optional host UTC anchor (`set_wall_clock`) for live DASH, no I/O, std."
-crates_io = false
+what = "Bytes-in/actions-out client session: auth layer, redirects, and TS-over-HTTP (`tshttp` module: reconnect/backoff, start and stall timers, 404/410 events), HLS (hls-runtime), DASH (dash-runtime), Smooth (smooth-runtime), RTSP (rtsp-runtime, RTP interleaved over TCP), RTMP play (rtmp-runtime), SRT caller (srt-runtime) and MPEG-TS over UDP or RTP sources. Caller-supplied monotonic time plus an optional host UTC anchor (`set_wall_clock`) for live DASH, no I/O, std."
+crates_io = true
 lifecycle = "active"
 # ------------------------------------------------------------------ internal
 
@@ -693,8 +693,8 @@ lifecycle = "internal"
 domain = "live"
 summary = "Sans-IO DVR archive: one append-only HLS playlist per period over one media file, a plan-based roll/retention writer, catch-up read planning and an optional blocking std::fs adapter."
 standards = "RFC 8216 / RFC 8216bis (HLS Media Playlist, DATERANGE, vendor tags); ETSI EN 300 468 (EIT present/following, via dvb-si)"
-what = "The one owner of the DVR on-disk format. A period is a media file (`pN.m4s`/`pN.ts`, fMP4 init at its head) plus an HLS Media Playlist (`pN.m3u8`, `EVENT`, one append per segment, closed with `ENDLIST`), with a playlist-level archive marker and a per-segment timing tag; every line is rendered and parsed by `broadcast-hls`. `ArchiveWriter` is sans-IO: it returns a plan of storage operations and commits only when the host reports success, so a failed roll changes nothing. The `read` module parses one period (torn-line rule, sequence/uri/range/map validation) and plans catch-up over the archive plus the live tail. `recover` rescans an fMP4 period's init and fragments. Feature `fs` adds the blocking `FsRecorder` and `FsArchive` (with its own bounded parsed-playlist cache). No clock reads, no serde, no JSON. Not yet published."
-crates_io = false
+what = "The one owner of the DVR on-disk format. A period is a media file (`pN.m4s`/`pN.ts`, fMP4 init at its head) plus an HLS Media Playlist (`pN.m3u8`, `EVENT`, one append per segment, closed with `ENDLIST`), with a playlist-level archive marker and a per-segment timing tag; every line is rendered and parsed by `broadcast-hls`. `ArchiveWriter` is sans-IO: it returns a plan of storage operations and commits only when the host reports success, so a failed roll changes nothing. The `read` module parses one period (torn-line rule, sequence/uri/range/map validation) and plans catch-up over the archive plus the live tail. `recover` rescans an fMP4 period's init and fragments. Feature `fs` adds the blocking `FsRecorder` and `FsArchive` (with its own bounded parsed-playlist cache). No clock reads, no serde, no JSON."
+crates_io = true
 lifecycle = "active"
 
 [crate.mp4-emsg]

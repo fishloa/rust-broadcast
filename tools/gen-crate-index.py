@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the workspace crate index in docs/CRATES.md and README.md.
+"""Generate the workspace crate index in docs/CRATES.md.
 
 The machine-derivable part of the crate documentation -- which crates exist,
 their in-tree versions, descriptions, publish flags, workspace dependencies,
@@ -30,7 +30,8 @@ Usage:
     python3 tools/gen-crate-index.py --check    # exit 1 if any block is stale
     python3 tools/gen-crate-index.py --verify-live
         # compare `crates_io` in docs/crates-index.toml with crates.io
-        # (network; uses tools/crates-io.py; never run in CI)
+        # (network; uses tools/crates-io.py; a step of docs/RELEASE-AUDIT.md,
+        # never run in CI)
 
 `--check` also fails when a workspace member has no entry in
 docs/crates-index.toml (or an entry names a crate that is not a member), so a
@@ -51,7 +52,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INDEX_TOML = ROOT / "docs" / "crates-index.toml"
 CRATES_MD = ROOT / "docs" / "CRATES.md"
-README_MD = ROOT / "README.md"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 
 GENERATOR = "tools/gen-crate-index.py"
@@ -318,12 +318,12 @@ def render_crates_md_block(domains: list[dict], crates: dict[str, Crate], root: 
     # ---- overview table
     lines.append("### Overview")
     lines.append("")
-    lines.append("| Crate | Domain | In-tree version | crates.io | `no_std` (CI) | Layer | Status |")
+    lines.append("| Crate | What it does | In-tree version | crates.io | `no_std` (CI) | Layer | Status |")
     lines.append("|---|---|---|---|---|---|---|")
     for d, members in _by_domain(domains, crates):
         for c in members:
             lines.append(
-                f"| [`{c.name}`](#{_anchor(c.name)}) | {d['title']} | {c.version} | "
+                f"| [`{c.name}`](#{_anchor(c.name)}) | {_md(c.summary)} | {c.version} | "
                 f"{_badge(c)} | {'yes' if c.no_std_ci else 'no'} | {c.layer} | {_status(c)} |"
             )
     lines.append("")
@@ -415,32 +415,6 @@ def _mermaid_id(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)
 
 
-def render_readme_block(domains: list[dict], crates: dict[str, Crate]) -> str:
-    lines: list[str] = []
-    for d, members in _by_domain(domains, crates):
-        if d["id"] == "internal":
-            continue
-        lines.append(f"**{d['title']}**")
-        lines.append("")
-        lines.append("| Crate | What it does | Headline standards | Status |")
-        lines.append("|---|---|---|---|")
-        for c in sorted(members, key=lambda c: c.name):
-            badge = _badge(c) if c.crates_io else _status(c)
-            if c.lifecycle == "archived" and c.crates_io:
-                badge = f"{badge} archived"
-            lines.append(
-                f"| [`{c.name}`]({c.path or c.name}/) | {_md(c.summary)} | {_md(c.standards)} | {badge} |"
-            )
-        lines.append("")
-    internal = sorted(c.name for c in crates.values() if c.lifecycle == "internal")
-    lines.append(
-        "Plus "
-        + ", ".join(f"`{n}`" for n in internal)
-        + ": `publish = false` test helpers, see [docs/CRATES.md](docs/CRATES.md)."
-    )
-    return "\n".join(lines)
-
-
 # ------------------------------------------------------------ block splicing
 
 
@@ -465,10 +439,6 @@ def expected_files(root: Path = ROOT) -> dict[Path, str]:
     crates_md = root / "docs" / "CRATES.md"
     out[crates_md] = splice(
         crates_md.read_text(), "crate-index", render_crates_md_block(domains, crates, root), crates_md
-    )
-    readme = root / "README.md"
-    out[readme] = splice(
-        readme.read_text(), "crate-table", render_readme_block(domains, crates), readme
     )
     return out
 

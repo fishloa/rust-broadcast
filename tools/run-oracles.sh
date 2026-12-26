@@ -209,6 +209,9 @@ suite multimux-program -p multimux "${common[@]}" --test cli_webrtc -- "${nocap[
 # names one when the PATH ffprobe lacks it, as Homebrew's default build does).
 suite multimux-interface2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" \
   dashif_interface2_e2e
+# SRT encryption of the `srt` input and `srt_push` against srt-live-transmit:
+# both directions, a wrong passphrase, key refresh, reconnect and loss.
+suite multimux-srt -p multimux "${common[@]}" --lib -- "${nocap[@]}" srt_encryption
 # Every MPD the DASH-IF ingest sources push, through xmllint and the ed6 schema.
 suite dash-runtime-xsd -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" pushed_mpd_xsd
 # What the DASH-IF Interface-1 producer pushes, decoded by FFmpeg: a mid-GOP

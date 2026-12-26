@@ -20,7 +20,7 @@ let verdict = probe_within(&prefix, DEFAULT_BUDGET, max_prefix);
 
 ## Breaking changes and migration
 
-- `BRAND_LEN` is imported from `container_probe`, not re-exported through `isobmff` (see `docs/MIGRATION-UNRELEASED.md` section 5).
+- `BRAND_LEN` is imported from `container_probe`, not re-exported through `isobmff` (see `docs/history/MIGRATION-2026-12.md` section 5).
 - `broadcast-bitstream` (features `aac` + `mpeg-audio`) is a second runtime dependency. A probe that only needs a container verdict now links those parsers as well; the chain walk, scoring, ID3v2 skip and fixture builder stay here.
 - `Parse`, `Serialize` and the rest of the wire contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) come from `broadcast_core`; use `use broadcast_core::{Parse, Serialize};` for this crate's types.
 
