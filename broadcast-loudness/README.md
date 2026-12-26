@@ -50,6 +50,7 @@ a measurement with the Chinese GY/T targets.
 | EBU R 128 — Loudness normalisation and permitted maximum level of audio signals | v5 (Nov 2023) | The measurement set it mandates: momentary (400 ms), short-term (3 s), integrated, LRA, true peak | Partial | Targets / tolerances not encoded |
 | EBU Tech 3341 — Loudness metering: 'EBU Mode' metering to supplement EBU R 128 | v4 (Nov 2023) | Minimum-requirements compliance tests: cases 1-6, 9-12 (synthesised signals) and true-peak cases 15-19 pass; true-peak cases 20-23 pass against the EBU reference WAVs (private fixtures) | Partial | Cases 7, 8, 13, 14 are not exercised |
 | EBU Tech 3342 — Loudness Range: a measure to supplement EBU R 128 loudness normalisation | v4 (Nov 2023) | LRA (relative-gated percentile range); test cases 1-4 pass | Partial | Cases 5-6 need real programme files; not exercised |
+| EBU R 128 (2023) — loudness normalisation and permitted maximum level | 2023 | `EBU_R_128` (-23 LUFS +-0.2 LU, <= -1 dBTP +0.3 dB) and `EBU_R_128_LIVE` (+-1.0 LU), recommendations h), i), m) | Full (profile constants) | R 128 s1 and s2 not held |
 | NRTA GY/T 282-2014 — DTV programme loudness and true-peak requirements | 2014 | `GY_T_282_2014` profile: -24 LKFS +-2 LU, <= -2 dBTP (clauses 4.3, 4.4, 4.6) | Full (profile constants) | Constants pinned to the standard text by unit tests |
 | NRTA GY/T 377-2023 — online audio/video programme loudness requirements | 2023 | `GY_T_377_2023_QUIET` (-24 LKFS +-2 LU, <= -1 dBTP) and `GY_T_377_2023_NOISY` (-15 LKFS +-2 LU, <= -1 dBTP), clause 5.1 a), c) | Full (profile constants) | |
 | NRTA GY/T 379-2023 — DTV audio loudness monitoring | 2023 | Channel monitoring (clauses 9, 10): over-limit at -22 LKFS, M10 / S3 ratios, Table 1 verdicts (<= 20 % acceptable, <= 40 % over limit, > 40 % severely over limit) | Full (helpers) | `MonitorUnit`, `MonitorVerdict` |
@@ -115,7 +116,7 @@ Runnable examples: `cargo run -p broadcast-loudness --example measure_loudness`,
 - **`kfilter`**: `k_weighting_coeffs`, `BiquadCoeffs`, `BiquadState`,
   `apply_biquad` for consumers who want the raw filter.
 - **`profile`**: `LoudnessProfile` (`GY_T_282_2014`, `GY_T_377_2023_QUIET`,
-  `GY_T_377_2023_NOISY`, `CHINESE_PROFILES`) with `check` / `check_meters` returning a
+  `GY_T_377_2023_NOISY`, `CHINESE_PROFILES`, `EBU_R_128`, `EBU_R_128_LIVE`) with `check` / `check_meters` returning a
   `ProfileReport`; GY/T 379 monitoring helpers (`MONITOR_OVER_LIMIT_LKFS`,
   `over_limit_ratio`, `consecutive_over_limit_ratio`, `classify_ratio`,
   `classify_units`, `ACCEPTABLE_MAX_RATIO`, `OVER_LIMIT_MAX_RATIO`).
