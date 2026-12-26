@@ -171,6 +171,7 @@ async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>
     let mut unanswered: Option<Instant> = None;
     let mut sent_pings = 0usize;
     let mut sent_error = false;
+    let mut sent_window = false;
     loop {
         if let Some(started) = published_at {
             let now = Instant::now();
@@ -221,6 +222,29 @@ async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>
                 }
             }
         }
+        if let (Some(started), Some(window)) = (published_at, script.window_ack)
+            && !sent_window
+            && started.elapsed() >= Duration::from_millis(200)
+        {
+            sent_window = true;
+            let mut opening = Vec::new();
+            opening.extend(
+                writer
+                    .write(&ProtocolControl::WindowAckSize(window).to_message())
+                    .expect("frame"),
+            );
+            let pad = message(
+                MEDIA_CSID,
+                MessageTypeId::Audio,
+                MEDIA_STREAM,
+                vec![0xAF; script.window_ack_flood],
+            );
+            opening.extend(writer.write(&pad).expect("frame"));
+            stats.flooded.store(true, Ordering::SeqCst);
+            if sock.write_all(&opening).await.is_err() {
+                return;
+            }
+        }
         let n = match tokio::time::timeout(READ_SLICE, sock.read(&mut buf)).await {
             Err(_) => continue,
             Ok(Ok(n)) if n > 0 => n,
@@ -230,7 +254,9 @@ async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>
         if sent_pings > 0 && stats.pongs.load(Ordering::SeqCst) > 0 {
             unanswered = None;
         }
-        if unanswered.is_some() && stats.pongs.load(Ordering::SeqCst) >= sent_pings && sent_pings > 0
+        if unanswered.is_some()
+            && stats.pongs.load(Ordering::SeqCst) >= sent_pings
+            && sent_pings > 0
         {
             unanswered = None;
         }
@@ -272,21 +298,6 @@ async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>
                 );
                 writer.set_chunk_size(size);
             }
-            if let Some(window) = script.window_ack {
-                opening.extend(
-                    writer
-                        .write(&ProtocolControl::WindowAckSize(window).to_message())
-                        .expect("frame"),
-                );
-                let pad = message(
-                    MEDIA_CSID,
-                    MessageTypeId::Audio,
-                    MEDIA_STREAM,
-                    vec![0xAF; script.window_ack_flood],
-                );
-                opening.extend(writer.write(&pad).expect("frame"));
-                stats.flooded.store(true, Ordering::SeqCst);
-            }
             if !opening.is_empty() && sock.write_all(&opening).await.is_err() {
                 return;
             }
@@ -296,7 +307,10 @@ async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>
 
 async fn bind() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let url = format!("rtmp://{}/live/SECRETKEY", listener.local_addr().expect("addr"));
+    let url = format!(
+        "rtmp://{}/live/SECRETKEY",
+        listener.local_addr().expect("addr")
+    );
     (listener, url)
 }
 
@@ -365,7 +379,10 @@ async fn a_ping_is_answered_while_the_source_is_silent_and_a_strict_server_keeps
         stats.pings.load(Ordering::SeqCst),
         stats.pongs.load(Ordering::SeqCst),
     );
-    assert!(pings >= 10 && pongs + 1 >= pings, "{pings} pings, {pongs} answers");
+    assert!(
+        pings >= 10 && pongs + 1 >= pings,
+        "{pings} pings, {pongs} answers"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -390,7 +407,10 @@ async fn an_error_status_ends_an_idle_connection_at_once_with_the_servers_code()
     };
     assert_eq!(code, "NetStream.Publish.BadName");
     assert!(!description.contains("SECRETKEY"), "{description}");
-    assert!(!description.chars().any(char::is_control), "{description:?}");
+    assert!(
+        !description.chars().any(char::is_control),
+        "{description:?}"
+    );
     assert!(description.chars().count() <= 200, "{}", description.len());
 }
 
@@ -456,7 +476,7 @@ async fn the_server_expecting_an_acknowledgement_gets_it_and_chunk_size_changes_
         Arc::clone(&stats),
     );
     let mut transport = connect(&url, Duration::from_secs(5)).await;
-    let ended = tokio::time::timeout(Duration::from_millis(800), transport.service()).await;
+    let ended = tokio::time::timeout(Duration::from_millis(1000), transport.service()).await;
     assert!(ended.is_err(), "a healthy connection ended: {ended:?}");
     assert!(stats.acks.load(Ordering::SeqCst) >= 1, "no acknowledgement");
 }
