@@ -348,11 +348,11 @@ fn linf_scnm_dtrt_vipr_hand_vectors() {
         0x02, 0x00, 0x00, 0x00, 0x07,
     ];
     let vipr = ViewPriorityEntry::parse(&vipr_bytes).expect("vipr");
-    assert_eq!(vipr.box_().views().len(), 2);
-    assert_eq!(vipr.box_().views()[0].view_id, 1);
-    assert_eq!(vipr.box_().views()[0].content_priority_id, 3);
-    assert_eq!(vipr.box_().views()[1].view_id, 2);
-    assert_eq!(vipr.box_().views()[1].content_priority_id, 7);
+    assert_eq!(vipr.view_priority_box().views().len(), 2);
+    assert_eq!(vipr.view_priority_box().views()[0].view_id, 1);
+    assert_eq!(vipr.view_priority_box().views()[0].content_priority_id, 3);
+    assert_eq!(vipr.view_priority_box().views()[1].view_id, 2);
+    assert_eq!(vipr.view_priority_box().views()[1].content_priority_id, 7);
     assert_eq!(bytes_of(&vipr), vipr_bytes);
     // A body without the box header (the triplets alone) is refused and stays
     // Unknown.

@@ -1220,7 +1220,7 @@ impl ViewPriorityEntry {
 
     /// The `vipr` box.
     #[must_use]
-    pub fn box_(&self) -> &crate::nalu_scalable::ViewPriorityBox {
+    pub fn view_priority_box(&self) -> &crate::nalu_scalable::ViewPriorityBox {
         &self.box_
     }
 

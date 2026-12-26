@@ -591,20 +591,20 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
     // Empty box (8 bytes) and one view.
     let empty = [0, 0, 0, 8, b'v', b'i', b'p', b'r'];
     let e0 = ViewPriorityEntry::parse(&empty).expect("vipr empty");
-    assert!(e0.box_().views().is_empty());
+    assert!(e0.view_priority_box().views().is_empty());
     assert_eq!(bytes_of(&e0), empty);
     check_entry(b"vipr", &empty, |x| matches!(x, SgpdEntry::Vipr(_)));
     let one = [
         0, 0, 0, 14, b'v', b'i', b'p', b'r', 0x00, 0x05, 0x00, 0x00, 0x00, 0x09,
     ];
     let e1 = ViewPriorityEntry::parse(&one).expect("vipr one");
-    assert_eq!(e1.box_().views()[0].view_id, 5);
+    assert_eq!(e1.view_priority_box().views()[0].view_id, 5);
     assert_eq!(bytes_of(&e1), one);
     let e = ViewPriorityEntry::parse(&v).expect("vipr");
     assert_eq!(e.encoded_len(), v.len());
-    assert_eq!(e.box_().views().len(), 3);
-    assert_eq!(e.box_().views()[0].view_id, 0x3FF);
-    assert_eq!(e.box_().views()[0].content_priority_id, 0xDEAD_BEEF);
+    assert_eq!(e.view_priority_box().views().len(), 3);
+    assert_eq!(e.view_priority_box().views()[0].view_id, 0x3FF);
+    assert_eq!(e.view_priority_box().views()[0].content_priority_id, 0xDEAD_BEEF);
     assert_eq!(bytes_of(&e), v);
     // With reserved bits set and the largest view_id.
     // reserved 0x28, view_id 0x3FF, content_priority_id all ones.
@@ -615,8 +615,8 @@ fn scnm_dtrt_vipr_layouts_p136_to_138() {
     v2.extend_from_slice(b"vipr");
     v2.extend_from_slice(&body2);
     let e2 = ViewPriorityEntry::parse(&v2).expect("vipr reserved");
-    assert_eq!(e2.box_().views()[0].reserved, 0x28);
-    assert_eq!(e2.box_().views()[0].view_id, 0x3FF);
+    assert_eq!(e2.view_priority_box().views()[0].reserved, 0x28);
+    assert_eq!(e2.view_priority_box().views()[0].view_id, 0x3FF);
     assert_eq!(bytes_of(&e2), v2);
     check_entry(b"vipr", &v, |x| matches!(x, SgpdEntry::Vipr(_)));
     check_entry(b"vipr", &v2, |x| matches!(x, SgpdEntry::Vipr(_)));
