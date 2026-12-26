@@ -705,6 +705,7 @@ mod tests {
         assert_eq!(dp.data, b"hello");
     }
 
+    #[cfg(feature = "link")]
     fn full_ack(last_ack_seq: u32, rtt_us: u32) -> AckPacket {
         AckPacket {
             ack_number: AckNumber::from_wire(1),
