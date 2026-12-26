@@ -88,8 +88,11 @@ fn assert_at_the_edge(sim: &Sim, served: &Served, label: &str) {
 #[test]
 fn a_timeline_that_goes_back_is_followed_within_the_bound() {
     for window in WINDOWS {
-        for segments in [100, CHANGED] {
+        for segments in [40, 100, CHANGED] {
             for listed in [false, true] {
+                if segments == 40 && !listed && window > segments {
+                    continue;
+                }
                 let label = format!("window {window}, back {segments}, listed {listed}");
                 let (mut sim, served) =
                     join(origin(window, Change::Back { segments, listed }), JOINED);

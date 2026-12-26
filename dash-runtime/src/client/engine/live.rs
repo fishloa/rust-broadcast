@@ -1149,20 +1149,20 @@ impl DashClient {
             let Some(tail) = plan.len().and_then(|n| at(n.checked_sub(1)?)) else {
                 continue;
             };
+            let until = tail
+                .available_until
+                .map(|u| i128_from_i64(u.as_microsecond()));
+            let gone = until.is_some_and(|u| u < utc);
             if rep
                 .last
                 .is_some_and(|last| last.same_in(plan) == Some(tail.index))
             {
-                at_the_end = true;
+                at_the_end |= !gone;
                 continue;
             }
             let Some(from) = available_from(&tail) else {
                 continue;
             };
-            let until = tail
-                .available_until
-                .map(|u| i128_from_i64(u.as_microsecond()));
-            let gone = until.is_some_and(|u| u < utc);
             let next = at(rep.last.map_or(0, |last| last.next_in(plan)));
             if let Some(next) = next.as_ref().filter(|_| !gone) {
                 if available_from(next).is_none_or(|f| f <= latest) {
