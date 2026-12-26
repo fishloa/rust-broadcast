@@ -968,3 +968,43 @@ fn a_time_timeline_without_start_number_plays_as_with_it() {
         assert_eq!(without, play(true, refresh), "refresh {refresh}");
     }
 }
+
+/// A packager whose media time goes back within its Period (#5258): with the old segments still
+/// listed, as Shaka Packager writes them, and without.
+#[test]
+fn a_media_time_that_goes_back_is_played_on() {
+    use dash_common::goes_back::{Change, GoesBack, SEGMENT_US};
+    const JOINED: i64 = 300;
+    let bound = i64::try_from(test_harness::dash::dash_config().max_doubt.as_secs()).unwrap();
+    for (listed, most) in [(true, 20), (false, bound + 10)] {
+        let change = Change::Back {
+            segments: 250,
+            listed,
+        };
+        let packager = GoesBack::new(AST_US, 30, JOINED + 20, change);
+        let served = packager.served.clone();
+        let mut sim = DashSim::new(
+            MPD_URL,
+            test_harness::client::config(),
+            World::new(AST_US + JOINED * SEGMENT_US + 120_000),
+            Box::new(WorldBackend(packager)),
+        );
+        let (mut waited, mut longest, mut seen) = (0, 0, 0);
+        for _ in 0..300 {
+            sim.run_for(SEC);
+            let samples = sample_count(&sim);
+            waited = if samples > seen { 0 } else { waited + 1 };
+            longest = longest.max(waited);
+            seen = samples;
+        }
+        assert!(sim.fatal().is_none(), "listed {listed}: {:?}", sim.fatal());
+        assert!(longest <= most, "listed {listed}: {longest} s");
+        let discontinuities = sim.count(|e| matches!(e, Event::Discontinuity));
+        assert_eq!(discontinuities, 1, "listed {listed}");
+        let mut played = served.borrow().clone();
+        let answered = played.len();
+        played.sort_unstable();
+        played.dedup();
+        assert_eq!(played.len(), answered, "listed {listed}: played twice");
+    }
+}

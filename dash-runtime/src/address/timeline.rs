@@ -393,6 +393,11 @@ impl Cycles {
         Ok(Some(run))
     }
 
+    fn last_start(&self, run: &Run) -> Option<u64> {
+        let last = self.seq_in_run(run, run.count.checked_sub(1)?)?;
+        run.time.checked_add(last.start)
+    }
+
     fn run_end(&self, run: &Run) -> Result<u64, AddressError> {
         let last = self
             .seq_in_run(run, run.count - 1)
@@ -428,8 +433,9 @@ impl TimelineIndex {
     }
 
     /// [`Self::build`] of a live timeline. A packager that goes on listing
-    /// segments after its media time went back states an `@t` before the end
-    /// of the segment listed last: the timeline is what follows that `@t`.
+    /// segments after its media time went back states an `@t` no later than
+    /// the start of the segment listed last: the timeline is what follows
+    /// that `@t`. A smaller overlap is refused as in [`Self::build`].
     pub(crate) fn build_live(
         timeline: &SegmentTimeline,
         start_number: u64,
@@ -464,7 +470,11 @@ impl TimelineIndex {
             let (cycle, entry) = Self::cycle_of(&mut builder, s)?;
             if let Some(t) = s.t {
                 if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
-                    if !may_restart {
+                    let went_back = runs
+                        .last()
+                        .and_then(|run| builder.cycles.last_start(run))
+                        .is_some_and(|last| t <= last);
+                    if !(may_restart && went_back) {
                         return Err(AddressError::TimelineNotIncreasing { t, floor: time });
                     }
                     restart = Some(Restart {

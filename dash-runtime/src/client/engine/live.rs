@@ -1121,8 +1121,9 @@ impl DashClient {
     /// A list that itself goes back, with the media before and after, proves
     /// it and is followed at once. Any other may be an older copy of the MPD,
     /// which comes to the next segment by itself: it is followed only after
-    /// [`DashConfig::max_doubt`]. An MPD with a segment to go on with ends the
-    /// wait, and a list that did not grow is not followed.
+    /// [`DashConfig::max_doubt`]. An MPD that goes on with the segments requested,
+    /// or ends with them, ends the wait, and a list that did not grow is not
+    /// followed.
     fn follow_timeline(&mut self, now: Instant, doubted_since: Instant) {
         let pi = self.issue;
         if self.alt.playing.is_some() || pi >= self.periods.len() || !self.period_open(pi, now) {
@@ -1139,6 +1140,7 @@ impl DashClient {
         let restarts = restarts_in(lanes, &live.restarts);
         let mut listed: Option<Listed> = None;
         let mut proven = false;
+        let mut at_the_end = false;
         for lane in lanes {
             let Some((rep, plan)) = lane.current().and_then(|r| Some((r, r.plan.as_ref()?))) else {
                 continue;
@@ -1151,6 +1153,7 @@ impl DashClient {
                 .last
                 .is_some_and(|last| last.same_in(plan) == Some(tail.index))
             {
+                at_the_end = true;
                 continue;
             }
             let Some(from) = available_from(&tail) else {
@@ -1177,6 +1180,9 @@ impl DashClient {
             listed = listed.max(Some(Listed { from, until }));
         }
         let Some(listed) = listed else {
+            if at_the_end {
+                live.astray = None;
+            }
             return;
         };
         let astray = live.astray.get_or_insert(Astray {
