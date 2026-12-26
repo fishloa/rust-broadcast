@@ -9,6 +9,13 @@ an AES3 serial digital audio interface: typed parse/serialize of the
 `no_std` + `alloc`. The [crate-root guide](https://docs.rs/st337) has the
 quickstart and the `How do I...` task index.
 
+## Install
+
+```toml
+[dependencies]
+st337 = "0.9"
+```
+
 ## What it does / what it does not
 
 ST 337 defines how compressed or non-PCM data (for example AC-3, E-AC-3 or
@@ -103,3 +110,7 @@ parses them.
 ## Licence
 
 MIT OR Apache-2.0
+
+## MSRV
+
+Rust 1.95.0, shared by the workspace.

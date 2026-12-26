@@ -463,6 +463,12 @@ pub enum ConfigField {
     WhepMediaSocketsPerIp,
     /// The config field `window_segments` failed validation.
     WindowSegments,
+    /// The config field `routes.input.ca_certificate_pem_file` failed validation.
+    RoutesInputCaCertificatePemFile,
+    /// The config field `routes.input.client_certificate` failed validation.
+    RoutesInputClientCertificate,
+    /// The config field `routes.outputs[].ca_certificate_pem_file` failed validation.
+    RoutesOutputsCaCertificatePemFile,
 }
 
 impl ConfigField {
@@ -551,6 +557,9 @@ impl ConfigField {
             Self::TargetDurationSecs => "target_duration_secs",
             Self::WhepMediaSocketsPerIp => "whep_media_sockets_per_ip",
             Self::WindowSegments => "window_segments",
+            Self::RoutesInputCaCertificatePemFile => "routes.input.ca_certificate_pem_file",
+            Self::RoutesInputClientCertificate => "routes.input.client_certificate",
+            Self::RoutesOutputsCaCertificatePemFile => "routes.outputs[].ca_certificate_pem_file",
         }
     }
 }

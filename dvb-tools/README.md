@@ -1,7 +1,7 @@
 # dvb-tools
 
 [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#related-crates-and-licence)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#msrv-and-licence)
 
 **`dvb-tools`: a command-line DVB transport-stream analyzer (`dump`, `services`, `epg`, `pids`, `t2mi`) built on the rust-broadcast library crates.**
 
@@ -9,6 +9,12 @@ Built on `dvb-si`, `dvb-t2mi` and `mpeg-ts`. As a binary crate it has no
 docs.rs API page: this README carries the quickstart, the `How do I...` task
 index and the full command-line reference, kept in step with the crate-root
 docs of `src/main.rs`.
+
+## Install
+
+```bash
+cargo install dvb-tools
+```
 
 ## What it does / what it does not
 

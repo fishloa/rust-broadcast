@@ -17,9 +17,10 @@ use transmux::Container;
 const DEADLINE: Duration = Duration::from_secs(30);
 const LAST_ARCHIVED: u32 = 41;
 const UNREADABLE: &str = "multimux_dvr_archive_unreadable";
+const UNCREATABLE: &str = "multimux_dvr_recorder_uncreatable";
 const TOKEN: &str = "admin-token";
 
-fn route(name: &str, dvr: DvrConfig) -> Route {
+pub(super) fn route(name: &str, dvr: DvrConfig) -> Route {
     Route {
         damage_policy: Default::default(),
         name: name.to_string(),
@@ -80,7 +81,7 @@ fn damaged_archive(root: &Path, name: &str, damage: &[u8]) -> (PathBuf, PathBuf,
     (dir, newest, healthy)
 }
 
-struct Origin {
+pub(super) struct Origin {
     server: tokio::task::JoinHandle<crate::Result<()>>,
     client: reqwest::Client,
     media: String,
@@ -94,7 +95,7 @@ impl Drop for Origin {
 }
 
 impl Origin {
-    fn start(routes: Vec<Route>, with_admin: bool) -> Self {
+    pub(super) fn start(routes: Vec<Route>, with_admin: bool) -> Self {
         let (media, media_listener) = bind_tcp();
         let mut config = Config::default()
             .with_bind(media.to_string())
@@ -102,6 +103,8 @@ impl Origin {
             .with_part_target(Duration::from_millis(100))
             .with_blocking_wait_timeout(Duration::from_secs(1))
             .with_routes(routes);
+        config.reconnect_first_wait = Duration::from_millis(20);
+        config.reconnect_max_wait = Duration::from_millis(100);
         let (request, admin) = if with_admin {
             let (admin, admin_listener) = bind_tcp();
             config.admin = Some(AdminSpec::new(
@@ -144,7 +147,11 @@ impl Origin {
         }
     }
 
-    async fn wait_for(&mut self, path: &str, what: impl Fn(u16, &str) -> bool) -> String {
+    pub(super) async fn wait_for(
+        &mut self,
+        path: &str,
+        what: impl Fn(u16, &str) -> bool,
+    ) -> String {
         let deadline = tokio::time::Instant::now() + DEADLINE;
         loop {
             if self.server.is_finished() {
@@ -162,7 +169,7 @@ impl Origin {
         }
     }
 
-    async fn wait_until_played(&mut self, name: &str) {
+    pub(super) async fn wait_until_played(&mut self, name: &str) {
         self.wait_for(&format!("/{name}/media.m3u8"), |status, body| {
             status == 200 && body.contains("#EXTINF:")
         })
@@ -170,6 +177,10 @@ impl Origin {
     }
 
     async fn recording_error(&self, name: &str) -> Option<serde_json::Value> {
+        Some(self.status(name).await?["recording_error"].clone())
+    }
+
+    pub(super) async fn status(&self, name: &str) -> Option<serde_json::Value> {
         let admin = self.admin.as_ref()?;
         let status: serde_json::Value = self
             .client
@@ -182,7 +193,7 @@ impl Origin {
             .await
             .expect("json");
         assert_eq!(status["name"], name);
-        Some(status["recording_error"].clone())
+        Some(status)
     }
 }
 
@@ -202,7 +213,10 @@ async fn only_the_damaged_route_is_not_recorded(with_admin: bool) {
     let note = origin
         .wait_for("/readyz", |status, body| status == 200 && !body.is_empty())
         .await;
-    assert!(note.starts_with("1 of 2 routes not recorded"), "{note}");
+    assert!(
+        note.starts_with("1 of 2 routes not fully recorded"),
+        "{note}"
+    );
     assert_eq!(
         rendered_total(UNREADABLE, &format!("\"{sick}\"")),
         Some(1.0)
@@ -274,7 +288,10 @@ async fn an_origin_whose_only_route_has_a_damaged_archive_serves_and_says_so() {
     let (status, note) = origin.get("/readyz").await;
     assert_eq!(
         (status, note.as_str()),
-        (200, "1 of 1 routes not recorded: DVR archive unreadable\n")
+        (
+            200,
+            "1 of 1 routes not fully recorded: DVR archive unreadable\n"
+        )
     );
 }
 
@@ -328,4 +345,222 @@ async fn a_mistake_in_the_configuration_still_stops_the_start() {
         matches!(started, Err(crate::MultimuxError::ConfigInvalid { .. })),
         "{started:?}"
     );
+}
+
+/// Two services of [`MULTIPLEX`].
+const SERVICE_WELL: u16 = 1537;
+const SERVICE_SICK: u16 = 1542;
+const MULTIPLEX: &str = "ts/france-tnt-dvbt-20s.ts";
+
+/// [`MULTIPLEX`] over HTTP at about twice its rate, from its start for each
+/// request, over and over.
+async fn multiplex_server() -> Option<String> {
+    const CHUNK: usize = 188 * 512;
+    const PACE: Duration = Duration::from_millis(40);
+    let media = bytes::Bytes::from(
+        std::fs::read(test_fixtures::private(MULTIPLEX)?).expect("read the capture"),
+    );
+    let app = axum::Router::new().route(
+        "/mux.ts",
+        axum::routing::get(move || {
+            let media = media.clone();
+            async move {
+                axum::body::Body::from_stream(futures_util::stream::unfold(0usize, move |at| {
+                    let media = media.clone();
+                    async move {
+                        tokio::time::sleep(PACE).await;
+                        let at = if at >= media.len() { 0 } else { at };
+                        let end = (at + CHUNK).min(media.len());
+                        Some((Ok::<_, std::io::Error>(media.slice(at..end)), end))
+                    }
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}/mux.ts", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Some(url)
+}
+
+async fn multiplex_route(name: &str, dvr: DvrConfig) -> Option<Route> {
+    let mut route = route(name, dvr);
+    route.input = InputSpec::TsHttp {
+        url: multiplex_server().await?,
+        auth: None,
+    };
+    Some(route)
+}
+
+async fn wait_until_recorded(playlist: &Path) {
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    while !std::fs::read_to_string(playlist).is_ok_and(|p| p.contains("#EXTINF:")) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "not recorded: {}",
+            playlist.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn assert_no_number_twice(root: &Path, archive: &str) {
+    let scan = scan_archive(root, archive, Container::Fmp4);
+    assert!(
+        scan.conflicts.is_empty() && scan.unreadable.is_empty(),
+        "{archive}: {:?}",
+        scan.conflicts
+    );
+}
+
+#[tokio::test]
+async fn a_damaged_programme_archive_stops_the_recording_of_its_programme_only() {
+    let root = test_fixtures::process::scratch_dir("multimux-damaged-programme");
+    let sick = format!("mux@{SERVICE_SICK}");
+    let well = format!("mux@{SERVICE_WELL}");
+    let (dir, newest, healthy) = damaged_archive(&root, &sick, b"<html>");
+    let before = files(&dir);
+
+    let Some(route) = multiplex_route("mux", recorded(&root)).await else {
+        return;
+    };
+    let mut origin = Origin::start(vec![route], true);
+    wait_until_recorded(&root.join(&well).join("p0.m3u8")).await;
+    let note = origin
+        .wait_for("/readyz", |status, body| status == 200 && !body.is_empty())
+        .await;
+    assert!(
+        note.starts_with("1 of 1 routes not fully recorded"),
+        "{note}"
+    );
+    assert_eq!(rendered_total(UNREADABLE, "\"mux\""), Some(1.0));
+    let error = origin.recording_error("mux").await.expect("admin");
+    assert!(
+        error
+            .as_str()
+            .is_some_and(|e| e.contains(&sick) && !e.contains(&well)),
+        "{error}"
+    );
+    assert_eq!(files(&dir), before, "the damaged archive was altered");
+
+    std::fs::write(&newest, healthy).expect("repair");
+    origin
+        .wait_for("/readyz", |status, body| status == 200 && body.is_empty())
+        .await;
+    wait_until_recorded(&dir.join("p2.m3u8")).await;
+    assert_eq!(rendered_total(UNREADABLE, "\"mux\""), Some(0.0));
+    assert!(
+        origin
+            .recording_error("mux")
+            .await
+            .expect("admin")
+            .is_null()
+    );
+    let first_new = scan_archive(&root, &sick, Container::Fmp4)
+        .segments
+        .into_iter()
+        .find(|segment| segment.period.value() == 2)
+        .expect("a new segment");
+    assert!(first_new.seq.value() > LAST_ARCHIVED, "{first_new:?}");
+    assert_no_number_twice(&root, &sick);
+    assert_no_number_twice(&root, &well);
+}
+
+/// The default archive belongs to the route's programme while it carries one;
+/// on a multiplex every programme has its own, so none waits for it.
+#[tokio::test]
+async fn a_damaged_default_archive_does_not_stop_the_programmes_of_a_multiplex() {
+    let root = test_fixtures::process::scratch_dir("multimux-damaged-default");
+    let (dir, _, _) = damaged_archive(&root, "plex", b"");
+    let before = files(&dir);
+    let Some(route) = multiplex_route("plex", recorded(&root)).await else {
+        return;
+    };
+    let _origin = Origin::start(vec![route], false);
+    for service in [SERVICE_WELL, SERVICE_SICK] {
+        wait_until_recorded(&root.join(format!("plex@{service}")).join("p0.m3u8")).await;
+    }
+    assert_eq!(files(&dir), before, "the damaged archive was altered");
+}
+
+/// A directory where the recorder's lock file goes: the archive can be read,
+/// and no recorder can be created in it.
+fn block_recorder(archive: &Path) {
+    let lock = archive.join(".lock");
+    if lock.exists() {
+        std::fs::remove_file(&lock).expect("the lock of the run before");
+    }
+    std::fs::create_dir_all(&lock).expect("blocker");
+}
+
+/// Waits until `name` is served and reported as not recorded.
+async fn wait_until_uncreatable(origin: &mut Origin, name: &str) {
+    origin.wait_until_played(name).await;
+    let note = origin
+        .wait_for("/readyz", |status, body| status == 200 && !body.is_empty())
+        .await;
+    assert_eq!(
+        note,
+        "1 of 1 routes not fully recorded: DVR recorder cannot be created\n"
+    );
+    let label = format!("\"{name}\"");
+    assert_eq!(rendered_total(UNCREATABLE, &label), Some(1.0));
+    assert_eq!(rendered_total(UNREADABLE, &label), Some(0.0));
+    let error = origin.recording_error(name).await.expect("admin");
+    assert!(
+        error
+            .as_str()
+            .is_some_and(|e| e.contains(&format!("archive {name}: a recorder cannot be created"))),
+        "{error}"
+    );
+}
+
+async fn wait_until_recorded_above(origin: &mut Origin, root: &Path, name: &str) {
+    origin
+        .wait_for("/readyz", |status, body| status == 200 && body.is_empty())
+        .await;
+    wait_until_recorded(&root.join(name).join("p2.m3u8")).await;
+    assert_eq!(
+        rendered_total(UNCREATABLE, &format!("\"{name}\"")),
+        Some(0.0)
+    );
+    assert!(origin.recording_error(name).await.expect("admin").is_null());
+    assert_no_number_twice(root, name);
+    let first_new = scan_archive(root, name, Container::Fmp4)
+        .segments
+        .into_iter()
+        .find(|segment| segment.period.value() == 2)
+        .expect("a new segment");
+    assert!(first_new.seq.value() > LAST_ARCHIVED, "{first_new:?}");
+}
+
+#[tokio::test]
+async fn a_recorder_that_cannot_be_created_is_reported_until_it_can_be() {
+    let root = test_fixtures::process::scratch_dir("multimux-uncreatable");
+    let (dir, newest, healthy) = damaged_archive(&root, "nolock", b"");
+    std::fs::write(newest, healthy).expect("a healthy archive");
+    block_recorder(&dir);
+    let mut origin = Origin::start(vec![route("nolock", recorded(&root))], true);
+    wait_until_uncreatable(&mut origin, "nolock").await;
+    std::fs::remove_dir(dir.join(".lock")).expect("unblock");
+    wait_until_recorded_above(&mut origin, &root, "nolock").await;
+}
+
+/// The archive appears only while the route runs (its disk was mounted late):
+/// the recording starts above what it holds, not above the empty directory
+/// the route started with.
+#[tokio::test]
+async fn a_recording_that_starts_late_numbers_above_an_archive_that_appeared() {
+    let root = test_fixtures::process::scratch_dir("multimux-late-disk");
+    let (disk, mount) = (root.join("disk"), root.join("mount"));
+    let (_, newest, healthy) = damaged_archive(&disk, "late", b"");
+    std::fs::write(newest, healthy).expect("a healthy archive");
+    block_recorder(&mount.join("late"));
+    let mut origin = Origin::start(vec![route("late", recorded(&mount))], true);
+    wait_until_uncreatable(&mut origin, "late").await;
+    std::fs::rename(&mount, root.join("unmounted")).expect("move away");
+    std::fs::rename(&disk, &mount).expect("mount");
+    wait_until_recorded_above(&mut origin, &mount, "late").await;
 }

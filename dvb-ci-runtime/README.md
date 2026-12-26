@@ -14,6 +14,13 @@ its core, with the Linux CA device behind the `linux` feature. The
 [crate-root guide](https://docs.rs/dvb-ci-runtime) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
 
+## Install
+
+```toml
+[dependencies]
+dvb-ci-runtime = "0.29"
+```
+
 ## What it does / what it does not
 
 **Does.** Drives a Common Interface module end to end: resets the slot, opens the

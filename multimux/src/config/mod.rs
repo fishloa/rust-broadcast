@@ -153,6 +153,10 @@ pub enum InputSpec {
         /// [`AuthSpec`].
         #[serde(default)]
         auth: Option<AuthSpec>,
+        /// How an `rtsps://` server is verified and what is presented to it,
+        /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
+        #[serde(default, flatten)]
+        tls: RtspTlsSpec,
     },
     /// Receive raw RTP over UDP (uni/multicast), depayloaded per an
     /// out-of-band SDP.
@@ -994,6 +998,94 @@ impl ClientCertificateSpec {
             private_key_pem_file: private_key_pem_file.into(),
         }
     }
+
+    fn files(&self) -> impl Iterator<Item = &str> {
+        [&self.certificate_pem_file, &self.private_key_pem_file]
+            .into_iter()
+            .map(String::as_str)
+    }
+}
+
+/// The TLS side of an `rtsps://` pull or push, flattened into
+/// [`InputSpec::Rtsp`] and [`crate::output::OutputKind::RtspPush`]. The server
+/// is always verified; without a CA file it is verified against the operating
+/// system's trust store. The files are read when the configuration is checked
+/// and again for each connection, so a renewed certificate is taken up by the
+/// next one.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct RtspTlsSpec {
+    /// A PEM file of the CA certificates (or the server's own self-signed
+    /// one) to trust for this server, in place of the system's trust store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_certificate_pem_file: Option<String>,
+    /// The certificate to present to a server that asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_certificate: Option<ClientCertificateSpec>,
+}
+
+impl RtspTlsSpec {
+    /// Trust the CA certificates in this PEM file instead of the system's.
+    #[must_use]
+    pub fn with_ca_certificate_pem_file(mut self, path: impl Into<String>) -> Self {
+        self.ca_certificate_pem_file = Some(path.into());
+        self
+    }
+
+    /// Present this certificate to a server that asks for one.
+    #[must_use]
+    pub fn with_client_certificate(mut self, certificate: ClientCertificateSpec) -> Self {
+        self.client_certificate = Some(certificate);
+        self
+    }
+
+    fn files(&self) -> impl Iterator<Item = (&str, RtspTlsKey)> {
+        let client = self
+            .client_certificate
+            .iter()
+            .flat_map(ClientCertificateSpec::files);
+        self.ca_certificate_pem_file
+            .iter()
+            .map(|path| (path.as_str(), RtspTlsKey::CaCertificate))
+            .chain(client.map(|path| (path, RtspTlsKey::ClientCertificate)))
+    }
+
+    /// Reads the files. Settings for a URL that is not `rtsps://` would be
+    /// ignored, so they are refused.
+    fn validate(&self, url: &str, field: fn(RtspTlsKey) -> ConfigField) -> Result<()> {
+        let Some((_, key)) = self.files().next() else {
+            return Ok(());
+        };
+        let rtsps =
+            url::Url::parse(url).is_ok_and(|url| url.scheme() == crate::push::rtsp::RTSPS_SCHEME);
+        if !rtsps {
+            return Err(invalid(field(key), "is for an rtsps:// URL only"));
+        }
+        crate::source::client_host::check_rtsps_files(self)
+            .map_err(|(key, reason)| invalid(field(key), reason))
+    }
+}
+
+/// Which key of an [`RtspTlsSpec`] an error is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RtspTlsKey {
+    CaCertificate,
+    ClientCertificate,
+}
+
+fn input_tls_field(key: RtspTlsKey) -> ConfigField {
+    match key {
+        RtspTlsKey::CaCertificate => ConfigField::RoutesInputCaCertificatePemFile,
+        RtspTlsKey::ClientCertificate => ConfigField::RoutesInputClientCertificate,
+    }
+}
+
+fn output_tls_field(key: RtspTlsKey) -> ConfigField {
+    match key {
+        RtspTlsKey::CaCertificate => ConfigField::RoutesOutputsCaCertificatePemFile,
+        RtspTlsKey::ClientCertificate => ConfigField::RoutesOutputsClientCertificate,
+    }
 }
 
 impl AuthSpec {
@@ -1605,7 +1697,34 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
                 paths.push((std::path::Path::new(path), ConfigField::RoutesInputSdp));
             }
         }
+        InputSpec::Rtsp { tls, .. } => paths.extend(
+            tls.files()
+                .map(|(path, key)| (std::path::Path::new(path), input_tls_field(key))),
+        ),
         _ => {}
+    }
+    for output in &route.outputs {
+        let certificate = match output {
+            OutputKind::RtspPush { tls, .. } => {
+                paths.extend(
+                    tls.files()
+                        .map(|(path, key)| (std::path::Path::new(path), output_tls_field(key))),
+                );
+                None
+            }
+            OutputKind::DashifPush(spec) => spec.client_certificate.as_ref(),
+            OutputKind::DashifCmafPush(spec) => spec.client_certificate.as_ref(),
+            _ => None,
+        };
+        let files = certificate
+            .into_iter()
+            .flat_map(ClientCertificateSpec::files);
+        paths.extend(files.map(|path| {
+            (
+                std::path::Path::new(path),
+                ConfigField::RoutesOutputsClientCertificate,
+            )
+        }));
     }
     if route.dvr.enabled {
         paths.push((
@@ -1670,10 +1789,11 @@ fn resolve_for_confinement(path: &std::path::Path) -> Option<std::path::PathBuf>
 impl std::fmt::Debug for InputSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InputSpec::Rtsp { url, auth } => f
+            InputSpec::Rtsp { url, auth, tls } => f
                 .debug_struct("Rtsp")
                 .field("url", &crate::redact::redact_url(url))
                 .field("auth", auth)
+                .field("tls", tls)
                 .finish(),
             InputSpec::Rtp {
                 addr,
@@ -1809,8 +1929,9 @@ impl InputSpec {
     /// [`Rtp`]: InputSpec::Rtp
     fn validate(&self) -> Result<()> {
         match self {
-            InputSpec::Rtsp { url, auth } => {
+            InputSpec::Rtsp { url, auth, tls } => {
                 validate_rtsp_url(url)?;
+                tls.validate(url, input_tls_field)?;
                 validate_auth(auth)
             }
             InputSpec::Rtp {
@@ -2937,9 +3058,12 @@ impl Route {
         // first builds its control URL.
         for kind in &self.outputs {
             match kind {
-                OutputKind::RtspPush { url, pacer, .. } => {
+                OutputKind::RtspPush {
+                    url, pacer, tls, ..
+                } => {
                     validate_rtsp_push_url(url)
                         .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
+                    tls.validate(url, output_tls_field)?;
                     if let Some(spec) = pacer {
                         spec.resolve()?;
                     }
@@ -4392,11 +4516,11 @@ impl Config {
                     ),
                 ));
             }
-            r.validate_standalone(&self.playlist_name)?;
-            r.validate_dvr()?;
             if let Some(admin) = &self.admin {
                 admin.check_route_paths(r)?;
             }
+            r.validate_standalone(&self.playlist_name)?;
+            r.validate_dvr()?;
             let validate = if r.audio_rendition_sources.is_empty() {
                 hls_runtime::server::validate_audio_renditions(&r.audio_renditions)
             } else {

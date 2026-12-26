@@ -2214,6 +2214,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::Custom {
                     type_tag: "webrtc".into(),
@@ -2255,6 +2256,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::LlHls],
                 dvr: DvrConfig::default(),
@@ -2585,6 +2587,7 @@ mod origin_tests {
             crate::config::InputSpec::Rtsp {
                 url: format!("rtsp://{refused_addr}/x"),
                 auth: None,
+                tls: Default::default(),
             },
             crate::config::InputSpec::Rtp {
                 addr: quiet_rtp_addr.to_string(),

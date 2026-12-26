@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data)
 [![docs.rs](https://img.shields.io/docsrs/cc-data)](https://docs.rs/cc-data)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT)
 
 Closed-caption **`cc_data()` carriage** (CEA-608 / CEA-708) parser and builder, plus
 an optional CEA-608 / CEA-708 **caption decoder**. `no_std` + `alloc`, depends only

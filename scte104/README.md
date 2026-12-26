@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104)
 [![docs.rs](https://img.shields.io/docsrs/scte104)](https://docs.rs/scte104)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT)
 
 Parser and builder for ANSI/SCTE 104 2023 (Automation System to Compression System
 Communications API): `single_operation_message` and `multiple_operation_message`

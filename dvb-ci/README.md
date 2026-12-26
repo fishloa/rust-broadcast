@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci)
 [![docs.rs](https://img.shields.io/docsrs/dvb-ci)](https://docs.rs/dvb-ci)
 [![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue.svg)](https://blog.rust-lang.org/)
-[![license](https://img.shields.io/crates/l/dvb-ci.svg)](#licence)
+[![license](https://img.shields.io/crates/l/dvb-ci.svg)](#msrv-and-licence)
 
 **DVB Common Interface (EN 50221)** — the host ↔ CICAM wire protocol, as typed Rust.
 Parses and builds the EN 50221 protocol objects across all three layers
@@ -20,6 +20,13 @@ Built on `broadcast-core`, `broadcast-common`, `dvb-si` and `mpeg-ts`; used by
 `dvb-ci-runtime`. `no_std` + `alloc`, sans-IO, independently versioned. The
 [crate-root guide](https://docs.rs/dvb-ci) has the quickstart, the
 `How do I...` task index, the module map, feature flags and spec citations.
+
+## Install
+
+```toml
+[dependencies]
+dvb-ci = "0.16"
+```
 
 ## What it does / what it does not
 

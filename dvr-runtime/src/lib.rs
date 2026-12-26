@@ -20,6 +20,13 @@
 //! are rendered and parsed by `broadcast-hls`; `multimux` builds its DVR and
 //! catch-up routes on this crate.
 //!
+//! # Reference pages
+//!
+//! - [`pages::format`]: the on-disk format
+//! - [`pages::fs`]: the `fs` adapter
+//! - [`pages::reader`]: the reader: catch-up planning
+//! - [`pages::writer`]: the writer: a plan, not a file
+//!
 //! # Quickstart
 //!
 //! Record three TS segments into one period with an in-memory store, close
@@ -866,4 +873,17 @@ mod retention_presets {
                 .all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1)
         );
     }
+}
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/FORMAT.md")]
+    pub mod format {}
+    #[doc = include_str!("../docs/FS.md")]
+    pub mod fs {}
+    #[doc = include_str!("../docs/READER.md")]
+    pub mod reader {}
+    #[doc = include_str!("../docs/WRITER.md")]
+    pub mod writer {}
 }

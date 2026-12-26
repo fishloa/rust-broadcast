@@ -253,7 +253,7 @@ that crate.
 - **Tested on real data, to a stated depth.** Parsers run against real
   broadcast captures and reference streams and are fuzzed; the container hub
   reads every CLI output back and has `ffprobe` read it too
-  ([transmux](transmux/README.md#input-x-output-matrix)). Where a runtime has
+  ([transmux](transmux/docs/COVERAGE.md)). Where a runtime has
   no outside peer (WHIP/WHEP media, the RTSP server, the Linux CA device
   path), its crate README says its proof is its own loopback or a mock.
 - **Honest about gaps.** Partial coverage is documented as partial, in each
