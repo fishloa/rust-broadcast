@@ -29,10 +29,11 @@
 
 use crate::annexb::{START_CODE_PREFIX_LEN, find_start_code_prefix};
 use crate::bitreader::BitReader;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::facts::ActiveFormatDescription;
 use crate::mpeg2::{SEQUENCE_HEADER_CODE, check_size_value};
 use crate::user_data::{AFD_ACTIVE_FORMAT_FLAG_BIT, AFD_CODE_MASK};
+use broadcast_core::error::InvalidValue;
 
 /// `sequence_header_code` `0x000001B3` (H.262 §6.2.2.1, Table 6-1).
 pub const SEQUENCE_HEADER_CODE_BYTE: u8 = SEQUENCE_HEADER_CODE[3];
@@ -87,6 +88,47 @@ const FRAME_RATE_CODE_BITS: usize = 4;
 
 /// The 12-bit base size (`horizontal_size_value` / `vertical_size_value`).
 const SIZE_VALUE_BITS: usize = 12;
+/// `chroma_format` 1: 4:2:0 (Table 6-5).
+const CHROMA_FORMAT_420: u8 = 1;
+/// `chroma_format` 2: 4:2:2 (Table 6-5).
+const CHROMA_FORMAT_422: u8 = 2;
+/// `chroma_format` 3: 4:4:4 (Table 6-5).
+const CHROMA_FORMAT_444: u8 = 3;
+/// The escape bit of `profile_and_level_indication` (Table 8-1).
+const PROFILE_ESCAPE_BIT: u8 = 0x80;
+/// Bit position of the profile identification, bits `[6:4]` (Table 8-1).
+const PROFILE_SHIFT: u32 = 4;
+/// The 3-bit profile identification mask.
+const PROFILE_MASK: u8 = 0x07;
+/// The 4-bit level identification mask, bits `[3:0]` (Table 8-1).
+const LEVEL_MASK: u8 = 0x0F;
+/// Profile identification 5: Simple (Table 8-2).
+const PROFILE_SIMPLE: u8 = 5;
+/// Profile identification 4: Main (Table 8-2).
+const PROFILE_MAIN: u8 = 4;
+/// Profile identification 3: SNR Scalable (Table 8-2).
+const PROFILE_SNR_SCALABLE: u8 = 3;
+/// Profile identification 2: Spatially Scalable (Table 8-2).
+const PROFILE_SPATIALLY_SCALABLE: u8 = 2;
+/// Profile identification 1: High (Table 8-2).
+const PROFILE_HIGH: u8 = 1;
+/// Level identification 10: Low (Table 8-3).
+const LEVEL_LOW: u8 = 10;
+/// Level identification 8: Main (Table 8-3).
+const LEVEL_MAIN: u8 = 8;
+/// Level identification 6: High 1440 (Table 8-3).
+const LEVEL_HIGH_1440: u8 = 6;
+/// Level identification 4: High (Table 8-3).
+const LEVEL_HIGH: u8 = 4;
+
+/// `bit_rate_extension` is `u(12)` (§6.2.2.3).
+const BIT_RATE_EXTENSION_BITS: usize = 12;
+/// `vbv_buffer_size_extension` is `u(8)` (§6.2.2.3).
+const VBV_BUFFER_SIZE_EXTENSION_BITS: usize = 8;
+/// `frame_rate_extension_n` is `u(2)` (§6.2.2.3).
+const FRAME_RATE_EXTENSION_N_BITS: usize = 2;
+/// `frame_rate_extension_d` is `u(5)` (§6.2.2.3).
+const FRAME_RATE_EXTENSION_D_BITS: usize = 5;
 /// The 2-bit size extension (`horizontal_size_extension` /
 /// `vertical_size_extension`) shifts the base by this many bits.
 const SIZE_EXTENSION_SHIFT: u32 = 12;
@@ -162,6 +204,7 @@ pub struct SequenceHeaderGeometry {
     coded_height: u32,
     aspect_ratio_information: u8,
     frame_rate_code: u8,
+    extension: Option<SequenceExtension>,
     display: Option<SequenceDisplayExtension>,
 }
 
@@ -186,13 +229,30 @@ impl SequenceHeaderGeometry {
         self.frame_rate_code
     }
 
-    /// The frame rate Table 6-4 gives for [`frame_rate_code`](Self::frame_rate_code),
-    /// as an exact frames-per-second numerator/denominator pair (so
+    /// `frame_rate_extension_n` and `frame_rate_extension_d` of the
+    /// `sequence_extension()` (§6.2.2.3); `(0, 0)` when the sequence has none.
+    pub fn frame_rate_extension(&self) -> (u8, u8) {
+        self.extension.map_or((0, 0), |e| e.frame_rate_extension)
+    }
+
+    /// `sequence_extension()`, when present: absent in an MPEG-1 stream.
+    pub fn sequence_extension(&self) -> Option<&SequenceExtension> {
+        self.extension.as_ref()
+    }
+
+    /// The frame rate of §6.3.3, `frame_rate_value * (n + 1) / (d + 1)`, with
+    /// `frame_rate_value` from Table 6-4 for
+    /// [`frame_rate_code`](Self::frame_rate_code), as an exact
+    /// frames-per-second numerator/denominator pair in lowest terms (so
     /// `30_000/1001` stays exact). `None` for a reserved code.
     pub fn frame_rate(&self) -> Option<(u32, u32)> {
-        FRAME_RATES
-            .get(usize::from(self.frame_rate_code).checked_sub(1)?)
-            .copied()
+        let (value_n, value_d) =
+            *FRAME_RATES.get(usize::from(self.frame_rate_code).checked_sub(1)?)?;
+        let (ext_n, ext_d) = self.frame_rate_extension();
+        let num = value_n.checked_mul(u32::from(ext_n) + 1)?;
+        let den = value_d.checked_mul(u32::from(ext_d) + 1)?;
+        let divisor = gcd(num, den);
+        Some((num / divisor, den / divisor))
     }
 
     /// `sequence_display_extension()`, when present.
@@ -218,6 +278,185 @@ impl SequenceHeaderGeometry {
                 derived_sar(dar_ratio(aspect)?, size_w, size_h)
             }
         }
+    }
+}
+
+/// `chroma_format` (H.262 Table 6-5).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChromaFormat {
+    /// 0: reserved.
+    Reserved,
+    /// 1: 4:2:0.
+    Yuv420,
+    /// 2: 4:2:2.
+    Yuv422,
+    /// 3: 4:4:4.
+    Yuv444,
+}
+
+impl ChromaFormat {
+    /// Decode the 2-bit `chroma_format`.
+    pub fn from_wire(code: u8) -> Self {
+        match code {
+            CHROMA_FORMAT_420 => Self::Yuv420,
+            CHROMA_FORMAT_422 => Self::Yuv422,
+            CHROMA_FORMAT_444 => Self::Yuv444,
+            _ => Self::Reserved,
+        }
+    }
+
+    /// The wire value.
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Reserved => 0,
+            Self::Yuv420 => CHROMA_FORMAT_420,
+            Self::Yuv422 => CHROMA_FORMAT_422,
+            Self::Yuv444 => CHROMA_FORMAT_444,
+        }
+    }
+
+    /// The Table 6-5 meaning.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Reserved => "reserved",
+            Self::Yuv420 => "4:2:0",
+            Self::Yuv422 => "4:2:2",
+            Self::Yuv444 => "4:4:4",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(ChromaFormat);
+
+/// Profile identification of `profile_and_level_indication` (H.262 Table 8-2).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mpeg2Profile {
+    /// 5: Simple.
+    Simple,
+    /// 4: Main.
+    Main,
+    /// 3: SNR Scalable.
+    SnrScalable,
+    /// 2: Spatially Scalable.
+    SpatiallyScalable,
+    /// 1: High.
+    High,
+    /// 0, 6, 7: reserved.
+    Reserved(u8),
+    /// The escape bit is 1 (Table 8-4): the whole byte, all of it reserved.
+    Escape(u8),
+}
+
+impl Mpeg2Profile {
+    /// The Table 8-2 meaning.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Simple => "Simple",
+            Self::Main => "Main",
+            Self::SnrScalable => "SNR Scalable",
+            Self::SpatiallyScalable => "Spatially Scalable",
+            Self::High => "High",
+            Self::Reserved(_) => "reserved",
+            Self::Escape(_) => "escape",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Mpeg2Profile, Reserved, Escape);
+
+/// Level identification of `profile_and_level_indication` (H.262 Table 8-3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mpeg2Level {
+    /// 10: Low.
+    Low,
+    /// 8: Main.
+    Main,
+    /// 6: High 1440.
+    High1440,
+    /// 4: High.
+    High,
+    /// Every other value: reserved.
+    Reserved(u8),
+    /// The escape bit is 1 (Table 8-4): the whole byte, all of it reserved.
+    Escape(u8),
+}
+
+impl Mpeg2Level {
+    /// The Table 8-3 meaning.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Main => "Main",
+            Self::High1440 => "High 1440",
+            Self::High => "High",
+            Self::Reserved(_) => "reserved",
+            Self::Escape(_) => "escape",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Mpeg2Level, Reserved, Escape);
+
+/// H.262 §6.2.2.3 `sequence_extension()`: what the MPEG-2 extension of a
+/// sequence says beyond the size.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SequenceExtension {
+    profile_and_level_indication: u8,
+    progressive_sequence: bool,
+    chroma_format: ChromaFormat,
+    frame_rate_extension: (u8, u8),
+}
+
+impl SequenceExtension {
+    /// `profile_and_level_indication` as signalled (Table 8-1).
+    pub fn profile_and_level_indication(&self) -> u8 {
+        self.profile_and_level_indication
+    }
+
+    /// The profile of Table 8-2; an escape byte is kept whole.
+    pub fn profile(&self) -> Mpeg2Profile {
+        let byte = self.profile_and_level_indication;
+        if byte & PROFILE_ESCAPE_BIT != 0 {
+            return Mpeg2Profile::Escape(byte);
+        }
+        match (byte >> PROFILE_SHIFT) & PROFILE_MASK {
+            PROFILE_SIMPLE => Mpeg2Profile::Simple,
+            PROFILE_MAIN => Mpeg2Profile::Main,
+            PROFILE_SNR_SCALABLE => Mpeg2Profile::SnrScalable,
+            PROFILE_SPATIALLY_SCALABLE => Mpeg2Profile::SpatiallyScalable,
+            PROFILE_HIGH => Mpeg2Profile::High,
+            other => Mpeg2Profile::Reserved(other),
+        }
+    }
+
+    /// The level of Table 8-3; an escape byte is kept whole.
+    pub fn level(&self) -> Mpeg2Level {
+        let byte = self.profile_and_level_indication;
+        if byte & PROFILE_ESCAPE_BIT != 0 {
+            return Mpeg2Level::Escape(byte);
+        }
+        match byte & LEVEL_MASK {
+            LEVEL_LOW => Mpeg2Level::Low,
+            LEVEL_MAIN => Mpeg2Level::Main,
+            LEVEL_HIGH_1440 => Mpeg2Level::High1440,
+            LEVEL_HIGH => Mpeg2Level::High,
+            other => Mpeg2Level::Reserved(other),
+        }
+    }
+
+    /// `progressive_sequence`: every coded picture is a frame with
+    /// `progressive_frame` 1 (§6.3.5).
+    pub fn progressive_sequence(&self) -> bool {
+        self.progressive_sequence
+    }
+
+    /// `chroma_format` (Table 6-5).
+    pub fn chroma_format(&self) -> ChromaFormat {
+        self.chroma_format
     }
 }
 
@@ -292,22 +531,53 @@ fn parse_sequence_header_body(body: &[u8]) -> Result<(u32, u32, u8, u8)> {
     ))
 }
 
-/// Parse a `sequence_extension()` body: the `(horizontal_size_extension,
-/// vertical_size_extension)` pair.
-fn parse_sequence_extension_body(body: &[u8]) -> Result<(u32, u32)> {
+fn gcd(a: u32, b: u32) -> u32 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// What the walk keeps of a `sequence_extension()` body.
+struct SequenceExtensionBody {
+    profile_and_level_indication: u8,
+    progressive_sequence: bool,
+    chroma_format: ChromaFormat,
+    horizontal_size_extension: u32,
+    vertical_size_extension: u32,
+    frame_rate_extension: Option<(u8, u8)>,
+}
+
+/// Parse a `sequence_extension()` body. The size extensions come first; a
+/// body that ends before `frame_rate_extension_d` still gives them.
+fn parse_sequence_extension_body(body: &[u8]) -> Result<SequenceExtensionBody> {
     let mut r = BitReader::from_rbsp(body, "MPEG-2 sequence_extension")?;
     let id = r.read_bits(EXTENSION_ID_BITS, "extension_start_code_identifier")?;
     debug_assert_eq!(u8::try_from(id).unwrap_or(u8::MAX), SEQUENCE_EXTENSION_ID);
-    // profile_and_level_indication(8) progressive_sequence(1) chroma_format(2)
-    let _ = r.read_bits(BYTE_BITS, "profile_and_level_indication")?;
-    let _ = r.read_flag("progressive_sequence")?;
-    let _ = r.read_bits(CHROMA_FORMAT_BITS, "chroma_format")?;
+    let profile_and_level_indication = r.read_bits(BYTE_BITS, "profile_and_level_indication")?;
+    let progressive_sequence = r.read_flag("progressive_sequence")?;
+    let chroma_format = r.read_bits(CHROMA_FORMAT_BITS, "chroma_format")?;
     let hx = r.read_bits(SIZE_EXTENSION_BITS, "horizontal_size_extension")?;
     let vx = r.read_bits(SIZE_EXTENSION_BITS, "vertical_size_extension")?;
-    Ok((
-        u32::try_from(hx).unwrap_or(0),
-        u32::try_from(vx).unwrap_or(0),
-    ))
+    let frame_rate_extension = (|| -> Result<(u8, u8)> {
+        let _ = r.read_bits(BIT_RATE_EXTENSION_BITS, "bit_rate_extension")?;
+        let _ = r.read_flag("marker_bit")?;
+        let _ = r.read_bits(VBV_BUFFER_SIZE_EXTENSION_BITS, "vbv_buffer_size_extension")?;
+        let _ = r.read_flag("low_delay")?;
+        let n = r.read_bits(FRAME_RATE_EXTENSION_N_BITS, "frame_rate_extension_n")?;
+        let d = r.read_bits(FRAME_RATE_EXTENSION_D_BITS, "frame_rate_extension_d")?;
+        Ok((u8::try_from(n).unwrap_or(0), u8::try_from(d).unwrap_or(0)))
+    })()
+    .ok();
+    Ok(SequenceExtensionBody {
+        profile_and_level_indication: u8::try_from(profile_and_level_indication).unwrap_or(0),
+        progressive_sequence,
+        chroma_format: ChromaFormat::from_wire(u8::try_from(chroma_format).unwrap_or(0)),
+        horizontal_size_extension: u32::try_from(hx).unwrap_or(0),
+        vertical_size_extension: u32::try_from(vx).unwrap_or(0),
+        frame_rate_extension,
+    })
 }
 
 /// Parse a `sequence_display_extension()` body.
@@ -358,6 +628,7 @@ pub fn parse_sequence_at(es: &[u8], start: usize) -> Result<SequenceHeaderGeomet
         coded_height: height,
         aspect_ratio_information: aspect,
         frame_rate_code: frame_rate,
+        extension: None,
         display: None,
     };
     // Walk the extensions up to `sequence_section_end`, following the
@@ -379,9 +650,17 @@ pub fn parse_sequence_at(es: &[u8], start: usize) -> Result<SequenceHeaderGeomet
         };
         match id >> EXTENSION_ID_SHIFT {
             SEQUENCE_EXTENSION_ID => {
-                if let Ok((hx, vx)) = parse_sequence_extension_body(body) {
-                    geometry.coded_width |= hx << SIZE_EXTENSION_SHIFT;
-                    geometry.coded_height |= vx << SIZE_EXTENSION_SHIFT;
+                if let Ok(ext) = parse_sequence_extension_body(body) {
+                    geometry.coded_width |= ext.horizontal_size_extension << SIZE_EXTENSION_SHIFT;
+                    geometry.coded_height |= ext.vertical_size_extension << SIZE_EXTENSION_SHIFT;
+                    if geometry.extension.is_none() {
+                        geometry.extension = Some(SequenceExtension {
+                            profile_and_level_indication: ext.profile_and_level_indication,
+                            progressive_sequence: ext.progressive_sequence,
+                            chroma_format: ext.chroma_format,
+                            frame_rate_extension: ext.frame_rate_extension.unwrap_or((0, 0)),
+                        });
+                    }
                 }
             }
             SEQUENCE_DISPLAY_EXTENSION_ID if geometry.display.is_none() => {
@@ -507,6 +786,364 @@ pub fn picture_user_data_payloads(au: &[u8]) -> (bool, alloc::vec::Vec<&[u8]>) {
     (has_sequence_header, payloads)
 }
 
+/// `group_start_code` `0x000001B8` (H.262 §6.2.2.6, Table 6-1).
+pub const GROUP_START_CODE_BYTE: u8 = 0xB8;
+/// `extension_start_code_identifier` of `picture_coding_extension()` (H.262
+/// §6.2.3.1, Table 6-1).
+pub const PICTURE_CODING_EXTENSION_ID: u8 = 0x8;
+
+/// `temporal_reference` is `u(10)` (§6.2.3).
+const TEMPORAL_REFERENCE_BITS: usize = 10;
+/// `picture_coding_type` is `u(3)` (§6.2.3).
+const PICTURE_CODING_TYPE_BITS: usize = 3;
+/// `vbv_delay` is `u(16)` (§6.2.3).
+const VBV_DELAY_BITS: usize = 16;
+/// `f_code[s][t]`, four of them, each `u(4)` (§6.2.3.1).
+const F_CODE_COUNT: usize = 4;
+/// One `f_code` is `u(4)`.
+const F_CODE_BITS: usize = 4;
+/// `intra_dc_precision` is `u(2)` (§6.2.3.1).
+const INTRA_DC_PRECISION_BITS: usize = 2;
+/// `picture_structure` is `u(2)` (§6.2.3.1).
+const PICTURE_STRUCTURE_BITS: usize = 2;
+/// The flags between `top_field_first` and `repeat_first_field`:
+/// `frame_pred_frame_dct`, `concealment_motion_vectors`, `q_scale_type`,
+/// `intra_vlc_format`, `alternate_scan` (§6.2.3.1).
+const FLAGS_BEFORE_REPEAT_FIRST_FIELD: usize = 5;
+/// `drop_frame_flag` is `u(1)`, `time_code_hours` `u(5)`, `time_code_minutes`
+/// `u(6)`, `time_code_seconds` `u(6)` and `time_code_pictures` `u(6)` (Table 6-11).
+const TIME_CODE_HOURS_BITS: usize = 5;
+const TIME_CODE_FIELD_BITS: usize = 6;
+/// `picture_coding_type` 1: I (Table 6-12).
+const CODING_TYPE_INTRA: u8 = 1;
+/// `picture_coding_type` 2: P (Table 6-12).
+const CODING_TYPE_PREDICTIVE: u8 = 2;
+/// `picture_coding_type` 3: B (Table 6-12).
+const CODING_TYPE_BIDIRECTIONAL: u8 = 3;
+/// `picture_coding_type` 4: D, ISO/IEC 11172-2 only (Table 6-12).
+const CODING_TYPE_DC_INTRA: u8 = 4;
+/// `picture_structure` 1: top field (Table 6-14).
+const STRUCTURE_TOP_FIELD: u8 = 1;
+/// `picture_structure` 2: bottom field (Table 6-14).
+const STRUCTURE_BOTTOM_FIELD: u8 = 2;
+/// `picture_structure` 3: frame picture (Table 6-14).
+const STRUCTURE_FRAME: u8 = 3;
+
+/// `picture_coding_type` (H.262 Table 6-12).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureCodingType {
+    /// 1: intra-coded (I).
+    Intra,
+    /// 2: predictive-coded (P).
+    Predictive,
+    /// 3: bidirectionally predictive-coded (B).
+    Bidirectional,
+    /// 4: DC intra-coded (D), ISO/IEC 11172-2 only.
+    DcIntra,
+    /// 0 (forbidden) and 5..=7 (reserved).
+    Reserved(u8),
+}
+
+impl PictureCodingType {
+    /// Decode the 3-bit value.
+    pub fn from_wire(code: u8) -> Self {
+        match code {
+            CODING_TYPE_INTRA => Self::Intra,
+            CODING_TYPE_PREDICTIVE => Self::Predictive,
+            CODING_TYPE_BIDIRECTIONAL => Self::Bidirectional,
+            CODING_TYPE_DC_INTRA => Self::DcIntra,
+            other => Self::Reserved(other),
+        }
+    }
+
+    /// The Table 6-12 meaning.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Intra => "I",
+            Self::Predictive => "P",
+            Self::Bidirectional => "B",
+            Self::DcIntra => "D",
+            Self::Reserved(_) => "reserved",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PictureCodingType, Reserved);
+
+/// `picture_structure` (H.262 Table 6-14).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureStructure {
+    /// 0: reserved.
+    Reserved,
+    /// 1: top field.
+    TopField,
+    /// 2: bottom field.
+    BottomField,
+    /// 3: frame picture.
+    Frame,
+}
+
+impl PictureStructure {
+    /// Decode the 2-bit value.
+    pub fn from_wire(code: u8) -> Self {
+        match code {
+            STRUCTURE_TOP_FIELD => Self::TopField,
+            STRUCTURE_BOTTOM_FIELD => Self::BottomField,
+            STRUCTURE_FRAME => Self::Frame,
+            _ => Self::Reserved,
+        }
+    }
+
+    /// The Table 6-14 meaning.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Reserved => "reserved",
+            Self::TopField => "top field",
+            Self::BottomField => "bottom field",
+            Self::Frame => "frame",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PictureStructure);
+
+/// The scan facts of `picture_coding_extension()` (H.262 §6.2.3.1, semantics
+/// §6.3.10): the field order and repetition of a picture.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureCodingExtension {
+    picture_structure: PictureStructure,
+    top_field_first: bool,
+    repeat_first_field: bool,
+    progressive_frame: bool,
+}
+
+impl PictureCodingExtension {
+    /// `picture_structure`.
+    pub fn picture_structure(&self) -> PictureStructure {
+        self.picture_structure
+    }
+
+    /// `top_field_first`; its meaning depends on `picture_structure`,
+    /// `progressive_sequence` and `repeat_first_field` (§6.3.10).
+    pub fn top_field_first(&self) -> bool {
+        self.top_field_first
+    }
+
+    /// `repeat_first_field`: the first field is shown again (frame pictures
+    /// only; §6.3.10).
+    pub fn repeat_first_field(&self) -> bool {
+        self.repeat_first_field
+    }
+
+    /// `progressive_frame`: the two fields of the frame are from one instant.
+    pub fn progressive_frame(&self) -> bool {
+        self.progressive_frame
+    }
+}
+
+/// `picture_header()` (H.262 §6.2.3) and the `picture_coding_extension()` that
+/// follows it, when there is one (MPEG-1 has none).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureHeader {
+    temporal_reference: u16,
+    picture_coding_type: PictureCodingType,
+    coding_extension: Option<PictureCodingExtension>,
+}
+
+impl PictureHeader {
+    /// `temporal_reference`.
+    pub fn temporal_reference(&self) -> u16 {
+        self.temporal_reference
+    }
+
+    /// `picture_coding_type`.
+    pub fn picture_coding_type(&self) -> PictureCodingType {
+        self.picture_coding_type
+    }
+
+    /// `picture_coding_extension()`, when it follows the header.
+    pub fn coding_extension(&self) -> Option<&PictureCodingExtension> {
+        self.coding_extension.as_ref()
+    }
+}
+
+/// The 25-bit `time_code` of a group of pictures (H.262 Table 6-11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GopTimeCode {
+    drop_frame: bool,
+    hours: u8,
+    minutes: u8,
+    seconds: u8,
+    pictures: u8,
+}
+
+impl GopTimeCode {
+    /// `drop_frame_flag`.
+    pub fn drop_frame(&self) -> bool {
+        self.drop_frame
+    }
+
+    /// `time_code_hours` (0..=23).
+    pub fn hours(&self) -> u8 {
+        self.hours
+    }
+
+    /// `time_code_minutes` (0..=59).
+    pub fn minutes(&self) -> u8 {
+        self.minutes
+    }
+
+    /// `time_code_seconds` (0..=59).
+    pub fn seconds(&self) -> u8 {
+        self.seconds
+    }
+
+    /// `time_code_pictures` (0..=59).
+    pub fn pictures(&self) -> u8 {
+        self.pictures
+    }
+}
+
+/// `group_of_pictures_header()` (H.262 §6.2.2.6).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupOfPicturesHeader {
+    time_code: GopTimeCode,
+    closed_gop: bool,
+    broken_link: bool,
+}
+
+impl GroupOfPicturesHeader {
+    /// `time_code`, of the first picture after the header whose
+    /// `temporal_reference` is zero (§6.3.8). The marker bit is not checked.
+    pub fn time_code(&self) -> &GopTimeCode {
+        &self.time_code
+    }
+
+    /// `closed_gop`.
+    pub fn closed_gop(&self) -> bool {
+        self.closed_gop
+    }
+
+    /// `broken_link`.
+    pub fn broken_link(&self) -> bool {
+        self.broken_link
+    }
+}
+
+fn byte_field(what: &'static str, value: u64) -> Result<u8> {
+    u8::try_from(value)
+        .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "does not fit 8 bits")))
+}
+
+fn parse_picture_coding_extension_body(body: &[u8]) -> Result<PictureCodingExtension> {
+    let mut r = BitReader::from_rbsp(body, "MPEG-2 picture_coding_extension")?;
+    let _ = r.read_bits(EXTENSION_ID_BITS, "extension_start_code_identifier")?;
+    for _ in 0..F_CODE_COUNT {
+        let _ = r.read_bits(F_CODE_BITS, "f_code")?;
+    }
+    let _ = r.read_bits(INTRA_DC_PRECISION_BITS, "intra_dc_precision")?;
+    let picture_structure = r.read_bits(PICTURE_STRUCTURE_BITS, "picture_structure")?;
+    let top_field_first = r.read_flag("top_field_first")?;
+    for _ in 0..FLAGS_BEFORE_REPEAT_FIRST_FIELD {
+        let _ = r.read_flag("picture_coding_extension flag")?;
+    }
+    let repeat_first_field = r.read_flag("repeat_first_field")?;
+    let _ = r.read_flag("chroma_420_type")?;
+    let progressive_frame = r.read_flag("progressive_frame")?;
+    Ok(PictureCodingExtension {
+        picture_structure: PictureStructure::from_wire(byte_field(
+            "picture_structure",
+            picture_structure,
+        )?),
+        top_field_first,
+        repeat_first_field,
+        progressive_frame,
+    })
+}
+
+/// Parse the `picture_header()` whose `picture_start_code` is at `start`, and
+/// the `picture_coding_extension()` among the sections that follow it before
+/// the first slice (`extension_and_user_data(2)` order, §6.2.3.3). A damaged
+/// or absent extension leaves [`PictureHeader::coding_extension`] `None`; the
+/// header itself is the error case.
+///
+/// `start` is the offset [`find_picture_start`] returns.
+pub fn parse_picture_at(es: &[u8], start: usize) -> Result<PictureHeader> {
+    let header_body = section_body(es, start);
+    let mut r = BitReader::from_rbsp(header_body, "MPEG-2 picture_header")?;
+    let temporal_reference = r.read_bits(TEMPORAL_REFERENCE_BITS, "temporal_reference")?;
+    let coding_type = r.read_bits(PICTURE_CODING_TYPE_BITS, "picture_coding_type")?;
+    let _ = r.read_bits(VBV_DELAY_BITS, "vbv_delay")?;
+    let mut coding_extension = None;
+    let mut from = start + SEQUENCE_HEADER_CODE.len() + header_body.len().max(1);
+    while let Some((at, code)) = find_any_start_code(es, from) {
+        if code != EXTENSION_START_CODE_BYTE && code != USER_DATA_START_CODE_BYTE {
+            break;
+        }
+        let body = section_body(es, at);
+        if code == EXTENSION_START_CODE_BYTE
+            && body.first().map(|b| b >> EXTENSION_ID_SHIFT) == Some(PICTURE_CODING_EXTENSION_ID)
+        {
+            coding_extension = parse_picture_coding_extension_body(body).ok();
+            break;
+        }
+        from = at + SEQUENCE_HEADER_CODE.len() + body.len().max(1);
+    }
+    Ok(PictureHeader {
+        temporal_reference: u16::try_from(temporal_reference).unwrap_or(u16::MAX),
+        picture_coding_type: PictureCodingType::from_wire(byte_field(
+            "picture_coding_type",
+            coding_type,
+        )?),
+        coding_extension,
+    })
+}
+
+/// The offset of the first `group_start_code` (`00 00 01 B8`) in `es` at or
+/// after `from`, or `None`.
+#[must_use]
+pub fn find_group_of_pictures_header(es: &[u8], from: usize) -> Option<usize> {
+    let mut at = from.min(es.len());
+    while let Some((found, code)) = find_any_start_code(es, at) {
+        if code == GROUP_START_CODE_BYTE {
+            return Some(found);
+        }
+        at = found + 1;
+    }
+    None
+}
+
+/// Parse the `group_of_pictures_header()` whose `group_start_code` is at
+/// `start` (H.262 §6.2.2.6).
+pub fn parse_group_of_pictures_at(es: &[u8], start: usize) -> Result<GroupOfPicturesHeader> {
+    let mut r = BitReader::from_rbsp(section_body(es, start), "MPEG-2 group_of_pictures_header")?;
+    let drop_frame = r.read_flag("drop_frame_flag")?;
+    let hours = r.read_bits(TIME_CODE_HOURS_BITS, "time_code_hours")?;
+    let minutes = r.read_bits(TIME_CODE_FIELD_BITS, "time_code_minutes")?;
+    let _ = r.read_flag("marker_bit")?;
+    let seconds = r.read_bits(TIME_CODE_FIELD_BITS, "time_code_seconds")?;
+    let pictures = r.read_bits(TIME_CODE_FIELD_BITS, "time_code_pictures")?;
+    let closed_gop = r.read_flag("closed_gop")?;
+    let broken_link = r.read_flag("broken_link")?;
+    Ok(GroupOfPicturesHeader {
+        time_code: GopTimeCode {
+            drop_frame,
+            hours: byte_field("time_code_hours", hours)?,
+            minutes: byte_field("time_code_minutes", minutes)?,
+            seconds: byte_field("time_code_seconds", seconds)?,
+            pictures: byte_field("time_code_pictures", pictures)?,
+        },
+        closed_gop,
+        broken_link,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +1188,31 @@ mod tests {
             .u(2, hx)
             .u(2, vx)
             .u(12, 0); // bit_rate_extension
+        let mut out = vec![0x00, 0x00, 0x01, EXTENSION_START_CODE_BYTE];
+        out.extend_from_slice(&w.finish());
+        out
+    }
+
+    fn full_sequence_extension(
+        profile_and_level: u64,
+        progressive: u64,
+        chroma: u64,
+        rate_n: u64,
+        rate_d: u64,
+    ) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.u(4, u64::from(SEQUENCE_EXTENSION_ID))
+            .u(8, profile_and_level)
+            .u(1, progressive)
+            .u(2, chroma)
+            .u(2, 0)
+            .u(2, 0)
+            .u(12, 0) // bit_rate_extension
+            .u(1, 1) // marker_bit
+            .u(8, 0) // vbv_buffer_size_extension
+            .u(1, 0) // low_delay
+            .u(2, rate_n)
+            .u(5, rate_d);
         let mut out = vec![0x00, 0x00, 0x01, EXTENSION_START_CODE_BYTE];
         out.extend_from_slice(&w.finish());
         out
@@ -643,6 +1305,93 @@ mod tests {
         assert_eq!(g.frame_rate(), Some((25, 1)));
         // 29.97 stays exact rather than 29.97.
         let g = geometry(&[sequence_header(704, 480, 2), sequence_extension(0, 0)]);
+        assert_eq!(g.frame_rate(), Some((25, 1)));
+    }
+
+    /// H.262 §6.3.3: `frame_rate = frame_rate_value * (n + 1) / (d + 1)`.
+    #[test]
+    fn group_of_pictures_time_code_is_unpacked_from_table_6_11() {
+        // drop_frame 1, 23h, 59m, marker, 58s, 29 pictures, closed_gop, broken_link
+        let mut bits: u32 = 0;
+        for (value, width) in [
+            (1u32, 1),
+            (23, 5),
+            (59, 6),
+            (1, 1),
+            (58, 6),
+            (29, 6),
+            (1, 1),
+            (0, 1),
+        ] {
+            bits = (bits << width) | value;
+        }
+        let word = bits << 5;
+        let mut es = vec![0, 0, 1, GROUP_START_CODE_BYTE];
+        es.extend_from_slice(&word.to_be_bytes());
+        es.extend_from_slice(&[0, 0, 1, 0]);
+        let at = find_group_of_pictures_header(&es, 0).unwrap();
+        let gop = parse_group_of_pictures_at(&es, at).unwrap();
+        let tc = gop.time_code();
+        assert_eq!(
+            (
+                tc.drop_frame(),
+                tc.hours(),
+                tc.minutes(),
+                tc.seconds(),
+                tc.pictures()
+            ),
+            (true, 23, 59, 58, 29)
+        );
+        assert!(gop.closed_gop());
+        assert!(!gop.broken_link());
+    }
+
+    #[test]
+    fn a_truncated_gop_header_is_an_error_and_never_a_panic() {
+        let es = [0, 0, 1, GROUP_START_CODE_BYTE, 0x12];
+        assert!(parse_group_of_pictures_at(&es, 0).is_err());
+    }
+
+    #[test]
+    fn profile_and_level_bytes_name_table_8_2_and_8_3() {
+        let extension = |byte: u8| SequenceExtension {
+            profile_and_level_indication: byte,
+            progressive_sequence: false,
+            chroma_format: ChromaFormat::Yuv420,
+            frame_rate_extension: (0, 0),
+        };
+        assert_eq!(extension(0x48).profile(), Mpeg2Profile::Main);
+        assert_eq!(extension(0x48).level(), Mpeg2Level::Main);
+        assert_eq!(extension(0x44).level(), Mpeg2Level::High);
+        assert_eq!(extension(0x46).level(), Mpeg2Level::High1440);
+        assert_eq!(extension(0x5A).profile(), Mpeg2Profile::Simple);
+        assert_eq!(extension(0x5A).level(), Mpeg2Level::Low);
+        assert_eq!(extension(0x15).profile(), Mpeg2Profile::High);
+        assert_eq!(extension(0x15).level(), Mpeg2Level::Reserved(5));
+        assert_eq!(extension(0x8E).profile(), Mpeg2Profile::Escape(0x8E));
+        assert_eq!(extension(0x8E).level(), Mpeg2Level::Escape(0x8E));
+    }
+
+    #[test]
+    fn frame_rate_extension_scales_the_table_6_4_rate() {
+        // frame_rate_code 3 (25 Hz); (n + 1) / (d + 1) = 3 / 2.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 2, 1),
+        ]);
+        assert_eq!(g.frame_rate_code(), 3);
+        assert_eq!(g.frame_rate(), Some((75, 2)));
+        // The 2-bit n and 5-bit d at their widest.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 3, 31),
+        ]);
+        assert_eq!(g.frame_rate(), Some((25, 8)));
+        // A zero extension leaves the table rate.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 0, 0),
+        ]);
         assert_eq!(g.frame_rate(), Some((25, 1)));
     }
 

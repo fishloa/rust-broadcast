@@ -1096,6 +1096,36 @@ impl Hdr10PlusMetadata {
             .collect()
     }
 
+    /// Parse the HDR10+ message of an AV1 `OBU_METADATA` payload (the bytes
+    /// after the OBU header and size field): `metadata_type`
+    /// `METADATA_TYPE_ITUT_T35` with country code `0xB5` and the HDR10+ T.35
+    /// header (HDR10+ AV1 Metadata Handling Specification 1.0.1 §2.1). `None`
+    /// when the OBU carries no HDR10+; a message that does not parse is
+    /// recorded in `findings`.
+    #[cfg(feature = "av1")]
+    pub fn from_av1_metadata_obu(payload: &[u8], findings: &mut Findings) -> Option<Self> {
+        use crate::av1::{MetadataObu, parse_metadata_obu};
+        let Ok(MetadataObu::ItuT35(t35)) = parse_metadata_obu(payload) else {
+            return None;
+        };
+        if t35.country_code_extension().is_some() {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(t35.payload().len() + 1);
+        bytes.push(t35.country_code());
+        bytes.extend_from_slice(t35.payload());
+        if !Self::has_t35_header(&bytes) {
+            return None;
+        }
+        match Self::parse(&bytes) {
+            Ok(metadata) => Some(metadata),
+            Err(_) => {
+                findings.push(ParseFinding::hdr_metadata(0));
+                None
+            }
+        }
+    }
+
     /// Parse the HDR10+ message of an HEVC prefix SEI NAL unit; `None` when the
     /// NAL unit carries no HDR10+ T.35 header. A message that does not parse is
     /// recorded in `findings` instead of being returned as an error.

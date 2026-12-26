@@ -22,6 +22,9 @@ fuzz_target!(|data: &[u8]| {
             if let Some((w, h)) = geometry.sample_aspect_ratio() {
                 assert!(w != 0 && h != 0);
             }
+            if let Some((n, d)) = geometry.frame_rate() {
+                assert!(n != 0 && d != 0);
+            }
         }
     }
     // The picture user-data walk must not panic on any input.
