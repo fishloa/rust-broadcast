@@ -150,10 +150,9 @@ async fn plays(case: Case) {
             let route = start(&case).await;
             let url = format!("http://{}/cam/{manifest}", route.bind);
             let results = results.to_string_lossy().into_owned();
-            let played =
-                tokio::task::spawn_blocking(move || play(&url, choice, player, &results))
-                    .await
-                    .expect("player");
+            let played = tokio::task::spawn_blocking(move || play(&url, choice, player, &results))
+                .await
+                .expect("player");
             drop(route);
             runs.push((player, manifest, choice, played));
         }
