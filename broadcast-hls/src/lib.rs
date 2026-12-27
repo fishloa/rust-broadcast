@@ -333,14 +333,58 @@ pub struct MapTag {
 /// storing one copy per segment makes the playlist's heap size proportional
 /// to the product of the map's size and the segment count (issue #4938).
 /// Cloning this handle shares the map without copying its URI or attributes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SharedMap(Arc<MapTag>);
+#[derive(Debug, Clone, Default)]
+pub struct SharedMap(Arc<MapTag>, Option<usize>);
+
+impl PartialEq for SharedMap {
+    /// Two handles are equal when they name the same map value: the recorded
+    /// line position is a place in the playlist text read, not part of the
+    /// map (see [`Self::map_position`]).
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for SharedMap {}
 
 impl SharedMap {
     /// Share one `EXT-X-MAP` value.
     #[must_use]
     pub fn new(map: MapTag) -> Self {
-        Self(Arc::new(map))
+        Self(Arc::new(map), None)
+    }
+
+    /// Where the `#EXT-X-MAP` line of this handle stood among its segment's
+    /// [`MediaSegment::pre_tags`] when the playlist was read: written before
+    /// the pre-tag at the returned index (`pre_tags.len()` is after all of
+    /// them). `None` for a map without a line of its own — built by hand (see
+    /// [`Self::with_map_position`]), or carried forward onto a later segment
+    /// whose map did not change. `to_m3u8` writes a hand-built segment's map
+    /// after its pre-tags, as before.
+    ///
+    /// An `#EXT-X-KEY` applies to an `#EXT-X-MAP` only when the key precedes
+    /// it (RFC 8216bis §4.4.4.4, §4.4.4.5), so the order of the map line and
+    /// the key lines of its segment decides whether the initialization
+    /// section is read as encrypted. The map line is not in
+    /// [`MediaSegment::pre_tags`]: it is written from the map, at this
+    /// position, and two maps of the same value with different positions
+    /// write their line at different places.
+    ///
+    /// The position is left out of [`PartialEq`] (two handles to the same
+    /// map value are equal, as before) and is not serialised: it is a place
+    /// in the playlist text read, not part of the map.
+    #[must_use]
+    pub fn map_position(&self) -> Option<usize> {
+        self.1
+    }
+
+    /// Put the map line before its segment's [`MediaSegment::pre_tags`] entry
+    /// at `index`; `None` restores the default place (after them). See
+    /// [`Self::map_position`].
+    #[must_use]
+    pub fn with_map_position(mut self, index: Option<usize>) -> Self {
+        self.1 = index;
+        self
     }
 
     /// Whether both handles name the same shared value, without comparing

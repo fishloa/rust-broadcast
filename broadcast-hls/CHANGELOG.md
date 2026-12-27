@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An empty `RECENTLY-REMOVED-DATERANGES` is written back (#5286).
 - The diagnostics of a parsed playlist are ordered by kind and then line, so a playlist written and read again reports them in the same order; an invalid preload hint or rendition report, kept as a line in the header, used to swap places with a dangling segment tag when re-rendered (#5286).
 - `IV` and `KEYID` are written in uppercase hex digits, the form RFC 8216bis §4.2 gives a hexadecimal-sequence (#5294).
-- An `EXT-X-MAP` written before an `EXT-X-KEY` stays before it when the playlist is written again, so the key is not read as applying to the initialization section (RFC 8216bis §4.4.4.4, §4.4.4.5). The map line is kept among the segment's `pre_tags`, before its key lines, where the input had it (#5294).
+- An `EXT-X-MAP` written before an `EXT-X-KEY` stays before it when the playlist is written again, so the key is not read as applying to the initialization section (RFC 8216bis §4.4.4.4, §4.4.4.5). The parse records where the map line stood among its segment's `pre_tags` on the map handle (`SharedMap::map_position`, `SharedMap::with_map_position`; `None` on `OpenSegment::map_position` for an open segment), and `to_m3u8` writes the `#EXT-X-MAP` line from the map there; `pre_tags` holds no map text. A hand-built map has no position and is written after the pre-tags as before (#5294).
+- Only the last `#EXT-X-MAP` line before a segment counts (RFC 8216bis §4.4.4.5); an earlier one is dropped. A map that repeats the previous segment's map under a different key is written again (RFC 8216bis §4.4.4.4) (#5294).
 
 ## [0.11.1] - 2026-12-17
 ### Changed

@@ -358,17 +358,25 @@ impl DanglingLine {
 /// Put a dangling line back among the pending pre-tags where it stood on the
 /// wire (after the parts that preceded it), so a render reproduces it in the
 /// same place. `other` is a second dangling line recorded earlier; its
-/// position moves when this line lands before it.
+/// position moves when this line lands before it. `map_line_at` is the place
+/// of a pending `#EXT-X-MAP` line among the same pre-tags, which moves with
+/// them.
 pub(super) fn place_dangling_line(
     pre_tags: &mut Vec<String>,
     trailing: &mut Vec<OpenTag>,
     dangling: &DanglingLine,
     other: Option<&mut DanglingLine>,
+    map_line_at: &mut Option<usize>,
 ) {
     let at = dangling.at;
     pre_tags.insert(at, dangling.line.clone());
     for tag in trailing.iter_mut().filter(|tag| tag.pre_tag_index >= at) {
         tag.pre_tag_index += 1;
+    }
+    if let Some(index) = map_line_at.as_mut()
+        && *index >= at
+    {
+        *index += 1;
     }
     if dangling.parts_before > 0 {
         let position = trailing

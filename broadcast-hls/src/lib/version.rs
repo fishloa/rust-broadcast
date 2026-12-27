@@ -568,6 +568,15 @@ pub(super) struct KeyState {
 }
 
 impl KeyState {
+    /// A copy of the carried state, for reading a key in effect at a point
+    /// inside a segment without changing the carried state.
+    pub(super) fn at_point(&self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            others: self.others.clone(),
+        }
+    }
+
     pub(super) fn apply_tags(&mut self, tags: &[String]) -> Result<()> {
         self.apply_tags_with_source(tags, &mut None)
     }
@@ -600,6 +609,12 @@ impl KeyState {
             }
         }
         Ok(())
+    }
+
+    /// The identity-format key in effect, if any: what an `#EXT-X-MAP`
+    /// written at this point is encrypted with (RFC 8216bis §4.4.4.4).
+    pub(super) fn identity_key(&self) -> Option<SharedKey> {
+        self.identity.clone()
     }
 
     pub(super) fn effective(&self) -> Result<Option<SharedKey>> {

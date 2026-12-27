@@ -1,5 +1,14 @@
 use super::*;
 
+/// State the whole-playlist writer carries from one segment to the next: the
+/// key lines validated so far, and the map each segment gave the next one
+/// (value and the key that encrypts it).
+#[derive(Default)]
+struct RenderState {
+    keys: KeyState,
+    prev_map: Option<(SharedMap, Option<SharedKey>)>,
+}
+
 impl MediaPlaylist {
     /// The `#EXT-X-KEY` in effect for each closed segment (RFC 8216
     /// §4.3.2.4): a tag applies to the segment it precedes and every later
@@ -23,13 +32,15 @@ impl MediaPlaylist {
     /// (RFC 8216bis §4.4.4.4, §4.4.4.5: a key tag applies to an `#EXT-X-MAP`
     /// only when it precedes it).
     ///
-    /// It reads the text, not a parsed [`MediaPlaylist`], because the parse
-    /// keeps neither the order of an `#EXT-X-KEY` and an `#EXT-X-MAP` written
-    /// before the same segment nor a map line restating the map in effect.
-    /// Each line is read on its own: a key line this crate cannot use (a
-    /// malformed one, one with no `URI`, or one only in another `KEYFORMAT`)
-    /// leaves the key in effect unchanged, `METHOD=NONE` clears it, and a
-    /// malformed map line is left out.
+    /// It reads the text, not a parsed [`MediaPlaylist`]: a parsed playlist
+    /// keeps one map per segment (the last line before it, RFC 8216bis
+    /// §4.4.4.5) at the position of its line among the segment's pre-tags
+    /// ([`SharedMap::map_position`]), so a map line restating the map in
+    /// effect with no change in its key is dropped. Each line is read on its
+    /// own: a key line this crate cannot use (a malformed one, one with no
+    /// `URI`, or one only in another `KEYFORMAT`) leaves the key in effect
+    /// unchanged, `METHOD=NONE` clears it, and a malformed map line is left
+    /// out.
     pub fn keys_at_maps(input: &str) -> Vec<(MapTag, Option<SharedKey>)> {
         let mut current: Option<SharedKey> = None;
         let mut maps = Vec::new();
@@ -134,9 +145,9 @@ impl MediaPlaylist {
     /// fields.
     pub fn to_m3u8(&self) -> Result<String> {
         let mut s = self.render_header()?;
-        let mut keys = KeyState::default();
+        let mut state = RenderState::default();
         for index in 0..self.segments.len() {
-            s.push_str(&self.render_segment_with(index, &mut keys)?);
+            s.push_str(&self.render_segment_with(index, &mut state)?);
         }
         s.push_str(&self.render_endlist()?);
         Ok(s)
@@ -296,12 +307,58 @@ impl MediaPlaylist {
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
     /// `index`, plus the field-validation errors of [`Self::to_m3u8`].
     pub fn render_segment(&self, index: usize) -> Result<String> {
-        self.render_segment_with(index, &mut KeyState::default())
+        let mut state = RenderState::default();
+        if index > 0 && index <= self.segments.len() {
+            state.prev_map = self.map_lines_before(index)?;
+        }
+        self.render_segment_with(index, &mut state)
+    }
+
+    /// The map value of `seg` and the key that encrypts it, given the keys in
+    /// effect before the segment and the map value the previous segment left
+    /// in effect. A map whose line stood before the key lines gets the key in
+    /// effect before that line (RFC 8216bis §4.4.4.4); a carried-forward map
+    /// keeps the previous one's key.
+    fn map_signature_of(
+        seg: &MediaSegment,
+        keys_before: &KeyState,
+        prev: Option<&(SharedMap, Option<SharedKey>)>,
+    ) -> Result<Option<(SharedMap, Option<SharedKey>)>> {
+        let Some(map) = seg.map.as_ref() else {
+            return Ok(None);
+        };
+        let key = match map.map_position() {
+            Some(at) => {
+                let mut before = keys_before.at_point();
+                before.apply_tags(&seg.pre_tags[..at.min(seg.pre_tags.len())])?;
+                before.identity_key()
+            }
+            None => match prev {
+                Some((p, k)) if p == map => k.clone(),
+                _ => None,
+            },
+        };
+        Ok(Some((map.clone(), key)))
+    }
+
+    /// The map value and key the segment before `index` leaves in effect, as
+    /// the whole-playlist writer would have after rendering it; for a
+    /// standalone [`Self::render_segment`] to decide whether the segment it
+    /// renders restates its map line.
+    fn map_lines_before(&self, index: usize) -> Result<Option<(SharedMap, Option<SharedKey>)>> {
+        let mut keys = KeyState::default();
+        let mut prev: Option<(SharedMap, Option<SharedKey>)> = None;
+        for seg in &self.segments[..index] {
+            let keys_before = keys.at_point();
+            prev = Self::map_signature_of(seg, &keys_before, prev.as_ref())?;
+            keys.apply_tags(&seg.pre_tags)?;
+        }
+        Ok(prev)
     }
 
     /// The segment renderer with key validation state carried forward by the
     /// whole-playlist writer (issue #4957).
-    fn render_segment_with(&self, index: usize, keys: &mut KeyState) -> Result<String> {
+    fn render_segment_with(&self, index: usize, state: &mut RenderState) -> Result<String> {
         let len = self.segments.len();
         let seg = self
             .segments
@@ -317,34 +374,48 @@ impl MediaPlaylist {
         // Segment-scoped tags in their original position (audit BH-W5).
         // A key tag is written from its one copy here, and its program date
         // time from the typed copy below (issues #4214, #4215).
-        self.validate_keys_with(i, keys)?;
+        let keys_before_segment = state.keys.at_point();
+        self.validate_keys_with(i, &mut state.keys)?;
         let pdt_line = seg
             .program_date_time
             .as_ref()
             .map(|pdt| format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}"));
-        // #EXT-X-MAP (RFC 8216bis §4.4.4.5) — emitted only when it
-        // changes from the previous segment's map, since the tag
-        // applies "until the next EXT-X-MAP or the end of the Playlist".
-        let prev_map = if i == 0 {
-            None
-        } else {
-            self.segments[i - 1].map.as_ref()
-        };
-        let mut map_written = false;
-        for tag in &seg.pre_tags {
-            if pdt_line.as_ref() == Some(tag) {
-                continue;
+        // #EXT-X-MAP (RFC 8216bis §4.4.4.5) — emitted only when the segment
+        // does not get the map its predecessor's line already gave it: a
+        // different map, or the same map under another key, because a key
+        // applies to an `#EXT-X-MAP` only when it precedes it and encrypts
+        // the initialization section differently (RFC 8216bis §4.4.4.4).
+        // Where the line goes among the pre-tags is the position the parse
+        // recorded with the map: a map written before a key stays before it
+        // (RFC 8216bis §4.4.4.4). A map with no position (built by hand) is
+        // written after the pre-tags, where it has always been written.
+        let map_at = seg
+            .map
+            .as_ref()
+            .and_then(|map| map.map_position())
+            .unwrap_or(seg.pre_tags.len())
+            .min(seg.pre_tags.len());
+        let map_signature =
+            Self::map_signature_of(seg, &keys_before_segment, state.prev_map.as_ref())?;
+        let mut map_line = if map_signature.is_some() && map_signature != state.prev_map {
+            if let Some(map) = &seg.map {
+                let mut line = String::new();
+                push_map_line(&mut line, map)?;
+                Some(line)
+            } else {
+                None
             }
-            if tag.starts_with(EXT_X_MAP_PREFIX) {
-                // a map line kept among the segment's tags (before its key
-                // lines) is written where it stood
-                if seg.map.as_ref() != prev_map
-                    && !map_written
-                    && let Some(map) = &seg.map
-                {
-                    push_map_line(&mut s, map)?;
-                    map_written = true;
-                }
+        } else {
+            None
+        };
+        state.prev_map = map_signature;
+        for (tag_index, tag) in seg.pre_tags.iter().enumerate() {
+            if tag_index == map_at
+                && let Some(line) = map_line.take()
+            {
+                s.push_str(&line);
+            }
+            if pdt_line.as_ref() == Some(tag) {
                 continue;
             }
             s.push_str(tag);
@@ -353,11 +424,8 @@ impl MediaPlaylist {
         if seg.discontinuous {
             s.push_str("#EXT-X-DISCONTINUITY\n");
         }
-        if seg.map.as_ref() != prev_map
-            && !map_written
-            && let Some(map) = &seg.map
-        {
-            push_map_line(&mut s, map)?;
+        if let Some(line) = map_line {
+            s.push_str(&line);
         }
         // #EXT-X-BITRATE (RFC 8216bis §4.4.4.8, issue #872) — same
         // carry-forward + dedup-render rule as #EXT-X-MAP above.
@@ -653,11 +721,15 @@ impl MediaPlaylist {
         let mut pending_program_date_time: Option<ProgramDateTime> = None;
         let mut diagnostics: Vec<ParseDiagnostic> = Vec::new();
         let mut started_date_ranges: BTreeSet<String> = BTreeSet::new();
-        // Where in `pending_pre_tags` the last EXT-X-MAP line stood, while the
-        // segment has had no key line after it yet: a key that comes after the
-        // map does not encrypt it (RFC 8216bis §4.4.4.4, §4.4.4.5), so the map
-        // line is kept among the segment's tags in its place.
-        let mut map_line_at: Option<usize> = None;
+        // The `#EXT-X-MAP` line written before the pending segment, if any:
+        // where it stood among `pending_pre_tags`, and its value. Only the
+        // last line before a segment counts (RFC 8216bis §4.4.4.5: a map tag
+        // applies until the next EXT-X-MAP tag), and where that line stands
+        // relative to the key lines after it decides which of them encrypt
+        // the initialization section (RFC 8216bis §4.4.4.4). `None` once a
+        // segment has claimed the line.
+        let mut pending_map_line: Option<usize> = None;
+        let mut pending_map: Option<SharedMap> = None;
 
         for (idx, raw_line) in input.lines().enumerate() {
             let line_no = idx + 1;
@@ -747,6 +819,7 @@ impl MediaPlaylist {
                         &mut pending_trailing_tags,
                         &dangling,
                         pending_extinf_line.as_mut(),
+                        &mut pending_map_line,
                     );
                     diagnostics.push(dangling.into_diagnostic());
                 }
@@ -759,12 +832,8 @@ impl MediaPlaylist {
                 ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
                 let map = SharedMap::new(parse_map_tag(rest, line_no, line)?);
-                if !pending_pre_tags
-                    .iter()
-                    .any(|tag| tag.starts_with(EXT_X_KEY_PREFIX))
-                {
-                    map_line_at = Some(pending_pre_tags.len());
-                }
+                pending_map_line = Some(pending_pre_tags.len());
+                pending_map = Some(map.clone());
                 current_map = Some(map);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some(dangling) = pending_extinf_line.take() {
@@ -773,6 +842,7 @@ impl MediaPlaylist {
                         &mut pending_trailing_tags,
                         &dangling,
                         pending_byte_range_line.as_mut(),
+                        &mut pending_map_line,
                     );
                     diagnostics.push(dangling.into_diagnostic());
                 }
@@ -956,21 +1026,6 @@ impl MediaPlaylist {
                 // else is playlist-level and goes in the header block
                 // (audit BH-W5, issue #1111).
                 if is_segment_defining_tag(line) || options.is_segment_scoped(tag_name(line)) {
-                    if line.starts_with(EXT_X_KEY_PREFIX)
-                        && let Some(at) = map_line_at.take()
-                        && let Some(map) = &current_map
-                    {
-                        let mut rendered = String::new();
-                        push_map_line(&mut rendered, map)?;
-                        let rendered = rendered.trim_end_matches('\n').to_string();
-                        pending_pre_tags.insert(at, rendered);
-                        for tag in pending_trailing_tags
-                            .iter_mut()
-                            .filter(|t| t.pre_tag_index >= at)
-                        {
-                            tag.pre_tag_index += 1;
-                        }
-                    }
                     push_pre_tag(
                         line,
                         &mut pending_pre_tags,
@@ -1003,20 +1058,20 @@ impl MediaPlaylist {
                 // before its parts, so the positional records only describe
                 // the still-open segment (issue #3931).
                 pending_trailing_tags.clear();
+                let map = claim_map_line(&current_map, &mut pending_map, &mut pending_map_line);
                 segments.push(MediaSegment {
                     uri: line.to_string(),
                     duration,
                     discontinuous: core::mem::take(&mut pending_discontinuous),
                     parts: core::mem::take(&mut pending_parts),
                     byte_range: pending_byte_range.take(),
-                    map: current_map.clone(),
+                    map,
                     gap: core::mem::take(&mut pending_gap),
                     bitrate: current_bitrate,
                     title: pending_title.take(),
                     pre_tags: core::mem::take(&mut pending_pre_tags),
                     program_date_time: pending_program_date_time.take(),
                 });
-                map_line_at = None;
                 pending_extinf_line = None;
                 pending_byte_range_line = None;
             }
@@ -1045,6 +1100,7 @@ impl MediaPlaylist {
                 &mut pending_trailing_tags,
                 &dangling,
                 leftover.get_mut(index + 1),
+                &mut pending_map_line,
             );
             diagnostics.push(dangling.into_diagnostic());
         }
@@ -1061,8 +1117,8 @@ impl MediaPlaylist {
             None
         } else {
             let open = OpenSegment::new(core::mem::take(&mut pending_parts));
-            let open = match &current_map {
-                Some(map) if !open.parts.is_empty() => open.with_map(map.clone()),
+            let open = match claim_map_line(&current_map, &mut pending_map, &mut pending_map_line) {
+                Some(map) if !open.parts.is_empty() => open.with_map(map),
                 _ => open,
             };
             Some(OpenSegment {
@@ -1153,6 +1209,23 @@ impl MediaPlaylist {
             defines,
             playlist_type,
         })
+    }
+}
+
+/// The map handle for the segment being closed: the map line written before
+/// it, with the position of that line, or the carried-forward map with no
+/// line of its own. The line is claimed by the first segment that closes
+/// after it, so a later segment that only inherits the map does not restate
+/// the previous segment's position.
+fn claim_map_line(
+    current: &Option<SharedMap>,
+    pending_map: &mut Option<SharedMap>,
+    pending_map_line: &mut Option<usize>,
+) -> Option<SharedMap> {
+    let at = pending_map_line.take();
+    match (pending_map.take(), at) {
+        (Some(map), Some(at)) => Some(map.with_map_position(Some(at))),
+        (_, _) => current.clone(),
     }
 }
 

@@ -150,3 +150,14 @@ fn the_hls_playlist_fuzz_artifact_round_trips() {
     let text = core::str::from_utf8(bytes).expect("artifact is UTF-8");
     assert_round_trips(text);
 }
+
+/// The `hls_playlist` fuzz target's artifact, verbatim: before one segment a
+/// map, a key, then a second map that repeats the first. Only the last map
+/// counts (RFC 8216bis §4.4.4.5), and the key stands before it, so the map
+/// stays after the key and the earlier line is not written (#5294).
+#[test]
+fn a_map_key_map_artifact_round_trips() {
+    let bytes: &[u8] = b"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:3\n#EXT-X-EMEDI692440934523353036:00:04.00:SEQ=120,DTS=240000000000,DUR=200000/000,TIMESCALE=IMING00\n#EXT-X-DISCONTINUI\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://example.com/a.key\"\n#EXT-X00,TIMESCALE=1000000000\n#EXT-X-MAP:URI=\"p4.m4s\",BYTERANGE=\"812@0\"\n#EXT-X-PROGRAM-DATE-TIME:1012-05-18T18:00:02.0-8,URI=\"https://example.com/a.key\"\n#EXT-X00,TIMESCALE=1000000000\n#EXT-X-MAP:URI=\"p4.m4s\",BYTERANGE=\"812@0\"\n#EXT-X-PROGRAM-DATE-TIME:1012.000Z\n#EXTINF:2,\n#EXT-X-BYTERANGE:48211@812\np4.m4s\n#EXT-X-DATERANGE:ID=\"mid\",CLASS=\"io.gith010=0000000\n#EXT2@0\"\n#EXT0X-PROGRAM-DATE-TIME:2024-05-18T222222222222222222222222222222222200,DUR=2000000000,TIMESCALE010=0000ASS=\"io.github.fishloa.rust-broadcast.programme\",START-DATE=\"2024-ERANGE=\"812@0\"\n#EXT-X-PROGRAM-DATE-TIME:1012-05-18T18:00:02.0-8,URI=\"https://example.com/a.key\"\n#EXT-X00,TIMESCALE=1000000000\n#EXT-X-MAP:URI=\"p4.m4s\",B:SEQ=121,DTS=242000000000,DUR=PEVE:NET\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://example.com/a.key\"\n#EXT-X00,TIMESCALE=1000000000\n#EXT-X-MAP:URI=\"p4.m4s\",BYTERANGE=\"812@0\"\n#EXT-X-PROGRAM-DATE-TIME:1012-05-18T18:00:02.0-8,URI=\"https://example.com/a.key\"\n#EXT-X00,TIMESCALE=1000000000\n#EXT-X-MAP:URI=\"p4.m4s\",BYTERANGE=\"812@0\"\n#EXT-X-PROGRAM-DATE-TIME:1012-05-18T18:00:02.000Z\n#EXTINF:2,\n#EXT-X-BYTERANGE:48211@812\np4.m4s\n#EXT-X-DATERANGE:ID=\"mid\",CLASS=\"io.gith010=0000000\n#EXT2@0\"\n#EXT0X-PROGRAM-DATE-TIME:2024-05-18T22222222222222222222222222222\x01\x00\x00\x00\x00\x00\x00 2222200,DUR=200000000:02.000Z\n#EXTINF:2,\n#EXT-X-BYTERANOE:@8412iiiiiiiiiii\x0b\x00\x00\x00\x00\x00\x00\x00iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii1812\np4.m4s\n#EXT-X-RUSTBROADCAST-TIMING:SEQ=121,DTS=242000000000,DUR=2000000000,TIMESCALE=1000000000\n#EXT-X-DISCONTINUITY\n#EXT-X-PROGRAM-DATE-TIME:2024-05-18T18:001#0E";
+    let text = core::str::from_utf8(bytes).expect("artifact is UTF-8");
+    assert_round_trips(text);
+}
