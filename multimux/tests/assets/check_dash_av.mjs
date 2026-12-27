@@ -11,17 +11,16 @@
 // The two-audio fixture is two tones (440 Hz and 1500 Hz), one for each audio
 // track in the order the manifest lists them. When a track is asked for, it is
 // chosen in the player, and the sound is measured only once the analyser
-// hears that track's tone. Every measurement covers a second of media played
-// (not a second of wall clock): `pitch` is the median of the pitch readings of
-// the measured second, `level` the loudest RMS of them (silence reads 0), and
-// `tone` says whether those readings were all a tone and the median the asked
-// track's. `waited` is milliseconds from the choice until that tone was heard
-// for the measured second (or until the timeout); `tone` is then false when
-// the choice never took effect (`waited` is null when no track was asked
-// for). `chosenAudio` is the index of the audio track the player plays at
-// the end, -1 when unknown. Exits non-zero only when the harness itself
-// cannot run. With DASH_AV_RESULTS naming a file, the result line is appended
-// to it too.
+// hears that track's tone: the median of the pitch readings of a measured
+// second of media played (not of wall clock) is that tone and most readings
+// were it. `pitch` is the median of the measured second, `level` the loudest
+// RMS of it (silence reads 0), and `tone` says whether the second heard the
+// asked track's tone (null when no track was asked for). `waited` is
+// milliseconds from the choice until that tone was heard (or until the
+// timeout, with `tone` false: the choice never took effect). `chosenAudio` is
+// the index of the audio track the player plays at the end, -1 when unknown.
+// Exits non-zero only when the harness itself cannot run. With DASH_AV_RESULTS
+// naming a file, the result line is appended to it too.
 
 import { chromium } from 'playwright';
 import { appendFileSync, readFileSync } from 'node:fs';
