@@ -72,6 +72,10 @@ try {
     const probe = { errors: [] };
     window.probe = probe;
     window.video = video;
+    window.playedStart = null;
+    video.addEventListener('timeupdate', () => {
+      if (window.playedStart === null && video.currentTime > 0) window.playedStart = video.currentTime;
+    });
     video.addEventListener('error', () => probe.errors.push(`video: ${video.error?.message}`));
     // One reading of the decoded audio over one analysis window.
     window.readAudio = () => {
@@ -172,6 +176,10 @@ try {
     Math.abs(measurement.median - TONES[track]) <= TONE_TOLERANCE_HZ &&
     measurement.pitches.every((p) => TONES.some((t) => Math.abs(p - t) <= TONE_TOLERANCE_HZ));
 
+  // The media played counts from a moment the page itself notes: the browser
+  // may have started somewhere else (a live window's join point), and a
+  // currentTime read one round trip later would take that elsewhere for
+  // media played.
   let from = null;
   let state = await until((s) => {
     if (s.currentTime > 0 && from === null) from = s.currentTime;
@@ -199,7 +207,9 @@ try {
     heard = await measure(null);
     state = await read();
   }
-  const played = from === null ? 0 : state.currentTime - from;
+  const played = from === null
+    ? 0
+    : await page.evaluate(() => window.video.currentTime - (window.playedStart ?? 0));
   const result = {
     played,
     waited,
