@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Changed
 
+- The browser tests of DASH sound play one browser at a time, each on a route of its own whose file has only just started, and wait until the chosen audio track's tone plays before measuring the sound over a second of media played; a failing player is reported beside the others that ran instead of failing them with errors of a shut-down server.
+
 - **Documentation: the two long files are now nine short pages under `docs/`**, one subject each: getting started, configuration, inputs, outputs, security, admin API, recording, production and standards, also on docs.rs as the modules of the `multimux::pages` module. The README links to them. A test reads every JSON block of the pages and of the guide as a configuration, and keeps the option tables and the metric names equal to the code. `docs/COVERAGE.md` and `docs/PROGRAM.md` are removed, and `docs/mutation-table-dash-pull.md` moved to `docs/history/`.
 
 - **For operators: the program is installed with `cargo install multimux`.** The `multimux-cli` crate is removed and gets no new versions (its last release stays on crates.io and keeps its known faults). If it is installed, run `cargo uninstall multimux-cli` first: cargo does not replace a program of another package. The program has TLS, WHIP and WHEP on by default; `--no-default-features` builds one without them, and a configuration that needs a missing feature is refused naming it.
