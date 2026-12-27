@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
+
 ### Fixed
 
 - Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
