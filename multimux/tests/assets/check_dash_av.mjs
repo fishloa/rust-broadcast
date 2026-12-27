@@ -168,13 +168,16 @@ try {
       median: sorted.length === 0 ? 0 : sorted[Math.floor(sorted.length / 2)],
     };
   };
-  // Whether a measurement heard the tone of `track`: its median pitch is
-  // within TONE_TOLERANCE_HZ of it, and no reading was far from either tone
-  // (neither silent nor noise).
-  const heardTone = (measurement, track) =>
-    track < TONES.length &&
-    Math.abs(measurement.median - TONES[track]) <= TONE_TOLERANCE_HZ &&
-    measurement.pitches.every((p) => TONES.some((t) => Math.abs(p - t) <= TONE_TOLERANCE_HZ));
+  // Whether a measurement heard the tone of `track`: the median pitch is
+  // within TONE_TOLERANCE_HZ of it and most readings were that tone. A brief
+  // stall inside the measured second can leave a reading or two silent or
+  // stale; readings of another tone are never a majority.
+  const heardTone = (measurement, track) => {
+    if (track >= TONES.length || measurement.pitches.length === 0) return false;
+    const tone = TONES[track];
+    const good = measurement.pitches.filter((p) => Math.abs(p - tone) <= TONE_TOLERANCE_HZ).length;
+    return Math.abs(measurement.median - tone) <= TONE_TOLERANCE_HZ && good * 2 > measurement.pitches.length;
+  };
 
   // The media played counts from a moment the page itself notes: the browser
   // may have started somewhere else (a live window's join point), and a
