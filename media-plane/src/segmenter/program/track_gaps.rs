@@ -211,9 +211,13 @@ impl TrackGaps {
             return;
         };
         let has_video = self.tracks.values().any(|t| t.is_video && t.end.is_some());
-        for track in self.tracks.values_mut() {
+        for (id, track) in &mut self.tracks {
             let compared = is_video || track.is_video || !has_video;
-            if compared && track.end.is_some() && (track.level_us() - level_us).abs() <= STEP_US {
+            if *id != came
+                && compared
+                && track.end.is_some()
+                && (track.level_us() - level_us).abs() <= STEP_US
+            {
                 track.ahead_us = track.ahead_us.max(track.end_us() - end_us);
             }
         }
