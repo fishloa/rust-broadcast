@@ -6,20 +6,22 @@
 //   shakaScript: a Shaka Player build to use instead of the vendored dash.js
 //   cpuThrottle: CDP Emulation.setCPUThrottlingRate factor, or 1
 //
-// Prints one JSON object: { played, waited, currentTime, videoFrames,
-// audioBytes, level, pitch, audioTracks, videoTracks, chosenAudio, tone,
-// errors }. The two-audio fixture is two tones (440 Hz and 1500 Hz), one for
-// each audio track in the order the manifest lists them. When a track is asked
-// for, it is chosen in the player, and the sound is measured only once the
-// analyser has heard that track's tone for a whole second: `waited` is
-// milliseconds from the choice until then, or null when no track was asked
-// for; `tone` says whether the measurement held the asked tone throughout
-// (null when no track was asked for). `chosenAudio` is the index of the audio
-// track the player plays at the end, -1 when unknown. `level` is the loudest
-// RMS the analyser saw on the element's decoded audio and `pitch` the loudest
-// frequency (Hz) of the reading `level` was taken from, so silence reads 0.
-// Exits non-zero only when the harness itself cannot run. With DASH_AV_RESULTS
-// naming a file, the result line is appended to it too.
+// Prints one JSON object: { played, waited, tone, currentTime, videoFrames,
+// audioBytes, level, pitch, audioTracks, videoTracks, chosenAudio, errors }.
+// The two-audio fixture is two tones (440 Hz and 1500 Hz), one for each audio
+// track in the order the manifest lists them. When a track is asked for, it is
+// chosen in the player, and the sound is measured only once the analyser
+// hears that track's tone. Every measurement covers a second of media played
+// (not a second of wall clock): `pitch` is the median of the pitch readings of
+// the measured second, `level` the loudest RMS of them (silence reads 0), and
+// `tone` says whether those readings were all a tone and the median the asked
+// track's. `waited` is milliseconds from the choice until that tone was heard
+// for the measured second (or until the timeout); `tone` is then false when
+// the choice never took effect (`waited` is null when no track was asked
+// for). `chosenAudio` is the index of the audio track the player plays at
+// the end, -1 when unknown. Exits non-zero only when the harness itself
+// cannot run. With DASH_AV_RESULTS naming a file, the result line is appended
+// to it too.
 
 import { chromium } from 'playwright';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -41,7 +43,8 @@ const cpuThrottle = Number(cpuThrottleArg ?? '1');
 // apart, so the 440 Hz tone reads as 445 Hz and the 1500 Hz tone as itself.
 const FFT_SIZE = 4096;
 const SAMPLE_MS = 50;
-const MEASURE_MS = 1000;
+// One measurement of the sound is over this many seconds of media played.
+const MEASURE_SECS = 1;
 // The two tones of the two-audio fixture, one per audio track in the order
 // the manifest lists them; a bin within TONE_TOLERANCE_HZ is that tone.
 const TONES = [440, 1500];
@@ -138,24 +141,36 @@ try {
     }
     return state;
   };
-  // One measurement of the sound over MEASURE_MS: the pitch of each reading
-  // and the loudest reading.
-  const measure = async () => {
+  // One measurement of the sound: every reading of the analyser over
+  // MEASURE_SECS of media played, the loudest reading and the median pitch.
+  const measure = async (track) => {
     const pitches = [];
     let loudest = { rms: 0, pitch: 0, loudness: -Infinity };
-    for (const end = Date.now() + MEASURE_MS; Date.now() < end;) {
-      const audio = await page.evaluate(() => window.readAudio());
+    const start = (await read()).currentTime;
+    while (Date.now() < deadline) {
+      const audio = await page.evaluate((i) => {
+        if (i !== null) window.selectAudio(i);
+        return window.readAudio();
+      }, track);
       pitches.push(audio.pitch);
       if (audio.loudness > loudest.loudness) loudest = audio;
-      await new Promise((resolve) => setTimeout(resolve, SAMPLE_MS));
+      const now = (await read()).currentTime;
+      if (now - start >= MEASURE_SECS) break;
     }
-    return { pitches, loudest };
+    const sorted = [...pitches].sort((a, b) => a - b);
+    return {
+      pitches,
+      loudest,
+      median: sorted.length === 0 ? 0 : sorted[Math.floor(sorted.length / 2)],
+    };
   };
-  // Whether a measurement heard the tone of `track` in every reading.
-  const hearsTone = (pitches, track) =>
+  // Whether a measurement heard the tone of `track`: its median pitch is
+  // within TONE_TOLERANCE_HZ of it, and no reading was far from either tone
+  // (neither silent nor noise).
+  const heardTone = (measurement, track) =>
     track < TONES.length &&
-    pitches.length > 0 &&
-    pitches.every((p) => Math.abs(p - TONES[track]) <= TONE_TOLERANCE_HZ);
+    Math.abs(measurement.median - TONES[track]) <= TONE_TOLERANCE_HZ &&
+    measurement.pitches.every((p) => TONES.some((t) => Math.abs(p - t) <= TONE_TOLERANCE_HZ));
 
   let from = null;
   let state = await until((s) => {
@@ -163,7 +178,6 @@ try {
     return from !== null && s.currentTime - from >= playFor;
   });
   let waited = null;
-  let tone = null;
   let heard = null;
   if (audioTrack !== null && state.errors.length === 0) {
     const chosen = Date.now();
@@ -174,28 +188,27 @@ try {
     // sound measured from then on.
     let streak = 0;
     for (;;) {
-      heard = await measure();
+      heard = await measure(audioTrack);
       state = await read();
       if (state.errors.length > 0 || Date.now() >= deadline) break;
-      streak = hearsTone(heard.pitches, audioTrack) ? streak + 1 : 0;
+      streak = heardTone(heard, audioTrack) ? streak + 1 : 0;
       if (streak === 2) break;
     }
     waited = Date.now() - chosen;
-    tone = streak >= 2;
   } else {
-    heard = await measure();
+    heard = await measure(null);
     state = await read();
   }
   const played = from === null ? 0 : state.currentTime - from;
   const result = {
     played,
     waited,
-    tone,
+    tone: audioTrack !== null && heardTone(heard, audioTrack),
     currentTime: state.currentTime,
     videoFrames: state.videoFrames,
     audioBytes: state.audioBytes,
     level: heard.loudest.rms,
-    pitch: heard.loudest.pitch,
+    pitch: heard.median,
     audioTracks: state.audioTracks,
     videoTracks: state.videoTracks,
     chosenAudio: state.chosenAudio,

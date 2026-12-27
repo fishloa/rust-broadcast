@@ -164,7 +164,12 @@ async fn plays(case: Case) {
             failures.push(format!("{player:?} {manifest} audio {choice:?}: {why}"));
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} players ran; failures:\n{}",
+        runs.len(),
+        failures.join("\n")
+    );
 }
 
 fn decoded(case: &Case, choice: Option<usize>, played: &Played) -> Result<(), String> {
