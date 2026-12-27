@@ -211,13 +211,9 @@ impl TrackGaps {
             return;
         };
         let has_video = self.tracks.values().any(|t| t.is_video && t.end.is_some());
-        for (id, track) in &mut self.tracks {
+        for track in self.tracks.values_mut() {
             let compared = is_video || track.is_video || !has_video;
-            if *id != came
-                && compared
-                && track.end.is_some()
-                && (track.level_us() - level_us).abs() <= STEP_US
-            {
+            if compared && track.end.is_some() && (track.level_us() - level_us).abs() <= STEP_US {
                 track.ahead_us = track.ahead_us.max(track.end_us() - end_us);
             }
         }
@@ -621,6 +617,110 @@ mod tests {
         }
     }
 
+    const THIRD: u32 = 3;
+
+    /// `gone` loses 10 s: it has no media for 100..200 of its own while the other track plays on.
+    /// It comes back at 200, at a key frame at 230 when it is the video. One stamp of the other
+    /// track at 250 is 3 s late, and its stamps after it stay 3 s late.
+    fn lost_and_then_a_wrong_time(gone: u32, kept: u32) -> Vec<(i32, u32, f64, bool)> {
+        let mut arrived = Vec::new();
+        for at in 0..400 {
+            for id in [VIDEO, AUDIO, THIRD] {
+                if id != kept && id != gone {
+                    continue;
+                }
+                if id == gone && (100..200).contains(&at) {
+                    continue;
+                }
+                let late = if id == kept && at >= 250 { 30.0 } else { 0.0 };
+                let key = at == 0 || id == VIDEO && at == 230;
+                arrived.push((at, id, f64::from(at) + late, key));
+            }
+        }
+        arrived
+    }
+
+    /// Samples `arrived` through `rig`: every time left out, as `(track, at, ms)`.
+    fn drive(rig: &mut Rig, arrived: Vec<(i32, u32, f64, bool)>) -> Vec<(u32, i32, i64)> {
+        let mut gap = None;
+        for (at, id, stamp, key) in arrived {
+            let ms = rig.at(id, stamp, key);
+            if ms > 0 {
+                assert!(
+                    gap.is_none(),
+                    "one gap only: {gap:?} and {id} at {at}: {ms} ms"
+                );
+                gap = Some((id, at, ms));
+            }
+        }
+        gap.into_iter().collect()
+    }
+
+    /// The video loses 10 s and comes back at a key frame; 5 s later one audio stamp is 3 s late
+    /// and its stamps after it stay there. Only the video's 10 s are left out, at its key frame;
+    /// the audio leaves out nothing, so it is served the 3 s ahead the source has it.
+    #[test]
+    fn a_wrong_time_after_the_other_track_was_away() {
+        let mut rig = Rig::playing();
+        let gaps = drive(&mut rig, lost_and_then_a_wrong_time(VIDEO, AUDIO));
+        assert_eq!(gaps, [(VIDEO, 230, 10_000)]);
+        assert_eq!(
+            rig.track(VIDEO).level_us() - rig.track(AUDIO).level_us(),
+            3_000_000
+        );
+    }
+
+    /// The same with audio and video exchanged: the audio loses 10 s and right after it is back
+    /// the video's stamps step 3 s late.
+    #[test]
+    fn a_wrong_time_of_the_video_after_the_audio_was_away() {
+        let mut rig = Rig::playing();
+        let gaps = drive(&mut rig, lost_and_then_a_wrong_time(AUDIO, VIDEO));
+        assert_eq!(gaps, [(AUDIO, 220, 10_000)]);
+        assert_eq!(
+            rig.track(VIDEO).level_us() - rig.track(AUDIO).level_us(),
+            -3_000_000
+        );
+    }
+
+    /// The same with two audio tracks and no video at all.
+    #[test]
+    fn a_wrong_time_after_the_other_audio_track_was_away() {
+        for (gone, kept) in [(AUDIO, THIRD), (THIRD, AUDIO)] {
+            let mut rig = Rig::new();
+            rig.gaps.on_tracks(&[
+                aac_track_spec(TrackId::new(AUDIO)),
+                aac_track_spec(TrackId::new(THIRD)),
+            ]);
+            let gaps = drive(&mut rig, lost_and_then_a_wrong_time(gone, kept));
+            assert_eq!(gaps, [(gone, 220, 10_000)], "{gone}");
+            assert_eq!(
+                rig.track(gone).level_us() - rig.track(kept).level_us(),
+                3_000_000
+            );
+        }
+    }
+
+    /// With the video there an audio track is measured against the video only, not against the
+    /// other audio tracks: one of them coming 3 s ahead does not move the other's `ahead_us`.
+    #[test]
+    fn an_audio_track_is_not_measured_against_another_one() {
+        let mut rig = Rig::playing();
+        rig.gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+            aac_track_spec(TrackId::new(THIRD)),
+        ]);
+        for at in 0..400 {
+            let late = if at >= 220 { 30.0 } else { 0.0 };
+            assert_eq!(rig.at(VIDEO, f64::from(at), true), 0, "{at}");
+            assert_eq!(rig.at(AUDIO, f64::from(at), true), 0, "{at}");
+            assert_eq!(rig.at(THIRD, f64::from(at) + late, true), 0, "{at}");
+        }
+        assert_eq!(rig.track(THIRD).ahead_us, -100_000);
+        assert_eq!(rig.track(AUDIO).ahead_us, -100_000);
+    }
+
     /// The tracks come in turns of five seconds, and the video loses one in the middle of its turn.
     #[test]
     fn a_track_delivered_ahead_is_not_wrong() {
@@ -886,8 +986,19 @@ mod tests {
         assert!(rig.one(VIDEO, 500..540).is_empty());
         assert!(rig.one(AUDIO, 510..540).is_empty());
         assert_eq!(rig.track(VIDEO).level, 0);
-        assert_eq!(rig.track(AUDIO).level, 0);
-        assert_eq!(rig.track(AUDIO).ahead_us, 0);
+        assert_eq!(
+            rig.track(AUDIO).level,
+            0,
+            "at restart() the audio owes nothing and is served as the video is"
+        );
+        assert_eq!(
+            rig.track(AUDIO).ahead_us,
+            i128::MIN,
+            "nothing of the time before restart() is kept: before it the audio was last at \
+             53.9 s and the video at 50.9 s, a lead of 3 s, but after restart() the video's \
+             samples 50.0..53.9 s all come before the audio's 51.0..53.9 s, so the audio is \
+             never measured against the video and nothing is ahead"
+        );
     }
 
     #[test]
