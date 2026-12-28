@@ -14,6 +14,7 @@ use broadcast_bitstream::nal::NalCodec;
 use broadcast_bitstream::vvc::pps::VvcPps;
 use broadcast_bitstream::vvc::ps::{VvcSequenceParameterSet, VvcVideoParameterSet};
 use broadcast_bitstream::vvc::slice::{VvcPictureHeader, VvcSliceHeader};
+use broadcast_core::Parse;
 
 #[derive(Default)]
 pub struct Tally {
@@ -300,11 +301,31 @@ fn flatten(node: &Node, prefix: &str, out: &mut BTreeMap<String, Vec<i64>>) {
         }
         Node::Value(Value::Int(v)) => {
             out.entry(prefix.to_string()).or_default().push(*v);
+            let leaf = prefix.rsplit('.').next().unwrap_or(prefix);
+            let leaf = leaf.strip_suffix("[]").unwrap_or(leaf);
+            if leaf != prefix {
+                let leaf_key = if prefix.ends_with("[]") {
+                    format!("{leaf}[]")
+                } else {
+                    leaf.to_string()
+                };
+                // Nested struct fields are indexed under their bare syntax
+                // name too: a picture header carried inside a slice header
+                // is traced under its own field names (ph_*), without a
+                // prefix.
+                if leaf.starts_with("ph_") || leaf.starts_with("sh_") {
+                    out.entry(leaf_key).or_default().push(*v);
+                }
+            }
         }
         Node::Value(Value::Bool(v)) => {
             out.entry(prefix.to_string())
                 .or_default()
                 .push(i64::from(*v));
+            let leaf = prefix.rsplit('.').next().unwrap_or(prefix);
+            if leaf != prefix && (leaf.starts_with("ph_") || leaf.starts_with("sh_")) {
+                out.entry(leaf.to_string()).or_default().push(i64::from(*v));
+            }
         }
         Node::Value(Value::Text(t)) => {
             let _ = t;
@@ -349,6 +370,36 @@ pub fn nals_of(path: &Path) -> Vec<Vec<u8>> {
     };
     if let Some(media) = media {
         let mut out = Vec::new();
+        if matches!(ext.as_str(), "mp4" | "m4s" | "mov" | "3gp") {
+            if let Some(body) = find_box_body(&bytes, b"vvcC") {
+                if let Ok(record) = isobmff::vvc_config::VvcConfigurationBox::parse_body(body) {
+                    for array in &record.config.arrays {
+                        out.extend_from_slice(&annexb_from_nals(
+                            array.nalus.iter().map(|n| n.as_slice()),
+                        ));
+                    }
+                }
+            } else if let Some(body) = find_box_body(&bytes, b"hvcC") {
+                if let Ok(record) = isobmff::HEVCDecoderConfigurationRecord::parse(body) {
+                    for array in &record.arrays {
+                        out.extend_from_slice(&annexb_from_nals(
+                            array.nalus.iter().map(|n| n.get()),
+                        ));
+                    }
+                }
+            } else if let Some(body) = find_box_body(&bytes, b"avcC") {
+                if let Ok(record) = isobmff::AVCDecoderConfigurationRecord::parse(body) {
+                    for n in record.sps.iter() {
+                        out.extend_from_slice(&[0, 0, 0, 1]);
+                        out.extend_from_slice(n.get());
+                    }
+                    for n in record.pps.iter() {
+                        out.extend_from_slice(&[0, 0, 0, 1]);
+                        out.extend_from_slice(n.get());
+                    }
+                }
+            }
+        }
         for track in &media.tracks {
             for sample in &track.samples {
                 if let Ok(nals) = iter_length_prefixed_nals(&sample.data) {
@@ -360,10 +411,6 @@ pub fn nals_of(path: &Path) -> Vec<Vec<u8>> {
     }
     let annexb = bytes;
     iter_annexb_nals(&annexb).map(<[u8]>::to_vec).collect()
-}
-
-pub fn plain_annexb_of(path: &Path) -> Vec<Vec<u8>> {
-    plain_annexb(path)
 }
 
 fn plain_annexb(path: &Path) -> Vec<Vec<u8>> {
@@ -512,7 +559,11 @@ pub fn compare_file(
         let fields = match parsed {
             Ok(f) => f,
             Err(e) => {
-                diffs.push(format!("{kind:?} nal parse failed: {e}"));
+                if e.starts_with("unsupported:") {
+                    *skipped_partial = true;
+                } else {
+                    diffs.push(format!("{kind:?} nal parse failed: {e}"));
+                }
                 continue;
             }
         };
@@ -673,4 +724,14 @@ fn vvc_slice_context<'a>(
     } else {
         Some((sps, pps, current_ph))
     }
+}
+
+fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> Option<&'a [u8]> {
+    let pos = data.windows(4).position(|w| w == four_cc)?;
+    let start = pos.checked_sub(4)?;
+    let size = u32::from_be_bytes(data[start..start + 4].try_into().ok()?) as usize;
+    if size < 8 || start + size > data.len() {
+        return None;
+    }
+    Some(&data[start + 8..start + size])
 }

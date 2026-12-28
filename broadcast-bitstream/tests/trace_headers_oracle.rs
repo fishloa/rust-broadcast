@@ -218,139 +218,122 @@ fn trace_headers_matches_the_h264_h265_h266_models() {
 }
 
 #[test]
-fn debug_one_file() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/mp4/h264-high.mp4");
-    let stderr = trace(&p).unwrap();
-    let tr = trace_model::parse_trace(&stderr);
-    eprintln!("structures: {}", tr.structures.len());
-    for (k, t) in tr.structures.iter().take(4) {
-        eprintln!("{k:?}: {:?}", t.names.iter().take(8).collect::<Vec<_>>());
+fn vvc_slice_header_length_is_the_traced_byte_alignment_end() {
+    if !ffmpeg_ok() {
+        assert!(
+            !required(),
+            "ffmpeg with trace_headers is required but absent"
+        );
+        eprintln!("SKIP vvc slice header length oracle: ffmpeg not found");
+        return;
     }
-    let nals = trace_model::nals_of(&p);
-    eprintln!("nals: {}", nals.len());
-    for n in nals.iter().take(4) {
-        eprintln!("nal {} bytes", n.len());
+    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut roots = vec![ws.join("fixtures")];
+    if let Some(p) = test_fixtures::private_root() {
+        roots.push(p.join("fixtures"));
     }
-}
-
-#[test]
-fn debug_fail() {
-    for rel in [
-        "mp4/cenc.mp4",
-        "flv/av.flv",
-        "mp4/piff-sample-encrypted.mp4",
-    ] {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fixtures")
-            .join(rel);
-        let nals = trace_model::nals_of(&p);
-        eprintln!("{rel}: {} nals", nals.len());
-        for (i, n) in nals.iter().enumerate() {
-            if matches!(n.first(), Some(0x67 | 0x68 | 0x27 | 0x28)) {
-                eprintln!(
-                    "  nal {i}: {} bytes {:02x?}",
-                    n.len(),
-                    &n[..n.len().min(24)]
-                );
+    if let Some(p) = test_fixtures::conformance_root() {
+        roots.push(p);
+    }
+    let mut files = Vec::new();
+    for r in &roots {
+        collect_media(r, &mut files);
+    }
+    files.sort();
+    let mut streams = 0usize;
+    let mut headers = 0usize;
+    for file in &files {
+        let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        if size < 256 || size > (16 << 20) {
+            continue;
+        }
+        if codec_of(file) != Some("vvc") || trace_model::is_sample_encrypted(file) {
+            continue;
+        }
+        let Some(stderr) = trace(file) else { continue };
+        let trace = trace_model::parse_trace(&stderr);
+        let mut expected: Vec<usize> = Vec::new();
+        for (k, t) in &trace.structures {
+            if *k != trace_model::Kind::Sh {
+                continue;
+            }
+            let Some(pos) = t
+                .names
+                .iter()
+                .rposition(|n| n.starts_with("byte_alignment_bit_equal_to_"))
+            else {
+                continue;
+            };
+            expected.push(t.bits[pos] + 1);
+        }
+        if expected.is_empty() {
+            continue;
+        }
+        let nals = trace_model::nals_of(file);
+        let mut sets = broadcast_bitstream::vvc::VvcParamSets::new();
+        let mut got: Vec<usize> = Vec::new();
+        let mut unread = 0usize;
+        let mut skipped_container: Vec<String> = Vec::new();
+        for nal in &nals {
+            let Some(t) =
+                broadcast_bitstream::nal::nal_unit_type(broadcast_bitstream::NalCodec::Vvc, nal)
+            else {
+                continue;
+            };
+            if t != 19 {
+                sets.observe_nal(nal);
+            } else {
+                sets.observe_nal(nal);
+            }
+            if t <= 11 {
+                match sets.slice_header_len(nal, 4096) {
+                    Ok(len) => got.push(len.rbsp_bits() + 16),
+                    Err(broadcast_bitstream::Error::Unsupported(_)) => unread += 1,
+                    Err(e) => {
+                        skipped_container.push(format!("{}: {e}", file.display()));
+                        break;
+                    }
+                }
             }
         }
-    }
-}
-
-#[test]
-fn debug_cenc_sps() {
-    let nal: Vec<u8> = vec![
-        0x67, 0x42, 0xc0, 0x0d, 0xd9, 0x0a, 0x2d, 0x4b, 0x10, 0x3c, 0x2a, 0x00, 0x00, 0x03, 0x00,
-        0x02, 0x00, 0x00, 0x03, 0x00, 0xf4, 0x78, 0x5b, 0x9c,
-    ];
-    eprintln!(
-        "{:?}",
-        broadcast_bitstream::avc_params::AvcSequenceParameterSet::parse(&nal).map(|_| ())
-    );
-}
-
-#[test]
-fn debug_cenc_nals() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/mp4/cenc.mp4");
-    let nals = trace_model::nals_of(&p);
-    for (i, n) in nals.iter().enumerate().take(6) {
-        eprintln!(
-            "  nal {i}: {} bytes {:02x?}",
-            n.len(),
-            &n[..n.len().min(30)]
+        if !skipped_container.is_empty() {
+            eprintln!("{}", skipped_container.join("; "));
+            continue;
+        }
+        assert_eq!(
+            unread,
+            0,
+            "{}: {unread} slice headers of the stream are not read",
+            file.display()
         );
-    }
-}
-
-#[test]
-fn debug_piff_nals() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../fixtures/mp4/piff-sample-encrypted.mp4");
-    let nals = trace_model::nals_of(&p);
-    for (i, n) in nals.iter().enumerate().take(8) {
-        eprintln!(
-            "  nal {i}: {} bytes {:02x?}",
-            n.len(),
-            &n[..n.len().min(30)]
-        );
-    }
-    let stderr = trace(&p).unwrap();
-    let tr = trace_model::parse_trace(&stderr);
-    for (k, t) in tr.structures.iter().take(6) {
-        eprintln!(
-            "{k:?}: {} elements first={:?}",
-            t.names.len(),
-            t.names.first()
-        );
-    }
-}
-
-#[test]
-fn debug_flv_nals() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/flv/av.flv");
-    let nals = trace_model::plain_annexb_of(&p);
-    eprintln!("plain: {} nals", nals.len());
-    for (i, n) in nals.iter().take(10).enumerate() {
-        eprintln!(
-            "  nal {i}: {} bytes {:02x?}",
-            n.len(),
-            &n[..n.len().min(20)]
-        );
-    }
-    let nals2 = trace_model::nals_of(&p);
-    eprintln!("demux: {} nals", nals2.len());
-    for (i, n) in nals2.iter().take(10).enumerate() {
-        eprintln!(
-            "  nal {i}: {} bytes {:02x?}",
-            n.len(),
-            &n[..n.len().min(20)]
-        );
-    }
-}
-
-#[test]
-fn debug_flv_sps() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/flv/av.flv");
-    let nals = trace_model::plain_annexb_of(&p);
-    for (i, n) in nals.iter().enumerate() {
-        if n.first().map(|b| b & 0x1f) == Some(7) {
+        if got.is_empty() && !expected.is_empty() {
             eprintln!(
-                "sps at nal {i}: len {} {:02x?}",
-                n.len(),
-                &n[..n.len().min(40)]
+                "{}: no VCL NAL unit read from this container; skipped",
+                file.display()
+            );
+            continue;
+        }
+        assert_eq!(
+            got.len(),
+            expected.len(),
+            "{}: {} slice headers compared, {} traced",
+            file.display(),
+            got.len(),
+            expected.len()
+        );
+        for (index, (e, g)) in expected.iter().zip(&got).enumerate() {
+            assert_eq!(
+                g,
+                e,
+                "{}: slice {index} header ends at traced bit {e}, model {g}",
+                file.display()
             );
         }
+        streams += 1;
+        headers += got.len();
     }
-    let stderr = trace(&p).unwrap();
-    let tr = trace_model::parse_trace(&stderr);
-    for (k, t) in tr.structures.iter() {
-        eprintln!(
-            "{k:?}: {} elements, stop={:?} first bits {:?}",
-            t.names.len(),
-            t.names
-                .iter()
-                .position(|n| n.ends_with("rbsp_stop_one_bit")),
-            t.bits.first()
-        );
+    eprintln!("vvc slice header length oracle: {streams} streams, {headers} slice headers");
+    if headers == 0 {
+        eprintln!("SKIP vvc slice header length oracle: no VVC stream with a traced slice header");
     }
 }

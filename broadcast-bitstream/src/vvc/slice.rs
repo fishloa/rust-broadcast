@@ -338,6 +338,7 @@ impl VvcPictureHeader {
         if ph.ph_inter_slice_allowed_flag {
             Self::parse_inter_slice_part(r, &mut ph, sps, pps)?;
         }
+        Self::parse_ph_common_tail(r, &mut ph, sps, pps)?;
         if pps.pps_picture_header_extension_present_flag {
             ph.ph_extension_length = read_ue_u32(r, "ph_extension_length")?;
             for _ in 0..ph.ph_extension_length {
@@ -430,6 +431,49 @@ impl VvcPictureHeader {
         Ok(())
     }
 
+    fn parse_ph_common_tail(
+        r: &mut BitReader,
+        ph: &mut Self,
+        sps: &VvcSequenceParameterSet,
+        pps: &VvcPps,
+    ) -> Result<()> {
+        if pps.pps_qp_delta_info_in_ph_flag {
+            ph.ph_qp_delta = r.read_se("ph_qp_delta")?;
+        }
+        if sps.sps_joint_cbcr_enabled_flag {
+            ph.ph_joint_cbcr_sign_flag = r.read_flag("ph_joint_cbcr_sign_flag")?;
+        }
+        if sps.sps_sao_enabled_flag && pps.pps_sao_info_in_ph_flag {
+            ph.ph_sao_luma_enabled_flag = r.read_flag("ph_sao_luma_enabled_flag")?;
+            if sps.sps_chroma_format_idc != 0 {
+                ph.ph_sao_chroma_enabled_flag = r.read_flag("ph_sao_chroma_enabled_flag")?;
+            }
+        }
+        if pps.pps_dbf_info_in_ph_flag {
+            ph.ph_deblocking_params_present_flag =
+                r.read_flag("ph_deblocking_params_present_flag")?;
+            if ph.ph_deblocking_params_present_flag {
+                ph.ph_deblocking_filter_disabled_flag = if !pps.pps_deblocking_filter_disabled_flag
+                {
+                    r.read_flag("ph_deblocking_filter_disabled_flag")?
+                } else {
+                    true
+                };
+                if !ph.ph_deblocking_filter_disabled_flag {
+                    ph.ph_luma_beta_offset_div2 = r.read_se("ph_luma_beta_offset_div2")?;
+                    ph.ph_luma_tc_offset_div2 = r.read_se("ph_luma_tc_offset_div2")?;
+                    if pps.pps_chroma_tool_offsets_present_flag {
+                        ph.ph_cb_beta_offset_div2 = r.read_se("ph_cb_beta_offset_div2")?;
+                        ph.ph_cb_tc_offset_div2 = r.read_se("ph_cb_tc_offset_div2")?;
+                        ph.ph_cr_beta_offset_div2 = r.read_se("ph_cr_beta_offset_div2")?;
+                        ph.ph_cr_tc_offset_div2 = r.read_se("ph_cr_tc_offset_div2")?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn parse_inter_slice_part(
         r: &mut BitReader,
         ph: &mut Self,
@@ -507,40 +551,6 @@ impl VvcPictureHeader {
             let mut table = VvcPredWeightTable::default();
             table.parse(r, sps, ph.ph_rpl.as_ref(), pps)?;
             ph.ph_pred_weight_table = Some(table);
-        }
-        if pps.pps_qp_delta_info_in_ph_flag {
-            ph.ph_qp_delta = r.read_se("ph_qp_delta")?;
-        }
-        if sps.sps_joint_cbcr_enabled_flag {
-            ph.ph_joint_cbcr_sign_flag = r.read_flag("ph_joint_cbcr_sign_flag")?;
-        }
-        if sps.sps_sao_enabled_flag && pps.pps_sao_info_in_ph_flag {
-            ph.ph_sao_luma_enabled_flag = r.read_flag("ph_sao_luma_enabled_flag")?;
-            if sps.sps_chroma_format_idc != 0 {
-                ph.ph_sao_chroma_enabled_flag = r.read_flag("ph_sao_chroma_enabled_flag")?;
-            }
-        }
-        if pps.pps_dbf_info_in_ph_flag {
-            ph.ph_deblocking_params_present_flag =
-                r.read_flag("ph_deblocking_params_present_flag")?;
-            if ph.ph_deblocking_params_present_flag {
-                ph.ph_deblocking_filter_disabled_flag = if !pps.pps_deblocking_filter_disabled_flag
-                {
-                    r.read_flag("ph_deblocking_filter_disabled_flag")?
-                } else {
-                    true
-                };
-                if !ph.ph_deblocking_filter_disabled_flag {
-                    ph.ph_luma_beta_offset_div2 = r.read_se("ph_luma_beta_offset_div2")?;
-                    ph.ph_luma_tc_offset_div2 = r.read_se("ph_luma_tc_offset_div2")?;
-                    if pps.pps_chroma_tool_offsets_present_flag {
-                        ph.ph_cb_beta_offset_div2 = r.read_se("ph_cb_beta_offset_div2")?;
-                        ph.ph_cb_tc_offset_div2 = r.read_se("ph_cb_tc_offset_div2")?;
-                        ph.ph_cr_beta_offset_div2 = r.read_se("ph_cr_beta_offset_div2")?;
-                        ph.ph_cr_tc_offset_div2 = r.read_se("ph_cr_tc_offset_div2")?;
-                    }
-                }
-            }
         }
         Ok(())
     }
