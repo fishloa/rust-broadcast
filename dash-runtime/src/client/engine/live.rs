@@ -2340,6 +2340,13 @@ impl DashClient {
             && self.periods[pi].lanes[li].current().is_some_and(|r| {
                 r.joined && r.tail.is_some_and(|t| t.lies_before(plan, tolerance))
             });
+        // Without a word from the numbers a second MPD proves nothing: two copies from one lagging
+        // edge agree and go on as well. The step is then followed once the timeline before it has
+        // stayed away for `max_doubt`.
+        let told = self.periods[pi].lanes[li]
+            .current()
+            .and_then(|r| r.tail)
+            .is_some_and(|tail| tail.numbers_go_on(plan));
         let lane_lane = StepLane::of(&self.periods[pi].lanes[li]);
         let Some(at) = plan.restart().or_else(|| {
             synthetic.then(|| {
@@ -2376,7 +2383,7 @@ impl DashClient {
                 step.proven
             }
             Some(StepBack::Between(step)) if synthetic && step.at == at => {
-                step.proven |= tail > step.tail;
+                step.proven |= tail > step.tail && told;
                 step.pending = pending_of(plan);
                 step.proven
             }

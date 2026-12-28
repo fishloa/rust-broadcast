@@ -69,6 +69,9 @@ pub(super) struct Tail {
     pub(super) timescale: Timescale,
     period_start_us: i128,
     number: u64,
+    /// The list states numbers that go on with the media: its first is not 1. Without
+    /// `@startNumber` every list counts from 1 and its numbers say nothing.
+    numbered: bool,
 }
 
 impl Tail {
@@ -76,12 +79,21 @@ impl Tail {
     pub(super) fn of(plan: &SegmentPlan) -> Option<Self> {
         let last = plan.len()?.checked_sub(1)?;
         let seg = plan.get(last).ok().flatten()?;
+        let first = plan.get(0).ok().flatten()?;
         Some(Self {
             end: seg.time_ticks.saturating_add(seg.duration_ticks),
             timescale: seg.timescale,
             period_start_us: plan.period_start_micros(),
             number: seg.number,
+            numbered: first.number > 1,
         })
+    }
+
+    /// Whether the numbers tell a restart from an old copy of the MPD: they go on although the
+    /// media went back. In a copy they go back as well.
+    pub(super) fn numbers_go_on(&self, plan: &SegmentPlan) -> bool {
+        Self::of(plan)
+            .is_some_and(|other| self.numbered && other.numbered && other.number > self.number)
     }
 
     /// Whether `plan` ends before this tail by more than `tolerance`, in
