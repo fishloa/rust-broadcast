@@ -10,6 +10,9 @@ use broadcast_core::Parse;
 use std::path::Path;
 use std::process::Command;
 
+/// Set (or `REQUIRE_EXTERNAL_TOOLS`) to fail instead of skipping without ffprobe.
+const REQUIRE_ENV: &str = "REQUIRE_FFPROBE";
+
 fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> Option<&'a [u8]> {
     let pos = data.windows(4).position(|w| w == four_cc)?;
     let start = pos.checked_sub(4)?;
@@ -52,6 +55,9 @@ fn annexb(nals: &[&[u8]]) -> Vec<u8> {
 
 #[test]
 fn avc_sps_written_with_changed_width_and_level_is_read_back_by_ffprobe() {
+    if !test_fixtures::process::require_tool("ffprobe", "-version", REQUIRE_ENV) {
+        return;
+    }
     let bytes = test_fixtures::read("mp4/nal-video/gpac-avc-high.mp4");
     let body = find_box_body(&bytes, b"avcC").expect("avcC");
     let record = isobmff::AVCDecoderConfigurationRecord::parse(body).expect("avcC record");
@@ -104,6 +110,9 @@ fn avc_sps_written_with_changed_width_and_level_is_read_back_by_ffprobe() {
 
 #[test]
 fn hevc_sps_written_with_changed_width_and_level_is_read_back_by_ffprobe() {
+    if !test_fixtures::process::require_tool("ffprobe", "-version", REQUIRE_ENV) {
+        return;
+    }
     let bytes = test_fixtures::read("mp4/nal-video/gpac-hevc-main.mp4");
     let body = find_box_body(&bytes, b"hvcC").expect("hvcC");
     let record = isobmff::HEVCDecoderConfigurationRecord::parse(body).expect("hvcC record");
@@ -157,6 +166,9 @@ fn hevc_sps_written_with_changed_width_and_level_is_read_back_by_ffprobe() {
 
 #[test]
 fn vvc_sps_written_with_changed_width_is_read_back_by_ffprobe() {
+    if !test_fixtures::process::require_tool("ffprobe", "-version", REQUIRE_ENV) {
+        return;
+    }
     let bytes = test_fixtures::read("mp4/nal-video/ffmpeg-vvc-main10.mp4");
     let media =
         test_harness::collect::media_from_mp4(&bytes, test_harness::collect::CollectMode::Seekable)
