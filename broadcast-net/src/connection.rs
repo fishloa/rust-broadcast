@@ -202,6 +202,7 @@ use broadcast_core::stage::Instant;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     #[test]
     fn the_action_defaults_to_owned_bytes() {
