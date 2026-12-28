@@ -3640,10 +3640,11 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub h2_idle_timeout: Duration,
-    /// Ingest connect-handshake timeout, in seconds, applied to every route's
-    /// source (issue #663 P5, audit-ingest #3) — see
-    /// [`broadcast_net::timeouts::Timeouts::connect`]. The JSON value stays
-    /// seconds.
+    /// Ingest connect timeout, in seconds, applied to every route's source
+    /// (issue #663 P5, audit-ingest #3) — see
+    /// [`broadcast_net::timeouts::Timeouts::connect`]. The TLS handshake that
+    /// follows a connect is bounded by `Timeouts::handshake`. The JSON value
+    /// stays seconds.
     #[serde(rename = "ingest_connect_timeout_secs", with = "seconds_duration")]
     pub ingest_connect_timeout: Duration,
     /// Ingest per-read timeout, in seconds, applied to every route's source
