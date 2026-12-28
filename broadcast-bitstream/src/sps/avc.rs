@@ -418,7 +418,7 @@ pub(super) fn decode_avc_sps_inner(
 )> {
     // The SPS is read by [`crate::avc_params::AvcSequenceParameterSet`], the
     // same model the writer serializes; the facts below are derived from it.
-    let model = crate::avc_params::AvcSequenceParameterSet::parse(sps_bytes)?;
+    let model = crate::avc_params::AvcSequenceParameterSet::parse_tolerant(sps_bytes)?;
     let profile_idc = model.profile_idc;
     let constraint_flags = model.constraint_flags;
     let level_idc = model.level_idc;

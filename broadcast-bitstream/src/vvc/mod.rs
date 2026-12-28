@@ -26,7 +26,9 @@ pub mod slice;
 #[cfg(test)]
 mod tests;
 pub use pps::VvcPps;
+pub use ps::VvcProfileTierLevel;
 pub use ps::VvcSequenceParameterSet;
+pub use ps::VvcSpsHeader;
 pub use ps::VvcVideoParameterSet;
 pub use slice::{VvcPictureHeader, VvcSliceHeader, VvcSliceHeaderLen, vvc_slice_header_len};
 

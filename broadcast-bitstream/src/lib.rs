@@ -274,7 +274,7 @@ pub mod hevc_params;
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod hrd;
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 mod id_table;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;

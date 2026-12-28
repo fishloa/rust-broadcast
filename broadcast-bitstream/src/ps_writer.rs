@@ -4,8 +4,8 @@
 //! Writes syntax fields MSB-first into a growable buffer, with the Exp-Golomb
 //! codes of ITU-T H.264 §9.1 (the same `ue(v)`/`se(v)` mapping H.265 §9.2.1
 //! and H.266 §9.2.1 use), `rbsp_trailing_bits()` (H.264 §7.3.2.11, H.265
-//! §7.3.2.11, H.266 §7.3.2.16), `more_rbsp_data()` as the writer sees it, and
-//! the emulation-prevention escape of the NAL unit wrapping (H.264 §7.3.1,
+//! §7.3.2.11, H.266 §7.3.2.16) and the emulation-prevention escape of the
+//! NAL unit wrapping (H.264 §7.3.1,
 //! H.265 §7.3.1.2, H.266 §7.3.1.1).
 
 use alloc::vec::Vec;
@@ -17,27 +17,6 @@ use crate::rbsp::escape;
 
 /// `se(v)` code number factor: `2 * |value|` (H.264 §9.1.1 Table 9-3).
 const SE_CODE_FACTOR: u64 = 2;
-
-/// The `more_rbsp_data()` test (H.264 §7.2, H.265 §7.2, H.266 §7.2) over the
-/// bits of an unescaped RBSP: more data follows when the bits after the
-/// current position are not just the trailing `rbsp_stop_one_bit` and the
-/// zero bits that align it.
-pub(crate) fn more_rbsp_data(bits: &[u8], bit_pos: usize) -> bool {
-    // `rbsp_stop_one_bit` is the last bit equal to 1 of the RBSP (it is
-    // followed only by zero bits up to the end): more data follows when a 1
-    // bit lies after the current position other than that last one.
-    let last_one = bits
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(i, &b)| {
-            (b != 0).then(|| {
-                i * (u8::BITS as usize) + (u8::BITS as usize - 1 - b.trailing_zeros() as usize)
-            })
-        })
-        .unwrap_or(0);
-    last_one > bit_pos
-}
 
 /// A writer over the bits of one RBSP.
 #[derive(Debug, Default)]
@@ -54,6 +33,7 @@ impl RbspWriter {
     }
 
     /// Bits written so far.
+    #[cfg(any(feature = "vvc", test))]
     pub(crate) fn bits_written(&self) -> usize {
         self.bits.bits_written()
     }

@@ -178,12 +178,33 @@ impl BitReader {
         self.bit_pos
     }
 
+    /// Rewind to an earlier bit position of this RBSP (a reader that took a
+    /// speculative walk and gives the bits back).
+    #[cfg(feature = "h264")]
+    pub(crate) fn seek(&mut self, bit_pos: usize) {
+        self.bit_pos = bit_pos.min(self.data.as_slice().len() * u8::BITS as usize);
+    }
+
     /// `more_rbsp_data()` (ITU-T H.264 §7.2, H.265 §7.2, H.266 §7.2): more
     /// data follows when a bit equal to 1 lies after the current position
     /// other than the last one of the RBSP (the `rbsp_stop_one_bit`).
     #[must_use]
     pub fn more_rbsp_data(&self) -> bool {
-        crate::ps_writer::more_rbsp_data(self.data.as_slice(), self.bit_pos)
+        let bits = self.data.as_slice();
+        // `rbsp_stop_one_bit` is the last bit equal to 1 of the RBSP (it is
+        // followed only by zero bits up to the end): more data follows when a
+        // 1 bit lies after the current position other than that last one.
+        let last_one = bits
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, &b)| {
+                (b != 0).then(|| {
+                    i * (u8::BITS as usize) + (u8::BITS as usize - 1 - b.trailing_zeros() as usize)
+                })
+            })
+            .unwrap_or(0);
+        last_one > self.bit_pos
     }
 
     /// The RBSP bytes the reader holds (after emulation-prevention removal).

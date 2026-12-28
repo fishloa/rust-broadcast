@@ -191,6 +191,8 @@ pub struct AvcSequenceParameterSet {
     pub(crate) frame_crop_bottom_offset: u32,
     pub(crate) vui: Option<AvcVui>,
     pub(crate) trailing_zero_bytes: u8,
+    pub(crate) geometry_read: bool,
+    pub(crate) vui_complete: bool,
 }
 
 impl AvcSequenceParameterSet {
@@ -218,15 +220,65 @@ impl AvcSequenceParameterSet {
         Ok(sps)
     }
 
+    /// [`parse`](Self::parse) for the facts decoder, which tolerates a bit
+    /// stream that stops early: every field that completed is kept, the missing
+    /// ones stay at their default, a partial VUI is kept and the trailing bits
+    /// are not required. The NAL header checks are the same as `parse`.
+    pub(crate) fn parse_tolerant(nal: &[u8]) -> Result<Self> {
+        if nal.len() < NAL_HEADER_LEN {
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                NAL_HEADER_LEN,
+                nal.len(),
+                "H.264 SPS header",
+            )));
+        }
+        let nal_type = nal[0] & NAL_TYPE_MASK;
+        if nal_type != SPS_NAL_TYPE {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "nal_unit_type",
+                u64::from(nal_type),
+                "not an SPS (7) (H.264 Table 7-1)",
+            )));
+        }
+        let mut r = BitReader::with_unescape(&nal[NAL_HEADER_LEN..], "H.264 SPS")?;
+        let mut sps = Self::parse_reader_tolerant(&mut r)?;
+        sps.forbidden_zero_bit = nal[0] & AVC_NAL_FORBIDDEN_MASK != 0;
+        sps.nal_ref_idc = (nal[0] >> AVC_NAL_REF_IDC_SHIFT) & AVC_NAL_REF_IDC_MASK;
+        Ok(sps)
+    }
+
+    fn parse_reader_tolerant(r: &mut BitReader) -> Result<Self> {
+        let mut out = Self {
+            nal_ref_idc: AVC_NAL_REF_IDC_DEFAULT,
+            ..Self::default()
+        };
+        let complete = Self::parse_reader_into(r, &mut out, true);
+        if let Err(error) = complete {
+            if !matches!(error, Error::BufferTooShort(_)) {
+                return Err(error);
+            }
+            if !out.geometry_read || out.vui_complete {
+                return Err(error);
+            }
+        }
+        Ok(out)
+    }
+
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
             nal_ref_idc: AVC_NAL_REF_IDC_DEFAULT,
-            profile_idc: r.read_bits(PROFILE_IDC_BITS, "profile_idc")? as u8,
-            constraint_flags: r.read_bits(CONSTRAINT_SET_FLAGS_BITS, "constraint_set_flags")? as u8,
-            level_idc: r.read_bits(LEVEL_IDC_BITS, "level_idc")? as u8,
-            seq_parameter_set_id: read_ue_u32(r, "seq_parameter_set_id")?,
             ..Self::default()
         };
+        Self::parse_reader_into(r, &mut out, false)?;
+        Ok(out)
+    }
+
+    fn parse_reader_into(r: &mut BitReader, out: &mut Self, tolerant: bool) -> Result<()> {
+        out.profile_idc = r.read_bits(PROFILE_IDC_BITS, "profile_idc")? as u8;
+        out.constraint_flags =
+            r.read_bits(CONSTRAINT_SET_FLAGS_BITS, "constraint_set_flags")? as u8;
+        out.level_idc = r.read_bits(LEVEL_IDC_BITS, "level_idc")? as u8;
+        out.seq_parameter_set_id = read_ue_u32(r, "seq_parameter_set_id")?;
         out.high_profile = HIGH_PROFILES.contains(&out.profile_idc);
         if out.high_profile {
             out.chroma_format_idc = read_ue_u32(r, "chroma_format_idc")?;
@@ -315,6 +367,7 @@ impl AvcSequenceParameterSet {
             out.mb_adaptive_frame_field_flag = r.read_flag("mb_adaptive_frame_field_flag")?;
         }
         out.direct_8x8_inference_flag = r.read_flag("direct_8x8_inference_flag")?;
+        out.geometry_read = true;
         out.frame_cropping_flag = r.read_flag("frame_cropping_flag")?;
         if out.frame_cropping_flag {
             out.frame_crop_left_offset = read_ue_u32(r, "frame_crop_left_offset")?;
@@ -323,10 +376,32 @@ impl AvcSequenceParameterSet {
             out.frame_crop_bottom_offset = read_ue_u32(r, "frame_crop_bottom_offset")?;
         }
         if r.read_flag("vui_parameters_present_flag")? {
-            out.vui = Some(AvcVui::parse_reader(r)?);
+            if tolerant {
+                let start = r.bit_position();
+                match AvcVui::parse_reader(r) {
+                    Ok(vui) => {
+                        out.vui = Some(vui);
+                        out.vui_complete = true;
+                    }
+                    Err(Error::BufferTooShort(_)) => {
+                        r.seek(start);
+                        out.vui = Some(AvcVui::parse_reader_tolerant(r));
+                    }
+                    Err(other) => return Err(other),
+                }
+            } else {
+                out.vui = Some(AvcVui::parse_reader(r)?);
+                out.vui_complete = true;
+            }
         }
-        out.trailing_zero_bytes = r.expect_trailing_bits("sps_rbsp_trailing_bits")? as u8;
-        Ok(out)
+        match r.expect_trailing_bits("sps_rbsp_trailing_bits") {
+            Ok(zeros) => out.trailing_zero_bytes = zeros as u8,
+            Err(error) if tolerant => {
+                let _ = error;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     /// The NAL unit of the SPS (the header byte's `nal_ref_idc`, type 7).
@@ -637,11 +712,30 @@ impl AvcHrd {
 }
 
 impl AvcVui {
+    /// Read `vui_parameters()` tolerating a bit stream that stops early: every
+    /// field that completed is kept, the rest stay at their defaults (zero).
+    /// The walk stops at the `rbsp_stop_one_bit` of a valid ending.
+    pub(crate) fn parse_reader_tolerant(r: &mut BitReader) -> Self {
+        let mut out = Self::default();
+        let _ = Self::parse_reader_walk(r, &mut out, true);
+        out
+    }
+
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
-        let mut out = Self {
-            aspect_ratio_info_present_flag: r.read_flag("aspect_ratio_info_present_flag")?,
-            ..Self::default()
+        let mut out = Self::default();
+        Self::parse_reader_walk(r, &mut out, false)?;
+        Ok(out)
+    }
+
+    fn parse_reader_walk(r: &mut BitReader, out: &mut Self, tolerant: bool) -> Result<()> {
+        let next = |r: &mut BitReader| -> Result<()> {
+            if tolerant && !r.more_rbsp_data() {
+                return Err(Error::InvalidInput("VUI ended"));
+            }
+            Ok(())
         };
+        next(r)?;
+        out.aspect_ratio_info_present_flag = r.read_flag("aspect_ratio_info_present_flag")?;
         if out.aspect_ratio_info_present_flag {
             out.aspect_ratio_idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
             if out.aspect_ratio_idc == EXTENDED_SAR_IDC {
@@ -649,10 +743,12 @@ impl AvcVui {
                 out.sar_height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
             }
         }
+        next(r)?;
         out.overscan_info_present_flag = r.read_flag("overscan_info_present_flag")?;
         if out.overscan_info_present_flag {
             out.overscan_appropriate_flag = r.read_flag("overscan_appropriate_flag")?;
         }
+        next(r)?;
         out.video_signal_type_present_flag = r.read_flag("video_signal_type_present_flag")?;
         if out.video_signal_type_present_flag {
             out.video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
@@ -667,6 +763,7 @@ impl AvcVui {
                     r.read_bits(MATRIX_COEFFICIENTS_BITS, "matrix_coefficients")? as u8;
             }
         }
+        next(r)?;
         out.chroma_loc_info_present_flag = r.read_flag("chroma_loc_info_present_flag")?;
         if out.chroma_loc_info_present_flag {
             out.chroma_sample_loc_type_top_field =
@@ -674,6 +771,7 @@ impl AvcVui {
             out.chroma_sample_loc_type_bottom_field =
                 read_ue_u32(r, "chroma_sample_loc_type_bottom_field")?;
         }
+        next(r)?;
         out.timing_info_present_flag = r.read_flag("timing_info_present_flag")?;
         if out.timing_info_present_flag {
             out.num_units_in_tick =
@@ -681,16 +779,21 @@ impl AvcVui {
             out.time_scale = r.read_bits(TIME_SCALE_BITS, "time_scale")? as u32;
             out.fixed_frame_rate_flag = r.read_flag("fixed_frame_rate_flag")?;
         }
+        next(r)?;
         if r.read_flag("nal_hrd_parameters_present_flag")? {
             out.nal_hrd_parameters = Some(AvcHrd::parse_reader(r)?);
         }
+        next(r)?;
         if r.read_flag("vcl_hrd_parameters_present_flag")? {
             out.vcl_hrd_parameters = Some(AvcHrd::parse_reader(r)?);
         }
         if out.nal_hrd_parameters.is_some() || out.vcl_hrd_parameters.is_some() {
+            next(r)?;
             out.low_delay_hrd_flag = r.read_flag("low_delay_hrd_flag")?;
         }
+        next(r)?;
         out.pic_struct_present_flag = r.read_flag("pic_struct_present_flag")?;
+        next(r)?;
         out.bitstream_restriction_flag = r.read_flag("bitstream_restriction_flag")?;
         if out.bitstream_restriction_flag {
             out.motion_vectors_over_pic_boundaries_flag =
@@ -702,7 +805,7 @@ impl AvcVui {
             out.max_num_reorder_frames = read_ue_u32(r, "max_num_reorder_frames")?;
             out.max_dec_frame_buffering = read_ue_u32(r, "max_dec_frame_buffering")?;
         }
-        Ok(out)
+        Ok(())
     }
 
     fn write(&self, w: &mut RbspWriter) -> Result<()> {

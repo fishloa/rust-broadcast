@@ -88,8 +88,10 @@ const STREAM_CONSTRUCTION_CORE_EXT_XXCH: u8 = 5;
 /// Table E-2 row 10: core and extension X96.
 const STREAM_CONSTRUCTION_CORE_EXT_X96: u8 = 10;
 /// PCM sample depths of a `ddts` box (Annex E.2.2.3.1, page 281).
+#[cfg(feature = "isobmff")]
 const PCM_SAMPLE_DEPTH_16: u8 = 16;
 /// PCM sample depth 24 bits (Annex E.2.2.3.1).
+#[cfg(feature = "isobmff")]
 const PCM_SAMPLE_DEPTH_24: u8 = 24;
 
 // Field widths of the syntax elements, as their descriptors state.

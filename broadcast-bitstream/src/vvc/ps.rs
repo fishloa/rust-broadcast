@@ -261,16 +261,11 @@ impl VvcProfileTierLevel {
             0
         };
         let reserved = additional - extra;
-        if reserved > u64::from(u64::BITS) {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "gci_num_additional_bits",
-                additional,
-                "reserved bits past 64",
-            )));
-        }
         out.gci_reserved_count = reserved as u8;
+        let stored = u64::from(u64::BITS);
         for i in 0..reserved {
-            if r.read_flag("gci_reserved_bit[i]")? {
+            let flag = r.read_flag("gci_reserved_bit[i]")?;
+            if i < stored && flag {
                 out.gci_reserved_bits |= 1 << i;
             }
         }
@@ -403,7 +398,8 @@ impl VvcProfileTierLevel {
             ));
         }
         for i in 0..reserved {
-            w.flag(self.gci_reserved_bits >> i & 1 != 0, "gci_reserved_bit[i]")?;
+            let bit = i < u64::BITS as u8 && self.gci_reserved_bits >> u32::from(i) & 1 != 0;
+            w.flag(bit, "gci_reserved_bit[i]")?;
         }
         self.gci_zero_alignment(w)?;
         Ok(())
@@ -1808,6 +1804,174 @@ impl VvcSequenceParameterSet {
             self.sps_rpls.get(list_idx)
         }?;
         list.get(rpls_idx)
+    }
+}
+
+impl VvcProfileTierLevel {
+    /// `general_constraints_info()` as the RBSP carried it: the leading
+    /// `gci_present_flag` bit and, when set, the constraint flags, the
+    /// `gci_num_additional_bits` count, the extra flags, the reserved bits and
+    /// the alignment zero bits to the next byte (§7.3.3.2); empty when
+    /// `gci_present_flag` is 0.
+    pub(crate) fn general_constraint_info(&self) -> Vec<u8> {
+        if !self.gci_present_flag {
+            return Vec::new();
+        }
+        let mut bits = Vec::new();
+        bits.push(true);
+        let flags =
+            u128::from(self.gci_flags) | (u128::from(self.gci_flags_high) << GCI_FLAGS_WORD_BITS);
+        for i in 0..GCI_HEAD_BITS {
+            bits.push((flags >> i) & 1 != 0);
+        }
+        for i in (0..GCI_NUM_ADDITIONAL_BITS_BITS).rev() {
+            bits.push((u64::from(self.gci_num_additional_bits) >> i) & 1 != 0);
+        }
+        let mut extra = 0usize;
+        if self.gci_num_additional_bits as u64 > GCI_EXTRA_FLAG_THRESHOLD {
+            for i in 0..GCI_EXTRA_FLAG_COUNT {
+                bits.push(self.gci_additional_flags >> i & 1 != 0);
+            }
+            extra = GCI_EXTRA_FLAG_COUNT;
+        }
+        let reserved = usize::from(self.gci_num_additional_bits) - extra;
+        for i in 0..reserved {
+            bits.push(i < u64::BITS as usize && self.gci_reserved_bits >> i & 1 != 0);
+        }
+        while !bits.len().is_multiple_of(BITS_PER_BYTE) {
+            bits.push(false);
+        }
+        bits.chunks(BITS_PER_BYTE)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .fold(0u8, |acc, &bit| (acc << 1) | u8::from(bit))
+            })
+            .collect()
+    }
+}
+
+/// The leading fields of an H.266 SPS that do not depend on subpicture
+/// geometry: the header bits through `sps_pic_height_max_in_luma_samples`
+/// (ITU-T H.266 §7.3.2.4, through `profile_tier_level()` §7.3.3.1).
+///
+/// The facts decoder [`crate::sps::decode_vvc_sps`] reads its header through
+/// this type; the remainder of the SPS is [`VvcSequenceParameterSet::parse`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VvcSpsHeader {
+    pub(crate) sps: VvcSequenceParameterSet,
+    complete: bool,
+}
+
+impl VvcSpsHeader {
+    /// Read the header fields from an RBSP bit reader (the caller has skipped
+    /// the 2-byte NAL header and removed emulation prevention bytes),
+    /// tolerating a bit stream that stops early: every field that completed
+    /// before the end is kept and [`is_complete`](Self::is_complete) says
+    /// whether the header was read in full.
+    pub(crate) fn parse_reader(r: &mut BitReader) -> Self {
+        let mut out = Self {
+            sps: VvcSequenceParameterSet::default(),
+            complete: false,
+        };
+        let fixed = (|| -> Result<()> {
+            out.sps.sps_seq_parameter_set_id =
+                r.read_bits(SPS_SEQ_PARAMETER_SET_ID_BITS, "sps_seq_parameter_set_id")? as u8;
+            out.sps.sps_video_parameter_set_id = r.read_bits(
+                SPS_VIDEO_PARAMETER_SET_ID_BITS,
+                "sps_video_parameter_set_id",
+            )? as u8;
+            out.sps.sps_max_sublayers_minus1 =
+                r.read_bits(SPS_MAX_SUBLAYERS_MINUS1_BITS, "sps_max_sublayers_minus1")? as u8;
+            out.sps.sps_chroma_format_idc =
+                r.read_bits(SPS_CHROMA_FORMAT_IDC_BITS, "sps_chroma_format_idc")? as u8;
+            out.sps.sps_log2_ctu_size_minus5 =
+                r.read_bits(SPS_LOG2_CTU_SIZE_MINUS5_BITS, "sps_log2_ctu_size_minus5")? as u8;
+            out.sps.sps_ptl_dpb_hrd_params_present_flag =
+                r.read_flag("sps_ptl_dpb_hrd_params_present_flag")?;
+            Ok(())
+        })();
+        if fixed.is_err() {
+            return out;
+        }
+        let rest = (|| -> Result<()> {
+            if out.sps.sps_ptl_dpb_hrd_params_present_flag {
+                out.sps.ptl = Some(VvcProfileTierLevel::parse(
+                    r,
+                    out.sps.sps_max_sublayers_minus1,
+                    true,
+                )?);
+            }
+            out.sps.sps_gdr_enabled_flag = r.read_flag("sps_gdr_enabled_flag")?;
+            out.sps.sps_ref_pic_resampling_enabled_flag =
+                r.read_flag("sps_ref_pic_resampling_enabled_flag")?;
+            if out.sps.sps_ref_pic_resampling_enabled_flag {
+                out.sps.sps_res_change_in_clvs_allowed_flag =
+                    r.read_flag("sps_res_change_in_clvs_allowed_flag")?;
+            }
+            out.sps.sps_pic_width_max_in_luma_samples =
+                read_u32(r, "sps_pic_width_max_in_luma_samples")?;
+            out.sps.sps_pic_height_max_in_luma_samples =
+                read_u32(r, "sps_pic_height_max_in_luma_samples")?;
+            out.complete = true;
+            Ok(())
+        })();
+        let _ = rest;
+        out
+    }
+
+    /// Whether every header field was read.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    /// `sps_video_parameter_set_id`.
+    #[must_use]
+    pub fn sps_video_parameter_set_id(&self) -> u8 {
+        self.sps.sps_video_parameter_set_id
+    }
+
+    /// `sps_max_sublayers_minus1`.
+    #[must_use]
+    pub fn sps_max_sublayers_minus1(&self) -> u8 {
+        self.sps.sps_max_sublayers_minus1
+    }
+
+    /// `sps_chroma_format_idc`.
+    #[must_use]
+    pub fn sps_chroma_format_idc(&self) -> u8 {
+        self.sps.sps_chroma_format_idc
+    }
+
+    /// `sps_log2_ctu_size_minus5`.
+    #[must_use]
+    pub fn sps_log2_ctu_size_minus5(&self) -> u8 {
+        self.sps.sps_log2_ctu_size_minus5
+    }
+
+    /// `sps_ptl_dpb_hrd_params_present_flag`.
+    #[must_use]
+    pub fn sps_ptl_dpb_hrd_params_present_flag(&self) -> bool {
+        self.sps.sps_ptl_dpb_hrd_params_present_flag
+    }
+
+    /// `profile_tier_level()`, when `sps_ptl_dpb_hrd_params_present_flag` is 1.
+    #[must_use]
+    pub fn profile_tier_level(&self) -> Option<&VvcProfileTierLevel> {
+        self.sps.ptl.as_ref()
+    }
+
+    /// `sps_pic_width_max_in_luma_samples`.
+    #[must_use]
+    pub fn sps_pic_width_max_in_luma_samples(&self) -> u32 {
+        self.sps.sps_pic_width_max_in_luma_samples
+    }
+
+    /// `sps_pic_height_max_in_luma_samples`.
+    #[must_use]
+    pub fn sps_pic_height_max_in_luma_samples(&self) -> u32 {
+        self.sps.sps_pic_height_max_in_luma_samples
     }
 }
 

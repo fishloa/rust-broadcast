@@ -40,7 +40,7 @@ use crate::nal::HEVC_NAL_HEADER_LEN;
 use alloc::vec::Vec;
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 use broadcast_core::error::InvalidValue;
-#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+#[cfg(any(feature = "hevc", feature = "vvc"))]
 use broadcast_core::len::need_in;
 
 #[cfg(feature = "vvc")]
@@ -136,16 +136,14 @@ impl SpsDisplayFacts {
 /// Bit widths of the fixed-width `u(n)` fields read below.
 #[cfg(any(feature = "hevc", feature = "vvc"))]
 const U2_BITS: usize = 2;
-#[cfg(any(feature = "hevc", feature = "vvc"))]
+#[cfg(feature = "hevc")]
 const U3_BITS: usize = 3;
-#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+#[cfg(any(feature = "hevc", feature = "vvc"))]
 const U4_BITS: usize = 4;
 #[cfg(feature = "hevc")]
 const U5_BITS: usize = 5;
 #[cfg(feature = "hevc")]
 const U6_BITS: usize = 6;
-#[cfg(feature = "vvc")]
-const U7_BITS: usize = 7;
 #[cfg(feature = "hevc")]
 const U16_BITS: usize = u16::BITS as usize;
 #[cfg(feature = "hevc")]
@@ -172,8 +170,8 @@ const H264_BIT_DEPTH_MINUS8_MAX: u64 = 6;
 #[cfg(feature = "hevc")]
 const HEVC_BIT_DEPTH_MINUS8_MAX: u64 = 8;
 
-/// Largest `cpb_cnt_minus1` (H.264 §E.2.2 and H.265 §7.4.8: 0..=31).
-#[cfg(any(feature = "h264", feature = "hevc"))]
+/// Largest `cpb_cnt_minus1` (H.265 §7.4.8: 0..=31).
+#[cfg(feature = "hevc")]
 const HRD_MAX_CPB_CNT_MINUS1: u64 = 31;
 
 /// Largest `log2_max_frame_num_minus4` (§7.4.2.1.1).
@@ -300,7 +298,7 @@ fn crop_rect(
 
 /// Read the aspect-ratio, overscan and video-signal prefix of `vui_parameters()`
 /// (H.264 §E.1.1 / H.265 §E.2.1); each fact is stored as soon as it is read.
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) fn read_vui_picture(
     r: &mut BitReader,
     aspect_ratio: &mut Option<AspectRatioIdc>,
@@ -327,7 +325,7 @@ pub(super) fn read_vui_picture(
 /// Read `aspect_ratio_idc` and, for Extended_SAR, `sar_width`/`sar_height`
 /// (H.264 §E.1.1 / H.265 §E.2.1; identical syntax in both). Truncation
 /// mid-field is an `Err`, so the caller never records a half-read value.
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) fn read_aspect_ratio(r: &mut BitReader) -> Result<AspectRatioIdc> {
     let idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
     let extended = if idc == EXTENDED_SAR_IDC {
@@ -341,17 +339,17 @@ pub(super) fn read_aspect_ratio(r: &mut BitReader) -> Result<AspectRatioIdc> {
 }
 
 /// Width of `aspect_ratio_idc`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) const ASPECT_RATIO_IDC_BITS: usize = 8;
 /// Width of `sar_width` / `sar_height`, `u(16)`.
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) const SAR_DIMENSION_BITS: usize = 16;
 /// Width of `video_format`, `u(3)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) const VIDEO_FORMAT_BITS: usize = 3;
 /// Width of `colour_primaries` / `transfer_characteristics` /
 /// `matrix_coefficients`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) const COLOUR_CODE_BITS: usize = 8;
 
 /// Read `video_signal_type()` (H.264 §E.1.1 / H.265 §E.2.1; identical syntax
@@ -363,7 +361,7 @@ pub(super) const COLOUR_CODE_BITS: usize = 8;
 /// Truncation mid-field is an `Err`, so the caller records nothing half-read.
 /// A `video_format` the `u(3)` field cannot produce is a decode error rather
 /// than a silent clamp.
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(feature = "hevc")]
 pub(super) fn read_video_signal_type(r: &mut BitReader) -> Result<VideoSignalType> {
     let code = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
     let video_format =
