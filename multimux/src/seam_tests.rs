@@ -97,6 +97,10 @@ pub mod dash_av_dashjs;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod dash_av_emsg;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod damaged_archive_start;
 
 #[doc = "Test-only module."]

@@ -19,6 +19,9 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
+use broadcast_common::clock33::PTS_TIMESCALE;
+use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{EventAnchor, Trunk};
@@ -114,10 +117,59 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The serialized `emsg` boxes for `seq`'s resolved SCTE-35 events; empty
 /// when the segment has none.
+///
+/// `seq`'s bytes are read back from the trunk's segment log for the
+/// segment's own track start; see [`segment_event_boxes_of`].
 #[must_use]
 pub fn segment_event_boxes(trunk: &Trunk, seq: SegmentSeq) -> Vec<u8> {
+    match trunk.segment(seq) {
+        Some(entry) => segment_event_boxes_of(trunk, seq, &entry.bytes),
+        None => Vec::new(),
+    }
+}
+
+/// The serialized `emsg` boxes for `seq`'s resolved SCTE-35 events, whose
+/// segment's bytes are `segment`; empty when the segment has none.
+///
+/// A box's `presentation_time` is the event's media presentation time on the
+/// timeline of the track carrying the box — the timeline of the samples of
+/// its segment — in that track's timescale (ANSI/SCTE 214-1:2024 §7.7.3(3),
+/// `private/specs-verified/scte/dash/scte-214-1-2024.md`; ISO/IEC 23009-1
+/// §5.10.3.3.4): the earliest presentation time of the segment on that
+/// timeline (its `tfdt` plus the earliest of its samples' presentation times
+/// less the `tfdt`, from the segment's own bytes) plus the event's distance
+/// from the segment's source start — its earliest presentation time on the
+/// source's 90 kHz clock, [`Trunk::segment_start_time`]. That is the affine
+/// map the samples of the segment follow: a sample's served presentation time
+/// is its source presentation time less the same constant, however the
+/// pictures are reordered. An event of a segment whose start on that timeline
+/// is not known is left out rather than stamped with a time that would fire
+/// at the wrong moment.
+#[must_use]
+pub fn segment_event_boxes_of(trunk: &Trunk, seq: SegmentSeq, segment: &[u8]) -> Vec<u8> {
     let mut boxes = Vec::new();
     let mut used_ids: Vec<u32> = Vec::new();
+    let Some(track) = carrying_track(trunk) else {
+        return boxes;
+    };
+    let start = segment_track_timing(segment, track.track_id)
+        .map(|(tfdt, ept)| i128::from(tfdt) + i128::from(ept))
+        .or_else(|| {
+            trunk.segment(seq).map(|entry| {
+                i128::from(rescale_u64(
+                    entry.timeline_position.as_nanos(),
+                    Timescale::NANOS,
+                    track.timescale,
+                    Rounding::Nearest,
+                ))
+            })
+        });
+    let Some(start) = start else {
+        return boxes;
+    };
+    let Some(source_start) = trunk.segment_start_time(seq) else {
+        return boxes;
+    };
     for entry in trunk.events_in_segment(seq) {
         let timed_metadata::event::SourcePayload::Scte35 { raw } = &entry.event.source else {
             continue;
@@ -125,11 +177,30 @@ pub fn segment_event_boxes(trunk: &Trunk, seq: SegmentSeq) -> Vec<u8> {
         let EventAnchor::Media(media_time) = entry.anchor else {
             continue;
         };
-        let Ok(emsg) = timed_metadata::convert::event_emsg(
+        let offset = media_time
+            .ticks_90khz()
+            .saturating_sub(source_start.ticks_90khz());
+        let presentation_time = u64::try_from(start.saturating_add(i128::from(rescale_u64(
+            offset,
+            PTS_TIMESCALE,
+            track.timescale,
+            Rounding::Nearest,
+        ))))
+        .unwrap_or(0);
+        let duration = entry.event.duration.map(|d| {
+            rescale_u64(
+                d.ticks_90khz(),
+                PTS_TIMESCALE,
+                track.timescale,
+                Rounding::Nearest,
+            )
+        });
+        let Ok(emsg) = timed_metadata::convert::event_emsg_at(
             raw,
             entry.event.id,
-            media_time,
-            entry.event.duration,
+            presentation_time,
+            track.timescale,
+            duration,
             &mut used_ids,
         ) else {
             continue;
@@ -137,6 +208,106 @@ pub fn segment_event_boxes(trunk: &Trunk, seq: SegmentSeq) -> Vec<u8> {
         boxes.extend_from_slice(&emsg);
     }
     boxes
+}
+
+/// The track a segment's `emsg` boxes are stamped on: the video track when
+/// the programme has one (the AdaptationSet the MPD declares the inband event
+/// stream on), else the first track that is not audio, else the first track.
+/// `None` when the programme's tracks are not known yet.
+fn carrying_track(trunk: &Trunk) -> Option<transmux::TrackSpec> {
+    let tracks = trunk.tracks();
+    let video = tracks.iter().find(|t| t.config.is_video());
+    video
+        .or_else(|| tracks.iter().find(|t| !t.config.is_audio()))
+        .or_else(|| tracks.first())
+        .cloned()
+}
+
+/// The `tfdt` (`baseMediaDecodeTime`) of `track` in `segment`'s first fragment
+/// and the earliest presentation time of its samples less that `tfdt`, both in
+/// the track's timescale: the decode time the samples of that track start at,
+/// and how far before it (below zero) or after it the first picture of the
+/// track is presented (`decode time + composition offset`). `None` when the
+/// segment does not parse or carries no such fragment.
+fn segment_track_timing(segment: &[u8], track: TrackId) -> Option<(u64, i64)> {
+    let mut first_tfdt: Option<u64> = None;
+    // Samples that take no bytes in their `trun`: never more than the segment has bytes.
+    let mut zero_width = segment.len();
+    let mut earliest: Option<i64> = None;
+    for moof in isobmff::BoxIter::new(segment).filter_map(Result::ok) {
+        if !moof.header.box_type.is(&isobmff::segments::MOOF) {
+            continue;
+        }
+        for traf in isobmff::BoxIter::new(moof.payload()).filter_map(Result::ok) {
+            if !traf.header.box_type.is(&isobmff::movie_fragment::TRAF) {
+                continue;
+            }
+            let mut tfhd = None;
+            let mut tfdt = None;
+            let mut runs: Vec<&[u8]> = Vec::new();
+            for child in isobmff::BoxIter::new(traf.payload()).filter_map(Result::ok) {
+                let kind = child.header.box_type;
+                if kind.is(&isobmff::movie_fragment::TFHD) {
+                    tfhd = isobmff::movie_fragment::TrackFragmentHeaderBox::parse_body(
+                        child.payload(),
+                    )
+                    .ok();
+                } else if kind.is(&isobmff::movie_fragment::TFDT) {
+                    tfdt =
+                        isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(
+                            child.payload(),
+                        )
+                        .ok();
+                } else if kind.is(&isobmff::movie_fragment::TRUN) {
+                    runs.push(child.payload());
+                }
+            }
+            let (Some(tfhd), Some(tfdt)) = (tfhd, tfdt) else {
+                continue;
+            };
+            if tfhd.track_id != track {
+                continue;
+            }
+            let base = tfdt.base_media_decode_time();
+            first_tfdt.get_or_insert(base);
+            let default_duration = i64::from(tfhd.default_sample_duration.unwrap_or(0));
+            let mut dts = i64::try_from(base).ok()?;
+            for run in runs {
+                let (next, low) = run_earliest(run, dts, default_duration, &mut zero_width)?;
+                dts = next;
+                if let Some(low) = low {
+                    earliest = Some(earliest.map_or(low, |at| at.min(low)));
+                }
+            }
+        }
+    }
+    let first_tfdt = first_tfdt?;
+    let earliest = earliest?;
+    Some((
+        first_tfdt,
+        earliest.saturating_sub(i64::try_from(first_tfdt).ok()?),
+    ))
+}
+
+/// The decode time after the samples of one `trun`, and the earliest of their presentation times
+/// (`decode time + composition offset`), starting from `dts`. `None` when the run is malformed; a run
+/// of no samples has no earliest time.
+fn run_earliest(
+    run: &[u8],
+    dts: i64,
+    default_duration: i64,
+    zero_width: &mut usize,
+) -> Option<(i64, Option<i64>)> {
+    let run =
+        isobmff::movie_fragment::TrackFragmentRunBox::parse_body_budgeted(run, zero_width).ok()?;
+    let mut at = dts;
+    let mut low: Option<i64> = None;
+    for sample in &run.samples {
+        let shown = at.saturating_add(sample.sample_composition_time_offset.unwrap_or(0));
+        low = Some(low.map_or(shown, |low| low.min(shown)));
+        at = at.saturating_add(sample.sample_duration.map_or(default_duration, i64::from));
+    }
+    Some((at, low))
 }
 
 /// `segment` as served for `seq`: the stored bytes with `seq`'s event boxes
@@ -149,7 +320,7 @@ pub fn present_segment(
     segment: Bytes,
     cache: &SplicedSegments,
 ) -> Bytes {
-    let events = segment_event_boxes(trunk, seq);
+    let events = segment_event_boxes_of(trunk, seq, &segment);
     if events.is_empty() {
         return segment;
     }
@@ -187,6 +358,57 @@ mod tests {
 
     fn splice_2002() -> Vec<u8> {
         test_fixtures::read("scte35/splice-insert-2002.bin")
+    }
+
+    /// A 90 kHz video track, so the trunk knows the track the boxes are
+    /// stamped on.
+    fn video_track() -> transmux::TrackSpec {
+        transmux::TrackSpec::new(
+            broadcast_core::ids::TrackId::new(1),
+            Timescale::try_new(90_000).expect("non-zero timescale"),
+            transmux::CodecConfig::Vp9 {
+                config: isobmff::vp9::Vp9ConfigurationBox {
+                    version: 1,
+                    flags: 0,
+                    profile: 0,
+                    level: 0,
+                    bit_depth: 8,
+                    chroma_subsampling: 0,
+                    video_full_range_flag: false,
+                    colour_primaries: 1,
+                    transfer_characteristics: 1,
+                    matrix_coefficients: 1,
+                    codec_initialization_data: Vec::new(),
+                    trailing: Vec::new(),
+                },
+                width: 64,
+                height: 64,
+            },
+        )
+    }
+
+    /// A trunk holding segment 1, which starts at `start` on the trunk's
+    /// timeline, with a 90 kHz video track, and its sample/event writer.
+    fn trunk_with_segment(
+        start: std::time::Duration,
+    ) -> (Arc<Trunk>, media_plane::trunk::TrunkWriter) {
+        let trunk = trunk_with_event_capacity(4);
+        let writer = trunk.writer().expect("the sample/event writer");
+        writer.set_tracks(vec![video_track()]);
+        trunk
+            .segment_writer()
+            .expect("the segment writer")
+            .publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from_static(b"segment"),
+                SegmentSeq::new(1),
+                std::time::Duration::from_secs(1),
+                broadcast_core::stage::Instant::from_nanos(
+                    u64::try_from(start.as_nanos()).expect("fits"),
+                ),
+                false,
+            ))
+            .expect("the first segment publishes");
+        (trunk, writer)
     }
 
     fn segment() -> Bytes {
@@ -236,8 +458,7 @@ mod tests {
 
     #[test]
     fn a_resolved_event_is_spliced_in_right_after_styp_with_a_unique_id() {
-        let trunk = trunk_with_event_capacity(4);
-        let writer = trunk.writer().expect("the sample/event writer");
+        let (trunk, writer) = trunk_with_segment(std::time::Duration::from_secs(1));
         trunk
             .segment_writer()
             .expect("the segment writer")
@@ -289,8 +510,7 @@ mod tests {
 
     #[test]
     fn an_unknown_event_duration_is_written_as_all_ones() {
-        let trunk = trunk_with_event_capacity(4);
-        let writer = trunk.writer().expect("the sample/event writer");
+        let (trunk, writer) = trunk_with_segment(std::time::Duration::from_secs(1));
         trunk
             .segment_writer()
             .expect("the segment writer")
