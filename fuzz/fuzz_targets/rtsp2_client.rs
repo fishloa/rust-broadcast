@@ -327,7 +327,9 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     // Digest answers hold a random number, so with credentials only the number of writes compares.
-    assert_eq!(whole.0, pieces.0);
+    // Events have no `PartialEq`: their `Debug` text compares.
+    let text = |events: &[Event]| events.iter().map(|event| format!("{event:?}")).collect::<Vec<_>>();
+    assert_eq!(text(&whole.0), text(&pieces.0));
     assert_eq!(whole.1.len(), pieces.1.len());
     if flags & 1 == 0 {
         assert_eq!(whole.1, pieces.1);
