@@ -172,7 +172,10 @@ impl Server {
             };
             let consumed = match step {
                 Step::Need => return true,
-                Step::Blank(len) => len,
+                Step::Blank(len) => {
+                    self.backlog.advance(len);
+                    len
+                }
                 Step::Junk { len } => {
                     let range = ByteRange::new(self.offset, len as u64);
                     self.outbox.push_event(ServerEvent::Damage(Box::new(

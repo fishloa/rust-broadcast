@@ -910,3 +910,22 @@ fn a_server_connection_the_host_closed_sends_nothing_and_closes_nothing() {
     ));
     assert!(server.poll(now).is_none());
 }
+
+#[test]
+fn a_blank_line_on_its_own_does_not_hang_the_server() {
+    let now = at(0);
+    let mut server = server();
+    server.on_connected(now).unwrap();
+    // A line end between messages is dropped (RFC 2326 §4.1 defers to HTTP): the framer takes
+    // it and the engine asks for more; nothing else happens.
+    server.on_data(b"\r\n", now).unwrap();
+    assert!(server.next_event().is_none());
+    assert_eq!(server.session().state(), SessionState::Init);
+    // A request that follows still works.
+    let request = b"OPTIONS rtsp://example.test/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n";
+    server.on_data(request, now).unwrap();
+    let mut out = Vec::new();
+    let mut events = Vec::new();
+    drain(&mut server, now, &mut out, &mut events);
+    assert!(String::from_utf8_lossy(&out).starts_with("RTSP/1.0 200 OK\r\n"));
+}
