@@ -29,6 +29,8 @@ url = ["dep:url"]
 socket2 = ["std", "dep:socket2", "dep:tracing"]
 # `range_conv`: `broadcast_dash::ByteRangeSpec` resolved to a core `ByteRange`.
 dash = ["std", "dep:broadcast-dash"]
+# `driver`: the one tokio driver of the engine contract (`tokio::io` streams only).
+driver = ["std", "dep:tokio"]
 
 [dependencies]
 broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
@@ -39,9 +41,11 @@ thiserror = { version = "2", default-features = false }
 socket2   = { workspace = true, optional = true, features = ["all"] }
 tracing   = { version = "0.1", optional = true }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
+tokio     = { version = "1", optional = true, default-features = false, features = ["io-util", "time"] }
 
 [dev-dependencies]
 jiff = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["io-util", "rt", "macros", "time", "test-util"] }
 
 [lints]
 workspace = true
