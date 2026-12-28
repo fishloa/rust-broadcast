@@ -281,6 +281,8 @@ pub mod mpeg_audio;
 pub mod nal;
 #[cfg(feature = "isobmff")]
 pub mod nalu_ext;
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+mod ps_writer;
 pub mod rbsp;
 pub mod rfc6381;
 #[cfg(feature = "h264")]
@@ -291,6 +293,8 @@ pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
 pub mod vp9;
+#[cfg(feature = "vvc")]
+pub mod vvc;
 
 #[cfg(feature = "aac")]
 pub use aac_asc::{

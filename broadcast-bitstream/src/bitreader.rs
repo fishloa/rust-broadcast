@@ -178,6 +178,54 @@ impl BitReader {
         self.bit_pos
     }
 
+    /// `more_rbsp_data()` (ITU-T H.264 §7.2, H.265 §7.2, H.266 §7.2): more
+    /// data follows when the bits after the current position are not just the
+    /// trailing `rbsp_stop_one_bit` and the zero bits that align it to the
+    /// end of the bytes.
+    #[must_use]
+    pub fn more_rbsp_data(&self) -> bool {
+        crate::ps_writer::more_rbsp_data(self.data.as_slice(), self.bit_pos)
+    }
+
+    /// The RBSP bytes the reader holds (after emulation-prevention removal).
+    #[must_use]
+    pub fn rbsp(&self) -> &[u8] {
+        self.data.as_slice()
+    }
+
+    /// The declared `rbsp_trailing_bits()` from the current position: the
+    /// remaining bits must be `1` followed only by zero bits up to the end of
+    /// the RBSP bytes. Returns [`Error::InvalidValue`] when anything else
+    /// follows (`rbsp_stop_one_bit` 0, a non-zero alignment bit, or whole
+    /// bytes past the alignment).
+    pub fn expect_trailing_bits(&mut self, what: &'static str) -> Result<()> {
+        let end = self.data.as_slice().len() * u8::BITS as usize;
+        if self.bit_pos >= end || !self.read_flag(what)? {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                self.bit_pos as u64,
+                "rbsp_stop_one_bit must be 1",
+            )));
+        }
+        while self.bit_pos < end {
+            if self.bit_pos.is_multiple_of(u8::BITS as usize) {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    self.bit_pos as u64,
+                    "bits follow the rbsp_trailing_bits()",
+                )));
+            }
+            if self.read_flag(what)? {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    self.bit_pos as u64,
+                    "rbsp_alignment_zero_bit must be 0",
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn has_bits(&self, n: usize) -> bool {
         self.bit_pos + n <= self.data.as_slice().len() * u8::BITS as usize
     }

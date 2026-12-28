@@ -1122,104 +1122,6 @@ fn vvc_media() -> Media {
         .expect("VVC video track present")
 }
 
-const HEVC_FIRST_NON_VCL: u8 = 32;
-
-/// Assert the subsample map of every sample: each VCL NAL unit clears exactly
-/// the 4-byte length prefix plus `header_len(nal)` bytes (2 for VVC — ITU-T
-/// H.266 §7.3.1.2; for HEVC the NAL header and the slice segment header,
-/// ITU-T H.265 §7.3.1.2 and §7.3.6.1) and protects the rest. With
-/// `non_vcl_clear` (HEVC), a non-VCL NAL unit is wholly clear and joins the
-/// clear run of the next protected range, or a clear-only entry at the end
-/// (evidence: `private/specs-verified/de-facto/isobmff/cenc.md` section 3).
-/// The clear bytes are byte-identical to the cleartext.
-fn assert_nal_subsample_map(
-    original: &Media,
-    encrypted: &Media,
-    header_len: &dyn Fn(&[u8]) -> usize,
-    non_vcl_clear: bool,
-) {
-    let mut nals = 0usize;
-    for (track, orig_track) in encrypted.tracks.iter().zip(&original.tracks) {
-        let protections = sample_protections(track);
-        assert_eq!(protections.len(), track.samples.len());
-        for ((sample, orig), entry) in track
-            .samples
-            .iter()
-            .zip(&orig_track.samples)
-            .zip(protections.iter())
-        {
-            assert!(
-                !entry.subsamples.is_empty(),
-                "a NAL-aware track must not fall back to whole-sample protection"
-            );
-            let mut subs = entry.subsamples.iter();
-            let mut off = 0usize;
-            let mut pending = 0usize;
-            while off < sample.data.len() {
-                let nal_len = u32::from_be_bytes(
-                    sample.data[off..off + 4]
-                        .try_into()
-                        .expect("4-byte NAL length"),
-                ) as usize;
-                let nal_type = (sample.data[off + 4] >> 1) & 0x3f;
-                if non_vcl_clear && nal_type >= HEVC_FIRST_NON_VCL {
-                    assert_eq!(
-                        &sample.data[off..off + 4 + nal_len],
-                        &orig.data[off..off + 4 + nal_len],
-                        "a non-VCL NAL unit stays wholly clear"
-                    );
-                    pending += 4 + nal_len;
-                    off += 4 + nal_len;
-                    nals += 1;
-                    continue;
-                }
-                let sub = subs.next().expect("a subsample per protected NAL unit");
-                let header_len = header_len(&orig.data[off + 4..off + 4 + nal_len]);
-                assert_eq!(
-                    sub.bytes_of_clear_data as usize,
-                    pending + 4 + header_len,
-                    "clear run is the length prefix plus the {header_len}-byte header"
-                );
-                assert_eq!(
-                    sub.bytes_of_protected_data as usize,
-                    nal_len - header_len,
-                    "protected run is the NAL payload"
-                );
-                assert_eq!(
-                    &sample.data[off..off + 4 + header_len],
-                    &orig.data[off..off + 4 + header_len],
-                    "length prefix and NAL header must stay in the clear"
-                );
-                pending = 0;
-                off += 4 + nal_len;
-                nals += 1;
-            }
-            if pending > 0 {
-                let sub = subs
-                    .next()
-                    .expect("a clear-only entry for trailing non-VCL");
-                assert_eq!(
-                    (
-                        sub.bytes_of_clear_data as usize,
-                        sub.bytes_of_protected_data
-                    ),
-                    (pending, 0)
-                );
-            }
-            assert!(
-                subs.next().is_none(),
-                "no subsample beyond the last NAL unit"
-            );
-            assert_eq!(
-                off,
-                sample.data.len(),
-                "the subsample map must cover the whole sample"
-            );
-        }
-    }
-    assert!(nals > 0, "fixture must carry length-prefixed NAL units");
-}
-
 /// The `(BytesOfClearData, BytesOfProtectedData)` of each sample of
 /// `ts/hevc/main.ts` (one coded slice per sample) as Bento4 `mp4encrypt` 1.6
 /// and GPAC `gpac cecrypt` 26.07 write them under `cbcs` (1:9 pattern), the
@@ -1292,8 +1194,15 @@ fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
     }
 }
 
+/// GPAC 26.07 `gpac cecrypt` under `cbcs` (1:9) over `mp4/frag/vvc.frag.mp4`
+/// writes one clear run per sample: the clear prefix GPAC gives each sample,
+/// `senc` entries of the encrypted file (its remux drops the SPS and PPS that
+/// the fixture keeps in sample 0: 4 + 68 + 4 + 11 bytes).
+const VVC_FRAG_CBCS_GPAC_CLEAR: [usize; 12] = [50, 15, 15, 15, 15, 15, 14, 12, 14, 15, 14, 14];
+const VVC_EXTRA_IN_SAMPLE0: usize = 4 + 68 + 4 + 11;
+
 #[test]
-fn nal_aware_subsampling_clears_the_two_byte_vvc_header() {
+fn vvc_cbcs_subsample_map_clears_the_slice_header_as_gpac_writes_it() {
     let original = vvc_media();
     let mut media = vvc_media();
     let cfg = EncryptConfig::new(
@@ -1303,5 +1212,37 @@ fn nal_aware_subsampling_clears_the_two_byte_vvc_header() {
         IvGen::Counter { base: 0 },
     );
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt VVC");
-    assert_nal_subsample_map(&original, &media, &|_| 2, false);
+    let protections = sample_protections(&media.tracks[0]);
+    assert_eq!(protections.len(), VVC_FRAG_CBCS_GPAC_CLEAR.len());
+    for (index, (entry, (sample, orig))) in protections
+        .iter()
+        .zip(
+            media.tracks[0]
+                .samples
+                .iter()
+                .zip(&original.tracks[0].samples),
+        )
+        .enumerate()
+    {
+        let want_clear =
+            VVC_FRAG_CBCS_GPAC_CLEAR[index] + if index == 0 { VVC_EXTRA_IN_SAMPLE0 } else { 0 };
+        assert_eq!(entry.subsamples.len(), 1, "sample {index}: one clear run");
+        let sub = &entry.subsamples[0];
+        assert_eq!(
+            sub.bytes_of_clear_data as usize, want_clear,
+            "sample {index}: clear run"
+        );
+        assert_eq!(
+            sub.bytes_of_clear_data as usize + sub.bytes_of_protected_data as usize,
+            sample.data.len(),
+            "sample {index}: covers the sample"
+        );
+        assert_eq!(&sample.data[..want_clear], &orig.data[..want_clear]);
+        if sub.bytes_of_protected_data as usize >= 16 {
+            assert_ne!(
+                &sample.data[want_clear..want_clear + 16],
+                &orig.data[want_clear..want_clear + 16]
+            );
+        }
+    }
 }
