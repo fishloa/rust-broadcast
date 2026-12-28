@@ -15,8 +15,15 @@
 //! read over the real origin — and the expected numbers are worked out by
 //! hand from the source's media time and the served timeline.
 //!
-//! The source is the committed `ts/h264-aac-40s.ts` capture: the video track's
-//! samples, whose source clock starts at its first sample's PTS.
+//! A cue on a picture (an IDR or a picture in the middle of a segment, its
+//! source PTS) must be carried at that picture's presentation time in the
+//! served segment, tick for tick: the source PTS less the source DTS of the
+//! first sample (the start of the served decode clock), which is also the
+//! presentation time the served segment's `tfdt` and samples state. The
+//! sources are committed captures: `ts/h264-aac-40s.ts` (closed GOP, B-frames,
+//! and with an audio track) and `ts/gulli-opengop.ts` (open GOP), with the
+//! composition offsets also rewritten to 1..4 frames, negative, and shifted
+//! into the next 33-bit clock.
 
 use std::collections::HashMap;
 use std::sync::Arc;

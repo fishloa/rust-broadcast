@@ -1,14 +1,15 @@
-//! What a real DASH client computes for a SCTE-35 `emsg` event (issue #5314),
-//! in dash.js in headless Chromium.
+//! What real DASH clients compute for a SCTE-35 `emsg` event (issue #5314),
+//! in dash.js and Shaka Player in headless Chromium.
 //!
 //! The origin is a real route with its `ProgramSegmenter`, fed a real capture
 //! at a live pace, its DASH manifest and segments served by the real axum
 //! router. A SCTE-35 cue is published at a known point of the source's clock;
 //! dash.js reports the time it computes for the event
-//! (`calculatedPresentationTime`) and the playback time it fires it at. The
-//! expected value is the event's place on the served timeline (the segment's
-//! `tfdt` plus its distance from the segment's source start), not the
-//! source's own PTS.
+//! (`calculatedPresentationTime`) and the playback time it fires it at, and
+//! Shaka Player reports its SCTE-35 region's `startTime` (its `scte35enter`
+//! and `emsg` events). The expected value is the event's place on the served
+//! timeline (the source time less the source DTS of the first sample), not
+//! the source's own PTS.
 //!
 //! Skips (printing why) without a launchable Chromium, as `dash_av_dashjs.rs`
 //! does, and fails instead under `REQUIRE_BROWSER_TESTS=1`.
