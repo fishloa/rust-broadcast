@@ -134,7 +134,7 @@ async fn a_ts_input_without_a_viewer_plateaus() {
     // (a few MiB); from then on the live bytes stay within 1 MiB.
     let rest: Vec<usize> = samples.iter().skip(1).copied().collect();
     assert!(
-        samples.first().is_some(),
+        !samples.is_empty(),
         "the TS input ended before the first sample: {} KB left",
         live_kb()
     );
