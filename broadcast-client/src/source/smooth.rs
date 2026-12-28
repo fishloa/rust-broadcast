@@ -23,7 +23,6 @@ use crate::events::{Action as HostAction, Config, ErrorKind, Event, ResumeMode, 
 use crate::playout::Source;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
-use crate::source::fetch::duration_us;
 use crate::source::fetch::inactivity::Inactivity;
 use crate::source::fetch::inflight::{self, HeadRoute, Outbox, ResponseHead, Routed};
 use crate::source::fetch::retry::{Backoff, retry_after};
@@ -44,8 +43,8 @@ struct Req {
     url: Url,
     body: Vec<u8>,
     status: Option<StatusCode>,
-    started_us: u64,
-    last_activity_us: u64,
+    started: Instant,
+    last_activity: Instant,
     authed: bool,
     redirects: u32,
     stale_replayed: bool,
@@ -61,12 +60,12 @@ pub(crate) struct SmoothSource {
     held: Vec<(RequestId, Url)>,
     actions: VecDeque<HostAction>,
     events: VecDeque<Event>,
-    armed_wake: Option<u64>,
+    armed_wake: Option<Instant>,
     inactivity: Inactivity,
     backoff: Backoff,
     retry_after: Option<Duration>,
-    retries: Vec<(u64, Retry)>,
-    now_us: u64,
+    retries: Vec<(Instant, Retry)>,
+    now: Instant,
 }
 
 fn declaration(q: &QualityInfo) -> Variant {
@@ -135,14 +134,14 @@ impl SmoothSource {
             actions: VecDeque::new(),
             events: VecDeque::new(),
             armed_wake: None,
-            inactivity: Inactivity::new(duration_us(config.segment_inactivity_timeout)),
+            inactivity: Inactivity::new(config.segment_inactivity_timeout),
             backoff,
             retry_after: None,
             retries: Vec::new(),
-            now_us: 0,
+            now: Instant::ZERO,
         };
         source.events.push_back(Event::Status(Status::Establishing));
-        source.pump(0);
+        source.pump(Instant::ZERO);
         Ok(source)
     }
 
@@ -172,23 +171,22 @@ impl SmoothSource {
         }
     }
 
-    fn arm_inactivity(&mut self, conn: ConnId, now: u64) {
+    fn arm_inactivity(&mut self, conn: ConnId, now: Instant) {
         if let Some(at) = self.inactivity.arm(conn, now) {
-            self.actions
-                .push_back(HostAction::WakeAt(Instant::from_micros(at)));
+            self.actions.push_back(HostAction::WakeAt(at));
         }
         let reqs = &self.reqs;
         self.inactivity.compact(|| {
             reqs.iter()
-                .map(|(conn, r)| (*conn, r.last_activity_us))
+                .map(|(conn, r)| (*conn, r.last_activity))
                 .collect()
         });
     }
 
-    fn start(&mut self, mut req: Req, headers: Vec<(String, String)>, now: u64) {
+    fn start(&mut self, mut req: Req, headers: Vec<(String, String)>, now: Instant) {
         let conn = self.conn_alloc.lease().id();
-        req.started_us = now;
-        req.last_activity_us = now;
+        req.started = now;
+        req.last_activity = now;
         self.actions.push_back(HostAction::HttpRequest {
             conn,
             method: http::Method::GET,
@@ -201,7 +199,7 @@ impl SmoothSource {
         self.arm_inactivity(conn, now);
     }
 
-    fn run_due_retries(&mut self, now: u64) {
+    fn run_due_retries(&mut self, now: Instant) {
         let (due, waiting): (Vec<_>, Vec<_>) = core::mem::take(&mut self.retries)
             .into_iter()
             .partition(|(at, _)| *at <= now);
@@ -216,13 +214,13 @@ impl SmoothSource {
             .backoff
             .delay(retry.attempt())
             .max(self.retry_after.unwrap_or_default());
-        if let Some(at) = deadline(Instant::from_micros(self.now_us), wait) {
-            self.retries.push((at.as_micros(), retry));
+        if let Some(at) = deadline(self.now, wait) {
+            self.retries.push((at, retry));
         }
     }
 
-    fn pump(&mut self, now: u64) {
-        self.now_us = now;
+    fn pump(&mut self, now: Instant) {
+        self.now = now;
         if !self.read_paused {
             for (id, url) in core::mem::take(&mut self.held) {
                 self.fetch(ReqKind::Fragment, id, url, now);
@@ -231,7 +229,7 @@ impl SmoothSource {
         loop {
             self.run_due_retries(now);
             let backlogged = self.client.output_backlogged();
-            while let Some(action) = self.client.poll(Instant::from_micros(now)) {
+            while let Some(action) = self.client.poll(now) {
                 let (kind, id, url) = match action {
                     Action::FetchManifest { id, url } => (ReqKind::Manifest, id, url),
                     Action::FetchFragment { id, url, .. } => (ReqKind::Fragment, id, url),
@@ -254,7 +252,6 @@ impl SmoothSource {
         let deadline = self
             .client
             .next_deadline()
-            .map(Instant::as_micros)
             .into_iter()
             .chain(retry_due)
             .min()
@@ -262,21 +259,20 @@ impl SmoothSource {
         if deadline != self.armed_wake {
             self.armed_wake = deadline;
             if let Some(t) = deadline {
-                self.actions
-                    .push_back(HostAction::WakeAt(Instant::from_micros(t)));
+                self.actions.push_back(HostAction::WakeAt(t));
             }
         }
     }
 
-    fn fetch(&mut self, kind: ReqKind, id: RequestId, url: Url, now: u64) {
+    fn fetch(&mut self, kind: ReqKind, id: RequestId, url: Url, now: Instant) {
         let req = Req {
             kind,
             id,
             url: crate::redirect::request_url(url),
             body: Vec::new(),
             status: None,
-            started_us: now,
-            last_activity_us: now,
+            started: now,
+            last_activity: now,
             authed: false,
             redirects: 0,
             stale_replayed: false,
@@ -337,26 +333,24 @@ impl SmoothSource {
         req: &Req,
         status: Option<StatusCode>,
         retry_after: Option<Duration>,
-        now: u64,
+        now: Instant,
     ) {
         self.retry_after = retry_after;
-        self.client
-            .on_failure(req.id, FetchFailure { status }, Instant::from_micros(now));
+        self.client.on_failure(req.id, FetchFailure { status }, now);
         self.pump(now);
         self.retry_after = None;
     }
 
-    pub(crate) fn poll(&mut self, now: u64, _auth: &mut AuthState) {
+    pub(crate) fn poll(&mut self, now: Instant, _auth: &mut AuthState) {
         if self.client.is_fatal() || self.client.is_ended() {
             return;
         }
         let reqs = &self.reqs;
         let expired = self
             .inactivity
-            .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity_us));
+            .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity));
         for at in expired.wakes {
-            self.actions
-                .push_back(HostAction::WakeAt(Instant::from_micros(at)));
+            self.actions.push_back(HostAction::WakeAt(at));
         }
         let stalled = expired.stalled;
         for conn in stalled {
@@ -365,8 +359,7 @@ impl SmoothSource {
                 self.events.push_back(Event::Status(Status::RequestStalled {
                     resume: ResumeMode::Full,
                 }));
-                self.client
-                    .on_failure(req.id, FetchFailure::default(), Instant::from_micros(now));
+                self.client.on_failure(req.id, FetchFailure::default(), now);
             }
         }
         self.pump(now);
@@ -377,14 +370,14 @@ impl SmoothSource {
         conn: ConnId,
         status: StatusCode,
         headers: &HeaderMap,
-        now: u64,
+        now: Instant,
         wall: Option<&broadcast_net::mono_utc::MonoUtc>,
         auth: &mut AuthState,
     ) {
         let Some(req) = self.reqs.remove(&conn) else {
             return;
         };
-        auth.receive_cookies(&req.url, headers, Instant::from_micros(now));
+        auth.receive_cookies(&req.url, headers, now);
         let head = ResponseHead {
             conn,
             status,
@@ -405,7 +398,7 @@ impl SmoothSource {
                 if matches!(req.kind, ReqKind::Manifest) {
                     self.client.set_manifest_url(req.url.clone());
                 }
-                let h = auth.request_headers(&req.url, Instant::from_micros(now));
+                let h = auth.request_headers(&req.url, now);
                 req.authed =
                     broadcast_auth::carries_credentials(&crate::headers::to_header_map(&h));
                 self.start(req, h, now);
@@ -422,7 +415,7 @@ impl SmoothSource {
             let wait = retry_after(
                 status,
                 headers,
-                Instant::from_micros(now),
+                now,
                 wall,
                 self.config.ts_http.max_retry_after,
             );
@@ -430,14 +423,20 @@ impl SmoothSource {
             return;
         }
         req.status = Some(status);
-        req.last_activity_us = now;
+        req.last_activity = now;
         self.reqs.insert(conn, req);
     }
 
-    pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: u64, _auth: &mut AuthState) {
+    pub(crate) fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        _auth: &mut AuthState,
+    ) {
         if let Some(req) = self.reqs.get_mut(&conn) {
             req.body.extend_from_slice(bytes);
-            req.last_activity_us = now;
+            req.last_activity = now;
         }
     }
 
@@ -445,7 +444,7 @@ impl SmoothSource {
         &mut self,
         conn: ConnId,
         error: Option<&TransportError>,
-        now: u64,
+        now: Instant,
         _auth: &mut AuthState,
     ) {
         let Some(req) = self.reqs.remove(&conn) else {
@@ -457,14 +456,8 @@ impl SmoothSource {
             return self.fail_request(&req, http_status, None, now);
         }
         match req.kind {
-            ReqKind::Manifest => {
-                self.client
-                    .on_manifest(req.id, &req.body, Instant::from_micros(now))
-            }
-            ReqKind::Fragment => {
-                self.client
-                    .on_fragment(req.id, &req.body, Instant::from_micros(now))
-            }
+            ReqKind::Manifest => self.client.on_manifest(req.id, &req.body, now),
+            ReqKind::Fragment => self.client.on_fragment(req.id, &req.body, now),
         }
         self.pump(now);
     }
@@ -472,7 +465,7 @@ impl SmoothSource {
     pub(crate) fn select_variant(
         &mut self,
         index: usize,
-        _now: u64,
+        _now: Instant,
         _auth: &mut AuthState,
     ) -> Result<(), Error> {
         if self.client.is_ended() {
@@ -488,13 +481,13 @@ impl SmoothSource {
     pub(crate) fn select_audio(
         &mut self,
         _choice: Option<usize>,
-        _now: u64,
+        _now: Instant,
         _auth: &mut AuthState,
     ) -> Result<(), Error> {
         Err(Error::NotHls)
     }
 
-    pub(crate) fn reconnect(&mut self, _now: u64, _auth: &mut AuthState) {}
+    pub(crate) fn reconnect(&mut self, _now: Instant, _auth: &mut AuthState) {}
 
     /// Hold or release new fragment fetches for the read-ahead gate. A fragment already requested
     /// completes; a held one is requested once the gate reopens.
@@ -510,15 +503,15 @@ impl SmoothSource {
             .fold(0, u64::saturating_add)
     }
 
-    pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
         for req in core::mem::take(&mut self.parked) {
-            let h = auth.request_headers(&req.url, Instant::from_micros(now));
+            let h = auth.request_headers(&req.url, now);
             self.start(req, h, now);
         }
         self.pump(now);
     }
 
-    pub(crate) fn set_wall_clock(&mut self, _now_us: u64, _unix_us: u64) {}
+    pub(crate) fn set_wall_clock(&mut self, _now: Instant, _unix_us: u64) {}
 }
 
 impl Routed for Req {
@@ -579,7 +572,7 @@ mod tests {
             config.auth_limits,
         );
         let mut source = SmoothSource::new(&url, &config, ConnAlloc::new(), 0).expect("source");
-        source.poll(0, &mut auth);
+        source.poll(Instant::ZERO, &mut auth);
         let first = requests(&source.take_actions());
         assert_eq!(first.len(), 1, "the manifest request");
         source.on_closed(
@@ -587,7 +580,7 @@ mod tests {
             Some(&TransportError::Other {
                 reason: "reset".to_string(),
             }),
-            0,
+            Instant::ZERO,
             &mut auth,
         );
         let after = source.take_actions();

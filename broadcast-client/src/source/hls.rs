@@ -20,7 +20,6 @@ use crate::error::{Error, TransportError};
 use crate::events::{AUDIO_TRACK_ID_OFFSET, Action, Config, ErrorKind, Event, Status};
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
-use crate::source::fetch::duration_us;
 use crate::source::fetch::inflight::{
     self, HeadRoute, InFlight, Outbox, PurposeKind, ResponseHead, TimeoutClass, Timeouts,
 };
@@ -121,7 +120,7 @@ pub(crate) struct HlsSource {
     lanes: Lanes<HlsAction>,
     window: Window<ResourceId>,
     gate: RetryGate,
-    retry_refetch: Option<(u64, Url)>,
+    retry_refetch: Option<(Instant, Url)>,
     refused_captures: BTreeMap<ConnId, RefusedCapture>,
     init_retry: bool,
     attempt: Attempts,
@@ -184,11 +183,11 @@ impl HlsSource {
             max_redirects: config.max_redirects,
             flight: InFlight::new(
                 Timeouts {
-                    manifest_us: duration_us(config.request_timeout),
-                    segment_us: duration_us(config.segment_timeout),
-                    aux_us: duration_us(config.hls_key_timeout),
+                    manifest: config.request_timeout,
+                    segment: config.segment_timeout,
+                    aux: config.hls_key_timeout,
                 },
-                duration_us(config.segment_inactivity_timeout),
+                config.segment_inactivity_timeout,
                 conn_alloc,
             ),
             stash: Stash::with_segment_budget(
@@ -271,7 +270,7 @@ impl HlsSource {
             })
     }
 
-    pub(crate) fn poll(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
         if self.fatal || auth.is_waiting() {
             return;
         }
@@ -282,7 +281,7 @@ impl HlsSource {
     pub(crate) fn select_variant(
         &mut self,
         index: usize,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) -> Result<(), Error> {
         self.client
@@ -301,7 +300,7 @@ impl HlsSource {
         Ok(())
     }
 
-    pub(crate) fn reconnect(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
         if self.fatal {
             return;
         }
@@ -320,7 +319,7 @@ impl HlsSource {
         }
     }
 
-    pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
         if self.fatal {
             return;
         }
@@ -337,7 +336,7 @@ impl HlsSource {
         conn: ConnId,
         status: StatusCode,
         headers: &HeaderMap,
-        now: u64,
+        now: Instant,
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
@@ -347,7 +346,7 @@ impl HlsSource {
         let Some(req) = self.flight.reqs.remove(&conn) else {
             return;
         };
-        auth.receive_cookies(&req.url, headers, Instant::from_micros(now));
+        auth.receive_cookies(&req.url, headers, now);
         let head = ResponseHead {
             conn,
             status,
@@ -378,7 +377,7 @@ impl HlsSource {
         &mut self,
         mut req: Req,
         head: ResponseHead<'_>,
-        now: u64,
+        now: Instant,
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
@@ -418,7 +417,7 @@ impl HlsSource {
                 }
                 HeadOutcome::Accepted => {
                     req.responded_ok = true;
-                    req.last_activity_us = now;
+                    req.last_activity = now;
                     if !self.established {
                         self.established = true;
                         self.events.push_back(Event::Status(Status::Establishing));
@@ -440,13 +439,7 @@ impl HlsSource {
             {
                 self.events.push_back(Event::Status(Status::NotFound));
             }
-            let ra = retry_after(
-                status,
-                headers,
-                Instant::from_micros(now),
-                wall,
-                self.max_retry_after,
-            );
+            let ra = retry_after(status, headers, now, wall, self.max_retry_after);
             self.retry_after = ra;
             inflight::record_refusal(
                 head,
@@ -463,7 +456,13 @@ impl HlsSource {
         }
     }
 
-    pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: u64, auth: &mut AuthState) {
+    pub(crate) fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        auth: &mut AuthState,
+    ) {
         if self.fatal {
             return;
         }
@@ -490,7 +489,7 @@ impl HlsSource {
         &mut self,
         conn: ConnId,
         error: Option<&TransportError>,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) {
         if self.fatal {
@@ -525,7 +524,7 @@ impl HlsSource {
         }
     }
 
-    fn deliver(&mut self, req: Req, now: u64) {
+    fn deliver(&mut self, req: Req, now: Instant) {
         match req.purpose {
             Purpose::Resource(id) if id != ResourceId::Init => {
                 self.window.hold(id, req.body.into_bytes());
@@ -545,7 +544,7 @@ impl HlsSource {
         }
     }
 
-    fn deliver_key(&mut self, id: KeyId, body: &[u8], now: u64) {
+    fn deliver_key(&mut self, id: KeyId, body: &[u8], now: Instant) {
         match self.client.on_key(id, body) {
             Ok(()) => {
                 self.attempt.reset();
@@ -586,7 +585,7 @@ impl HlsSource {
     }
 
     /// Fetch a segment again that waited for its key and did not decode.
-    fn fail_waiting(&mut self, id: ResourceId, error: &CoreError, now: u64) {
+    fn fail_waiting(&mut self, id: ResourceId, error: &CoreError, now: Instant) {
         self.window.requeue(id);
         if !self.core_error(error) {
             self.fail_purpose(Purpose::Resource(id), None, now, Failure::Transport);
@@ -621,7 +620,7 @@ impl HlsSource {
         self.reset_in_flight();
     }
 
-    fn release_ready(&mut self, now: u64) {
+    fn release_ready(&mut self, now: Instant) {
         while let Some((id, body)) = self.window.pop_ready() {
             self.deliver_now(Purpose::Resource(id), &body, None, now);
         }
@@ -660,9 +659,15 @@ impl HlsSource {
         }
     }
 
-    fn deliver_now(&mut self, purpose: Purpose, body: &[u8], retry_url: Option<String>, now: u64) {
+    fn deliver_now(
+        &mut self,
+        purpose: Purpose,
+        body: &[u8],
+        retry_url: Option<String>,
+        now: Instant,
+    ) {
         let result = match purpose {
-            Purpose::Playlist => self.client.on_playlist_at(body, Instant::from_micros(now)),
+            Purpose::Playlist => self.client.on_playlist_at(body, now),
             Purpose::Resource(id) => self.client.on_resource(id, body),
             Purpose::Key(_) => Ok(()),
         };
@@ -759,7 +764,7 @@ impl HlsSource {
         }
     }
 
-    fn fail(&mut self, req: Req, now: u64, failure: Failure) {
+    fn fail(&mut self, req: Req, now: Instant, failure: Failure) {
         let status = status_of(failure);
         if let Purpose::Key(_) = req.purpose
             && status != Some(STATUS_FORBIDDEN)
@@ -779,14 +784,14 @@ impl HlsSource {
         self.fail_purpose(req.purpose, Some(req.original_url), now, failure);
     }
 
-    fn fail_init_fetch(&mut self, now: u64) {
+    fn fail_init_fetch(&mut self, now: Instant) {
         self.release_fetch(Purpose::Resource(ResourceId::Init));
         self.pump_core();
         self.drain_outputs();
         self.retry_init_later(now);
     }
 
-    fn retry_init_later(&mut self, now: u64) {
+    fn retry_init_later(&mut self, now: Instant) {
         self.init_retry = true;
         let refetch = (!self.chain_alive() && !self.client.endlist_seen())
             .then(|| self.client.playlist_url().to_string());
@@ -797,7 +802,7 @@ impl HlsSource {
         &mut self,
         purpose: Purpose,
         retry_url: Option<String>,
-        now: u64,
+        now: Instant,
         failure: Failure,
     ) {
         let verdict = match purpose {
@@ -846,13 +851,13 @@ impl HlsSource {
         self.schedule_retry(now, refetch, None);
     }
 
-    fn segment_skipped(&mut self, id: ResourceId, now: u64) {
+    fn segment_skipped(&mut self, id: ResourceId, now: Instant) {
         self.retire_resource(id);
         self.seg_retry.remove(&id);
         self.release_ready(now);
     }
 
-    fn retry_segment(&mut self, id: ResourceId, attempt: u32, now: u64) {
+    fn retry_segment(&mut self, id: ResourceId, attempt: u32, now: Instant) {
         let refetch = if self.client.endlist_seen() {
             self.seg_retry.insert(id);
             None
@@ -885,7 +890,12 @@ impl HlsSource {
                 .any(|r| r.purpose == Purpose::Playlist)
     }
 
-    fn schedule_retry(&mut self, now: u64, refetch: Option<String>, segment_attempt: Option<u32>) {
+    fn schedule_retry(
+        &mut self,
+        now: Instant,
+        refetch: Option<String>,
+        segment_attempt: Option<u32>,
+    ) {
         let attempt = match segment_attempt {
             Some(count) => count,
             None => self.attempt.bump(),
@@ -895,26 +905,24 @@ impl HlsSource {
             .delay(attempt)
             .max(self.retry_after.unwrap_or_default());
         // A deadline past the end of the clock can never be reached: the retry never fires.
-        let Some(at) = deadline(Instant::from_micros(now), wait) else {
+        let Some(at) = deadline(now, wait) else {
             return;
         };
-        let at = at.as_micros();
         self.events
             .push_back(Event::Status(Status::Reconnecting { attempt }));
         // A zero delay is no hold: the retry lands on this pass, which the
         // loop's pass bound lets happen once.
-        self.gate.hold_from(Instant::from_micros(at));
+        self.gate.hold_from(at);
         if let Some(url) = refetch
             && self.retry_refetch.is_none()
             && let Ok(url) = Url::parse(&url)
         {
             self.retry_refetch = Some((at, url));
         }
-        self.actions
-            .push_back(Action::WakeAt(Instant::from_micros(at)));
+        self.actions.push_back(Action::WakeAt(at));
     }
 
-    fn expire(&mut self, now: u64) {
+    fn expire(&mut self, now: Instant) {
         for conn in self.flight.overdue(now) {
             if let Some(req) = self.flight.reqs.remove(&conn) {
                 self.actions.push_back(Action::Close { conn });
@@ -924,7 +932,7 @@ impl HlsSource {
         self.expire_inactive(now);
     }
 
-    fn expire_inactive(&mut self, now: u64) {
+    fn expire_inactive(&mut self, now: Instant) {
         for conn in self.flight.stalled_conns(now, &mut self.actions) {
             let stalled = self.flight.stall(
                 conn,
@@ -944,7 +952,7 @@ impl HlsSource {
         self.lanes.next(self.window.is_open(), !self.read_paused)
     }
 
-    fn advance(&mut self, now: u64, auth: &mut AuthState) {
+    fn advance(&mut self, now: Instant, auth: &mut AuthState) {
         if self.fatal {
             return;
         }
@@ -957,10 +965,10 @@ impl HlsSource {
         // A zero retry delay is no hold, so the request it armed lands in this
         // very pass; the loop must still come back to the caller before a
         // second one does, which is what the pass count bounds.
-        self.gate.lift_at(Instant::from_micros(now));
+        self.gate.lift_at(now);
         let mut passes = 0u32;
         loop {
-            if !self.gate.lifted(Instant::from_micros(now)) || passes >= self.max_passes {
+            if !self.gate.lifted(now) || passes >= self.max_passes {
                 return;
             }
             passes = passes.saturating_add(1);
@@ -993,7 +1001,7 @@ impl HlsSource {
                 }
                 HlsAction::Wait(wait) => {
                     // A wait past the end of the clock can never end: no wake is armed for it.
-                    let Some(at) = deadline(Instant::from_micros(now), wait) else {
+                    let Some(at) = deadline(now, wait) else {
                         return;
                     };
                     self.gate.hold_from(at);
@@ -1009,7 +1017,7 @@ impl HlsSource {
         purpose: Purpose,
         url: &Url,
         byte_range: Option<broadcast_core::range::ByteRange>,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) {
         if let Purpose::Resource(id) = purpose
@@ -1039,9 +1047,9 @@ impl HlsSource {
         }
     }
 
-    fn send(&mut self, mut req: Req, auth: &mut AuthState, now: u64) {
+    fn send(&mut self, mut req: Req, auth: &mut AuthState, now: Instant) {
         self.flush_refused();
-        let headers = auth.request_headers(&req.url, Instant::from_micros(now));
+        let headers = auth.request_headers(&req.url, now);
         req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         self.flight
             .start(req, headers, METHOD_GET, now, &mut self.actions);
@@ -1306,6 +1314,10 @@ mod tests {
     use crate::source::fetch::body::BodyAcc;
     use crate::source::fetch::resume::{Basis, Parked};
 
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
+    }
+
     const MAX_TEST_BODY: usize = 1024;
     use crate::source::fetch::deadlines::{SLACK_FACTOR, SLACK_FLOOR};
 
@@ -1388,7 +1400,7 @@ mod tests {
             part: broadcast_hls::PartIndex::new(0),
         };
         source.stash.put(Purpose::Resource(id), parked_prefix(&url));
-        source.segment_skipped(id, 0);
+        source.segment_skipped(id, at(0));
         assert!(
             source
                 .stash
@@ -1404,7 +1416,7 @@ mod tests {
             source.send(
                 Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
                 &mut auth,
-                now,
+                at(now),
             );
             let conn = source.flight.reqs.keys().next().copied().unwrap();
             source.flight.reqs.remove(&conn);
@@ -1419,17 +1431,18 @@ mod tests {
     #[test]
     fn expire_fails_only_the_overdue_live_request() {
         let (mut source, mut auth, url) = source_with_auth();
-        let timeout = source.flight.timeouts.manifest_us;
+        let timeout = source.flight.timeouts.manifest;
+        let deadline = at(0).checked_add(timeout).unwrap();
         source.send(
             Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
-            0,
+            at(0),
         );
         let overdue = source.flight.reqs.keys().next().copied().unwrap();
         source.send(
             Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
-            10,
+            at(10),
         );
         let completed = source
             .flight
@@ -1441,11 +1454,11 @@ mod tests {
         source.flight.reqs.remove(&completed);
         source.take_actions();
 
-        source.expire(timeout - 1);
+        source.expire(deadline.checked_sub(Duration::from_micros(1)).unwrap());
         assert!(source.take_actions().is_empty());
         assert!(source.flight.reqs.contains_key(&overdue));
 
-        source.expire(timeout);
+        source.expire(deadline);
         let closes: Vec<ConnId> = source
             .take_actions()
             .into_iter()
@@ -1456,7 +1469,7 @@ mod tests {
             .collect();
         assert_eq!(closes, vec![overdue]);
 
-        source.expire(timeout * 2);
+        source.expire(deadline.checked_add(timeout).unwrap());
         assert!(
             !source
                 .take_actions()
@@ -1468,20 +1481,20 @@ mod tests {
     #[test]
     fn a_stale_deadline_never_expires_a_newer_request_on_a_reused_id() {
         let (mut source, mut auth, url) = source_with_auth();
-        let timeout = source.flight.timeouts.manifest_us;
+        let timeout = source.flight.timeouts.manifest;
         source.send(
             Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
-            0,
+            at(0),
         );
         let conn = source.flight.reqs.keys().next().copied().unwrap();
         source.flight.reqs.remove(&conn);
         let mut newer = Req::new(Purpose::Playlist, url, None, MAX_TEST_BODY, ());
-        newer.started_us = timeout / 2;
+        newer.started = at(0).checked_add(timeout / 2).unwrap();
         source.flight.reqs.insert(conn, newer);
         source.take_actions();
 
-        source.expire(timeout);
+        source.expire(at(0).checked_add(timeout).unwrap());
         assert!(source.take_actions().is_empty());
         assert!(source.flight.reqs.contains_key(&conn));
     }
