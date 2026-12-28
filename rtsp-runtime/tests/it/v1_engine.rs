@@ -291,3 +291,49 @@ fn a_server_waits_for_the_first_request_then_read_idle() {
         Event::Disconnected(Disconnect::Timeout { what: "handshake" })
     ));
 }
+
+#[test]
+fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
+    let now = at(0);
+    let mut client = Client::new(
+        support::client_config(),
+        timings(),
+        bounds(),
+    )
+    .unwrap()
+    .with_credentials(broadcast_auth::Credentials::new("admin", "12345"));
+    client.on_connected(now).unwrap();
+    let id = client.describe("rtsp://camera.example.com/live", now).unwrap();
+    let mut out = Vec::new();
+    drain(&mut client, now, &mut out, &mut Vec::new());
+    let first = String::from_utf8_lossy(&out).to_string();
+    assert!(first.starts_with("DESCRIBE rtsp://camera.example.com/live RTSP/1.0\r\n"));
+    assert!(!first.contains("Authorization:"), "the first request is unauthenticated");
+
+    let challenge = "RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Digest realm=\"IP Camera\",nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\",qop=\"auth\",algorithm=MD5\r\n\r\n";
+    client.on_data(challenge.as_bytes(), now).unwrap();
+    let mut retry = Vec::new();
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut retry, &mut events);
+    let text = String::from_utf8_lossy(&retry);
+    assert!(
+        text.starts_with("DESCRIBE rtsp://camera.example.com/live RTSP/1.0\r\n"),
+        "the retry is the same request: {text}"
+    );
+    assert!(text.contains("CSeq: 2\r\n"), "the retry has a new CSeq");
+    assert!(text.contains("Authorization: Digest "), "the retry is signed");
+    assert!(events.is_empty(), "no Response for a 401 that is retried");
+
+    let ok = "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\n\r\nv=0\n";
+    client.on_data(ok.as_bytes(), now).unwrap();
+    let mut answers = Vec::new();
+    drain(&mut client, now, &mut retry, &mut answers);
+    let answer = answers
+        .iter()
+        .find_map(|event| match event {
+            Event::Response { request, status, .. } => Some((*request, status.code())),
+            _ => None,
+        })
+        .expect("the answer names the request");
+    assert_eq!(answer, (id, 200), "the answer names the original request id");
+}

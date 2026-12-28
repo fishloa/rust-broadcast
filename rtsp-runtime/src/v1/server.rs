@@ -230,8 +230,3 @@ impl Connection for Server {
         }
     }
 }
-
-const _: () = {
-    fn takes<T: Connection>() {}
-    let _ = takes::<Server>;
-};

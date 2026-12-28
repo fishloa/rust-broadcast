@@ -86,6 +86,20 @@ impl Client {
         &self.session
     }
 
+    /// The credentials a `401` is answered with (RFC 2326 §14). The retry runs inside the
+    /// engine: the bytes the session builds are queued under the [`RequestId`] of the request
+    /// the server answered with `401`.
+    pub fn set_credentials(&mut self, credentials: broadcast_auth::Credentials) {
+        self.session.set_credentials(credentials);
+    }
+
+    /// [`set_credentials`](Self::set_credentials), in a builder.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: broadcast_auth::Credentials) -> Self {
+        self.session.set_credentials(credentials);
+        self
+    }
+
     /// The connection is up at `now`: the engine can send requests from here.
     ///
     /// # Errors
@@ -313,10 +327,7 @@ impl Connection for Client {
                 what: "on_data needs an open connection",
             });
         }
-        let before = self.session.pending_cseqs();
         let outcome = self.session.handle_data(data);
-        let retried = retry_cseqs(&before, &self.session.pending_cseqs());
-        let mut retried_iter = retried.into_iter();
         for event in outcome.events {
             match event {
                 ClientEvent::Response {
@@ -337,7 +348,7 @@ impl Connection for Client {
                     }
                 }
                 ClientEvent::AuthRetry { cseq, request, .. } => {
-                    if let Some(source) = retried_iter.next()
+                    if let Some(source) = self.session.retried_from(cseq)
                         && let Some(id) = self.cseqs.remove(&source)
                     {
                         self.cseqs.insert(cseq, id);
@@ -425,19 +436,3 @@ impl Client {
         self.arm_idle();
     }
 }
-
-/// The `CSeq`s that disappeared and appeared between two `pending_cseqs` snapshots: a sequence
-/// the client no longer waits for under that number and a new one it waits for now is a `401`
-/// retry.
-fn retry_cseqs(before: &[u32], after: &[u32]) -> Vec<u32> {
-    before
-        .iter()
-        .copied()
-        .filter(|cseq| !after.contains(cseq))
-        .collect()
-}
-
-const _: () = {
-    fn takes<T: Connection>() {}
-    let _ = takes::<Client>;
-};

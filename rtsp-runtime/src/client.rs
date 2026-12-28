@@ -59,6 +59,8 @@ struct Pending {
     request: Request<Body>,
     /// Auth retries already attempted for this logical request.
     auth_retries: u8,
+    /// The `CSeq` this request was re-signed from after a `401` (it is the same request).
+    retried_from: Option<u32>,
 }
 
 /// The request's headers carry the `Authorization` value, so they never render.
@@ -365,13 +367,10 @@ impl ClientSession {
         self.next_cseq
     }
 
-    /// The `CSeq`s of the requests still waiting for an answer, in ascending order. The engine of
-    /// [`crate::v1`] reads it around [`handle_data`](Self::handle_data) to tell which request
-    /// changed its `CSeq` (a `401` retry): the one gone is the request, the one new is its retry.
-    pub(crate) fn pending_cseqs(&self) -> Vec<u32> {
-        let mut cseqs: Vec<u32> = self.pending.keys().copied().collect();
-        cseqs.sort_unstable();
-        cseqs
+    /// The `CSeq` that the request waiting under `cseq` was re-signed from after a `401`, when
+    /// that `CSeq` is a retry. The engine of [`crate::v1`] tells the two requests apart.
+    pub(crate) fn retried_from(&self, cseq: u32) -> Option<u32> {
+        self.pending.get(&cseq)?.retried_from
     }
 
     fn record_session_warning(&mut self, w: String) {
@@ -643,6 +642,7 @@ impl ClientSession {
                 uri: uri.to_string(),
                 request,
                 auth_retries: 0,
+                retried_from: None,
             },
         );
         Ok(bytes)
@@ -1048,6 +1048,7 @@ impl ClientSession {
                 uri,
                 request,
                 auth_retries: already + 1,
+                retried_from: Some(cseq),
             },
         );
         Ok(Some(ClientEvent::AuthRetry {
