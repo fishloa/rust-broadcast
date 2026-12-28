@@ -21,5 +21,9 @@ mod session_edge_cases;
 mod support;
 mod transport_session;
 mod v1_engine;
+#[cfg(feature = "tokio")]
+mod v1_engine_async;
+#[cfg(feature = "tokio")]
+mod v1_engine_driver;
 #[cfg(feature = "rtsp2")]
 mod v2;

@@ -4,6 +4,10 @@ mod client_adapter;
 mod damage_report;
 mod doc_comments;
 mod engine_contract;
+#[cfg(feature = "tokio")]
+mod engine_async;
+#[cfg(feature = "tokio")]
+mod engine_driver;
 mod enhanced_flv;
 mod error_variants;
 mod ertmp_live;
