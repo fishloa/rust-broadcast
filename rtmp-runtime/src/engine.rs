@@ -3,25 +3,25 @@
 //! [`Client`] and [`Server`] own the crate's present [`crate::client::ClientSession`] and
 //! [`crate::server::ServerSession`] and drive them, so no protocol message, timer or command
 //! is written twice. A command (`send_video`, `reconnect_request`, ...) takes the clock last,
-//! queues its bytes for [`Connection::poll`](broadcast_net::connection::Connection::poll) and
+//! queues its bytes for [`Connection::poll`] and
 //! returns [`EngineError`] only for a mistake of the caller. What the peer does is
 //! [`Event::Disconnected`], by [`Reason`], the last event of the connection, followed by
-//! [`Action::Close`](broadcast_net::connection::Action::Close).
+//! [`Action::Close`].
 //!
 //! | The host | calls |
 //! |---|---|
 //! | connected | [`Client::on_connected`], [`Server::on_connected`] |
-//! | received bytes, in pieces of any size | [`Connection::on_data`](broadcast_net::connection::Connection::on_data) |
-//! | the connection ended | [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) |
-//! | reached [`Connection::next_deadline`](broadcast_net::connection::Connection::next_deadline) | [`Connection::on_deadline`](broadcast_net::connection::Connection::on_deadline) |
-//! | after any of these | [`Connection::poll`](broadcast_net::connection::Connection::poll) until `None`, then [`Connection::next_event`](broadcast_net::connection::Connection::next_event) likewise |
+//! | received bytes, in pieces of any size | [`Connection::on_data`] |
+//! | the connection ended | [`Connection::on_closed`] |
+//! | reached [`Connection::next_deadline`] | [`Connection::on_deadline`] |
+//! | after any of these | [`Connection::poll`] until `None`, then [`Connection::next_event`] likewise |
 //!
 //! The client puts C0+C1 on the wire at [`Client::on_connected`]; the server starts its
 //! handshake reply when the client's C0+C1 arrives.
 //!
 //! # Timers
 //!
-//! Every timer is the caller's [`Timings`], built from a [`Profile`](broadcast_core::Profile)
+//! Every timer is the caller's [`Timings`], built from a [`Profile`]
 //! like the limits are.
 //!
 //! - `handshake`: was `Timeouts::handshake` of `crate::io::Driver`, where a handshake that
@@ -223,7 +223,7 @@ pub enum Event {
     /// A damage report of the session.
     Damage(Box<Damage>),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
-    /// [`Connection::poll`](broadcast_net::connection::Connection::poll).
+    /// [`Connection::poll`].
     Disconnected(Reason),
 }
 

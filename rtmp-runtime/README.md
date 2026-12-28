@@ -7,6 +7,22 @@ Sans-IO RTMP 1.0 publish engine, both ends: an ingest server that receives a liv
 
 The [crate-root guide](https://docs.rs/rtmp-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
 
+## Engines on the engine contract
+
+The engines to start with are `engine::Client` and `engine::Server`: they implement
+`broadcast_net::connection::Connection` (the contract of `docs/ENGINES.md`). A command
+(`send_video`, `reconnect_request`, ...) takes the clock last, queues its bytes for `poll` and
+returns `engine::EngineError` only for a mistake of the caller; what the peer does is
+`engine::Event::Disconnected(engine::Reason)`, the last event, then `Action::Close`. Timers come
+from the caller as `engine::Timings` (`for_profile`, `with_*`), the queued bytes are bounded by
+`engine::Bounds`, and an over-bound media command is `EngineError::QueueFull`. The handshake and
+read-idle timers were `Timeouts::handshake` and `Timeouts::read_idle` of the async adapter.
+
+Also there, unchanged: `client::ClientSession` and `server::ServerSession`, the present sessions
+that return `(bytes, events)` from `handle_data`; the engines own one of these and drive it, so no
+protocol logic is written twice. `io::AsyncRtmpServer` and `io::AsyncRtmpClient` (feature `tokio`)
+still drive those sessions over sockets.
+
 ## What it does / what it does not
 
 **Does:** own the RTMP wire layer for both publishing and playing, and the FLV tag-body syntax an RTMP media message carries (`flv::VideoTagHeader`, `flv::AudioTagHeader` and their AVC/AAC packet headers, the signed `CompositionTime`, and the `onMetaData` script body), the Enhanced RTMP v2 bodies (`flv::VideoTag`/`flv::AudioTag` choose between the legacy layout and `flv::ExVideoTag`/`flv::ExAudioTag`: FourCC codecs HEVC, AV1, VP9, VP8, AVC, VVC, Opus, FLAC, AC-3, E-AC-3, MP3 and AAC, every packet type, `ModEx` with `TimestampOffsetNano`, the three multitrack forms, command frames, `MultichannelConfig` and `colorInfo`), plus `flv::publish_open`, the ordered messages a publisher sends before its first frame (`PublishTrack::EnhancedVideo`/`EnhancedAudio` for the FourCC codecs). The E-RTMP `connect` capabilities (`ertmp::EnhancedCaps`: `fourCcList`, `videoFourCcInfoMap`, `audioFourCcInfoMap`, `capsEx`) are stated by either side and read from the other (`ServerSession::peer_caps`, `ClientSession::server_caps`), and a server can ask a client to reconnect (`ServerSession::reconnect_request`, `ClientEvent::ReconnectRequest`). That is the handshake, chunk-stream assembly and writing, protocol control messages, AMF0 commands, and the `connect`, `createStream`, `publish` flow on the server/publish side, plus a sans-IO client in `ClientMode::Play` that runs `connect` -> `createStream` -> `SetBufferLength` + `play` and reports `ClientEvent::Playing`, `ClientEvent::Media { flv }` (FLV tags, first chunk prefixed with the FLV file header), `ClientEvent::StreamEnded` and `ClientEvent::Error`. The server hands the received audio, video and data back as **FLV bytes** (feed them to `transmux`'s FLV demuxer); the client play mode hands the same FLV bytes back through `ClientEvent::Media`.

@@ -15,6 +15,21 @@ rtsp-runtime = { version = "0.16", features = ["tls"] }     # + rtsps:// (TLS)
 rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0
 ```
 
+## Engines on the engine contract
+
+The RTSP 1.0 engines to start with are `v1::Client` and `v1::Server` (always built, no feature):
+they implement `broadcast_net::connection::Connection` (the contract of `docs/ENGINES.md`) over the
+present `ClientSession` and `ServerSession`. The names follow the RTSP 2.0 client of `v2`:
+`on_connected`, `describe`, `setup`, `play`, `pause`, `teardown`, `options`, `announce`, `record`,
+`get_parameter`, `send_frame`, and `Event::{Response, Media, Damage, Disconnected}`; a request is
+named by `v1::RequestId`. Keep-alives, the 401 retry and the session timeout run inside the engine;
+timers come from the caller as `v1::Timings`, queued bytes are bounded by `v1::Bounds`. For RTSP
+2.0 the client engine on the same contract is `v2::Client` (feature `rtsp2`).
+
+Also there, unchanged: `ClientSession` and `ServerSession`, the present RTSP 1.0 sessions that
+return `(bytes, events)` / request answers; the `v1` engines own one of these and drive it.
+`AsyncRtspClient` and `AsyncRtspServer` (feature `tokio`) still drive those sessions over sockets.
+
 ## What it does / what it does not
 
 **Does:** run the RFC 2326 Appendix A session state machines (`Init`, `Ready`, `Playing`, `Recording`) on both sides; build outbound requests (OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, ANNOUNCE, RECORD, GET_PARAMETER) with an incrementing `CSeq` and match responses back to them; parse and serialize the `Transport` (§12.39) and `Session` (§12.37) headers; frame and de-frame `$`-channel interleaved RTP/RTCP (§10.12); answer `401` challenges with Basic, Digest or Bearer credentials, including `stale=true` nonce refresh; and manage the keepalive timeout. The client's inbound buffer is bounded by the caller's `RtspLimits::max_inbound_bytes`. The server rejects a method that is illegal in the current state with `455`, allocates a `Session` id on SETUP (from a caller-supplied CSPRNG), and echoes the first offered transport.

@@ -3,18 +3,18 @@
 //! [`Client`] and [`Server`] own the crate's present [`crate::ClientSession`] and
 //! [`crate::ServerSession`] and drive them, so no request, response, timer or keep-alive is
 //! written twice. A command (`describe`, `setup`, `play`, ...) takes the clock last, queues its
-//! bytes for [`Connection::poll`](broadcast_net::connection::Connection::poll) and returns
+//! bytes for [`Connection::poll`] and returns
 //! [`EngineError`] only for a mistake of the caller. What the peer does is
 //! [`Event::Disconnected`], by [`Disconnect`], the last event of the connection, followed by
-//! [`Action::Close`](broadcast_net::connection::Action::Close).
+//! [`Action::Close`].
 //!
 //! | The host | calls |
 //! |---|---|
 //! | connected | [`Client::on_connected`], [`Server::on_connected`] |
-//! | received bytes, in pieces of any size | [`Connection::on_data`](broadcast_net::connection::Connection::on_data) |
-//! | the connection ended | [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) |
-//! | reached [`Connection::next_deadline`](broadcast_net::connection::Connection::next_deadline) | [`Connection::on_deadline`](broadcast_net::connection::Connection::on_deadline) |
-//! | after any of these | [`Connection::poll`](broadcast_net::connection::Connection::poll) until `None`, then [`Connection::next_event`](broadcast_net::connection::Connection::next_event) likewise |
+//! | received bytes, in pieces of any size | [`Connection::on_data`] |
+//! | the connection ended | [`Connection::on_closed`] |
+//! | reached [`Connection::next_deadline`] | [`Connection::on_deadline`] |
+//! | after any of these | [`Connection::poll`] until `None`, then [`Connection::next_event`] likewise |
 //!
 //! The names follow the RTSP 2.0 client of `v2`: `on_connected`, `describe`, `setup`, `play`,
 //! `pause`, `teardown`, `options`, `announce`, `record`, `send_frame`, and
@@ -22,20 +22,20 @@
 //!
 //! # What the engine does by itself
 //!
-//! - **Keep-alives**: [`ClientSession::next_deadline`] and [`ClientSession::on_deadline`], the
+//! - **Keep-alives**: [`ClientSession::next_deadline`](crate::ClientSession::next_deadline) and [`ClientSession::on_deadline`](crate::ClientSession::on_deadline), the
 //!   half-timeout interval of RFC 2326 §12.37, with the method the server advertised
 //!   (§12.28). The bytes the session builds are queued for the next `poll`.
-//! - **The 401 retry**: [`ClientEvent::AuthRetry`] is followed in [`Client::on_data`], with the
+//! - **The 401 retry**: [`ClientEvent::AuthRetry`](crate::ClientEvent::AuthRetry) is followed in [`Client::on_data`], with the
 //!   bytes it carries queued under the same [`RequestId`] as the request the server answered
 //!   with `401`.
 //! - **The session timeout**: when the server's `Session` `timeout` (`timeout=`) has passed
 //!   with no answer to a keep-alive, the session is gone: [`Disconnect::SessionTimeout`].
-//! - **Answers to the server's own requests** ([`ClientEvent::ServerRequest`]): the session
+//! - **Answers to the server's own requests** ([`ClientEvent::ServerRequest`](crate::ClientEvent::ServerRequest)): the session
 //!   builds the answer; the bytes are queued.
 //!
 //! # Timers
 //!
-//! Every timeout is [`Timings`], built from a [`Profile`](broadcast_core::Profile).
+//! Every timeout is [`Timings`], built from a [`Profile`].
 //!
 //! - `read_idle`: the longest wait for a complete frame from the peer, as `Timeouts::read_idle`
 //!   of the async adapter. It ends the connection with [`Disconnect::Timeout`] `"read"`.
@@ -249,7 +249,7 @@ pub enum Event {
     /// Content the session skipped or repaired.
     Damage(Box<broadcast_core::damage::Damage>),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
-    /// [`Connection::poll`](broadcast_net::connection::Connection::poll).
+    /// [`Connection::poll`].
     Disconnected(Disconnect),
 }
 

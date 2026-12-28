@@ -15,7 +15,7 @@ use crate::server_config::RtspServerConfig;
 /// The RTSP 1.0 server engine on the engine contract.
 ///
 /// It owns the crate's [`ServerSession`] and uses it for every byte. Inbound bytes are framed
-/// with the crate's own [`Framer`]; a request goes to [`ServerSession::handle_request`] and its
+/// with the crate's own framer; a request goes to [`ServerSession::handle_request`](crate::ServerSession::handle_request) and its
 /// answer is queued, an interleaved `$` frame is told as [`Event::Media`]. The events of the
 /// session travel as [`Event::Server`].
 pub struct Server {
