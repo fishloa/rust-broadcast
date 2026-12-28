@@ -406,6 +406,15 @@ impl Cycles {
     }
 }
 
+/// Where a step back in the entries of a `SegmentTimeline` is accepted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestartMode {
+    Never,
+    /// Only the entry listed last may start the timeline again.
+    LastOnly,
+    Anywhere,
+}
+
 impl TimelineIndex {
     /// Build the run table.
     ///
@@ -429,6 +438,7 @@ impl TimelineIndex {
             period_end_ticks,
             max_segments,
             false,
+            None,
         )
     }
 
@@ -436,13 +446,24 @@ impl TimelineIndex {
     /// segments after its media time went back states an `@t` no later than
     /// the start of the segment listed last: the timeline is what follows
     /// that `@t`. A smaller overlap is refused as in [`Self::build`].
-    pub(crate) fn build_live(
+    /// [`Self::build`] for a list that must end after `floor`, the media
+    /// end of the list accepted last; a list that ends more than `tolerance`
+    /// ticks before it steps back within itself instead.
+    pub(crate) fn build_live_above(
         timeline: &SegmentTimeline,
         start_number: u64,
         period_end_ticks: Option<u64>,
         max_segments: u64,
+        floor: Option<(u64, broadcast_core::timescale::Timescale, u64)>,
     ) -> Result<Self, AddressError> {
-        Self::build_from(timeline, start_number, period_end_ticks, max_segments, true)
+        Self::build_from(
+            timeline,
+            start_number,
+            period_end_ticks,
+            max_segments,
+            true,
+            floor,
+        )
     }
 
     fn build_from(
@@ -451,6 +472,7 @@ impl TimelineIndex {
         period_end_ticks: Option<u64>,
         max_segments: u64,
         may_restart: bool,
+        floor: Option<(u64, broadcast_core::timescale::Timescale, u64)>,
     ) -> Result<Self, AddressError> {
         let entries = &timeline.entries;
         let mut builder = Builder {
@@ -458,6 +480,57 @@ impl TimelineIndex {
             cycles: Cycles::default(),
             by_pattern: Vec::new(),
         };
+        let mode = if may_restart {
+            RestartMode::Anywhere
+        } else {
+            RestartMode::Never
+        };
+        let mut built = Self::walk(
+            &mut builder,
+            entries,
+            start_number,
+            period_end_ticks,
+            max_segments,
+            mode,
+        )?;
+        if let Some((end, timescale, tolerance)) = floor
+            && built.restart.is_none()
+            && built.total > 0
+        {
+            let tail = built
+                .segment(built.total - 1)
+                .map(|seg| seg.time.saturating_add(seg.duration))
+                .unwrap_or(0);
+            let gap = i128::from(end).saturating_sub(i128::from(tail));
+            if gap.saturating_mul(i128::from(timescale.get())) > i128::from(tolerance) {
+                let strict = Self::walk(
+                    &mut builder,
+                    entries,
+                    start_number,
+                    period_end_ticks,
+                    max_segments,
+                    RestartMode::LastOnly,
+                );
+                if let Ok(strict) = strict {
+                    built = strict;
+                }
+            }
+        }
+        Ok(built)
+    }
+
+    /// Walk the entries from the start of the timeline; with `last_step`
+    /// only the last entry may go back and start the timeline again.
+    fn walk(
+        builder: &mut Builder<'_>,
+        entries: &[TimelineEntry],
+        start_number: u64,
+        period_end_ticks: Option<u64>,
+        max_segments: u64,
+        mode: RestartMode,
+    ) -> Result<Self, AddressError> {
+        builder.cycles = Cycles::default();
+        builder.by_pattern.clear();
         let mut runs: Vec<Run> = Vec::with_capacity(entries.len());
         let mut time: u64 = 0;
         let mut number = start_number;
@@ -467,14 +540,19 @@ impl TimelineIndex {
         let mut dropped: u64 = 0;
         for (i, s) in entries.iter().enumerate() {
             let next_t = entries.get(i + 1).and_then(|n| n.t);
-            let (cycle, entry) = Self::cycle_of(&mut builder, s)?;
+            let (cycle, entry) = TimelineIndex::cycle_of(builder, s)?;
             if let Some(t) = s.t {
                 if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
                     let went_back = runs
                         .last()
                         .and_then(|run| builder.cycles.last_start(run))
                         .is_some_and(|last| t <= last);
-                    if !(may_restart && went_back) {
+                    let may = match mode {
+                        RestartMode::Never => false,
+                        RestartMode::LastOnly => i + 1 == entries.len(),
+                        RestartMode::Anywhere => true,
+                    };
+                    if !(may && went_back) {
                         return Err(AddressError::TimelineNotIncreasing { t, floor: time });
                     }
                     restart = Some(Restart {
@@ -523,7 +601,7 @@ impl TimelineIndex {
         }
         Ok(Self {
             runs,
-            cycles: builder.cycles,
+            cycles: builder.cycles.clone(),
             total,
             restart,
             dropped,

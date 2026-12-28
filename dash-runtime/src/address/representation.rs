@@ -51,6 +51,9 @@ pub struct PlanOptions<'a> {
     pub index: Option<(&'a SegmentIndexBox, u64)>,
     /// Read a `SegmentTimeline` that steps back from its last step on.
     pub(crate) after_restart: bool,
+    /// Media end of the last list accepted for the Representation, and the
+    /// tolerance above which a list ending before it steps back.
+    pub(crate) floor: Option<(u64, broadcast_core::timescale::Timescale, u64)>,
 }
 
 impl<'a> PlanOptions<'a> {
@@ -64,7 +67,20 @@ impl<'a> PlanOptions<'a> {
             horizon_utc: None,
             index: None,
             after_restart: false,
+            floor: None,
         }
+    }
+
+    /// Read a list ending more than `tolerance` ticks before the media end
+    /// `end` of the last accepted one as stepping back.
+    pub(crate) fn with_floor(
+        mut self,
+        end: u64,
+        timescale: broadcast_core::timescale::Timescale,
+        tolerance: u64,
+    ) -> Self {
+        self.floor = Some((end, timescale, tolerance));
+        self
     }
 
     /// Supply the parsed `sidx` and its anchor offset.
@@ -154,6 +170,7 @@ pub fn plan_representation(
     input.period_end = timing.end;
     input.index = opts.index;
     input.after_restart = opts.after_restart;
+    input.floor = opts.floor;
     if mpd.kind == PresentationType::Dynamic {
         let ast = mpd
             .availability_start_time

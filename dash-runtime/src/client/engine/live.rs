@@ -112,6 +112,12 @@ struct StepBack {
     tail: u64,
     /// Whether a later MPD had the same step and listed more after it.
     proven: bool,
+    /// For a step between two MPDs: the media end of the last list that
+    /// stepped back, and the last segment time of the newest such list.
+    crossed: Option<(u64, u64)>,
+    /// The last segment of the newest MPD of the step, when the list cannot
+    /// be taken yet: its availability start and end.
+    pending: Option<(Option<i128>, Option<i128>)>,
 }
 
 /// How far a timeline runs behind the clock that `@availabilityStartTime`
@@ -1189,6 +1195,15 @@ impl DashClient {
         let mut proven = false;
         let mut at_the_end = false;
         for lane in lanes {
+            if let Some((Some(from), until)) = live
+                .steps
+                .iter()
+                .find(|s| s.is_of(lane) && s.crossed.is_some())
+                .and_then(|s| s.pending)
+            {
+                listed = listed.max(Some(Listed { from, until }));
+                continue;
+            }
             let Some((rep, plan)) = lane.current().and_then(|r| Some((r, r.plan.as_ref()?))) else {
                 continue;
             };
@@ -1200,9 +1215,14 @@ impl DashClient {
                 .available_until
                 .map(|u| i128_from_i64(u.as_microsecond()));
             let gone = until.is_some_and(|u| u < utc);
+            let pending = live
+                .steps
+                .iter()
+                .any(|s| s.is_of(lane) && s.crossed.is_some());
             if rep
                 .last
                 .is_some_and(|last| last.same_in(plan) == Some(tail.index))
+                && !pending
             {
                 at_the_end |= !gone;
                 continue;
@@ -1216,8 +1236,9 @@ impl DashClient {
                     live.astray = None;
                     live.restarts = restarts;
                     let passed = std::mem::take(&mut live.steps);
-                    let (passed, seen) = passed.into_iter().partition(|s| s.proven);
-                    live.steps = seen;
+                    let (passed, seen): (Vec<StepBack>, Vec<StepBack>) =
+                        passed.into_iter().partition(|s| s.proven);
+                    live.steps = seen.into_iter().filter(|s| s.crossed.is_none()).collect();
                     self.mark_steps(pi, &passed);
                     return;
                 }
@@ -1244,15 +1265,36 @@ impl DashClient {
             .checked_add(self.dash.max_doubt)
             .is_some_and(|due| now >= due);
         if proven || (waited && grew) {
+            let synthetic: Vec<(SetClass, Option<u64>)> =
+                self.live.as_ref().map_or(Vec::new(), |live| {
+                    live.steps
+                        .iter()
+                        .filter(|s| s.crossed.is_some())
+                        .map(|s| (s.kind, s.set_id))
+                        .collect()
+                });
             if let Some(live) = self.live.as_mut() {
                 live.restarts = restarts;
                 for s in std::mem::take(&mut live.steps) {
-                    live.restarts
-                        .retain(|(kind, id, _)| (*kind, *id) != (s.kind, s.set_id));
+                    live.restarts.retain(|(kind, id, at)| {
+                        !(*kind == s.kind && *id == s.set_id && *at == s.at)
+                    });
                     live.restarts.push((s.kind, s.set_id, s.at));
                 }
             }
-            self.start_on_timeline(utc, listed);
+            self.start_on_timeline(utc, listed, proven);
+            if let Some(run) = self.periods.last_mut() {
+                for lane in &mut run.lanes {
+                    if synthetic
+                        .iter()
+                        .any(|(k, id)| *k == lane.kind && *id == lane.set_id)
+                    {
+                        for rep in &mut lane.reps {
+                            rep.tail = None;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1267,9 +1309,10 @@ impl DashClient {
     }
 
     /// Start the Period again on its timeline. When the last segment listed is
-    /// out of the time-shift buffer by the availability start stated, the timeline is
-    /// taken to have reached the present with that segment.
-    fn start_on_timeline(&mut self, utc: i128, listed: Listed) {
+    /// out of the time-shift buffer by the availability start stated, or the
+    /// step back is followed (`restart`), the timeline is taken to lag the
+    /// clock by as much as that segment lies before `utc`.
+    fn start_on_timeline(&mut self, utc: i128, listed: Listed, restart: bool) {
         let held = self.live.as_ref().and_then(|l| l.lag);
         let Some(start) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
             return;
@@ -1280,7 +1323,7 @@ impl DashClient {
         let kept = listed
             .until
             .is_none_or(|u| u.saturating_sub(held_us) >= utc);
-        let lag = (!kept).then(|| Lag {
+        let lag = (restart || !kept).then(|| Lag {
             stated,
             by_us: utc.saturating_sub(from),
         });
@@ -2132,7 +2175,25 @@ impl DashClient {
     /// lane has come to the end of the media before it again, not listed after
     /// it (a source that loops).
     fn admits(&mut self, pi: usize, li: usize, plan: &SegmentPlan) -> bool {
-        let Some(at) = plan.restart() else {
+        let tolerance = self.step_tolerance();
+        let synthetic = plan.restart().is_none()
+            && self.periods[pi].lanes[li].current().is_some_and(|r| {
+                r.joined && r.tail.is_some_and(|t| t.lies_before(plan, tolerance))
+            });
+        let lane_id = (
+            self.periods[pi].lanes[li].kind,
+            self.periods[pi].lanes[li].set_id,
+        );
+        let Some(at) = plan.restart().or_else(|| {
+            synthetic.then(|| {
+                let end = self.periods[pi].lanes[li].current()?.tail?.end;
+                Some(Restart { end, start: end })
+            })?
+        }) else {
+            if let Some(live) = self.live.as_mut() {
+                live.steps
+                    .retain(|s| s.crossed.is_none() || (s.kind, s.set_id) != lane_id);
+            }
             return true;
         };
         let lane = &self.periods[pi].lanes[li];
@@ -2140,9 +2201,10 @@ impl DashClient {
             return false;
         };
         let last = lane.current().and_then(|r| r.last);
-        let again = last.is_some_and(|last| {
-            last.ends_at(at.end, plan.timescale()) && last.same_in(plan).is_none()
-        });
+        let again = !synthetic
+            && last.is_some_and(|last| {
+                last.ends_at(at.end, plan.timescale()) && last.same_in(plan).is_none()
+            });
         if !again && live.restarts.contains(&(lane.kind, lane.set_id, at)) {
             return true;
         }
@@ -2153,15 +2215,34 @@ impl DashClient {
         match live.steps.iter_mut().find(|s| s.is_of(lane)) {
             Some(step) if step.at == at => {
                 step.proven |= tail > step.tail;
+                if synthetic {
+                    let end = self.periods[pi].lanes[li]
+                        .current()
+                        .and_then(|r| r.tail)
+                        .map_or(0, |t| t.end);
+                    step.proven |= step.crossed.is_some_and(|(_, c)| tail > c);
+                    step.crossed = Some((end, step.crossed.map_or(tail, |(_, c)| c.max(tail))));
+                    step.pending = Some(pending_of(plan));
+                }
                 step.proven
             }
             held => {
+                let end = if synthetic {
+                    self.periods[pi].lanes[li]
+                        .current()
+                        .and_then(|r| r.tail)
+                        .map_or(0, |t| t.end)
+                } else {
+                    0
+                };
                 let step = StepBack {
                     kind: lane.kind,
                     set_id: lane.set_id,
                     at,
                     tail,
                     proven: false,
+                    crossed: synthetic.then_some((end, tail)),
+                    pending: synthetic.then(|| pending_of(plan)),
                 };
                 match held {
                     Some(held) => *held = step,
@@ -2170,6 +2251,12 @@ impl DashClient {
                 false
             }
         }
+    }
+
+    /// Difference, in microseconds, below which two timelines are taken to be
+    /// the same media.
+    fn step_tolerance(&self) -> i128 {
+        span_micros(self.longest_wait()).saturating_add(span_micros(self.dash.max_doubt))
     }
 
     /// Whether a Representation may start on a list that steps back at
@@ -2215,20 +2302,48 @@ impl DashClient {
             if !listed && ri + 1 != lane.reps.len() {
                 return;
             }
-            plan_representation(mpd, at, &self.plan_options().after_restart())
+            let options = self.plan_options().after_restart();
+            let options = match self.periods[pi].lanes[li].reps[ri].tail {
+                Some(tail) => {
+                    let tolerance = tail.in_ticks(self.step_tolerance());
+                    options.with_floor(tail.end, tail.timescale, tolerance)
+                }
+                None => options,
+            };
+            plan_representation(mpd, at, &options)
         };
         if let Ok(p) = planned
             && self.admits(pi, li, &p.plan)
         {
             let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
             if !current {
-                self.periods[pi].lanes[li].reps[ri].plan = Some(p.plan);
+                let tail = Tail::of(&p.plan);
+                let rep = &mut self.periods[pi].lanes[li].reps[ri];
+                rep.plan = Some(p.plan);
+                rep.tail = tail.or(rep.tail);
                 return;
             }
             let unreached = self.lists_an_old_timeline(&p.plan);
+            let tolerance = self.step_tolerance();
+            let (stepped, ahead) = {
+                let rep = &self.periods[pi].lanes[li].reps[ri];
+                let joined_tail = rep.tail.filter(|_| rep.joined);
+                let stepped = joined_tail.is_some_and(|t| t.lies_before(&p.plan, tolerance));
+                let ahead =
+                    !unreached && rep.tail.is_some_and(|t| t.lies_after(&p.plan, tolerance));
+                (stepped, ahead)
+            };
+            if ahead
+                && let Some(live) = self.live.as_mut()
+                && let Some(lag) = live.lag.take()
+                && let Some(mpd) = self.mpd.as_mut()
+            {
+                mpd.availability_start_time = Some(lag.stated);
+            }
+            let tail = Tail::of(&p.plan);
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
-                if rep.joined {
+                if rep.joined && !stepped {
                     rep.next_issue = rep.last.map_or(0, |last| last.next_in(&p.plan));
                 }
                 let first = p.plan.get(0).ok().flatten();
@@ -2237,6 +2352,9 @@ impl DashClient {
                     .zip(first)
                     .is_some_and(|(last, first)| !last.leads_to(&first));
                 rep.plan = Some(p.plan);
+                if !unreached {
+                    rep.tail = tail.or(rep.tail);
+                }
                 rep.joined && !unreached && rep.next_issue == 0 && missed
             };
             if marker {
@@ -2269,6 +2387,22 @@ fn restarts_in(lanes: &[Lane], known: &LaneRestarts) -> LaneRestarts {
             listed.or_else(held)
         })
         .collect()
+}
+
+/// Availability start and end of the last segment listed in `plan`.
+fn pending_of(plan: &SegmentPlan) -> (Option<i128>, Option<i128>) {
+    let Some(seg) = plan
+        .len()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| plan.get(i).ok().flatten())
+    else {
+        return (None, None);
+    };
+    (
+        available_from(&seg),
+        seg.available_until
+            .map(|u| i128_from_i64(u.as_microsecond())),
+    )
 }
 
 fn available_from(segment: &SegmentRef) -> Option<i128> {

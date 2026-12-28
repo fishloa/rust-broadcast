@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::Timescale;
 use container_probe::segment;
 use jiff::{SignedDuration, Timestamp as WallTimestamp};
 use transmux::TrackSpec;
@@ -58,6 +59,76 @@ enum Candidate {
     Wait(i128),
     Idle,
     Unaddressable(&'static str),
+}
+
+/// The media end of the last list of a Representation accepted, in
+/// `@timescale` ticks of that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Tail {
+    pub(super) end: u64,
+    pub(super) timescale: Timescale,
+    period_start_us: i128,
+    number: u64,
+}
+
+impl Tail {
+    /// Media end of the last segment listed in `plan`.
+    pub(super) fn of(plan: &SegmentPlan) -> Option<Self> {
+        let last = plan.len()?.checked_sub(1)?;
+        let seg = plan.get(last).ok().flatten()?;
+        Some(Self {
+            end: seg.time_ticks.saturating_add(seg.duration_ticks),
+            timescale: seg.timescale,
+            period_start_us: plan.period_start_micros(),
+            number: seg.number,
+        })
+    }
+
+    /// `tolerance` microseconds in the ticks of this tail.
+    pub(super) fn in_ticks(&self, tolerance_us: i128) -> u64 {
+        let ticks = broadcast_core::timescale::rescale(
+            tolerance_us,
+            Timescale::MICROS,
+            self.timescale,
+            broadcast_core::timescale::Rounding::Floor,
+        );
+        u64::try_from(ticks.max(0)).unwrap_or(u64::MAX)
+    }
+
+    /// Whether `plan` ends after this tail by more than `tolerance`, in
+    /// microseconds.
+    pub(super) fn lies_after(&self, plan: &SegmentPlan, tolerance: i128) -> bool {
+        let Some(other) = Self::of(plan) else {
+            return false;
+        };
+        if other.timescale != self.timescale || other.period_start_us != self.period_start_us {
+            return false;
+        }
+        let ahead = i128::from(other.end).saturating_sub(i128::from(self.end));
+        if ahead <= 0 {
+            return false;
+        }
+        crate::timing::availability::ticks_to_micros(ahead, self.timescale) > tolerance
+    }
+
+    /// Whether `plan` ends before this tail by more than `tolerance`, in
+    /// microseconds.
+    pub(super) fn lies_before(&self, plan: &SegmentPlan, tolerance: i128) -> bool {
+        let Some(other) = Self::of(plan) else {
+            return false;
+        };
+        if other.timescale != self.timescale || other.period_start_us != self.period_start_us {
+            return false;
+        }
+        let end = i128::from(self.end);
+        let then = i128::from(other.end);
+        let ticks = then.saturating_sub(end);
+        if ticks >= 0 || other.number < self.number {
+            return false;
+        }
+        let behind = crate::timing::availability::ticks_to_micros(-ticks, self.timescale);
+        behind > tolerance
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,6 +199,8 @@ struct RepState {
     positioned: bool,
     /// The segment before `next_issue`; a new MPD's plan is entered after it.
     last: Option<Place>,
+    /// End of the media timeline of the last list accepted for this Representation.
+    tail: Option<Tail>,
     /// [`ResourceId::Segment`]'s number of the last segment requested.
     last_number: Option<u64>,
     demux: Option<SegmentStage>,
@@ -2460,6 +2533,7 @@ impl DashClient {
             released: false,
             positioned: false,
             last: None,
+            tail: None,
             last_number: None,
             demux: None,
         };
