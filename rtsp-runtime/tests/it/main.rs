@@ -21,7 +21,10 @@ mod session_edge_cases;
 mod support;
 mod transport_session;
 mod v1_engine;
+mod v1_session_guard;
 mod v1_engine_property;
+#[cfg(feature = "tokio")]
+mod v1_engine_external;
 #[cfg(feature = "tokio")]
 mod v1_engine_async;
 #[cfg(feature = "tokio")]

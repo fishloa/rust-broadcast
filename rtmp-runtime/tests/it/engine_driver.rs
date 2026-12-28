@@ -8,7 +8,7 @@ use std::future::Future;
 
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{Sleep, sleep_until};
 
 /// The driver's clock: microseconds since it was made, as `stage::Instant`.
@@ -46,9 +46,9 @@ impl Default for Clock {
 ///
 /// The loop is the one of the contract: events, actions, then wait for input or the next
 /// deadline. Returns the bytes written to the peer and the bytes the peer sent.
-pub async fn drive<E, F, G>(
+pub async fn drive<E, F, G, IO>(
     engine: &mut E,
-    io: &mut DuplexStream,
+    io: &mut IO,
     clock: &Clock,
     mut stop: F,
     mut on_event: G,
@@ -58,6 +58,7 @@ where
     E::Bytes: AsRef<[u8]>,
     F: FnMut(&E::Event) -> bool,
     G: FnMut(E::Event),
+    IO: AsyncRead + AsyncWrite + Unpin,
 {
     let mut written = Vec::new();
     let mut read = Vec::new();

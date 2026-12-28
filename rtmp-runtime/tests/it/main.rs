@@ -5,10 +5,13 @@ mod damage_report;
 mod doc_comments;
 mod engine_contract;
 mod engine_property;
+mod engine_session_guard;
 #[cfg(feature = "tokio")]
 mod engine_async;
 #[cfg(feature = "tokio")]
 mod engine_driver;
+#[cfg(feature = "tokio")]
+mod engine_external;
 mod enhanced_flv;
 mod error_variants;
 mod ertmp_live;
