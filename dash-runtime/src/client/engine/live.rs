@@ -1497,8 +1497,10 @@ impl DashClient {
         if let Some(run) = self.periods.last_mut() {
             let start_us = run.start_us;
             for lane in &mut run.lanes {
+                // An end before this Period says nothing about it: all lanes join it by the clock.
                 lane.resume_us = counterpart_end(ends, lane.kind, lane.set_id)
-                    .map(|end| end.saturating_sub(start_us).max(0));
+                    .filter(|end| *end > start_us)
+                    .map(|end| end.saturating_sub(start_us));
             }
         }
         if !self.periods.is_empty() {
