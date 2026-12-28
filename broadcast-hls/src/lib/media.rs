@@ -307,11 +307,24 @@ impl MediaPlaylist {
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
     /// `index`, plus the field-validation errors of [`Self::to_m3u8`].
     pub fn render_segment(&self, index: usize) -> Result<String> {
-        let mut state = RenderState::default();
-        if index > 0 && index <= self.segments.len() {
-            state.prev_map = self.map_lines_before(index)?;
-        }
+        let mut state = self.state_before(index)?;
         self.render_segment_with(index, &mut state)
+    }
+
+    /// Renders the segments of `range` as [`Self::render_segment`] renders each,
+    /// in one pass: what the segments before `range` leave in effect is worked
+    /// out once, not once for every segment.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::render_segment`].
+    pub fn render_segments(&self, range: core::ops::Range<usize>) -> Result<String> {
+        let mut state = self.state_before(range.start)?;
+        let mut out = String::new();
+        for index in range {
+            out.push_str(&self.render_segment_with(index, &mut state)?);
+        }
+        Ok(out)
     }
 
     /// The map value of `seg` and the key that encrypts it, given the keys in
@@ -341,19 +354,16 @@ impl MediaPlaylist {
         Ok(Some((map.clone(), key)))
     }
 
-    /// The map value and key the segment before `index` leaves in effect, as
-    /// the whole-playlist writer would have after rendering it; for a
-    /// standalone [`Self::render_segment`] to decide whether the segment it
-    /// renders restates its map line.
-    fn map_lines_before(&self, index: usize) -> Result<Option<(SharedMap, Option<SharedKey>)>> {
-        let mut keys = KeyState::default();
-        let mut prev: Option<(SharedMap, Option<SharedKey>)> = None;
-        for seg in &self.segments[..index] {
-            let keys_before = keys.at_point();
-            prev = Self::map_signature_of(seg, &keys_before, prev.as_ref())?;
-            keys.apply_tags(&seg.pre_tags)?;
+    /// What the segments before `index` leave in effect, as the whole-playlist
+    /// writer has it after rendering them.
+    fn state_before(&self, index: usize) -> Result<RenderState> {
+        let mut state = RenderState::default();
+        for seg in self.segments.iter().take(index) {
+            let keys_before = state.keys.at_point();
+            state.prev_map = Self::map_signature_of(seg, &keys_before, state.prev_map.as_ref())?;
+            state.keys.apply_tags(&seg.pre_tags)?;
         }
-        Ok(prev)
+        Ok(state)
     }
 
     /// The segment renderer with key validation state carried forward by the

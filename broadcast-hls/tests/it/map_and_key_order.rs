@@ -295,3 +295,25 @@ fn replacing_the_map_after_parsing_writes_the_new_map_at_the_recorded_place() {
         "{text}"
     );
 }
+
+/// Every split of a playlist whose maps and keys change renders the same text
+/// as the whole.
+#[test]
+fn ranges_put_together_are_the_whole_playlist() {
+    let text = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n\
+        #EXT-X-MAP:URI=\"a.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"k1\"\n#EXTINF:4,\n0.m4s\n\
+        #EXTINF:4,\n1.m4s\n\
+        #EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:4,\n2.m4s\n\
+        #EXT-X-KEY:METHOD=AES-128,URI=\"k2\"\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:4,\n3.m4s\n\
+        #EXT-X-MAP:URI=\"b.mp4\"\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\n4.m4s\n";
+    let playlist = MediaPlaylist::parse(text, &test_harness::limits::hls()).expect("parse");
+    let len = playlist.segments.len();
+    let whole = playlist.to_m3u8().expect("render");
+    let body = playlist.render_segments(0..len).expect("render");
+    assert!(whole.contains(&body), "{whole}\n---\n{body}");
+    for at in 0..=len {
+        let first = playlist.render_segments(0..at).expect("render");
+        let second = playlist.render_segments(at..len).expect("render");
+        assert_eq!(first + &second, body, "{at}");
+    }
+}
