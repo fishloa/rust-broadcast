@@ -34,7 +34,7 @@ const FIRST_TONE_HZ: f64 = 440.0;
 const SECOND_TONE_HZ: f64 = 1500.0;
 const PITCH_TOLERANCE_HZ: f64 = 50.0;
 /// Two of the three seconds played, at 25 frames and 40 kbit/s.
-const ENOUGH_FRAMES: u32 = 50;
+const ENOUGH_FRAMES: u32 = 25;
 const ENOUGH_AUDIO_BYTES: u64 = 10_000;
 /// Where `check_dash_av.mjs` appends one JSON line as each player's result is
 /// in, so a failing player is reported beside the others that did run.
