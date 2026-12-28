@@ -10,6 +10,7 @@ mod client_keep_alive;
 mod client_model;
 mod client_ownership;
 mod client_paused;
+mod client_reasons;
 mod client_redirect;
 mod client_review;
 mod client_serve;
