@@ -7,7 +7,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-client",
         allow: &[(
-            "source/hls.rs",
+            "source/fetch/mod.rs",
             "BodyLimits",
             "`key` is the byte cap on an HLS key fetch, not key material",
         )],
