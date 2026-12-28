@@ -20,8 +20,8 @@
 //! available from a document with no `DeliveryData`.
 
 use aes::cipher::block_padding::Pkcs7;
-use aes::cipher::{BlockDecryptMut, KeyIvInit};
-use hmac::{Hmac, Mac};
+use aes::cipher::{BlockModeDecrypt, KeyIvInit};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha512;
 
 use subtle::ConstantTimeEq;
@@ -125,7 +125,7 @@ fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Zero
     let iv: &[u8; IV_LEN] = iv.try_into().ok()?;
     let mut buf = Zeroizing::new(body.to_vec());
     let len = Aes256CbcDec::new(key.into(), iv.into())
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
+        .decrypt_padded::<Pkcs7>(&mut buf)
         .ok()?
         .len();
     buf.truncate(len);

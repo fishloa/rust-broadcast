@@ -3,8 +3,8 @@
 
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Disposition};
 use rtsp_runtime::v2::{
-    CSeq, ClientError, Event, HeaderName, ParameterRequest, PipelineId, PlayRequest, RequestId,
-    Security, SessionEnd, SessionKey, SessionState, Startup,
+    CSeq, ClientError, Disconnect, Event, HeaderName, ParameterRequest, PipelineId, PlayRequest,
+    RequestId, Security, SessionEnd, SessionKey, SessionState, Startup,
 };
 use rtsp_runtime::{Method, StatusCode};
 
@@ -91,7 +91,7 @@ fn numbers_grow_by_one_and_start_again_on_a_new_connection() {
         let cseqs: Vec<_> = sent.iter().map(Sent::cseq).collect();
         assert_eq!(cseqs, [40, 41, 42]);
         assert_eq!(sent[0].header("Pipelined-Requests"), Some("7"));
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
     }
 }
 
@@ -484,9 +484,7 @@ fn requests_the_client_does_not_have_between_two_answers() {
         .actions()
         .into_iter()
         .map(|action| match action {
-            rtsp_runtime::v2::Action::Write(bytes) => {
-                String::from_utf8(bytes.into_bytes()).unwrap()
-            }
+            rtsp_runtime::v2::Action::Send(bytes) => String::from_utf8(bytes.into_bytes()).unwrap(),
             other => panic!("{other:?}"),
         })
         .collect();
@@ -651,14 +649,14 @@ fn a_fatal_report_does_not_swallow_the_answer() {
     host.connect(Security::Plain);
     let (session, requests, sent) = pipeline(&mut host);
     let wire = answer(sent[0].cseq(), 200, &format!("Session: {ID}"));
-    let error = host.client.on_data(&wire, host.now).unwrap_err();
-    assert!(matches!(
-        error,
-        ClientError::Connection(rtsp_runtime::Error::Damage(_))
-    ));
+    host.receive(&wire);
     let events = host.news();
+    assert!(matches!(
+        events.last(),
+        Some(Event::Disconnected(Disconnect::Damage(_)))
+    ));
     assert_eq!(answered(&events[0]), (requests[0], 200));
-    let lost: Vec<_> = events[1..]
+    let lost: Vec<_> = events[1..events.len() - 1]
         .iter()
         .map(|event| match event {
             Event::Lost { request, .. } => *request,

@@ -34,7 +34,7 @@ fn setup(first: u8) -> SetupRequest {
 }
 
 fn cseq_of(action: Option<Action>) -> u32 {
-    let Some(Action::Write(bytes)) = action else {
+    let Some(Action::Send(bytes)) = action else {
         panic!("a request was written");
     };
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -46,8 +46,8 @@ fn keep_alive_for(client: &mut Client, now: &mut Instant, count: usize) {
     for _ in 0..count {
         let due = client.next_deadline().expect("a keep-alive is due");
         *now = due.max(*now);
-        client.on_deadline(*now).unwrap();
-        while client.poll().is_some() {}
+        client.on_deadline(*now);
+        while client.poll(*now).is_some() {}
         *now = now.checked_add(Duration::from_millis(1)).unwrap();
     }
 }
@@ -65,7 +65,7 @@ fn client_with(sessions: &[&str]) -> (Client, Instant) {
         client
             .setup(session, &track, setup(2 * number), now)
             .unwrap();
-        let cseq = cseq_of(client.poll());
+        let cseq = cseq_of(client.poll(now));
         let first = 2 * number;
         let answer = format!(
             "RTSP/2.0 200 OK\r\nCSeq: {cseq}\r\nSession: {id};timeout=20\r\n\

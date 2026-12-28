@@ -53,22 +53,15 @@ impl fmt::Display for SessionKey {
 }
 
 /// What the host does next, in order. All of it is about the connection of the last
-/// [`on_connected`](super::Client::on_connected).
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
-    /// Write these bytes, whole and in order. `Debug` prints only their number, since they may hold
-    /// credentials.
-    Write(RequestBytes),
-    /// Close the connection. It is over for the client: do not call
-    /// [`on_closed`](super::Client::on_closed) for it. This is the last action, and comes only once
-    /// every event has been read, so that a host may stop here.
-    Close,
-}
+/// [`on_connected`](super::Client::on_connected). It is [`broadcast_net::connection::Action`] with
+/// [`RequestBytes`] as its bytes, so a host drives the client as it drives any engine of the
+/// engine contract; `Debug` of the bytes prints only their number, since they may hold
+/// credentials.
+pub type Action = broadcast_net::connection::Action<RequestBytes>;
 
 /// Something that happened.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum Event {
     /// The final answer to a request, whatever its status.
     #[non_exhaustive]
@@ -128,6 +121,16 @@ pub enum Event {
         /// The status.
         status: StatusCode,
     },
+    /// The client could not send the request that keeps a session alive, so the session may time
+    /// out. Told once for each attempt that failed.
+    #[non_exhaustive]
+    KeepAliveNotSent {
+        /// The session.
+        session: SessionKey,
+        /// What refused the request: the numbers of the connection are used up, or it cannot be
+        /// written. Not a mistake of the server.
+        error: Box<ClientError>,
+    },
     /// The server wants credentials and the client has some, but does not send them. The 401 follows
     /// as [`Event::Response`].
     #[non_exhaustive]
@@ -172,7 +175,8 @@ pub enum Event {
         /// Why.
         teardown: Box<ServerTeardown>,
     },
-    /// The client gave up the connection; [`Action::Close`] says so to the host.
+    /// The connection is over, whoever ended it; [`Action::Close`] says so to the host. This is
+    /// the last event of that connection.
     Disconnected(Disconnect),
     /// One `$` frame (RFC 7826 §14).
     #[non_exhaustive]
@@ -247,9 +251,9 @@ impl Withheld {
 
 broadcast_core::impl_spec_display!(Withheld);
 
-/// Why the client gave up a connection.
+/// Why a connection ended.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 pub enum Disconnect {
     /// A request was not answered within the response timeout (RFC 7826 §10.4).
     Unresponsive,
@@ -260,10 +264,20 @@ pub enum Disconnect {
     /// The server redirected the connection, or every session on it, and no request waits for an
     /// answer any more (RFC 7826 §13.10).
     Redirected,
-    /// The server sent more requests than
-    /// [`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session) while their
-    /// answers were not polled (RFC 7826 §10.2).
-    TooManyRequests,
+    /// What the server sent cannot be parsed or followed: a message the codec refuses, or a
+    /// received stream that cannot be read any more. A head, a message or a backlog over the
+    /// caller's limit is [`Disconnect::Limit`], not this.
+    Unreadable(Box<crate::Error>),
+    /// The caller's damage policy refused a report. The connection ends and the report is here.
+    Damage(Box<broadcast_core::damage::Damage>),
+    /// The server exceeded a limit the caller set: a head, a message or an inbound backlog over
+    /// its cap, or more requests than the caller lets wait unanswered
+    /// ([`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session),
+    /// RFC 7826 §10.2). The name of the limit is in [`LimitExceeded::what`](broadcast_core::error::LimitExceeded::what).
+    Limit(Box<broadcast_core::error::LimitExceeded>),
+    /// The host said that the connection ended (a read of zero bytes, a reset):
+    /// [`Client::on_closed`](super::Client::on_closed).
+    Closed,
 }
 
 impl Disconnect {
@@ -275,15 +289,18 @@ impl Disconnect {
             Self::ServerCloses => "server closes",
             Self::ServerTerminates => "server ends every session",
             Self::Redirected => "redirected",
-            Self::TooManyRequests => "too many requests of the server",
+            Self::Unreadable(_) => "unreadable message",
+            Self::Damage(_) => "report refused",
+            Self::Limit(_) => "limit exceeded",
+            Self::Closed => "connection closed",
         }
     }
 }
 
 broadcast_core::impl_spec_display!(Disconnect);
 
-/// What a call to the client was refused for. Nothing was sent, and nothing has changed, but for
-/// [`ClientError::Connection`].
+/// What a call to the client was refused for: a mistake of the caller. What the server, the
+/// network or the time does is never an error here: it is an [`Event`].
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -335,14 +352,6 @@ pub enum ClientError {
     /// A value cannot be written in a header.
     #[error("invalid header value")]
     Header(#[from] crate::v2::HeaderFault),
-    /// The connection is over and the sessions are kept. From
-    /// [`on_data`](super::Client::on_data): the received bytes cannot be followed, a limit on them was
-    /// exceeded, or the damage policy refuses a report. From
-    /// [`on_closed`](super::Client::on_closed), [`on_connected`](super::Client::on_connected) and
-    /// [`on_deadline`](super::Client::on_deadline): the damage policy refuses the report about what was
-    /// lost with a connection that had ended already.
-    #[error("the connection failed")]
-    Connection(#[source] crate::Error),
     /// Any other failure.
     #[error(transparent)]
     Engine(#[from] crate::Error),

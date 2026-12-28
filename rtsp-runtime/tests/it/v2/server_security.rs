@@ -272,7 +272,7 @@ fn unusable_transports_are_passed_over() {
         bench.send(1, "OPTIONS * RTSP/2.0\nCSeq: 1");
         bench.events()
     };
-    assert_eq!(events, [], "the SETUP is first");
+    assert!(events.is_empty(), "the SETUP is first");
 }
 
 #[test]

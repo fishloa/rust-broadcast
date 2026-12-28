@@ -18,7 +18,7 @@ use broadcast_core::stage::Instant;
 use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{
     Action, Client, Event, Interval, NoAnswerReason, NptTime, PlayRequest, Probe, ProbeAction,
-    ProbeConfig, ProbeOutcome, RtspVersion, Security, Startup, TimeRange, V1Cause,
+    ProbeConfig, ProbeEvent, ProbeOutcome, RtspVersion, Security, Startup, TimeRange, V1Cause,
 };
 use rtsp_runtime::{
     ClientEvent, ClientSession, Method, PlayPlan, RtspClientConfig, RtspLimits, StatusCode,
@@ -75,18 +75,18 @@ impl Wire {
         );
         let mut probe = Probe::new(config, TIMEOUT, self.now()).unwrap();
         loop {
-            while let Some(action) = probe.poll() {
-                if let ProbeAction::Write(bytes) = action {
+            while let Some(action) = probe.poll(self.now()) {
+                if let ProbeAction::Send(bytes) = action {
                     self.stream.write_all(&bytes).unwrap();
                 }
             }
-            if let Some(outcome) = probe.take_outcome() {
-                return outcome;
+            if let Some(ProbeEvent::Outcome(outcome)) = probe.next_event() {
+                return *outcome;
             }
             match self.read() {
                 Some(bytes) if bytes.is_empty() => {}
                 Some(bytes) => probe.on_data(&bytes, self.now()).unwrap(),
-                None => probe.on_closed(),
+                None => probe.on_closed(self.now()),
             }
             if probe.next_deadline().is_some_and(|due| due <= self.now()) {
                 probe.on_deadline(self.now());
@@ -106,8 +106,9 @@ impl Wire {
         let mut pending = first;
         loop {
             assert!(started.elapsed() < HANG_GUARD, "the RTSP 2.0 session plays");
-            while let Some(action) = client.poll() {
-                let Action::Write(bytes) = action else {
+            let now = self.now();
+            while let Some(action) = client.poll(now) {
+                let Action::Send(bytes) = action else {
                     panic!("{action:?}");
                 };
                 self.stream.write_all(&bytes).unwrap();
@@ -120,7 +121,7 @@ impl Wire {
                 None => panic!("the server closed the connection"),
             }
             if client.next_deadline().is_some_and(|due| due <= self.now()) {
-                client.on_deadline(self.now()).unwrap();
+                client.on_deadline(self.now());
             }
             while let Some(event) = pending.pop().or_else(|| client.next_event()) {
                 match event {
