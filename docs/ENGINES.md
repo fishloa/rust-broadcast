@@ -59,3 +59,14 @@ still to be polled) only cancels that `Close`: no second `Disconnected`, and not
 In `broadcast-net`, which only the runtimes use: a change of the trait then concerns them and not every parser crate.
 `sansio::Protocol` was considered and not taken: it cannot say that reading has to pause, and its major versions would
 become ours.
+
+## Which engine is on the contract
+
+A new engine is a new type beside the present one: the present sessions return their bytes and
+must not change, so the contract's type owns one and drives it.
+
+| Crate | Engine on the contract | Present, beside it |
+|---|---|---|
+| `rtmp-runtime` | `engine::Client`, `engine::Server` | `client::ClientSession`, `server::ServerSession` |
+| `rtsp-runtime` | `v1::Client`, `v1::Server` (RTSP 1.0, always built) | `ClientSession`, `ServerSession` |
+| `rtsp-runtime` (feature `rtsp2`) | `v2::Client`, `v2::Probe`, `v2::Router`; `v2::Server` for many connections | none |

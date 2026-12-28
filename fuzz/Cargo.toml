@@ -87,6 +87,8 @@ dvb-ci-runtime = { path = "../dvb-ci-runtime", features = ["test-seams"] }
 bytes         = "1"
 dvr-runtime   = { path = "../dvr-runtime" }
 libfuzzer-sys = "0.4"
+ssai-runtime    = { path = "../ssai-runtime" }
+playout-runtime = { path = "../playout-runtime" }
 
 [[bin]]
 name = "dvr_playlist"
@@ -1045,5 +1047,41 @@ doc  = false
 [[bin]]
 name = "broadcast_bitstream_header_facts"
 path = "fuzz_targets/broadcast_bitstream_header_facts.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "ssai_runtime"
+path = "fuzz_targets/ssai_runtime.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "playout_runtime"
+path = "fuzz_targets/playout_runtime.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtmp_engine_client"
+path = "fuzz_targets/rtmp_engine_client.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtmp_engine_server"
+path = "fuzz_targets/rtmp_engine_server.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtsp1_engine_client"
+path = "fuzz_targets/rtsp1_engine_client.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtsp1_engine_server"
+path = "fuzz_targets/rtsp1_engine_server.rs"
 test = false
 doc  = false

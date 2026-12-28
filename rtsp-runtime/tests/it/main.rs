@@ -20,5 +20,14 @@ mod send_sync;
 mod session_edge_cases;
 mod support;
 mod transport_session;
+mod v1_engine;
+#[cfg(feature = "tokio")]
+mod v1_engine_async;
+#[cfg(feature = "tokio")]
+mod v1_engine_driver;
+#[cfg(feature = "tokio")]
+mod v1_engine_external;
+mod v1_engine_property;
+mod v1_session_guard;
 #[cfg(feature = "rtsp2")]
 mod v2;
