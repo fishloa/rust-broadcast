@@ -84,17 +84,6 @@ impl Tail {
         })
     }
 
-    /// `tolerance` microseconds in the ticks of this tail.
-    pub(super) fn in_ticks(&self, tolerance_us: i128) -> u64 {
-        let ticks = broadcast_core::timescale::rescale(
-            tolerance_us,
-            Timescale::MICROS,
-            self.timescale,
-            broadcast_core::timescale::Rounding::Floor,
-        );
-        u64::try_from(ticks.max(0)).unwrap_or(u64::MAX)
-    }
-
     /// Whether `plan` ends after this tail by more than `tolerance`, in
     /// microseconds.
     pub(super) fn lies_after(&self, plan: &SegmentPlan, tolerance: i128) -> bool {

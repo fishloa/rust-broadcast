@@ -141,9 +141,6 @@ pub struct PlanInput<'a> {
     pub max_timeline_segments: u64,
     /// Read a `SegmentTimeline` that steps back from its last step on.
     pub(crate) after_restart: bool,
-    /// The media end of the last list accepted, which a list ending more
-    /// than the step tolerance before may not step back.
-    pub(crate) floor: Option<(u64, broadcast_core::timescale::Timescale, u64)>,
 }
 
 impl<'a> PlanInput<'a> {
@@ -165,7 +162,6 @@ impl<'a> PlanInput<'a> {
             index: None,
             max_timeline_segments,
             after_restart: false,
-            floor: None,
         }
     }
 }
@@ -519,17 +515,12 @@ impl SegmentPlan {
         start_number: u64,
         end: Option<u64>,
     ) -> Result<TimelineIndex, AddressError> {
-        if input.after_restart {
-            TimelineIndex::build_live_above(
-                timeline,
-                start_number,
-                end,
-                input.max_timeline_segments,
-                input.floor,
-            )
+        let build = if input.after_restart {
+            TimelineIndex::build_live
         } else {
-            TimelineIndex::build(timeline, start_number, end, input.max_timeline_segments)
-        }
+            TimelineIndex::build
+        };
+        build(timeline, start_number, end, input.max_timeline_segments)
     }
 
     fn from_list(input: &PlanInput<'_>, l: &ListInfo) -> Result<Self, AddressError> {

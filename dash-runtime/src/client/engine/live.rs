@@ -2302,15 +2302,7 @@ impl DashClient {
             if !listed && ri + 1 != lane.reps.len() {
                 return;
             }
-            let options = self.plan_options().after_restart();
-            let options = match self.periods[pi].lanes[li].reps[ri].tail {
-                Some(tail) => {
-                    let tolerance = tail.in_ticks(self.step_tolerance());
-                    options.with_floor(tail.end, tail.timescale, tolerance)
-                }
-                None => options,
-            };
-            plan_representation(mpd, at, &options)
+            plan_representation(mpd, at, &self.plan_options().after_restart())
         };
         if let Ok(p) = planned
             && self.admits(pi, li, &p.plan)
