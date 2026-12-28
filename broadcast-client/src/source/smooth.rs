@@ -43,7 +43,6 @@ struct Req {
     url: Url,
     body: Vec<u8>,
     status: Option<StatusCode>,
-    started: Instant,
     last_activity: Instant,
     authed: bool,
     redirects: u32,
@@ -185,7 +184,6 @@ impl SmoothSource {
 
     fn start(&mut self, mut req: Req, headers: Vec<(String, String)>, now: Instant) {
         let conn = self.conn_alloc.lease().id();
-        req.started = now;
         req.last_activity = now;
         self.actions.push_back(HostAction::HttpRequest {
             conn,
@@ -271,7 +269,6 @@ impl SmoothSource {
             url: crate::redirect::request_url(url),
             body: Vec::new(),
             status: None,
-            started: now,
             last_activity: now,
             authed: false,
             redirects: 0,

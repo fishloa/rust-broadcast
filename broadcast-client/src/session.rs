@@ -296,15 +296,6 @@ impl Session {
         Self::open_with_memory(url, config, now, None)
     }
 
-    /// The seed every retry jitter in this session is drawn from.
-    ///
-    /// A session reads no clock, so it is a pure function of the caller's `now`: two sessions
-    /// opened at one instant behave identically (which is what makes a caller's replay
-    /// reproducible), while sessions opened a microsecond apart jitter apart.
-    fn jitter_seed(now: Instant) -> u64 {
-        now.as_micros()
-    }
-
     /// Open a session seeded with stall memory.
     pub fn open_with_memory(
         url: Url,
@@ -358,7 +349,10 @@ impl Session {
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);
         }
-        let source = build_source(kind, &url, &config, now, Self::jitter_seed(now), &auth)?;
+        // The retry jitter is seeded from the open instant, so two sessions opened at one instant
+        // behave identically and a caller's replay is reproducible.
+        let jitter_seed = now.as_micros();
+        let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
         if kind.is_adaptive() {
             playout.engage(Source::Live {
                 target_duration_secs: None,
