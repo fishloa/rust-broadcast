@@ -57,7 +57,8 @@
 //! were split.
 //!
 //! **Start gate.** `TrackSet::granularity_known` tells the controller whether
-//! every delivering track has shown [`LEARN_STEPS`] closed steps (or has been
+//! every delivering track has shown more than [`LEARN_STEPS`] closed windows, i.e.
+//! [`LEARN_STEPS`] measured steps (or has been
 //! delivering for a bounded wait), so a start/resume is never granted before the
 //! floor could have been learnt.
 //!
@@ -92,8 +93,9 @@ pub const DEFAULT_TRACK: u32 = 0;
 pub const COALESCE: Duration = Duration::from_millis(1);
 
 /// Delivery steps a track must have shown before a start/resume is granted on
-/// its granularity (see `TrackSet::granularity_known`): the third delivery's
-/// window has closed, so two steps were measured.
+/// its granularity (see `TrackSet::granularity_known`): more than this many
+/// closed windows, i.e. the third delivery's window has closed (three closed
+/// windows, two steps between them; the DESIGN.md 0.7b start gate).
 pub const LEARN_STEPS: u32 = 2;
 
 /// Short steps in a row after which a long one of the same track is a jump and
@@ -544,7 +546,8 @@ impl TrackSet {
     }
 
     /// Has every non-excluded, delivering track shown enough deliveries for its
-    /// granularity to be known ([`LEARN_STEPS`] closed steps), or been
+    /// granularity to be known (more than [`LEARN_STEPS`] closed windows, i.e.
+    /// [`LEARN_STEPS`] measured steps), or been
     /// delivering for `max_wait_us` (so a slow or one-shot track never blocks
     /// forever)? A start before this would be granted blind to the cadence.
     pub(crate) fn granularity_known(

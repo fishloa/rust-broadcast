@@ -65,6 +65,17 @@ pub fn ts(us: u64) -> Instant {
     Instant::from_micros(us)
 }
 
+/// Two events are the same when their debug text is: the test-side replacement for the removed
+/// `PartialEq for Event`, which compared the printable fields the same way.
+pub fn same_event(a: &Event, b: &Event) -> bool {
+    format!("{a:?}") == format!("{b:?}")
+}
+
+/// Two event lists hold the same events, in order.
+pub fn same_events(a: &[Event], b: &[Event]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_event(x, y))
+}
+
 pub fn read_tf1_headers() -> Option<(http::StatusCode, http::HeaderMap)> {
     let path = test_fixtures::require("http/live-channels/tf1.headers.txt", "support")?;
     let text = std::fs::read_to_string(path).unwrap();

@@ -296,7 +296,11 @@ fn starved_event_passthrough() {
     while let Some(e) = session.next_event() {
         evs.push(e);
     }
-    assert!(evs.contains(&Event::Starved(StarveKind::NoData)), "{evs:?}");
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, Event::Starved(StarveKind::NoData))),
+        "{evs:?}"
+    );
     assert_eq!(
         evs.iter()
             .filter(|e| matches!(e, Event::Starved(StarveKind::NoData)))
@@ -329,7 +333,8 @@ fn starved_event_passthrough() {
         evs.push(e);
     }
     assert!(
-        evs.contains(&Event::Starved(StarveKind::Data)),
+        evs.iter()
+            .any(|e| matches!(e, Event::Starved(StarveKind::Data))),
         "bytes without samples report data starvation: {evs:?}"
     );
 }

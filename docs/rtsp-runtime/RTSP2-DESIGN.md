@@ -67,8 +67,37 @@ there is none: `v2` knows the method by its name, and the host never sees it as 
 
 ### Engine shape
 
-Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): clock last, `next_deadline`/`on_deadline`,
-`poll() -> Option<Action>` (`Write`, `Close`) and `next_event()`.
+Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md) and the engine contract of
+[ENGINES.md](../ENGINES.md): clock last, `next_deadline`/`on_deadline`, `poll(now) -> Option<Action>` and
+`next_event()`.
+
+As built for #5315, the contract is `broadcast_net::connection::Connection`:
+
+- `v2::Client`, `v2::Probe` and `v2::Router` implement `Connection`; `v2::Action`, `ProbeAction` and `RouterAction`
+  are `broadcast_net::connection::Action<..>` (`Send`, `PauseRead`, `ResumeRead`, `Close`). `v2::Server` does not
+  implement the trait (one engine, many connections): `Server::poll(now)` returns `(ConnectionId, Action)`, and its
+  `ServerAction` is the same shared action.
+- `Err` is only a mistake of the caller. What the peer, the network, the time or the damage policy does is an
+  `Event::Disconnected(Disconnect)`, the last event of that connection: `Unresponsive`, `ServerCloses`,
+  `ServerTerminates`, `Redirected`, `Unreadable(Box<Error>)` (what cannot be parsed), `Damage(Box<Damage>)` (a report
+  the policy refuses), `Limit(Box<LimitExceeded>)` (a limit the caller set the server exceeded: a head, a message,
+  an inbound backlog, or more requests than the caller lets wait unanswered, §10.2; the name is in
+  `LimitExceeded::what`) and `Closed` (the host said `on_closed`). `on_closed(now)` and `on_deadline(now)` return
+  nothing; `ClientError::Connection` is gone, and `on_connected` no longer returns an error for what the peer did.
+  `Action::Close` follows the last event when the client or the server ended the connection, and does not follow a
+  host's own `on_closed`; an `on_closed` after the client gave up only cancels a pending `Close`, and adds no second
+  `Disconnected`. A keep-alive that cannot be sent is an `Event::KeepAliveNotSent { session, error }`. `Disconnect`
+  and `Event` have no `PartialEq`.
+- **The answer timer starts at poll.** `poll(now)` takes the clock: a request's answer timer (§10.4) counts from the
+  moment the host takes the bytes to write them, as it does for `v2::Server` (which has taken `now` since #5136), and
+  not from the call that made the request. Before, a request made and not yet polled could already time out, and a
+  test could make a request, never poll it, and expect the timeout. What changed for a host: `next_deadline` names no
+  answer deadline before the request is polled; the request must be polled for the timer to run. The tests that pin
+  timing poll the request first (`giving_up_keeps_the_order_of_the_actions`, `an_old_close_does_not_close_the_new_connection`,
+  `the_oldest_request_decides_when_the_server_is_unresponsive`, `frames_that_were_not_written_are_reported`,
+  `a_redirect_outlives_the_connection`).
+- `v2::Probe`'s outcome is its one event, `ProbeEvent::Outcome(Box<ProbeOutcome>)`, given by `next_event`
+  (`take_outcome`/`has_outcome` are gone), and `Action::Close` follows it.
 
 - `v2::Client`: one server, at most one live connection, many sessions. A request names a caller-held `SessionKey`,
   because a pipelined session has no id yet. Inputs: `on_connected`, `on_data`, `on_closed`. Sessions survive `on_closed`.

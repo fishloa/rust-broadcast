@@ -202,9 +202,9 @@ pub(crate) fn watch(server: SocketAddr) -> Result<(), Failure> {
     let mut buffer = [0; 4096];
     let mut packets = 0;
     loop {
-        while let Some(action) = client.poll() {
+        while let Some(action) = client.poll(now()) {
             match action {
-                Action::Write(bytes) => socket.write_all(&bytes)?,
+                Action::Send(bytes) => socket.write_all(&bytes)?,
                 _ => return Err("the server closed the connection".into()),
             }
         }

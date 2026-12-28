@@ -506,7 +506,8 @@ impl World {
         self.say("broken");
         self.count("broken");
         if self.host.client.is_connected() {
-            self.host.client.on_closed().unwrap();
+            let now = self.host.now;
+            self.host.client.on_closed(now);
             self.server_loses_connection();
         }
         self.told = 0;
@@ -529,7 +530,7 @@ impl World {
         while let Some(due) = self.host.client.next_deadline().filter(|due| *due <= until) {
             self.host.now = self.host.now.max(due);
             self.stop_service();
-            self.host.client.on_deadline(self.host.now).unwrap();
+            self.host.client.on_deadline(self.host.now);
             let next = self.host.client.next_deadline();
             assert!(
                 next.is_none_or(|next| next > self.host.now),

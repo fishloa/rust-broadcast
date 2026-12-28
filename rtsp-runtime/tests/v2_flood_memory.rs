@@ -30,7 +30,7 @@ fn a_flood_of_requests_costs_what_the_caller_allows() {
             client.on_data(request.as_bytes(), now).unwrap();
         }
         assert_eq!(
-            core::iter::from_fn(|| client.poll()).count(),
+            core::iter::from_fn(|| client.poll(now)).count(),
             ANSWERS,
             "each is answered"
         );

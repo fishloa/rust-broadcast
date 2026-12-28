@@ -3,6 +3,16 @@ mod chunk_size_ceiling;
 mod client_adapter;
 mod damage_report;
 mod doc_comments;
+#[cfg(feature = "tokio")]
+mod engine_async;
+mod engine_clock;
+mod engine_contract;
+#[cfg(feature = "tokio")]
+mod engine_driver;
+#[cfg(feature = "tokio")]
+mod engine_external;
+mod engine_property;
+mod engine_session_guard;
 mod enhanced_flv;
 mod error_variants;
 mod ertmp_live;

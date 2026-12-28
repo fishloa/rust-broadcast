@@ -94,7 +94,7 @@ pub struct Server {
     next_session: u64,
     next_stream: u64,
     next_request: u64,
-    actions: VecDeque<ServerAction>,
+    actions: VecDeque<(ConnectionId, ServerAction)>,
     events: VecDeque<ServerEvent>,
 }
 
@@ -232,23 +232,24 @@ impl Server {
 
     // --- Output -------------------------------------------------------------
 
-    /// The next thing the host has to do with a connection. A client has its time to answer a request of
-    /// the server from the `now` at which the request is taken here, so take a write when it can be written.
-    pub fn poll(&mut self, now: Instant) -> Option<ServerAction> {
-        let action = self.actions.pop_front()?;
+    /// The next thing the host has to do with a connection, and the connection it is for. A client
+    /// has its time to answer a request of the server from the `now` at which the request is taken
+    /// here, so take a write when it can be written.
+    pub fn poll(&mut self, now: Instant) -> Option<(ConnectionId, ServerAction)> {
+        let (connection, action) = self.actions.pop_front()?;
         match &action {
-            ServerAction::Close(connection) => {
-                self.closing.remove(connection);
+            ServerAction::Close => {
+                self.closing.remove(&connection);
             }
-            ServerAction::Write { connection, .. } => {
-                let entry = self.connections.get_mut(connection);
+            ServerAction::Send(_) => {
+                let entry = self.connections.get_mut(&connection);
                 if entry.is_some_and(|entry| entry.on_taken(now)) {
-                    self.reschedule(*connection);
+                    self.reschedule(connection);
                 }
             }
             _ => {}
         }
-        Some(action)
+        Some((connection, action))
     }
 
     /// The next thing that happened or is to be answered.
@@ -341,12 +342,7 @@ impl Server {
         if !self.connections.contains_key(&connection) {
             return self.after_close(connection);
         }
-        self.actions.retain(|action| match action {
-            ServerAction::Write { connection: id, .. }
-            | ServerAction::StopReading(id)
-            | ServerAction::ResumeReading(id)
-            | ServerAction::Close(id) => *id != connection,
-        });
+        self.actions.retain(|(id, _)| *id != connection);
         self.detach(connection, now);
         self.run_ready(now);
         Ok(())
@@ -441,7 +437,7 @@ impl Server {
     /// Whoever calls this has [`run_ready`](Self::run_ready) to run: other connections may go on.
     fn close(&mut self, connection: ConnectionId, reason: ConnectionEnd, now: Instant) {
         self.closing.insert(connection);
-        self.actions.push_back(ServerAction::Close(connection));
+        self.actions.push_back((connection, ServerAction::Close));
         self.detach(connection, now);
         self.events
             .push_back(ServerEvent::Disconnected { connection, reason });
@@ -610,11 +606,14 @@ impl Server {
         } else {
             entry.resume(now);
         }
-        self.actions.push_back(if is_enough {
-            ServerAction::StopReading(connection)
-        } else {
-            ServerAction::ResumeReading(connection)
-        });
+        self.actions.push_back((
+            connection,
+            if is_enough {
+                ServerAction::PauseRead
+            } else {
+                ServerAction::ResumeRead
+            },
+        ));
     }
 
     fn take(&mut self, connection: ConnectionId, inflow: Inflow, now: Instant) {
@@ -898,10 +897,8 @@ impl Server {
         if let Some(entry) = self.connections.get_mut(&connection) {
             entry.on_written(is_interim);
         }
-        self.actions.push_back(ServerAction::Write {
-            connection,
-            bytes: RequestBytes::new(bytes),
-        });
+        self.actions
+            .push_back((connection, ServerAction::Send(RequestBytes::new(bytes))));
     }
 
     /// Takes back a write that the host has not taken.
@@ -910,9 +907,11 @@ impl Server {
             return;
         };
         let before = entry.on_withdrawn(place);
-        let is_its_own = |action: &ServerAction| matches!(action, ServerAction::Write { connection: id, .. } if *id == connection);
+        let is_its_own = |(id, action): &(ConnectionId, ServerAction)| {
+            *id == connection && matches!(action, ServerAction::Send(_))
+        };
         let actions = self.actions.iter().enumerate();
-        let mut writes = actions.filter(|(_, action)| is_its_own(action));
+        let mut writes = actions.filter(|(_, entry)| is_its_own(entry));
         if let Some((at, _)) = writes.nth(before) {
             self.actions.remove(at);
         }

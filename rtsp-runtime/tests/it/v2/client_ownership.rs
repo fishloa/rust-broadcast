@@ -77,24 +77,18 @@ fn the_close_comes_after_the_last_event() {
         (
             |host, _| {
                 host.now = host.client.next_deadline().unwrap();
-                host.client.on_deadline(host.now).unwrap();
+                host.client.on_deadline(host.now);
             },
             true,
         ),
-        (
-            |host, _| {
-                let failed = host.client.on_data(b"RTSP/9.9 OK\r\n\r\n", host.now);
-                assert!(matches!(failed, Err(ClientError::Connection(_))));
-            },
-            false,
-        ),
+        (|host, _| host.receive(b"RTSP/9.9 OK\r\n\r\n"), true),
     ];
     for (end, is_told) in ends {
         let mut host = Host::connected();
         host.client.options(None, &uri(SERVER), host.now).unwrap();
         let cseq = host.sent_one().cseq();
         end(&mut host, cseq);
-        assert_eq!(host.client.poll(), None, "there are events to read");
+        assert_eq!(host.client.poll(host.now), None, "there are events to read");
         assert_eq!(
             host.client.next_deadline(),
             None,
@@ -120,14 +114,17 @@ fn frames_that_were_not_written_are_reported() {
     for reconnects in [false, true] {
         let mut host = Host::connected();
         host.client.options(None, &uri(SERVER), host.now).unwrap();
+        // The answer timer of the request starts when the host takes it to write it (§10.4).
+        let now = host.now;
+        assert!(matches!(host.client.poll(now), Some(Action::Send(_))));
         host.client.send_frame(1, b"one").unwrap();
         host.client.send_frame(1, b"two").unwrap();
         if reconnects {
             host.now = host.client.next_deadline().unwrap();
-            host.client.on_deadline(host.now).unwrap();
+            host.client.on_deadline(host.now);
             host.connect(rtsp_runtime::v2::Security::Plain);
         } else {
-            host.client.on_closed().unwrap();
+            host.client.on_closed(host.now);
         }
         let events = host.events();
         let lost: Vec<_> = events
@@ -138,7 +135,9 @@ fn frames_that_were_not_written_are_reported() {
             })
             .collect();
         assert_eq!(lost, [(DamageKind::MediaUnitDropped, Some(2))]);
-        let gave_up = events.contains(&Event::Disconnected(Disconnect::Unresponsive));
+        let gave_up = events
+            .iter()
+            .any(|event| matches!(event, Event::Disconnected(Disconnect::Unresponsive)));
         assert_eq!(gave_up, reconnects);
         assert_eq!(host.actions(), []);
     }

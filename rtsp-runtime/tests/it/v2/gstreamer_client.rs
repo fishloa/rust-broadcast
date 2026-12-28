@@ -206,17 +206,15 @@ impl TcpHost {
             }
         }
         self.send_media();
-        while let Some(action) = self.server.poll(self.now()) {
+        while let Some((connection, action)) = self.server.poll(self.now()) {
             match action {
-                ServerAction::Write {
-                    connection, bytes, ..
-                } => {
+                ServerAction::Send(bytes) => {
                     if let Some(socket) = self.sockets.get_mut(&connection) {
                         // The client may close before it has read everything.
                         let _ = socket.write_all(&bytes);
                     }
                 }
-                ServerAction::Close(connection) => {
+                ServerAction::Close => {
                     self.sockets.remove(&connection);
                 }
                 _ => {}

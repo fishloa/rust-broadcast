@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `LEARN_STEPS`'s documentation said the third delivery's window closing is two closed windows; the DESIGN.md 0.7b start gate and the code count more than `LEARN_STEPS` closed windows, which IS the third delivery's window closed (three closed windows, two measured steps). The doc now says the same as the design and the code; behaviour is unchanged.
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

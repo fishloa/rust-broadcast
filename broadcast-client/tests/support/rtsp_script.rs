@@ -131,6 +131,8 @@ pub struct Player {
     pub now: u64,
     pub conn: Option<ConnId>,
     pub connects: Vec<(String, u64)>,
+    /// Every action the session asked for, in order, as polled by [`Player::drain`].
+    pub actions: Vec<Action>,
     pub log: Vec<Request>,
     pub events: Vec<Event>,
     pub paused: bool,
@@ -151,6 +153,7 @@ impl Player {
             now: 0,
             conn: None,
             connects: Vec::new(),
+            actions: Vec::new(),
             log: Vec::new(),
             events: Vec::new(),
             paused: false,
@@ -203,6 +206,7 @@ impl Player {
         while let Some(action) = self.session.poll(ts(self.now)) {
             steps += 1;
             assert!(steps < RUNAWAY_LIMIT, "runaway actions");
+            self.actions.push(action.clone());
             match action {
                 Action::TcpConnect { conn, host, .. } => {
                     self.connects.push((host.clone(), self.now));

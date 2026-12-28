@@ -164,13 +164,14 @@ impl Host {
     }
 
     pub fn actions(&mut self) -> Vec<Action> {
-        core::iter::from_fn(|| self.client.poll()).collect()
+        let now = self.now;
+        core::iter::from_fn(|| self.client.poll(now)).collect()
     }
 
     /// Everything written since the last call.
     pub fn written(&mut self) -> Vec<Written> {
         let read = |action| match action {
-            Action::Write(bytes) => Written::read(&bytes),
+            Action::Send(bytes) => Written::read(&bytes),
             Action::Close => Written::Close,
             other => panic!("{other:?}"),
         };
@@ -191,7 +192,7 @@ impl Host {
     /// The requests written since the last call. Anything else the client wants fails.
     pub fn sent(&mut self) -> Vec<Sent> {
         let read = |action| match action {
-            Action::Write(bytes) => Sent::read(&bytes),
+            Action::Send(bytes) => Sent::read(&bytes),
             other => panic!("not a write: {other:?}"),
         };
         self.actions().into_iter().map(read).collect()

@@ -33,10 +33,10 @@ fn half_the_timeout_after_the_last_request_a_set_parameter_without_a_body() {
     let (mut host, session) = session();
     assert_eq!(host.client.next_deadline(), after(&host, HALF));
     host.wait(HALF - Duration::from_nanos(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent(), []);
     host.wait(Duration::from_nanos(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let sent = host.sent_one();
     assert_eq!(sent.method, "SET_PARAMETER");
     assert_eq!(sent.uri, track(0).as_str(), "no aggregate was used yet");
@@ -47,7 +47,7 @@ fn half_the_timeout_after_the_last_request_a_set_parameter_without_a_body() {
     }
     assert_eq!(host.client.next_deadline(), after(&host, HALF));
     host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
-    assert_eq!(host.events(), [], "nobody asked for it");
+    assert!(host.events().is_empty(), "nobody asked for it");
 
     // The aggregate URI once a PLAY with it has succeeded.
     host.client
@@ -60,7 +60,7 @@ fn half_the_timeout_after_the_last_request_a_set_parameter_without_a_body() {
         &format!("Session: {ID}\nRange: npt=0-\nSeek-Style: RAP"),
     );
     host.wait(HALF);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent_one().uri, SERVER);
 }
 
@@ -120,7 +120,7 @@ fn a_deadline_stays_until_it_is_dealt_with() {
         host.receive(b"$\0\0\x01x");
         host.events();
     }
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent().len(), 1);
     assert_eq!(host.client.next_deadline(), after(&host, HALF));
 }
@@ -165,7 +165,7 @@ fn expiries(latest_millis: u64) -> usize {
             host.answer(cseq, 200, &format!("Session: {ID}"));
         }
         host.now = host.now.max(wake);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         let sent = host.sent();
         assert_eq!(sent.len(), 1, "step {step}: due and not sent");
         let gap = host.now.checked_duration_since(seen_by_server).unwrap();
@@ -187,7 +187,7 @@ fn each_session_has_its_own_time_and_the_earliest_counts() {
     let short_due = after(&host, Duration::from_secs(2));
     assert_eq!(host.client.next_deadline(), short_due);
     host.wait(Duration::from_secs(2));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent_one().header("Session"), Some("shortone"));
     host.client.forget(short, host.now).unwrap();
     assert_eq!(host.client.next_deadline(), first_due);
@@ -213,7 +213,7 @@ fn options_with_the_session_is_the_fallback() {
     for status in [400, 405, 451, 501, 551] {
         let (mut host, session) = session();
         host.wait(HALF);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         let cseq = host.sent_one().cseq();
         host.answer(cseq, status, "Allow: OPTIONS\nUnsupported: x");
         let sent = host.sent_one();
@@ -228,7 +228,7 @@ fn options_with_the_session_is_the_fallback() {
         ));
         host.answer(sent.cseq(), 200, "Public: OPTIONS");
         host.wait(HALF);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         let sent = host.sent_one();
         assert_eq!(sent.method, "OPTIONS");
         host.answer(sent.cseq(), 405, "Allow: PLAY");
@@ -241,12 +241,12 @@ fn options_with_the_session_is_the_fallback() {
 fn a_server_error_does_not_change_the_method() {
     let (mut host, _) = session();
     host.wait(HALF);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 500, "");
     assert_eq!(host.sent(), []);
     host.wait(HALF);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent_one().method, "SET_PARAMETER");
 }
 
@@ -259,7 +259,7 @@ fn an_overloaded_server_is_left_alone_as_long_as_it_asks() {
     ] {
         let (mut host, _) = session();
         host.wait(HALF);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         let cseq = host.sent_one().cseq();
         host.answer(cseq, 503, retry_after);
         assert!(matches!(
@@ -285,7 +285,7 @@ fn crowded() -> (Host, [SessionKey; 2]) {
     host.connect(Security::Plain);
     let first = host.ready("first;timeout=20", 1);
     let second = host.ready("second;timeout=20", 1);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     (host, [first, second])
 }
@@ -321,7 +321,7 @@ fn a_keep_alive_waits_for_room() {
     );
     host.answer(first.cseq(), 200, "");
     assert!(host.client.next_deadline() <= Some(host.now));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let second = host.sent_one();
     assert_ne!(first.header("Session"), second.header("Session"));
 }
@@ -329,7 +329,7 @@ fn a_keep_alive_waits_for_room() {
 #[test]
 fn a_new_connection_announces_a_session_once() {
     let (mut host, _) = session();
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.wait(Duration::from_secs(2));
     host.connect(Security::Plain);
     assert_eq!(host.sent().len(), 1);
@@ -342,7 +342,7 @@ fn a_new_connection_announces_a_session_once() {
 fn a_redirected_keep_alive_says_where_to() {
     let (mut host, session) = session();
     host.wait(HALF);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 302, "Location: rtsp://other.example/movie");
     let news = host.news();
