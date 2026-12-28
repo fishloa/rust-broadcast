@@ -1300,6 +1300,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "quick-xml",
+ "test-alloc",
  "test-fixtures",
  "thiserror",
 ]
