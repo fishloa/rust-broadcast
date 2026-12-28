@@ -61,21 +61,31 @@ struct Played {
     errors: Vec<String>,
 }
 
+/// The Shaka Player build the lock file pins (Apache-2.0), run in place of the vendored dash.js.
+const SHAKA_SCRIPT: &str = "node_modules/shaka-player/dist/shaka-player.compiled.js";
+
 fn assets() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets"))
 }
 
 fn player_ready() -> bool {
-    test_fixtures::process::browser::ready("dash_av_emsg", &assets(), &["dash.all.min.js"])
+    test_fixtures::process::browser::ready(
+        "dash_av_emsg",
+        &assets(),
+        &["dash.all.min.js", SHAKA_SCRIPT],
+    )
 }
 
-fn play(url: &str) -> Played {
+fn play_with(url: &str, shaka: bool) -> Played {
     let mut command = Command::new("node");
     command
         .arg(assets().join("check_dash_emsg.mjs"))
         .arg(url)
         .args([PLAY_SECS, &PLAYER_TIMEOUT_MS.to_string()])
         .current_dir(assets());
+    if shaka {
+        command.arg(assets().join(SHAKA_SCRIPT));
+    }
     let output = output_bounded(&mut command, HARNESS_TIMEOUT).expect("node");
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -83,7 +93,10 @@ fn play(url: &str) -> Played {
         "the harness could not run: {errors}"
     );
     let played: Played = serde_json::from_slice(&output.stdout).expect("one JSON object");
-    eprintln!("dash.js {url}: {played:?}");
+    eprintln!(
+        "{player} {url}: {played:?}",
+        player = if shaka { "Shaka" } else { "dash.js" }
+    );
     played
 }
 
@@ -228,49 +241,60 @@ async fn plays() {
     if !player_ready() {
         return;
     }
-    let (spec, samples) = source();
-    let (origin, expected) = start(spec, samples).await;
-    let url = origin.url.clone();
-    let played = tokio::task::spawn_blocking(move || play(&url))
-        .await
-        .expect("player");
-    drop(origin);
-    eprintln!(
-        "dash.js: played {} s, currentTime {:.3} s",
-        played.played, played.current_time
-    );
-    assert!(
-        played.errors.is_empty(),
-        "dash.js reported errors: {:?}",
-        played.errors
-    );
-    let scte35: Vec<&Event> = played
-        .events
-        .iter()
-        .filter(|e| e.scheme == "urn:scte:scte35:2013:bin" && e.id == "2002")
-        .collect();
-    assert!(
-        !scte35.is_empty(),
-        "no SCTE-35 event arrived (events: {:?}, played {} s)",
-        played.events,
-        played.played
-    );
-    let times: Vec<f64> = scte35.iter().map(|e| e.presentation_time).collect();
-    assert!(
-        times.iter().all(|t| (t - expected).abs() <= 0.05),
-        "dash.js computed the event time {times:?}, expected {expected} s on the served timeline"
-    );
-    // And it fires: dash.js's on-start dispatch reports the playback time
-    // it reached.
-    if let Some(fired) = scte35.iter().filter_map(|e| e.fired_at).next() {
-        assert!(
-            (fired - expected).abs() <= 1.0,
-            "dash.js fired the event at {fired} s, expected about {expected} s"
+    let mut failures = Vec::new();
+    for shaka in [false, true] {
+        let player = if shaka { "Shaka" } else { "dash.js" };
+        let (spec, samples) = source();
+        let (origin, expected) = start(spec, samples).await;
+        let url = origin.url.clone();
+        let played = tokio::task::spawn_blocking(move || play_with(&url, shaka))
+            .await
+            .expect("player");
+        drop(origin);
+        eprintln!(
+            "{player}: played {} s, currentTime {:.3} s, events: {:?}",
+            played.played, played.current_time, played.events
         );
+        if !played.errors.is_empty() {
+            failures.push(format!("{player}: errors {:?}", played.errors));
+            continue;
+        }
+        let scte35: Vec<&Event> = played
+            .events
+            .iter()
+            .filter(|e| e.scheme == "urn:scte:scte35:2013:bin" && e.id == "2002")
+            .collect();
+        if scte35.is_empty() {
+            failures.push(format!(
+                "{player}: no SCTE-35 event arrived (events: {:?}, played {} s)",
+                played.events, played.played
+            ));
+            continue;
+        }
+        let times: Vec<f64> = scte35.iter().map(|e| e.presentation_time).collect();
+        if times.iter().any(|t| (t - expected).abs() > 0.05) {
+            failures.push(format!(
+                "{player}: computed the event time {times:?}, expected {expected} s on the served timeline"
+            ));
+        }
+        // And it fires at that time: dash.js's on-start dispatch and Shaka's
+        // `scte35enter` report the playback time they reached.
+        if let Some(fired) = scte35.iter().filter_map(|e| e.fired_at).next()
+            && (fired - expected).abs() > 1.0
+        {
+            failures.push(format!(
+                "{player}: fired the event at {fired} s, expected about {expected} s"
+            ));
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "players that disagreed with the served timeline:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dashjs_fires_a_scte35_emsg_at_its_served_time() {
+async fn dashjs_and_shaka_fire_a_scte35_emsg_at_its_served_time() {
     plays().await;
 }

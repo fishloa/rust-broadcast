@@ -58,7 +58,8 @@ try {
       player.configure({ mediaSource: { dispatchAllEmsgBoxes: true } });
       // In MSE playback Shaka puts a SCTE-35 emsg into its SCTE-35 timeline
       // and dispatches it as `scte35enter` when playback reaches it; its
-      // `emsg` event is the src-equals (native) path.
+      // `emsg` event is the src-equals (native) path. Both carry the region
+      // (scheme, id, startTime, ...) as `detail`.
       const note = (region) => {
         if (!region) return;
         probe.events.push({
@@ -69,10 +70,8 @@ try {
           mode: 'enter',
         });
       };
-      for (const name of ['scte35added', 'scte35enter', 'scte35exit', 'timelineregionadded', 'timelineregionenter']) {
-        player.addEventListener(name, (e) => { if (name === 'scte35enter') note(e.detail?.region); });
-      }
-      player.addEventListener('emsg', (e) => note(e.detail?.emsg));
+      player.addEventListener('scte35enter', (e) => note(e.detail));
+      player.addEventListener('emsg', (e) => note(e.detail?.emsg ?? e.detail));
       player
         .load(url)
         .then(() => video.play())
