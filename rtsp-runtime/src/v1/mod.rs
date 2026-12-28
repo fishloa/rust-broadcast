@@ -86,6 +86,13 @@ const TIMINGS_READ_IDLE: Duration = Duration::from_secs(30);
 /// Every profile: 10 s, the `Timeouts::handshake` the async adapter used in its examples.
 const TIMINGS_HANDSHAKE: Duration = Duration::from_secs(10);
 
+/// Every profile: 60 s, RFC 2326 §12.37's session timeout when the server named none.
+const TIMINGS_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Every profile: 30 s, half of the 60 s session timeout (RFC 2326 §10.6), the keep-alive
+/// interval of a session the server named no timeout for.
+const TIMINGS_KEEPALIVE: Duration = Duration::from_secs(30);
+
 /// Every profile: 16 MiB, the `Timeouts` default of the async adapter's examples for one write
 /// wait; the engine never waits on a write, so this only bounds what a peer can make it hold.
 const BOUNDS_MAX_QUEUED_BYTES: usize = 16 << 20;
@@ -186,17 +193,25 @@ impl Bounds {
 /// The caller's timers of one engine.
 ///
 /// No `Default`: start from [`Timings::for_profile`] and replace a field with its `with_*`
-/// setter. A `Duration::ZERO` turns a timer off: it never fires.
+/// setter. A `Duration::ZERO` turns a timer off: it never fires. `read_idle`, `session_timeout`
+/// and `keepalive` are independent: one off does not switch the others off.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
-    /// Longest wait for a complete frame the peer owes (see the module docs for when it runs),
-    /// as `Timeouts::read_idle` of the async adapter. `Duration::ZERO` turns it off, and with it
-    /// the session timeout and keep-alive (a host that keeps those bounds itself).
+    /// Longest wait for a complete message or frame the peer owes (see the module docs for when
+    /// it runs), as `Timeouts::read_idle` of the async adapter. `Duration::ZERO` turns it off.
     pub read_idle: Duration,
     /// The server's first complete request must arrive inside this, as `Timeouts::handshake` of
     /// `AsyncRtspServer::next_request`.
     pub handshake: Duration,
+    /// The client's session timeout: the longest wait, with a session and no answer to a
+    /// keep-alive or a request (the server's `Session` `timeout=`, 60 s per RFC 2326 §12.37
+    /// when none was named), before the session is gone ([`Disconnect::SessionTimeout`]); the
+    /// server's is its advertised session timeout. `Duration::ZERO` turns it off.
+    pub session_timeout: Duration,
+    /// The client's keep-alive interval: its own timer (the session's half-timeout interval,
+    /// RFC 2326 §10.6), independent of `read_idle`. `Duration::ZERO` turns it off.
+    pub keepalive: Duration,
 }
 
 impl Timings {
@@ -207,6 +222,8 @@ impl Timings {
         Self {
             read_idle: TIMINGS_READ_IDLE,
             handshake: TIMINGS_HANDSHAKE,
+            session_timeout: TIMINGS_SESSION_TIMEOUT,
+            keepalive: TIMINGS_KEEPALIVE,
         }
     }
 
@@ -221,6 +238,20 @@ impl Timings {
     #[must_use]
     pub const fn with_handshake(mut self, handshake: Duration) -> Self {
         self.handshake = handshake;
+        self
+    }
+
+    /// Replace [`Self::session_timeout`].
+    #[must_use]
+    pub const fn with_session_timeout(mut self, session_timeout: Duration) -> Self {
+        self.session_timeout = session_timeout;
+        self
+    }
+
+    /// Replace [`Self::keepalive`].
+    #[must_use]
+    pub const fn with_keepalive(mut self, keepalive: Duration) -> Self {
+        self.keepalive = keepalive;
         self
     }
 }

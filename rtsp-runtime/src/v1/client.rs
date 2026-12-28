@@ -377,15 +377,23 @@ impl Client {
     }
 
     /// When the server's session timeout falls due, counted from `now`: the time of an answer
-    /// that shows the session is alive. `None` without a session.
-    /// A host that turns the `read_idle` timer off (`Duration::ZERO`) keeps its own bounds;
-    /// the session timeout counted with the keep-alive is off too then.
+    /// that shows the session is alive. `None` without a session, or when
+    /// [`Timings::session_timeout`] is zero (off).
     fn session_due_at(&self, now: Instant) -> Option<Instant> {
-        if self.timings.read_idle.is_zero() {
+        if self.timings.session_timeout.is_zero() {
             return None;
         }
         self.session.session_id()?;
         now.checked_add(self.timeout())
+    }
+
+    /// The keep-alive deadline of the session: `last_activity + keepalive_interval()`, `None`
+    /// when [`Timings::keepalive`] is zero (off) or no session exists.
+    fn keepalive_due(&self) -> Option<Instant> {
+        if self.timings.keepalive.is_zero() {
+            return None;
+        }
+        self.session.next_deadline()
     }
 
     /// Handles one event of the session: what the host is told, what the engine does by
@@ -508,6 +516,9 @@ impl Connection for Client {
             self.end(Disconnect::SessionTimeout);
             return;
         }
+        if self.timings.keepalive.is_zero() {
+            return;
+        }
         let cseq = self.session.peek_next_cseq();
         match self.session.on_deadline(now) {
             Ok(Some(bytes)) => {
@@ -533,14 +544,10 @@ impl Connection for Client {
         if self.outbox.phase().is_over() {
             return None;
         }
-        [
-            self.read_due,
-            self.session.next_deadline(),
-            self.session_due,
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        [self.read_due, self.keepalive_due(), self.session_due]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn queued(&self) -> usize {

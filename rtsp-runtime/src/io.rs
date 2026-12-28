@@ -104,6 +104,8 @@ fn engine_timings() -> crate::v1::Timings {
     crate::v1::Timings::for_profile(PROFILE)
         .with_read_idle(Duration::ZERO)
         .with_handshake(Duration::ZERO)
+        .with_session_timeout(Duration::ZERO)
+        .with_keepalive(Duration::ZERO)
 }
 
 fn engine_bounds() -> crate::v1::Bounds {
