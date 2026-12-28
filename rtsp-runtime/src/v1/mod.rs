@@ -39,20 +39,25 @@
 //!
 //! Every timeout is [`Timings`], built from a [`Profile`].
 //!
-//! - `idle` (client): time without a complete message or frame while the peer owes one: an
-//!   answer to a request the host made, or a frame while the session plays (the peer sends the
-//!   media). It is not armed while the client records or is paused, where the server has
-//!   nothing to say. It ends the connection with [`Disconnect::Timeout`] `"read"`.
+//! - `idle` (client): time without a complete message or frame while the host awaits one: an
+//!   answer to a request it made, or a frame while the session plays, and any read it awaits
+//!   in the ready state (armed in [`Connection::poll`](broadcast_net::connection::Connection::poll)).
+//!   A recording client awaits nothing and is not armed, and time with nothing awaited does
+//!   not count. It ends the connection with [`Disconnect::Timeout`] `"read"`.
 //! - `idle` (server): the longest wait for a frame from a client that has no session yet.
 //! - `handshake` (server): the first complete request must arrive inside it, as
 //!   `Timeouts::handshake` of `AsyncRtspServer::next_request`. It ends the connection with
 //!   [`Disconnect::Timeout`] `"handshake"`.
+//! - `session_timeout` (client): the session timeout the server named (60 s per RFC 2326 §12.37
+//!   when none), from the last answer; its half is the keep-alive interval (§10.6). No answer
+//!   to a keep-alive or request for that long ends the connection with
+//!   [`Disconnect::SessionTimeout`]. `Duration::ZERO` turns it and the keep-alive off.
+//! - `session_timeout` (server): the session timeout it advertises
+//!   ([`RtspServerConfig::session_timeout`](crate::RtspServerConfig::session_timeout)): with a
+//!   session, no request for that long ends the connection with [`Disconnect::SessionTimeout`].
 //!
-//! A server also holds the session timeout it advertises ([`RtspServerConfig::session_timeout`](crate::RtspServerConfig::session_timeout),
-//! 60 s per RFC 2326 §12.37 when none is set): with a session, no request for that long ends
-//! the connection with [`Disconnect::SessionTimeout`], as the server would drop the session.
-//!
-//! A `Duration::ZERO` turns a timer off: it never fires.
+//! A `Duration::ZERO` turns a timer off: it never fires; `idle` and `session_timeout` are
+//! independent.
 //!
 //! # The end of a connection
 //!

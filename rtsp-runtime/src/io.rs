@@ -806,12 +806,9 @@ where
         if self.ended.is_some() {
             return Ok(());
         }
-        let now = self.now();
-        match self.driver.engine_mut().keepalive(now) {
-            Ok(()) => {}
-            Err(crate::v1::EngineError::NotAllowed { .. })
-                if !self.driver.engine().is_connected() => {}
-            Err(error) => return Err(self.engine_error(Method::Options, error)),
+        let now = self.driver.now();
+        if self.driver.engine().is_connected() {
+            self.driver.engine_mut().on_deadline(now);
         }
         self.driver.poll_now();
         self.absorb_engine_events();

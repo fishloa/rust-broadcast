@@ -83,33 +83,6 @@ impl Client {
         &self.session
     }
 
-    /// Sends the engine's own keep-alive if its deadline has passed (RFC 2326 §10.6), queues
-    /// its bytes for [`Connection::poll`] and tells nothing to the host: its answer is not a
-    /// host event. A no-op when no keep-alive is due. Unlike [`Connection::on_deadline`], it
-    /// checks no other timer and ignores [`Timings::session_timeout`] (the caller keeps its
-    /// own clock).
-    ///
-    /// # Errors
-    /// [`EngineError::NotAllowed`] with no open connection, [`EngineError::Session`] for a
-    /// keep-alive the session cannot build.
-    pub fn keepalive(&mut self, now: Instant) -> Result<(), EngineError> {
-        if !self.outbox.phase().is_open() {
-            return Err(EngineError::NotAllowed {
-                what: "a keepalive needs an open connection",
-            });
-        }
-        let cseq = self.session.peek_next_cseq();
-        match self.session.on_deadline(now) {
-            Ok(Some(bytes)) => {
-                self.keepalives.insert(cseq);
-                self.outbox.push_send(bytes);
-                Ok(())
-            }
-            Ok(None) => Ok(()),
-            Err(error) => Err(EngineError::Session(error)),
-        }
-    }
-
     /// The session this engine owns, for a query the async adapter takes off it
     /// (`take_negotiated_transport`).
     #[must_use]
@@ -338,12 +311,14 @@ impl Client {
         Ok(())
     }
 
-    /// Arms the read idle timer when the peer owes the host a complete message or frame: the
-    /// answer to a host request, or media while the session plays. A recording or paused
-    /// client owes nothing. The wait starts at `now`; a message or frame that completes restarts
-    /// it (`on_session_event`), so a peer that drips bytes cannot stay, and time with nothing
-    /// owed does not count. An input that completes nothing leaves an armed wait running, and
-    /// arms one if none is armed (its first byte starts the wait).
+    /// Arms the read idle timer (`Timings::idle`): time without a complete message or frame
+    /// while the host awaits one: the answer to a host request, or media while the session
+    /// plays. A recording client awaits nothing (it sends); time with nothing awaited does not
+    /// count. The wait starts at `now`; a complete message or frame restarts it
+    /// (`on_session_event`), so a peer that drips bytes cannot stay, and an input that
+    /// completes nothing leaves an armed wait running. A host awaiting a read outside a
+    /// request (in the ready state, as `AsyncRtspClient::recv_interleaved` does) arms it in
+    /// `poll` from its own time.
     fn arm_read(&mut self, now: Instant) {
         self.read_due = if self.owes_read() {
             arm(now, self.timings.idle)
@@ -353,8 +328,7 @@ impl Client {
     }
 
     /// Whether the peer owes the host a complete message or frame: the answer to a host
-    /// request, or media while the host awaits a read (playing or ready). A recording or
-    /// paused client owes nothing: the server has nothing to send there.
+    /// request, or media while the session plays. A recording client owes nothing.
     fn owes_read(&self) -> bool {
         !self.requests.is_empty() || self.session.state() == SessionState::Playing
     }
