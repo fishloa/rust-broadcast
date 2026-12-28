@@ -71,10 +71,13 @@ try {
     const probe = { errors: [] };
     window.probe = probe;
     window.video = video;
-    window.playedStart = null;
-    video.addEventListener('timeupdate', () => {
-      if (window.playedStart === null && video.currentTime > 0) window.playedStart = video.currentTime;
-    });
+    // The seconds the browser has really played: a player that joins a live
+    // stream moves currentTime without playing what lies between.
+    window.playedSecs = () => {
+      let sum = 0;
+      for (let i = 0; i < video.played.length; i += 1) sum += video.played.end(i) - video.played.start(i);
+      return sum;
+    };
     video.addEventListener('error', () => probe.errors.push(`video: ${video.error?.message}`));
     // One reading of the decoded audio over one analysis window.
     window.readAudio = () => {
@@ -128,6 +131,7 @@ try {
   }, { url: manifestUrl, shakaPlayer: Boolean(shakaPath), fftSize: FFT_SIZE });
 
   const read = () => page.evaluate(() => ({
+    played: window.playedSecs(),
     currentTime: window.video.currentTime,
     videoFrames: window.video.getVideoPlaybackQuality().totalVideoFrames,
     audioBytes: window.video.webkitAudioDecodedByteCount,
@@ -149,7 +153,7 @@ try {
   const measure = async (track) => {
     const pitches = [];
     let loudest = { rms: 0, pitch: 0, loudness: -Infinity };
-    const start = (await read()).currentTime;
+    const start = (await read()).played;
     while (Date.now() < deadline) {
       const audio = await page.evaluate((i) => {
         if (i !== null) window.selectAudio(i);
@@ -157,7 +161,7 @@ try {
       }, track);
       pitches.push(audio.pitch);
       if (audio.loudness > loudest.loudness) loudest = audio;
-      const now = (await read()).currentTime;
+      const now = (await read()).played;
       if (now - start >= MEASURE_SECS) break;
     }
     const sorted = [...pitches].sort((a, b) => a - b);
@@ -178,15 +182,7 @@ try {
     return Math.abs(measurement.median - tone) <= TONE_TOLERANCE_HZ && good * 2 > measurement.pitches.length;
   };
 
-  // The media played counts from a moment the page itself notes: the browser
-  // may have started somewhere else (a live window's join point), and a
-  // currentTime read one round trip later would take that elsewhere for
-  // media played.
-  let from = null;
-  let state = await until((s) => {
-    if (s.currentTime > 0 && from === null) from = s.currentTime;
-    return from !== null && s.currentTime - from >= playFor;
-  });
+  let state = await until((s) => s.played >= playFor);
   let waited = null;
   let heard = null;
   if (audioTrack !== null && state.errors.length === 0) {
@@ -209,11 +205,8 @@ try {
     heard = await measure(null);
     state = await read();
   }
-  const played = from === null
-    ? 0
-    : await page.evaluate(() => window.video.currentTime - (window.playedStart ?? 0));
   const result = {
-    played,
+    played: state.played,
     waited,
     tone: audioTrack !== null && heardTone(heard, audioTrack),
     currentTime: state.currentTime,
