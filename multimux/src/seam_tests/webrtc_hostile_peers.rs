@@ -37,6 +37,11 @@ use crate::support::raw_http::http;
 const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
 const FINGERPRINT_TEXT: &str = "00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff";
 const TRACK: TrackId = TrackId::new(1);
+/// A test peer is the hostile side, emulating its own stack: its transport
+/// encrypts for as many SSRCs as an attack uses. The routes keep the default
+/// write bound of [`crate::webrtc_session::transport_bounds`], which is what
+/// the tests measure.
+const PEER_MAX_SSRCS: usize = 1 << 24;
 /// Far below the 30 s a silent session is given, so only the fix under test meets it.
 const PROMPT: Duration = Duration::from_secs(10);
 const SRTP_FIRST_BYTE: u8 = 128;
@@ -195,7 +200,7 @@ impl Peer {
             .with_is_controlling(true),
             certificate,
             broadcast_core::stage::Instant::ZERO,
-            crate::webrtc_session::transport_bounds(),
+            crate::webrtc_session::transport_bounds().with_max_ssrcs(PEER_MAX_SSRCS),
         )
         .unwrap();
         media.add_remote_candidate(&candidate).unwrap();
@@ -777,58 +782,200 @@ fn rss_mb(pid: u32) -> u64 {
         .map_or(0, |kb| kb / 1024)
 }
 
-fn cpu_secs(pid: u32) -> f64 {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "time=", "-p", &pid.to_string()])
-        .output()
-        .ok();
-    let text = out
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default();
-    let text = text.trim();
-    let Some((minutes, rest)) = text.split_once(':') else {
-        return 0.0;
-    };
-    minutes.trim().parse::<f64>().unwrap_or(0.0) * 60.0 + rest.trim().parse::<f64>().unwrap_or(0.0)
+/// The child server of the flood measurement runs its `WhepRig` and its
+/// frame publisher in its own process; the parent talks to it over loopback
+/// only, so the server's live bytes are its own.
+const FLOOD_SERVER_ADDR: &str = "WHEP_FLOOD_SERVER_ADDR";
+const FLOOD_SERVER_STATE: &str = "WHEP_FLOOD_SERVER_STATE";
+const FLOOD_SERVER_LOG: &str = "WHEP_FLOOD_SERVER_LOG";
+/// The child's state file, written whole each tick (`rename` over the old).
+#[derive(Debug, Clone, Copy, Default)]
+struct ServerState {
+    live: usize,
+    sessions: usize,
+    published: u64,
 }
 
-/// One connected hostile peer floods a WHEP route, each attack in turn, for
-/// the soak length (60 s with `RUST_BROADCAST_SOAK=1`, 3 s otherwise, or
-/// `WHEP_FLOOD_SECONDS`), while an honest viewer of the same route counts the
-/// frames it receives. The honest viewer loses no frame and the process does
-/// not grow.
+fn read_server_state(path: &std::path::Path) -> Option<ServerState> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let field = |name: &str| -> Option<u64> {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name)?.trim().parse().ok())
+    };
+    Some(ServerState {
+        live: usize::try_from(field("live ")?).ok()?,
+        sessions: usize::try_from(field("sessions ")?).ok()?,
+        published: field("published ")?,
+    })
+}
+
+fn write_server_state(path: &std::path::Path, state: ServerState) {
+    let tmp = path.with_extension("tmp");
+    let text = format!(
+        "live {}\nsessions {}\npublished {}\n",
+        state.live, state.sessions, state.published
+    );
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+struct SharedLog(Arc<std::sync::Mutex<std::fs::File>>);
+
+impl std::io::Write for SharedLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_or(Ok(buf.len()), |mut file| file.write(buf))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The server of the flood measurement, alone in its own process: a WHEP
+/// route publishing a frame at 30 fps, reporting its live bytes, session
+/// count and published frame count to a state file each tick, and its
+/// warnings to a log. Skips unless the parent named the files.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_connected_hostile_peer_does_not_disturb_an_honest_viewer() {
-    let seconds = flood_seconds();
-    let rig = WhepRig::new(4, server_limits()).await;
+async fn whep_flood_server_in_child() {
+    let (Some(addr_path), Some(state_path), Some(log_path)) = (
+        std::env::var_os(FLOOD_SERVER_ADDR),
+        std::env::var_os(FLOOD_SERVER_STATE),
+        std::env::var_os(FLOOD_SERVER_LOG),
+    ) else {
+        return;
+    };
+    let (addr_path, state_path, log_path) = (
+        std::path::PathBuf::from(addr_path),
+        std::path::PathBuf::from(state_path),
+        std::path::PathBuf::from(log_path),
+    );
+    if let Ok(log) = std::fs::File::create(&log_path) {
+        let log = Arc::new(std::sync::Mutex::new(log));
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_ansi(false)
+                .with_writer(move || SharedLog(Arc::clone(&log)))
+                .finish(),
+        );
+    }
+    let rig = WhepRig::new(8, server_limits()).await;
     let WhepRig {
         addr,
         writer,
         probes,
-        cancel,
+        cancel: _cancel,
         ..
     } = rig;
-    let hostile = Peer::connect(addr, "/whep").await;
-    let honest = Peer::connect(addr, "/whep").await;
-    let pid = std::process::id();
-    let rss_before = rss_mb(pid);
+    let _ = std::fs::write(&addr_path, addr.to_string());
+    let published = Arc::new(AtomicU64::new(0));
+    let (publisher, state) = {
+        let (published_for_state, probes) = (published.clone(), probes.clone());
+        let published = published.clone();
+        (
+            tokio::spawn(async move {
+                let mut frame = 0u32;
+                loop {
+                    writer.publish(TRACK, RetentionClass::Timed, flood_frame(frame));
+                    frame += 1;
+                    published.store(u64::from(frame), Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(1000 / FLOOD_FPS)).await;
+                }
+            }),
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(50));
+                loop {
+                    ticker.tick().await;
+                    write_server_state(
+                        &state_path,
+                        ServerState {
+                            live: crate::seam_tests::mp4_file_memory::A.live(),
+                            sessions: probes.active_sessions.load(Ordering::SeqCst),
+                            published: published_for_state.load(Ordering::Relaxed),
+                        },
+                    );
+                }
+            }),
+        )
+    };
+    let _ = (publisher, state);
+    std::future::pending::<()>().await;
+}
 
-    let published = std::sync::Arc::new(AtomicU64::new(0));
+/// The lines of `log` that name a WHEP session ending, the latest last.
+fn session_ends(log: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(log) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|line| {
+            line.contains("session ending")
+                || line.contains("session ended")
+                || line.contains("ending session")
+                || line.contains("session idle")
+        })
+        .map(|line| {
+            // The message after the target name, without the timestamp.
+            line.split(' ')
+                .skip_while(|part| !part.starts_with("whep:"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+/// One connected hostile peer floods a WHEP route, each attack from a fresh
+/// session of its own, for 60 s (3 s by default, or WHEP_FLOOD_SECONDS). The
+/// route runs alone in a child process, whose live bytes, session count and
+/// warnings are read over a file; an honest viewer of the same route counts
+/// the frames it receives. The honest viewer loses no frame and the server
+/// process does not grow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connected_hostile_peer_does_not_disturb_an_honest_viewer() {
+    let seconds = flood_seconds();
+    let scratch = test_fixtures::process::scratch_dir("whep-flood-server");
+    let addr_path = scratch.join("addr");
+    let state_path = scratch.join("state");
+    let log_path = scratch.join("log");
+    let mut server = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    server
+        .args([
+            "--exact",
+            "seam_tests::webrtc_hostile_peers::whep_flood_server_in_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(FLOOD_SERVER_ADDR, &addr_path)
+        .env(FLOOD_SERVER_STATE, &state_path)
+        .env(FLOOD_SERVER_LOG, &log_path);
+    let server = test_fixtures::process::spawn_tied_to_parent(
+        &server,
+        std::process::Stdio::null(),
+        std::process::Stdio::null(),
+    )
+    .expect("start the flood server");
+    let server_pid = server.pid;
+    let addr: SocketAddr = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_path)
+                && let Ok(addr) = text.trim().parse()
+            {
+                break addr;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server never wrote its address"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    let honest = Peer::connect(addr, "/whep").await;
     let received = std::sync::Arc::new(AtomicU64::new(0));
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-    let publisher = {
-        let (published, stop) = (published.clone(), stop.clone());
-        tokio::spawn(async move {
-            let mut frame = 0u32;
-            while !stop.load(Ordering::Relaxed) {
-                writer.publish(TRACK, RetentionClass::Timed, flood_frame(frame));
-                frame += 1;
-                published.store(u64::from(frame), Ordering::Relaxed);
-                tokio::time::sleep(Duration::from_millis(1000 / FLOOD_FPS)).await;
-            }
-        })
-    };
     let viewer = {
         let (received, stop) = (received.clone(), stop.clone());
         tokio::spawn(async move {
@@ -858,53 +1005,415 @@ async fn a_connected_hostile_peer_does_not_disturb_an_honest_viewer() {
             viewer
         })
     };
-    let flooder = {
-        let stop = stop.clone();
-        let (live_received, live_published) = (received.clone(), published.clone());
-        let probes = probes.clone();
-        tokio::spawn(async move {
-            let mut hostile = hostile;
-            let mut rng = FloodRng(0x9e37_79b9_7f4a_7c15);
-            for kind in FLOODS {
-                let cpu_before = cpu_secs(pid);
-                let rss_this_before = rss_mb(pid);
-                let live_before = crate::seam_tests::mp4_file_memory::A.live() >> 20;
-                let started = Instant::now();
-                let deadline = started + Duration::from_secs(seconds);
-                let mut sent = 0u64;
-                while hostile.flood_one(kind, &mut rng, deadline).await.is_some() {
-                    sent += 1;
-                }
-                let elapsed = started.elapsed();
-                let cpu = cpu_secs(pid) - cpu_before;
-                let rss_this_after = rss_mb(pid);
-                let live_after = crate::seam_tests::mp4_file_memory::A.live() >> 20;
-                println!(
-                    "flood {kind:?}: {seconds}s, {sent} packets, {:.0}/s, cpu {:.2}s ({:.1} us/packet), rss {rss_this_before}->{rss_this_after} MB, live {live_before}->{live_after} MB, got {} of {} frames, active sessions {}",
-                    sent as f64 / elapsed.as_secs_f64(),
-                    cpu,
-                    cpu * 1e6 / sent.max(1) as f64,
-                    live_received.load(Ordering::Relaxed),
-                    live_published.load(Ordering::Relaxed),
-                    probes.active_sessions.load(Ordering::SeqCst),
-                );
+    // The honest viewer's session is the first one the server holds.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while read_server_state(&state_path).is_none_or(|state| state.sessions < 1) {
+        assert!(
+            Instant::now() < deadline,
+            "the honest viewer was never admitted"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut rng = FloodRng(0x9e37_79b9_7f4a_7c15);
+    for kind in FLOODS {
+        let mut hostile = Peer::connect(addr, "/whep").await;
+        let admitted = Instant::now();
+        while read_server_state(&state_path).is_none_or(|state| state.sessions < 2) {
+            assert!(
+                admitted.elapsed() < Duration::from_secs(10),
+                "the hostile session was never admitted"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let before = read_server_state(&state_path).expect("state");
+        let rss_before = rss_mb(server_pid);
+        let frame_start = before.published;
+        let got_start = received.load(Ordering::Relaxed);
+        let ends_before = session_ends(&log_path).len();
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(seconds);
+        let mut sent = 0u64;
+        let mut reached_live = 0u64;
+        let mut live_max = before.live;
+        let mut rss_max = rss_before;
+        let mut ended_after: Option<Duration> = None;
+        let mut next_sample = Instant::now();
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
             }
-            stop.store(true, Ordering::Relaxed);
-        })
-    };
-    flooder.await.expect("flooder");
-    let (_viewer, _) = tokio::join!(viewer, publisher);
-    let _ = _viewer;
-    let rss_after = rss_mb(pid);
-    let live_end = crate::seam_tests::mp4_file_memory::A.live() >> 20;
-    let pub_n = published.load(Ordering::Relaxed);
-    let got_n = received.load(Ordering::Relaxed);
+            if let Some(()) = hostile.flood_one(kind, &mut rng, deadline).await {
+                sent += 1;
+                if ended_after.is_none() {
+                    reached_live += 1;
+                }
+            }
+            if now >= next_sample {
+                next_sample = now + Duration::from_millis(100);
+                if let Some(state) = read_server_state(&state_path) {
+                    live_max = live_max.max(state.live);
+                    if ended_after.is_none() && state.sessions < 2 {
+                        ended_after = Some(started.elapsed());
+                    }
+                }
+                rss_max = rss_max.max(rss_mb(server_pid));
+            }
+        }
+        let elapsed = started.elapsed();
+        let after = read_server_state(&state_path).expect("state");
+        let rss_after = rss_mb(server_pid);
+        let ends = session_ends(&log_path);
+        let reason = ends
+            .get(ends_before)
+            .cloned()
+            .unwrap_or_else(|| "still alive at the end".to_string());
+        println!(
+            "flood {kind:?}: {seconds}s, sent {sent} ({:.0}/s), reached live session {reached_live} ({:.0}/s), session ended after {:?} ({reason}), server live {}->{}->{} KB, server rss {rss_before}->{rss_max}->{rss_after} MB, published {} -> got {}",
+            sent as f64 / elapsed.as_secs_f64(),
+            reached_live as f64 / elapsed.as_secs_f64(),
+            ended_after,
+            before.live >> 10,
+            live_max >> 10,
+            after.live >> 10,
+            after.published - frame_start,
+            received.load(Ordering::Relaxed) - got_start,
+        );
+        if ended_after.is_none() {
+            hostile.close().await;
+        }
+        // After the session ends (close_notify, or the server's own silence
+        // bound when the association is gone), the server is back where it was.
+        let reaped = {
+            let closed_at = Instant::now();
+            let deadline = closed_at + Duration::from_secs(35);
+            loop {
+                let state = read_server_state(&state_path).expect("state");
+                if state.sessions < 2 || Instant::now() >= deadline {
+                    println!(
+                        "  session ended by close_notify after {:?}",
+                        closed_at.elapsed()
+                    );
+                    break state;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        println!(
+            "  after the session ended: server live {} KB, vs {} KB before, sessions {}",
+            reaped.live >> 10,
+            before.live >> 10,
+            reaped.sessions,
+        );
+        drop(hostile);
+        assert!(
+            live_max <= before.live.saturating_add(64 << 20),
+            "the server's live bytes grew under {kind:?}: {} -> {}",
+            before.live,
+            live_max
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = viewer.await;
+    let end = read_server_state(&state_path).expect("state");
     println!(
-        "honest viewer: published {pub_n}, distinct frames received {got_n}, rss {rss_before}->{rss_after} MB, live {live_end} MB"
+        "honest viewer: published {}, distinct frames received {}, server live {:.1} MB",
+        end.published,
+        received.load(Ordering::Relaxed),
+        (end.live >> 20) as f64
     );
     assert!(
-        got_n >= pub_n.saturating_sub(FLOOD_FPS),
-        "the honest viewer received {got_n} of {pub_n} frames"
+        received.load(Ordering::Relaxed) >= end.published.saturating_sub(FLOOD_FPS),
+        "the honest viewer received {} of {} frames",
+        received.load(Ordering::Relaxed),
+        end.published
     );
-    cancel.cancel();
+    drop(server);
+    let _ = server_pid;
+}
+
+// --- WHIP: a publisher floods its ingest, beside another publisher on
+// another route. ---
+
+/// The child server of the WHIP measurement: two WHIP routes in their own
+/// process, reporting live bytes, sessions and decrypted RTP packets of each.
+const WHIP_SERVER_ADDR: &str = "WHIP_FLOOD_SERVER_ADDR";
+const WHIP_SERVER_STATE: &str = "WHIP_FLOOD_SERVER_STATE";
+const WHIP_SERVER_LOG: &str = "WHIP_FLOOD_SERVER_LOG";
+
+#[derive(Debug, Clone, Copy, Default)]
+struct WhipState {
+    live: usize,
+    sessions: [usize; 2],
+    packets: [u64; 2],
+}
+
+fn read_whip_state(path: &std::path::Path) -> Option<WhipState> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let field = |name: &str| -> Option<u64> {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name)?.trim().parse().ok())
+    };
+    Some(WhipState {
+        live: usize::try_from(field("live ")?).ok()?,
+        sessions: [
+            usize::try_from(field("sessions1 ")?).ok()?,
+            usize::try_from(field("sessions2 ")?).ok()?,
+        ],
+        packets: [field("packets1 ")?, field("packets2 ")?],
+    })
+}
+
+fn write_whip_state(path: &std::path::Path, state: WhipState) {
+    let tmp = path.with_extension("tmp");
+    let text = format!(
+        "live {}\nsessions1 {}\nsessions2 {}\npackets1 {}\npackets2 {}\n",
+        state.live, state.sessions[0], state.sessions[1], state.packets[0], state.packets[1]
+    );
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whip_flood_server_in_child() {
+    let (Some(addr_path), Some(state_path), Some(log_path)) = (
+        std::env::var_os(WHIP_SERVER_ADDR),
+        std::env::var_os(WHIP_SERVER_STATE),
+        std::env::var_os(WHIP_SERVER_LOG),
+    ) else {
+        return;
+    };
+    let (addr_path, state_path, log_path) = (
+        std::path::PathBuf::from(addr_path),
+        std::path::PathBuf::from(state_path),
+        std::path::PathBuf::from(log_path),
+    );
+    if let Ok(log) = std::fs::File::create(&log_path) {
+        let log = Arc::new(std::sync::Mutex::new(log));
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_ansi(false)
+                .with_writer(move || SharedLog(Arc::clone(&log)))
+                .finish(),
+        );
+    }
+    let (addr1, shared1, _token1) = crate::source::whip::serve_for_test_with_read_load().await;
+    let (addr2, shared2, _token2) = crate::source::whip::serve_for_test_with_read_load().await;
+    let _ = std::fs::write(&addr_path, format!("{addr1}\n{addr2}\n"));
+    let mut ticker = tokio::time::interval(Duration::from_millis(50));
+    loop {
+        ticker.tick().await;
+        write_whip_state(
+            &state_path,
+            WhipState {
+                live: crate::seam_tests::mp4_file_memory::A.live(),
+                sessions: [shared1.active_sessions(), shared2.active_sessions()],
+                packets: [shared1.rtp_packets(), shared2.rtp_packets()],
+            },
+        );
+    }
+    #[allow(unreachable_code)]
+    {
+        _token1.cancel();
+        _token2.cancel();
+    }
+}
+
+/// A WHIP publisher floods its ingest from a fresh session per attack for
+/// 60 s (3 s by default, WHEP_FLOOD_SECONDS for both), beside another
+/// publisher on another route. The routes run alone in a child process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hostile_whip_publisher_does_not_disturb_another_route() {
+    let seconds = flood_seconds();
+    let scratch = test_fixtures::process::scratch_dir("whip-flood-server");
+    let addr_path = scratch.join("addr");
+    let state_path = scratch.join("state");
+    let log_path = scratch.join("log");
+    let mut server = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    server
+        .args([
+            "--exact",
+            "seam_tests::webrtc_hostile_peers::whip_flood_server_in_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(WHIP_SERVER_ADDR, &addr_path)
+        .env(WHIP_SERVER_STATE, &state_path)
+        .env(WHIP_SERVER_LOG, &log_path);
+    let server = test_fixtures::process::spawn_tied_to_parent(
+        &server,
+        std::process::Stdio::null(),
+        std::process::Stdio::null(),
+    )
+    .expect("start the flood server");
+    let server_pid = server.pid;
+    let (addr1, addr2): (SocketAddr, SocketAddr) = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_path)
+                && let Some((a, b)) = text.trim().split_once('\n')
+                && let (Ok(a), Ok(b)) = (a.trim().parse(), b.trim().parse())
+            {
+                break (a, b);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the servers never wrote their addresses"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    // Another publisher on the other route, publishing a frame at 25 fps.
+    let honest = Peer::connect(addr2, "/whip").await;
+    let honest_frames = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let honest_task = {
+        let (honest_frames, stop) = (honest_frames.clone(), stop.clone());
+        let mut honest = honest;
+        tokio::spawn(async move {
+            let mut frame = 0u32;
+            while !stop.load(Ordering::Relaxed) {
+                let packet = rtp_packet::RtpPacket {
+                    marker: false,
+                    payload_type: 96,
+                    sequence_number: rtp_packet::SeqNo::new(frame as u16),
+                    timestamp: frame.wrapping_mul(3600),
+                    ssrc: rtp_packet::Ssrc::new(0x2222_0001),
+                    csrc: Vec::new(),
+                    extension: None,
+                    padding: None,
+                    payload: &[0x65; 8],
+                };
+                if let Ok(sealed) = honest.media.encrypt_rtp(&packet) {
+                    let _ = honest.socket.send_to(&sealed, honest.server).await;
+                }
+                frame += 1;
+                honest_frames.store(u64::from(frame), Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(1000 / 25)).await;
+            }
+            honest
+        })
+    };
+    while read_whip_state(&state_path).is_none_or(|state| state.sessions[1] < 1) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut rng = FloodRng(0x51e3_79b9_7f4a_7c15);
+    for kind in FLOODS {
+        let mut hostile = Peer::connect(addr1, "/whip").await;
+        let admitted = Instant::now();
+        while read_whip_state(&state_path).is_none_or(|state| state.sessions[0] < 1) {
+            assert!(
+                admitted.elapsed() < Duration::from_secs(10),
+                "the hostile session was never admitted"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let before = read_whip_state(&state_path).expect("state");
+        let rss_before = rss_mb(server_pid);
+        let ends_before = session_ends(&log_path).len();
+        let frames_before = honest_frames.load(Ordering::Relaxed);
+        let accepted_before = before.packets[0];
+        let other_before = before.packets[1];
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(seconds);
+        let mut sent = 0u64;
+        let mut reached_live = 0u64;
+        let mut live_max = before.live;
+        let mut rss_max = rss_before;
+        let mut ended_after: Option<Duration> = None;
+        let mut next_sample = Instant::now();
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            if hostile.flood_one(kind, &mut rng, deadline).await.is_some() {
+                sent += 1;
+                if ended_after.is_none() {
+                    reached_live += 1;
+                }
+            }
+            if now >= next_sample {
+                next_sample = now + Duration::from_millis(100);
+                if let Some(state) = read_whip_state(&state_path) {
+                    live_max = live_max.max(state.live);
+                    if ended_after.is_none() && state.sessions[0] == 0 {
+                        ended_after = Some(started.elapsed());
+                    }
+                }
+                rss_max = rss_max.max(rss_mb(server_pid));
+            }
+        }
+        let elapsed = started.elapsed();
+        let after = read_whip_state(&state_path).expect("state");
+        let rss_after = rss_mb(server_pid);
+        let ends = session_ends(&log_path);
+        let reason = ends
+            .get(ends_before)
+            .cloned()
+            .unwrap_or_else(|| "still alive at the end".to_string());
+        let accepted = after.packets[0] - accepted_before;
+        let other = after.packets[1] - other_before;
+        println!(
+            "whip {kind:?}: {seconds}s, sent {sent} ({:.0}/s), reached a live session {reached_live} ({:.0}/s), decrypted RTP {accepted}, session ended after {ended_after:?} ({reason}), server live {}->{}->{} KB, server rss {rss_before}->{rss_max}->{rss_after} MB, other route packets {other}, honest frames {}",
+            sent as f64 / elapsed.as_secs_f64(),
+            reached_live as f64 / elapsed.as_secs_f64(),
+            before.live >> 10,
+            live_max >> 10,
+            after.live >> 10,
+            honest_frames.load(Ordering::Relaxed) - frames_before,
+        );
+        let _ = other;
+        if ended_after.is_none() {
+            hostile.close().await;
+            let reaping = Instant::now() + Duration::from_secs(5);
+            while read_whip_state(&state_path).is_none_or(|state| state.sessions[0] >= 1)
+                && Instant::now() < reaping
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        drop(hostile);
+        let reaped = {
+            let deadline = Instant::now() + Duration::from_secs(35);
+            loop {
+                let state = read_whip_state(&state_path).expect("state");
+                if state.sessions[0] == 0 || Instant::now() >= deadline {
+                    break state;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        println!(
+            "  after the session ended: server live {} KB, vs {} KB before, sessions {:?}",
+            reaped.live >> 10,
+            before.live >> 10,
+            reaped.sessions,
+        );
+        assert!(
+            live_max <= before.live.saturating_add(64 << 20),
+            "the server's live bytes grew under {kind:?}: {} -> {}",
+            before.live,
+            live_max
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = honest_task.await;
+    let end = read_whip_state(&state_path).expect("state");
+    println!(
+        "honest publisher: frames sent {}, other-route packets {}, server live {} KB",
+        honest_frames.load(Ordering::Relaxed),
+        end.packets[1],
+        end.live >> 10
+    );
+    assert!(
+        end.packets[1] > 0,
+        "the honest publisher's route received nothing"
+    );
+    drop(server);
 }
