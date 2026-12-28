@@ -1,8 +1,9 @@
 //! Per-stream state: the chunk plan, the fetch cursor and the synthesized init.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::MICROS_PER_SEC;
@@ -53,6 +54,8 @@ pub(crate) struct Stream {
     pub(crate) stalled: bool,
     /// A discontinuity has been put out since its last sample.
     pub(crate) cut: bool,
+    /// The last decode time put out on each local track this stream played.
+    last_dts: HashMap<TrackId, i64>,
     /// What the last refreshed list was to this stream.
     pub(crate) listed: Listed,
     /// The restarts of the presentation this stream has followed.
@@ -85,6 +88,7 @@ impl Stream {
             window: Window::default(),
             stalled: false,
             cut: false,
+            last_dts: HashMap::new(),
             listed: Listed::Current,
             restarts: 0,
             damage: Vec::new(),
@@ -244,9 +248,10 @@ impl Stream {
         if segment.damaged {
             return Err(FragmentFault::Demux);
         }
-        let desired = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time());
-        let desired = i64::try_from(desired).map_err(|_| FragmentFault::TimeOutOfRange)?;
+        let listed = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time());
+        let listed = i64::try_from(listed).map_err(|_| FragmentFault::TimeOutOfRange)?;
         let mut out = Vec::new();
+        let mut repaired = false;
         for track in segment
             .tracks
             .into_iter()
@@ -259,18 +264,45 @@ impl Stream {
             else {
                 continue;
             };
+            let mut desired = listed;
+            if self
+                .last_dts
+                .get(&local)
+                .is_some_and(|&last| desired <= last)
+            {
+                desired = self
+                    .last_dts
+                    .get(&local)
+                    .and_then(|last| last.checked_add(1))
+                    .ok_or(FragmentFault::TimeOutOfRange)?;
+                repaired = true;
+            }
             let offset = desired
                 .checked_sub(first_dts)
                 .ok_or(FragmentFault::TimeOutOfRange)?;
+            let mut last = self.last_dts.get(&local).copied();
             for mut sample in track.samples {
                 if let Some(t) = sample.timing.as_mut() {
                     let dts = t.dts();
                     let current = dts.unwrap_or(0);
                     let shifted = shift(dts, offset)?.unwrap_or(current);
+                    if let Some(dts) = dts {
+                        last = Some(last.map_or(dts, |at| at.max(dts)));
+                    }
                     t.shift(shifted - current);
                 }
                 out.push(sample);
             }
+            if let Some(last) = last {
+                self.last_dts.insert(local, last);
+            }
+        }
+        if repaired {
+            self.damage.push(Damage::new(
+                DamageKind::TimelineRepaired,
+                Severity::Degraded,
+                "Smooth tfxd",
+            ));
         }
         Ok(out)
     }
