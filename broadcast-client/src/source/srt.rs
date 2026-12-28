@@ -163,51 +163,45 @@ impl SrtCaller {
     }
 
     /// The host has connected a socket: open the caller link on it.
-    pub(crate) fn on_connected(&mut self, now_us: u64) -> Result<(), srt_runtime::Error> {
+    pub(crate) fn on_connected(&mut self, now: Instant) -> Result<(), srt_runtime::Error> {
         if self.link.is_some() {
             return Ok(());
         }
         let params = self.params()?;
         let mut link = Box::new(CallerLink::new(&params, self.seed(), self.attempt)?);
-        let now = Instant::from_micros(now_us);
         link.connect(now)?;
         link.flush(now, &mut self.out.sends);
         self.link = Some(link);
         Ok(())
     }
 
-    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now_us: u64) {
+    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) {
         self.stats.datagrams = self.stats.datagrams.saturating_add(1);
         let Some(link) = self.link.as_mut() else {
             return;
         };
-        let now = Instant::from_micros(now_us);
         let delivered = link.on_datagram(bytes, now);
         link.flush(now, &mut self.out.sends);
         self.collect(delivered);
     }
 
-    pub(crate) fn poll(&mut self, now_us: u64) {
+    pub(crate) fn poll(&mut self, now: Instant) {
         let Some(link) = self.link.as_mut() else {
             return;
         };
-        let now = Instant::from_micros(now_us);
         let delivered = link.poll(now);
         link.flush(now, &mut self.out.sends);
         self.collect(delivered);
     }
 
-    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Instant> {
+    pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         let link = self.link.as_ref()?;
-        link.next_deadline(Instant::from_micros(now_us))
+        link.next_deadline(now)
     }
 
     /// The `SHUTDOWN` datagram telling the peer this side is leaving, once the connection is up.
-    pub(crate) fn shutdown_datagram(&self, now_us: u64) -> Option<Vec<u8>> {
-        self.link
-            .as_ref()?
-            .link()?
-            .shutdown_datagram(Instant::from_micros(now_us))
+    pub(crate) fn shutdown_datagram(&self, now: Instant) -> Option<Vec<u8>> {
+        self.link.as_ref()?.link()?.shutdown_datagram(now)
     }
 
     /// Translate what the link delivered into the caller's own vocabulary.

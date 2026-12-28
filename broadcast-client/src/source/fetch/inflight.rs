@@ -36,17 +36,17 @@ pub(crate) trait PurposeKind: Copy {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Timeouts {
-    pub(crate) manifest_us: u64,
-    pub(crate) segment_us: u64,
-    pub(crate) aux_us: u64,
+    pub(crate) manifest: Duration,
+    pub(crate) segment: Duration,
+    pub(crate) aux: Duration,
 }
 
 impl Timeouts {
-    fn of(&self, class: TimeoutClass) -> u64 {
+    fn of(&self, class: TimeoutClass) -> Duration {
         match class {
-            TimeoutClass::Manifest => self.manifest_us,
-            TimeoutClass::Segment => self.segment_us,
-            TimeoutClass::Aux => self.aux_us,
+            TimeoutClass::Manifest => self.manifest,
+            TimeoutClass::Segment => self.segment,
+            TimeoutClass::Aux => self.aux,
         }
     }
 }
@@ -60,8 +60,8 @@ pub(crate) struct Req<P, X> {
     pub(crate) authed: bool,
     pub(crate) stale_replayed: bool,
     pub(crate) lease: Option<ConnLease>,
-    pub(crate) started_us: u64,
-    pub(crate) last_activity_us: u64,
+    pub(crate) started: Instant,
+    pub(crate) last_activity: Instant,
     pub(crate) responded_ok: bool,
     pub(crate) basis: Option<Basis>,
     pub(crate) resume_from: Option<u64>,
@@ -87,8 +87,8 @@ impl<P: PurposeKind, X> Req<P, X> {
             authed: false,
             stale_replayed: false,
             lease: None,
-            started_us: 0,
-            last_activity_us: 0,
+            started: Instant::ZERO,
+            last_activity: Instant::ZERO,
             responded_ok: false,
             basis: None,
             resume_from: None,
@@ -97,8 +97,8 @@ impl<P: PurposeKind, X> Req<P, X> {
         }
     }
 
-    fn deadline(&self, timeouts: &Timeouts) -> Option<u64> {
-        self.started_us
+    fn deadline(&self, timeouts: &Timeouts) -> Option<Instant> {
+        self.started
             .checked_add(timeouts.of(self.purpose.timeout_class()))
     }
 }
@@ -112,11 +112,11 @@ pub(crate) struct InFlight<P, X> {
 }
 
 impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
-    pub(crate) fn new(timeouts: Timeouts, inactivity_us: u64, conn_alloc: ConnAlloc) -> Self {
+    pub(crate) fn new(timeouts: Timeouts, inactivity: Duration, conn_alloc: ConnAlloc) -> Self {
         Self {
             reqs: HashMap::new(),
             deadlines: Deadlines::new(),
-            inactivity: Inactivity::new(inactivity_us),
+            inactivity: Inactivity::new(inactivity),
             conn_alloc,
             timeouts,
         }
@@ -127,11 +127,11 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         mut req: Req<P, X>,
         mut headers: Vec<(alloc::string::String, alloc::string::String)>,
         method: http::Method,
-        now: u64,
+        now: Instant,
         actions: &mut VecDeque<Action>,
     ) {
-        req.started_us = now;
-        req.last_activity_us = now;
+        req.started = now;
+        req.last_activity = now;
         req.responded_ok = false;
         let resume = req
             .resume_from
@@ -159,12 +159,12 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         });
         let deadline = now.checked_add(timeout);
         if let Some(deadline) = deadline {
-            actions.push_back(Action::WakeAt(Instant::from_micros(deadline)));
+            actions.push_back(Action::WakeAt(deadline));
         }
         if req.purpose.is_media()
             && let Some(at) = self.inactivity.arm(conn, now)
         {
-            actions.push_back(Action::WakeAt(Instant::from_micros(at)));
+            actions.push_back(Action::WakeAt(at));
         }
         self.reqs.insert(conn, req);
         if let Some(deadline) = deadline {
@@ -180,12 +180,12 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         self.inactivity.compact(|| {
             reqs.iter()
                 .filter(|(_, r)| r.purpose.is_media())
-                .map(|(conn, r)| (*conn, r.last_activity_us))
+                .map(|(conn, r)| (*conn, r.last_activity))
                 .collect()
         });
     }
 
-    pub(crate) fn overdue(&mut self, now: u64) -> Vec<ConnId> {
+    pub(crate) fn overdue(&mut self, now: Instant) -> Vec<ConnId> {
         let reqs = &self.reqs;
         let timeouts = &self.timeouts;
         self.deadlines.expire(now, |conn, deadline| {
@@ -194,10 +194,10 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         })
     }
 
-    pub(crate) fn inactive(&mut self, now: u64) -> Expired {
+    pub(crate) fn inactive(&mut self, now: Instant) -> Expired {
         let reqs = &self.reqs;
         self.inactivity
-            .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity_us))
+            .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity))
     }
 
     /// The body bytes received so far of the requests `is_segment` names; `None` when none of them
@@ -220,7 +220,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         &mut self,
         conn: ConnId,
         bytes: &[u8],
-        now: u64,
+        now: Instant,
         refused_captures: &mut BTreeMap<ConnId, RefusedCapture>,
         oversize_reported: &mut BTreeSet<&'static str>,
         out: Outbox<'_>,
@@ -239,7 +239,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         if !req.responded_ok || bytes.is_empty() {
             return None;
         }
-        req.last_activity_us = now;
+        req.last_activity = now;
         let field = req.purpose.oversize_field();
         if req.body.push(bytes).is_ok() {
             return None;
@@ -259,12 +259,12 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
 
     pub(crate) fn stalled_conns(
         &mut self,
-        now: u64,
+        now: Instant,
         actions: &mut VecDeque<Action>,
     ) -> Vec<ConnId> {
         let expired = self.inactive(now);
         for at in expired.wakes {
-            actions.push_back(Action::WakeAt(Instant::from_micros(at)));
+            actions.push_back(Action::WakeAt(at));
         }
         expired.stalled
     }
@@ -460,16 +460,21 @@ mod tests {
 
     fn timeouts() -> Timeouts {
         Timeouts {
-            manifest_us: 1_000,
-            segment_us: 1_000,
-            aux_us: 1_000,
+            manifest: Duration::from_micros(1_000),
+            segment: Duration::from_micros(1_000),
+            aux: Duration::from_micros(1_000),
         }
+    }
+
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
     }
 
     #[test]
     fn the_request_action_carries_the_method_it_was_started_with() {
         for method in [http::Method::GET, http::Method::HEAD, http::Method::POST] {
-            let mut flight = InFlight::<Kind, ()>::new(timeouts(), 100, ConnAlloc::new());
+            let mut flight =
+                InFlight::<Kind, ()>::new(timeouts(), Duration::from_micros(100), ConnAlloc::new());
             let mut actions = VecDeque::new();
             let req = Req::new(
                 Kind::Segment,
@@ -478,7 +483,7 @@ mod tests {
                 16,
                 (),
             );
-            flight.start(req, Vec::new(), method.clone(), 0, &mut actions);
+            flight.start(req, Vec::new(), method.clone(), at(0), &mut actions);
             let sent = actions.iter().find_map(|action| match action {
                 Action::HttpRequest { method, .. } => Some(method.clone()),
                 _ => None,
@@ -489,7 +494,8 @@ mod tests {
 
     #[test]
     fn clear_forgets_every_request_and_its_inactivity() {
-        let mut flight = InFlight::<Kind, ()>::new(timeouts(), 100, ConnAlloc::new());
+        let mut flight =
+            InFlight::<Kind, ()>::new(timeouts(), Duration::from_micros(100), ConnAlloc::new());
         let mut actions = VecDeque::new();
         let req = Req::new(
             Kind::Segment,
@@ -498,14 +504,14 @@ mod tests {
             16,
             (),
         );
-        flight.start(req, Vec::new(), http::Method::GET, 0, &mut actions);
+        flight.start(req, Vec::new(), http::Method::GET, at(0), &mut actions);
         let conn = *flight.reqs.keys().next().expect("a started request");
         assert_eq!(flight.reqs.len(), 1);
         flight.clear();
         assert!(flight.reqs.is_empty(), "the request is gone");
         assert_eq!(flight.deadlines.len(), 0, "its deadline is gone");
         assert_eq!(
-            flight.inactive(10_000),
+            flight.inactive(at(10_000)),
             Expired::default(),
             "nothing has a deadline to stall"
         );
@@ -517,7 +523,7 @@ mod tests {
                 .on_data(
                     conn,
                     b"late",
-                    10_000,
+                    at(10_000),
                     &mut refused,
                     &mut reported,
                     Outbox {

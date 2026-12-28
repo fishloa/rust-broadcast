@@ -376,11 +376,12 @@ mod tests {
         }
         assert!(q.len() <= TINY_CAP, "len {}", q.len());
         let events = drain(&mut q);
-        assert_eq!(
-            events.last(),
-            Some(&Event::Status(Status::Stalled {
-                stalled: StdDuration::from_secs(9_999),
-            })),
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::Status(Status::Stalled { stalled }))
+                    if *stalled == StdDuration::from_secs(9_999)
+            ),
             "the latest status survives"
         );
     }
@@ -393,7 +394,10 @@ mod tests {
             q.push_back(sample_event(n, Some(JoinDecision::Keep)));
         }
         let events = drain(&mut q);
-        assert_eq!(events.first(), Some(&Event::Discontinuity), "{events:?}");
+        assert!(
+            matches!(events.first(), Some(Event::Discontinuity)),
+            "{events:?}"
+        );
         let pts: Vec<i64> = events.iter().filter_map(pts_of).collect();
         assert_eq!(pts, vec![2, 3], "newest samples kept in order");
         assert!(q.dropped() >= 2);
@@ -423,13 +427,16 @@ mod tests {
         for n in 0..4 {
             q.push_back(sample_event(n, None));
         }
-        assert_eq!(q.pop_front(), Some(Event::Discontinuity));
+        assert!(matches!(q.pop_front(), Some(Event::Discontinuity)));
         q.pop_front();
         for n in 4..7 {
             q.push_back(sample_event(n, None));
         }
         let events = drain(&mut q);
-        assert_eq!(events.first(), Some(&Event::Discontinuity), "{events:?}");
+        assert!(
+            matches!(events.first(), Some(Event::Discontinuity)),
+            "{events:?}"
+        );
         assert_eq!(discontinuities(&events), 1);
     }
 
@@ -479,7 +486,11 @@ mod tests {
             events.iter().any(|e| matches!(e, Event::Tracks(_))),
             "an undroppable kept event survives the ceiling"
         );
-        assert!(events.contains(&Event::Status(Status::Ended)));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Status(Status::Ended)))
+        );
     }
 
     #[test]
@@ -509,7 +520,12 @@ mod tests {
             q.push_back(sample_event(n, None));
         }
         let events = drain(&mut q);
-        assert!(events.contains(&Event::Status(Status::Ended)), "{events:?}");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Status(Status::Ended))),
+            "{events:?}"
+        );
     }
 
     #[test]
@@ -602,9 +618,11 @@ mod tests {
             .filter(|e| matches!(e, Event::Starved(_)))
             .collect();
         assert!(notices.len() <= TINY_CAP, "{events:?}");
-        assert_eq!(
-            notices.last().copied(),
-            Some(&Event::Starved(StarveKind::NoData)),
+        assert!(
+            matches!(
+                notices.last().copied(),
+                Some(Event::Starved(StarveKind::NoData))
+            ),
             "the latest notice survives"
         );
     }
@@ -642,7 +660,9 @@ mod tests {
         }
         let events = drain(&mut q);
         assert!(
-            events.contains(&Event::Starved(StarveKind::NoData)),
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Starved(StarveKind::NoData))),
             "the only starved notice was dropped: {events:?}"
         );
         assert!(q.dropped() > 0, "samples were dropped");
