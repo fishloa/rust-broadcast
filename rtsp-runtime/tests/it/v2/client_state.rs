@@ -172,7 +172,7 @@ fn every_request_in_every_state() {
             };
             assert_eq!((refusal.status().code(), told), (status, state), "{case}");
             assert_eq!(host.actions(), [], "{case}: nothing is sent");
-            assert_eq!(host.events(), [], "{case}");
+            assert!(host.events().is_empty(), "{case}");
             continue;
         }
         made.unwrap_or_else(|error| panic!("{case}: {error}"));
@@ -258,7 +258,7 @@ fn a_redirection_and_a_454_end_the_session() {
                 assert_eq!(left[0].uri, expected.as_str());
                 assert_eq!(left[0].header("Session"), Some(ID));
                 host.answer(left[0].cseq(), 200, "");
-                assert_eq!(host.events(), [], "nobody asked for that TEARDOWN");
+                assert!(host.events().is_empty(), "nobody asked for that TEARDOWN");
             } else {
                 assert_eq!(left, []);
             }

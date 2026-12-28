@@ -818,3 +818,188 @@ fn answers_out_of_order_twice_or_to_nothing_do_not_disturb_the_pull() {
     assert!(player.samples() > 0);
     assert!(player.errors().is_empty(), "{:?}", player.errors());
 }
+
+/// What a player's actions and events come to, with the payloads of the sends reduced to the
+/// method and the samples and the version notices left out: the same for RTSP 1.0 and 2.0.
+fn shape(player: &Player) -> (Vec<String>, Vec<String>) {
+    let actions = player
+        .actions
+        .iter()
+        .map(|action| match action {
+            broadcast_client::Action::Send { bytes, .. } => {
+                let text = String::from_utf8_lossy(bytes);
+                format!("Send {}", text.split_whitespace().next().unwrap_or(""))
+            }
+            broadcast_client::Action::Close { .. } => "Close".to_owned(),
+            broadcast_client::Action::TcpConnect { .. } => "TcpConnect".to_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    let events = player
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Sample { .. } | Event::RtspVersion(_) => None,
+            other => Some(format!("{other:?}")),
+        })
+        .collect();
+    (actions, events)
+}
+
+/// The host says the connection ended: the source answers as it does on main (the 1.0 source,
+/// unchanged): no `Close` is asked for the connection the host closed, and the phase of the
+/// source is as it was. The same exact actions and events for both versions, playing, waiting
+/// for credentials and part way through a setup.
+#[test]
+fn a_connection_ended_by_the_host_is_handled_as_on_main() {
+    let (sdp, frames) = fixture();
+    type Scenario = fn(&mut Player, &mut dyn FnMut(&Request) -> Reply, &str, &[Vec<u8>]);
+    let scenarios: [(&str, Scenario); 3] = [
+        ("playing", |player, server, _, frames| {
+            player.play(&frames[..100], server);
+            assert!(player.samples() > 0, "playing");
+        }),
+        ("waiting for credentials", |player, server, _, _| {
+            player.run(2 * SEC, server);
+            assert!(matches!(
+                player.events.last(),
+                Some(Event::Status(Status::WaitingForCredentials))
+            ));
+        }),
+        ("during a setup", |player, server, _, _| {
+            player.run(2 * SEC, server);
+            assert_eq!(player.count("SETUP"), 1, "{:?}", player.log.len());
+        }),
+    ];
+    for (name, scenario) in scenarios {
+        let mut shapes = Vec::new();
+        for config in [quiet_config(), only()] {
+            let mut server = |r: &Request| -> Reply {
+                let version = if r.is_2_0() { V2 } else { V1 };
+                match name {
+                    "waiting for credentials" => {
+                        if r.header("Authorization").is_none()
+                            && (r.is("DESCRIBE") || r.is("OPTIONS"))
+                        {
+                            return status(version, 401, r, DIGEST).into();
+                        }
+                        Reply::default()
+                    }
+                    "during a setup" => {
+                        if r.is("SETUP") {
+                            Reply::default()
+                        } else {
+                            ok(version, r, &sdp).into()
+                        }
+                    }
+                    _ => Reply::from(ok(version, r, &sdp)),
+                }
+            };
+            let mut player = Player::new(config, URL);
+            scenario(&mut player, &mut server, &sdp, &frames);
+            player.actions.clear();
+            player.events.clear();
+            player.server_closes();
+            player.drain(&mut server);
+            shapes.push(shape(&player));
+        }
+        assert_eq!(shapes[1], shapes[0], "{name}: 2.0 as 1.0");
+        let (actions, _) = &shapes[1];
+        assert!(
+            actions.iter().all(|action| action != "Close"),
+            "{name}: no Close for the connection the host closed: {actions:?}"
+        );
+    }
+}
+
+/// A failure in `on_data` (bytes the client cannot parse) ends the connection as on main: it is
+/// closed and the backoff starts, also while the source waits for credentials (where an end of
+/// the connection otherwise waits for them). The same actions and events for both versions.
+#[test]
+fn a_failure_in_on_data_ends_the_connection_as_on_main() {
+    let (sdp, frames) = fixture();
+    for waiting_credentials in [false, true] {
+        let mut shapes = Vec::new();
+        for config in [quiet_config(), only()] {
+            let mut server = |r: &Request| -> Reply {
+                let version = if r.is_2_0() { V2 } else { V1 };
+                if waiting_credentials && r.header("Authorization").is_none() {
+                    return status(version, 401, r, DIGEST).into();
+                }
+                Reply::from(ok(version, r, &sdp))
+            };
+            let mut player = Player::new(config, URL);
+            if waiting_credentials {
+                player.run(2 * SEC, &mut server);
+                assert!(matches!(
+                    player.events.last(),
+                    Some(Event::Status(Status::WaitingForCredentials))
+                ));
+            } else {
+                player.play(&frames[..100], &mut server);
+                assert!(player.samples() > 0);
+            }
+            player.actions.clear();
+            player.events.clear();
+            player.give(b"RTSP/9.9 OK\r\n\r\nzzzzzz\r\n\r\n");
+            player.drain(&mut server);
+            shapes.push(shape(&player));
+        }
+        let what = if waiting_credentials {
+            "waiting for credentials"
+        } else {
+            "playing"
+        };
+        assert_eq!(shapes[1], shapes[0], "{what}: 2.0 as 1.0");
+        let (actions, events) = &shapes[1];
+        assert!(
+            actions.iter().any(|action| action == "Close"),
+            "{what}: the connection is closed: {actions:?}"
+        );
+        assert!(
+            events
+                .last()
+                .is_some_and(|event| event.starts_with("Status(Reconnecting")),
+            "{what}: the backoff starts: {events:?}"
+        );
+    }
+}
+
+/// A response time that runs out on a keep-alive ends the connection as on main: the connection
+/// is dropped, the backoff starts and a new connection is made.
+#[test]
+fn a_response_time_that_runs_out_drops_the_connection_as_on_main() {
+    let (sdp, frames) = fixture();
+    let mut short = settings();
+    short.timings = short
+        .timings
+        .with_response_timeout(std::time::Duration::from_secs(1));
+    let config = quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(short));
+    let mut server = |r: &Request| Reply::from(ok(V2, r, &sdp));
+    let mut player = Player::new(config, URL);
+    player.play(&frames[..100], &mut server);
+    assert!(player.samples() > 0);
+    player.actions.clear();
+    player.events.clear();
+    // The keep-alive goes out at half the session timeout, 30 s, and is not answered; one second
+    // later the response time is over.
+    player.run(32 * SEC, &mut |_: &Request| Reply::default());
+    let (actions, events) = shape(&player);
+    assert!(
+        actions.iter().any(|action| action == "Close"),
+        "the connection is closed: {actions:?}"
+    );
+    assert!(
+        events
+            .last()
+            .is_some_and(|event| event.starts_with("Status(Reconnecting")),
+        "the backoff starts: {events:?}"
+    );
+    let after_timeout = player.connects.len();
+    player.run(10 * SEC, &mut server);
+    assert!(
+        player.connects.len() > after_timeout,
+        "a new connection is made: {:?}",
+        player.connects
+    );
+}

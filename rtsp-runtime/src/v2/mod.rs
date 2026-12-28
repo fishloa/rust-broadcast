@@ -49,7 +49,14 @@
 //! | has a connection, or lost it | [`Client::on_connected`], [`Client::on_closed`] |
 //! | received bytes, in pieces of any size | [`Client::on_data`] |
 //! | reached [`Client::next_deadline`] | [`Client::on_deadline`] |
-//! | after any of these, and after a request | [`Client::poll`] until it is `None`, writing each [`Action::Write`]; [`Client::next_event`] likewise |
+//! | after any of these, and after a request | [`Client::poll`] until it is `None`, writing each [`Action::Send`]; [`Client::next_event`] likewise |
+//!
+//! [`Client`] is an engine of the contract of `docs/ENGINES.md`: it implements
+//! [`broadcast_net::connection::Connection`]. `on_data` returns an `Err` only for a mistake of the
+//! host (no connection); what the server, the network, the time or the damage policy does ends the
+//! connection as one [`Event::Disconnected`], the last event of that connection, and `on_closed` and
+//! `on_deadline` return nothing. `poll(now)` takes the clock: the answer timer of a request starts
+//! when the host takes it to write (§10.4).
 //!
 //! A host that stops at [`Action::Close`] has missed nothing, because it comes after the last event.
 //! An [`Event`] takes 64 bytes, and an empty `$` frame four on the wire, so a server can make the host
@@ -79,7 +86,7 @@
 //! let now = Instant::from_millis(0);
 //! client.on_connected(Security::Plain, now)?;
 //! let request = client.describe(&url, DescribeRequest::new(), now)?;
-//! let Some(Action::Write(bytes)) = client.poll() else { panic!("a request to write") };
+//! let Some(Action::Send(bytes)) = client.poll(now) else { panic!("a request to write") };
 //! assert!(bytes.starts_with(b"DESCRIBE rtsp://example.com/movie RTSP/2.0\r\n"));
 //!
 //! client.on_data(b"RTSP/2.0 404 Not Found\r\nCSeq: 0\r\n\r\n", now)?;
@@ -184,7 +191,7 @@
 //!   that is no header, a `Content-Length` that is repeated or no plain number) is answered with 400
 //!   and is the last of its connection.
 //! - Every [`Rtsp2ServerLimits`] cap is the caller's. Three things are the host's: to do what
-//!   [`ServerAction::StopReading`] says; to bound what waits to be written to a client and drop one
+//!   [`ServerAction::PauseRead`] says; to bound what waits to be written to a client and drop one
 //!   that does not read; and to let an answer that `respond` refuses cost one request, not the server.
 //!   `examples/v2_server.rs` does all three.
 //! - A client can leave every request of the server unanswered. That costs it the session after a
@@ -210,7 +217,7 @@
 //! };
 //! assert_eq!(uri.path(), "/movie");
 //! server.respond(request, DescribeAnswer::new("application/sdp", "v=0\r\n")?, now)?;
-//! let Some(ServerAction::Write { connection, bytes, .. }) = server.poll(now) else {
+//! let Some((connection, ServerAction::Send(bytes))) = server.poll(now) else {
 //!     panic!("an answer to write")
 //! };
 //! assert_eq!(connection, viewer);
@@ -360,7 +367,8 @@ pub use parameters::{
     TextParameter, TextParameters,
 };
 pub use probe::{
-    NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome, V1Cause,
+    Event as ProbeEvent, NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome,
+    V1Cause,
 };
 pub use range::{
     AcceptRanges, ExtensionRange, Interval, NptPosition, NptTime, RangeFormat, SmpteRange,

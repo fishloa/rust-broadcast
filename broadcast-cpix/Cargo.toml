@@ -16,15 +16,15 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-aes = { version = "0.8", default-features = false }
+aes = { version = "0.9", default-features = false }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std", "xml", "base64"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false, features = ["std"] }
-cipher = { version = "0.4", default-features = false, features = ["block-padding"] }
-cbc = { version = "0.1", default-features = false, features = ["alloc", "block-padding"] }
-hmac = { version = "0.12", default-features = false }
+cipher = { version = "0.5", default-features = false, features = ["block-padding"] }
+cbc = { version = "0.2", default-features = false, features = ["alloc", "block-padding"] }
+hmac = { version = "0.13", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std"] }
 quick-xml = { workspace = true }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 subtle = { version = "2", default-features = false }
 thiserror = { version = "2", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }

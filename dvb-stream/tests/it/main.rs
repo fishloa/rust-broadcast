@@ -1,3 +1,4 @@
+mod attacks;
 mod differential;
 mod error_and_datagram;
 mod golden_events;
