@@ -1,6 +1,6 @@
 //! Per-stream state: the chunk plan, the fetch cursor and the synthesized init.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
@@ -54,8 +54,6 @@ pub(crate) struct Stream {
     pub(crate) stalled: bool,
     /// A discontinuity has been put out since its last sample.
     pub(crate) cut: bool,
-    /// The last decode time put out on each local track this stream played.
-    last_dts: HashMap<TrackId, i64>,
     /// What the last refreshed list was to this stream.
     pub(crate) listed: Listed,
     /// The restarts of the presentation this stream has followed.
@@ -88,7 +86,6 @@ impl Stream {
             window: Window::default(),
             stalled: false,
             cut: false,
-            last_dts: HashMap::new(),
             listed: Listed::Current,
             restarts: 0,
             damage: Vec::new(),
@@ -230,8 +227,15 @@ impl Stream {
     }
 
     /// Feed one fragment body to this stream's demux stage and return its
-    /// samples rebased so the fragment starts at its `tfxd` time, or at `start`
-    /// when it carries none.
+    /// samples rebased so the fragment starts at the time the manifest lists
+    /// for it (`start`, its `c@t`).
+    ///
+    /// The manifest's `c@t` and the fragment's `tfxd` (MS-SSTR 2.2.4.4,
+    /// `private/specs-verified/microsoft/isobmff/ms-sstr-tfxd-tfrf.md`) both
+    /// state the absolute time of the fragment's first sample. When they
+    /// differ the manifest is believed: the fragment starts at `start`, and a
+    /// `tfxd` that names another time is reported as `TimelineRepaired`. A
+    /// fragment with a relative `tfdt` is rebased the same way.
     pub(crate) fn fragment_samples(
         &mut self,
         body: &[u8],
@@ -248,10 +252,12 @@ impl Stream {
         if segment.damaged {
             return Err(FragmentFault::Demux);
         }
-        let listed = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time());
-        let listed = i64::try_from(listed).map_err(|_| FragmentFault::TimeOutOfRange)?;
+        let listed = i64::try_from(start).map_err(|_| FragmentFault::TimeOutOfRange)?;
+        let stated = fragment_tfxd(body)
+            .map(|t| i64::try_from(t.fragment_absolute_time()))
+            .transpose()
+            .map_err(|_| FragmentFault::TimeOutOfRange)?;
         let mut out = Vec::new();
-        let mut repaired = false;
         for track in segment
             .tracks
             .into_iter()
@@ -264,40 +270,20 @@ impl Stream {
             else {
                 continue;
             };
-            let mut desired = listed;
-            if self
-                .last_dts
-                .get(&local)
-                .is_some_and(|&last| desired <= last)
-            {
-                desired = self
-                    .last_dts
-                    .get(&local)
-                    .and_then(|last| last.checked_add(1))
-                    .ok_or(FragmentFault::TimeOutOfRange)?;
-                repaired = true;
-            }
-            let offset = desired
+            let offset = listed
                 .checked_sub(first_dts)
                 .ok_or(FragmentFault::TimeOutOfRange)?;
-            let mut last = self.last_dts.get(&local).copied();
             for mut sample in track.samples {
                 if let Some(t) = sample.timing.as_mut() {
                     let dts = t.dts();
                     let current = dts.unwrap_or(0);
                     let shifted = shift(dts, offset)?.unwrap_or(current);
-                    if let Some(dts) = dts {
-                        last = Some(last.map_or(dts, |at| at.max(dts)));
-                    }
                     t.shift(shifted - current);
                 }
                 out.push(sample);
             }
-            if let Some(last) = last {
-                self.last_dts.insert(local, last);
-            }
         }
-        if repaired {
+        if stated.is_some_and(|tfxd| tfxd != listed) {
             self.damage.push(Damage::new(
                 DamageKind::TimelineRepaired,
                 Severity::Degraded,
