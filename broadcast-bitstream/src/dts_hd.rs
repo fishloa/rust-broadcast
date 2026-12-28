@@ -491,6 +491,7 @@ impl DtsHdExtensionSubstream {
                 .push(r.read_bits(bits4_exss_fsize as usize, "nuAssetFsize")? as u32 + 1);
         }
         for _ in 0..out.num_assets {
+            let asset_start = r.bit_position();
             let asset = DtsHdAsset::parse(
                 &mut r,
                 out.static_fields_present,
@@ -499,6 +500,15 @@ impl DtsHdExtensionSubstream {
                 bits4_exss_fsize,
                 out.mix_out_ch_mask.as_slice(),
             )?;
+            let asset_end = asset_start + usize::from(asset.asset_descript_fsize) * BITS_PER_BYTE;
+            if r.bit_position() > asset_end {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "nuAssetDescriptFsize",
+                    u64::from(asset.asset_descript_fsize),
+                    "the descriptor fields run past its declared size",
+                )));
+            }
+            r.seek(asset_end);
             out.assets.push(asset);
         }
         let mut bc_core_present = Vec::new();
@@ -1162,13 +1172,34 @@ mod tests {
     /// A synthetic extension substream header (Table 7-2, pages 96-97) with one
     /// 96 kHz / 24-bit / 6-channel lossless asset (Tables 7-5 to 7-7),
     /// hand-built from the syntax: `bHeaderSizeType` 0, `nuBits4ExSSFsize` 16.
-    fn lossless_header() -> Vec<u8> {
+    /// `header_size` is written with the size the header body gives it; the
+    /// asset descriptor states its own 9-byte size and is zero padded to it.
+    pub(super) fn header_with_size() -> Vec<u8> {
+        let header_bits = {
+            let mut w = BitWriter::new();
+            w.u(32, u64::from(DTS_HD_SYNC_WORD))
+                .u(8, 0x5A)
+                .u(2, 0)
+                .u(1, 0)
+                .u(8, 0)
+                .u(16, 0x27);
+            write_after_header_size(&mut w);
+            w.bit_len()
+        };
+        let size_bytes = header_bits.div_ceil(8);
         let mut w = BitWriter::new();
         w.u(32, u64::from(DTS_HD_SYNC_WORD));
         w.u(8, 0x5A); // UserDefinedBits
         w.u(2, 0); // nExtSSIndex
         w.u(1, 0); // bHeaderSizeType = 0 -> 8/16-bit sizes
-        w.u(8, 0); // nuExtSSHeaderSize = 1 (header size in bytes, below)
+        w.u(8, (size_bytes - 1) as u64); // nuExtSSHeaderSize
+        write_after_header_size(&mut w);
+        w.align_zero();
+        w.u(16, 0); // nCRC16ExtSSHeader
+        w.finish()
+    }
+
+    fn write_after_header_size(w: &mut BitWriter) {
         w.u(16, 0x27); // nuExtSSFsize = 0x28
         w.u(1, 1); // bStaticFieldsPresent
         w.u(2, 2); // nuRefClockCode = 48 kHz
@@ -1181,7 +1212,7 @@ mod tests {
         w.u(1, 0); // bMixMetadataEnbl
         w.u(16, 0x0FFF); // nuAssetFsize[0] = 0x1000
         // Asset descriptor, Table 7-5.
-        w.u(9, 30); // nuAssetDescriptFsize (bytes, +1)
+        w.u(9, 9); // nuAssetDescriptFsize = 10 bytes (with Reserved and the zero pad)
         w.u(3, 0); // nuAssetIndex
         w.u(1, 0); // bAssetTypeDescrPresent
         w.u(1, 0); // bLanguageDescrPresent
@@ -1206,13 +1237,14 @@ mod tests {
         w.u(3, 2); // nuDTSHDStreamID
         w.u(1, 0); // bDecodeAssetInSecondaryDecoder
         w.u(1, 0); // bDRCMetadataRev2Present
+        w.u(4, 0xF); // Reserved (Table 7-7), inside the descriptor size
+        w.u(3, 0); // ZeroPadForFsize (Table 7-7)
         w.u(1, 0); // bBcCorePresent[0]
-        w.finish()
     }
 
     #[test]
     fn ddts_carries_the_extension_substream_values() {
-        let bytes = lossless_header();
+        let bytes = header_with_size();
         let exss = DtsHdExtensionSubstream::parse(&bytes, 0).expect("parse the header");
         // Table E-2: core + extension XLL = StreamConstruction 14 (dtsh).
         let mut asset = exss.assets[0].clone();
@@ -1228,7 +1260,7 @@ mod tests {
 
     #[test]
     fn extension_substream_header_reads_the_asset_facts() {
-        let bytes = lossless_header();
+        let bytes = header_with_size();
         let exss = DtsHdExtensionSubstream::parse(&bytes, 0).expect("parse the header");
         assert_eq!(exss.sync_word, DTS_HD_SYNC_WORD);
         assert_eq!(exss.asset_fsize, alloc::vec![0x1000]);
@@ -1237,7 +1269,9 @@ mod tests {
         assert_eq!(exss.bit_depth(), Some(24));
         assert!(exss.is_lossless());
         assert_eq!(exss.frame_duration_seconds(), Some((1024, 48_000)));
+        assert_eq!(exss.bc_core_present(), [false]);
         let asset = &exss.assets[0];
+        assert_eq!(asset.asset_descript_fsize, 10);
         assert_eq!(asset.dial_norm_code, Some(16));
         assert_eq!(asset.coding_mode, DtsHdCodingMode::Lossless);
         assert_eq!(asset.dts_hd_stream_id, Some(2));
