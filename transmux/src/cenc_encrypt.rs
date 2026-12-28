@@ -434,7 +434,7 @@ struct TrackNal {
     avc: Option<AvcParamSets>,
     scratch: Vec<u8>,
     hevc: Option<HevcParamSets>,
-    vvc: Option<VvcParamSets>,
+    vvc: Option<Box<VvcParamSets>>,
 }
 
 impl TrackNal {
@@ -482,7 +482,7 @@ impl TrackNal {
                 {
                     sets.observe_nal(nal);
                 }
-                Some(sets)
+                Some(Box::new(sets))
             }
             _ => None,
         };
