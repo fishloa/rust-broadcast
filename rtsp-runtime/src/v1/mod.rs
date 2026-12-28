@@ -25,7 +25,7 @@
 //! - **Keep-alives**: [`ClientSession::next_deadline`](crate::ClientSession::next_deadline) and [`ClientSession::on_deadline`](crate::ClientSession::on_deadline), the
 //!   half-timeout interval of RFC 2326 §12.37, with the method the server advertised
 //!   (§12.28). The bytes the session builds are queued for the next `poll`.
-//! - **The 401 retry**: [`ClientEvent::AuthRetry`](crate::ClientEvent::AuthRetry) is followed in [`Client::on_data`], with the
+//! - **The 401 retry**: [`ClientEvent::AuthRetry`](crate::ClientEvent::AuthRetry) is followed in [`Connection::on_data`](broadcast_net::connection::Connection::on_data), with the
 //!   bytes it carries queued under the same [`RequestId`] as the request the server answered
 //!   with `401`.
 //! - **The session timeout**: when the server's `Session` `timeout` (`timeout=`) has passed
