@@ -84,6 +84,8 @@
 //!
 //! # How do I...
 //!
+//! - Drive the engine on the contract of `docs/ENGINES.md`: [`engine::Client`] and
+//!   [`engine::Server`] (`broadcast_net::connection::Connection`), `examples/engine_loopback.rs`.
 //! - Ingest a publish and get FLV out: [`server::ServerSession`],
 //!   [`server::ServerEvent::Media`], `examples/ingest_to_flv.rs`.
 //! - Publish to a server: [`client::ClientSession`],
@@ -108,8 +110,8 @@
 //!
 //! # Modules
 //!
-//! Sessions: [`server`] (the ingest state machine), [`client`] (publish and
-//! play).
+//! Engines on the engine contract: [`engine`] ([`engine::Client`], [`engine::Server`]). Sessions
+//! they own: [`server`] (the ingest state machine), [`client`] (publish and play).
 //!
 //! Wire layer: [`handshake`] (C0/C1/C2 and S0/S1/S2), [`chunk`] (chunk stream
 //! assembly and writing), [`message`] (message types, protocol and user
@@ -157,6 +159,7 @@ pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;
 mod damage;
+pub mod engine;
 pub mod error;
 pub mod ertmp;
 pub mod flv;

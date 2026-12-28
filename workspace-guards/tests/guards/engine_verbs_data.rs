@@ -17,7 +17,7 @@ pub const ALLOW: &[Allow] = &[
     Allow {
         crate_name: "rtsp-runtime",
         path: "src/client.rs",
-        line: 435,
+        line: 453,
         needle: "on_deadline",
         reason: "#5315: the RTSP 1.0 ClientSession is an older engine; its on_deadline returns the request bytes to write and the error of the session. It keeps its API (source compatible) until it moves to the contract",
     },

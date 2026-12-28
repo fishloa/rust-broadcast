@@ -102,9 +102,7 @@ pub(crate) fn uninterpreted(what: &'static str) -> Damage {
 
 /// Input that ended inside a message. The reader holds the partial message
 /// but cannot name its offset in a forward-only stream, so no location is
-/// fabricated. Only the `tokio` adapter can observe an end of input, so this
-/// is compiled with it.
-#[cfg(feature = "tokio")]
+/// fabricated. The `tokio` adapter and [`crate::engine`] both observe an end of input.
 pub(crate) fn truncated() -> Damage {
     Damage::new(
         DamageKind::InputTruncated,

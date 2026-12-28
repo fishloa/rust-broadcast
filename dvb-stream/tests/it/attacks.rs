@@ -261,6 +261,27 @@ async fn a_source_that_ends_mid_packet_ends_cleanly_with_no_partial_event() {
     );
 }
 
+/// Datagrams sent before the stream reads them: Linux gives a socket room for about 90 of this size,
+/// and what does not fit is dropped by the kernel, not by the stream under test.
+const IN_FLIGHT: usize = 16;
+
+/// Everything `stream` has to say about what has arrived so far.
+async fn drain(stream: &mut UdpSectionStream, wait: Duration) -> Vec<String> {
+    let mut got = Vec::new();
+    while let Ok(Some(ev)) = tokio::time::timeout(
+        wait,
+        std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)),
+    )
+    .await
+    {
+        got.push(ident(&ev));
+    }
+    got
+}
+
+const BATCH_WAIT: Duration = Duration::from_millis(5);
+const LAST_WAIT: Duration = Duration::from_millis(200);
+
 #[tokio::test]
 async fn two_udp_streams_at_once_do_not_mix() {
     let data = long_capture();
@@ -281,28 +302,18 @@ async fn two_udp_streams_at_once_do_not_mix() {
         .unwrap();
     let mut a = UdpSectionStream::from_socket(rx_a, config());
     let mut b = UdpSectionStream::from_socket(rx_b, config());
-    for d in &dgrams {
-        tx_a.send_to(d, addr_a).await.unwrap();
-        tx_b.send_to(d, addr_b).await.unwrap();
-    }
     let mut got_a = Vec::new();
     let mut got_b = Vec::new();
-    while let Ok(Some(ev)) = tokio::time::timeout(
-        Duration::from_millis(80),
-        std::future::poll_fn(|cx| Pin::new(&mut a).poll_next(cx)),
-    )
-    .await
-    {
-        got_a.push(ident(&ev));
+    for batch in dgrams.chunks(IN_FLIGHT) {
+        for d in batch {
+            tx_a.send_to(d, addr_a).await.unwrap();
+            tx_b.send_to(d, addr_b).await.unwrap();
+        }
+        got_a.extend(drain(&mut a, BATCH_WAIT).await);
+        got_b.extend(drain(&mut b, BATCH_WAIT).await);
     }
-    while let Ok(Some(ev)) = tokio::time::timeout(
-        Duration::from_millis(80),
-        std::future::poll_fn(|cx| Pin::new(&mut b).poll_next(cx)),
-    )
-    .await
-    {
-        got_b.push(ident(&ev));
-    }
+    got_a.extend(drain(&mut a, LAST_WAIT).await);
+    got_b.extend(drain(&mut b, LAST_WAIT).await);
     assert!(got_a.len() > 5, "sections per stream: {}", got_a.len());
     assert_eq!(got_a, got_b);
     let undisturbed = collect_all(SectionStream::new(
@@ -324,10 +335,9 @@ fn lcg(state: &mut u64) -> u64 {
     *state >> 33
 }
 
-/// Loss / duplication / reordering of UDP datagrams at 1 % and 10 %: every complete section
-/// whose packets all arrived intact must still arrive (a reordered pair is only lost if a
-/// section spans it and the demux's gate cannot hold it), and the stream's resync count grows
-/// only through damage actually sent.
+/// Loss / duplication / reordering of UDP datagrams at 1 % and 10 %: the capture repeats its
+/// sections, so each of them still arrives, and the stream counts every datagram as its own
+/// framing unit.
 #[tokio::test]
 async fn udp_damage_at_one_and_ten_percent() {
     let data = long_capture();
@@ -377,18 +387,14 @@ async fn udp_damage_at_one_and_ten_percent() {
             .await
             .unwrap();
         let mut stream = UdpSectionStream::from_socket(rx, config());
-        for &i in &plan {
-            tx.send_to(&dgrams[i], rx_addr).await.unwrap();
-        }
         let mut got = BTreeSet::new();
-        while let Ok(Some(ev)) = tokio::time::timeout(
-            Duration::from_millis(80),
-            std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)),
-        )
-        .await
-        {
-            got.insert(ident(&ev));
+        for batch in plan.chunks(IN_FLIGHT) {
+            for &i in batch {
+                tx.send_to(&dgrams[i], rx_addr).await.unwrap();
+            }
+            got.extend(drain(&mut stream, BATCH_WAIT).await);
         }
+        got.extend(drain(&mut stream, LAST_WAIT).await);
         let lost: BTreeSet<String> = baseline.difference(&got).cloned().collect();
         let resync = stream.resync_stats();
         assert!(
@@ -396,10 +402,8 @@ async fn udp_damage_at_one_and_ten_percent() {
             "{percent}%: every datagram is its own framing unit ({resync:?})"
         );
         assert!(
-            lost.len() <= baseline.len() / 2 + 2,
-            "{percent}%: lost {} of {} sections",
-            lost.len(),
-            baseline.len()
+            lost.is_empty(),
+            "{percent}%: every section repeats, so none is lost for good: {lost:?}"
         );
     }
 }

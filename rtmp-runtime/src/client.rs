@@ -66,10 +66,10 @@ const CMD_FC_PUBLISH: &str = "FCPublish";
 /// The FMLE-style closing command that releases the publish name, sent before
 /// `deleteStream` (the mirror of [`CMD_FC_PUBLISH`]; FMLE-compatible publishers
 /// send it when the publish ends).
-const CMD_FC_UNPUBLISH: &str = "FCUnpublish";
+pub(crate) const CMD_FC_UNPUBLISH: &str = "FCUnpublish";
 /// The NetStream command that destroys the stream a publisher created
 /// (§7.2.2.3); the server sends no response.
-const CMD_DELETE_STREAM: &str = "deleteStream";
+pub(crate) const CMD_DELETE_STREAM: &str = "deleteStream";
 /// `play` Start argument (§7.2.2.1): `-2` plays the live stream of that name, else a recorded
 /// one, else waits for a live one.
 const PLAY_START_LIVE_OR_RECORDED: f64 = -2.0;
@@ -447,6 +447,25 @@ impl ClientSession {
     #[must_use]
     pub fn server_caps(&self) -> &crate::ertmp::EnhancedCaps {
         &self.server_caps
+    }
+
+    /// The role this session plays: publisher or player.
+    #[must_use]
+    pub fn mode(&self) -> ClientMode {
+        self.config.mode
+    }
+
+    /// Change the role before the session starts (before [`Self::start`]); the engine of
+    /// [`crate::engine`] sets it there.
+    pub(crate) fn set_mode(&mut self, mode: ClientMode) {
+        if self.state == ClientState::Init {
+            self.config.mode = mode;
+        }
+    }
+
+    /// The damage policy the session was built with.
+    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        &self.config.damage_policy
     }
 
     /// Produce C0+C1 handshake bytes. Call once at session start.

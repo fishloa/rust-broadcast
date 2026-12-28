@@ -532,6 +532,10 @@ fn check_protocol_runtimes(run: &mut Run) {
     run.all(rtmp_runtime::server::ServerLimits::for_profile);
     run.all(rtmp_runtime::server::RtmpServerConfig::for_profile);
     run.all(rtmp_runtime::client::RtmpClientConfig::for_profile);
+    run.all(rtmp_runtime::engine::Bounds::for_profile);
+    run.all(rtmp_runtime::engine::Timings::for_profile);
+    run.all(rtsp_runtime::v1::Bounds::for_profile);
+    run.all(rtsp_runtime::v1::Timings::for_profile);
     run.all(srt_runtime::arq::ReceiverBounds::for_profile);
     run.all(srt_runtime::arq::SenderBounds::for_profile);
     run.all(srt_runtime::arq::ArqBounds::for_profile);
