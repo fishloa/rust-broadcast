@@ -361,9 +361,8 @@ async fn assert_emsg_at(served: &Served, last: u32, expected: i64) {
         .filter(|&i| start_numbers[i] <= u64::from(seq))
         .max_by_key(|&i| start_numbers[i])
         .expect("the segment's Period");
-    let ticks = |nanos: i128| {
-        (nanos * i128::from(timescale.get()) + NANOS_HALF) / i128::from(NANOS_PER_SEC_INT)
-    };
+    let ticks =
+        |nanos: i128| (nanos * i128::from(timescale.get()) + NANOS_HALF) / NANOS_PER_SEC_INT;
     let period_start = ticks(starts[index]);
     let player_event = period_start + i128::from(presentation_time) - offsets[index];
     let player_sample = period_start + i128::from(expected) - offsets[index];
