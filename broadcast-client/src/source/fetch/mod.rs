@@ -22,14 +22,33 @@ use broadcast_core::units::NANOS_PER_MICRO;
 ///
 /// The sources keep their timers in whole microseconds, so `span` is rounded up to the
 /// next whole microsecond: a timer stored that way never fires before `now + span`.
+/// A span cut down to whole microseconds, the resolution the sources keep their timers in. A
+/// timeout given finer than that waits that many whole microseconds, as it always has.
+pub(crate) fn whole_micros(span: Duration) -> Duration {
+    Duration::from_micros(u64::try_from(span.as_micros()).unwrap_or(u64::MAX))
+}
+
 pub(crate) fn deadline(now: Instant, span: Duration) -> Option<Instant> {
     let micros = span.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO));
     now.checked_add(Duration::from_micros(u64::try_from(micros).ok()?))
 }
 
-/// A span in whole microseconds, saturating instead of wrapping.
-pub(crate) fn duration_us(wait: Duration) -> u64 {
-    u64::try_from(wait.as_micros()).unwrap_or(u64::MAX)
+/// The largest body each kind of fetch may carry: a manifest, a media segment and a key.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BodyLimits {
+    pub(crate) manifest: usize,
+    pub(crate) segment: usize,
+    pub(crate) key: usize,
+}
+
+impl BodyLimits {
+    pub(crate) fn from_config(config: &crate::events::Config) -> Self {
+        Self {
+            manifest: config.max_manifest_bytes,
+            segment: config.max_segment_bytes,
+            key: config.max_key_bytes,
+        }
+    }
 }
 
 #[cfg(test)]

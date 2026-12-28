@@ -558,9 +558,8 @@ fn prefetch_concurrent_connections_tracked() {
     }
     let events = drain_events(&mut s);
     let expected = oracle_events(CMAF_PLAYLIST_URL, &bodies);
-    assert_eq!(
-        data_events(&events),
-        expected,
+    assert!(
+        support::same_events(&data_events(&events), &expected),
         "interleaved bodies and reverse completion still yield in-order samples"
     );
     assert_eq!(count(&events, is_ended), 1);
@@ -580,8 +579,8 @@ fn chunking_invariant_1_1316_65536_body_chunks() {
         runs.push(h.events);
     }
     assert!(count(&runs[2], is_sample) > 100);
-    assert_eq!(runs[0], runs[2], "1-byte chunks");
-    assert_eq!(runs[1], runs[2], "1316-byte chunks");
+    assert!(support::same_events(&runs[0], &runs[2]), "1-byte chunks");
+    assert!(support::same_events(&runs[1], &runs[2]), "1316-byte chunks");
 }
 
 #[test]
@@ -591,15 +590,15 @@ fn session_samples_equal_bare_hls_client_oracle() {
     h.run_to_end();
     let expected = oracle_events(TS_PLAYLIST_URL, &bodies);
     assert!(count(&expected, is_sample) > 100);
-    assert_eq!(data_events(&h.events), expected);
+    assert!(support::same_events(&data_events(&h.events), &expected));
 
     let cmaf = cmaf_bodies();
     let mut h2 = host_with(&cmaf, CMAF_PLAYLIST_URL, test_harness::client::config());
     h2.run_to_end();
-    assert_eq!(
-        data_events(&h2.events),
-        oracle_events(CMAF_PLAYLIST_URL, &cmaf)
-    );
+    assert!(support::same_events(
+        &data_events(&h2.events),
+        &oracle_events(CMAF_PLAYLIST_URL, &cmaf)
+    ));
 }
 
 #[test]
@@ -777,9 +776,8 @@ fn segment_404_is_resource_failure_not_not_found() {
         "the failed segment is fetched again"
     );
     let expected = oracle_events(TS_PLAYLIST_URL, &ts_bodies());
-    assert_eq!(
-        data_events(&h.events),
-        expected,
+    assert!(
+        support::same_events(&data_events(&h.events), &expected),
         "late first segment is still delivered before the second"
     );
     assert_eq!(count(&h.events, is_ended), 1);

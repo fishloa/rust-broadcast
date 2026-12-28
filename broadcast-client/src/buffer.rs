@@ -11,8 +11,7 @@ use broadcast_core::stage::Instant;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use buffering_runtime::input_log::Input;
 use buffering_runtime::{
-    BufferController, ControllerConfig, Event as RtEvent, Hint, StallMemorySnapshot,
-    duration_between, instant_micros, micros_as_duration,
+    BufferController, ControllerConfig, Event as RtEvent, Hint, StallMemorySnapshot, instant_micros,
 };
 use transmux::{JoinDecision, Sample, TrackSpec};
 
@@ -116,7 +115,7 @@ pub(crate) struct InputLog {
     cap: usize,
     queue: Vec<Input>,
     dropped: u64,
-    last_now_us: u64,
+    last_now: Instant,
 }
 
 impl InputLog {
@@ -126,18 +125,18 @@ impl InputLog {
             cap: 0,
             queue: Vec::new(),
             dropped: 0,
-            last_now_us: 0,
+            last_now: Instant::ZERO,
         }
     }
 
-    pub(crate) fn now(&mut self, now_us: u64) -> u64 {
-        self.last_now_us = self.last_now_us.max(now_us);
-        self.last_now_us
+    pub(crate) fn now(&mut self, now: Instant) -> Instant {
+        self.last_now = self.last_now.max(now);
+        self.last_now
     }
 
     /// The last recorded instant as the controller's clock.
-    pub(crate) fn last_now(&self) -> Duration {
-        micros_as_duration(self.last_now_us)
+    pub(crate) fn last_now(&self) -> Instant {
+        self.last_now
     }
 
     pub(crate) fn record(&mut self, input: Input) -> bool {
@@ -243,12 +242,12 @@ pub(crate) struct Feeder {
     config: ControllerConfig,
     replay_seed_value: Option<StallMemorySnapshot>,
     seed: Option<StallMemorySnapshot>,
-    seed_at_us: Option<u64>,
+    seed_at: Option<Instant>,
     controller: Option<BufferController>,
     finite: bool,
     rendered: BTreeSet<TrackId>,
     rendered_explicit: bool,
-    held: BTreeMap<TrackId, u64>,
+    held: BTreeMap<TrackId, Instant>,
     live_joins: BTreeMap<TrackId, VideoJoin>,
     track_specs: BTreeMap<TrackId, TrackSpec>,
     pending_ends: BTreeMap<TrackId, u64>,
@@ -262,11 +261,11 @@ pub(crate) struct Feeder {
     first_seen: BTreeMap<TrackId, i64>,
     video_join_pts_27: Option<u64>,
     origin: Option<i128>,
-    last_chunk_us: Option<u64>,
+    last_chunk: Option<Instant>,
     expecting: bool,
     pending_registered: bool,
     started: bool,
-    first_media_us: Option<u64>,
+    first_media: Option<Instant>,
     start_pending_track_wait: Duration,
     start_pending_track_hard_cap: Duration,
     max_reorder_ahead: usize,
@@ -291,7 +290,7 @@ impl Feeder {
             config,
             replay_seed_value: seed,
             seed,
-            seed_at_us: None,
+            seed_at: None,
             controller: None,
             finite: false,
             rendered: BTreeSet::new(),
@@ -310,11 +309,11 @@ impl Feeder {
             first_seen: BTreeMap::new(),
             video_join_pts_27: None,
             origin: None,
-            last_chunk_us: None,
+            last_chunk: None,
             expecting: false,
             pending_registered: false,
             started: false,
-            first_media_us: None,
+            first_media: None,
             start_pending_track_wait,
             start_pending_track_hard_cap,
             max_reorder_ahead,
@@ -345,11 +344,11 @@ impl Feeder {
         self.finite = true;
         if let Some(c) = self.controller.take() {
             self.seed = Some(c.snapshot_memory());
-            self.seed_at_us = Some(instant_micros(self.log.last_now()));
+            self.seed_at = Some(self.log.last_now());
         }
         self.pending_registered = false;
         self.started = false;
-        self.first_media_us = None;
+        self.first_media = None;
         self.holding = false;
         self.cap_notice_emitted = false;
     }
@@ -385,10 +384,10 @@ impl Feeder {
     /// controller waits for it like for any registered track that has not delivered. The
     /// placeholder is registered with the first media report, so a stream whose tracks all resolve
     /// before any media never shows it to the controller.
-    pub(crate) fn set_expecting(&mut self, now_us: u64, expecting: bool, audio_pending: bool) {
+    pub(crate) fn set_expecting(&mut self, now: Instant, expecting: bool, audio_pending: bool) {
         self.expecting = expecting;
         self.audio_pending = audio_pending;
-        self.sync_pending(now_us);
+        self.sync_pending(now);
     }
 
     fn effective_wait(&self) -> Duration {
@@ -400,13 +399,10 @@ impl Feeder {
         }
     }
 
-    fn sync_pending(&mut self, now_us: u64) {
-        self.log.now(now_us);
+    fn sync_pending(&mut self, now: Instant) {
+        self.log.now(now);
         let effective = self.effective_wait();
-        let now = Instant::from_micros(now_us);
-        let waited = self
-            .first_media_us
-            .map(|f| now.saturating_duration_since(Instant::from_micros(f)));
+        let waited = self.first_media.map(|f| now.saturating_duration_since(f));
         let want = self.expecting && !self.started && waited.is_some_and(|w| w < effective);
         if want && !self.holding {
             self.pending_events
@@ -436,7 +432,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Register {
-                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                    now: self.log.last_now(),
                     track: PENDING_TRACK_KEY
                 }
             );
@@ -445,7 +441,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                    now: self.log.last_now(),
                     track: PENDING_TRACK_KEY
                 }
             );
@@ -472,8 +468,8 @@ impl Feeder {
         self.finite = false;
     }
 
-    pub(crate) fn retain_tracks(&mut self, now_us: u64, specs: &[TrackSpec]) {
-        self.log.now(now_us);
+    pub(crate) fn retain_tracks(&mut self, now: Instant, specs: &[TrackSpec]) {
+        self.log.now(now);
         let present: BTreeSet<TrackId> = specs.iter().map(|s| s.track_id).collect();
         let gone: Vec<TrackId> = self
             .track_specs
@@ -498,7 +494,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                    now: self.log.last_now(),
                     track: t.value()
                 }
             );
@@ -517,8 +513,8 @@ impl Feeder {
         self.first_seen.remove(&t);
     }
 
-    pub(crate) fn on_track_added(&mut self, now_us: u64, spec: &TrackSpec) {
-        self.log.now(now_us);
+    pub(crate) fn on_track_added(&mut self, now: Instant, spec: &TrackSpec) {
+        self.log.now(now);
         self.track_specs.insert(spec.track_id, spec.clone());
         if let Some(join) = VideoJoin::for_config(&spec.config) {
             self.live_joins.entry(spec.track_id).or_insert(join);
@@ -535,8 +531,8 @@ impl Feeder {
         self.apply_rendered(wanted);
     }
 
-    pub(crate) fn set_rendered(&mut self, now_us: u64, tracks: Option<&[TrackId]>) {
-        self.log.now(now_us);
+    pub(crate) fn set_rendered(&mut self, now: Instant, tracks: Option<&[TrackId]>) {
+        self.log.now(now);
         self.rendered_explicit = tracks.is_some();
         match tracks {
             Some(t) => self.apply_rendered(t.iter().copied().collect()),
@@ -560,7 +556,7 @@ impl Feeder {
         if self.holds_start() {
             let at = self.log.last_now();
             for t in removed {
-                self.held.entry(t).or_insert(instant_micros(at));
+                self.held.entry(t).or_insert(at);
             }
         } else {
             for t in removed {
@@ -576,7 +572,7 @@ impl Feeder {
                 rec!(
                     self,
                     Input::Register {
-                        now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                        now: self.log.last_now(),
                         track: t.value()
                     }
                 );
@@ -584,9 +580,9 @@ impl Feeder {
             self.seed_from_history(*t);
         }
         if !added.is_empty()
-            && let Some(now_us) = self.last_chunk_us
+            && let Some(at) = self.last_chunk
         {
-            self.flush_pending(now_us);
+            self.flush_pending(at);
         }
     }
 
@@ -600,7 +596,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                    now: self.log.last_now(),
                     track: t.value()
                 }
             );
@@ -621,13 +617,12 @@ impl Feeder {
         }
     }
 
-    fn expire_held(&mut self, now_us: u64) {
+    fn expire_held(&mut self, now: Instant) {
         let wait = self.start_pending_track_wait;
-        let now = Instant::from_micros(now_us);
         let expired: Vec<TrackId> = self
             .held
             .iter()
-            .filter(|(_, at)| now.saturating_duration_since(Instant::from_micros(**at)) >= wait)
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= wait)
             .map(|(t, _)| *t)
             .collect();
         for t in expired {
@@ -813,20 +808,21 @@ impl Feeder {
         }
         let now = self.log.last_now();
         let seed = self.seed.map(|s| {
-            s.aged(micros_as_duration(self.seed_at_us.map_or(0, |at| {
-                instant_micros(duration_between(micros_as_duration(at), now))
-            })))
+            s.aged(
+                self.seed_at
+                    .map_or(Duration::ZERO, |at| now.saturating_duration_since(at)),
+            )
         });
         if let Ok(mut c) = BufferController::new(self.controller_config(), seed) {
             self.replay_seed_value = seed;
             self.seed = None;
-            self.seed_at_us = None;
+            self.seed_at = None;
             for t in &self.rendered {
                 c.register_track(t.value());
                 rec!(
                     self,
                     Input::Register {
-                        now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
+                        now: self.log.last_now(),
                         track: t.value()
                     }
                 );
@@ -836,35 +832,31 @@ impl Feeder {
         }
     }
 
-    pub(crate) fn flush_pending(&mut self, now_us: u64) {
+    pub(crate) fn flush_pending(&mut self, now: Instant) {
         if self.finite || self.controller.is_none() {
             return;
         }
         let zeros = core::mem::take(&mut self.pending_zero);
         for (t, (pts, ts)) in zeros {
             let end = self.conv(pts, ts);
-            self.report_media(now_us, t, end);
+            self.report_media(now, t, end);
         }
         let ends = core::mem::take(&mut self.pending_ends);
         for (t, end) in ends {
-            self.report_media(now_us, t, end);
+            self.report_media(now, t, end);
         }
     }
 
-    fn report_media(&mut self, now_us: u64, t: TrackId, end: u64) {
-        self.log.now(now_us);
-        self.first_media_us.get_or_insert(now_us);
-        self.sync_pending(now_us);
+    fn report_media(&mut self, now: Instant, t: TrackId, end: u64) {
+        self.log.now(now);
+        self.first_media.get_or_insert(now);
+        self.sync_pending(now);
         if let Some(c) = &mut self.controller {
-            c.on_track_media(
-                broadcast_core::stage::Instant::from_micros(now_us),
-                t.value(),
-                clock27(end),
-            );
+            c.on_track_media(now, t.value(), clock27(end));
             rec!(
                 self,
                 Input::TrackMedia {
-                    now: broadcast_core::stage::Instant::from_micros(now_us),
+                    now,
                     track: t.value(),
                     end: clock27(end)
                 }
@@ -874,76 +866,66 @@ impl Feeder {
 
     /// One read arrived with these PCRs. The controller gets each of them: it takes two that are
     /// far apart in media and not in time for a jump.
-    pub(crate) fn on_chunk(&mut self, now_us: u64, bytes: usize, pcrs: &[u64]) {
+    pub(crate) fn on_chunk(&mut self, now: Instant, bytes: usize, pcrs: &[u64]) {
         if self.finite {
             self.pending_ends.clear();
             self.pending_zero.clear();
             return;
         }
-        self.log.now(now_us);
+        self.log.now(now);
         self.ensure_controller();
-        self.last_chunk_us = Some(now_us);
-        self.sync_pending(now_us);
+        self.last_chunk = Some(now);
+        self.sync_pending(now);
         let (last, earlier) = match pcrs.split_last() {
             Some((last, earlier)) => (Some(*last), earlier),
             None => (None, pcrs),
         };
         for pcr in earlier {
-            self.report_chunk(now_us, 0, Some(*pcr));
+            self.report_chunk(now, 0, Some(*pcr));
         }
-        self.report_chunk(now_us, bytes, last);
-        self.flush_pending(now_us);
+        self.report_chunk(now, bytes, last);
+        self.flush_pending(now);
     }
 
-    fn report_chunk(&mut self, now_us: u64, bytes: usize, pcr: Option<u64>) {
+    fn report_chunk(&mut self, now: Instant, bytes: usize, pcr: Option<u64>) {
         let Some(c) = &mut self.controller else {
             return;
         };
-        let now = Instant::from_micros(now_us);
         let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
         let pcr = pcr.map(clock27);
         c.on_chunk(now, bytes, pcr);
         rec!(self, Input::Chunk { now, bytes, pcr });
     }
 
-    pub(crate) fn on_demux_discontinuity(&mut self, now_us: u64) {
+    pub(crate) fn on_demux_discontinuity(&mut self, now: Instant) {
         self.rejoin();
-        self.hint(now_us, Hint::PcrDiscontinuity);
+        self.hint(now, Hint::PcrDiscontinuity);
     }
 
-    pub(crate) fn hint(&mut self, now_us: u64, h: Hint) {
+    pub(crate) fn hint(&mut self, now: Instant, h: Hint) {
         if self.finite {
             return;
         }
-        self.log.now(now_us);
+        self.log.now(now);
         self.ensure_controller();
         if let Some(c) = &mut self.controller {
-            c.on_hint(broadcast_core::stage::Instant::from_micros(now_us), h);
-            rec!(
-                self,
-                Input::Hint {
-                    now: broadcast_core::stage::Instant::from_micros(now_us),
-                    hint: h
-                }
-            );
+            c.on_hint(now, h);
+            rec!(self, Input::Hint { now, hint: h });
         }
     }
 
-    pub(crate) fn on_playback_position(&mut self, now_us: u64, pts: Option<u64>) {
+    pub(crate) fn on_playback_position(&mut self, now: Instant, pts: Option<u64>) {
         if self.finite {
             return;
         }
-        self.sync_pending(now_us);
-        self.expire_held(now_us);
+        self.sync_pending(now);
+        self.expire_held(now);
         if let Some(c) = &mut self.controller {
-            c.on_tick(
-                broadcast_core::stage::Instant::from_micros(now_us),
-                pts.map(clock27),
-            );
+            c.on_tick(now, pts.map(clock27));
             rec!(
                 self,
                 Input::Tick {
-                    now: broadcast_core::stage::Instant::from_micros(now_us),
+                    now,
                     pts: pts.map(clock27)
                 }
             );
@@ -1030,6 +1012,10 @@ impl Feeder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
+    }
     use broadcast_common::clock33::PCR_HZ;
     use transmux::LiveJoin;
 
@@ -1120,7 +1106,7 @@ mod tests {
     fn audio_sample_at_the_end_of_the_i64_range_does_not_overflow() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.audio.0);
+        f.on_track_added(at(0), &st.audio.0);
         let id = st.audio.0.track_id;
         f.on_sample(id, &far(&st.audio.1[0]), None);
         assert_eq!(f.pending_ends.get(&id), Some(&u64::MAX));
@@ -1130,7 +1116,7 @@ mod tests {
     fn video_sample_at_the_end_of_the_i64_range_does_not_overflow() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
+        f.on_track_added(at(0), &st.video.0);
         let id = st.video.0.track_id;
         let mut joined = false;
         for s in &st.video.1 {
@@ -1158,8 +1144,8 @@ mod tests {
         let mut f = Feeder::new(
             crate::test_support::controller_config(),
             Some(StallMemorySnapshot::new(
-                micros_as_duration(PEAK_US),
-                micros_as_duration(0),
+                buffering_runtime::micros_as_duration(PEAK_US),
+                buffering_runtime::micros_as_duration(0),
             )),
             crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,
@@ -1167,17 +1153,17 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, &[]);
+        f.on_chunk(at(0), CHUNK, &[]);
         f.started = true;
         f.set_finite();
         f.new_connection();
-        f.set_expecting(LATER_US, true, false);
-        f.on_track_added(LATER_US, &st.audio.0);
+        f.set_expecting(at(LATER_US), true, false);
+        f.on_track_added(at(LATER_US), &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, &[]);
+        f.on_chunk(at(LATER_US), CHUNK, &[]);
         assert_eq!(
             f.stall_memory().peak,
-            micros_as_duration(PEAK_US),
+            buffering_runtime::micros_as_duration(PEAK_US),
             "the live controller after a finite connection lost the stall memory"
         );
         let placeholder = f
@@ -1196,7 +1182,10 @@ mod tests {
         const CHUNK: usize = 1316;
         const LATER_US: u64 = 1_000_000;
         let st = streams();
-        let first = StallMemorySnapshot::new(micros_as_duration(PEAK_US), micros_as_duration(0));
+        let first = StallMemorySnapshot::new(
+            buffering_runtime::micros_as_duration(PEAK_US),
+            buffering_runtime::micros_as_duration(0),
+        );
         let mut f = Feeder::new(
             crate::test_support::controller_config(),
             Some(first),
@@ -1206,14 +1195,14 @@ mod tests {
             crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
-        f.on_chunk(0, CHUNK, &[]);
+        f.on_chunk(at(0), CHUNK, &[]);
         assert_eq!(f.replay_seed(), Some(first));
         f.set_finite();
         f.new_connection();
-        f.set_expecting(LATER_US, true, false);
-        f.on_track_added(LATER_US, &st.audio.0);
+        f.set_expecting(at(LATER_US), true, false);
+        f.on_track_added(at(LATER_US), &st.audio.0);
         f.on_sample(st.audio.0.track_id, &st.audio.1[0], None);
-        f.on_chunk(LATER_US, CHUNK, &[]);
+        f.on_chunk(at(LATER_US), CHUNK, &[]);
         assert_ne!(
             f.replay_seed(),
             Some(first),
@@ -1221,7 +1210,7 @@ mod tests {
         );
         assert_eq!(
             f.replay_seed().map(|s| s.peak),
-            Some(micros_as_duration(PEAK_US))
+            Some(buffering_runtime::micros_as_duration(PEAK_US))
         );
     }
 
@@ -1231,7 +1220,7 @@ mod tests {
         const BASE: i64 = 1_000_000;
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
+        f.on_track_added(at(0), &st.video.0);
         let vid = st.video.0.track_id;
         let at = |f: &mut Feeder, pts_slot: i64, dts_slot: i64, join: JoinDecision| {
             let mut s = st.video.1[0].clone();
@@ -1281,8 +1270,8 @@ mod tests {
     fn retain_tracks_forgets_removed_tracks() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
-        f.on_track_added(0, &st.audio.0);
+        f.on_track_added(at(0), &st.video.0);
+        f.on_track_added(at(0), &st.audio.0);
         let (vid, aid) = (st.video.0.track_id, st.audio.0.track_id);
         for s in &st.video.1 {
             let join = f.join_sample(vid, s);
@@ -1301,7 +1290,7 @@ mod tests {
         assert!(f.rendered.contains(&vid) && f.video_joined.contains(&vid));
         assert!(f.pending_zero.contains_key(&vid) && f.pending_ends.contains_key(&aid));
 
-        f.retain_tracks(0, std::slice::from_ref(&st.audio.0));
+        f.retain_tracks(at(0), std::slice::from_ref(&st.audio.0));
         assert!(!f.track_specs.contains_key(&vid));
         assert!(!f.live_joins.contains_key(&vid));
         assert!(!f.rendered.contains(&vid));
@@ -1382,7 +1371,7 @@ mod tests {
 
         fn announce(&mut self, ids: &[u32]) {
             for id in ids {
-                self.f.on_track_added(0, &self.specs[id]);
+                self.f.on_track_added(at(0), &self.specs[id]);
                 self.emitting.push(*id);
             }
         }
@@ -1413,7 +1402,7 @@ mod tests {
 
         fn tick(&mut self) {
             let pos = self.position();
-            self.f.on_playback_position(self.now, pos);
+            self.f.on_playback_position(at(self.now), pos);
             self.collect();
         }
 
@@ -1458,7 +1447,7 @@ mod tests {
                 };
                 self.f.on_sample(track, &s, join);
             }
-            self.f.on_chunk(self.now, SLICE_CHUNK_BYTES, &[]);
+            self.f.on_chunk(at(self.now), SLICE_CHUNK_BYTES, &[]);
             self.collect();
         }
 
@@ -1515,7 +1504,10 @@ mod tests {
             r.events
         );
         let declared_at = r.now;
-        r.f.set_rendered(0, Some(&[TrackId::new(VIDEO_ID), TrackId::new(AUDIO_B_ID)]));
+        r.f.set_rendered(
+            at(0),
+            Some(&[TrackId::new(VIDEO_ID), TrackId::new(AUDIO_B_ID)]),
+        );
         r.tick();
         let emitted_end = r.emitted_end_27mhz();
         r.tick_for(8_000_000);
@@ -1626,13 +1618,13 @@ mod tests {
     #[test]
     fn declaring_a_track_that_never_emitted_leaves_it_without_an_end() {
         let mut r = Rig::new();
-        r.f.on_track_added(0, &r.specs[&VIDEO_ID]);
-        r.f.on_track_added(0, &r.specs[&AUDIO_A_ID]);
-        r.f.on_track_added(0, &r.specs[&AUDIO_B_ID]);
+        r.f.on_track_added(at(0), &r.specs[&VIDEO_ID]);
+        r.f.on_track_added(at(0), &r.specs[&AUDIO_A_ID]);
+        r.f.on_track_added(at(0), &r.specs[&AUDIO_B_ID]);
         r.emitting = vec![VIDEO_ID, AUDIO_A_ID];
         r.prefill();
         let b = TrackId::new(AUDIO_B_ID);
-        r.f.set_rendered(0, Some(&[TrackId::new(VIDEO_ID), b]));
+        r.f.set_rendered(at(0), Some(&[TrackId::new(VIDEO_ID), b]));
         assert!(r.f.rendered.contains(&b));
         assert!(!r.f.pending_ends.contains_key(&b));
         assert!(!r.f.audio_max_end.contains_key(&b));
@@ -1653,7 +1645,7 @@ mod tests {
                 .find(|t| t.spec.config.is_video())
                 .unwrap();
             let mut f = feeder();
-            f.on_track_added(0, &video.spec);
+            f.on_track_added(at(0), &video.spec);
             assert_eq!(
                 f.default_rendered(),
                 (Some(video.spec.track_id), None),
@@ -1669,7 +1661,7 @@ mod tests {
         r.announce(&[VIDEO_ID, AUDIO_A_ID, AUDIO_B_ID]);
         r.prefill();
         assert!(r.playing.is_some(), "must be playing before the hint");
-        r.f.hint(r.now, Hint::PcrDiscontinuity);
+        r.f.hint(at(r.now), Hint::PcrDiscontinuity);
         r.collect();
         assert!(
             r.events.iter().any(|(_, e)| {
@@ -1688,7 +1680,7 @@ mod tests {
         assert!(f.finite);
         f.new_connection();
         assert!(!f.finite);
-        f.on_chunk(0, 1316, &[]);
+        f.on_chunk(at(0), 1316, &[]);
         assert!(f.controller.is_some());
     }
 
@@ -1758,12 +1750,12 @@ mod tests {
     fn has_video_follows_the_live_join_tracks_and_explicit_rendering() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.audio.0);
+        f.on_track_added(at(0), &st.audio.0);
         assert!(!f.has_video());
         assert!(!f.rendered_explicit());
-        f.on_track_added(0, &st.video.0);
+        f.on_track_added(at(0), &st.video.0);
         assert!(f.has_video());
-        f.set_rendered(0, Some(&[st.audio.0.track_id]));
+        f.set_rendered(at(0), Some(&[st.audio.0.track_id]));
         assert!(f.rendered_explicit());
     }
 
@@ -1771,15 +1763,15 @@ mod tests {
     fn the_pending_track_hold_ends_exactly_at_the_effective_wait() {
         let mut f = feeder();
         let wait = crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT;
-        f.first_media_us = Some(0);
-        f.set_expecting(instant_micros(wait) - 1, true, false);
+        f.first_media = Some(Instant::ZERO);
+        f.set_expecting(at(instant_micros(wait) - 1), true, false);
         assert!(f.holding, "one microsecond short still waits");
         assert!(matches!(
             f.pending_events.first(),
             Some(Event::Status(Status::AwaitingTracks))
         ));
         f.pending_events.clear();
-        f.set_expecting(instant_micros(wait), true, false);
+        f.set_expecting(at(instant_micros(wait)), true, false);
         assert!(!f.holding, "the wait is over at exactly the effective span");
     }
 
@@ -1789,7 +1781,7 @@ mod tests {
         r.announce(&[VIDEO_ID, AUDIO_A_ID]);
         r.prefill();
         assert!(r.f.video_join_pts_27.is_some());
-        r.f.set_rendered(r.now, Some(&[TrackId::new(AUDIO_A_ID)]));
+        r.f.set_rendered(at(r.now), Some(&[TrackId::new(AUDIO_A_ID)]));
         assert!(r.f.video_join_pts_27.is_none());
     }
 
@@ -1797,8 +1789,8 @@ mod tests {
     fn an_audio_end_exactly_at_the_video_join_is_not_ahead_of_it() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
-        f.on_track_added(0, &st.audio.0);
+        f.on_track_added(at(0), &st.video.0);
+        f.on_track_added(at(0), &st.audio.0);
         let aid = st.audio.0.track_id;
         let end = st.audio.1[0]
             .timing
@@ -1816,7 +1808,7 @@ mod tests {
     fn a_second_join_point_does_not_replace_the_first() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
+        f.on_track_added(at(0), &st.video.0);
         let id = st.video.0.track_id;
         let rap = st
             .video
@@ -1842,7 +1834,7 @@ mod tests {
     fn a_keep_before_the_join_point_is_not_a_video_sample() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.video.0);
+        f.on_track_added(at(0), &st.video.0);
         let id = st.video.0.track_id;
         let sample = st.video.1[0].clone();
         f.on_sample(id, &sample, Some(JoinDecision::Keep));
@@ -1854,13 +1846,13 @@ mod tests {
     fn a_finite_connection_does_not_flush_a_pending_end() {
         let st = streams();
         let mut f = feeder();
-        f.on_track_added(0, &st.audio.0);
-        f.on_chunk(0, 1316, &[]);
+        f.on_track_added(at(0), &st.audio.0);
+        f.on_chunk(at(0), 1316, &[]);
         assert!(f.controller.is_some());
         let aid = st.audio.0.track_id;
         f.pending_ends.insert(aid, 1_000);
         f.finite = true;
-        f.flush_pending(0);
+        f.flush_pending(at(0));
         assert!(f.pending_ends.contains_key(&aid));
     }
 
@@ -1874,7 +1866,7 @@ mod tests {
         f.config.policy.reprime_hold = Duration::from_millis(100);
         f.config.starve_threshold = Duration::from_millis(1);
         f.config.track_granularity = false;
-        f.on_track_added(0, &st.audio.0);
+        f.on_track_added(at(0), &st.audio.0);
         let aid = st.audio.0.track_id;
         let ts = st.audio.0.timescale;
         let one_second = i64::from(ts.get());
@@ -1884,18 +1876,18 @@ mod tests {
         let mut second = first.clone();
         set_timing(&mut second, one_second, one_second, dur);
         f.on_sample(aid, &first, None);
-        f.on_chunk(0, 1316, &[]);
+        f.on_chunk(at(0), 1316, &[]);
         f.on_sample(aid, &second, None);
-        f.on_chunk(1_000, 1316, &[]);
-        f.on_playback_position(2_000, Some(0));
+        f.on_chunk(at(1_000), 1316, &[]);
+        f.on_playback_position(at(2_000), Some(0));
         assert!(
             f.drain()
                 .iter()
                 .any(|e| matches!(e, Event::Buffer(BufferEvent::Start { .. })))
         );
         let playback = 54_000_000 - 5_373_000;
-        f.on_playback_position(10_000, Some(playback));
-        f.on_playback_position(110_000, Some(playback));
+        f.on_playback_position(at(10_000), Some(playback));
+        f.on_playback_position(at(110_000), Some(playback));
         assert!(
             f.drain().iter().any(|e| matches!(
                 e,
