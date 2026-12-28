@@ -11,9 +11,15 @@
 //!
 //! Implements the attribute set issue #929 scoped: `X-ASSET-URI`/
 //! `X-ASSET-LIST`, `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`,
-//! `X-RESTRICT`. `X-CONTENT-MAY-VARY`, `X-TIMELINE-OCCUPIES`,
-//! `X-TIMELINE-STYLE`, and the §D.3 skip-button-control attributes are not
-//! modeled.
+//! `X-RESTRICT`. Every other `X-` attribute — the §D.2 `X-CONTENT-MAY-VARY`,
+//! `X-TIMELINE-OCCUPIES`, `X-TIMELINE-STYLE`, the §D.3
+//! `X-SKIP-CONTROL-OFFSET`, `X-SKIP-CONTROL-DURATION`,
+//! `X-SKIP-CONTROL-LABEL-ID`, and any vendor extension such as §D.6's
+//! `X-COM-EXAMPLE-BEACON` — is carried uninterpreted in [`other_attrs`] (name
+//! and typed value as the wire spelled it), so a parse then render keeps the
+//! attribute.
+//!
+//! [`other_attrs`]: InterstitialDateRange::other_attrs
 //!
 //! This crate does not do wall-clock math: [`InterstitialDateRange::start_date`]
 //! is a caller-supplied, already-formatted ISO-8601/RFC3339 string.
@@ -29,9 +35,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use broadcast_hls::{
-    DateRange, DecimalSeconds, INTERSTITIAL_ASSET_LIST, INTERSTITIAL_ASSET_URI,
-    INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT, INTERSTITIAL_RESUME_OFFSET,
-    INTERSTITIAL_SNAP, MediaPlaylist,
+    AttrValue, ClientAttrName, DateRange, DecimalSeconds, INTERSTITIAL_ASSET_LIST,
+    INTERSTITIAL_ASSET_URI, INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT,
+    INTERSTITIAL_RESUME_OFFSET, INTERSTITIAL_SNAP, MediaPlaylist,
 };
 
 /// The `DURATION` attribute (§4.4.5.1) this crate's errors name.
@@ -62,7 +68,22 @@ pub struct InterstitialDateRange {
     pub snap: Vec<SnapMode>,
     /// `X-RESTRICT` identifiers.
     pub restrict: Vec<RestrictMode>,
+    /// Every other `X-` attribute of the tag (§D.2 and §D.3 attributes this
+    /// crate does not interpret, and vendor extensions), in wire order, with
+    /// its value exactly as spelled on the wire (quoted-string,
+    /// hexadecimal-sequence or signed-decimal-floating-point).
+    pub other_attrs: Vec<(ClientAttrName, AttrValue)>,
 }
+
+/// The `X-` attributes [`InterstitialDateRange`] models as typed fields.
+const MODELED_X_ATTRS: [&str; 6] = [
+    INTERSTITIAL_ASSET_URI,
+    INTERSTITIAL_ASSET_LIST,
+    INTERSTITIAL_RESUME_OFFSET,
+    INTERSTITIAL_PLAYOUT_LIMIT,
+    INTERSTITIAL_SNAP,
+    INTERSTITIAL_RESTRICT,
+];
 
 impl InterstitialDateRange {
     /// Build from an [`AdBreakDecision`] plus the two base-tag fields it
@@ -81,7 +102,17 @@ impl InterstitialDateRange {
             playout_limit: decision.playout_limit,
             snap: decision.snap.clone(),
             restrict: decision.restrict.clone(),
+            other_attrs: Vec::new(),
         }
+    }
+
+    /// The uninterpreted `X-` attribute `name` (§D.2, §D.3 or vendor), as
+    /// rendered or parsed: its value and whether it is a quoted-string.
+    pub fn other_attr(&self, name: &str) -> Option<(&AttrValue, bool)> {
+        self.other_attrs
+            .iter()
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, v)| (v, v.is_quoted()))
     }
 
     /// Render one `#EXT-X-DATERANGE:` line through
@@ -160,6 +191,9 @@ impl InterstitialDateRange {
         range.set_identifier_list(INTERSTITIAL_SNAP, Some(&snap))?;
         let restrict: Vec<&str> = self.restrict.iter().map(RestrictMode::token).collect();
         range.set_identifier_list(INTERSTITIAL_RESTRICT, Some(&restrict))?;
+        for (name, value) in &self.other_attrs {
+            range.set_client_attr(name.clone(), value.clone())?;
+        }
         range.to_tag_line()
     }
 
@@ -216,6 +250,11 @@ impl InterstitialDateRange {
                     "JUMP" => RestrictMode::Jump,
                     other => RestrictMode::Other(other.to_string()),
                 })
+                .collect(),
+            other_attrs: range
+                .client_attrs()
+                .into_iter()
+                .filter(|(name, _)| !MODELED_X_ATTRS.contains(&name.as_str()))
                 .collect(),
         })
     }
@@ -388,6 +427,7 @@ mod tests {
             playout_limit: None,
             snap: Vec::new(),
             restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
+            other_attrs: Vec::new(),
         }
     }
 
@@ -421,6 +461,7 @@ mod tests {
             playout_limit: Some(20.0),
             snap: vec![SnapMode::Out, SnapMode::In],
             restrict: Vec::new(),
+            other_attrs: Vec::new(),
         };
         let line = dr.to_tag_line().unwrap();
         assert!(line.contains(r#"X-ASSET-LIST="http://example.com/adv.json""#));

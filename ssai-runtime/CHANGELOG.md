@@ -4,6 +4,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Added
+
+- `InterstitialDateRange::other_attrs` (and `other_attr`) keeps every `X-` attribute the crate does not interpret — the Appendix D.2 `X-CONTENT-MAY-VARY`, `X-TIMELINE-OCCUPIES`, `X-TIMELINE-STYLE`, the D.3 `X-SKIP-CONTROL-OFFSET`, `X-SKIP-CONTROL-DURATION`, `X-SKIP-CONTROL-LABEL-ID` and vendor extensions such as D.6's `X-COM-EXAMPLE-BEACON` — so parse then render keeps them instead of dropping them. `InterstitialDateRange` gains that public field, so a caller building one with a struct literal must add `other_attrs: Vec::new()`.
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

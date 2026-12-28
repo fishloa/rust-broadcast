@@ -46,6 +46,7 @@ fn per_viewer_render_does_not_scale_with_segment_count() {
         playout_limit: None,
         snap: Vec::new(),
         restrict: Vec::new(),
+        other_attrs: Vec::new(),
     };
 
     let rendered = SessionPlaylistBase::new(&base).unwrap();

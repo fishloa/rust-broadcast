@@ -46,7 +46,7 @@ per-session ad breaks without per-viewer media copies.
 
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| IETF draft-pantos-hls-rfc8216bis (draft dated 1 May 2026, an Internet-Draft, not an RFC), Appendix D | The interstitial `EXT-X-DATERANGE` (D.2): `CLASS`, `ID`, `START-DATE` (required, §4.4.5.1), `DURATION`, `X-ASSET-URI` or `X-ASSET-LIST` (the URI only; the JSON is not fetched), `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`; attribute values are checked against tag injection | both | The skip button control (D.3), the asset list JSON schema, and the other D.2 attributes (for example `X-CONTENT-MAY-VARY`, `X-TIMELINE-OCCUPIES`, `X-TIMELINE-STYLE`) |
+| IETF draft-pantos-hls-rfc8216bis (draft dated 1 May 2026, an Internet-Draft, not an RFC), Appendix D | The interstitial `EXT-X-DATERANGE` (D.2): `CLASS`, `ID`, `START-DATE` (required, §4.4.5.1), `DURATION`, `X-ASSET-URI` or `X-ASSET-LIST` (the URI only; the JSON is not fetched), `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`; every other `X-` attribute (the D.2 `X-CONTENT-MAY-VARY`, `X-TIMELINE-OCCUPIES`, `X-TIMELINE-STYLE`, the D.3 `X-SKIP-CONTROL-*`, vendor extensions) is kept verbatim in `InterstitialDateRange::other_attrs`; attribute values are checked against tag injection | both | Interpreting the skip-control attributes or the asset list JSON schema |
 | ANSI/SCTE 35:2023r1 | The meaning of a cue as input: out of network flag, break duration, event id (`BreakContext`), and 33-bit `pts_time` wrap | check | The crate takes ticks, not SCTE 35 wire types; decoding the cue is `scte35-splice` |
 
 By design: HLS Interstitials only (no DASH period insertion); no HTTP wiring.
