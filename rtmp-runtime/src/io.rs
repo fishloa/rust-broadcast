@@ -268,7 +268,7 @@ async fn next_batch<S, C, D>(
     closed: &mut bool,
     ready: &mut Option<Vec<D::Session>>,
     ended: &mut Option<Disconnect>,
-    failed: &mut Option<io::Error>,
+    failed: &mut Option<(io::ErrorKind, String)>,
     mut events: impl FnMut(&mut C, &mut Vec<D::Session>, &mut Option<Disconnect>),
 ) -> io::Result<Option<Vec<D::Session>>>
 where
@@ -276,9 +276,9 @@ where
     C: Connection,
     D: Side,
 {
-    if let Some(error) = failed.take() {
+    if let Some((kind, message)) = failed.take() {
         *closed = true;
-        return Err(error);
+        return Err(io::Error::new(kind, message));
     }
     if *closed {
         return Ok(None);
@@ -321,7 +321,8 @@ where
                         ended,
                     );
                     if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
-                        *failed = Some(driver_error(error));
+                        let error = driver_error(error);
+                        *failed = Some((error.kind(), error.to_string()));
                         return Ok(ready.take());
                     }
                     return Err(driver_error(error));
@@ -390,7 +391,8 @@ where
                     ended,
                 );
                 if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
-                    *failed = Some(driver_error(error));
+                    let error = driver_error(error);
+                    *failed = Some((error.kind(), error.to_string()));
                     return Ok(ready.take());
                 }
                 return Err(driver_error(error));
@@ -426,8 +428,9 @@ pub struct RtmpConnection<S = BoxStream> {
     /// The end reason of the engine, kept until the events before it are handed out.
     ended: Option<Disconnect>,
     /// An error of the driver, returned once the events the engine gave before it were
-    /// handed out.
-    failed: Option<io::Error>,
+    /// handed out: its kind and message (an `io::Error` is not `UnwindSafe`, and the client and
+    /// connection must stay so).
+    failed: Option<(io::ErrorKind, String)>,
 }
 
 impl<S> RtmpConnection<S>
@@ -559,8 +562,9 @@ pub struct AsyncRtmpClient<S = TcpStream> {
     /// The end reason of the engine, kept until the events before it are handed out.
     ended: Option<Disconnect>,
     /// An error of the driver, returned once the events the engine gave before it were
-    /// handed out.
-    failed: Option<io::Error>,
+    /// handed out: its kind and message (an `io::Error` is not `UnwindSafe`, and the client and
+    /// connection must stay so).
+    failed: Option<(io::ErrorKind, String)>,
 }
 
 impl AsyncRtmpClient<TcpStream> {

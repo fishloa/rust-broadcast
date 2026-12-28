@@ -115,6 +115,9 @@ impl core::fmt::Display for DriverError {
 
 impl std::error::Error for DriverError {}
 
+impl std::panic::UnwindSafe for DriverError {}
+impl std::panic::RefUnwindSafe for DriverError {}
+
 /// What one [`Driver::step`] did.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
