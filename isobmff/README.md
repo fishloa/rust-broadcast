@@ -39,7 +39,7 @@ for item in BoxIter::new(&bytes) {
 ## What is typed
 
 <!-- BEGIN GENERATED: mp4-boxes-readme (tools/gen-mp4-boxes-doc.py) -->
-**709** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **390** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
+**732** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **367** as identifiers (values of a typed enum: brands, handler types, item and grouping types). 1 listed in the coverage tables are not typed by anything. Of the 1566 codes the MP4 Registration Authority publishes, 1034 are typed, 155 are not ISOBMFF structures and 377 are defined by documents this repository does not hold; 58 typed codes are in no registry table. A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: [BOXES.md](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/BOXES.md).
 
 | Area | Codes | Fields, types, standards |
 |---|---|---|

@@ -777,7 +777,8 @@ const FIRST_TRACK_ID: u32 = 1;
 /// One track's chunk timeline over the window, in the track's own timeline:
 /// each chunk starts where the previous one ended, and the first starts at its
 /// segment's own absolute first-sample time, so the timeline is stable as the
-/// window slides.
+/// window slides. After a sample that lasts longer than a fragment can state
+/// (32 bits at 10 MHz, 429 s) the next chunk starts at its own time as well.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
@@ -808,10 +809,15 @@ fn chunk_timeline(
         let timescale = track.spec.timescale;
         let decode_time = first.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
         let absolute = u64::try_from(decode_time).unwrap_or(u64::MAX);
-        let start = chunks
-            .last()
-            .map(|chunk: &ChunkTiming| chunk.start.saturating_add(chunk.duration))
-            .unwrap_or_else(|| to_smooth_ticks(absolute, timescale));
+        let own_start = to_smooth_ticks(absolute, timescale);
+        let start = chunks.last().map_or(own_start, |chunk: &ChunkTiming| {
+            let end = chunk.start.saturating_add(chunk.duration);
+            if chunk.duration < u64::from(u32::MAX) {
+                end
+            } else {
+                end.max(own_start)
+            }
+        });
         let sequence_number = sequence.value();
         // The chunk's duration is exactly the fragment's own `trun` sum, so
         // `Σtrun == c@d` holds by construction; a track the packager refuses
@@ -1331,6 +1337,65 @@ mod tests {
             init,
             published: window,
             specs,
+        }
+    }
+
+    /// The video was away for 500 s, more than one `trun` duration can state.
+    #[test]
+    fn a_picture_that_lasts_longer_than_a_fragment_can_state_loses_nothing() {
+        const TICKS_PER_S: u64 = 10_000_000;
+        let away = 500 * VIDEO_TIMESCALE.get();
+        let mut route = publish(vec![video_spec(), audio_spec(2)]);
+        let mut segmenter = LlHlsSegmenter::with_part_target(
+            route.specs(),
+            transmux::VIDEO_CLOCK_TIMESCALE,
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(500),
+            test_harness::pending_limits(),
+        )
+        .expect("segmenter builds");
+        let video = TrackId::new(1);
+        for frame in 0..180_u32 {
+            if frame == 60 {
+                segmenter.leave_gap(video, u64::from(away)).expect("gap");
+            }
+            let sample = Sample::new(vec![0; 9], None, None, Some(FRAME_DUR), frame % 60 == 0);
+            let sample = sample.expect("valid timing");
+            segmenter.push(video, sample).expect("push");
+        }
+        segmenter.flush().expect("flush");
+        route.init = segmenter.init_segment().expect("init");
+        let segments = segmenter.take_ready_segments().into_iter();
+        route.published = (1..)
+            .map(SegmentSeq::new)
+            .zip(segments.map(|s| Bytes::from(s.bytes)))
+            .collect();
+
+        let origin = origin(&route);
+        let manifest = manifest(&route);
+        let stream = &manifest.streams[0];
+        let chunks = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks");
+        let starts: Vec<u64> = chunks.iter().map(|(t, _)| t / TICKS_PER_S).collect();
+        assert_eq!(starts, [0, 502, 504]);
+        assert!(chunks[0].1 > 429 * TICKS_PER_S, "{chunks:?}");
+        for (start, duration) in chunks {
+            let request = SmoothRequest::Fragment {
+                stream: keys(&route)[0],
+                bitrate: stream.qualities[0].bitrate,
+                start,
+            };
+            let policy = AwaitPolicy::new(Instant::from_nanos(u64::MAX));
+            let EgressResponse::Ready {
+                body: SmoothBody::Fragment(bytes),
+                ..
+            } = origin.resolve(request, Instant::from_nanos(0), policy)
+            else {
+                panic!("no fragment at {start}");
+            };
+            let tfxd = isobmff::smooth::fragment_tfxd(&bytes).expect("a tfxd");
+            assert_eq!(tfxd, isobmff::smooth::TfxdBox::new(start, duration));
         }
     }
 

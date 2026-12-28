@@ -197,11 +197,16 @@ struct DashJsResult {
 /// prerequisites are in place, so a failure here is the harness itself
 /// misbehaving, not an environment gap.
 fn run_dashjs_check(manifest_url: &str) -> DashJsResult {
+    run_dashjs_check_until(manifest_url, MIN_CURRENT_TIME_SECS, HARNESS_TIMEOUT_MS)
+}
+
+/// [`run_dashjs_check`] until the player shows `until_s` or `timeout_ms` have passed.
+fn run_dashjs_check_until(manifest_url: &str, until_s: f64, timeout_ms: u64) -> DashJsResult {
     let output = Command::new("node")
         .arg(assets_dir().join("check_lldash.mjs"))
         .arg(manifest_url)
-        .arg(MIN_CURRENT_TIME_SECS.to_string())
-        .arg(HARNESS_TIMEOUT_MS.to_string())
+        .arg(until_s.to_string())
+        .arg(timeout_ms.to_string())
         .current_dir(assets_dir())
         .output()
         .expect("spawn node check_lldash.mjs");
@@ -294,4 +299,155 @@ async fn dashjs_low_latency_playback_against_real_ll_dash_origin() {
         "check_lldash.mjs's own success criteria must hold: {:?}",
         result.reason
     );
+}
+
+const GAP_WINDOW_SEGMENTS: usize = 12;
+/// Three seconds of video, which play over and over.
+const CAPTURED_FRAMES: usize = 75;
+const PLAYED_S: i64 = 45;
+/// The video that the source loses, seconds from its start.
+const VIDEO_LOST_S: std::ops::Range<f64> = 10.0..16.0;
+/// When a player joins that has never seen the time before the gap.
+const JOINS_LATE_S: u64 = 22;
+const PLAYS_ON_S: f64 = 6.0;
+
+/// Plays the committed capture over and over in real time through the production segmenter, less
+/// [`VIDEO_LOST_S`] of its video.
+async fn play_with_a_gap(
+    trunk: Arc<media_plane::Trunk>,
+    route: Arc<RouteHandle>,
+    tracks: Vec<test_harness::collect::CollectedTrack>,
+) {
+    let program = media_plane::ProgramId::new(0);
+    let now = broadcast_core::stage::Instant::ZERO;
+    let writer = trunk.writer().expect("trunk writer");
+    writer.set_tracks(tracks.iter().map(|t| t.spec.clone()).collect());
+    let (segmenter, _) = media_plane::segmenter::ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        now,
+    );
+    let mut segmenter = segmenter.expect("a segmentable track set");
+    route.set_init(program, segmenter.init_segment().expect("an init segment"));
+
+    let mut samples: Vec<(f64, broadcast_core::ids::TrackId, Sample)> = Vec::new();
+    for track in tracks {
+        let scale = f64::from(track.spec.timescale.get());
+        let step = if track.spec.config.is_video() {
+            track.spec.timescale.get() / 25
+        } else {
+            1024 * track.spec.timescale.get()
+                / track.spec.config.audio_sample_rate().expect("a rate")
+        };
+        let count = PLAYED_S * i64::from(track.spec.timescale.get()) / i64::from(step);
+        let looped = track.samples.iter().take(CAPTURED_FRAMES).cycle();
+        for (n, sample) in (0..count).zip(looped) {
+            let timing = sample.timing.expect("timed");
+            let dts = n * i64::from(step);
+            let shown = timing.pts().expect("a time") - timing.dts().expect("a decode time");
+            let shown = if track.spec.config.is_video() {
+                shown
+            } else {
+                0
+            };
+            let timed = Sample::new(vec![0], Some(dts), Some(dts + shown), Some(step), true);
+            let mut sample = sample.clone();
+            sample.timing = timed.expect("valid timing").timing;
+            samples.push((dts as f64 / scale, track.spec.track_id, sample));
+        }
+    }
+    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let video_id = trunk
+        .tracks()
+        .iter()
+        .find(|t| t.config.is_video())
+        .expect("video")
+        .track_id;
+    let started = tokio::time::Instant::now();
+    for (at_s, track_id, sample) in samples {
+        if track_id == video_id && VIDEO_LOST_S.contains(&at_s) {
+            continue;
+        }
+        tokio::time::sleep_until(started + Duration::from_secs_f64(at_s)).await;
+        writer.publish(track_id, media_plane::trunk::RetentionClass::Timed, sample);
+        multimux::source::segment::pump_segmenter(&mut segmenter, program, &trunk, &route, now);
+    }
+}
+
+/// A player that is there when the video fails plays on after it, and one that joins later finds
+/// the live edge (issue #5260).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dashjs_plays_on_after_a_gap_of_the_video() {
+    if !browser_ready() {
+        return;
+    }
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux the capture");
+    let trunk = media_plane::Trunk::new(
+        test_harness::plane::trunk_config()
+            .with_timed_capacity(test_harness::values::nz(1 << 14))
+            .with_segment_capacity(test_harness::values::nz(64))
+            .with_part_capacity(test_harness::values::nz(1 << 10)),
+    );
+    let config = RouteConfig::default()
+        .with_target_duration(TARGET_DURATION)
+        .with_part_target(Duration::from_millis(u64::from(PART_TARGET_MS)))
+        .with_window_segments(GAP_WINDOW_SEGMENTS);
+    let route = Arc::new(RouteHandle::new(config));
+    let program = media_plane::ProgramId::new(0);
+    route.publish_program(program, Arc::clone(&trunk));
+    route.set_track_specs(
+        program,
+        media.tracks.iter().map(|t| t.spec.clone()).collect(),
+    );
+    let outputs = vec![
+        Arc::new(LlDashOutput) as Arc<dyn MmOutput>,
+        Arc::new(multimux::output::dash::DashOutput),
+    ];
+    let streams = HashMap::from([("live".to_string(), (route.clone(), outputs))]);
+    let app = router(Arc::new(AppState::new(streams)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral loopback port");
+    let addr = listener.local_addr().expect("listener has a local address");
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("axum server");
+    });
+    let producer = tokio::spawn(play_with_a_gap(trunk, route, media.tracks));
+
+    let resumed_s = VIDEO_LOST_S.end + PLAYS_ON_S;
+    let late_s = JOINS_LATE_S as f64 + PLAYS_ON_S;
+    let players = ["manifest-ll.mpd", "manifest.mpd"]
+        .into_iter()
+        .flat_map(|name| [(name, 2, resumed_s), (name, JOINS_LATE_S, late_s)]);
+    let checks: Vec<_> = players
+        .map(|(name, joins_s, until_s)| {
+            let url = format!("http://{addr}/live/{name}");
+            let check = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(joins_s)).await;
+                tokio::task::spawn_blocking(move || run_dashjs_check_until(&url, until_s, 40_000))
+                    .await
+                    .expect("dash.js check task must not panic")
+            });
+            (name, joins_s, until_s, check)
+        })
+        .collect();
+    let mut failed = Vec::new();
+    for (name, joins_s, until_s, check) in checks {
+        let result = check.await.expect("check");
+        let line = format!(
+            "{name} joined at {joins_s} s: {:.2} of {until_s} s, error {:?}, latency {:?}",
+            result.current_time,
+            result.fatal_error,
+            result.live_latency_samples.last()
+        );
+        eprintln!("{line}");
+        if !result.ok {
+            failed.push(line);
+        }
+    }
+    producer.abort();
+    server.abort();
+    assert!(failed.is_empty(), "{failed:#?}");
 }
