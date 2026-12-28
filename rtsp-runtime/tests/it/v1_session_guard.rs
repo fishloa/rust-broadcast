@@ -10,6 +10,8 @@ use rtsp_runtime::{
 
 const URI: &str = "rtsp://example.test/stream";
 
+type ServerHandled = rtsp_runtime::Result<(Vec<u8>, Vec<ServerEvent>)>;
+
 #[test]
 fn the_present_client_session_keeps_its_shape() {
     let _: fn(RtspClientConfig) -> rtsp_runtime::Result<ClientSession> = ClientSession::new;
@@ -29,8 +31,7 @@ fn the_present_client_session_keeps_its_shape() {
 #[test]
 fn the_present_server_session_keeps_its_shape() {
     let _: fn(RtspServerConfig) -> rtsp_runtime::Result<ServerSession> = ServerSession::new;
-    let _: fn(&mut ServerSession, &[u8]) -> rtsp_runtime::Result<(Vec<u8>, Vec<ServerEvent>)> =
-        ServerSession::handle_request;
+    let _: fn(&mut ServerSession, &[u8]) -> ServerHandled = ServerSession::handle_request;
     let _: fn(&ServerSession) -> rtsp_runtime::SessionState = ServerSession::state;
     let _ = ServerEvent::MediaData {
         channel: 0,

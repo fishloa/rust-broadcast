@@ -278,9 +278,7 @@ impl Client {
     /// session lasts for the timeout of the SETUP answer, or 60 s when none was given, and the
     /// keep-alive interval is half that.
     fn session_timeout(&self, now: Instant) -> Option<Instant> {
-        if self.session.session_id().is_none() {
-            return None;
-        }
+        self.session.session_id()?;
         let keepalive = self.session.keepalive_interval();
         now.checked_add(keepalive * 2)
     }

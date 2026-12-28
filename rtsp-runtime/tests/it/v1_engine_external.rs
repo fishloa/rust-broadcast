@@ -188,13 +188,13 @@ async fn until_answer(
     };
     let mut stop = |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
     let _ = drive(client, io, clock, &mut stop, |event| {
-        if let Event::Response { request, status, body, .. } = event {
-            if request == id {
-                answer = Answer {
-                    code: status.code(),
-                    body,
-                };
-            }
+        if let Event::Response { request, status, body, .. } = event
+            && request == id
+        {
+            answer = Answer {
+                code: status.code(),
+                body,
+            };
         }
     })
     .await;
