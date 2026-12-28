@@ -449,6 +449,30 @@ impl ClientSession {
         &self.server_caps
     }
 
+    /// The role this session plays: publisher or player.
+    #[must_use]
+    pub fn mode(&self) -> ClientMode {
+        self.config.mode
+    }
+
+    /// Change the role before the session starts (before [`Self::start`]); the engine of
+    /// [`crate::engine`] sets it there.
+    pub(crate) fn set_mode(&mut self, mode: ClientMode) {
+        if self.state == ClientState::Init {
+            self.config.mode = mode;
+        }
+    }
+
+    /// Whether the session is in its closed state (`deleteStream` sent).
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state == ClientState::Closed
+    }
+
+    /// The damage policy the session was built with.
+    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        &self.config.damage_policy
+    }
+
     /// Produce C0+C1 handshake bytes. Call once at session start.
     pub fn start(&mut self) -> Vec<u8> {
         self.handshake.start()

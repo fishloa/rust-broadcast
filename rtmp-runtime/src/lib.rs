@@ -157,6 +157,7 @@ pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;
 mod damage;
+pub mod engine;
 pub mod error;
 pub mod ertmp;
 pub mod flv;

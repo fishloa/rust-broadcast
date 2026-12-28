@@ -3,6 +3,7 @@ mod chunk_size_ceiling;
 mod client_adapter;
 mod damage_report;
 mod doc_comments;
+mod engine_contract;
 mod enhanced_flv;
 mod error_variants;
 mod ertmp_live;
