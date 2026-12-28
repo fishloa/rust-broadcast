@@ -1202,6 +1202,7 @@ async fn whip_flood_server_in_child() {
     }
     let (addr1, shared1, _token1) = crate::source::whip::serve_for_test_with_read_load().await;
     let (addr2, shared2, _token2) = crate::source::whip::serve_for_test_with_read_load().await;
+    let _tokens = (_token1, _token2);
     let _ = std::fs::write(&addr_path, format!("{addr1}\n{addr2}\n"));
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     loop {
@@ -1214,11 +1215,6 @@ async fn whip_flood_server_in_child() {
                 packets: [shared1.rtp_packets(), shared2.rtp_packets()],
             },
         );
-    }
-    #[allow(unreachable_code)]
-    {
-        _token1.cancel();
-        _token2.cancel();
     }
 }
 
