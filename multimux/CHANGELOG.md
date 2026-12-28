@@ -25,6 +25,7 @@
 
 ### Changed
 
+- Behaviour change: the WHIP and WHEP endpoints answer `415` to a `POST` that states a content type other than `application/sdp` (RFC 9725 §4.2); it was accepted. `charset` and other parameters, letter case and a request without a `Content-Type` are accepted as before. `text/plain` is accepted too: a browser page that posts the offer without setting the type sends that (#5286).
 - Breaking: `InputSpec::Rtsp`, `OutputKind::RtspPush` and `OutputKind::RtmpPush` have a new field `tls: TlsClientSpec` (#5254, #5248); `tls: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
 - Breaking: `InputSpec::Srt` and `OutputKind::SrtPush` have a new field `encryption: SrtEncryptionSpec` (#5248); `encryption: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
 - **For operators: a `passphrase` on an `srt` input or `srt_push` output now encrypts** (#5248). It was ignored, and the stream travelled in clear; with this version the other end must have the same passphrase, or the connection is refused.

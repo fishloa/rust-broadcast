@@ -36,10 +36,20 @@ fuzz_target!(|data: &[u8]| {
             let mut back = reparsed;
             again.version = again.computed_version().unwrap_or(0);
             back.version = back.computed_version().unwrap_or(0);
-            // A diagnostic's line number is a position in the text parsed, and a
-            // render lays the lines out afresh; its kind and line are the content.
-            for diagnostic in again.diagnostics.iter_mut().chain(&mut back.diagnostics) {
-                diagnostic.line_no = 0;
+            // One version is written, so a second one of the source has nothing
+            // to be reported for in the rendered text. Where a diagnostic's line
+            // stood is a position in the text parsed, and a render lays the lines
+            // out afresh: neither its number nor the order is the content.
+            for playlist in [&mut again, &mut back] {
+                playlist
+                    .diagnostics
+                    .retain(|d| d.kind != broadcast_hls::ParseDiagnosticKind::DuplicateVersion);
+                for diagnostic in &mut playlist.diagnostics {
+                    diagnostic.line_no = 0;
+                }
+                playlist
+                    .diagnostics
+                    .sort_by_key(|d| (format!("{:?}", d.kind), d.line.clone()));
             }
             assert_eq!(back, again, "parse(render(parse(x))) must equal parse(x)");
         }

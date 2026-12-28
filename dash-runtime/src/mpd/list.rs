@@ -9,9 +9,19 @@ use std::time::Duration;
 use broadcast_dash::{BaseUrl, Descriptor, Mpd, Period, PresentationType};
 use url::Url;
 
-/// Whether `mpd` may be imported into a Linked Period.
+use super::urls::{combinations, is_absolute};
+
+/// [`importable_at`] for a caller that does not know the time.
 #[must_use]
 pub fn importable(mpd: &Mpd) -> bool {
+    importable_at(mpd, None)
+}
+
+/// Whether `mpd` may be imported into a Linked Period at `now`: one whose
+/// `@availabilityEndTime` has passed may not (5.3.2.6.3 step 1c). While the
+/// time is not known it is not taken to have passed.
+#[must_use]
+pub fn importable_at(mpd: &Mpd, now: Option<jiff::Timestamp>) -> bool {
     mpd.kind == PresentationType::Static
         && mpd.periods.len() == 1
         && mpd.periods[0].xlink.is_none()
@@ -20,44 +30,60 @@ pub fn importable(mpd: &Mpd) -> bool {
             .essential_properties
             .iter()
             .all(broadcast_dash::descriptors::essential_understood)
-        && mpd.availability_end_time.is_none()
+        && mpd
+            .availability_end_time
+            .zip(now)
+            .is_none_or(|(end, now)| now <= end)
 }
 
 /// 5.3.2.6.3 step 3e: the imported MPD's MPD-level and Period-level
 /// BaseURLs resolved against the imported MPD's own URL (5.6), as absolute
-/// Period BaseURLs.
+/// Period BaseURLs. Every alternative of both levels stays one, up to as many
+/// as the document lists, which a hostile document cannot multiply.
 fn absolute_bases(mpd: &Mpd, period: &Period, document: &Url) -> Vec<BaseUrl> {
-    let roots: Vec<Url> = if mpd.base_urls.is_empty() {
-        vec![document.clone()]
+    let mut own = BaseUrl::default();
+    own.url = document.to_string();
+    let roots: Vec<(Url, &BaseUrl)> = if mpd.base_urls.is_empty() {
+        vec![(document.clone(), &own)]
     } else {
         mpd.base_urls
             .iter()
-            .filter_map(|b| document.join(&b.url).ok())
+            .filter_map(|b| Some((document.join(&b.url).ok()?, b)))
             .collect()
     };
-    let root = roots.first().cloned().unwrap_or_else(|| document.clone());
-    let absolute = |base: &BaseUrl, url: Url| {
+    let at = |base: &BaseUrl, url: Url| {
         let mut out = base.clone();
         out.url = url.to_string();
         out
     };
     if period.base_urls.is_empty() {
-        if mpd.base_urls.is_empty() {
-            let mut only = BaseUrl::default();
-            only.url = document.to_string();
-            return vec![only];
-        }
-        return mpd
-            .base_urls
-            .iter()
-            .zip(roots)
-            .map(|(base, url)| absolute(base, url))
-            .collect();
+        return roots.iter().map(|(url, b)| at(b, url.clone())).collect();
     }
-    period
-        .base_urls
+    let locations: Vec<Option<&str>> = roots
         .iter()
-        .filter_map(|base| root.join(&base.url).ok().map(|url| absolute(base, url)))
+        .map(|(_, root)| root.service_location.as_deref())
+        .collect();
+    let bases: Vec<&BaseUrl> = period.base_urls.iter().collect();
+    combinations(&locations, &bases, mpd.base_urls.len() + bases.len())
+        .into_iter()
+        .filter_map(|(root, base)| {
+            let ((url, root), base) = (&roots[root], bases[base]);
+            let mut out = at(base, url.join(&base.url).ok()?);
+            if !is_absolute(base) && !mpd.base_urls.is_empty() {
+                out.service_location = root
+                    .service_location
+                    .clone()
+                    .or_else(|| base.service_location.clone());
+                out.priority = root.priority;
+                out.weight = root.weight;
+                out.availability_time_offset =
+                    match (root.availability_time_offset, base.availability_time_offset) {
+                        (Some(above), Some(own)) => Some(above + own),
+                        (above, own) => above.or(own),
+                    };
+            }
+            Some(out)
+        })
         .collect()
 }
 

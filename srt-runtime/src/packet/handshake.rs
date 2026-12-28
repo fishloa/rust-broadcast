@@ -791,12 +791,7 @@ pub fn encode_stream_id(id: &str) -> Vec<u8> {
 /// [`Error::FieldOverflow`] if `contents` is not a whole number of 4-byte
 /// words, or has more than `0xFFFF` such words.
 pub fn build_extension_block(ext_type: ExtensionType, contents: &[u8]) -> Result<Vec<u8>> {
-    if !contents.len().is_multiple_of(HANDSHAKE_EXT_WORD_LEN) {
-        return Err(Error::InvalidField(InvalidField::new(
-            "Extension Contents",
-            "length must be a whole number of 4-byte words",
-        )));
-    }
+    whole_words(contents)?;
     let words = contents.len() / HANDSHAKE_EXT_WORD_LEN;
     let words_u16 = broadcast_core::len::fit_u16(words, "Extension Length")?;
     let mut out = Vec::with_capacity(HANDSHAKE_EXT_BLOCK_HEADER_LEN + contents.len());
@@ -804,6 +799,17 @@ pub fn build_extension_block(ext_type: ExtensionType, contents: &[u8]) -> Result
     out.extend_from_slice(&words_u16.to_be_bytes());
     out.extend_from_slice(contents);
     Ok(out)
+}
+
+fn whole_words(contents: &[u8]) -> Result<()> {
+    if contents.len().is_multiple_of(HANDSHAKE_EXT_WORD_LEN) {
+        Ok(())
+    } else {
+        Err(Error::InvalidField(InvalidField::new(
+            "Extension Contents",
+            "length must be a whole number of 4-byte words",
+        )))
+    }
 }
 
 /// The decoded Handshake Extension blocks (§3.2.1). Each block's contents
@@ -971,6 +977,7 @@ impl<'a> HandshakePacket<'a> {
         }
         let mut off = HANDSHAKE_CIF_FIXED_LEN;
         for block in &self.extensions.0 {
+            whole_words(block.contents)?;
             let words = broadcast_core::len::fit_u16(
                 block.contents.len() / HANDSHAKE_EXT_WORD_LEN,
                 "Extension Length",
@@ -990,6 +997,21 @@ mod tests {
     use super::super::SRT_HEADER_LEN;
     use super::super::control::ControlPacket;
     use super::*;
+
+    #[test]
+    fn extension_contents_that_do_not_fill_their_words_are_refused() {
+        let mut hp = sample_no_ext();
+        hp.extensions.0.push(HandshakeExtensionBlock {
+            ext_type: ExtensionType::Sid,
+            contents: &[1, 2, 3, 4, 5],
+        });
+        let pkt = ControlPacket::Handshake(hp);
+        let mut buf = alloc::vec![0u8; pkt.serialized_len()];
+        assert!(matches!(
+            pkt.serialize_into(&mut buf),
+            Err(Error::InvalidField(_))
+        ));
+    }
 
     fn sample_no_ext() -> HandshakePacket<'static> {
         HandshakePacket {

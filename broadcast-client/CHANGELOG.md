@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An RTSP 1.0 camera that sends a request, such as an `OPTIONS` or `GET_PARAMETER` that asks whether its client is still there, gets an answer (#5286).
 - HLS: playback no longer starves when an origin renames its segments faster than they arrive (#5254, in `hls-runtime`).
 - TS: one audio timestamp that is off by 1 s or more no longer pauses playback (#5254, in `transmux`); it cost a rejoin of about 1.4 s. Playback after a real jump resumes when it did.
 - A live DASH source whose `SegmentTimeline` has no `@startNumber` (common with `$Time$`) plays on; it stopped after about three segments with no error (#5252, in `dash-runtime`).

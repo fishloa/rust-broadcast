@@ -66,6 +66,16 @@ pub enum Error {
         operation: &'static str,
     },
 
+    /// A `POST` whose `Content-Type` is not `application/sdp`, which RFC 9725
+    /// section 4.2 has the endpoint refuse; `415 Unsupported Media Type`
+    /// (RFC 9110 section 15.5.16) is the status that says so.
+    #[error("the offer's content type must be application/sdp, not {got:?}")]
+    #[non_exhaustive]
+    UnsupportedMediaType {
+        /// The `Content-Type` the request carried.
+        got: alloc::string::String,
+    },
+
     /// A header value could not be parsed as (or built into) its typed form.
     #[error("invalid {header} header")]
     #[non_exhaustive]
@@ -126,6 +136,12 @@ impl Error {
     #[must_use]
     pub fn precondition_required(operation: &'static str) -> Self {
         Self::PreconditionRequired { operation }
+    }
+
+    /// Builds [`Self::UnsupportedMediaType`].
+    #[must_use]
+    pub fn unsupported_media_type(got: alloc::string::String) -> Self {
+        Self::UnsupportedMediaType { got }
     }
 
     /// Builds [`Self::WrongState`].

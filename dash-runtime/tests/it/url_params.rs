@@ -462,3 +462,62 @@ fn an_actions_debug_never_prints_a_header_value() {
         assert!(text.contains("seg-1.m4s"), "the URL stays: {text}");
     }
 }
+
+const OPEN_DOLLAR: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="urn:mpeg:dash:schema:urlparam:2014"
+ type="static" mediaPresentationDuration="PT4S">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2014"><up:UrlQueryInfo queryString="token=abc" queryTemplate="tok=$query:token"/></EssentialProperty>
+  <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s" initialization="init.mp4"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+
+#[test]
+fn a_query_template_with_an_open_dollar_is_not_understood() {
+    let mpd = parse(OPEN_DOLLAR);
+    let period = &mpd.periods[0];
+    let set = &period.adaptation_sets[0];
+    let rep = &set.representations[0];
+    assert!(
+        dash_runtime::mpd::urls::request_params(&mpd, period, set, rep, None).is_err(),
+        "ISO/IEC 23009-1 I.2.2.2: an opening $ with no closing $ is undefined"
+    );
+
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
+    let now = broadcast_core::stage::Instant::ZERO;
+    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
+    client
+        .on_mpd_with(OPEN_DOLLAR.as_bytes(), &ResponseMeta::at(now), now)
+        .unwrap();
+    let mut dropped = false;
+    for _ in 0..16 {
+        while let Some(action) = client.poll(now) {
+            assert!(
+                !matches!(action, Action::FetchSegment { .. }),
+                "the representation is not requested: {action:?}"
+            );
+        }
+        while let Some(output) = client.next_output() {
+            if let dash_runtime::client::Output::TrackDropped { cause, .. } = &output {
+                dropped = cause.name() == "unusable_url";
+            }
+        }
+    }
+    assert!(dropped, "the dropped representation is reported");
+}
+
+#[test]
+fn a_query_template_with_escaped_dollars_stays_understood() {
+    let xml = OPEN_DOLLAR.replace(
+        r#"queryTemplate="tok=$query:token""#,
+        r#"queryTemplate="tok=$$$query:token$""#,
+    );
+    let mpd = parse(&xml);
+    let period = &mpd.periods[0];
+    let set = &period.adaptation_sets[0];
+    let rep = &set.representations[0];
+    assert!(dash_runtime::mpd::urls::request_params(&mpd, period, set, rep, None).is_ok());
+}

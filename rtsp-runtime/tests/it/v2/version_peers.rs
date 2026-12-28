@@ -389,3 +389,139 @@ fn mediamtx_gives_no_answer_and_rtsp_1_0_plays_on_a_new_connection() {
     );
     assert!(Wire::dial(port).play_1(&url, 1, &[]) >= PACKETS);
 }
+
+/// The RTSP 1.0 PLAY of `play_1` with a `Range` header on the PLAY request
+/// (RFC 2326 §10.5, §12.29): plays with `range` and returns the `Range`
+/// header the server answered with, if any.
+fn play_1_with_range(wire: &mut Wire, url: &Url, range: rtsp_runtime::Range) -> Option<String> {
+    let started = Clock::now();
+    let config = RtspClientConfig::new(RtspLimits::for_profile(broadcast_core::Profile::Device));
+    let mut client = ClientSession::new(config).unwrap();
+    let mut plan: Option<PlayPlan> = None;
+    let mut setups = 0;
+    let mut media = 0;
+    let first = client.describe(url.as_str()).unwrap();
+    wire.stream.write_all(&first).unwrap();
+    let mut input = Vec::new();
+    loop {
+        assert!(started.elapsed() < HANG_GUARD, "the RTSP 1.0 session plays");
+        if input.is_empty() {
+            input = wire.read().expect("the server keeps the connection");
+        }
+        let bytes = std::mem::take(&mut input);
+        for event in client.handle_data_strict(&bytes).unwrap() {
+            match event {
+                ClientEvent::Response {
+                    method,
+                    status,
+                    body: answer,
+                    ..
+                } => {
+                    assert_eq!(status, StatusCode::Ok, "{method}");
+                    let request = match method {
+                        Method::Describe => {
+                            let body = String::from_utf8(answer).unwrap();
+                            plan = Some(
+                                PlayPlan::from_describe(url, None, None, &body, 0, 8).unwrap(),
+                            );
+                            let setup = plan.as_ref().unwrap().setups()[0].clone();
+                            client.setup(&setup.control, &setup.transport).unwrap()
+                        }
+                        Method::Setup => {
+                            let negotiated = client.take_negotiated_transport();
+                            let plan = plan.as_mut().unwrap();
+                            plan.accept_setup(setups, negotiated.as_ref()).unwrap();
+                            setups += 1;
+                            match plan.setups().get(setups).cloned() {
+                                Some(next) => client.setup(&next.control, &next.transport).unwrap(),
+                                None => {
+                                    let req =
+                                        client.play_with_range(plan.play_uri(), &range).unwrap();
+                                    assert!(
+                                        String::from_utf8_lossy(&req).contains("Range: npt=0-\r\n"),
+                                        "the PLAY carries the Range: {:?}",
+                                        String::from_utf8_lossy(&req)
+                                    );
+                                    req
+                                }
+                            }
+                        }
+                        _ => continue,
+                    };
+                    wire.stream.write_all(&request).unwrap();
+                }
+                ClientEvent::MediaData { .. } => media += 1,
+                _ => {}
+            }
+        }
+        if media >= PACKETS {
+            return client.range().map(ToString::to_string);
+        }
+    }
+}
+
+#[test]
+fn mediamtx_plays_a_range() {
+    let Some((mediamtx, ffmpeg)) = mediamtx() else {
+        return;
+    };
+    let dir = test_fixtures::process::scratch_dir("range-mediamtx");
+    let port = free_tcp_port();
+    let config = dir.join("mediamtx.yml");
+    std::fs::write(
+        &config,
+        format!(
+            "logLevel: error\n\
+             api: no\nmetrics: no\npprof: no\nplayback: no\nrtmp: no\nhls: no\nwebrtc: no\nsrt: no\nmoq: no\n\
+             rtspTransports: [tcp]\nrtspEncryption: \"no\"\n\
+             rtspAddress: 127.0.0.1:{port}\n\
+             paths:\n  all_others:\n"
+        ),
+    )
+    .unwrap();
+    let quiet = |command: &mut Command| {
+        command
+            .current_dir(&*dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    };
+    let mut server = Command::new(mediamtx);
+    server.arg(&config);
+    quiet(&mut server);
+    let _server: KillOnDrop = spawn_group(&mut server).unwrap();
+    let started = Clock::now();
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(started.elapsed() < HANG_GUARD, "mediamtx listens");
+        std::thread::sleep(TICK);
+    }
+    let url = uri(&format!("rtsp://127.0.0.1:{port}/live"));
+    let source = dir.join("source.mkv");
+    let mut encode = Command::new(&ffmpeg);
+    encode
+        .args(["-v", "error", "-y", "-stream_loop", "12", "-i"])
+        .arg(test_fixtures::path("ts/h264-aac.ts"))
+        .args([
+            "-t", "30", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-f", "matroska",
+        ])
+        .arg(&source);
+    let encoded = output_bounded(&mut encode, Duration::from_secs(60)).unwrap();
+    assert!(encoded.status.success(), "ffmpeg builds the source");
+    let mut publisher = Command::new(ffmpeg);
+    publisher
+        .args(["-v", "error", "-re", "-i"])
+        .arg(&source)
+        .args(["-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp"])
+        .arg(url.as_str());
+    quiet(&mut publisher);
+    let _publisher: KillOnDrop = spawn_group(&mut publisher).unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+
+    let mut wire = Wire::dial(port);
+    let range: rtsp_runtime::Range = "npt=0-".parse().expect("npt range");
+    let answered = play_1_with_range(&mut wire, &url, range);
+    eprintln!("MEDIAMTX-RANGE answered={answered:?}");
+    if let Some(answer) = answered {
+        assert_eq!(answer, "npt=0-", "the answer repeats the range played");
+    }
+}

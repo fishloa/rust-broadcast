@@ -47,3 +47,27 @@ fn media_playlist_render_work_is_linear_in_segments() {
         },
     );
 }
+
+#[test]
+fn rendering_a_range_is_the_same_text_and_linear_in_segments() {
+    let (playlist, expected) = keyed_playlist(50);
+    assert_eq!(playlist.render_segments(0..50).expect("render"), expected);
+    let one_by_one: String = (20..50)
+        .map(|index| playlist.render_segment(index).expect("render"))
+        .collect();
+    assert_eq!(
+        playlist.render_segments(20..50).expect("render"),
+        one_by_one
+    );
+    assert!(playlist.render_segments(49..51).is_err());
+
+    assert_linear(
+        "rendering the second half of n keyed segments",
+        200,
+        |segments| keyed_playlist(segments).0,
+        |playlist| {
+            let len = playlist.segments.len();
+            playlist.render_segments(len / 2..len).expect("render");
+        },
+    );
+}

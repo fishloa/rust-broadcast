@@ -694,6 +694,7 @@ struct PreparedSegment {
 /// [`HlsOrigin::window_view`]).
 struct WindowView {
     segments: VecDeque<WindowSegment>,
+    capacity: usize,
     max_segment_duration_secs: f64,
     discontinuity_sequence: u64,
 }
@@ -3471,6 +3472,7 @@ impl HlsOrigin {
         let w = locked(&self.window);
         WindowView {
             segments: w.segments.clone(),
+            capacity: w.capacity,
             max_segment_duration_secs: w.max_segment_duration_secs,
             discontinuity_sequence: w.discontinuity_sequence,
         }
@@ -3694,32 +3696,110 @@ impl HlsOrigin {
         })
     }
 
-    fn collect_dateranges(
+    fn dateranges_in_segment(&self, seq: SegmentSeq) -> Vec<(String, String)> {
+        let Some(anchor) = self.trunk.time_anchor() else {
+            return Vec::new();
+        };
+        let timeline = timed_metadata::Timeline::new(anchor);
+        self.trunk
+            .events_in_segment(seq)
+            .iter()
+            .filter_map(|entry| daterange_pair(&timeline, &entry.event))
+            .collect()
+    }
+
+    fn collect_dateranges(&self, window: &WindowView) -> Vec<Vec<(String, String)>> {
+        let Some(anchor) = self.trunk.time_anchor() else {
+            return window.segments.iter().map(|_| Vec::new()).collect();
+        };
+        let timeline = timed_metadata::Timeline::new(anchor);
+        let mut ranges: Vec<Vec<(String, String)>> = window
+            .segments
+            .iter()
+            .map(|segment| self.dateranges_in_segment(segment.sequence_number))
+            .collect();
+        let Some(first) = window.segments.front() else {
+            return ranges;
+        };
+        let window_start_media = first
+            .media_anchor
+            .or_else(|| self.trunk.segment_start_time(first.sequence_number))
+            .unwrap_or(first.start);
+        let window_start_ms = anchor.media_to_epoch_ms(window_start_media);
+        let mut kept: Vec<(String, String)> = Vec::new();
+        let window_start_next = match window_start_media.ticks_90khz().checked_add(1) {
+            Some(next) => timed_metadata::MediaTime::from_90khz_ticks(next),
+            None => timed_metadata::MediaTime::from_90khz_ticks(window_start_media.ticks_90khz()),
+        };
+        for entry in self.trunk.events_between(
+            timed_metadata::MediaTime::from_90khz_ticks(0),
+            window_start_next,
+        ) {
+            let Some((tag, id)) = daterange_pair(&timeline, &entry.event) else {
+                continue;
+            };
+            if ranges.iter().flatten().any(|(_, listed)| listed == &id)
+                || kept.iter().any(|(_, listed)| listed == &id)
+            {
+                continue;
+            }
+            let Some(end_ms) = daterange_end_ms(&timeline, &entry.event) else {
+                continue;
+            };
+            // An unknown end (neither DURATION nor END-DATE), like an end after
+            // the window's start, keeps the range listed (RFC 8216bis §4.4.5.1,
+            // §6.2.1).
+            if end_ms.is_none_or(|end| end > window_start_ms) {
+                kept.push((tag, id));
+            }
+        }
+        // The kept ranges belong to no segment in the window; they ride on
+        // the last entry (dropped by `media_extra_tags` only for an omitted
+        // segment), so they are listed in the delta update too, before the
+        // first kept segment.
+        if let Some(dest) = ranges.last_mut() {
+            dest.extend(kept);
+        }
+        ranges
+    }
+
+    /// The date ranges that left the playlist in the last `boundary_secs`
+    /// seconds of the stream (RFC 8216bis §6.2.5.1), which a client drops from
+    /// the copy it holds. The ones a delta update leaves out are not among
+    /// them: they are still in the playlist.
+    ///
+    /// A date range leaves with its segment, and in a full window each closed
+    /// segment put one out.
+    fn recently_removed_dateranges(
         &self,
         window: &WindowView,
-        omitted: usize,
-        skip_accepted: bool,
-        skip: Option<SkipDirective>,
-    ) -> (Vec<Vec<(String, String)>>, Vec<String>) {
-        let mut segment_dateranges: Vec<Vec<(String, String)>> =
-            vec![Vec::new(); window.segments.len()];
-        let mut recently_removed_daterange_ids: Vec<String> = Vec::new();
-        if let Some(anchor) = self.trunk.time_anchor() {
-            let timeline = timed_metadata::Timeline::new(anchor);
-            for (idx, seg) in window.segments.iter().enumerate() {
-                for entry in self.trunk.events_in_segment(seg.sequence_number) {
-                    if let Ok(dr) = timeline.to_daterange(&entry.event)
-                        && let Ok(tag) = dr.to_tag_line()
-                    {
-                        if idx < omitted && skip_accepted && skip == Some(SkipDirective::V2) {
-                            recently_removed_daterange_ids.push(dr.id().to_string());
-                        }
-                        segment_dateranges[idx].push((tag, dr.id().to_string()));
-                    }
+        listed: &[Vec<(String, String)>],
+        boundary_secs: f64,
+    ) -> Vec<String> {
+        let (Some(front), true) = (
+            window.segments.front(),
+            window.segments.len() >= window.capacity,
+        ) else {
+            return Vec::new();
+        };
+        let mut removed: Vec<String> = Vec::new();
+        let mut closed_since_secs = 0.0_f64;
+        for (back, segment) in window.segments.iter().rev().enumerate() {
+            if closed_since_secs > boundary_secs {
+                break;
+            }
+            closed_since_secs += segment.duration.as_secs_f64();
+            let Some(gone) = front.sequence_number.checked_sub(back as u32 + 1) else {
+                break;
+            };
+            for (_, id) in self.dateranges_in_segment(gone) {
+                let still_listed = listed.iter().flatten().any(|(_, other)| *other == id);
+                if !still_listed && !removed.contains(&id) {
+                    removed.push(id);
                 }
             }
         }
-        (segment_dateranges, recently_removed_daterange_ids)
+        removed
     }
 
     fn next_part_hint(
@@ -3863,10 +3943,8 @@ impl HlsOrigin {
         let next_part_hint = self.next_part_hint(track_id, &edge, any_closed_parts);
 
         // Date-range tags, collected per segment so a Playlist Delta
-        // Update can drop the ones belonging to skipped segments (and, for
-        // `_HLS_skip=v2`, report their ids in RECENTLY-REMOVED-DATERANGES).
-        let (segment_dateranges, recently_removed_daterange_ids) =
-            self.collect_dateranges(&window, omitted, skip_accepted, skip);
+        // Update can drop the ones belonging to skipped segments.
+        let segment_dateranges = self.collect_dateranges(&window);
         let extra_tags = self.media_extra_tags(
             track_id,
             &segments,
@@ -3877,7 +3955,14 @@ impl HlsOrigin {
         );
         let skip_info = skip_accepted.then(|| {
             let mut info = broadcast_hls::SkipInfo::new(omitted as u64);
-            info.recently_removed_daterange_ids = recently_removed_daterange_ids;
+            if skip == Some(SkipDirective::V2) {
+                info.states_removed_dateranges = true;
+                info.recently_removed_daterange_ids = self.recently_removed_dateranges(
+                    &window,
+                    &segment_dateranges,
+                    skip_boundary.unwrap_or_default(),
+                );
+            }
             info
         });
 
@@ -4641,3 +4726,26 @@ pub fn playlist_reload_timeout(origin: &HlsOrigin, floor: Duration) -> Duration 
 
 #[cfg(test)]
 mod tests;
+
+fn daterange_pair(
+    timeline: &timed_metadata::Timeline,
+    event: &timed_metadata::TimedEvent,
+) -> Option<(String, String)> {
+    let range = timeline.to_daterange(event).ok()?;
+    Some((range.to_tag_line().ok()?, range.id().to_string()))
+}
+
+fn daterange_end_ms(
+    timeline: &timed_metadata::Timeline,
+    event: &timed_metadata::TimedEvent,
+) -> Option<Option<i64>> {
+    let range = timeline.to_daterange(event).ok()?;
+    let start_ms = range.start()?.timestamp().as_millisecond();
+    match (range.end(), range.duration()) {
+        (Some(end), _) => Some(Some(end.timestamp().as_millisecond())),
+        (None, Some(duration)) => {
+            Some(start_ms.checked_add((duration.get() * MILLIS_PER_SEC as f64).round() as i64))
+        }
+        (None, None) => Some(None),
+    }
+}

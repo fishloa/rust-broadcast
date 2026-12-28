@@ -19,7 +19,7 @@ rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0
 
 **Does:** run the RFC 2326 Appendix A session state machines (`Init`, `Ready`, `Playing`, `Recording`) on both sides; build outbound requests (OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, ANNOUNCE, RECORD, GET_PARAMETER) with an incrementing `CSeq` and match responses back to them; parse and serialize the `Transport` (§12.39) and `Session` (§12.37) headers; frame and de-frame `$`-channel interleaved RTP/RTCP (§10.12); answer `401` challenges with Basic, Digest or Bearer credentials, including `stale=true` nonce refresh; and manage the keepalive timeout. The client's inbound buffer is bounded by the caller's `RtspLimits::max_inbound_bytes`. The server rejects a method that is illegal in the current state with `455`, allocates a `Session` id on SETUP (from a caller-supplied CSPRNG), and echoes the first offered transport.
 
-**Does not:** open sockets in the core (feed bytes in, get bytes and events out), parse RTP or RTCP payloads (use `rtp-packet`, which also holds the `rtcp` module), generate DESCRIBE SDP bodies itself (build one with `sdp::session_description` and pass it to `RtspServerConfig::with_describe_sdp`), or challenge clients in the RTSP 1.0 server session (put a `broadcast-auth` `Verifier` in your own layer; `v2::Server` takes one). RTSP 2.0 is a feature of its own: see [RTSP 2.0](#rtsp-20). `SdpDescription` is nonetheless a lossy typed view for callers that need to inspect a body; the client and server do not parse SDP into `sdp-types`. The client has no SET_PARAMETER builder, and server-initiated REDIRECT is not modelled.
+**Does not:** open sockets in the core (feed bytes in, get bytes and events out), parse RTP or RTCP payloads (use `rtp-packet`, which also holds the `rtcp` module), generate DESCRIBE SDP bodies itself (build one with `sdp::session_description` and pass it to `RtspServerConfig::with_describe_sdp`), or challenge clients in the RTSP 1.0 server session (put a `broadcast-auth` `Verifier` in your own layer; `v2::Server` takes one). RTSP 2.0 is a feature of its own: see [RTSP 2.0](#rtsp-20). `SdpDescription` is nonetheless a lossy typed view for callers that need to inspect a body; the client and server do not parse SDP into `sdp-types`. The client has no SET_PARAMETER builder, and a REDIRECT of the server is told (`ClientEvent::ServerRequest`) and refused with a `501`, never followed.
 
 Checked against outside implementations: the RTSP 2.0 client plays from GStreamer 1.28.10, and its client from the RTSP 2.0 server; the version probe finds GStreamer to speak 2.0 and mediamtx to close the connection; the 1.0 server session answers ffmpeg (TCP-interleaved and UDP, with and without Digest) and mediamtx as RTSP clients, and the client plays from mediamtx; the tests live in `multimux` (`rtsp_server_ffmpeg`, `push_rtsp`) and `broadcast-client` (`e2e_mediamtx_rtsp`) and skip loudly when the tools are absent.
 
@@ -29,7 +29,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
-| IETF RFC 2326 | The client and server session state machines (Appendix A), requests and answers matched by `CSeq` (§12.17), the methods in the table below | client and server | `Range`, `Scale` and `Speed` on PLAY (no seeking); requests from the server, such as REDIRECT and OPTIONS, are dropped without an answer; no SET_PARAMETER builder; the server does not end a silent session, does not answer `Require` and has no authentication; the end of a range does not lead back to `Ready` |
+| IETF RFC 2326 | The client and server session state machines (Appendix A), requests and answers matched by `CSeq` (§12.17), the methods in the table below | client and server | `Range`, `Scale` and `Speed` on PLAY (no seeking); of the requests a server can send only a ping (`OPTIONS`, an empty `GET_PARAMETER`) is answered with a 200, the others with a 451 or 501; no SET_PARAMETER builder; the server does not end a silent session, does not answer `Require` and has no authentication; the end of a range does not lead back to `Ready` |
 | IETF RFC 2326 | `Transport` header (§12.39) | both | a single channel or port (`interleaved=6`) is read and written as a pair of the same number |
 | IETF RFC 2326 | `Session` header (§12.37) | both | nothing |
 | IETF RFC 2326 | Interleaved RTP and RTCP on `$` channels (§10.12), with a streaming de-framer | both | nothing |
@@ -47,7 +47,7 @@ Rules used: RTP and RTCP in the interleaved payload are carried as bytes; decode
 | SET_PARAMETER | no builder | accepted as state-neutral, empty 200 | none |
 | SETUP | yes | allocates `Session`, echoes transport | Init to Ready |
 | PLAY, PAUSE, RECORD, TEARDOWN | yes | accepted, requires `Session` | Ready/Playing/Recording per Appendix A |
-| REDIRECT | no | not modelled (a client resets to `Init` on a `3xx`) | n/a |
+| REDIRECT | no | told as `ClientEvent::ServerRequest` and answered with a 501, not followed (a client resets to `Init` on a `3xx`) | n/a |
 
 ## Features
 

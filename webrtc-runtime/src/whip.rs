@@ -9,6 +9,8 @@ pub mod server;
 /// Content types used in WHIP signalling.
 pub use crate::session::content_type;
 
+pub use crate::http_util::check_offer_content_type;
+
 /// HTTP status codes used in WHIP.
 pub mod status {
     /// Resource created; the SDP answer is in the response body.

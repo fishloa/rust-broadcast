@@ -175,7 +175,6 @@ use alloc::vec::Vec;
 
 use core::time::Duration;
 
-use broadcast_common::hex::hex_encode;
 use broadcast_core::cenc::CencScheme;
 
 #[path = "lib/attributes.rs"]
@@ -251,7 +250,10 @@ pub fn cenc_ext_x_key(
         ),
         (
             String::from("KEYID"),
-            AttrValue::bare(format!("0x{}", hex_encode(kid)))?,
+            AttrValue::bare(format!(
+                "0x{}",
+                broadcast_common::hex::hex_encode_upper(kid)
+            ))?,
         ),
     ];
     render_attribute_list(&mut s, &attrs);
@@ -331,14 +333,58 @@ pub struct MapTag {
 /// storing one copy per segment makes the playlist's heap size proportional
 /// to the product of the map's size and the segment count (issue #4938).
 /// Cloning this handle shares the map without copying its URI or attributes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SharedMap(Arc<MapTag>);
+#[derive(Debug, Clone, Default)]
+pub struct SharedMap(Arc<MapTag>, Option<usize>);
+
+impl PartialEq for SharedMap {
+    /// Two handles are equal when they name the same map value: the recorded
+    /// line position is a place in the playlist text read, not part of the
+    /// map (see [`Self::map_position`]).
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for SharedMap {}
 
 impl SharedMap {
     /// Share one `EXT-X-MAP` value.
     #[must_use]
     pub fn new(map: MapTag) -> Self {
-        Self(Arc::new(map))
+        Self(Arc::new(map), None)
+    }
+
+    /// Where the `#EXT-X-MAP` line of this handle stood among its segment's
+    /// [`MediaSegment::pre_tags`] when the playlist was read: written before
+    /// the pre-tag at the returned index (`pre_tags.len()` is after all of
+    /// them). `None` for a map without a line of its own — built by hand (see
+    /// [`Self::with_map_position`]), or carried forward onto a later segment
+    /// whose map did not change. `to_m3u8` writes a hand-built segment's map
+    /// after its pre-tags, as before.
+    ///
+    /// An `#EXT-X-KEY` applies to an `#EXT-X-MAP` only when the key precedes
+    /// it (RFC 8216bis §4.4.4.4, §4.4.4.5), so the order of the map line and
+    /// the key lines of its segment decides whether the initialization
+    /// section is read as encrypted. The map line is not in
+    /// [`MediaSegment::pre_tags`]: it is written from the map, at this
+    /// position, and two maps of the same value with different positions
+    /// write their line at different places.
+    ///
+    /// The position is left out of [`PartialEq`] (two handles to the same
+    /// map value are equal, as before) and is not serialised: it is a place
+    /// in the playlist text read, not part of the map.
+    #[must_use]
+    pub fn map_position(&self) -> Option<usize> {
+        self.1
+    }
+
+    /// Put the map line before its segment's [`MediaSegment::pre_tags`] entry
+    /// at `index`; `None` restores the default place (after them). See
+    /// [`Self::map_position`].
+    #[must_use]
+    pub fn with_map_position(mut self, index: Option<usize>) -> Self {
+        self.1 = index;
+        self
     }
 
     /// Whether both handles name the same shared value, without comparing
@@ -448,6 +494,44 @@ impl PreloadHintType {
 
 broadcast_core::impl_spec_display!(PreloadHintType);
 
+/// One `#EXT-X-PRELOAD-HINT` (RFC 8216bis §4.4.5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PreloadHint {
+    /// `TYPE` — what the hinted resource is.
+    pub hint_type: PreloadHintType,
+    /// `URI` of the hinted resource.
+    pub uri: String,
+    /// `BYTERANGE-START`; `None` implies 0.
+    pub byte_range_start: Option<u64>,
+    /// `BYTERANGE-LENGTH`; `None` means to the end of the resource.
+    pub byte_range_length: Option<u64>,
+    /// Unmodeled attributes, sorted by name on parse.
+    pub extra_attrs: Vec<(String, AttrValue)>,
+}
+
+impl PreloadHint {
+    /// A hint for the whole resource at `uri`.
+    #[must_use]
+    pub fn new(hint_type: PreloadHintType, uri: String) -> Self {
+        Self {
+            hint_type,
+            uri,
+            byte_range_start: None,
+            byte_range_length: None,
+            extra_attrs: Vec::new(),
+        }
+    }
+
+    /// Set `BYTERANGE-START` and `BYTERANGE-LENGTH`.
+    #[must_use]
+    pub fn with_byte_range(mut self, start: Option<u64>, length: Option<u64>) -> Self {
+        self.byte_range_start = start;
+        self.byte_range_length = length;
+        self
+    }
+}
+
 /// What a [`ParseDiagnostic`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -469,6 +553,16 @@ pub enum ParseDiagnosticKind {
     /// The tag is kept in place, since a client consolidates it with others of
     /// the same `ID`.
     DateRangeWithoutStartDate,
+    /// An `#EXT-X-PRELOAD-HINT` that cannot be read (RFC 8216bis §4.4.5.3).
+    /// Playback does not need it, so its line is kept verbatim in
+    /// [`MediaPlaylist::extra_tags`] and the playlist stays usable.
+    InvalidPreloadHint,
+    /// An `#EXT-X-RENDITION-REPORT` that cannot be read (RFC 8216bis
+    /// §4.4.5.4), kept like an [`InvalidPreloadHint`](Self::InvalidPreloadHint).
+    InvalidRenditionReport,
+    /// A second `#EXT-X-VERSION` in one playlist (RFC 8216bis §4.4.1.2): the
+    /// last one names the version, as for every tag that appears once.
+    DuplicateVersion,
 }
 
 impl ParseDiagnosticKind {
@@ -478,6 +572,9 @@ impl ParseDiagnosticKind {
             Self::InvalidProgramDateTime => "invalid_program_date_time",
             Self::DanglingSegmentTags => "dangling_segment_tags",
             Self::DateRangeWithoutStartDate => "date_range_without_start_date",
+            Self::InvalidPreloadHint => "invalid_preload_hint",
+            Self::InvalidRenditionReport => "invalid_rendition_report",
+            Self::DuplicateVersion => "duplicate_version",
         }
     }
 }
@@ -509,7 +606,9 @@ pub struct RenditionReport {
     /// carrying this tag (REQUIRED).
     pub uri: String,
     /// `LAST-MSN` — Media Sequence Number of the last segment (or partial
-    /// segment, if any) currently in that Rendition (REQUIRED).
+    /// segment, if any) currently in that Rendition. A server may leave it out
+    /// when it is that of the playlist the report is in; the parse then fills
+    /// in that value.
     pub last_msn: MediaSequence,
     /// `LAST-PART` — Part Index of the last partial segment at `last_msn`,
     /// if that Rendition has partial segments.
@@ -528,8 +627,12 @@ pub struct SkipInfo {
     pub skipped_segments: u64,
     /// `RECENTLY-REMOVED-DATERANGES` — `EXT-X-DATERANGE` `ID`s removed from
     /// the playlist recently (tab-delimited on the wire). Empty when the
-    /// attribute is absent.
+    /// attribute is absent or empty.
     pub recently_removed_daterange_ids: Vec<String>,
+    /// Whether the attribute is there even with no `ID` in it: it is REQUIRED,
+    /// and may be empty, in an update that skips `EXT-X-DATERANGE` tags. It is
+    /// always written when there are `ID`s.
+    pub states_removed_dateranges: bool,
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
@@ -696,6 +799,7 @@ impl SkipInfo {
         Self {
             skipped_segments,
             recently_removed_daterange_ids: Vec::new(),
+            states_removed_dateranges: false,
             extra_attrs: Vec::new(),
         }
     }
@@ -1193,7 +1297,8 @@ pub struct MediaPlaylist {
     /// `#EXT-X-MEDIA-SEQUENCE`
     pub msn: MediaSequence,
     /// Defects the parser tolerated (see [`ParseDiagnostic`]): a parse artefact that is never
-    /// serialised, empty for a playlist built in code.
+    /// serialised, empty for a playlist built in code. Ordered by kind, then by the
+    /// reported line's position in the input.
     pub diagnostics: Vec<ParseDiagnostic>,
     /// `#EXT-X-DISCONTINUITY-SEQUENCE` (RFC 8216 §4.3.3.3) — the count of
     /// discontinuities that have already rolled off the front of a live
@@ -1271,8 +1376,9 @@ pub struct LowLatencyConfig {
     /// `DecimalSeconds` that re-rendered a bogus `PART-TARGET=0`).
     pub part_target: Option<DecimalSeconds>,
     /// `PART-HOLD-BACK` in seconds — the `#EXT-X-SERVER-CONTROL` attribute
-    /// (RFC 8216bis §4.4.3.8). MUST be at least `3 × part_target`; the
-    /// renderer raises it to that floor if a smaller value is supplied.
+    /// (RFC 8216bis §4.4.3.8). MUST be at least `2 × part_target` and SHOULD
+    /// be at least `3 ×`: a value under the minimum is raised to `3 ×`, on
+    /// reading and on writing, and any other is kept.
     /// REQUIRED if the Playlist contains `#EXT-X-PART-INF` (§4.4.3.8), so
     /// `to_m3u8` renders it exactly when this is `Some` — as with
     /// [`Self::part_target`], `None` emits nothing (audit BH-W3).
@@ -1322,6 +1428,10 @@ pub struct LowLatencyConfig {
     pub pi_extra_attrs: Vec<(String, AttrValue)>,
     /// Unmodeled attributes from `#EXT-X-PRELOAD-HINT` only.
     pub ph_extra_attrs: Vec<(String, AttrValue)>,
+    /// The hints beside [`Self::preload_hint_part`]: a playlist can hint the
+    /// next part and the map that part needs at the same time (RFC 8216bis
+    /// §6.2.6). [`Self::preload_hints`] walks all of them.
+    pub other_preload_hints: Vec<PreloadHint>,
     /// `HOLD-BACK` attribute of `#EXT-X-SERVER-CONTROL` (RFC 8216bis
     /// §4.4.3.8) — the server-recommended minimum distance from the live
     /// edge for clients NOT playing in Low-Latency Mode. `None` means the
@@ -1342,9 +1452,9 @@ pub struct LowLatencyConfig {
 }
 
 impl LowLatencyConfig {
-    /// The `PART-HOLD-BACK` value actually rendered: at least
-    /// `3 × part_target` per RFC 8216bis §4.4.3.8, even if
-    /// [`Self::part_hold_back`] is smaller. When [`Self::part_target`] is
+    /// The `PART-HOLD-BACK` value actually rendered: [`Self::part_hold_back`]
+    /// when it is legal, at least `2 × part_target` (RFC 8216bis §4.4.3.8),
+    /// and the recommended `3 × part_target` otherwise. When [`Self::part_target`] is
     /// `None` there is no floor to compute, so [`Self::part_hold_back`] is
     /// returned as given: a playlist without Partial Segments may still carry
     /// the attribute so its `#EXT-X-SERVER-CONTROL` equals the other Media
@@ -1353,13 +1463,37 @@ impl LowLatencyConfig {
         let Some(part_target) = self.part_target else {
             return self.part_hold_back;
         };
-        let floor = HOLD_BACK_PART_TARGETS * part_target.get();
-        // `floor` and `self.part_hold_back.get()` are both finite and
-        // non-negative, so their max is too.
-        Some(DecimalSeconds::new_unchecked(
+        let least = MIN_HOLD_BACK_PART_TARGETS * part_target.get();
+        // The part target is finite and non-negative, so its multiple is too.
+        let recommended = DecimalSeconds::new_unchecked(HOLD_BACK_PART_TARGETS * part_target.get());
+        Some(
             self.part_hold_back
-                .map_or(floor, |phb| phb.get().max(floor)),
-        ))
+                .filter(|phb| phb.get() >= least)
+                .unwrap_or(recommended),
+        )
+    }
+
+    /// Every `#EXT-X-PRELOAD-HINT`: the one of the `preload_hint_*` fields
+    /// first, which is the first `PART` hint of a parsed playlist when it has
+    /// one, then [`Self::other_preload_hints`].
+    pub fn preload_hints(&self) -> impl Iterator<Item = PreloadHint> + '_ {
+        self.preload_hint_part
+            .iter()
+            .map(|uri| PreloadHint {
+                hint_type: self.preload_hint_type,
+                uri: uri.clone(),
+                byte_range_start: self.preload_hint_byte_range_start,
+                byte_range_length: self.preload_hint_byte_range_length,
+                extra_attrs: self.ph_extra_attrs.clone(),
+            })
+            .chain(self.other_preload_hints.iter().cloned())
+    }
+
+    /// Set the hints beside the first one.
+    #[must_use]
+    pub fn with_other_preload_hints(mut self, hints: Vec<PreloadHint>) -> Self {
+        self.other_preload_hints = hints;
+        self
     }
 
     /// Set the part target (`PART-TARGET` of `#EXT-X-PART-INF`).
@@ -1477,6 +1611,7 @@ impl Default for LowLatencyConfig {
             sc_extra_attrs: Vec::new(),
             pi_extra_attrs: Vec::new(),
             ph_extra_attrs: Vec::new(),
+            other_preload_hints: Vec::new(),
             hold_back: None,
             can_skip_dateranges: false,
         }

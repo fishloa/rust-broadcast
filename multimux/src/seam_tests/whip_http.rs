@@ -35,11 +35,15 @@ async fn raw(addr: std::net::SocketAddr, req: &str) -> String {
 }
 
 async fn post_offer(addr: std::net::SocketAddr) -> String {
+    post_offer_as(addr, "Content-Type: application/sdp\n").await
+}
+
+async fn post_offer_as(addr: std::net::SocketAddr, content_type: &str) -> String {
     let body = OFFER.to_string();
     raw(
         addr,
         &format!(
-            "POST /whip HTTP/1.1\nHost: x\nContent-Type: application/sdp\n\
+            "POST /whip HTTP/1.1\nHost: x\n{content_type}\
              Content-Length: {}\nConnection: close\n\n{body}",
             body.len()
         ),
@@ -62,6 +66,21 @@ async fn whip_post_is_answered_201_with_a_location_and_typed_content_type() {
         lower.contains("access-control-expose-headers: location"),
         "main exposed Location so a cross-origin browser can DELETE by it: {resp}"
     );
+}
+
+#[tokio::test]
+async fn whip_post_of_another_content_type_is_415() {
+    let (addr, _shared, _token) = crate::source::whip::serve_for_test().await;
+    let refused = post_offer_as(addr, "Content-Type: application/json\n").await;
+    assert!(refused.starts_with("HTTP/1.1 415"), "{refused}");
+    for accepted in [
+        "",
+        "Content-Type: Application/SDP; charset=utf-8\n",
+        "Content-Type: text/plain;charset=UTF-8\n",
+    ] {
+        let resp = post_offer_as(addr, accepted).await;
+        assert!(resp.starts_with("HTTP/1.1 201"), "{accepted}: {resp}");
+    }
 }
 
 #[tokio::test]

@@ -775,6 +775,39 @@ fn padded_typed_packets_round_trip_byte_identical() {
     assert_eq!(bye.try_to_bytes().unwrap(), bytes);
 }
 
+/// RFC 3550 §6.6: the null fill after a reason is separate from the padding
+/// the `P` bit announces, so a packet can carry both.
+#[test]
+fn bye_with_an_unaligned_reason_and_padding_round_trips() {
+    #[rustfmt::skip]
+    let bytes: [u8; 20] = [
+        0b1010_0001, PT_BYE, 0x00, 0x04,
+        0x11, 0x22, 0x33, 0x44,
+        5, b'l', b'e', b'a',
+        b'v', b'e', 0, 0,
+        0, 0, 0, 4,
+    ];
+    let bye = Bye::parse(&bytes).unwrap();
+    assert_eq!(bye.reason.as_deref(), Some("leave"));
+    assert_eq!(bye.padding, Some(RtcpPadding::new(4).unwrap()));
+    assert_eq!(bye.try_to_bytes().unwrap(), bytes);
+}
+
+/// A sender that fills the last word with padding alone stays readable.
+#[test]
+fn bye_whose_padding_follows_the_reason_at_once_round_trips() {
+    #[rustfmt::skip]
+    let bytes: [u8; 16] = [
+        0b1010_0001, PT_BYE, 0x00, 0x03,
+        0x11, 0x22, 0x33, 0x44,
+        2, b'o', b'k', 0,
+        0, 0, 0, 5,
+    ];
+    let bye = Bye::parse(&bytes).unwrap();
+    assert_eq!(bye.reason.as_deref(), Some("ok"));
+    assert_eq!(bye.try_to_bytes().unwrap(), bytes);
+}
+
 /// Audit #2742: a padded APP's trailing padding is carried separately from
 /// `data`, so a parsed padded APP re-serializes instead of erroring on the
 /// unaligned `data` (the padding fills the final word).

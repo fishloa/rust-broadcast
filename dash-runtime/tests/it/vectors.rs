@@ -673,10 +673,10 @@ fn base_url_alternates_are_ordered_by_priority_then_document_order() {
     assert_eq!(
         urls,
         vec![
-            "http://b.example/pb/x".to_owned(),
             "http://a.example/pa/x".to_owned(),
+            "http://b.example/pb/x".to_owned(),
         ],
-        "Period alternates pair with the MPD alternate of the same serviceLocation, sorted by their own priority (default 1, document order)"
+        "Period alternates pair with the MPD alternate of the same serviceLocation, whose priority they have (ETSI TS 103 285 10.8.2.1)"
     );
     let top = base_candidates(&[&m.base_urls], ADDRESS_BOUNDS.max_base_candidates);
     let order: Vec<_> = top
@@ -684,6 +684,46 @@ fn base_url_alternates_are_ordered_by_priority_then_document_order() {
         .map(|c| c.service_location.clone().unwrap())
         .collect();
     assert_eq!(order, vec!["a", "c", "b"]);
+}
+
+/// 5.6.5: a relative `BaseURL` further down is reached through every alternative above it.
+#[test]
+fn a_relative_base_url_keeps_every_alternative_of_the_levels_above() {
+    let m = mpd(
+        r#"xmlns:dvb="urn:dvb:dash:dash-extensions:2014-1" type="static""#,
+        r#"<BaseURL dvb:priority="2" availabilityTimeOffset="4">http://b.example/</BaseURL>
+           <BaseURL serviceLocation="a">http://a.example/</BaseURL>
+           <Period><BaseURL dvb:priority="9" serviceLocation="p">p/</BaseURL>
+           <AdaptationSet><Representation id="v" bandwidth="1">
+           <BaseURL>v/</BaseURL><BaseURL dvb:priority="3">http://c.example/v/</BaseURL>
+           </Representation></AdaptationSet></Period>"#,
+    );
+    let period = &m.periods[0];
+    let set = &period.adaptation_sets[0];
+    let c = representation_candidates(
+        &m,
+        period,
+        set,
+        &set.representations[0],
+        ADDRESS_BOUNDS.max_base_candidates,
+    );
+    let urls: Vec<String> = c.iter().map(|c| flat(c.resolve(None, "x"))).collect();
+    assert_eq!(
+        urls,
+        [
+            "http://a.example/p/v/x",
+            "http://b.example/p/v/x",
+            "http://c.example/v/x"
+        ]
+    );
+    let priorities: Vec<u32> = c.iter().map(|c| c.priority).collect();
+    assert_eq!(priorities, [1, 2, 3]);
+    assert_eq!(c[0].service_location.as_deref(), Some("a"));
+    assert_eq!(c[1].availability_time_offset_s, 4.0);
+
+    let capped = base_candidates(&[&m.base_urls, &period.base_urls], 1);
+    assert_eq!(flat(capped[0].resolve(None, "x")), "http://a.example/p/x");
+    assert_eq!(capped.len(), 1);
 }
 
 /// Audit 20 finding 52 (#2863): `ADDRESS_BOUNDS.max_base_candidates` bounds the candidate

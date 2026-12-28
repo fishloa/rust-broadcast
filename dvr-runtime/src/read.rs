@@ -835,10 +835,7 @@ impl CatchupWriter {
             segments,
             ..self.frame.clone()
         };
-        let mut out = String::new();
-        for index in skip..window.segments.len() {
-            out.push_str(&window.render_segment(index)?);
-        }
+        let out = window.render_segments(skip..window.segments.len())?;
         self.previous = window.segments.last().cloned();
         Ok(out)
     }
