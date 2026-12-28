@@ -360,10 +360,9 @@ fn facts_dump_damaged() {
 #[test]
 #[ignore]
 fn facts_dump() {
-    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut roots = vec![ws.join("fixtures")];
-    if let Some(p) = test_fixtures::private_root() {
-        roots.push(p.join("fixtures"));
+    let mut roots = vec![test_fixtures::root()];
+    if let Some(p) = test_fixtures::private("") {
+        roots.push(p);
     }
     if let Some(p) = test_fixtures::conformance_root() {
         roots.push(p);

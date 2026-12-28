@@ -21,10 +21,12 @@ mod trace_model;
 const REQUIRE_ENVS: [&str; 2] = ["REQUIRE_FFMPEG_ORACLE", "REQUIRE_EXTERNAL_TOOLS"];
 
 fn ffmpeg_ok() -> bool {
-    let Ok(out) = Command::new("ffmpeg")
-        .args(["-hide_banner", "-bsfs"])
-        .output()
-    else {
+    if !test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG_ORACLE") {
+        return false;
+    }
+    let mut c = Command::new(test_fixtures::process::tool("ffmpeg"));
+    c.args(["-hide_banner", "-bsfs"]);
+    let Ok(out) = test_fixtures::process::output_bounded(&mut c, Duration::from_secs(30)) else {
         return false;
     };
     out.status.success() && String::from_utf8_lossy(&out.stdout).contains("trace_headers")
@@ -37,20 +39,19 @@ fn required() -> bool {
 }
 
 fn codec_of(path: &Path) -> Option<&'static str> {
-    let out = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=codec_name",
-            "-of",
-            "default=nw=1:nk=1",
-        ])
-        .arg(path)
-        .output()
-        .ok()?;
+    let mut c = Command::new(test_fixtures::process::tool("ffprobe"));
+    c.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_name",
+        "-of",
+        "default=nw=1:nk=1",
+    ])
+    .arg(path);
+    let out = test_fixtures::process::output_bounded(&mut c, Duration::from_secs(30)).ok()?;
     match String::from_utf8_lossy(&out.stdout).trim() {
         "h264" => Some("h264"),
         "hevc" => Some("hevc"),
@@ -60,7 +61,7 @@ fn codec_of(path: &Path) -> Option<&'static str> {
 }
 
 fn trace(path: &Path) -> Option<String> {
-    let mut c = Command::new("ffmpeg");
+    let mut c = Command::new(test_fixtures::process::tool("ffmpeg"));
     c.args(["-hide_banner", "-v", "trace", "-i"])
         .arg(path)
         .args([
@@ -134,10 +135,9 @@ fn trace_headers_matches_the_h264_h265_h266_models() {
         eprintln!("SKIP trace_headers model oracle: ffmpeg with trace_headers not found");
         return;
     }
-    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut roots = vec![ws.join("fixtures")];
-    if let Some(p) = test_fixtures::private_root() {
-        roots.push(p.join("fixtures"));
+    let mut roots = vec![test_fixtures::root()];
+    if let Some(p) = test_fixtures::private("") {
+        roots.push(p);
     }
     if let Some(p) = test_fixtures::conformance_root() {
         roots.push(p);
@@ -227,10 +227,9 @@ fn vvc_slice_header_length_is_the_traced_byte_alignment_end() {
         eprintln!("SKIP vvc slice header length oracle: ffmpeg not found");
         return;
     }
-    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut roots = vec![ws.join("fixtures")];
-    if let Some(p) = test_fixtures::private_root() {
-        roots.push(p.join("fixtures"));
+    let mut roots = vec![test_fixtures::root()];
+    if let Some(p) = test_fixtures::private("") {
+        roots.push(p);
     }
     if let Some(p) = test_fixtures::conformance_root() {
         roots.push(p);
