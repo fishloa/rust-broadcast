@@ -66,6 +66,7 @@ mod live_ordinary;
 mod live_periods;
 mod live_refresh;
 mod live_sampler;
+mod live_sequences_restart;
 mod live_soak;
 mod live_time_goes_back;
 mod live_world;
