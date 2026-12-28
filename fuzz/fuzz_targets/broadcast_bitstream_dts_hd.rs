@@ -19,7 +19,11 @@ fuzz_target!(|data: &[u8]| {
     }
     for off in [0usize, data.len() / 2] {
         if let Ok(exss) = DtsHdExtensionSubstream::parse(data, off) {
-            let _ = exss.assets.len();
+            for asset in exss.assets() {
+                let _ = asset.coding_mode();
+                let _ = asset.is_lossless();
+                let _ = asset.max_sample_rate();
+            }
         }
     }
 });

@@ -23,6 +23,9 @@ const POC_LSB_MINUS4_OFFSET: u8 = 4;
 const OLS_MODE_EXPLICIT: u8 = 2;
 /// Explicit output layer sets: `vps_num_output_layer_sets_minus2 + 2` (§7.3.2.3).
 const OLS_EXPLICIT_EXTRA: usize = 2;
+/// Largest `MaxSlicesPerAu` (H.266 Annex A Table A.2, level 6.3); every
+/// subpicture is at least one slice (§7.4.3.2.1).
+const MAX_SUBPICS: u32 = 1000;
 /// `sps_log2_ctu_size_minus5` bias to `CtbLog2SizeY` (§7.4.3.2.1).
 const CTB_LOG2_BIAS: u32 = 5;
 /// Bits in a byte.
@@ -545,8 +548,8 @@ impl VvcRefPicListStruct {
                 "one entry per reference",
             ));
         }
-        if sps.sps_long_term_ref_pics_flag && self.ltrp_in_header_flag && self.num_ref_entries > 0 {
-            w.flag(true, "ltrp_in_header_flag")?;
+        if sps.sps_long_term_ref_pics_flag && self.num_ref_entries > 0 {
+            w.flag(self.ltrp_in_header_flag, "ltrp_in_header_flag")?;
         }
         let mut first = true;
         for entry in &self.entries {
@@ -969,6 +972,7 @@ pub struct VvcVideoParameterSet {
     pub(crate) vps_ols_timing_hrd_idx: Vec<u32>,
     pub(crate) vps_extension_flag: bool,
     pub(crate) vps_extension_data_bits: Vec<bool>,
+    pub(crate) trailing_zero_bytes: u8,
 }
 
 /// Layer fields of the VPS.
@@ -1501,7 +1505,8 @@ impl VvcVideoParameterSet {
         if self.vps_extension_flag {
             write_extension_data_bits(w, &self.vps_extension_data_bits)?;
         }
-        w.trailing_bits()
+        w.trailing_bits()?;
+        w.trailing_zero_bytes(self.trailing_zero_bytes)
     }
 }
 
@@ -1666,6 +1671,7 @@ pub struct VvcSequenceParameterSet {
     pub(crate) sps_extension_7bits: u8,
     pub(crate) sps_range_extension: Option<VvcSpsRangeExtension>,
     pub(crate) sps_extension_data_bits: Vec<bool>,
+    pub(crate) trailing_zero_bytes: u8,
 }
 
 /// One `sps_qp_table_start_minus26[i]` block of the SPS (§7.3.2.4).
@@ -1947,6 +1953,14 @@ impl VvcSequenceParameterSet {
         if out.sps_num_subpics_minus1 > 0 {
             out.sps_independent_subpics_flag = r.read_flag("sps_independent_subpics_flag")?;
             out.sps_subpic_same_size_flag = r.read_flag("sps_subpic_same_size_flag")?;
+        }
+        // `sps_num_subpics_minus1` is at most MaxSlicesPerAu - 1 (H.266
+        // §7.4.3.2.1; Annex A Table A.2, MaxSlicesPerAu up to 1000 at level 6.3).
+        if out.sps_num_subpics_minus1 >= MAX_SUBPICS {
+            return Err(invalid_count(
+                "sps_num_subpics_minus1",
+                u64::from(out.sps_num_subpics_minus1),
+            ));
         }
         let ctb = out.ctb_size_y();
         let wide = u64::from(out.sps_pic_width_max_in_luma_samples) > ctb;
@@ -2323,7 +2337,7 @@ impl VvcSequenceParameterSet {
         if out.sps_extension_7bits != 0 {
             out.sps_extension_data_bits = read_extension_data_bits(r)?;
         }
-        r.expect_trailing_bits("sps_rbsp_trailing_bits")?;
+        out.trailing_zero_bytes = r.expect_trailing_bits("sps_rbsp_trailing_bits")? as u8;
         Ok(())
     }
 }
@@ -2533,6 +2547,16 @@ impl VvcSequenceParameterSet {
         let tall = u64::from(self.sps_pic_height_max_in_luma_samples) > ctb;
         let width_bits = ceil_log2(self.pic_width_in_ctbs_y()) as u32;
         let height_bits = ceil_log2(self.pic_height_in_ctbs_y()) as u32;
+        if !self.sps_independent_subpics_flag
+            && (self.sps_subpic_treated_as_pic_flag.len() != count
+                || self.sps_loop_filter_across_subpic_enabled_flag.len() != count)
+        {
+            return Err(inconsistent(
+                "sps_subpic_treated_as_pic_flag",
+                count as u64,
+                "one flag per subpicture",
+            ));
+        }
         for i in 0..count {
             if i == 0 || !self.sps_subpic_same_size_flag {
                 if i > 0 && wide {
@@ -2564,18 +2588,7 @@ impl VvcSequenceParameterSet {
                     )?;
                 }
             }
-        }
-        if !self.sps_independent_subpics_flag {
-            if self.sps_subpic_treated_as_pic_flag.len() != count
-                || self.sps_loop_filter_across_subpic_enabled_flag.len() != count
-            {
-                return Err(inconsistent(
-                    "sps_subpic_treated_as_pic_flag",
-                    count as u64,
-                    "one flag per subpicture",
-                ));
-            }
-            for i in 0..count {
+            if !self.sps_independent_subpics_flag {
                 w.flag(
                     self.sps_subpic_treated_as_pic_flag[i],
                     "sps_subpic_treated_as_pic_flag",
@@ -3111,7 +3124,8 @@ impl VvcSequenceParameterSet {
         if self.sps_extension_7bits != 0 {
             write_extension_data_bits(w, &self.sps_extension_data_bits)?;
         }
-        w.trailing_bits()
+        w.trailing_bits()?;
+        w.trailing_zero_bytes(self.trailing_zero_bytes)
     }
 
     /// `serialized_len` of the NAL unit: 2 header bytes plus escaped RBSP.
@@ -3146,8 +3160,8 @@ impl VvcVideoParameterSet {
     }
 
     fn parse_rbsp_reader(r: &mut BitReader) -> Result<Self> {
-        let vps = Self::parse_reader(r)?;
-        r.expect_trailing_bits("vps_rbsp_trailing_bits")?;
+        let mut vps = Self::parse_reader(r)?;
+        vps.trailing_zero_bytes = r.expect_trailing_bits("vps_rbsp_trailing_bits")? as u8;
         Ok(vps)
     }
 

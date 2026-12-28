@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- CENC: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and the non-VCL NAL units clear, as GPAC 26.07 writes them (was the NAL header only); the subsample map equals GPAC's on `mp4/frag/vvc.frag.mp4` (#5283).
+
+### Added
+
+- DTS-HD: the TS demuxer reads the extension substream header after the core frame and builds the `ddts` box and `dtsh` sample entry from it (sampling rate, sample depth, frame duration, stream construction, multi-asset flag); the track's timescale and channel count follow the extension substream (#5283).
+
 ### Documentation
 
 - The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).

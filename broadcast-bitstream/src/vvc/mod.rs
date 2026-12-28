@@ -23,6 +23,8 @@
 pub mod pps;
 pub mod ps;
 pub mod slice;
+#[cfg(test)]
+mod tests;
 pub use pps::VvcPps;
 pub use ps::VvcSequenceParameterSet;
 pub use ps::VvcVideoParameterSet;

@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Added
+
+- H.266 models with byte-exact writers: `vvc::VvcSequenceParameterSet`, `vvc::VvcPps`, `vvc::VvcVideoParameterSet` (ITU-T H.266 §7.3.2.3 to §7.3.2.5, every syntax element, including picture headers and slice headers through `vvc::VvcSliceHeader`), and the slice-header length `vvc::vvc_slice_header_len` / `vvc::VvcParamSets` (the tile and slice derivations of §6.5.1, `NumEntryPoints` of equation 141). Verified against GPAC 26.07's cbcs clear runs: the CENC slice header of every sample of `mp4/frag/vvc.frag.mp4` is the one GPAC writes (#5283).
+- H.264 and H.265 parameter-set models with byte-exact writers: `avc_params::{AvcSequenceParameterSet, AvcPictureParameterSet}` (SPS with scaling lists and full VUI, PPS with its 8x8 and scaling-list extension) and `hevc_params::{HevcVideoParameterSet, HevcSequenceParameterSet, HevcPictureParameterSet}` (SPS with `st_ref_pic_set`, `scaling_list_data` and full VUI, PPS with tiles and range extension). Every parameter set of the corpus round-trips byte-identically; the H.264 SPS and PPS facts decoders read the same model (#5283).
+- `dts_hd`: ETSI TS 102 114 §7.5.2 and §7.5.3, the DTS-HD extension substream header and audio asset descriptors (`DtsHdExtensionSubstream`, `DtsHdAsset`): channel count, sample rate, bit depth, lossless flag, frame duration, stream construction (Table E-2), and `into_ddts` (`isobmff`) for the `ddts` box (#5283).
+- The access-unit splitter cuts H.266 byte streams without access unit delimiters into pictures (H.266 §7.4.2.4.4): a slice carrying its picture header and a slice after a `PH_NUT` open a new picture (#5283).
+- `BitReader::more_rbsp_data`, `BitReader::expect_trailing_bits` and `BitReader::rbsp`.
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

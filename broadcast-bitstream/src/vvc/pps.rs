@@ -97,6 +97,7 @@ pub struct VvcPps {
     pub(crate) pps_slice_header_extension_present_flag: bool,
     pub(crate) pps_extension_flag: bool,
     pub(crate) pps_extension_data_bits: Vec<bool>,
+    pub(crate) trailing_zero_bytes: u8,
 }
 
 /// The per-slice syntax of `pic_parameter_set_rbsp()` (§7.3.2.5).
@@ -465,7 +466,7 @@ impl VvcPps {
                     .push(r.read_flag("pps_extension_data_flag")?);
             }
         }
-        r.expect_trailing_bits("pps_rbsp_trailing_bits")?;
+        out.trailing_zero_bytes = r.expect_trailing_bits("pps_rbsp_trailing_bits")? as u8;
         Ok(out)
     }
 
@@ -478,12 +479,27 @@ impl VvcPps {
     ) -> Result<()> {
         let num_tile_columns = layout.num_columns() as u64;
         let num_tile_rows = layout.num_rows() as u64;
+        if num_tile_columns == 0 || num_tile_rows == 0 {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "pps_pic_width_in_luma_samples",
+                u64::from(out.pps_pic_width_in_luma_samples),
+                "a picture with slices needs at least one tile column and row (H.266 §6.5.1)",
+            )));
+        }
         let mut tile_idx: i64 = 0;
         let mut i: u32 = 0;
         while i < num_slices_in_pic_minus1 {
             let top_left = tile_idx;
             let tile_x = top_left.rem_euclid(num_tile_columns as i64) as u64;
-            let tile_y = (top_left / num_tile_columns as i64) as u64;
+            let tile_y_raw = top_left / num_tile_columns as i64;
+            if tile_y_raw < 0 || tile_y_raw >= num_tile_rows as i64 {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "pps_tile_idx_delta_val",
+                    top_left as u64,
+                    "tile index outside the picture's tiles (H.266 §7.4.3.5)",
+                )));
+            }
+            let tile_y = tile_y_raw as u64;
             let mut slice = VvcSliceLayout::default();
             if tile_x != num_tile_columns - 1 {
                 slice.pps_slice_width_in_tiles_minus1 =
@@ -909,7 +925,8 @@ impl VvcPps {
                 w.flag(bit, "pps_extension_data_flag")?;
             }
         }
-        w.trailing_bits()
+        w.trailing_bits()?;
+        w.trailing_zero_bytes(self.trailing_zero_bytes)
     }
 
     fn write_slices(
