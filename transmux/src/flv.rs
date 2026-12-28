@@ -1023,7 +1023,6 @@ impl FlvTagStream {
             TagType::Audio
         };
         frame_body_into(spec, *carriage, *track_id, &sample, &mut self.scratch)?;
-        let body_len = self.scratch.len();
         let head = RtmpFlvTag::new(tag_type, timestamp, &self.scratch);
         let tag_len = head.serialized_len();
         let mut out = alloc::vec![0u8; tag_len];
@@ -1031,9 +1030,6 @@ impl FlvTagStream {
             .serialize_into(&mut out)
             .map_err(|e| Error::FieldOverflow(field_overflow(e)))?;
         out.truncate(written);
-        if body_len + TAG_HEADER_LEN + PREV_TAG_SIZE_LEN != tag_len {
-            return Err(Error::InvalidInput("FLV tag framing length changed").into());
-        }
         self.last_written_ms = Some(self.last_written_ms.map_or(timestamp, |p| p.max(timestamp)));
         Ok(Some(out))
     }
@@ -1278,15 +1274,7 @@ fn frame_body_into(
             serialize_into_vec(&header, out)
         }
         Carriage::LegacyAac => {
-            let mut header = AudioTagHeader::new(
-                SoundFormat::Aac,
-                SOUND_RATE_44K,
-                SOUND_SIZE_16BIT,
-                audio_sound_type(spec),
-                Some(AacPacketType::Raw),
-            );
-            header.data = &sample.data;
-            serialize_into_vec(&header, out)
+            serialize_into_vec(&aac_frame(audio_sound_type(spec), &sample.data), out)
         }
         Carriage::LegacyMp3 => {
             let (sample_rate, channel_count) = flv_codec::audio_shape(&spec.config);
@@ -1404,10 +1392,8 @@ fn multitrack_frame_body_into(
     serialize_into_vec(&tag, out)
 }
 
-/// Build one AAC `AudioTagHeader`+`AACAUDIODATA` frame body (§E.4.2):
-/// `AudioTagHeader` byte + `AACPacketType::RAW` + the raw AAC access unit.
-#[cfg(test)]
-fn audio_frame_body(sound_type: SoundType, data: &[u8]) -> Vec<u8> {
+/// One AAC frame tag body (§E.4.2): the `AudioTagHeader` byte, `AACPacketType::RAW` and the raw access unit.
+fn aac_frame(sound_type: SoundType, data: &[u8]) -> AudioTagHeader<'_> {
     let mut header = AudioTagHeader::new(
         SoundFormat::Aac,
         SOUND_RATE_44K,
@@ -1416,12 +1402,7 @@ fn audio_frame_body(sound_type: SoundType, data: &[u8]) -> Vec<u8> {
         Some(AacPacketType::Raw),
     );
     header.data = data;
-    let len = header.serialized_len();
-    let mut body = alloc::vec![0u8; len];
-    if let Ok(written) = header.serialize_into(&mut body) {
-        body.truncate(written);
-    }
-    body
+    header
 }
 
 /// Rescale `ticks` (in `timescale`-ticks-per-second) to FLV's millisecond
@@ -1807,12 +1788,12 @@ mod tests {
     fn audio_header_byte_layout() {
         // SoundFormat 10, rate 3, size 1, type stereo(1): 1010_11_1_1 = 0xAF.
         assert_eq!(
-            audio_frame_body(SoundType::Stereo, &[]),
+            aac_frame(SoundType::Stereo, &[]).to_bytes().unwrap(),
             alloc::vec![0xAF, 0x01]
         );
         // mono: 1010_11_1_0 = 0xAE.
         assert_eq!(
-            audio_frame_body(SoundType::Mono, &[0xAA]),
+            aac_frame(SoundType::Mono, &[0xAA]).to_bytes().unwrap(),
             alloc::vec![0xAE, 0x01, 0xAA]
         );
     }
