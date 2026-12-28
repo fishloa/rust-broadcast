@@ -6,7 +6,7 @@
 //! bytes for [`Connection::poll`](broadcast_net::connection::Connection::poll) and returns
 //! [`EngineError`] only for a mistake of the caller. What the peer does is
 //! [`ClientEvent::Disconnected`] / [`ServerEvent::Disconnected`], by [`Disconnect`], the last
-//! event of the connection, followed by [`Action::Close`](broadcast_net::connection::Action::Close).
+//! event of the connection, followed by [`Action::Close`].
 //!
 //! | The host | calls |
 //! |---|---|
@@ -58,7 +58,7 @@
 //! # The end of a connection
 //!
 //! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
-//! then [`Action::Close`](broadcast_net::connection::Action::Close) once the host has read it.
+//! then [`Action::Close`] once the host has read it.
 //! After the end no input is taken as new work: [`Connection::on_data`](broadcast_net::connection::Connection::on_data)
 //! is `Ok` and ignored until `Action::Close` is taken, and `Err` after that.
 //! [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) says the host

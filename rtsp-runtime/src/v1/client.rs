@@ -246,8 +246,7 @@ impl Client {
         self.open()?;
         let frame = InterleavedFrame::new(channel, bytes::Bytes::copy_from_slice(payload));
         let bytes = frame.to_bytes()?;
-        self.queue(bytes, None)?;
-        Ok(())
+        self.queue_frame(bytes)
     }
 
     fn open(&self) -> Result<(), EngineError> {
@@ -261,37 +260,27 @@ impl Client {
 
     fn queue_request(&mut self, bytes: Vec<u8>, now: Instant) -> Result<RequestId, EngineError> {
         let cseq = self.session.peek_next_cseq().wrapping_sub(1);
-        let Some(id) = self.queue(bytes, Some(cseq))? else {
-            unreachable!("a request always has an id");
+        if let Err(error) = fits(self.outbox.queued(), bytes.len(), self.bounds) {
+            // The request is never sent: the session forgets it.
+            self.session.forget_request(cseq);
+            return Err(error);
+        }
+        let id = RequestId {
+            number: self.next_request,
         };
+        self.next_request += 1;
+        self.requests.insert(cseq, id);
+        self.outbox.push_send(bytes);
         self.session.mark_activity(now);
         self.arm_read(now);
         Ok(id)
     }
 
-    /// Queues the bytes of a host request or frame, or refuses them over the bound. A refused
-    /// request is forgotten by the session (it is never sent); nothing else changes.
-    fn queue(
-        &mut self,
-        bytes: Vec<u8>,
-        cseq: Option<u32>,
-    ) -> Result<Option<RequestId>, EngineError> {
-        if let Err(error) = fits(self.outbox.queued(), bytes.len(), self.bounds) {
-            if let Some(cseq) = cseq {
-                self.session.forget_request(cseq);
-            }
-            return Err(error);
-        }
-        let id = cseq.map(|cseq| {
-            let id = RequestId {
-                number: self.next_request,
-            };
-            self.next_request += 1;
-            self.requests.insert(cseq, id);
-            id
-        });
+    /// Queues one `$` frame, or refuses it over the bound.
+    fn queue_frame(&mut self, bytes: Vec<u8>) -> Result<(), EngineError> {
+        fits(self.outbox.queued(), bytes.len(), self.bounds)?;
         self.outbox.push_send(bytes);
-        Ok(id)
+        Ok(())
     }
 
     /// Arms the read idle timer when the peer owes the host a frame: the answer to a host

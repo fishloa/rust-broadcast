@@ -834,8 +834,9 @@ fn fits(queued: usize, bytes: usize, bounds: Bounds) -> Result<(), EngineError> 
 #[derive(Debug)]
 pub struct Client {
     engine: Engine<ClientSession>,
-    /// The stream key, for the size of the closing commands before they are encoded.
-    stream_key: String,
+    /// The length of the stream key, for the size of the closing commands before they are
+    /// encoded (the key itself is only in the session).
+    stream_key_len: usize,
     /// The chunk size the writer uses for the bound of an encoded message.
     chunk: usize,
 }
@@ -844,11 +845,11 @@ impl Client {
     /// An engine over `config`, the caller's `timings` and `bounds`.
     #[must_use]
     pub fn new(config: RtmpClientConfig, timings: Timings, bounds: Bounds) -> Self {
-        let stream_key = config.stream_key.clone();
+        let stream_key_len = config.stream_key.len();
         let chunk = chunk_for_bound(config.chunk_size);
         Self {
             engine: Engine::new(ClientSession::new(config), timings, bounds),
-            stream_key,
+            stream_key_len,
             chunk,
         }
     }
@@ -990,10 +991,13 @@ impl Client {
     /// over the bound, [`EngineError::Encode`] for a command the chunk writer refuses.
     pub fn close_publish(&mut self, now: Instant) -> Result<(), EngineError> {
         self.check_publishing()?;
+        // The size of the two commands, before the session builds them: the stream key has the
+        // same encoded length as any string of its length.
+        let name = alloc::string::String::from("k").repeat(self.stream_key_len);
         let unpublish = crate::amf0::Command {
             name: crate::client::CMD_FC_UNPUBLISH.to_string(),
             transaction_id: 0.0,
-            arguments: alloc::vec![Amf0Value::Null, Amf0Value::String(self.stream_key.clone()),],
+            arguments: alloc::vec![Amf0Value::Null, Amf0Value::String(name),],
         };
         let delete = crate::amf0::Command {
             name: crate::client::CMD_DELETE_STREAM.to_string(),

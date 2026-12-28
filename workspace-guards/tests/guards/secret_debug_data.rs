@@ -157,7 +157,7 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/v1/mod.rs",
-                "Event",
+                "ClientEvent",
                 "`request` is a v1::RequestId, a counter",
             ),
             (
