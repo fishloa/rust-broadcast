@@ -1276,9 +1276,8 @@ impl DashClient {
             if let Some(live) = self.live.as_mut() {
                 live.restarts = restarts;
                 for s in std::mem::take(&mut live.steps) {
-                    live.restarts.retain(|(kind, id, at)| {
-                        !(*kind == s.kind && *id == s.set_id && *at == s.at)
-                    });
+                    live.restarts
+                        .retain(|(kind, id, _)| (*kind, *id) != (s.kind, s.set_id));
                     live.restarts.push((s.kind, s.set_id, s.at));
                 }
             }
