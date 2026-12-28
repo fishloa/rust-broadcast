@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StreamingTsHlsSegmenter` states for the segment that ends a removed video track at least the media that is in it, also when the new track is placed before the end of the old one (#5265).
 - `StreamingTsHlsSegmenter` closes no segment without a sample any more: when a sample is refused right after a break, when video joins at the first audio held, or at a flush before a new track has joined (#5265).
 - `StreamingTsHlsSegmenter` goes on when its video track is replaced (#5265). It kept the removed track as the one that cuts, so no further segment came. The old video and the audio up to the first random-access point of the new video close one segment and the next is marked discontinuous; the audio leads while there is no video. A track that is gone leaves the PMT, its PID goes to the next track of its codec, and the other PIDs and all continuity counters go on.
 - An audio track that `StreamingTsHlsSegmenter` was given with `add_track` while others play starts beside them. It started at the beginning of the timeline, as far behind the video as the stream had run (#5265).

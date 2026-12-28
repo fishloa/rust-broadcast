@@ -343,3 +343,75 @@ fn ts_segments_go_on_when_the_same_tracks_are_announced_again() {
     // 15 s and more of the 20 s: one group waits for its key frame, one is open.
     assert!(frames > 15 * 24, "{frames} frames");
 }
+
+/// A source that starts its clock again every four seconds, with new ids each time and video that is
+/// late: some new video is placed before the end of the one it replaces. The segment that closes
+/// there stated 0 s, with all its pictures in it.
+#[test]
+fn ts_segments_of_a_loop_with_new_ids_state_what_they_hold() {
+    const TURN_MS: i64 = 4_000;
+    const LATE_MS: i64 = 1_500;
+    let capture = capture();
+    let keys = capture
+        .samples
+        .iter()
+        .filter(|s| s.1 == 0 && s.2.flags.is_sync);
+    let mut turns = vec![0];
+    for (at, ..) in keys {
+        if at - turns[turns.len() - 1] >= TURN_MS {
+            turns.push(*at);
+        }
+    }
+    let specs = |turn: usize| {
+        let mut specs = capture.specs.clone();
+        for (spec, id) in specs.iter_mut().zip([1, 2]) {
+            spec.track_id = TrackId::new(u32::try_from(turn).expect("fits") * 10 + id);
+        }
+        specs
+    };
+    let turn_at = |at: i64| turns.iter().filter(|t| **t <= at).count() - 1;
+    let mut fed = Vec::new();
+    for (at, index, sample) in capture.samples.iter().filter(|s| s.0 < 25_000) {
+        let turn = turn_at(*at);
+        let spec = &specs(turn)[*index];
+        let mut sample = sample.clone();
+        let back = turns[turn] * i64::from(spec.timescale.get()) / 1_000;
+        sample.timing.as_mut().expect("timing").shift(-back);
+        let late = if *index == 0 { LATE_MS } else { 0 };
+        fed.push((at + late, spec.track_id, sample));
+    }
+    fed.sort_by_key(|(at, ..)| *at);
+
+    let main = trunk();
+    let writer = main.writer().expect("writer");
+    let mut cursor = main.subscribe_segments();
+    writer.set_tracks(specs(0));
+    let config = config().with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly);
+    let (segmenter, _) = ProgramSegmenter::try_new(&main, config, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let mut turn = 0;
+    for (at, track, sample) in fed {
+        if turn_at(at) != turn {
+            turn = turn_at(at);
+            writer.set_tracks(specs(turn));
+        }
+        writer.publish(track, RetentionClass::Timed, sample);
+        let now = Instant::from_millis(at.unsigned_abs());
+        segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &(), now);
+    }
+    segmenter.flush(Instant::from_millis(27_000));
+    let mut count = 0;
+    while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
+        count += 1;
+        let media = media_from_ts(&entry.bytes).expect("a segment");
+        let held = media.tracks.iter().filter_map(|track| {
+            let scale = i64::from(track.spec.timescale.get());
+            let at = |s: &Sample| s.timing.and_then(|t| t.dts()).expect("a time") * 1000 / scale;
+            Some(at(track.samples.last()?) - at(&track.samples[0]))
+        });
+        let held = held.min().expect("a track with samples");
+        let stated = i64::try_from(entry.duration.as_millis()).expect("fits");
+        assert!(stated >= held, "segment {count}: {stated} ms, not {held}");
+    }
+    assert!(count > 10, "{count} segments");
+}

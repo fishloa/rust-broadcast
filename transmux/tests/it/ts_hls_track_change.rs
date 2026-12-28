@@ -603,7 +603,7 @@ fn a_video_track_that_joins_late_audio_is_in_step() {
 fn late_audio_is_in_step_with_video_that_waits_long_for_its_key_frame() {
     let (v1, a1) = main_sources();
     let (v2, a2) = (renamed(&v1, NEW_VIDEO), renamed(&a1, NEW_AUDIO));
-    for (change, key, waits) in [(4_300, 8_000, true), (4_300, 10_000, false)] {
+    for (change, key, waits) in [(4_300, 7_000, true), (4_300, 8_000, false)] {
         for behind in [0, 1_300, 2_500] {
             let mut events = v1.play(0, change);
             events.extend(late(a1.play(0, change - behind), behind));
@@ -945,4 +945,42 @@ fn a_break_after_a_refused_sample_closes_no_empty_segment() {
     let out = drain(&mut seg);
     assert!(out.iter().all(|s| !s.tracks.is_empty()));
     assert_eq!(marks(&out), [1]);
+}
+
+/// Video that is announced and stays silent does not hold the open segment for longer than players
+/// allow, and what the audio may be ahead of it is taken off the wait.
+#[test]
+fn a_segment_waits_for_silent_video_for_two_targets_less_the_hold() {
+    let (video, audio) = main_sources();
+    for (hold, lasts) in [(1_000, 3_000), (500, 3_500), (3_000, 2_000)] {
+        let mut seg = StreamingTsHlsSegmenter::new(
+            vec![video.spec.clone(), audio.spec.clone()],
+            Duration::from_secs(2),
+            usize::MAX,
+            test_harness::pending_limits(),
+            test_harness::limits::ts_hls_timings().with_catch_up_hold(Duration::from_millis(hold)),
+        )
+        .expect("segmenter");
+        let mut events = video.play(0, 4_300);
+        events.extend(audio.play(0, 16_000));
+        events.push(Event::Remove(4_300, VIDEO));
+        let new = renamed(&video, NEW_VIDEO);
+        events.push(Event::Add(4_300, Box::new(new.spec.clone())));
+        let mut out = run(&mut seg, events);
+        finish(&mut seg);
+        out.extend(drain(&mut seg));
+        let stated: Vec<_> = out
+            .iter()
+            .map(|s| crate::ts_hls_stage::duration(s).as_millis())
+            .collect();
+        assert_eq!(marks(&out), [3], "{hold}");
+        assert!(
+            (lasts..lasts + 30).contains(&stated[2]),
+            "{hold}: {stated:?}"
+        );
+        assert!(
+            stated.iter().all(|lasts| *lasts < 4_000),
+            "{hold}: {stated:?}"
+        );
+    }
 }

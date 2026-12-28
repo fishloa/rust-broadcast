@@ -965,15 +965,17 @@ impl StreamingTsHlsSegmenter {
     /// The anchor media after which the open segment closes. One that holds
     /// the end of a video track goes on past the target for the first
     /// random-access point of the video announced after it, so the change is
-    /// one boundary; it waits for at most a target more, and for what the
-    /// anchor may be ahead of the video.
+    /// one boundary; it waits for at most a target more, less what the anchor
+    /// may be ahead of the video. Players refuse a playlist with a segment of
+    /// more than twice its target duration.
     fn closing_ticks(&self) -> u64 {
         let awaits = self.tracks.iter().any(|t| t.needs_rap);
         if awaits && self.tracks.iter().any(StreamTrackState::is_closing_video) {
             let ahead = self.timings.catch_up_hold.as_secs_f64();
             self.target_ticks
                 .saturating_mul(AWAITED_VIDEO_TARGETS)
-                .saturating_add(self.tracks[self.anchor].ticks(ahead))
+                .saturating_sub(self.tracks[self.anchor].ticks(ahead))
+                .max(self.target_ticks)
         } else {
             self.target_ticks
         }
@@ -1112,7 +1114,15 @@ impl StreamingTsHlsSegmenter {
         let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
         let fresh = self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
         let anchor = &self.tracks[closing];
-        let closed_anchor_dur = anchor.ticks(at).saturating_sub(anchor.base_decode);
+        let held = if anchor.gone {
+            anchor.pending_ticks()
+        } else {
+            0
+        };
+        let closed_anchor_dur = anchor
+            .ticks(at)
+            .saturating_sub(anchor.base_decode)
+            .max(held);
 
         self.lead(idx);
         self.anchor_pending_dur = 0;
