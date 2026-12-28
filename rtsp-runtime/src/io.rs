@@ -1038,11 +1038,8 @@ where
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspServerConfig) -> Result<Self> {
         let timeouts = config.timeouts;
-        let mut engine = crate::v1::Server::new(
-            config,
-            engine_timings(&timeouts).with_session_timeout(Duration::from_secs(u32::MAX.into())),
-            engine_bounds(),
-        )?;
+        let mut engine =
+            crate::v1::Server::new(config, engine_timings(&timeouts), engine_bounds())?;
         let _ = engine.on_connected(stage::Instant::ZERO);
         Ok(AsyncRtspServer {
             driver: broadcast_net::driver::Driver::new(
