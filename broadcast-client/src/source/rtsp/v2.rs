@@ -60,19 +60,6 @@ pub(super) enum Wire {
     V2(Box<Engine>),
 }
 
-/// The call of the host that the events of the 2.0 engine are read after: what ended the connection
-/// is told as an event of the client now, and the source handles it as it handled the error or the
-/// event of that call on main (see `handle_2_0`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Call {
-    /// `on_data`: bytes from the connection.
-    Data,
-    /// `on_deadline`: the keep-alive timer (or a response time that ran out).
-    Deadline,
-    /// Any other: a request sent, a connection opened, a probe, a teardown.
-    Other,
-}
-
 /// The 2.0 engine of one connection and what the source keeps beside it.
 pub(super) struct Engine {
     client: Client,
@@ -371,9 +358,9 @@ impl RtspSource {
                     return;
                 }
                 for event in events {
-                    self.handle_2_0(event, now, None, Call::Other);
+                    self.handle_2_0(event, now, None);
                 }
-                self.pump_2_0(now, auth, Call::Other);
+                self.pump_2_0(now, auth);
                 if self.is_2_0() && !self.send(Req::Describe) {
                     self.fail_connection(now);
                 }
@@ -469,7 +456,7 @@ impl RtspSource {
             if matches!(event, ClientEvent::Disconnected(_)) {
                 continue;
             }
-            self.handle_2_0(event, now, None, Call::Other);
+            self.handle_2_0(event, now, None);
         }
     }
 
@@ -490,7 +477,7 @@ impl RtspSource {
             }
             Wire::V2(engine) => {
                 let _ = engine.client.on_data(bytes, now);
-                self.pump_2_0(now, Some(auth), Call::Data);
+                self.pump_2_0(now, Some(auth));
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
         }
@@ -540,12 +527,12 @@ impl RtspSource {
         };
         engine.awaited = Some(id);
         self.phase = Phase::Awaiting(req);
-        self.pump_2_0(now, None, Call::Other);
+        self.pump_2_0(now, None);
         true
     }
 
     /// Hands the engine's writes to the host and reads what it has to say, until it has nothing left.
-    pub(super) fn pump_2_0(&mut self, now: Instant, mut auth: Option<&mut AuthState>, call: Call) {
+    pub(super) fn pump_2_0(&mut self, now: Instant, mut auth: Option<&mut AuthState>) {
         loop {
             let Wire::V2(engine) = &mut self.version.wire else {
                 return;
@@ -563,20 +550,14 @@ impl RtspSource {
             let Some(event) = event else {
                 break;
             };
-            self.handle_2_0(event, now, auth.as_deref_mut(), call);
+            self.handle_2_0(event, now, auth.as_deref_mut());
         }
         if self.is_2_0() {
             self.arm_keepalive_wake(now);
         }
     }
 
-    fn handle_2_0(
-        &mut self,
-        event: ClientEvent,
-        now: Instant,
-        auth: Option<&mut AuthState>,
-        call: Call,
-    ) {
+    fn handle_2_0(&mut self, event: ClientEvent, now: Instant, auth: Option<&mut AuthState>) {
         match event {
             ClientEvent::Response {
                 request,
@@ -611,34 +592,17 @@ impl RtspSource {
             ClientEvent::TornDownByServer { .. } => self
                 .events
                 .push_back(Event::RtspNotice(RtspNotice::TornDown)),
-            ClientEvent::SessionEnded { .. } => self.connection_over(now),
-            ClientEvent::Disconnected(reason) => self.disconnected_2_0(reason, now, call),
+            ClientEvent::Disconnected(
+                Disconnect::Unreadable(_) | Disconnect::Damage(_) | Disconnect::Limit(_),
+            ) => self.connection_lost(now),
+            ClientEvent::SessionEnded { .. } | ClientEvent::Disconnected(_) => {
+                self.connection_over(now);
+            }
             ClientEvent::KeepAliveNotSent { .. } => {
-                // As on main, where an `on_deadline` that failed (a keep-alive it could not
-                // send) dropped the connection after a teardown and went on to the backoff.
                 self.drop_connection(true);
                 self.after_connection_end(now);
             }
             _ => {}
-        }
-    }
-
-    /// The 2.0 client ended the connection. As on main: a failure that came back as an error of
-    /// `on_data` (an unreadable message, a refused report) lost the connection
-    /// (`connection_lost`); one that came back as an error of `on_deadline` (a report refused as
-    /// the connection was given up) dropped it after a teardown (`drop_connection(true)`) and
-    /// went on to the backoff; anything else is a connection that ended and is handled as a
-    /// connection that ended (`connection_over`).
-    fn disconnected_2_0(&mut self, reason: Disconnect, now: Instant, call: Call) {
-        match (call, &reason) {
-            (Call::Data, Disconnect::Unreadable(_) | Disconnect::Damage(_)) => {
-                self.connection_lost(now);
-            }
-            (Call::Deadline, Disconnect::Damage(_)) => {
-                self.drop_connection(true);
-                self.after_connection_end(now);
-            }
-            _ => self.connection_over(now),
         }
     }
 
@@ -856,7 +820,7 @@ impl RtspSource {
             return;
         };
         engine.client.on_deadline(now);
-        self.pump_2_0(now, None, Call::Deadline);
+        self.pump_2_0(now, None);
     }
 
     pub(super) fn teardown_2_0(&mut self, conn: crate::ConnId) {
