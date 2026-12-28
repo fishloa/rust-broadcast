@@ -351,7 +351,7 @@ fn within_rounding(stated: i64, listed: i64, sample_duration: Option<u32>) -> bo
     let Some(duration) = sample_duration else {
         return stated == listed;
     };
-    let half = i64::from(duration) / 2;
+    let half = i64::from(duration) >> 1;
     stated.abs_diff(listed) <= u64::try_from(half).unwrap_or(0)
 }
 
