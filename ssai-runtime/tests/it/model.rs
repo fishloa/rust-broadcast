@@ -24,7 +24,7 @@
 //!   playing; a failed request cancels with resume offset 0; without `X-RESUME-OFFSET` the
 //!   resume offset is the duration of the content played that was reached (§D.2, §D.5).
 //! - HLS Playlist Tags §4.4.5.1.1 (`private/specs-verified/hls/ietf/rfc8216bis-playlist-tags.md`):
-//!   a canceled splice does not appear as an `EXT-DATERANGE` tag.
+//!   a canceled splice does not appear as an `EXT-X-DATERANGE` tag.
 
 use broadcast_common::clock33::{Clock33, WRAP_33BIT};
 use broadcast_core::{Parse, Serialize};
