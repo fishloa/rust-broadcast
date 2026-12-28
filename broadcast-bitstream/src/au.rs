@@ -86,6 +86,8 @@ const VVC_VCL_MAX: u8 = 11;
 /// VVC `SUFFIX_APS_NUT` — ITU-T H.266 Table 5; belongs to the preceding picture.
 /// (`PREFIX_APS_NUT` 17 is deliberately absent: a prefix APS starts an AU.)
 const VVC_SUFFIX_APS: u8 = 18;
+/// VVC `PH_NUT` (picture header) — ITU-T H.266 Table 5.
+const VVC_PH: u8 = 19;
 /// VVC access-unit-delimiter `nal_unit_type` (`AUD_NUT`) — ITU-T H.266 Table 5.
 const VVC_AUD: u8 = 20;
 /// VVC `EOS_NUT` — ITU-T H.266 Table 5; may trail the last VCL (H.266
@@ -96,8 +98,6 @@ const VVC_EOB: u8 = 22;
 /// VVC `SUFFIX_SEI_NUT` — ITU-T H.266 Table 5; belongs to the preceding picture.
 /// (`PREFIX_SEI_NUT` 23 is deliberately absent: a prefix SEI starts an AU.)
 const VVC_SUFFIX_SEI: u8 = 24;
-/// VVC `PH_NUT` (picture header) — ITU-T H.266 Table 5.
-const VVC_PH: u8 = 19;
 /// VVC `FD_NUT` (filler data) — ITU-T H.266 Table 5; likewise trailing.
 const VVC_FD: u8 = 25;
 /// Top bit of the first RBSP byte, carrying the first-slice-of-picture flag.
