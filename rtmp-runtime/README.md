@@ -13,10 +13,13 @@ The engines to start with are `engine::Client` and `engine::Server`: they implem
 `broadcast_net::connection::Connection` (the contract of `docs/ENGINES.md`). A command
 (`send_video`, `reconnect_request`, ...) takes the clock last, queues its bytes for `poll` and
 returns `engine::EngineError` only for a mistake of the caller; what the peer does is
-`engine::Event::Disconnected(engine::Reason)`, the last event, then `Action::Close`. Timers come
-from the caller as `engine::Timings` (`for_profile`, `with_*`), the queued bytes are bounded by
-`engine::Bounds`, and an over-bound media command is `EngineError::QueueFull`. The handshake and
-read-idle timers were `Timeouts::handshake` and `Timeouts::read_idle` of the async adapter.
+`engine::ClientEvent::Disconnected(engine::Disconnect)` (the server's `engine::ServerEvent`
+likewise), the last event, then `Action::Close`. A client sees only `ClientEvent` (the session's
+events as `ClientEvent::Session(..)`) and a server only `ServerEvent`. Timers come from the
+caller as `engine::Timings` (`for_profile`, `with_*`), the queued bytes are bounded by
+`engine::Bounds`, and a command over it is `EngineError::QueueFull`, checked before the session
+is asked to encode anything. The handshake and read-idle timers were `Timeouts::handshake` and
+`Timeouts::read_idle` of the async adapter.
 
 Also there, unchanged: `client::ClientSession` and `server::ServerSession`, the present sessions
 that return `(bytes, events)` from `handle_data`; the engines own one of these and drive it, so no

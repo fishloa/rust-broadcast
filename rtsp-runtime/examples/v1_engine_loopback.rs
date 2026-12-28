@@ -10,7 +10,7 @@ use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 use broadcast_net::timeouts::Timeouts;
-use rtsp_runtime::v1::{Bounds, Client, Event, Server, Timings};
+use rtsp_runtime::v1::{Bounds, Client, ClientEvent, Server, Timings};
 use rtsp_runtime::{
     RtspClientConfig, RtspLimits, RtspServerConfig, SessionIdSource, SessionState, Transport,
     TransportSpec,
@@ -23,7 +23,7 @@ const NOW: Instant = Instant::from_millis(0);
 fn drain_client(client: &mut Client) -> Vec<u8> {
     while let Some(event) = client.next_event() {
         println!("  client event: {}", event.name());
-        if let Event::Response { status, .. } = &event {
+        if let ClientEvent::Response { status, .. } = &event {
             println!("    status {}", status.code());
         }
     }
@@ -63,6 +63,7 @@ fn main() {
     let mut server = Server::new(
         RtspServerConfig::new(limits, timeouts).with_session_ids(SessionIdSource::counter(0xABCD)),
         timings,
+        bounds,
     )
     .expect("valid limits");
     client.on_connected(NOW).expect("connected");
@@ -92,19 +93,22 @@ fn main() {
     let _ = drain_client(&mut client);
     assert_eq!(client.state(), SessionState::Playing);
     println!("playing: true");
-    let _ = Event::Disconnected;
 
+    // The server sends a frame (RTP on the interleaved channel) and the client tells it.
+    server.send_frame(0, &[0x80, 0x60, 0, 1, 9]).expect("frame");
+    let frame = drain_server(&mut server);
+    client.on_data(&frame, NOW).expect("client reads");
+    let _ = drain_client(&mut client);
+
+    // The host closes the connection: the end is told once and nothing is sent or closed.
     client.on_closed(NOW);
-    let mut closed = false;
     while let Some(event) = client.next_event() {
         println!("  client event: {}", event.name());
     }
     while let Some(action) = client.poll(NOW) {
         if matches!(action, Action::Close) {
-            closed = true;
-            break;
+            panic!("the host closed it: no Close to wait for");
         }
     }
-    assert!(closed, "the engine says close");
     println!("closed");
 }

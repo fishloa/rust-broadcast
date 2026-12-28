@@ -21,10 +21,12 @@ The RTSP 1.0 engines to start with are `v1::Client` and `v1::Server` (always bui
 they implement `broadcast_net::connection::Connection` (the contract of `docs/ENGINES.md`) over the
 present `ClientSession` and `ServerSession`. The names follow the RTSP 2.0 client of `v2`:
 `on_connected`, `describe`, `setup`, `play`, `pause`, `teardown`, `options`, `announce`, `record`,
-`get_parameter`, `send_frame`, and `Event::{Response, Media, Damage, Disconnected}`; a request is
-named by `v1::RequestId`. Keep-alives, the 401 retry and the session timeout run inside the engine;
-timers come from the caller as `v1::Timings`, queued bytes are bounded by `v1::Bounds`. For RTSP
-2.0 the client engine on the same contract is `v2::Client` (feature `rtsp2`).
+`get_parameter`, `send_frame`, and `v1::ClientEvent::{Response, ServerRequest, Media, Damage,
+Disconnected}` (`v1::Server::send_frame` sends `$` frames, its events are `v1::ServerEvent`); a
+request is named by `v1::RequestId`, and the reason of an end is `v1::Disconnect`. Keep-alives,
+the 401 retry and the session timeout run inside the engine; timers come from the caller as
+`v1::Timings`, queued bytes are bounded by `v1::Bounds`. For RTSP 2.0 the client engine on the
+same contract is `v2::Client` (feature `rtsp2`).
 
 Also there, unchanged: `ClientSession` and `ServerSession`, the present RTSP 1.0 sessions that
 return `(bytes, events)` / request answers; the `v1` engines own one of these and drive it.

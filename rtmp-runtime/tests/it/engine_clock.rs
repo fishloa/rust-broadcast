@@ -152,18 +152,12 @@ fn a_playing_client_engine_receives_media_for_five_minutes() {
                 media += 1;
             }
         }
-        if second < 4 || second > 29 {
-            eprintln!(
-                "second {second}: events {events:?} deadline {:?}",
-                client.next_deadline()
-            );
-        }
         if client.next_deadline().is_some_and(|due| due <= now) {
             client.on_deadline(now);
         }
     }
     assert_eq!(media, 300, "every audio message was media");
-    assert_eq!(client.is_connected(), true);
+    assert!(client.is_connected());
 }
 
 /// The driver loop of the contract.
