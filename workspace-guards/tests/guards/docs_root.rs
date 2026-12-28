@@ -17,6 +17,7 @@ const ALLOWED_ROOT_FILES: &[&str] = &[
     "demux-damage-matrix.md",
     "DESCRIPTOR-ACCEPTANCE.md",
     "DOC-STANDARD.md",
+    "ENGINES.md",
     "extending.md",
     "FIXTURES.md",
     "GETTING-STARTED.md",

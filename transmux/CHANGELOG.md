@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
 
 ### Changed
+- Dependencies: `quick-xml` 0.43; DASH, LL-DASH, Smooth and DRM output is byte-identical and the goldens unchanged.
 
 - Tests only: the `hls-iv.txt` golden and its test now expect the `IV` of an `EXT-X-KEY` in uppercase hex digits, as `broadcast-hls` writes it (RFC 8216bis §4.2) (#5294).
 - Documented: doc comments, changelogs and release notes state the rules of ITU-T H.222.0, RFC 8216bis and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).

@@ -195,9 +195,9 @@ impl Host {
                 _ => {}
             }
         }
-        while let Some(action) = connection.router.poll() {
+        while let Some(action) = connection.router.poll(now) {
             match action {
-                RouterAction::Write(bytes) => connection.peer.unsent.extend_from_slice(&bytes),
+                RouterAction::Send(bytes) => connection.peer.unsent.extend_from_slice(&bytes),
                 _ => connection.peer.over_at = Some(Clock::now() + tone::LAST_WORDS),
             }
         }
@@ -241,22 +241,16 @@ impl Host {
     }
 
     fn write(&mut self) {
-        while let Some(action) = self.server.poll(self.now()) {
-            let (ServerAction::Write { connection, .. }
-            | ServerAction::Close(connection)
-            | ServerAction::StopReading(connection)
-            | ServerAction::ResumeReading(connection)) = &action
-            else {
+        while let Some((connection, action)) = self.server.poll(self.now()) {
+            let Some(peer) = self.connections.get_mut(&connection).map(|c| &mut c.peer) else {
                 continue;
             };
-            let Some(peer) = self.connections.get_mut(connection).map(|c| &mut c.peer) else {
-                continue;
-            };
-            match &action {
-                ServerAction::Write { bytes, .. } => peer.unsent.extend_from_slice(bytes),
-                ServerAction::Close(_) => peer.over_at = Some(Clock::now() + tone::LAST_WORDS),
-                ServerAction::StopReading(_) => peer.is_stopped = true,
-                _ => peer.is_stopped = false,
+            match action {
+                ServerAction::Send(bytes) => peer.unsent.extend_from_slice(&bytes),
+                ServerAction::Close => peer.over_at = Some(Clock::now() + tone::LAST_WORDS),
+                ServerAction::PauseRead => peer.is_stopped = true,
+                ServerAction::ResumeRead => peer.is_stopped = false,
+                _ => {}
             }
         }
         let gone: Vec<_> = self

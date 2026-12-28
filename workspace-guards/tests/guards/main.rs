@@ -15,6 +15,8 @@ mod deleted_names_data;
 mod dep_policy;
 mod dep_policy_data;
 mod docs_root;
+mod engine_verbs;
+mod engine_verbs_data;
 mod fixtures_one_home;
 mod foreign_types;
 mod foreign_types_data;

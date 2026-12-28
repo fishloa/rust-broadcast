@@ -97,6 +97,12 @@ impl RequestBytes {
     }
 }
 
+impl AsRef<[u8]> for RequestBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 impl core::ops::Deref for RequestBytes {
     type Target = [u8];
 

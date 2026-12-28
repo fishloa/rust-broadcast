@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+
+- `connection`: the engine contract of `docs/ENGINES.md` (#5315): `Connection` (one byte-stream connection a host drives: `on_data`, `on_closed`, `on_deadline`, `poll(now)`, `next_event`, `next_deadline`) and `Action<B = Vec<u8>>` (`Send`, `PauseRead`, `ResumeRead`, `Close`), `no_std` + `alloc`, with the rules and a small line-based echo engine and its loop in the module docs.
 
 ### Changed
 

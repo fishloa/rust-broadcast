@@ -210,8 +210,9 @@ impl Player {
     }
 
     fn step(&mut self) {
-        while let Some(action) = self.client.poll() {
-            let Action::Write(bytes) = action else {
+        let now = self.now();
+        while let Some(action) = self.client.poll(now) {
+            let Action::Send(bytes) = action else {
                 panic!("{action:?}");
             };
             self.stream.write_all(&bytes).unwrap();
@@ -226,7 +227,7 @@ impl Player {
         }
         let now = self.now();
         if self.keeps_alive && self.client.next_deadline().is_some_and(|due| due <= now) {
-            self.client.on_deadline(now).unwrap();
+            self.client.on_deadline(now);
         }
         while let Some(event) = self.client.next_event() {
             match event {
@@ -476,7 +477,7 @@ fn a_paused_session_goes_on_over_a_new_connection() {
     player.pause(session, &aggregate);
     let id = player.client.session_id(session).cloned();
 
-    player.client.on_closed().unwrap();
+    player.client.on_closed(player.now());
     player.stream = Player::dial(&server);
     player.written.clear();
     let now = player.now();

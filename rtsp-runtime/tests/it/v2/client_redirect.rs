@@ -61,7 +61,8 @@ fn ended(events: &[Event], reason: SessionEnd, location: Option<&str>) -> Vec<Se
 }
 
 fn is_close(event: &Event, why: Disconnect) -> bool {
-    matches!(event, Event::Disconnected(told) if *told == why)
+    matches!(event, Event::Disconnected(told)
+        if core::mem::discriminant(told) == core::mem::discriminant(&why))
 }
 
 /// Another session on the same connection, with streams from `first` on.
@@ -85,7 +86,7 @@ fn after(host: &Host, time: Duration) -> Instant {
 
 fn reach(host: &mut Host, at: Instant) {
     host.now = at;
-    host.client.on_deadline(at).unwrap();
+    host.client.on_deadline(at);
     let next = host.client.next_deadline();
     assert!(
         next.is_none_or(|next| next > at),
@@ -199,7 +200,7 @@ fn one_redirect(has_time: bool, has_session: bool, location: Option<&str>, targe
                 let id = sent.header("Session").unwrap().to_owned();
                 host.answer(sent.cseq(), 200, &format!("Session: {id}"));
             }
-            assert_eq!(host.events(), []);
+            assert!(host.events().is_empty());
         }
         assert_eq!(host.client.next_deadline(), Some(due), "{what}");
         reach(&mut host, due);
@@ -262,7 +263,7 @@ fn the_deadline_does_not_depend_on_our_time_of_day() {
 
         // Not a nanosecond before.
         host.now = Instant::from_nanos(due.as_nanos() - 1);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         host.written();
         assert!(host.client.state(session).is_some());
         reach(&mut host, due);
@@ -536,7 +537,7 @@ fn a_redirect_outlives_the_connection() {
             let more = format!("{DATE}\n{TIME}\nLocation: {ELSEWHERE}");
             host.reply(ask("REDIRECT", SERVER, id, &more));
             let due = after(&host, TO_GO);
-            host.client.on_closed().unwrap();
+            host.client.on_closed(host.now);
             host.events();
             assert_eq!(host.client.next_deadline(), Some(due));
             if reconnects {
@@ -544,7 +545,7 @@ fn a_redirect_outlives_the_connection() {
                 let sent = host.sent_one();
                 host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
                 host.now = Instant::from_nanos(due.as_nanos() - 1);
-                host.client.on_deadline(host.now).unwrap();
+                host.client.on_deadline(host.now);
                 let sent = host.sent_one();
                 host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
             }
@@ -554,12 +555,14 @@ fn a_redirect_outlives_the_connection() {
                 ended(&events, SessionEnd::Redirected, Some(ELSEWHERE)),
                 [session]
             );
+            // The TEARDOWN is written out, and its answer waited for from then on (§10.4): the
+            // answer timer starts when the host takes the request to write it ([`Client::poll`]).
+            assert_eq!(host.sent().len(), usize::from(reconnects));
             assert_eq!(
                 host.client.next_deadline().is_some(),
                 reconnects,
                 "the TEARDOWN"
             );
-            assert_eq!(host.sent().len(), usize::from(reconnects));
         }
     }
 }
@@ -574,7 +577,7 @@ fn a_redirect_that_was_due_before_the_next_connection() {
         Some(ID),
         &format!("{DATE}\n{TIME}"),
     ));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.events();
     host.wait(TO_GO);
     host.connect(Security::Plain);
@@ -595,7 +598,7 @@ fn a_redirect_of_the_connection_counts_for_later_sessions() {
         host.events();
         let due = after(&host, TO_GO);
         host.now = Instant::from_nanos(due.as_nanos() - 1);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         let sent = host.sent_one();
         host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
 
@@ -697,15 +700,20 @@ fn a_redirect_and_an_unanswered_request_due_at_once() {
     assert_eq!(host.client.next_deadline(), Some(due));
     reach(&mut host, due);
     let events = host.events();
+    // Everything about the connection and its sessions first, the end of the connection last
+    // (docs/ENGINES.md rule 4, #5315).
     assert!(matches!(
         &events[..],
         [
             Event::Lost { .. },
+            Event::SessionEnded { .. },
             Event::Disconnected(Disconnect::Unresponsive),
-            _
         ]
     ));
-    assert_eq!(ended(&events[2..], SessionEnd::Redirected, None), [session]);
+    assert_eq!(
+        ended(&events[1..2], SessionEnd::Redirected, None),
+        [session]
+    );
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.written(), [Written::Close], "nobody to tell");
 }
@@ -761,7 +769,7 @@ fn nothing_goes_to_the_new_location() {
     assert!(matches!(refused, Err(ClientError::AnotherServer)));
     let at = after(&host, TO_GO);
     host.now = at;
-    host.client.on_deadline(at).unwrap();
+    host.client.on_deadline(at);
     for sent in host.sent() {
         assert_eq!(sent.uri, SERVER, "{sent:#?}");
         assert!(!format!("{sent:?}").contains("other.example.net"));
@@ -876,7 +884,7 @@ fn a_teardown_of_everything_leaves_a_session_of_the_last_connection() {
         host.connect(Security::Plain);
         let first = host.ready(ID, 1);
         let second = another(&mut host, OTHER_ID, 5);
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
         host.connect(Security::Plain);
         // There is room for one keep-alive.
         let announced = host.sent_one();
@@ -906,7 +914,7 @@ fn a_scheduled_redirect_is_for_the_sessions_the_server_has_there() {
     host.connect(Security::Plain);
     host.ready(ID, 1);
     another(&mut host, OTHER_ID, 5);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     let announced = host.sent_one();
     let soon = "Terminate-Reason: Server-Admin;time=19960213T143021Z";
@@ -926,7 +934,7 @@ fn a_scheduled_redirect_is_for_the_sessions_the_server_has_there() {
     let teardown = host.sent_one();
     host.answer(announced.cseq(), 454, "");
     host.answer(teardown.cseq(), 200, "");
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.sent_one().header("Session"), Some(id.as_str()));
     let next = host.client.next_deadline().unwrap();
     reach(&mut host, next);
@@ -954,13 +962,13 @@ fn a_session_of_the_last_connection_keeps_its_own_time() {
             }
         }
         let own = has_its_own.then(|| after(&host, Duration::from_secs(4)));
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
         host.connect(Security::Plain);
         host.sent_one();
         host.receive(ask("REDIRECT", "*", None, &at(26)));
         let shared = after(&host, Duration::from_secs(6));
         assert_eq!(host.client.next_deadline(), own.or(Some(shared)));
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
         host.events();
 
         for (due, count) in own.map(|at| (at, 1)).into_iter().chain([(shared, 1)]) {
