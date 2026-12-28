@@ -771,15 +771,6 @@ impl FlvMuxStage {
         self.started = true;
         Ok(())
     }
-
-    fn push_tags(&mut self, tags: Vec<OutTag>) -> core::result::Result<(), FlvError> {
-        for tag in &tags {
-            let mut buf = Vec::new();
-            tag.write_into(&mut buf)?;
-            self.out.push_back(MuxOutput::Bytes(buf.into()));
-        }
-        Ok(())
-    }
 }
 
 impl Stage for FlvMuxStage {
@@ -799,8 +790,10 @@ impl Stage for FlvMuxStage {
             MuxInput::TrackRemoved { .. } => Err(FlvError::TrackRemovedAfterStart),
             MuxInput::Sample { track, sample } => {
                 self.start()?;
-                let tags = self.stream.push(track, sample)?;
-                self.push_tags(tags)
+                if let Some(bytes) = self.stream.push_framed(track, sample)? {
+                    self.out.push_back(MuxOutput::Bytes(bytes.into()));
+                }
+                Ok(())
             }
             MuxInput::Discontinuity { .. } => {
                 self.stream.discontinuity();
@@ -857,6 +850,8 @@ pub(crate) struct FlvTagStream {
     /// A break is waiting for the first sample after it (that sample computes
     /// the new offset).
     pending_discontinuity: bool,
+    /// The tag body being built, reused by every frame tag.
+    scratch: Vec<u8>,
 }
 
 impl FlvTagStream {
@@ -955,6 +950,33 @@ impl FlvTagStream {
         Ok(tags)
     }
 
+    /// Per-sample bookkeeping shared by [`Self::push`] and
+    /// [`Self::push_framed`]: the track's duration, the FLV millisecond
+    /// timestamp and a pending timeline break. `None` when the sample has no
+    /// decode time (nothing is written for it).
+    fn prepare(
+        &mut self,
+        index: usize,
+        sample: &Sample,
+    ) -> core::result::Result<Option<u32>, FlvError> {
+        let ticks = u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
+        self.durations[index] = self.durations[index].saturating_add(ticks);
+        if sample.timing.and_then(|t| t.dts()).is_none() {
+            return Ok(None);
+        }
+        let duration_ticks = i64::try_from(ticks).unwrap_or(i64::MAX);
+        self.last_duration_ms[index] =
+            u32::try_from(ticks_to_ms(duration_ticks, self.tracks[index].spec.timescale)?.max(0))
+                .unwrap_or(u32::MAX);
+        self.rebase_if_pending(index, sample)?;
+        let timestamp =
+            self.sample_ms(index, sample)?
+                .ok_or(FlvError::Codec(Error::InvalidInput(
+                    "FLV frame tag needs a sample DTS",
+                )))?;
+        Ok(Some(timestamp))
+    }
+
     /// Store one sample and return every frame tag that is now safely ordered.
     pub(crate) fn push(
         &mut self,
@@ -965,20 +987,55 @@ impl FlvTagStream {
         let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
             return Err(Error::UnannouncedTrack { track }.into());
         };
-        let ticks = u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
-        self.durations[index] = self.durations[index].saturating_add(ticks);
-        if sample.timing.and_then(|t| t.dts()).is_none() {
+        let Some(timestamp) = self.prepare(index, &sample)? else {
             return Ok(Vec::new());
-        }
-        let duration_ticks = i64::try_from(ticks).unwrap_or(i64::MAX);
-        self.last_duration_ms[index] =
-            u32::try_from(ticks_to_ms(duration_ticks, self.tracks[index].spec.timescale)?.max(0))
-                .unwrap_or(u32::MAX);
-        self.rebase_if_pending(index, &sample)?;
-        let tag = self.frame_tag(index, &sample)?;
+        };
+        let tag = self.frame_tag(index, timestamp, &sample)?;
         let tags = vec![tag];
         self.note_written(&tags);
         Ok(tags)
+    }
+
+    /// One sample as complete FLV file tag bytes (`[Tag][PreviousTagSize]`),
+    /// or `None` when the sample carries no decode time. The body is built in
+    /// the stream's reusable scratch buffer and the tag is written once into
+    /// the returned buffer.
+    pub(crate) fn push_framed(
+        &mut self,
+        track: TrackId,
+        sample: Sample,
+    ) -> core::result::Result<Option<Vec<u8>>, FlvError> {
+        sample.require_no_key_group(track, "the FLV muxer")?;
+        let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
+            return Err(Error::UnannouncedTrack { track }.into());
+        };
+        let Some(timestamp) = self.prepare(index, &sample)? else {
+            return Ok(None);
+        };
+        let FlvTrack {
+            spec,
+            carriage,
+            track_id,
+        } = &self.tracks[index];
+        let tag_type = if carriage.is_video() {
+            TagType::Video
+        } else {
+            TagType::Audio
+        };
+        frame_body_into(spec, *carriage, *track_id, &sample, &mut self.scratch)?;
+        let body_len = self.scratch.len();
+        let head = RtmpFlvTag::new(tag_type, timestamp, &self.scratch);
+        let tag_len = head.serialized_len();
+        let mut out = alloc::vec![0u8; tag_len];
+        let written = head
+            .serialize_into(&mut out)
+            .map_err(|e| Error::FieldOverflow(field_overflow(e)))?;
+        out.truncate(written);
+        if body_len + TAG_HEADER_LEN + PREV_TAG_SIZE_LEN != tag_len {
+            return Err(Error::InvalidInput("FLV tag framing length changed").into());
+        }
+        self.last_written_ms = Some(self.last_written_ms.map_or(timestamp, |p| p.max(timestamp)));
+        Ok(Some(out))
     }
 
     /// Express a timeline break on the one non-decreasing FLV millisecond
@@ -1041,17 +1098,17 @@ impl FlvTagStream {
 
     /// One sample's frame tag: a `VIDEODATA` (§E.4.3) or `AUDIODATA` (§E.4.2)
     /// tag body at the sample's own DTS.
-    fn frame_tag(&self, index: usize, sample: &Sample) -> core::result::Result<OutTag, FlvError> {
+    fn frame_tag(
+        &self,
+        index: usize,
+        timestamp: u32,
+        sample: &Sample,
+    ) -> core::result::Result<OutTag, FlvError> {
         let FlvTrack {
             spec,
             carriage,
             track_id,
         } = &self.tracks[index];
-        let Some(timestamp) = self.sample_ms(index, sample)? else {
-            return Err(FlvError::Codec(Error::InvalidInput(
-                "FLV frame tag needs a sample DTS",
-            )));
-        };
         let body = frame_body(spec, *carriage, *track_id, sample)?;
         let tag_type = if carriage.is_video() {
             TagType::Video
@@ -1089,10 +1146,14 @@ impl OutTag {
     /// Append this tag's framing to `out` through the shared FLV codec.
     fn write_into(&self, out: &mut Vec<u8>) -> core::result::Result<(), FlvError> {
         let tag = RtmpFlvTag::new(self.tag_type, self.timestamp, &self.body);
-        let bytes = tag
-            .try_to_bytes()
-            .map_err(|e| Error::FieldOverflow(field_overflow(e)))?;
-        out.extend_from_slice(&bytes);
+        let len = tag.serialized_len();
+        let start = out.len();
+        out.resize(start + len, 0);
+        let written = tag.serialize_into(&mut out[start..]).map_err(|e| {
+            out.truncate(start);
+            Error::FieldOverflow(field_overflow(e))
+        })?;
+        out.truncate(start + written);
         Ok(())
     }
 
@@ -1176,8 +1237,23 @@ fn frame_body(
     track_id: ExTrackId,
     sample: &Sample,
 ) -> core::result::Result<Vec<u8>, FlvError> {
+    let mut body = Vec::new();
+    frame_body_into(spec, carriage, track_id, sample, &mut body)?;
+    Ok(body)
+}
+
+/// [`frame_body`] writing into `out` (cleared first): the body is copied
+/// straight into the caller's buffer, not into a temporary `Vec` first.
+fn frame_body_into(
+    spec: &TrackSpec,
+    carriage: Carriage,
+    track_id: ExTrackId,
+    sample: &Sample,
+    out: &mut Vec<u8>,
+) -> core::result::Result<(), FlvError> {
+    out.clear();
     if track_id != ExTrackId::DEFAULT {
-        return multitrack_frame_body(spec, carriage, track_id, sample);
+        return multitrack_frame_body_into(spec, carriage, track_id, sample, out);
     }
     let composition = || {
         composition_time_ms(
@@ -1199,9 +1275,19 @@ fn frame_body(
                 Some(composition()?),
             );
             header.data = &sample.data;
-            header.to_bytes().map_err(flv_codec_error)
+            serialize_into_vec(&header, out)
         }
-        Carriage::LegacyAac => Ok(audio_frame_body(audio_sound_type(spec), &sample.data)),
+        Carriage::LegacyAac => {
+            let mut header = AudioTagHeader::new(
+                SoundFormat::Aac,
+                SOUND_RATE_44K,
+                SOUND_SIZE_16BIT,
+                audio_sound_type(spec),
+                Some(AacPacketType::Raw),
+            );
+            header.data = &sample.data;
+            serialize_into_vec(&header, out)
+        }
         Carriage::LegacyMp3 => {
             let (sample_rate, channel_count) = flv_codec::audio_shape(&spec.config);
             let mut header = AudioTagHeader::new(
@@ -1212,7 +1298,7 @@ fn frame_body(
                 None,
             );
             header.data = &sample.data;
-            header.to_bytes().map_err(flv_codec_error)
+            serialize_into_vec(&header, out)
         }
         Carriage::Video(fourcc) => {
             let comp = composition()?;
@@ -1230,28 +1316,40 @@ fn frame_body(
                     )));
                 }
             };
-            ExVideoTag::single(frame_type, packet_type, track)
-                .try_to_bytes()
-                .map_err(flv_codec_error)
+            let tag = ExVideoTag::single(frame_type, packet_type, track);
+            serialize_into_vec(&tag, out)
         }
-        Carriage::Audio(fourcc) => ExAudioTag::single(
-            AudioPacketType::CodedFrames,
-            ExAudioTrack::new(fourcc, &sample.data),
-        )
-        .try_to_bytes()
-        .map_err(flv_codec_error),
+        Carriage::Audio(fourcc) => {
+            let tag = ExAudioTag::single(
+                AudioPacketType::CodedFrames,
+                ExAudioTrack::new(fourcc, &sample.data),
+            );
+            serialize_into_vec(&tag, out)
+        }
     }
+}
+
+fn serialize_into_vec(
+    value: &impl Serialize<Error = RtmpError>,
+    out: &mut Vec<u8>,
+) -> core::result::Result<(), FlvError> {
+    out.clear();
+    out.resize(value.serialized_len(), 0);
+    let written = value.serialize_into(out).map_err(flv_codec_error)?;
+    out.truncate(written);
+    Ok(())
 }
 
 /// One sample of a track after the first of its media type: an E-RTMP
 /// `OneTrack` multitrack message of its FourCC (a legacy AVC/AAC track uses
 /// `avc1`/`mp4a`), "Multitrack Streaming via Enhanced RTMP".
-fn multitrack_frame_body(
+fn multitrack_frame_body_into(
     spec: &TrackSpec,
     carriage: Carriage,
     track_id: ExTrackId,
     sample: &Sample,
-) -> core::result::Result<Vec<u8>, FlvError> {
+    out: &mut Vec<u8>,
+) -> core::result::Result<(), FlvError> {
     let frame_type = if sample.flags.is_sync {
         FrameType::Keyframe
     } else {
@@ -1281,35 +1379,34 @@ fn multitrack_frame_body(
                 )));
             }
         };
-        return ExVideoTag::new(
+        let tag = ExVideoTag::new(
             frame_type,
             packet_type,
             ExVideoBody::Tracks(ExTracks::Multitrack {
                 multitrack_type: AvMultitrackType::OneTrack,
                 tracks: vec![track],
             }),
-        )
-        .try_to_bytes()
-        .map_err(flv_codec_error);
+        );
+        return serialize_into_vec(&tag, out);
     }
     let fourcc = match carriage {
         Carriage::Audio(fourcc) => fourcc,
         Carriage::LegacyMp3 => AudioFourCc::Mp3,
         _ => AudioFourCc::Aac,
     };
-    ExAudioTag::new(
+    let tag = ExAudioTag::new(
         AudioPacketType::CodedFrames,
         ExTracks::Multitrack {
             multitrack_type: AvMultitrackType::OneTrack,
             tracks: vec![ExAudioTrack::new(fourcc, &sample.data).with_track_id(track_id)],
         },
-    )
-    .try_to_bytes()
-    .map_err(flv_codec_error)
+    );
+    serialize_into_vec(&tag, out)
 }
 
 /// Build one AAC `AudioTagHeader`+`AACAUDIODATA` frame body (§E.4.2):
 /// `AudioTagHeader` byte + `AACPacketType::RAW` + the raw AAC access unit.
+#[cfg(test)]
 fn audio_frame_body(sound_type: SoundType, data: &[u8]) -> Vec<u8> {
     let mut header = AudioTagHeader::new(
         SoundFormat::Aac,
