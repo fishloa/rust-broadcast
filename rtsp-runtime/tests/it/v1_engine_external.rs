@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use rtsp_runtime::v1::{Bounds, Client, Event, Timings};
+use rtsp_runtime::v1::{Bounds, Client, ClientEvent, Timings};
 use rtsp_runtime::{Method, PlayPlan, StatusCode, Transport, TransportSpec};
 use test_fixtures::process::{KillOnDrop, free_tcp_port, output_bounded, spawn_group, tool_path};
 
@@ -158,12 +158,12 @@ async fn the_new_client_plays_from_mediamtx() {
     let packets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let packets_seen = std::sync::Arc::clone(&packets);
     let packets_stop = std::sync::Arc::clone(&packets);
-    let mut stop = move |event: &Event| {
+    let mut stop = move |event: &ClientEvent| {
         packets_stop.load(std::sync::atomic::Ordering::SeqCst) >= PACKETS
-            || matches!(event, Event::Disconnected(_))
+            || matches!(event, ClientEvent::Disconnected(_))
     };
     let _ = guarded(drive(&mut client, &mut io, &clock, &mut stop, |event| {
-        if let Event::Media { .. } = event {
+        if let ClientEvent::Media { .. } = event {
             packets_seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     }))
@@ -193,9 +193,9 @@ async fn until_answer(
         body: Vec::new(),
     };
     let mut stop =
-        |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
+        |event: &ClientEvent| matches!(event, ClientEvent::Response { request, .. } if *request == id);
     let _ = drive(client, io, clock, &mut stop, |event| {
-        if let Event::Response {
+        if let ClientEvent::Response {
             request,
             status,
             body,

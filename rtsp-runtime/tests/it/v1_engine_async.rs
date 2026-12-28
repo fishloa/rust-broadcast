@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use broadcast_core::Profile;
-use rtsp_runtime::v1::{Bounds, Client, Event, Server, Timings};
+use rtsp_runtime::v1::{Bounds, Client, ClientEvent as V1Event, Server, ServerEvent as V1ServerEvent, Timings};
 use rtsp_runtime::{
     AsyncRtspClient, AsyncRtspServer, ClientEvent, Method, ServerEvent, SessionIdSource,
     SessionState, Transport, TransportSpec,
@@ -95,9 +95,9 @@ async fn wait_response(
 ) -> Vec<(rtsp_runtime::v1::RequestId, u16)> {
     let mut answers = Vec::new();
     let mut stop =
-        |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
+        |event: &V1Event| matches!(event, V1Event::Response { request, .. } if *request == id);
     let _ = guarded(drive(client, io, clock, &mut stop, |event| {
-        if let Event::Response {
+        if let V1Event::Response {
             request, status, ..
         } = event
         {
@@ -116,6 +116,7 @@ async fn the_present_async_client_plays_from_the_new_server() {
     let mut server = Server::new(
         crate::support::server_config().with_session_ids(SessionIdSource::counter(0xABCD)),
         timings(),
+        bounds(),
     )
     .unwrap();
     server.on_connected(clock.now()).unwrap();
@@ -128,9 +129,9 @@ async fn the_present_async_client_plays_from_the_new_server() {
             &mut server,
             &mut io,
             &server_clock,
-            |_event: &Event| false,
+            |_event: &V1ServerEvent| false,
             move |event| {
-                if matches!(event, Event::Server(_)) {
+                if matches!(event, V1ServerEvent::Session(_)) {
                     accepted_task.store(true, Ordering::SeqCst);
                 }
             },

@@ -121,6 +121,7 @@ fn server_run(input: &[u8], chunk: usize) -> (Vec<String>, Vec<u8>) {
     let mut server = Server::new(
         crate::support::server_config().with_session_ids(SessionIdSource::counter(0xABCD)),
         timings(),
+        bounds(),
     )
     .unwrap();
     server.on_connected(now).unwrap();
@@ -150,7 +151,11 @@ fn the_server_events_and_sent_bytes_do_not_depend_on_the_cut() {
     let input = scripted_client_bytes();
     assert!(input.len() > 100, "client script: {}", input.len());
     let whole = server_run(&input, input.len());
-    assert!(whole.0.iter().any(|name| name == "server"), "{:?}", whole.0);
+    assert!(
+        whole.0.iter().any(|name| name == "request accepted"),
+        "{:?}",
+        whole.0
+    );
     for chunk in [1usize, 2, 3, 5, 7, 13, 64, 129, 1024] {
         let piece = server_run(&input, chunk);
         assert_eq!(piece.0, whole.0, "events with chunk {chunk}");

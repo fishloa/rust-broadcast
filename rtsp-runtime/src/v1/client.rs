@@ -1,59 +1,59 @@
 //! The RTSP 1.0 client engine on the engine contract: [`Client`] owns a [`ClientSession`] and
 //! drives it through [`Connection`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 
-use super::{Bounds, Disconnect, EngineError, Event, Outbox, RequestId, Timings, arm, fits};
-use crate::client::{ClientEvent, ClientSession};
+use super::{
+    Bounds, ClientEvent, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, Phase,
+    RequestId, Timings, arm, fits,
+};
+use crate::RequestBytes;
+use crate::client::{ClientEvent as SessionEvent, ClientSession};
 use crate::config::RtspClientConfig;
 use crate::error::Error;
+use crate::interleaved::InterleavedFrame;
+use crate::state::SessionState;
 use crate::transport::Transport;
-
-/// RFC 2326 §12.37: the session timeout is twice the keep-alive interval the session reports
-/// (`ClientSession::keepalive_interval`, half the timeout or the floor).
-const KEEPALIVE_PER_TIMEOUT: u32 = 2;
 
 /// The RTSP 1.0 client engine on the engine contract.
 ///
 /// It owns the crate's [`ClientSession`] and uses it for every byte. `on_connected` starts the
 /// engine; the request commands (`options`, `describe`, `setup`, `play`, `pause`, `teardown`,
 /// `announce`, `record`, `get_parameter`) take the clock last, queue their bytes and return the
-/// [`RequestId`] that names the request in [`Event::Response`].
+/// [`RequestId`] that names the request in [`ClientEvent::Response`].
 ///
 /// Keep-alives, the 401 retry and the session timeout run inside the engine (see the module
 /// docs of [`crate::v1`]).
 pub struct Client {
     session: ClientSession,
-    outbox: Outbox,
+    outbox: Outbox<ClientEvent>,
     timings: Timings,
     bounds: Bounds,
-    connected: bool,
-    ended: bool,
     next_request: u64,
-    /// For each `CSeq`, the [`RequestId`] of the request it carries (a retry keeps the id
-    /// under a new `CSeq`).
-    cseqs: HashMap<u32, RequestId>,
-    /// For each [`RequestId`] sent, when its answer is due at the latest, for the read idle.
-    waiting: HashMap<RequestId, Instant>,
-    /// When the peer must have sent something, at the latest (the read idle of the async
-    /// adapter, restarted by every input).
+    /// The host requests waiting for an answer: the `CSeq` of each and the [`RequestId`] it
+    /// answers to (a `401` retry keeps the id under a new `CSeq`).
+    requests: HashMap<u32, RequestId>,
+    /// The `CSeq`s of the keep-alives the engine sent itself: their answers are not events.
+    keepalives: HashSet<u32>,
+    /// When the peer owes the host a frame: an answer to a host request, or media while the
+    /// session plays. Not armed while recording or paused (see the module docs).
     read_due: Option<Instant>,
-    /// The keep-alive deadline of the session, at the latest.
-    keepalive_due: Option<Instant>,
-    /// When the server's session timeout falls due, once there is a session and a request went
-    /// out since.
+    /// When the server's session timeout falls due: the last answer moved it, so a session
+    /// whose keep-alives go unanswered ends here.
     session_due: Option<Instant>,
 }
 
 impl core::fmt::Debug for Client {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Client")
-            .field("ended", &self.ended)
-            .field("connected", &self.connected)
-            .field("waiting", &self.waiting.len())
+            .field("phase", &self.outbox.phase())
+            .field("state", &self.session.state())
+            .field("requests", &self.requests.len())
+            .field("keepalives", &self.keepalives.len())
             .finish_non_exhaustive()
     }
 }
@@ -69,13 +69,10 @@ impl Client {
             outbox: Outbox::new(),
             timings,
             bounds,
-            connected: false,
-            ended: false,
             next_request: 0,
-            cseqs: HashMap::new(),
-            waiting: HashMap::new(),
+            requests: HashMap::new(),
+            keepalives: HashSet::new(),
             read_due: None,
-            keepalive_due: None,
             session_due: None,
         })
     }
@@ -106,27 +103,26 @@ impl Client {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.connected || self.ended {
+        if self.outbox.phase() != Phase::Idle {
             return Err(EngineError::NotAllowed {
                 what: "on_connected needs a connection this engine has not used",
             });
         }
-        self.connected = true;
-        self.arm_idle();
+        self.outbox.set_phase(Phase::Open);
         self.arm_read(now);
         Ok(())
     }
 
     /// The current session state.
     #[must_use]
-    pub fn state(&self) -> crate::SessionState {
+    pub fn state(&self) -> SessionState {
         self.session.state()
     }
 
     /// Whether there is an open connection.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        self.connected && !self.ended
+        self.outbox.phase().is_open()
     }
 
     /// The negotiated session id, once a SETUP response has been processed.
@@ -141,9 +137,9 @@ impl Client {
     /// [`EngineError::NotAllowed`] with no open connection, [`EngineError::Session`] for a
     /// method the state refuses, [`EngineError::QueueFull`] over [`Bounds::max_queued_bytes`].
     pub fn options(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.options(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `DESCRIBE` request.
@@ -151,9 +147,9 @@ impl Client {
     /// # Errors
     /// As [`options`](Self::options).
     pub fn describe(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.describe(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `SETUP` request carrying `transport`.
@@ -166,9 +162,9 @@ impl Client {
         transport: &Transport,
         now: Instant,
     ) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.setup(uri, transport)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `PLAY` request.
@@ -176,9 +172,9 @@ impl Client {
     /// # Errors
     /// As [`options`](Self::options).
     pub fn play(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.play(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `PAUSE` request.
@@ -186,9 +182,9 @@ impl Client {
     /// # Errors
     /// As [`options`](Self::options).
     pub fn pause(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.pause(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `TEARDOWN` request.
@@ -196,9 +192,9 @@ impl Client {
     /// # Errors
     /// As [`options`](Self::options).
     pub fn teardown(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.teardown(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue an `ANNOUNCE` request with an SDP body.
@@ -211,9 +207,9 @@ impl Client {
         sdp: &str,
         now: Instant,
     ) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.announce(uri, sdp)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `RECORD` request.
@@ -221,9 +217,9 @@ impl Client {
     /// # Errors
     /// As [`options`](Self::options).
     pub fn record(&mut self, uri: &str, now: Instant) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.record(uri)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
     /// Queue a `GET_PARAMETER` request.
@@ -236,30 +232,26 @@ impl Client {
         body: &[u8],
         now: Instant,
     ) -> Result<RequestId, EngineError> {
-        self.begin()?;
+        self.open()?;
         let bytes = self.session.get_parameter(uri, body)?;
-        Ok(self.queued_request(bytes, now))
+        self.queue_request(bytes, now)
     }
 
-    /// Send one `$` frame (such as RTCP) between the messages.
+    /// Send one `$` frame (such as RTCP, or media while recording) between the messages.
     ///
     /// # Errors
     /// [`EngineError::NotAllowed`] with no open connection, [`EngineError::Session`] for a frame
     /// that cannot be built, [`EngineError::QueueFull`] over [`Bounds::max_queued_bytes`].
     pub fn send_frame(&mut self, channel: u8, payload: &[u8]) -> Result<(), EngineError> {
-        self.begin().map(|_| ())?;
-        let frame = crate::interleaved::InterleavedFrame::new(
-            channel,
-            bytes::Bytes::copy_from_slice(payload),
-        );
+        self.open()?;
+        let frame = InterleavedFrame::new(channel, bytes::Bytes::copy_from_slice(payload));
         let bytes = frame.to_bytes()?;
-        fits(self.outbox.queued(), bytes.len(), self.bounds)?;
-        self.outbox.push_send(bytes);
+        self.queue(bytes, None)?;
         Ok(())
     }
 
-    fn begin(&self) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() || !self.connected {
+    fn open(&self) -> Result<(), EngineError> {
+        if !self.outbox.phase().is_open() {
             return Err(EngineError::NotAllowed {
                 what: "a request needs an open connection",
             });
@@ -267,134 +259,187 @@ impl Client {
         Ok(())
     }
 
-    fn queued_request(&mut self, bytes: Vec<u8>, now: Instant) -> RequestId {
-        let id = RequestId {
-            number: self.next_request,
-        };
-        self.next_request += 1;
+    fn queue_request(&mut self, bytes: Vec<u8>, now: Instant) -> Result<RequestId, EngineError> {
         let cseq = self.session.peek_next_cseq().wrapping_sub(1);
-        self.cseqs.insert(cseq, id);
-        self.waiting.insert(id, now);
-        self.outbox.push_send(bytes);
-        self.touch_session(now);
-        self.arm_idle();
-        id
-    }
-
-    /// A request went out at `now`: the session timeout (if the server gave one) runs from here
-    /// and the last activity is recorded for the keep-alive.
-    fn touch_session(&mut self, now: Instant) {
+        let Some(id) = self.queue(bytes, Some(cseq))? else {
+            unreachable!("a request always has an id");
+        };
         self.session.mark_activity(now);
-        self.session_due = self.session_timeout(now);
+        self.arm_read(now);
+        Ok(id)
     }
 
-    /// When the server's session timeout falls due, counted from `now`. RFC 2326 §12.37: the
-    /// session lasts for the timeout of the SETUP answer, or 60 s when none was given, and the
-    /// keep-alive interval is half that.
-    fn session_timeout(&self, now: Instant) -> Option<Instant> {
-        self.session.session_id()?;
-        let keepalive = self.session.keepalive_interval();
-        now.checked_add(keepalive.saturating_mul(KEEPALIVE_PER_TIMEOUT))
+    /// Queues the bytes of a host request or frame, or refuses them over the bound. A refused
+    /// request is forgotten by the session (it is never sent); nothing else changes.
+    fn queue(&mut self, bytes: Vec<u8>, cseq: Option<u32>) -> Result<Option<RequestId>, EngineError> {
+        if let Err(error) = fits(self.outbox.queued(), bytes.len(), self.bounds) {
+            if let Some(cseq) = cseq {
+                self.session.forget_request(cseq);
+            }
+            return Err(error);
+        }
+        let id = cseq.map(|cseq| {
+            let id = RequestId {
+                number: self.next_request,
+            };
+            self.next_request += 1;
+            self.requests.insert(cseq, id);
+            id
+        });
+        self.outbox.push_send(bytes);
+        Ok(id)
     }
 
-    /// Re-reads the keep-alive deadline of the session; the read idle is armed only by the
-    /// connection starting or by input.
-    fn arm_idle(&mut self) {
-        self.keepalive_due = self.session.next_deadline();
-    }
-
+    /// Arms the read idle timer when the peer owes the host a frame: the answer to a host
+    /// request, or media while the session plays. A recording or paused client is not armed.
     fn arm_read(&mut self, now: Instant) {
-        self.read_due = arm(now, self.timings.read_idle);
+        let owed = !self.requests.is_empty() || self.session.state() == SessionState::Playing;
+        self.read_due = if owed {
+            arm(now, self.timings.read_idle)
+        } else {
+            None
+        };
+    }
+
+    /// The session timeout of the server: the `Session` header's `timeout=`, or the 60 s of
+    /// RFC 2326 §12.37.
+    fn timeout(&self) -> core::time::Duration {
+        self.session
+            .session_timeout()
+            .map_or(DEFAULT_SESSION_TIMEOUT, core::time::Duration::from_secs)
     }
 
     fn end(&mut self, reason: Disconnect) {
-        self.ended = true;
-        self.read_due = None;
-        self.keepalive_due = None;
-        self.session_due = None;
-        self.outbox.end(reason);
+        if self.outbox.phase().is_open() {
+            self.read_due = None;
+            self.session_due = None;
+            self.outbox.end(ClientEvent::Disconnected(reason));
+        }
+    }
+
+    /// When the server's session timeout falls due, counted from `now`: the time of an answer
+    /// that shows the session is alive. `None` without a session.
+    fn session_due_at(&self, now: Instant) -> Option<Instant> {
+        self.session.session_id()?;
+        now.checked_add(self.timeout())
+    }
+
+    /// Handles one event of the session: what the host is told, what the engine does by
+    /// itself.
+    fn on_session_event(&mut self, event: SessionEvent, now: Instant) {
+        match event {
+            SessionEvent::Response {
+                cseq,
+                method,
+                status,
+                body,
+            } => {
+                if self.keepalives.remove(&cseq) {
+                    // The answer to the engine's own keep-alive: the session is alive, and
+                    // the host is not told.
+                    self.session_due = self.session_due_at(now);
+                    return;
+                }
+                if let Some(id) = self.requests.remove(&cseq) {
+                    self.outbox.push_event(ClientEvent::Response {
+                        request: id,
+                        method,
+                        status,
+                        body,
+                    });
+                    self.session_due = self.session_due_at(now);
+                }
+            }
+            SessionEvent::AuthRetry { cseq, request, .. } => {
+                if let Some(source) = self.session.retried_from(cseq)
+                    && let Some(id) = self.requests.remove(&source)
+                {
+                    self.requests.insert(cseq, id);
+                }
+                self.outbox.push_send(request.into_bytes());
+            }
+            SessionEvent::ServerRequest {
+                method,
+                status,
+                response,
+            } => {
+                self.outbox.push_send(response);
+                self.outbox
+                    .push_event(ClientEvent::ServerRequest { method, status });
+            }
+            SessionEvent::MediaData { channel, data } => {
+                self.outbox.push_event(ClientEvent::Media { channel, data });
+            }
+            SessionEvent::Damage(damage) => {
+                self.outbox.push_event(ClientEvent::Damage(damage));
+            }
+        }
     }
 }
 
 impl Connection for Client {
-    type Event = Event;
+    type Event = ClientEvent;
     type Error = EngineError;
-    type Bytes = Vec<u8>;
+    type Bytes = RequestBytes;
 
     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() {
-            return Err(EngineError::NotAllowed {
-                what: "on_data needs an open connection",
-            });
+        match self.outbox.phase() {
+            Phase::Closed => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Ended { .. } => return Ok(()),
+            Phase::Idle => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Open => {}
         }
         let outcome = self.session.handle_data(data);
         for event in outcome.events {
-            match event {
-                ClientEvent::Response {
-                    cseq,
-                    method,
-                    status,
-                    body,
-                } => {
-                    if let Some(id) = self.cseqs.remove(&cseq) {
-                        self.waiting.remove(&id);
-                        self.outbox.push_event(Event::Response {
-                            request: id,
-                            method,
-                            status,
-                            body,
-                        });
-                        self.after_response(now);
-                    }
-                }
-                ClientEvent::AuthRetry { cseq, request, .. } => {
-                    if let Some(source) = self.session.retried_from(cseq)
-                        && let Some(id) = self.cseqs.remove(&source)
-                    {
-                        self.cseqs.insert(cseq, id);
-                        self.waiting.insert(id, now);
-                    }
-                    self.outbox.push_send(request.into_bytes());
-                    self.arm_idle();
-                }
-                ClientEvent::ServerRequest { response, .. } => {
-                    self.outbox.push_send(response);
-                }
-                ClientEvent::MediaData { channel, data } => {
-                    self.outbox.push_event(Event::Media { channel, data });
-                }
-                ClientEvent::Damage(damage) => {
-                    self.outbox.push_event(Event::Damage(damage));
-                }
-            }
+            self.on_session_event(event, now);
         }
         if let Some(error) = outcome.error {
-            self.end(Disconnect::Protocol(error));
+            self.end_from_session_error(error);
             return Ok(());
         }
-        self.arm_idle();
         self.arm_read(now);
         Ok(())
     }
 
     fn on_closed(&mut self, now: Instant) {
         let _ = now;
-        if self.ended || self.outbox.is_ending() {
+        if self.outbox.phase().is_closed() {
+            return;
+        }
+        if self.outbox.phase() == Phase::Idle {
             return;
         }
         if self.session.has_buffered_input() {
-            let damage = broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::InputTruncated,
-                broadcast_core::damage::Severity::Degraded,
-                "RTSP message",
-            );
-            self.outbox.push_event(Event::Damage(Box::new(damage)));
+            let damage = cut_off();
+            match self.session.damage_policy().admit(damage) {
+                Ok(damage) => self.outbox.push_event(ClientEvent::Damage(Box::new(damage))),
+                Err(error) => {
+                    let damage = error.into_damage();
+                    self.read_due = None;
+                    self.session_due = None;
+                    self.outbox.end_by_host(|| {
+                        ClientEvent::Disconnected(Disconnect::Damage(Box::new(damage)))
+                    });
+                    return;
+                }
+            }
         }
-        self.end(Disconnect::Closed);
+        self.read_due = None;
+        self.session_due = None;
+        self.outbox
+            .end_by_host(|| ClientEvent::Disconnected(Disconnect::Closed));
     }
 
     fn on_deadline(&mut self, now: Instant) {
-        if self.ended || self.outbox.is_ending() {
+        if !self.outbox.phase().is_open() {
             return;
         }
         if self.read_due.is_some_and(|due| now >= due) {
@@ -405,25 +450,32 @@ impl Connection for Client {
             self.end(Disconnect::SessionTimeout);
             return;
         }
-        if let Ok(Some(bytes)) = self.session.on_deadline(now) {
-            self.outbox.push_send(bytes);
+        let cseq = self.session.peek_next_cseq();
+        match self.session.on_deadline(now) {
+            Ok(Some(bytes)) => {
+                // The engine's own keep-alive: its answer is not a host event.
+                self.keepalives.insert(cseq);
+                self.outbox.push_send(bytes);
+                self.arm_read(now);
+            }
+            Ok(None) => {}
+            Err(error) => self.end(Disconnect::Protocol(error)),
         }
-        self.arm_idle();
     }
 
-    fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
+    fn poll(&mut self, _now: Instant) -> Option<Action<RequestBytes>> {
         self.outbox.poll()
     }
 
-    fn next_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<ClientEvent> {
         self.outbox.next_event()
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        if self.ended {
+        if self.outbox.phase().is_over() {
             return None;
         }
-        [self.read_due, self.keepalive_due, self.session_due]
+        [self.read_due, self.session.next_deadline(), self.session_due]
             .into_iter()
             .flatten()
             .min()
@@ -431,8 +483,22 @@ impl Connection for Client {
 }
 
 impl Client {
-    fn after_response(&mut self, now: Instant) {
-        self.session_due = self.session_timeout(now);
-        self.arm_idle();
+    fn end_from_session_error(&mut self, error: Error) {
+        match error {
+            Error::Damage(error) => {
+                let damage = error.into_damage();
+                self.end(Disconnect::Damage(Box::new(damage)));
+            }
+            other => self.end(Disconnect::Protocol(other)),
+        }
     }
+}
+
+/// The damage for input that ended inside a message.
+fn cut_off() -> Damage {
+    Damage::new(
+        broadcast_core::damage::DamageKind::InputTruncated,
+        broadcast_core::damage::Severity::Degraded,
+        "RTSP message",
+    )
 }

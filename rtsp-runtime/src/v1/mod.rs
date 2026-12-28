@@ -5,8 +5,8 @@
 //! written twice. A command (`describe`, `setup`, `play`, ...) takes the clock last, queues its
 //! bytes for [`Connection::poll`](broadcast_net::connection::Connection::poll) and returns
 //! [`EngineError`] only for a mistake of the caller. What the peer does is
-//! [`Event::Disconnected`], by [`Disconnect`], the last event of the connection, followed by
-//! [`Action::Close`].
+//! [`ClientEvent::Disconnected`] / [`ServerEvent::Disconnected`], by [`Disconnect`], the last
+//! event of the connection, followed by [`Action::Close`](broadcast_net::connection::Action::Close).
 //!
 //! | The host | calls |
 //! |---|---|
@@ -18,7 +18,7 @@
 //!
 //! The names follow the RTSP 2.0 client of `v2`: `on_connected`, `describe`, `setup`, `play`,
 //! `pause`, `teardown`, `options`, `announce`, `record`, `send_frame`, and
-//! [`Event::Response`], [`Event::Media`], [`Event::Damage`], [`Event::Disconnected`].
+//! `Event::{Response, Media, Damage, Disconnected}` (here [`ClientEvent`]).
 //!
 //! # What the engine does by itself
 //!
@@ -28,22 +28,42 @@
 //! - **The 401 retry**: [`ClientEvent::AuthRetry`](crate::ClientEvent::AuthRetry) is followed in [`Connection::on_data`](broadcast_net::connection::Connection::on_data), with the
 //!   bytes it carries queued under the same [`RequestId`] as the request the server answered
 //!   with `401`.
-//! - **The session timeout**: when the server's `Session` `timeout` (`timeout=`) has passed
-//!   with no answer to a keep-alive, the session is gone: [`Disconnect::SessionTimeout`].
+//! - **The session timeout**: the server drops a session after the `Session` `timeout` without
+//!   a sign of life (RFC 2326 §12.37; 60 s when the answer named none). When no answer came to
+//!   a keep-alive or request for that long the session is gone:
+//!   [`Disconnect::SessionTimeout`].
 //! - **Answers to the server's own requests** ([`ClientEvent::ServerRequest`](crate::ClientEvent::ServerRequest)): the session
-//!   builds the answer; the bytes are queued.
+//!   builds the answer; the bytes are queued and the host is told.
 //!
 //! # Timers
 //!
 //! Every timeout is [`Timings`], built from a [`Profile`].
 //!
-//! - `read_idle`: the longest wait for a complete frame from the peer, as `Timeouts::read_idle`
-//!   of the async adapter. It ends the connection with [`Disconnect::Timeout`] `"read"`.
+//! - `read_idle` (client): the longest wait for a complete frame the peer owes the host: an
+//!   answer to a request the host made, or a frame while the session plays (the peer sends the
+//!   media). It is not armed while the client records or is paused, where the server has
+//!   nothing to say: as in `AsyncRtspClient`, where the timer runs only while the host waits
+//!   for a read. It ends the connection with [`Disconnect::Timeout`] `"read"`.
+//! - `read_idle` (server): the longest wait for a frame from a client that has no session yet.
 //! - `handshake` (server): the first complete request must arrive inside it, as
 //!   `Timeouts::handshake` of `AsyncRtspServer::next_request`. It ends the connection with
 //!   [`Disconnect::Timeout`] `"handshake"`.
 //!
+//! A server also holds the session timeout it advertises ([`RtspServerConfig::session_timeout`](crate::RtspServerConfig::session_timeout),
+//! 60 s per RFC 2326 §12.37 when none is set): with a session, no request for that long ends
+//! the connection with [`Disconnect::SessionTimeout`], as the server would drop the session.
+//!
 //! A `Duration::ZERO` turns a timer off: it never fires.
+//!
+//! # The end of a connection
+//!
+//! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
+//! then [`Action::Close`](broadcast_net::connection::Action::Close) once the host has read it.
+//! After the end no input is taken as new work: [`Connection::on_data`](broadcast_net::connection::Connection::on_data)
+//! is `Ok` and ignored until `Action::Close` is taken, and `Err` after that.
+//! [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) says the host
+//! closed the connection itself: nothing is sent or closed afterwards, and the events still
+//! wait to be read.
 
 mod client;
 mod server;
@@ -54,6 +74,7 @@ pub use server::Server;
 use core::time::Duration;
 
 use broadcast_core::Profile;
+use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::Action;
 
@@ -68,6 +89,9 @@ const TIMINGS_HANDSHAKE: Duration = Duration::from_secs(10);
 /// Every profile: 16 MiB, the `Timeouts` default of the async adapter's examples for one write
 /// wait; the engine never waits on a write, so this only bounds what a peer can make it hold.
 const BOUNDS_MAX_QUEUED_BYTES: usize = 16 << 20;
+
+/// RFC 2326 §12.37: the `Session` timeout when the server names none.
+pub(crate) const DEFAULT_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A request the caller made, for as long as the [`Client`] lives. A request sent again after a
 /// `401` keeps its id.
@@ -91,8 +115,8 @@ impl core::fmt::Display for RequestId {
     }
 }
 
-/// Why one RTSP connection ended. The last event of a connection is
-/// [`Event::Disconnected`] with one of these.
+/// Why one RTSP connection ended. The last event of a connection is `Disconnected` with one of
+/// these.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Disconnect {
@@ -105,10 +129,12 @@ pub enum Disconnect {
         /// What the time was for: `"read"` or `"handshake"`.
         what: &'static str,
     },
-    /// The server's session timed out: no answer came to the keep-alive.
+    /// The server's session timed out: no answer came to a keep-alive or request within the
+    /// session timeout (RFC 2326 §12.37), or the server's own session timeout passed without
+    /// a request.
     SessionTimeout,
     /// A damage report the configuration's policy says ends the session.
-    Damage(Box<broadcast_core::damage::Damage>),
+    Damage(Box<Damage>),
 }
 
 impl Disconnect {
@@ -135,7 +161,7 @@ broadcast_core::impl_spec_display!(Disconnect);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     /// Most bytes the engine queues and the host has not polled yet before a command that
-    /// sends media is [`EngineError::QueueFull`]; protocol answers still go out.
+    /// sends bytes is [`EngineError::QueueFull`]; protocol answers still go out.
     pub max_queued_bytes: usize,
 }
 
@@ -164,8 +190,8 @@ impl Bounds {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
-    /// Longest wait for a complete frame from the peer, as `Timeouts::read_idle` of the async
-    /// adapter.
+    /// Longest wait for a complete frame the peer owes (see the module docs for when it runs),
+    /// as `Timeouts::read_idle` of the async adapter.
     pub read_idle: Duration,
     /// The server's first complete request must arrive inside this, as `Timeouts::handshake` of
     /// `AsyncRtspServer::next_request`.
@@ -218,26 +244,33 @@ pub enum EngineError {
         /// The bound that was crossed.
         limit: usize,
     },
-    /// The session refused the error before any byte was queued.
+    /// The session refused the command before any byte was queued.
     #[error(transparent)]
     Session(#[from] Error),
 }
 
-/// Something that happened on the connection, in order.
+/// Something that happened on a client connection, in order.
 #[non_exhaustive]
 #[derive(Debug)]
-pub enum Event {
-    /// The final answer to a request the caller made (client), or a request the peer made
-    /// (server): its status, its method and the payload it carried.
+pub enum ClientEvent {
+    /// The final answer to a request the host made.
     Response {
-        /// The request (client side); `None` for the server's own.
+        /// The request the answer belongs to.
         request: RequestId,
         /// The method of the request.
         method: crate::Method,
         /// The status of the answer.
         status: crate::StatusCode,
-        /// The body of the answer or of the request, possibly empty.
+        /// The body of the answer, possibly empty.
         body: Vec<u8>,
+    },
+    /// A request of the server (`OPTIONS`, `GET_PARAMETER`, `SET_PARAMETER`, `ANNOUNCE`,
+    /// `REDIRECT`, ...). It was answered with `status`, and the answer is queued.
+    ServerRequest {
+        /// The method of the request.
+        method: crate::Method,
+        /// The status the session answered it with.
+        status: crate::StatusCode,
     },
     /// Interleaved binary media data (RFC 2326 §10.12).
     Media {
@@ -246,48 +279,113 @@ pub enum Event {
         /// The payload bytes (one upper-layer PDU).
         data: bytes::Bytes,
     },
-    /// A session event of the server role: what the request did to the session.
-    Server(crate::ServerEvent),
     /// Content the session skipped or repaired.
-    Damage(Box<broadcast_core::damage::Damage>),
+    Damage(Box<Damage>),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
     /// [`Connection::poll`](broadcast_net::connection::Connection::poll).
     Disconnected(Disconnect),
 }
 
-impl Event {
+impl ClientEvent {
     /// A short label of the event.
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
             Self::Response { .. } => "response",
+            Self::ServerRequest { .. } => "server request",
             Self::Media { .. } => "media",
-            Self::Server(_) => "server",
             Self::Damage(_) => "damage",
             Self::Disconnected(_) => "disconnected",
         }
     }
 }
 
-/// Bytes a connection has queued, the events it has to tell and how it ended.
+/// Something that happened on a server connection, in order.
+#[non_exhaustive]
 #[derive(Debug)]
-pub(crate) struct Outbox {
-    sends: std::collections::VecDeque<Vec<u8>>,
-    queued: usize,
-    events: std::collections::VecDeque<Event>,
-    ending: Option<()>,
-    closed: bool,
+pub enum ServerEvent {
+    /// What the session did with a request or a frame: its own event.
+    Session(crate::ServerEvent),
+    /// Content the session skipped or repaired.
+    Damage(Box<Damage>),
+    /// The connection ended; the last event of it. [`Action::Close`] follows from
+    /// [`Connection::poll`](broadcast_net::connection::Connection::poll).
+    Disconnected(Disconnect),
 }
 
-impl Outbox {
-    pub(crate) fn new() -> Self {
+impl ServerEvent {
+    /// A short label of the event.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Session(event) => match event {
+                crate::ServerEvent::RequestAccepted { .. } => "request accepted",
+                crate::ServerEvent::MethodNotValid { .. } => "method not valid",
+                crate::ServerEvent::SessionSetup { .. } => "session setup",
+                crate::ServerEvent::MediaData { .. } => "media",
+            },
+            Self::Damage(_) => "damage",
+            Self::Disconnected(_) => "disconnected",
+        }
+    }
+}
+
+/// Where a connection is in its life: the one field that says whether it is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Not connected yet: `on_connected` has not been called.
+    Idle,
+    /// The connection is up.
+    Open,
+    /// The connection ended and `Disconnected` is queued. `close` is true when the engine
+    /// ended it and [`Action::Close`] is still to be given; false when the host said it closed
+    /// the connection ([`Connection::on_closed`](broadcast_net::connection::Connection::on_closed))
+    /// and nothing is left to close.
+    Ended { close: bool },
+    /// [`Action::Close`] was handed out: nothing more is taken, sent or told.
+    Closed,
+}
+
+impl Phase {
+    pub(crate) const fn is_open(self) -> bool {
+        matches!(self, Self::Open)
+    }
+
+    pub(crate) const fn is_closed(self) -> bool {
+        matches!(self, Self::Closed)
+    }
+
+    pub(crate) const fn is_over(self) -> bool {
+        !matches!(self, Self::Idle | Self::Open)
+    }
+}
+
+/// Bytes a connection has queued, the events it has to tell and where it is in its life. One
+/// type for the client and the server.
+#[derive(Debug)]
+pub(crate) struct Outbox<E> {
+    sends: std::collections::VecDeque<crate::RequestBytes>,
+    queued: usize,
+    events: std::collections::VecDeque<E>,
+    phase: Phase,
+}
+
+impl<E> Outbox<E> {
+    pub(crate) const fn new() -> Self {
         Self {
             sends: std::collections::VecDeque::new(),
             queued: 0,
             events: std::collections::VecDeque::new(),
-            ending: None,
-            closed: false,
+            phase: Phase::Idle,
         }
+    }
+
+    pub(crate) const fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub(crate) const fn set_phase(&mut self, phase: Phase) {
+        self.phase = phase;
     }
 
     pub(crate) fn push_send(&mut self, bytes: Vec<u8>) {
@@ -295,46 +393,71 @@ impl Outbox {
             return;
         }
         self.queued += bytes.len();
-        self.sends.push_back(bytes);
+        self.sends.push_back(crate::RequestBytes::new(bytes));
     }
 
-    pub(crate) fn push_event(&mut self, event: Event) {
-        if self.ending.is_none() {
+    pub(crate) fn push_event(&mut self, event: E) {
+        if self.phase.is_open() {
             self.events.push_back(event);
         }
     }
 
-    pub(crate) fn end(&mut self, reason: Disconnect) {
-        if self.ending.is_none() {
-            self.ending = Some(());
-            self.events.push_back(Event::Disconnected(reason));
+    /// Ends the connection once (`event` is its [`Disconnect`] as the event type of this
+    /// outbox). [`Action::Close`] follows once the events are read.
+    pub(crate) fn end(&mut self, event: E) {
+        if self.phase.is_open() {
+            self.phase = Phase::Ended { close: true };
+            self.events.push_back(event);
         }
     }
 
-    pub(crate) fn is_ending(&self) -> bool {
-        self.ending.is_some()
+    /// The host said the connection is closed: nothing is sent or closed any more. When the
+    /// engine had not ended it, `event` is the end, told once; when it had, the pending Close
+    /// is only cancelled. The events from before stay.
+    pub(crate) fn end_by_host(&mut self, event: impl FnOnce() -> E) {
+        match self.phase {
+            Phase::Idle | Phase::Open => {
+                self.phase = Phase::Ended { close: false };
+                self.events.push_back(event());
+            }
+            Phase::Ended { .. } => {
+                self.phase = Phase::Ended { close: false };
+            }
+            Phase::Closed => {}
+        }
+        self.drop_sends();
+    }
+
+    fn drop_sends(&mut self) {
+        self.sends.clear();
+        self.queued = 0;
     }
 
     pub(crate) fn queued(&self) -> usize {
         self.queued
     }
 
-    pub(crate) fn poll(&mut self) -> Option<Action<Vec<u8>>> {
-        if self.closed {
-            return None;
-        }
+    /// The next thing the host has to do: the queued bytes first, then [`Action::Close`] once
+    /// the events are read and the engine ended the connection.
+    pub(crate) fn poll(&mut self) -> Option<Action<crate::RequestBytes>> {
         if let Some(bytes) = self.sends.pop_front() {
             self.queued -= bytes.len();
             return Some(Action::Send(bytes));
         }
-        if self.events.is_empty() && self.is_ending() {
-            self.closed = true;
-            return Some(Action::Close);
+        match self.phase {
+            Phase::Ended { close: true } if self.events.is_empty() => {
+                self.phase = Phase::Closed;
+                Some(Action::Close)
+            }
+            Phase::Ended { close: false } if self.events.is_empty() => {
+                self.phase = Phase::Closed;
+                None
+            }
+            _ => None,
         }
-        None
     }
 
-    pub(crate) fn next_event(&mut self) -> Option<Event> {
+    pub(crate) fn next_event(&mut self) -> Option<E> {
         self.events.pop_front()
     }
 }
@@ -347,7 +470,7 @@ pub(crate) fn arm(now: Instant, duration: Duration) -> Option<Instant> {
     now.checked_add(duration)
 }
 
-/// The bound check a media command makes before queueing its bytes.
+/// The bound check a command makes before queueing its bytes.
 pub(crate) fn fits(queued: usize, len: usize, bounds: Bounds) -> Result<(), EngineError> {
     if queued + len > bounds.max_queued_bytes {
         return Err(EngineError::QueueFull {

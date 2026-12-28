@@ -81,7 +81,6 @@ impl core::fmt::Debug for Pending {
 pub struct RequestBytes(Vec<u8>);
 
 impl RequestBytes {
-    #[cfg(feature = "rtsp2")]
     pub(crate) const fn new(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
@@ -103,6 +102,12 @@ impl core::ops::Deref for RequestBytes {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsRef<[u8]> for RequestBytes {
+    fn as_ref(&self) -> &[u8] {
         &self.0
     }
 }
@@ -371,6 +376,17 @@ impl ClientSession {
     /// that `CSeq` is a retry. The engine of [`crate::v1`] tells the two requests apart.
     pub(crate) fn retried_from(&self, cseq: u32) -> Option<u32> {
         self.pending.get(&cseq)?.retried_from
+    }
+
+    /// Forgets a request the engine built but did not queue (over its bound): its pending entry
+    /// is dropped, so no answer is waited for. The `CSeq` it took stays used.
+    pub(crate) fn forget_request(&mut self, cseq: u32) {
+        self.pending.remove(&cseq);
+    }
+
+    /// The damage policy the session was built with.
+    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        &self.damage_policy
     }
 
     fn record_session_warning(&mut self, w: String) {
