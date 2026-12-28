@@ -17,7 +17,6 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
-- After a followed restart of a live `SegmentTimeline` of Segment Sequences (`S@k`, `$SubNumber$`), every Partial Segment of each Sequence is requested, once and in order; with a short window the client asked for the last Partial Segment only, for good (#5299). The timeline read as current again is taken to run behind the clock by as much as its last listed segment lies before it, so the restarted timeline is playable at once instead of expired each refresh.
 - A `@queryTemplate` with an opening `$` and no closing `$` is undefined (ISO/IEC 23009-1:2026 I.2.2.2): the template is not used as it stands, the Representation is dropped with cause `unusable_url` and is not requested (#5294).
 - A relative `BaseURL` of a Period, Adaptation Set or Representation is reached through every alternative above it (ISO/IEC 23009-1 5.6.5); it kept the best one only, so with one relative Period `BaseURL` a client had no second CDN to go to when the first failed. `@dvb:priority` and `@serviceLocation` are those of the entry with the absolute URL (ETSI TS 103 285 10.8.2.1), so a relative `BaseURL` no longer changes the order of the hosts. The Period of an imported MPD keeps all alternatives too (#5286).
 - An imported MPD of a list presentation with an `@availabilityEndTime` is refused only when that time has passed (5.3.2.6.3 step 1c); any end time made the import fail (#5286).

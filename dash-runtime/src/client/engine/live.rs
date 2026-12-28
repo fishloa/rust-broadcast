@@ -1252,7 +1252,7 @@ impl DashClient {
                     live.restarts.push((s.kind, s.set_id, s.at));
                 }
             }
-            self.start_on_timeline(utc, listed, proven);
+            self.start_on_timeline(utc, listed);
         }
     }
 
@@ -1267,10 +1267,9 @@ impl DashClient {
     }
 
     /// Start the Period again on its timeline. When the last segment listed is
-    /// out of the time-shift buffer by the availability start stated, or the
-    /// step back is followed (`restart`), the timeline is taken to lag the
-    /// clock by as much as that segment lies before `utc`.
-    fn start_on_timeline(&mut self, utc: i128, listed: Listed, restart: bool) {
+    /// out of the time-shift buffer by the availability start stated, the timeline is
+    /// taken to have reached the present with that segment.
+    fn start_on_timeline(&mut self, utc: i128, listed: Listed) {
         let held = self.live.as_ref().and_then(|l| l.lag);
         let Some(start) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
             return;
@@ -1281,7 +1280,7 @@ impl DashClient {
         let kept = listed
             .until
             .is_none_or(|u| u.saturating_sub(held_us) >= utc);
-        let lag = (restart || !kept).then(|| Lag {
+        let lag = (!kept).then(|| Lag {
             stated,
             by_us: utc.saturating_sub(from),
         });
