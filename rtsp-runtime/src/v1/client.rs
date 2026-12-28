@@ -77,10 +77,76 @@ impl Client {
         })
     }
 
+    /// An engine over an already-built session (the async adapter's config carries one),
+    /// the caller's `timings` and `bounds`.
+    #[must_use]
+    pub fn from_session(session: ClientSession, timings: Timings, bounds: Bounds) -> Self {
+        Self {
+            session,
+            outbox: Outbox::new(),
+            timings,
+            bounds,
+            next_request: 0,
+            requests: HashMap::new(),
+            keepalives: HashSet::new(),
+            read_due: None,
+            session_due: None,
+        }
+    }
+
     /// The session this engine owns, for a query.
     #[must_use]
     pub fn session(&self) -> &ClientSession {
         &self.session
+    }
+
+    /// Sends this engine's keep-alive if its deadline has passed (RFC 2326 §10.6), queues its
+    /// bytes for [`Connection::poll`], and tells nothing to the host: the answer is not an
+    /// event. A no-op when no keep-alive is due. Unlike [`Connection::on_deadline`], it checks
+    /// no other timer.
+    ///
+    /// # Errors
+    /// [`EngineError::NotAllowed`] with no open connection, [`EngineError::Session`] for a
+    /// keep-alive the session cannot build.
+    pub fn keepalive(&mut self, now: Instant) -> Result<(), EngineError> {
+        if !self.outbox.phase().is_open() {
+            return Err(EngineError::NotAllowed {
+                what: "a keepalive needs an open connection",
+            });
+        }
+        let cseq = self.session.peek_next_cseq();
+        match self.session.on_deadline(now) {
+            Ok(Some(bytes)) => {
+                self.keepalives.insert(cseq);
+                self.outbox.push_send(bytes);
+                self.arm_read(now);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(EngineError::Session(error)),
+        }
+    }
+
+    /// The session this engine owns, for a query the async adapter takes off it
+    /// (`content_base`, `take_negotiated_transport`).
+    pub fn session_mut(&mut self) -> &mut ClientSession {
+        &mut self.session
+    }
+
+    /// The `CSeq` the request with this id was (last) sent with: a `401` retry keeps the id
+    /// under a new `CSeq`.
+    #[must_use]
+    pub fn cseq_of(&self, request: RequestId) -> Option<u32> {
+        self.requests
+            .iter()
+            .find_map(|(cseq, id)| (*id == request).then_some(*cseq))
+    }
+
+    /// The id the engine gave the request it is awaiting an answer for with this `CSeq`: a
+    /// response turned back into [`ClientEvent::Response`] for the async adapter.
+    #[must_use]
+    pub fn request_of(&self, cseq: u32) -> Option<RequestId> {
+        self.requests.get(&cseq).copied()
     }
 
     /// The credentials a `401` is answered with (RFC 2326 §14). The retry runs inside the
@@ -312,7 +378,12 @@ impl Client {
 
     /// When the server's session timeout falls due, counted from `now`: the time of an answer
     /// that shows the session is alive. `None` without a session.
+    /// A host that turns the `read_idle` timer off (`Duration::ZERO`) keeps its own bounds;
+    /// the session timeout counted with the keep-alive is off too then.
     fn session_due_at(&self, now: Instant) -> Option<Instant> {
+        if self.timings.read_idle.is_zero() {
+            return None;
+        }
         self.session.session_id()?;
         now.checked_add(self.timeout())
     }
@@ -329,13 +400,18 @@ impl Client {
             } => {
                 if self.keepalives.remove(&cseq) {
                     // The answer to the engine's own keep-alive: the session is alive, and
-                    // the host is not told.
+                    // the host is not told unless the server refused it.
                     self.session_due = self.session_due_at(now);
+                    if !status.is_success() {
+                        self.outbox
+                            .push_event(ClientEvent::KeepAliveRefused { method, status });
+                    }
                     return;
                 }
                 if let Some(id) = self.requests.remove(&cseq) {
                     self.outbox.push_event(ClientEvent::Response {
                         request: id,
+                        cseq,
                         method,
                         status,
                         body,

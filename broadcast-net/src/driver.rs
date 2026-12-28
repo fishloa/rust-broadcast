@@ -142,7 +142,7 @@ pub struct Driver<S, C: Connection> {
     stream: S,
     engine: C,
     config: DriverConfig,
-    epoch: std::time::Instant,
+    epoch: TokioInstant,
     read: Vec<u8>,
     /// The action being written now.
     writing: Option<Writing<C::Bytes>>,
@@ -172,7 +172,7 @@ where
             stream,
             engine,
             config,
-            epoch: std::time::Instant::now(),
+            epoch: TokioInstant::now(),
             read: vec![0; buffer],
             writing: None,
             waiting: std::collections::VecDeque::new(),
@@ -202,10 +202,22 @@ where
         &mut self.engine
     }
 
+    /// The stream, for a protocol-specific action the driver does not describe (writing raw
+    /// bytes, a TLS shutdown, `set_nodelay`).
+    pub fn stream_mut(&mut self) -> &mut S {
+        &mut self.stream
+    }
+
     /// The clock the engine is given, on a monotonic epoch.
     #[must_use]
     pub fn now(&self) -> Instant {
         self.clock()
+    }
+
+    /// The tokio instant of an engine deadline, on the driver's clock.
+    #[must_use]
+    pub fn deadline(&self, due: Instant) -> TokioInstant {
+        TokioInstant::now() + due.saturating_duration_since(self.clock())
     }
 
     /// Bytes the driver holds and has not written yet: the action being written and those after
@@ -275,6 +287,34 @@ where
         std::mem::take(&mut self.fed)
     }
 
+    /// Writes what the engine queued, without reading the stream, and takes [`Action::Close`]
+    /// (what came before it is written, then the stream is shut down). `Ok(true)` when anything
+    /// was written or the connection was closed; `Ok(false)` when nothing was queued. The
+    /// write bound is [`DriverConfig::write`].
+    ///
+    /// # Errors
+    /// [`DriverError::Io`] or [`DriverError::WriteTimeout`] as in [`Driver::step`]; the engine
+    /// is told with `on_closed` before the error is returned.
+    pub async fn flush(&mut self) -> Result<bool, DriverError> {
+        if self.is_over() {
+            return Ok(true);
+        }
+        self.take_actions();
+        if self.ended {
+            return Ok(true);
+        }
+        match self.write_queued_with(false).await {
+            Ok(wrote) => {
+                if self.closing {
+                    self.flush_and_shutdown().await;
+                    return Ok(true);
+                }
+                Ok(wrote || self.ended)
+            }
+            Err(fault) => Err(self.end_connection(fault)),
+        }
+    }
+
     /// Tells the engine the connection ended and returns the error for the host.
     fn end_connection(&mut self, fault: Fault) -> DriverError {
         self.ended = true;
@@ -291,6 +331,10 @@ where
     /// two drivers that each write much do not deadlock on each other. Returns whether anything
     /// was written. A fault ends the connection.
     async fn write_queued(&mut self) -> Result<bool, Fault> {
+        self.write_queued_with(true).await
+    }
+
+    async fn write_queued_with(&mut self, may_read: bool) -> Result<bool, Fault> {
         let mut did_write = false;
         loop {
             if self.writing.as_ref().is_some_and(Writing::done) {
@@ -306,7 +350,7 @@ where
                 self.stalled = Some(TokioInstant::now());
             }
             let due = self.stalled.map(|at| at + self.config.write);
-            let reading = self.reading;
+            let reading = self.reading && may_read;
             let heard = {
                 let Driver {
                     stream,

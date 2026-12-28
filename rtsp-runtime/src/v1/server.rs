@@ -152,7 +152,13 @@ impl Server {
     fn arm_after_frame(&mut self, now: Instant) {
         if self.session.session_id().is_some() {
             self.idle_due = None;
-            self.session_due = arm(now, self.session_timeout);
+            // A host that turns `read_idle` off (`Duration::ZERO`) keeps its own bounds; the
+            // session timeout counted with it is off too then.
+            self.session_due = if self.timings.read_idle.is_zero() {
+                None
+            } else {
+                arm(now, self.session_timeout)
+            };
         } else {
             self.session_due = None;
             self.idle_due = arm(now, self.timings.read_idle);

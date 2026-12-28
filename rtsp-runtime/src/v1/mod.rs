@@ -191,7 +191,8 @@ impl Bounds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
     /// Longest wait for a complete frame the peer owes (see the module docs for when it runs),
-    /// as `Timeouts::read_idle` of the async adapter.
+    /// as `Timeouts::read_idle` of the async adapter. `Duration::ZERO` turns it off, and with it
+    /// the session timeout and keep-alive (a host that keeps those bounds itself).
     pub read_idle: Duration,
     /// The server's first complete request must arrive inside this, as `Timeouts::handshake` of
     /// `AsyncRtspServer::next_request`.
@@ -257,12 +258,24 @@ pub enum ClientEvent {
     Response {
         /// The request the answer belongs to.
         request: RequestId,
+        /// The `CSeq` the request was (last) sent with: a `401` retry keeps the id under a new
+        /// `CSeq`.
+        cseq: u32,
         /// The method of the request.
         method: crate::Method,
         /// The status of the answer.
         status: crate::StatusCode,
         /// The body of the answer, possibly empty.
         body: Vec<u8>,
+    },
+    /// The server refused the engine's own keep-alive (a status other than 2xx): an answer to
+    /// the keep-alive is not a host event, but a refusal says the session may be gone (a `454
+    /// Session Not Found` is the usual one, RFC 2326 §11.3.2). A successful answer is not told.
+    KeepAliveRefused {
+        /// The method of the keep-alive.
+        method: crate::Method,
+        /// The status the server answered with.
+        status: crate::StatusCode,
     },
     /// A request of the server (`OPTIONS`, `GET_PARAMETER`, `SET_PARAMETER`, `ANNOUNCE`,
     /// `REDIRECT`, ...). It was answered with `status`, and the answer is queued.
@@ -292,6 +305,7 @@ impl ClientEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Response { .. } => "response",
+            Self::KeepAliveRefused { .. } => "keepalive refused",
             Self::ServerRequest { .. } => "server request",
             Self::Media { .. } => "media",
             Self::Damage(_) => "damage",
