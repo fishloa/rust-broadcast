@@ -81,9 +81,20 @@ enum KeepAlive {
 /// for, a header that is broken or that RFC 7826 makes mandatory and is missing, a `Session` that is
 /// not the one asked about, a changed session timeout, a stream whose transport cannot be used, a
 /// request of the server that was refused or that lacks what RFC 7826 wants in it, a message cut off by the end of the connection. Playback goes on after each
-/// of them, unless [`ClientConfig::with_damage_policy`] says otherwise. What stays an error is a
-/// received stream that cannot be followed any more: a header block or a backlog over the caller's
-/// limit, and a message the codec refuses. It ends the connection and keeps the sessions.
+/// of them, unless [`ClientConfig::with_damage_policy`] says otherwise; the report the policy
+/// refuses ends the connection as [`Event::Disconnected`] with [`Disconnect::Damage`]. What cannot
+/// be followed any more is a header block or a backlog over the caller's limit, or a message the
+/// codec refuses: it ends the connection as [`Event::Disconnected`] with [`Disconnect::Unreadable`]
+/// and keeps the sessions. What the host said ended (`on_closed`) is [`Disconnect::Closed`], and a
+/// connection that a server abuses past the caller's limits is [`Disconnect::Limit`].
+///
+/// # The contract
+///
+/// [`Client`] implements [`broadcast_net::connection::Connection`] (`docs/ENGINES.md`): an input
+/// returns no output, an `Err` is a mistake of the caller only, and the end of the connection is
+/// one [`Event::Disconnected`], the last event of that connection. `on_closed` and `on_deadline`
+/// return nothing; [`poll`](Self::poll) takes the clock and starts the answer timer of a
+/// request.
 pub struct Client {
     config: ClientConfig,
     credentials: Option<Credentials>,
@@ -1035,9 +1046,9 @@ impl Client {
     /// and read the events in between.
     ///
     /// # Errors
-    /// [`ClientError::NotConnected`], and [`ClientError::Connection`] when the connection cannot be
-    /// used any more. That ends it as [`on_closed`](Self::on_closed) does, with [`Action::Close`] for
-    /// the host; the events before the failure are there.
+    /// [`ClientError::NotConnected`], a mistake of the caller. What the server sent that cannot be
+    /// followed ends the connection with an [`Event::Disconnected`] (the last event, after the
+    /// events before it) and [`Action::Close`] for the host.
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
         self.heard |= !data.is_empty();
         let Some(connection) = &mut self.connection else {

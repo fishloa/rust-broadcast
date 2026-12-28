@@ -205,8 +205,8 @@ mod tests {
 
     #[test]
     fn the_action_defaults_to_owned_bytes() {
-        let action: Action = Action::Send(vec![1, 2, 3]);
-        assert_eq!(action, Action::Send(vec![1, 2, 3]));
+        let action: Action = Action::Send(alloc::vec![1, 2, 3]);
+        assert_eq!(action, Action::Send(alloc::vec![1, 2, 3]));
         assert_eq!(Action::<Vec<u8>>::Close, Action::Close);
         assert_ne!(Action::<Vec<u8>>::PauseRead, Action::ResumeRead);
     }

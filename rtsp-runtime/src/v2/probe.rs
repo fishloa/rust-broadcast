@@ -222,15 +222,16 @@ pub enum ProbeError {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Event {
-    /// What the probe found out. It is told once, before [`Action::Close`] when the connection is
-    /// closed.
+    /// What the probe found out. It is told once, before
+    /// [`Action::Close`](broadcast_net::connection::Action::Close) when the connection is closed.
     Outcome(Box<ProbeOutcome>),
 }
 
 /// The probe of one connection. It implements [`Connection`](broadcast_net::connection::Connection):
-/// feed the bytes with [`on_data`](Connection::on_data), take the acts with
-/// [`poll`](Connection::poll), and read what it found out as [`Event::Outcome`] from
-/// [`next_event`](Connection::next_event).
+/// feed the bytes with [`on_data`](broadcast_net::connection::Connection::on_data), take the acts
+/// with [`poll`](broadcast_net::connection::Connection::poll), and read what it found out as
+/// [`Event::Outcome`] from
+/// [`next_event`](broadcast_net::connection::Connection::next_event).
 pub struct Probe {
     header: HeaderLimits,
     max_inbound_bytes: usize,
