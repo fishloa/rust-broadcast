@@ -50,7 +50,7 @@ struct Run {
 impl Run {
     fn new(flags: u8) -> Self {
         let timings = Timings::for_profile(Profile::Server)
-            .with_read_idle(core::time::Duration::from_secs(10))
+            .with_idle(core::time::Duration::from_secs(10))
             .with_handshake(core::time::Duration::from_secs(10));
         let bounds = Bounds::for_profile(Profile::Server).with_max_queued_bytes(MAX_QUEUED_BYTES);
         let mut server = Server::new(server_config(), timings, bounds).expect("valid limits");

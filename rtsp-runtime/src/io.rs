@@ -100,12 +100,11 @@ const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;
 /// The engine's `Timings` and `Bounds` for the adapter: the adapter keeps its own read-idle and
 /// handshake bounds (the engine's `Timings` are off), and the engine's session keepalive and
 /// session timeout run from its session. The queue bound is the engine's preset.
-fn engine_timings() -> crate::v1::Timings {
+fn engine_timings(timeouts: &Timeouts) -> crate::v1::Timings {
     crate::v1::Timings::for_profile(PROFILE)
-        .with_read_idle(Duration::ZERO)
-        .with_handshake(Duration::ZERO)
+        .with_idle(timeouts.read_idle)
+        .with_handshake(timeouts.handshake)
         .with_session_timeout(Duration::ZERO)
-        .with_keepalive(Duration::ZERO)
 }
 
 fn engine_bounds() -> crate::v1::Bounds {
@@ -125,30 +124,6 @@ fn driver_fault(fault: broadcast_net::driver::DriverError, context: IoContext) -
     match fault {
         broadcast_net::driver::DriverError::Io(source) => io_err(context, source),
         _ => Error::Timeout { what: "write" },
-    }
-}
-
-/// One wait of the adapter: the driver's step against the adapter's deadline.
-enum Waited<C> {
-    Stepped(std::result::Result<Step, broadcast_net::driver::DriverError>),
-    TimedOut(C),
-}
-
-async fn wait_step<S, C, T>(
-    driver: &mut broadcast_net::driver::Driver<S, C>,
-    due: tokio::time::Instant,
-    on_timeout: T,
-) -> Waited<T>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-    C: broadcast_net::connection::Connection,
-{
-    let step = driver.step();
-    tokio::pin!(step);
-    tokio::select! {
-        biased;
-        result = &mut step => Waited::Stepped(result),
-        () = tokio::time::sleep_until(due) => Waited::TimedOut(on_timeout),
     }
 }
 
@@ -174,13 +149,6 @@ pub struct AsyncRtspClient<S> {
     pending_events: VecDeque<ClientEvent>,
     timeouts: Timeouts,
     limits: crate::limits::RtspLimits,
-    /// The one deadline covering a whole inbound read: reset only when a
-    /// frame is decoded, so a keepalive wake in
-    /// [`recv_interleaved`](Self::recv_interleaved) cannot restart
-    /// [`Timeouts::read_idle`] and leave a silent server undetected. `None`
-    /// means the interval does not fit the clock, so no deadline exists and
-    /// the read has no timer (it never fires).
-    idle_deadline: Option<tokio::time::Instant>,
     /// A paced packet was queued with the engine and taken from its pacer, but the flush that
     /// sends it has not completed (it was cancelled): the next pump flushes it first and never
     /// feeds it again.
@@ -235,8 +203,11 @@ where
         std::sync::LazyLock::force(&NOW_EPOCH);
         let timeouts = config.timeouts;
         let limits = config.session.limits();
-        let mut engine =
-            crate::v1::Client::from_session(config.session, engine_timings(), engine_bounds());
+        let mut engine = crate::v1::Client::from_session(
+            config.session,
+            engine_timings(&timeouts),
+            engine_bounds(),
+        );
         let _ = engine.on_connected(stage::Instant::ZERO);
         if !received.is_empty() {
             engine.on_data(received, stage::Instant::ZERO);
@@ -252,7 +223,6 @@ where
             pending_events: VecDeque::new(),
             timeouts,
             limits,
-            idle_deadline: tokio::time::Instant::now().checked_add(timeouts.read_idle),
             paced_unflushed: false,
             ended: None,
             deferred_error: None,
@@ -321,18 +291,18 @@ where
     }
 
     /// Drains the engine's events into the adapter: a response (with the `CSeq` the engine sent
-    /// its request with) or media into the queues, the end of the connection into `ended`.
+    /// its request with) or a refused keep-alive into `pending_events`, media into
+    /// `pending_media`, the end of the connection into `ended`.
     fn absorb_engine_events(&mut self) {
         while let Some(event) = self.driver.engine_mut().next_event() {
             match event {
                 crate::v1::ClientEvent::Response {
                     request,
-                    cseq,
                     method,
                     status,
                     body,
                 } => {
-                    let _ = request;
+                    let cseq = self.cseq_by_id.get(&request.get()).copied().unwrap_or(0);
                     self.pending_events.push_back(ClientEvent::Response {
                         cseq,
                         method,
@@ -361,30 +331,6 @@ where
                 }
             }
         }
-        self.sync_retries();
-    }
-
-    /// A `401` retry re-sends the same request under a new `CSeq`: when the session has made a
-    /// retry the adapter sees it in `retried_from`, and the request id's `CSeq` follows it.
-    fn sync_retries(&mut self) {
-        let session = self.driver.engine().session();
-        let next = session.peek_next_cseq();
-        let mut fresh: Vec<(u32, u32)> = Vec::new();
-        let mut cseq = self.known_cseq;
-        while cseq < next {
-            if let Some(old) = session.retried_from(cseq) {
-                fresh.push((old, cseq));
-            }
-            cseq = cseq.wrapping_add(1);
-        }
-        self.known_cseq = next;
-        for (old, new) in fresh {
-            for cseq in self.cseq_by_id.values_mut() {
-                if *cseq == old {
-                    *cseq = new;
-                }
-            }
-        }
     }
 
     /// The `RequestId` the engine gives the request it next builds: counted from 0, one a
@@ -404,11 +350,22 @@ where
             Err(error) => return Err(self.engine_error(method, error)),
         };
         self.cseq_by_id.insert(id.get(), cseq);
-        let next = self.driver.engine().session().peek_next_cseq();
-        if next != cseq.wrapping_add(1) {
-            self.sync_retries();
-        }
         Ok(id)
+    }
+
+    /// The `CSeq` the request `id` was (last) sent with: follows a `401` retry.
+    fn current_cseq(&self, id: crate::v1::RequestId) -> u32 {
+        let first = self.cseq_by_id.get(&id.get()).copied();
+        let session = self.driver.engine().session();
+        let mut cseq = first;
+        for _ in 0..8 {
+            let Some(current) = cseq else { break };
+            match session.retry_of(current) {
+                Some(next) if Some(next) != cseq => cseq = Some(next),
+                _ => break,
+            }
+        }
+        cseq.unwrap_or(0)
     }
 
     /// The adapter's error for a command the engine refused.
@@ -429,83 +386,66 @@ where
         }
     }
 
-    /// Sends one request through the engine and waits for its answer: the response to `id`,
-    /// whatever else the server sends meanwhile (a `401` retry keeps the request id, and the
-    /// engine re-sends the retried request itself).
+    /// Sends one request through the engine and waits for its answer, whatever else the server
+    /// sends meanwhile (a `401` retry keeps the request id, and the engine re-sends the retried
+    /// request itself).
     ///
-    /// The answer is awaited for at most [`Timeouts::read_idle`] from the request (a retried
-    /// request has its own). A stray response (a duplicate, or one for a request a previous,
-    /// abandoned call sent) is dropped. Media and damage go to `pending_media`.
+    /// The wait for the answer is the engine's `idle` timer ([`Timeouts::read_idle`]): time
+    /// without a complete message or frame while the answer is owed, so a stray frame does not
+    /// hold it. A stray response (a duplicate, or one for a request a previous, abandoned call
+    /// sent) is dropped. Media and damage go to `pending_media`.
     async fn exchange(&mut self, id: crate::v1::RequestId) -> Result<ClientEvent> {
         if !self.flush_queued().await? {
             return Err(self.no_answer_error());
         }
-        let mut deadline = tokio::time::Instant::now() + self.timeouts.read_idle;
-        let mut cseq = self.cseq_by_id.get(&id.get()).copied();
         loop {
-            let Some(event) = self.next_event_by(Some(deadline)).await? else {
+            let Some(event) = self.next_event_waited().await? else {
                 return Err(self.no_answer_error());
             };
             match event {
-                ClientEvent::Response { cseq: answered, .. }
-                    if Some(answered) == self.cseq_by_id.get(&id.get()).copied() =>
-                {
-                    return Ok(event);
+                ClientEvent::Response {
+                    cseq,
+                    method,
+                    status,
+                    body,
+                } => {
+                    if cseq == self.current_cseq(id) {
+                        return Ok(ClientEvent::Response {
+                            cseq,
+                            method,
+                            status,
+                            body,
+                        });
+                    }
                 }
-                ClientEvent::Response { .. } | ClientEvent::ServerRequest { .. } => {}
+                ClientEvent::ServerRequest { .. } | ClientEvent::AuthRetry { .. } => {}
                 ClientEvent::MediaData { .. } | ClientEvent::Damage(_) => self.push_media(event),
-                ClientEvent::AuthRetry { .. } => {}
-            }
-            // A `401` retry re-sends the request under a new `CSeq`: the retried request has a
-            // `read_idle` limit of its own.
-            let now_cseq = self.cseq_by_id.get(&id.get()).copied();
-            if now_cseq != cseq {
-                cseq = now_cseq;
-                deadline = tokio::time::Instant::now() + self.timeouts.read_idle;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(Error::Timeout { what: "read" });
             }
         }
     }
 
-    /// The next session event, with the adapter's read-idle deadline applied: the deadline
-    /// covers a whole read and is reset when an event (a frame) is decoded. A timeout is
-    /// `Error::Timeout { what: "read" }`; the end of the connection is `Ok(None)` for a clean
-    /// close, or the engine's error.
-    async fn next_event_by(
-        &mut self,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<Option<ClientEvent>> {
+    /// The next event the engine gave, waiting for input or the engine's deadline. `Ok(None)`
+    /// when the connection ended cleanly; a timeout is `Error::Timeout { what: "read" }`.
+    async fn next_event_waited(&mut self) -> Result<Option<ClientEvent>> {
         if let Some(error) = self.deferred_error.take() {
             return Err(error);
         }
         loop {
             if let Some(event) = self.pending_events.pop_front() {
-                self.idle_deadline =
-                    tokio::time::Instant::now().checked_add(self.timeouts.read_idle);
                 return Ok(Some(event));
             }
             if let Some(reason) = self.ended.take() {
                 return self.ended_outcome(reason);
             }
-            let due = match deadline {
-                Some(deadline) => deadline,
-                None => tokio::time::Instant::now() + Duration::from_secs(u32::MAX.into()),
-            };
-            match wait_step(&mut self.driver, due, ()).await {
-                Waited::TimedOut(()) => {
-                    if deadline.is_some() {
-                        return Err(Error::Timeout { what: "read" });
-                    }
-                }
-                Waited::Stepped(Ok(Step::Over)) | Waited::Stepped(Ok(_)) => {
+            match self.driver.step().await {
+                Ok(Step::Over | Step::Progress) | Ok(_) => {
                     self.absorb_engine_events();
+
                     if self.driver.engine().queued() > 0 || self.driver.queued() > 0 {
                         self.flush_queued().await?;
                     }
                 }
-                Waited::Stepped(Err(fault)) => return Err(driver_fault(fault, IoContext::Read)),
+                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
             }
         }
     }
@@ -770,6 +710,9 @@ where
     pub async fn send_interleaved(&mut self, channel: u8, payload: &[u8]) -> Result<()> {
         self.poll_keepalive().await?;
         self.drain_inbound().await?;
+        if self.ended.is_some() {
+            return Ok(());
+        }
         self.driver
             .engine_mut()
             .send_frame(channel, payload)
@@ -860,10 +803,17 @@ where
     /// call it directly from a pusher loop that sends media by any other path
     /// (e.g. a separate RTCP/`send` split), or when the media flow is idle.
     pub async fn poll_keepalive(&mut self) -> Result<()> {
-        let now = self.now();
-        if let Err(error) = self.driver.engine_mut().keepalive(now) {
-            return Err(self.engine_error(Method::Options, error));
+        if self.ended.is_some() {
+            return Ok(());
         }
+        let now = self.now();
+        match self.driver.engine_mut().keepalive(now) {
+            Ok(()) => {}
+            Err(crate::v1::EngineError::NotAllowed { .. })
+                if !self.driver.engine().is_connected() => {}
+            Err(error) => return Err(self.engine_error(Method::Options, error)),
+        }
+        self.driver.poll_now();
         self.absorb_engine_events();
         if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
             self.flush_queued().await?;
@@ -953,67 +903,37 @@ where
     /// timeout ([`ClientSession::next_deadline`]), so an idle-but-healthy
     /// stream does not lose its session.
     pub async fn recv_interleaved(&mut self) -> Result<Option<ClientEvent>> {
-        enum Woke {
-            Frame(Result<Option<ClientEvent>>),
-            Keepalive,
-        }
         loop {
             if let Some(event) = self.pending_media.pop_front() {
                 return Ok(Some(event));
             }
-            let deadline = self
-                .driver
-                .engine()
-                .session()
-                .next_deadline()
-                .map(|due| self.driver.deadline(due));
-            let woke = {
-                let next = self.next_event_by(self.idle_deadline);
-                tokio::pin!(next);
-                match deadline {
-                    Some(d) => tokio::select! {
-                        r = &mut next => Woke::Frame(r),
-                        _ = tokio::time::sleep_until(d) => Woke::Keepalive,
-                    },
-                    None => Woke::Frame(next.await),
+            self.poll_keepalive().await?;
+            self.driver.poll_now();
+            self.absorb_engine_events();
+            match self.next_event_waited().await? {
+                None if self.driver.engine().session().has_buffered_input() => {
+                    return Err(io_err(
+                        IoContext::Read,
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "peer closed connection mid-message",
+                        ),
+                    ));
                 }
-            };
-            match woke {
-                Woke::Frame(r) => match r? {
-                    None if self.driver.engine().session().has_buffered_input() => {
-                        return Err(io_err(
-                            IoContext::Read,
-                            std::io::Error::new(
-                                std::io::ErrorKind::UnexpectedEof,
-                                "peer closed connection mid-message",
-                            ),
-                        ));
-                    }
-                    None => return Ok(None),
-                    Some(ClientEvent::Damage(damage)) if is_cut_off(&damage) => {
-                        return Err(io_err(
-                            IoContext::Read,
-                            std::io::Error::new(
-                                std::io::ErrorKind::UnexpectedEof,
-                                "peer closed connection mid-message",
-                            ),
-                        ));
-                    }
-                    Some(ev @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_))) => {
-                        return Ok(Some(ev));
-                    }
-                    Some(_) => {}
-                },
-                Woke::Keepalive => {
-                    let now = self.now();
-                    if let Err(error) = self.driver.engine_mut().keepalive(now) {
-                        return Err(self.engine_error(Method::Options, error));
-                    }
-                    self.absorb_engine_events();
-                    if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
-                        self.flush_queued().await?;
-                    }
+                None => return Ok(None),
+                Some(ClientEvent::Damage(damage)) if is_cut_off(&damage) => {
+                    return Err(io_err(
+                        IoContext::Read,
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "peer closed connection mid-message",
+                        ),
+                    ));
                 }
+                Some(ev @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_))) => {
+                    return Ok(Some(ev));
+                }
+                Some(_) => {}
             }
         }
     }
@@ -1092,7 +1012,6 @@ where
 pub struct AsyncRtspServer<S> {
     driver: broadcast_net::driver::Driver<S, crate::v1::Server>,
     timeouts: Timeouts,
-    first_request_seen: bool,
     /// Events the engine gave that wait to be handed out: one request's (or one frame's) batch.
     ready: VecDeque<ServerEvent>,
     /// The connection ended; the engine's reason.
@@ -1140,7 +1059,11 @@ where
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspServerConfig) -> Result<Self> {
         let timeouts = config.timeouts;
-        let mut engine = crate::v1::Server::new(config, engine_timings(), engine_bounds())?;
+        let mut engine = crate::v1::Server::new(
+            config,
+            engine_timings(&timeouts).with_session_timeout(Duration::from_secs(u32::MAX.into())),
+            engine_bounds(),
+        )?;
         let _ = engine.on_connected(stage::Instant::ZERO);
         Ok(AsyncRtspServer {
             driver: broadcast_net::driver::Driver::new(
@@ -1150,7 +1073,6 @@ where
                     .with_write(timeouts.write),
             ),
             timeouts,
-            first_request_seen: false,
             ready: VecDeque::new(),
             ended: None,
         })
@@ -1241,6 +1163,9 @@ where
             None => Ended::Open,
             Some(crate::v1::Disconnect::Closed) => Ended::Closed,
             Some(crate::v1::Disconnect::Protocol(error)) => Ended::Failed(error),
+            Some(crate::v1::Disconnect::Timeout { what: "handshake" }) => {
+                Ended::Failed(Error::Timeout { what: "read" })
+            }
             Some(crate::v1::Disconnect::Timeout { what }) => Ended::Failed(Error::Timeout { what }),
             Some(crate::v1::Disconnect::SessionTimeout) => Ended::Failed(io_err(
                 IoContext::Read,
@@ -1270,16 +1195,9 @@ where
     /// Returns `Ok(None)` when the peer closes the connection cleanly before a
     /// full request or frame arrives.
     pub async fn next_request(&mut self) -> Result<Option<Vec<ServerEvent>>> {
-        let limit = if self.first_request_seen {
-            self.timeouts.read_idle
-        } else {
-            self.timeouts.handshake
-        };
-        let deadline = tokio::time::Instant::now() + limit;
         loop {
             let flushed = self.flush_queued().await?;
             if let Some(batch) = self.take_batch() {
-                self.first_request_seen = true;
                 return Ok(Some(batch));
             }
             match self.ended_error() {
@@ -1290,10 +1208,9 @@ where
             if !flushed {
                 return Ok(None);
             }
-            match tokio::time::timeout_at(deadline, self.driver.step()).await {
-                Err(_) => return Err(Error::Timeout { what: "read" }),
-                Ok(Err(fault)) => return Err(driver_fault(fault, IoContext::Read)),
-                Ok(Ok(_)) => {
+            match self.driver.step().await {
+                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
+                Ok(_) => {
                     self.absorb_engine_events();
                 }
             }
@@ -1347,6 +1264,7 @@ mod tls_timeout_tests {
     //! in-memory pipes; the peer is alive but silent.
     use super::*;
     use crate::tls::{TlsClientConfig, TlsIdentity, TlsServerConfig};
+    use std::time::Duration;
     use tokio::io::{DuplexStream, duplex};
 
     fn timeouts() -> Timeouts {

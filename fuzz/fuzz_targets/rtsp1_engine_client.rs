@@ -65,7 +65,7 @@ impl Run {
         let limits = RtspLimits::for_profile(Profile::Device);
         let config = RtspClientConfig::new(limits);
         let timings = Timings::for_profile(Profile::Server)
-            .with_read_idle(core::time::Duration::from_secs(10))
+            .with_idle(core::time::Duration::from_secs(10))
             .with_handshake(core::time::Duration::from_secs(10));
         let bounds = Bounds::for_profile(Profile::Server).with_max_queued_bytes(MAX_QUEUED_BYTES);
         let mut client = Client::new(config.clone(), timings, bounds).expect("valid limits");

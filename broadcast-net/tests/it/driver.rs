@@ -779,3 +779,188 @@ async fn a_pause_read_in_the_middle_of_a_write_is_obeyed() {
         "reading resumed after ResumeRead"
     );
 }
+
+/// An engine whose idle timer is armed by its own inputs (not the driver): a request is queued
+/// at `request_at`, a frame of `FRAME` bytes completes it, and the deadline is armed from
+/// `last + read_idle` at the input that completes a frame or, when nothing is owed, at the
+/// first wait (`poll`).
+struct SlowHost {
+    read_idle: Duration,
+    request_at: Instant,
+    sent: bool,
+    due: Option<Instant>,
+    echoes: usize,
+    events: VecDeque<Event>,
+}
+
+impl SlowHost {
+    fn new(read_idle: Duration, request_at: Instant) -> Self {
+        Self {
+            read_idle,
+            request_at,
+            sent: false,
+            due: None,
+            echoes: 0,
+            events: VecDeque::new(),
+        }
+    }
+}
+
+impl Connection for SlowHost {
+    type Event = Event;
+    type Bytes = Vec<u8>;
+
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        self.echoes += data.len();
+        if self.sent {
+            self.due = now.checked_add(self.read_idle);
+        }
+    }
+
+    fn on_closed(&mut self, _now: Instant) {
+        self.events
+            .push_back(Event::Disconnected("connection ended"));
+    }
+
+    fn on_deadline(&mut self, now: Instant) {
+        if self.due.is_some_and(|due| now >= due) {
+            self.due = None;
+            self.events.push_back(Event::Disconnected("idle"));
+        }
+    }
+
+    fn poll(&mut self, now: Instant) -> Option<Action<Vec<u8>>> {
+        if !self.sent && now >= self.request_at {
+            self.sent = true;
+            if self.due.is_none() {
+                self.due = now.checked_add(self.read_idle);
+            }
+            return Some(Action::Send(b"GET / HTTP/1.0\r\n\r\n".to_vec()));
+        }
+        None
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.due
+    }
+
+    fn queued(&self) -> usize {
+        0
+    }
+}
+
+/// The host was busy for 3x the read idle while the peer's answer lay in the socket: the
+/// data is fed, and no timeout is told because the data has arrived before the clock.
+#[tokio::test(start_paused = true)]
+async fn data_that_arrived_is_heard_before_a_deadline_that_passed() {
+    let read_idle = Duration::from_millis(500);
+    let (_peer, client_io) = tokio::io::duplex(4096);
+    let engine = SlowHost::new(read_idle, Instant::ZERO);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(10)));
+    // The request goes out and the deadline is armed from the poll at 0 ms, due at 500 ms.
+    assert_eq!(ok(driver.step().await), Step::Progress);
+    assert_eq!(
+        driver.engine().next_deadline(),
+        Some(Instant::from_millis(500))
+    );
+    // The peer answers at once; the host runs late by 3x the read idle before it next steps.
+    let mut peer = _peer;
+    peer.write_all(b"HTTP/1.0 200 OK\r\n\r\n").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let step = ok(driver.step().await);
+    assert_eq!(step, Step::Progress);
+    assert_eq!(driver.engine().echoes, 19, "the answer was fed");
+    assert!(
+        driver.engine_mut().next_event().is_none(),
+        "no timeout was told"
+    );
+    // The completing frame restarted the idle wait from its own time.
+    assert_eq!(
+        driver.engine().next_deadline(),
+        Some(Instant::from_millis(1500 + 500))
+    );
+}
+
+/// The same host that was busy 3x read_idle, with the peer silent: the timeout is told, at
+/// the instant that had passed.
+#[tokio::test(start_paused = true)]
+async fn a_deadline_that_passed_with_nothing_to_read_times_out() {
+    let read_idle = Duration::from_millis(500);
+    let (_peer, client_io) = tokio::io::duplex(4096);
+    let engine = SlowHost::new(read_idle, Instant::ZERO);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(10)));
+    assert_eq!(ok(driver.step().await), Step::Progress);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let step = ok(driver.step().await);
+    assert_eq!(step, Step::Progress);
+    assert_eq!(
+        driver.engine_mut().next_event(),
+        Some(Event::Disconnected("idle"))
+    );
+}
+
+/// A source that never stops sending and a peer that takes ours slowly: the keep-alive
+/// deadlines are served on time (clock reaches the deadline) and the write goes out.
+#[tokio::test(start_paused = true)]
+async fn a_source_that_never_pauses_gets_timers_and_writes_through() {
+    const TICKS: usize = 6;
+    const BYTES: usize = 400;
+    let (peer, client_io) = tokio::io::duplex(4);
+    let engine = Slow::new(BYTES, Instant::ZERO);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(10)));
+    let (mut rd, mut wr) = tokio::io::split(peer);
+    let flood = tokio::spawn(async move {
+        let chunk = vec![b'f'; 1024];
+        loop {
+            if wr.write_all(&chunk).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let reader = tokio::spawn(async move {
+        let mut got = 0usize;
+        let mut one = [0u8; 1];
+        while got < BYTES {
+            match rd.read(&mut one).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got += n,
+            }
+            tokio::task::yield_now().await;
+        }
+        got
+    });
+    let mut ticks = 0usize;
+    let mut steps = 0usize;
+    while ticks < TICKS && steps < 100_000 {
+        ok(driver.step().await);
+        steps += 1;
+        // The wall clock passes while the host keeps stepping, as it does outside paused
+        // time: a saturating source never leaves the runtime idle on its own.
+        tokio::time::advance(Duration::from_millis(5)).await;
+        while let Some(Event::Line(line)) = driver.engine_mut().next_event() {
+            if line == b"tick" {
+                ticks += 1;
+            }
+        }
+    }
+    assert!(
+        ticks >= TICKS,
+        "the deadlines were served while the source never paused: {ticks} ticks in {steps} steps"
+    );
+    let drain_start = tokio::time::Instant::now();
+    while driver.queued() > 0 && drain_start.elapsed() < Duration::from_secs(30) {
+        ok(driver.step().await);
+        tokio::time::advance(Duration::from_millis(5)).await;
+    }
+    assert_eq!(driver.queued(), 0, "the write went out");
+    let (stream, _engine) = driver.into_parts();
+    drop(stream);
+    flood.abort();
+    let got = reader.await.unwrap_or(0);
+    assert_eq!(got, BYTES, "the peer took the whole payload");
+}

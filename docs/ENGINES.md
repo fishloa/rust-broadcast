@@ -70,12 +70,18 @@ still to be polled) only cancels that `Close`: no second `Disconnected`, and not
 `AsyncRead + AsyncWrite` stream; it knows no protocol, owns the stream and the engine (`into_parts` gives them back)
 and is the one place sockets, the clock and TLS meet the contract. `Driver::step` is one turn of the host's loop: it
 writes what the engine queued, reads while a write is pending, and waits for input, a writable stream or
-`next_deadline`. A write that makes no progress for `DriverConfig::write` fails it; every chunk the stream takes
-starts the bound again. A read of zero bytes, a read error or a write error calls `on_closed` and the step returns
-the error. After `Close` what came before it is written, then the stream is shut down, within the bound. A dropped
-`step` loses no byte: the write resumes at the offset the stream took. `Step` is `Progress` or `Over`. A host awaits a
-request by looping `step()` and `next_event()` until its id comes; "read what is ready" is `step()` polled once;
-a paced sender is a `select!` over `step()` and the pacer's own time.
+`next_deadline`. Reading, writing and timers take turns: a source that never pauses starves neither a write nor a
+timer, and neither reads nor writes starve each other. **What has arrived is heard before the clock**: a deadline
+that has passed is served only after what is ready on the stream was read and fed (a poll, no wait), and before a
+write that made no progress for `DriverConfig::write` is failed the peer is given the chance to take what is ready
+now; every chunk the stream takes starts the bound again. A read of zero bytes, a read error or a write error calls
+`on_closed` and the step returns the error; after a write error what the peer sent is still read until its end.
+Engines arm their timers in `on_connected`, `on_data` and `poll`, never by the driver. After `Close` what came before
+it is written, then the stream is shut down, within the bound. A dropped `step` loses no byte: the write resumes at
+the offset the stream took. `Step` is `Progress` or `Over`. A host awaits a request by looping `step()` and
+`next_event()` until its id comes; "read what is ready" is `step()` polled once; a paced sender is a `select!` over
+`step()` and the pacer's own time. `Driver::poll_now` polls the engine once at the driver's clock without reading or
+writing; `Driver::flush` is a write step with reading switched off.
 
 ## Where it lives
 

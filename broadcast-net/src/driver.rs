@@ -8,10 +8,14 @@
 //! - every [`Action::Send`] is written whole and in order. A write that makes no progress for
 //!   [`DriverConfig::write`] is [`DriverError::WriteTimeout`]; every chunk the stream takes
 //!   starts the bound again, so a slow peer that keeps reading is waited for and one that stops
-//!   is not;
+//!   is not. Before the write gives up, the peer is given the chance to take what is ready now;
 //! - one wait of [`Driver::step`] is for one thing: bytes read, bytes taken by the peer, the
-//!   engine's deadline, or the write's no-progress limit. Reading, writing and timers run side by
-//!   side: a host of a slow peer still gets its events and its keep-alives on time;
+//!   engine's deadline, or the write's no-progress limit. Reading, writing and timers take
+//!   turns: a source that never pauses starves neither a write nor a timer, reads never starve
+//!   writes and writes never starve reads;
+//! - **what has arrived is heard before the clock**: a deadline that has passed is served only
+//!   after what is ready on the stream was read and fed (one poll, no wait). A host that slept
+//!   past the engine's idle time while its peer sent data gets the data, not a timeout;
 //! - [`Action::PauseRead`] stops reading until [`Action::ResumeRead`];
 //! - a read of zero bytes, a read error, a write error or a write that made no progress calls
 //!   [`Connection::on_closed`]: the engine tells the end as its last event, then gives
@@ -36,7 +40,7 @@ use std::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Instant as TokioInstant;
 
 use crate::connection::{Action, Connection};
@@ -46,6 +50,10 @@ const WRITE_BOUND: Duration = Duration::from_secs(10);
 
 /// Every profile: the read buffer the runtimes' present adapters use.
 const READ_BUFFER: usize = 64 << 10;
+
+/// Reads a pending write lets pass before it takes a turn without waiting: a source that never
+/// pauses cannot starve a write or a timer.
+const READ_TURNS: u32 = 8;
 
 /// The host's bounds of one driven connection.
 ///
@@ -167,6 +175,8 @@ pub struct Driver<S, C: Connection> {
     failed: Option<DriverError>,
     /// PauseRead or ResumeRead was taken in a step: the host acts on it.
     paused: bool,
+    /// Ready reads since the pending write last got a turn without waiting.
+    reads_since_write: u32,
 }
 
 impl<S, C> Driver<S, C>
@@ -193,6 +203,7 @@ where
             stalled: None,
             failed: None,
             paused: false,
+            reads_since_write: 0,
         }
     }
 
@@ -238,6 +249,12 @@ where
         let waiting: usize = self.waiting.iter().map(|bytes| bytes.as_ref().len()).sum();
         let writing = self.writing.as_ref().map_or(0, |w| w.rest().len());
         waiting + writing
+    }
+
+    /// Polls the engine at the driver's clock without reading or writing: what it asks for is
+    /// queued for the next [`Driver::step`] or [`Driver::flush`].
+    pub fn poll_now(&mut self) {
+        self.take_actions();
     }
 
     /// Whether the connection is over: the engine's `Close` was taken, or the stream ended.
@@ -302,114 +319,318 @@ where
         if self.is_over() {
             return Ok(Step::Over);
         }
-        if self.failed.is_some() && !self.reading {
-            return Err(self.end_failed());
-        }
-        self.take_actions();
-        if std::mem::take(&mut self.paused) {
-            return Ok(Step::Progress);
-        }
-        if self.ended {
-            return Ok(Step::Over);
-        }
-        if self.closing && self.queued() == 0 {
-            self.close_now().await;
-            return Ok(Step::Over);
-        }
-        if self.writing.as_ref().is_some_and(Writing::done) {
-            self.writing = None;
-        }
-        if self.writing.is_none()
-            && let Some(bytes) = self.waiting.pop_front()
-        {
-            self.writing = Some(Writing { bytes, offset: 0 });
-        }
-        let is_writing = self.writing.is_some();
-        if is_writing && self.stalled.is_none() {
-            self.stalled = Some(TokioInstant::now());
+        if self.failed.is_some() {
+            return if may_read && self.reading {
+                self.failed_turn().await
+            } else {
+                Err(self.end_failed())
+            };
         }
         let reading = self.reading && may_read;
-        if reading {
+        {
             let now = self.clock();
-            self.engine.on_wait(now);
-        }
-        let deadline = self.engine.next_deadline();
-        let wake = deadline.map(|due| self.deadline(due));
-        let stall = self.stalled.map(|at| at + self.config.write);
-        let turn = {
-            let Driver {
-                stream,
-                read,
-                writing,
-                ..
-            } = self;
-            let rest = writing.as_ref().map(Writing::rest).unwrap_or(&[]);
-            let (mut reader, mut writer) = tokio::io::split(stream);
-            tokio::select! {
-                biased;
-                () = sleep_until(stall) => Turn::Deadline,
-                () = sleep_until(wake) => Turn::Deadline,
-                result = reader.read(read), if reading => Turn::Read(result),
-                result = writer.write(rest), if is_writing => Turn::Wrote(result),
+            let due = self
+                .engine
+                .next_deadline()
+                .is_some_and(|deadline| deadline <= now);
+            if due {
+                if reading {
+                    match self.read_now().await {
+                        Polled::Bytes(count) => return Ok(self.fed(count)),
+                        Polled::Ended => return self.read_end(),
+                        Polled::None => {}
+                    }
+                }
+                self.engine.on_deadline(now);
+                return Ok(Step::Progress);
             }
-        };
-        match turn {
-            Turn::Deadline => {
-                let now = self.clock();
-                if stall.is_some_and(|at| TokioInstant::now() >= at) {
+            self.take_actions();
+            if std::mem::take(&mut self.paused) {
+                return Ok(Step::Progress);
+            }
+            if self.ended {
+                return Ok(Step::Over);
+            }
+            if self.closing && self.queued() == 0 {
+                self.close_now().await;
+                return Ok(Step::Over);
+            }
+            if self.writing.as_ref().is_some_and(Writing::done) {
+                self.writing = None;
+            }
+            if self.writing.is_none()
+                && let Some(bytes) = self.waiting.pop_front()
+            {
+                self.writing = Some(Writing { bytes, offset: 0 });
+            }
+            let is_writing = self.writing.is_some();
+            if is_writing && self.stalled.is_none() {
+                self.stalled = Some(TokioInstant::now());
+            }
+            if is_writing && self.reads_since_write >= READ_TURNS {
+                self.reads_since_write = 0;
+                match self.write_now().await {
+                    None => {}
+                    Some(Ok(0)) => {
+                        self.write_zero();
+                        return Ok(Step::Progress);
+                    }
+                    Some(Ok(count)) => return Ok(self.wrote(count)),
+                    Some(Err(error)) => {
+                        self.write_failed(error);
+                        return Ok(Step::Progress);
+                    }
+                }
+            }
+            let stalled = self.stalled_due();
+            if is_writing && stalled {
+                match self.write_now().await {
+                    None => {}
+                    Some(Ok(0)) => {
+                        self.write_zero();
+                        return Ok(Step::Progress);
+                    }
+                    Some(Ok(count)) => return Ok(self.wrote(count)),
+                    Some(Err(error)) => {
+                        self.write_failed(error);
+                        return Ok(Step::Progress);
+                    }
+                }
+                if stalled {
                     self.end_read();
                     self.failed.take();
                     return Err(DriverError::WriteTimeout);
                 }
-                if let Some(due) = deadline
-                    && wake.is_some_and(|at| TokioInstant::now() >= at)
-                {
-                    self.engine.on_deadline(now.max(due));
-                }
-                Ok(Step::Progress)
             }
-            Turn::Read(Ok(0)) => {
-                self.end_read();
-                if let Some(error) = self.failed.take() {
-                    return Err(error);
+            let wake = self.engine.next_deadline().map(|due| self.deadline(due));
+            let stall = self.stalled.map(|at| at + self.config.write);
+            let turn = {
+                let Driver {
+                    stream,
+                    read,
+                    writing,
+                    ..
+                } = self;
+                let rest = writing.as_ref().map(Writing::rest).unwrap_or(&[]);
+                let (mut reader, mut writer) = tokio::io::split(stream);
+                tokio::select! {
+                    biased;
+                    () = sleep_until(stall) => Turn::Deadline,
+                    () = sleep_until(wake) => Turn::Deadline,
+                    result = reader.read(read), if reading => Turn::Read(result),
+                    result = writer.write(rest), if is_writing => Turn::Wrote(result),
                 }
-                Ok(Step::Progress)
+            };
+            match turn {
+                Turn::Read(Ok(0)) => self.read_end(),
+                Turn::Read(Err(error)) => self.read_end_error(DriverError::Io(error)),
+                Turn::Read(Ok(count)) => {
+                    self.reads_since_write = self.reads_since_write.saturating_add(1);
+                    if is_writing && self.reads_since_write >= READ_TURNS {
+                        self.reads_since_write = 0;
+                        if let Some(taken) = self.write_now().await {
+                            self.fed(count);
+                            match taken {
+                                Ok(0) => self.write_zero(),
+                                Ok(written) => {
+                                    self.wrote(written);
+                                }
+                                Err(error) => self.write_failed(error),
+                            }
+                            return Ok(Step::Progress);
+                        }
+                    }
+                    Ok(self.fed(count))
+                }
+                Turn::Wrote(Ok(0)) => {
+                    self.write_zero();
+                    Ok(Step::Progress)
+                }
+                Turn::Wrote(Ok(count)) => Ok(self.wrote(count)),
+                Turn::Wrote(Err(error)) => {
+                    self.write_failed(error);
+                    Ok(Step::Progress)
+                }
+                Turn::Deadline => self.on_deadline_turn(reading, is_writing).await,
             }
-            Turn::Read(Err(error)) => {
+        }
+    }
+
+    /// The wait woke at a deadline: the write's no-progress limit or the engine's. What has
+    /// arrived is heard before the clock: an engine deadline is served only after a read that
+    /// completes nothing (a non-blocking poll) has been tried, and the peer gets the chance to
+    /// take bytes before a write is given up.
+    async fn on_deadline_turn(
+        &mut self,
+        reading: bool,
+        is_writing: bool,
+    ) -> Result<Step, DriverError> {
+        if self.stalled_due() && is_writing {
+            match self.write_now().await {
+                Some(Ok(0)) => {
+                    self.write_zero();
+                    return Ok(Step::Progress);
+                }
+                Some(Ok(count)) => return Ok(self.wrote(count)),
+                Some(Err(error)) => {
+                    self.write_failed(error);
+                    return Ok(Step::Progress);
+                }
+                None => {}
+            }
+            if self.stalled_due() {
                 self.end_read();
                 self.failed.take();
-                Err(DriverError::Io(error))
+                return Err(DriverError::WriteTimeout);
             }
-            Turn::Read(Ok(count)) => {
-                self.fed = true;
-                let now = self.clock();
-                self.engine.on_data(&self.read[..count], now);
-                Ok(Step::Progress)
-            }
-            Turn::Wrote(Ok(0)) => {
-                self.failed = Some(DriverError::Io(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "the stream accepted no bytes",
-                )));
-                self.waiting.clear();
-                self.writing = None;
-                self.stalled = None;
-                Ok(Step::Progress)
-            }
-            Turn::Wrote(Ok(count)) => {
-                self.stalled = None;
-                if let Some(writing) = self.writing.as_mut() {
-                    writing.offset += count;
+        }
+        let now = self.clock();
+        let Some(due) = self.engine.next_deadline() else {
+            return Ok(Step::Progress);
+        };
+        if due > now {
+            return Ok(Step::Progress);
+        }
+        if reading {
+            match self.read_now().await {
+                Polled::Bytes(count) => {
+                    let step = self.fed(count);
+                    let now = self.clock();
+                    if let Some(due) = self.engine.next_deadline()
+                        && due <= now
+                    {
+                        self.engine.on_deadline(now);
+                    }
+                    return Ok(step);
                 }
-                Ok(Step::Progress)
+                Polled::Ended => return self.read_end(),
+                Polled::None => {}
             }
-            Turn::Wrote(Err(error)) => {
-                self.failed = Some(DriverError::Io(error));
-                self.waiting.clear();
-                self.writing = None;
-                self.stalled = None;
-                Ok(Step::Progress)
+            let now = self.clock();
+            if self.engine.next_deadline().is_some_and(|due| due > now) {
+                return Ok(Step::Progress);
             }
+        }
+        self.engine.on_deadline(now);
+        Ok(Step::Progress)
+    }
+
+    /// The no-progress limit has passed since the pending write last moved.
+    fn stalled_due(&self) -> bool {
+        self.stalled
+            .is_some_and(|at| TokioInstant::now() >= at + self.config.write)
+    }
+
+    /// Input was read: told to the engine.
+    fn fed(&mut self, count: usize) -> Step {
+        self.fed = true;
+        let now = self.clock();
+        self.engine.on_data(&self.read[..count], now);
+        Step::Progress
+    }
+
+    /// A write took `count` bytes.
+    fn wrote(&mut self, count: usize) -> Step {
+        self.stalled = None;
+        self.reads_since_write = 0;
+        if let Some(writing) = self.writing.as_mut() {
+            writing.offset += count;
+        }
+        Step::Progress
+    }
+
+    /// A write was not taken at all: the write failed, as a transport error.
+    fn write_zero(&mut self) {
+        self.write_failed(io::Error::new(
+            io::ErrorKind::WriteZero,
+            "the stream accepted no bytes",
+        ));
+    }
+
+    /// A write error: no more writing; what the peer sent is still read until the end.
+    fn write_failed(&mut self, error: io::Error) {
+        self.failed = Some(DriverError::Io(error));
+        self.waiting.clear();
+        self.writing = None;
+        self.stalled = None;
+    }
+
+    /// A write error waits for the stream's end: read on without waiting or waiting, until zero
+    /// bytes or a read error, then tell the engine and return the error.
+    async fn failed_turn(&mut self) -> Result<Step, DriverError> {
+        match self.read_now().await {
+            Polled::Bytes(_) => Ok(Step::Progress),
+            Polled::Ended => Err(self.end_failed()),
+            Polled::None => {
+                let Driver { stream, read, .. } = self;
+                let (mut reader, _) = tokio::io::split(stream);
+                match reader.read(read).await {
+                    Ok(0) | Err(_) => Err(self.end_failed()),
+                    Ok(_) => Ok(Step::Progress),
+                }
+            }
+        }
+    }
+
+    /// The stream ended cleanly: the engine is told, and a write error waiting from before is
+    /// returned.
+    fn after_read_end(&mut self) -> Result<Step, DriverError> {
+        self.end_read();
+        if let Some(error) = self.failed.take() {
+            return Err(error);
+        }
+        Ok(Step::Over)
+    }
+
+    /// The read failed with `error`: the error is returned unless a write error waits first.
+    fn read_end_error(&mut self, error: DriverError) -> Result<Step, DriverError> {
+        self.end_read();
+        if let Some(error) = self.failed.take() {
+            return Err(error);
+        }
+        Err(error)
+    }
+
+    /// A read of zero bytes after the stream was polled ready: the stream ended.
+    fn read_end(&mut self) -> Result<Step, DriverError> {
+        self.after_read_end()
+    }
+
+    /// One write attempt without waiting: `None` if the stream is not ready or nothing is
+    /// pending to write.
+    async fn write_now(&mut self) -> Option<io::Result<usize>> {
+        let Driver {
+            stream, writing, ..
+        } = self;
+        let rest = writing.as_ref()?.rest();
+        if rest.is_empty() {
+            return None;
+        }
+        let mut writer = std::pin::pin!(stream);
+        std::future::poll_fn(|cx| match writer.as_mut().poll_write(cx, rest) {
+            std::task::Poll::Ready(result) => std::task::Poll::Ready(Some(result)),
+            std::task::Poll::Pending => std::task::Poll::Ready(None),
+        })
+        .await
+    }
+
+    /// One read attempt without waiting into the driver's buffer.
+    async fn read_now(&mut self) -> Polled {
+        let Driver { stream, read, .. } = self;
+        let mut buf = ReadBuf::new(read);
+        let mut reader = std::pin::pin!(stream);
+        let result = std::future::poll_fn(|cx| match reader.as_mut().poll_read(cx, &mut buf) {
+            std::task::Poll::Ready(result) => std::task::Poll::Ready(Some(result)),
+            std::task::Poll::Pending => std::task::Poll::Ready(None),
+        })
+        .await;
+        let Some(result) = result else {
+            return Polled::None;
+        };
+        match result {
+            Ok(()) if buf.filled().is_empty() => Polled::Ended,
+            Ok(()) => Polled::Bytes(buf.filled().len()),
+            Err(_) => Polled::Ended,
         }
     }
 
@@ -471,6 +692,12 @@ where
         let now = self.clock();
         self.engine.on_closed(now);
     }
+}
+
+enum Polled {
+    Bytes(usize),
+    Ended,
+    None,
 }
 
 async fn sleep_until(at: Option<TokioInstant>) {

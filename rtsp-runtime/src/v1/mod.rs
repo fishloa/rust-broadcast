@@ -39,12 +39,11 @@
 //!
 //! Every timeout is [`Timings`], built from a [`Profile`].
 //!
-//! - `read_idle` (client): the longest wait for a complete frame the peer owes the host: an
+//! - `idle` (client): time without a complete message or frame while the peer owes one: an
 //!   answer to a request the host made, or a frame while the session plays (the peer sends the
 //!   media). It is not armed while the client records or is paused, where the server has
-//!   nothing to say: as in `AsyncRtspClient`, where the timer runs only while the host waits
-//!   for a read. It ends the connection with [`Disconnect::Timeout`] `"read"`.
-//! - `read_idle` (server): the longest wait for a frame from a client that has no session yet.
+//!   nothing to say. It ends the connection with [`Disconnect::Timeout`] `"read"`.
+//! - `idle` (server): the longest wait for a frame from a client that has no session yet.
 //! - `handshake` (server): the first complete request must arrive inside it, as
 //!   `Timeouts::handshake` of `AsyncRtspServer::next_request`. It ends the connection with
 //!   [`Disconnect::Timeout`] `"handshake"`.
@@ -81,10 +80,13 @@ use broadcast_net::connection::Action;
 use crate::error::Error;
 
 /// Every profile: 30 s, the `Timeouts::read_idle` the async adapter used in its examples.
-const TIMINGS_READ_IDLE: Duration = Duration::from_secs(30);
+const TIMINGS_IDLE: Duration = Duration::from_secs(30);
 
 /// Every profile: 10 s, the `Timeouts::handshake` the async adapter used in its examples.
 const TIMINGS_HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// Every profile: 60 s, RFC 2326 §12.37's session timeout when the server named none.
+const TIMINGS_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Every profile: 16 MiB, the `Timeouts` default of the async adapter's examples for one write
 /// wait; the engine never waits on a write, so this only bounds what a peer can make it hold.
@@ -186,16 +188,24 @@ impl Bounds {
 /// The caller's timers of one engine.
 ///
 /// No `Default`: start from [`Timings::for_profile`] and replace a field with its `with_*`
-/// setter. A `Duration::ZERO` turns a timer off: it never fires.
+/// setter. A `Duration::ZERO` turns a timer off: it never fires. `idle` and `session_timeout`
+/// are independent: one off does not switch the other off.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
-    /// Longest wait for a complete frame the peer owes (see the module docs for when it runs),
-    /// as `Timeouts::read_idle` of the async adapter.
-    pub read_idle: Duration,
+    /// Time without a complete message or frame while the peer owes one: an answer to a host
+    /// request, or a frame while the session plays. Was `Timeouts::read_idle` of the async
+    /// adapter.
+    pub idle: Duration,
     /// The server's first complete request must arrive inside this, as `Timeouts::handshake` of
     /// `AsyncRtspServer::next_request`.
     pub handshake: Duration,
+    /// The client's session timeout: the server's `Session` `timeout=` (60 s per RFC 2326
+    /// §12.37 when none was named); half of it is the keep-alive interval (RFC 2326 §10.6), and
+    /// with no answer to a keep-alive or a request for that long the session is gone
+    /// ([`Disconnect::SessionTimeout`]). The server's is its advertised session timeout.
+    /// `Duration::ZERO` turns the timer off and with it the keep-alive.
+    pub session_timeout: Duration,
 }
 
 impl Timings {
@@ -204,15 +214,16 @@ impl Timings {
     #[must_use]
     pub const fn for_profile(_profile: Profile) -> Self {
         Self {
-            read_idle: TIMINGS_READ_IDLE,
+            idle: TIMINGS_IDLE,
             handshake: TIMINGS_HANDSHAKE,
+            session_timeout: TIMINGS_SESSION_TIMEOUT,
         }
     }
 
-    /// Replace [`Self::read_idle`].
+    /// Replace [`Self::idle`].
     #[must_use]
-    pub const fn with_read_idle(mut self, read_idle: Duration) -> Self {
-        self.read_idle = read_idle;
+    pub const fn with_idle(mut self, idle: Duration) -> Self {
+        self.idle = idle;
         self
     }
 
@@ -220,6 +231,13 @@ impl Timings {
     #[must_use]
     pub const fn with_handshake(mut self, handshake: Duration) -> Self {
         self.handshake = handshake;
+        self
+    }
+
+    /// Replace [`Self::session_timeout`].
+    #[must_use]
+    pub const fn with_session_timeout(mut self, session_timeout: Duration) -> Self {
+        self.session_timeout = session_timeout;
         self
     }
 }
@@ -279,6 +297,13 @@ pub enum ClientEvent {
         /// The payload bytes (one upper-layer PDU).
         data: bytes::Bytes,
     },
+    /// The server refused the engine's own keep-alive (RFC 2326 §10.6): its status.
+    KeepAliveRefused {
+        /// The method of the keep-alive.
+        method: crate::Method,
+        /// The status the server answered with.
+        status: crate::StatusCode,
+    },
     /// Content the session skipped or repaired.
     Damage(Box<Damage>),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
@@ -292,6 +317,7 @@ impl ClientEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Response { .. } => "response",
+            Self::KeepAliveRefused { .. } => "keep-alive refused",
             Self::ServerRequest { .. } => "server request",
             Self::Media { .. } => "media",
             Self::Damage(_) => "damage",

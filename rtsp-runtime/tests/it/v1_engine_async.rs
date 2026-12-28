@@ -22,7 +22,7 @@ const URI: &str = "rtsp://example.test/stream";
 
 fn timings() -> Timings {
     Timings::for_profile(Profile::Server)
-        .with_read_idle(Duration::from_secs(30))
+        .with_idle(Duration::from_secs(30))
         .with_handshake(Duration::from_secs(10))
 }
 

@@ -18,7 +18,7 @@ fn at(ms: u64) -> Instant {
 
 fn timings() -> Timings {
     Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_secs(30))
+        .with_idle(Duration::from_secs(30))
         .with_handshake(Duration::from_secs(10))
 }
 

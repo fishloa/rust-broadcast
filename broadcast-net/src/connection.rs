@@ -308,11 +308,4 @@ pub trait Connection {
     /// Bytes the host has not taken yet: the [`Action::Send`]s `poll` gave and the host has not
     /// written, plus those the engine holds for a later `poll` (rule 7).
     fn queued(&self) -> usize;
-
-    /// Called by the driver just before it waits for the peer: an engine whose read wait
-    /// starts at each wait (as the adapters' idle deadline did) arms it here. Engines that
-    /// arm their timers in `on_data` and `on_deadline` leave this as it is.
-    fn on_wait(&mut self, now: Instant) {
-        let _ = now;
-    }
 }
