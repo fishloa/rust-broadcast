@@ -29,10 +29,10 @@
 //!
 //! # Cancel safety
 //!
-//! [`Driver::step`] keeps its state in the driver: the action being written stays in
-//! [`Driver::writing`] with the offset the stream has taken so far, and a read writes into the
-//! driver's own buffer. Dropping `step` loses no byte: the next `step` resumes the write at that
-//! offset, and what a read had already taken is fed before the next wait.
+//! [`Driver::step`] keeps its state in the driver: the action being written stays with the
+//! offset the stream has taken so far, and a read writes into the driver's own buffer. Dropping
+//! `step` loses no byte: the next `step` resumes the write at that offset, and what a read had
+//! already taken is fed before the next wait.
 
 use std::collections::VecDeque;
 use std::io;

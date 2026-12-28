@@ -1,7 +1,7 @@
 //! Async `tokio` socket adapter over the engine contract (`broadcast_net::connection`,
 //! `broadcast_net::driver`) for RTMP: client and server.
 //!
-//! [`engine::Client`](crate::engine::Client) and [`engine::Server`](crate::engine::Server) own
+//! [`engine::Client`] and [`engine::Server`] own
 //! the crate's sans-IO sessions and the protocol's timers; [`broadcast_net::driver::Driver`]
 //! moves their bytes over any stream. This module turns those into the `async` surface:
 //! `AsyncRtmpServer`/`RtmpConnection` and `AsyncRtmpClient`.
@@ -520,7 +520,7 @@ where
 pub struct RtmpClientConfig {
     /// The server to publish to (app, stream key, `tcUrl`).
     pub target: RtmpTarget,
-    /// The settings the [`ClientSession`] is built from; `app`, `stream_key` and `tc_url` are
+    /// The settings the [`crate::client::ClientSession`] is built from; `app`, `stream_key` and `tc_url` are
     /// replaced by the `target`'s.
     pub session: SessionClientConfig,
     /// Bounds on every awaited I/O; `connect` bounds the DNS lookup and TCP

@@ -96,5 +96,9 @@ name = "v2_router"
 required-features = ["rtsp2"]
 
 [[example]]
+name = "v2_driver"
+required-features = ["rtsp2", "tokio"]
+
+[[example]]
 name = "tcp_play"
 required-features = ["tokio"]

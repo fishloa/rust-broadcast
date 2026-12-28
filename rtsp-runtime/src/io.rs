@@ -1,13 +1,13 @@
 //! Async real-socket IO adapter over the sans-IO engine — RFC 2326 transport.
 //!
-//! The sans-IO [`ClientSession`] / [`ServerSession`] engines never touch a
+//! The sans-IO [`ClientSession`] / [`crate::server::ServerSession`] engines never touch a
 //! socket: they turn method calls into request/response *bytes* and consume
 //! inbound *bytes* into typed events. This module is the thin layer that
 //! actually moves those bytes over a [`tokio`] socket — it owns the stream,
 //! writes what the session produces, reads the peer's reply (buffering partial
 //! reads until a full RTSP message or interleaved `$`-frame parses, per §10.12),
 //! feeds it back through [`ClientSession::handle_data`] /
-//! [`ServerSession::handle_request`], and returns the resulting events. The
+//! [`crate::server::ServerSession::handle_request`], and returns the resulting events. The
 //! engine stays pure; the adapter is pure plumbing.
 //!
 //! Both the client and server are generic over the stream type

@@ -101,18 +101,13 @@ impl Run {
     /// must be the engine's session events.
     fn feed_whole(&mut self, request: &[u8], now: Instant) {
         if self.ended || self.closed {
-            let r = self.server.on_data(request, now);
-            if self.closed || self.host_closed {
-                assert!(r.is_err(), "on_data after Close was Ok");
-            } else {
-                assert!(r.is_ok(), "on_data after the end was Err: {r:?}");
-            }
+            self.server.on_data(request, now);
+            assert!(self.drain().is_empty(), "input after the end told something");
             return;
         }
         let mirrored = self.mirror.handle_request(request);
-        let r = self.server.on_data(request, now);
+        self.server.on_data(request, now);
         let events = self.drain();
-        assert!(r.is_ok(), "on_data: {r:?}");
         let engine_session: Vec<&SessionEvent> = events
             .iter()
             .filter_map(|event| match event {
@@ -147,10 +142,7 @@ impl Run {
     /// partial message would drift the two apart), the invariants still hold.
     fn feed_raw(&mut self, data: &[u8], now: Instant) {
         for piece in data.chunks(self.piece) {
-            let r = self.raw.on_data(piece, now);
-            if r.is_err() {
-                break;
-            }
+            self.raw.on_data(piece, now);
         }
         let mut ended = false;
         while let Some(event) = self.raw.next_event() {
