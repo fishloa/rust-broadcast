@@ -41,6 +41,9 @@ struct Run {
     /// What one connection still takes, so that no frame or message is over `MAX_INBOUND`. One that is
     /// fits when it comes in one piece and not otherwise.
     room: Option<usize>,
+    /// The last event read was `Disconnected` and `on_connected` was not called since: no event may
+    /// come (docs/ENGINES.md rule 4, #5315).
+    ended: bool,
 }
 
 fn urls() -> &'static [Url; 4] {
@@ -115,6 +118,7 @@ impl Run {
             actions: Vec::new(),
             piece,
             room: (flags & OVER_THE_LIMIT == 0).then_some(MAX_INBOUND),
+            ended: false,
         }
     }
 
@@ -128,11 +132,12 @@ impl Run {
                 let security = [Security::Plain, Security::Tls][usize::from(argument & 1)];
                 if client.on_connected(security, now).is_ok() {
                     self.room = self.room.map(|_| MAX_INBOUND);
+                    self.ended = false;
                 }
                 None
             }
             (1, _) => {
-                let _ = client.on_closed();
+                client.on_closed(now);
                 None
             }
             (2, _) => {
@@ -140,7 +145,7 @@ impl Run {
                 self.now = Instant::from_nanos(
                     due.as_nanos().saturating_add(u64::from(argument) << 24),
                 );
-                let _ = client.on_deadline(self.now);
+                client.on_deadline(self.now);
                 let next = client.next_deadline();
                 assert!(next.is_none_or(|next| next > self.now), "{next:?} left due");
                 None
@@ -229,14 +234,26 @@ impl Run {
 
     fn drain(&mut self) {
         let mut answers = 0;
-        while let Some(action) = self.client.poll() {
-            if let Action::Write(bytes) = &action {
+        let now = self.now;
+        while let Some(action) = self.client.poll(now) {
+            if let Action::Send(bytes) = &action {
                 answers += usize::from(bytes.starts_with(b"RTSP/"));
             }
             self.actions.push(action);
         }
         assert!(answers <= MAX_ANSWERS, "{answers} answers waited");
         while let Some(event) = self.client.next_event() {
+            assert!(
+                !self.ended || matches!(event, Event::SessionEnded { .. }),
+                "an event came after Disconnected, before on_connected: {event:?}"
+            );
+            if matches!(event, Event::Disconnected(_)) {
+                assert!(
+                    self.client.next_event().is_none(),
+                    "Disconnected is the last event"
+                );
+                self.ended = true;
+            }
             if let Event::Response { answer, .. } = &event {
                 let limits = ParameterLimits::for_profile(Profile::Embedded);
                 if let Some(Ok(parameters)) = answer.parameters(&limits) {
@@ -260,7 +277,7 @@ impl Run {
             }
             self.events.push(event);
         }
-        if let Some(close) = self.client.poll() {
+        if let Some(close) = self.client.poll(now) {
             assert_eq!(close, Action::Close, "a close comes after the events");
             self.actions.push(close);
         }
@@ -275,7 +292,8 @@ impl Run {
     }
 
     fn finish(mut self) -> (Vec<Event>, Vec<Action>) {
-        let _ = self.client.on_closed();
+        let now = self.now;
+        self.client.on_closed(now);
         self.drain();
         assert!(self.open.is_empty(), "no outcome for {:?}", self.open);
         let debug = format!("{:?} {:?}", self.client, self.actions);
@@ -309,7 +327,9 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     // Digest answers hold a random number, so with credentials only the number of writes compares.
-    assert_eq!(whole.0, pieces.0);
+    // Events have no `PartialEq`: their `Debug` text compares.
+    let text = |events: &[Event]| events.iter().map(|event| format!("{event:?}")).collect::<Vec<_>>();
+    assert_eq!(text(&whole.0), text(&pieces.0));
     assert_eq!(whole.1.len(), pieces.1.len());
     if flags & 1 == 0 {
         assert_eq!(whole.1, pieces.1);

@@ -6,6 +6,7 @@
 |---|---|
 | `backoff` | `RetrySchedule`, `BackoffSteps`, `RetryLimit`, `ReconnectPolicy`: bounded, jittered reconnect delays; the one retry/give-up owner |
 | `canonical` | `decimal`: a number from a resource name only in its one canonical spelling (no sign, no leading zero) |
+| `connection` | `Connection`, `Action`: the engine contract (`docs/ENGINES.md`); one byte-stream connection driven by a host |
 | `timeouts` | `Timeouts`: connect, handshake, read-idle and write bounds |
 | `abr` | `Variant`, `Policy`, `choose_variant`: highest-bandwidth variant under the caller's limits |
 | `net` | `UdpOptions`, `MulticastJoin`, `MulticastInterface`: socket options as data, applied by the host |

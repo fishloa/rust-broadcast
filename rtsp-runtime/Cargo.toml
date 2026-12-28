@@ -72,6 +72,7 @@ tokio     = { version = "1", features = ["net", "io-util", "rt", "rt-multi-threa
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
 test-alloc = { path = "../test-alloc" }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2" }
 # The Digest oracle of the tests (RFC 7616).
 sha2 = { version = "0.11", default-features = false }
 

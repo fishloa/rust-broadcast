@@ -110,7 +110,7 @@ impl<'a> ScopedReader<'a> {
         let event = self
             .reader
             .read_event()
-            .map_err(|e| XmlCharError::reader(e.to_string()))?;
+            .map_err(|e| XmlCharError::reader(crate::xml_error::describe_reader(&e)))?;
         if matches!(event, Event::Start(_) | Event::Empty(_)) {
             self.enter_element();
         }
@@ -225,5 +225,56 @@ impl<'a> ScopedReader<'a> {
         let scope: Arc<[PrefixBinding]> = bindings.into();
         self.scope = Some(scope.clone());
         scope
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_to_error(xml: &str, steps: usize) -> Result<(), XmlCharError> {
+        let mut reader = ScopedReader::new(xml);
+        for _ in 0..steps {
+            match reader.read_event() {
+                Ok(Event::Eof) => return Ok(()),
+                Ok(_) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_document_over_quick_xml_nesting_limit_is_a_live_reader_error() {
+        let depth = usize::from(u16::MAX) + 2;
+        let xml = format!("{}<a/>{}", "<a>".repeat(depth), "</a>".repeat(depth));
+        let err = read_to_error(&xml, depth + 1).expect_err("one level too deep");
+        assert!(
+            matches!(err, XmlCharError::Reader { ref message } if message.contains("65535")),
+            "{err:?}"
+        );
+        let fresh = "<a/>".to_string();
+        assert!(read_to_error(&fresh, 4).is_ok());
+    }
+
+    #[test]
+    fn a_duplicate_namespace_declaration_is_a_live_reader_error() {
+        let mut reader =
+            ScopedReader::new(r#"<a xmlns="urn:1"><b xmlns:p="urn:2" xmlns:p="urn:3"/></a>"#);
+        assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
+        let err = reader.read_event().expect_err("duplicate xmlns:p");
+        assert!(
+            matches!(err, XmlCharError::Reader { ref message } if message.contains("duplicated")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn an_unqualified_name_resolves_to_unbound() {
+        let mut reader = ScopedReader::new(r#"<a xml:lang="en"><b xmlns="urn:1"/></a>"#);
+        let Ok(Event::Start(start)) = reader.read_event() else {
+            panic!("start");
+        };
+        assert_eq!(reader.element_namespace(&start), Ok(None));
     }
 }

@@ -3,6 +3,7 @@
 //! place among the requests of the client.
 
 use broadcast_core::damage::Severity;
+use broadcast_core::error::LimitExceeded;
 use broadcast_core::stage::Instant;
 use rtsp_types::headers::{self, HeaderName as WireName};
 use rtsp_types::{Message, Request, Response, Version};
@@ -15,7 +16,7 @@ use super::incoming::{Location, Notification, Redirect, RedirectDue, ServerTeard
 use super::read::HeaderReader;
 use super::request::Headers;
 use super::session::{Entry, Schedule};
-use super::{Client, Outbound, skipped};
+use super::{Client, Outbound, skipped, wide};
 use crate::StatusCode;
 use crate::client::{RequestBytes, serialize};
 use crate::v2::{
@@ -128,8 +129,12 @@ impl Client {
             0 => sessions,
             _ => self.answered_sessions.max(sessions),
         };
-        if self.unwritten_answers >= self.answer_cap() {
-            return self.give_up(Disconnect::TooManyRequests, now);
+        let cap = self.answer_cap();
+        if self.unwritten_answers >= cap {
+            let value = wide(self.unwritten_answers).saturating_add(1);
+            let limit = LimitExceeded::new("unwritten answers", wide(cap), value);
+            self.give_up(super::Failure::Limit(Box::new(limit)));
+            return Ok(());
         }
         let limits = self.config.limits.header;
         let mut headers = HeaderReader::new(request.as_ref(), &limits);
@@ -151,14 +156,18 @@ impl Client {
         self.reply(request, status, extra, &named, now)?;
 
         // What the server asked for is done even when a report about it ends the connection.
-        let mut refused = Ok(());
+        let mut refused: Option<crate::Error> = None;
         for report in reports {
-            refused = refused.and(self.report(report));
+            if let Err(error) = self.report(report) {
+                refused.get_or_insert(error);
+            }
         }
-        let done = self.perform(work, now);
-        refused.and(done)?;
+        self.perform(work);
+        if let Some(error) = refused {
+            return Err(error);
+        }
         if closes && self.connection.is_some() {
-            return self.give_up(Disconnect::ServerCloses, now);
+            self.close_with(Disconnect::ServerCloses);
         }
         Ok(())
     }
@@ -336,11 +345,12 @@ impl Client {
         self.writes.push_back(Outbound {
             bytes,
             is_answer: true,
+            sent: None,
         });
         Ok(())
     }
 
-    fn perform(&mut self, work: Work, now: Instant) -> crate::Result<()> {
+    fn perform(&mut self, work: Work) {
         match work {
             Work::Nothing => {}
             Work::Notify(session, notification) => self.events.push_back(Event::Notified {
@@ -355,7 +365,7 @@ impl Client {
                     redirect: Box::new(redirect),
                 });
                 let at = match due {
-                    RedirectDue::Immediately => return self.redirect_now(scope, location, now),
+                    RedirectDue::Immediately => return self.redirect_now(scope, location),
                     RedirectDue::At(at) => Some(at),
                     RedirectDue::Never => None,
                 };
@@ -368,11 +378,10 @@ impl Client {
                 });
                 self.end_all(scope, SessionEnd::TerminatedByServer, None);
                 if matches!(scope, Scope::Connection) {
-                    return self.give_up(Disconnect::ServerTerminates, now);
+                    self.close_with(Disconnect::ServerTerminates);
                 }
             }
         }
-        Ok(())
     }
 
     fn end_all(&mut self, scope: Scope, reason: SessionEnd, location: Option<Location>) {
@@ -391,20 +400,15 @@ impl Client {
     // --- Redirections -------------------------------------------------------
 
     /// The server takes its 200 for the end of the sessions, so there is nothing to tear down.
-    fn redirect_now(
-        &mut self,
-        scope: Scope,
-        location: Option<Location>,
-        now: Instant,
-    ) -> crate::Result<()> {
+    fn redirect_now(&mut self, scope: Scope, location: Option<Location>) {
         self.end_all(scope, SessionEnd::Redirected, location);
         if matches!(scope, Scope::Connection) {
-            return self.give_up(Disconnect::Redirected, now);
+            self.close_with(Disconnect::Redirected);
+            return;
         }
         if let Some(connection) = &mut self.connection {
             connection.leaving = true;
         }
-        Ok(())
     }
 
     /// The last word of the server counts, for one session or for all of them.
@@ -487,15 +491,15 @@ impl Client {
 
     /// Closes a connection that a redirection has left without a session and without a request, as
     /// RFC 7826 §13.10 wants it.
-    pub(super) fn close_if_left(&mut self, now: Instant) -> crate::Result<()> {
+    pub(super) fn close_if_left(&mut self) {
         let is_left = self
             .connection
             .as_ref()
             .is_some_and(|connection| connection.leaving && connection.pending.is_empty());
         if !is_left || self.sessions.values().any(|entry| entry.id.is_some()) {
-            return Ok(());
+            return;
         }
-        self.give_up(Disconnect::Redirected, now)
+        self.close_with(Disconnect::Redirected);
     }
 }
 

@@ -65,6 +65,9 @@
 //!   `examples/byte_range.rs`.
 //! - Read a `Content-Range` reply: [`content_range::ContentRange`],
 //!   `examples/byte_range.rs`.
+//! - Drive a protocol engine over one connection: [`connection::Connection`],
+//!   [`connection::Action`]; its module documentation has a small engine and
+//!   the loop that drives it.
 //! - Write the `Range: bytes=` header for a pull: [`range::range_header`];
 //!   no example yet.
 //! - Schedule jittered reconnect delays and decide when to give up:
@@ -92,6 +95,9 @@
 //! Retry and failure policy: [`backoff`] (retry schedules, reconnect policy,
 //! connection state), [`failures`] (consecutive-failure counting and the
 //! give-up verdict), [`timeouts`] (per-I/O bounds).
+//!
+//! Driving a protocol engine: [`connection`] (`Connection`, `Action`: the
+//! engine contract of `docs/ENGINES.md`).
 //!
 //! Choosing what to fetch: [`abr`] (variant model and choice),
 //! [`weighted_queue`] (a FIFO that tracks its byte weight).
@@ -137,6 +143,7 @@ struct ReadmeDoctests;
 pub mod abr;
 pub mod backoff;
 pub mod canonical;
+pub mod connection;
 pub mod content_range;
 pub mod failures;
 #[cfg(feature = "http-date")]

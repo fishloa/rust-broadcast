@@ -1063,21 +1063,17 @@ fn origin_encrypted_shape_validates_clean() {
 fn ssai_interstitial_daterange_validates_clean() {
     skip_unless_validator_available!();
 
-    use ssai_runtime::decision::{AssetSource, RestrictMode};
+    use ssai_runtime::decision::{AdBreakDecision, RestrictMode};
     use ssai_runtime::playlist::InterstitialDateRange;
 
     let dir = scratch_dir("ssai-interstitial");
 
-    let interstitial = InterstitialDateRange {
-        id: "break-1".to_string(),
-        start_date: "2026-08-09T19:25:10.000Z".to_string(),
-        duration: Some(20.0),
-        asset: AssetSource::Uri("https://ads.example.com/creative-123.m3u8".to_string()),
-        resume_offset: Some(0.0),
-        playout_limit: None,
-        snap: Vec::new(),
-        restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
-    };
+    let mut decision =
+        AdBreakDecision::single_asset("break-1", "https://ads.example.com/creative-123.m3u8");
+    decision.resume_offset = Some(0.0);
+    decision.restrict = vec![RestrictMode::Skip, RestrictMode::Jump];
+    let interstitial =
+        InterstitialDateRange::from_decision(&decision, "2026-08-09T19:25:10.000Z", Some(20.0));
     let tag_line = interstitial
         .to_tag_line()
         .expect("valid interstitial attributes");
