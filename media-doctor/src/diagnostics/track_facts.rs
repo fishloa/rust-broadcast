@@ -227,6 +227,17 @@ fn spec_facts(spec: &TrackSpec) -> Vec<Fact> {
     facts
 }
 
+/// Stream constructions of ETSI TS 102 114 Table E-2 that include the XLL
+/// lossless extension: 14, 15, 16 (core plus extension XLL), 17 (XLL alone)
+/// and 21 (extension core plus XLL).
+const DTS_HD_LOSSLESS_CONSTRUCTIONS: [u8; 5] = [14, 15, 16, 17, 21];
+/// Core-only stream construction (`dtsc`, Table E-2 row 1).
+const DTS_HD_CORE_CONSTRUCTION: u8 = 1;
+/// Whether a `StreamConstruction` code carries the XLL extension (Table E-2).
+fn is_lossless_construction(construction: u8) -> bool {
+    DTS_HD_LOSSLESS_CONSTRUCTIONS.contains(&construction)
+}
+
 /// `dts-hd`: the DTS Specific box states the stream construction; a stream
 /// with an extension substream (construction other than 1, ETST TS 102 114
 /// Table E-2) carries the extension's sampling rate, sample depth and
@@ -242,9 +253,9 @@ fn dts_hd_fact(config: &CodecConfig) -> Option<Fact> {
     };
     let construction = config.stream_construction;
     // Table E-2: codes 14, 15, 16, 17 and 21 include the XLL lossless extension.
-    let lossless = matches!(construction, 14 | 15 | 16 | 17 | 21);
+    let lossless = is_lossless_construction(construction);
     let codec = core::str::from_utf8(codec_fourcc).unwrap_or("dtsc");
-    let kind = if construction == 1 {
+    let kind = if construction == DTS_HD_CORE_CONSTRUCTION {
         "DTS core"
     } else if lossless {
         "DTS-HD lossless"

@@ -155,12 +155,6 @@ const U48_BITS: usize = 48;
 /// `constraint_set_flags` + `level_idc` (ITU-T H.264 §7.3.2.1.1).
 #[cfg(feature = "h264")]
 const AVC_SPS_HEADER_LEN: usize = 4;
-/// Offset of `constraint_set_flags` in an H.264 SPS NAL unit.
-#[cfg(feature = "h264")]
-const AVC_SPS_CONSTRAINT_FLAGS_OFFSET: usize = 2;
-/// Offset of `level_idc` in an H.264 SPS NAL unit.
-#[cfg(feature = "h264")]
-const AVC_SPS_LEVEL_IDC_OFFSET: usize = 3;
 /// Byte width of a VVC NAL header (ITU-T H.266 §7.3.1.2).
 #[cfg(feature = "vvc")]
 const VVC_NAL_HEADER_LEN: usize = 2;
@@ -177,34 +171,6 @@ const H264_BIT_DEPTH_MINUS8_MAX: u64 = 6;
 /// Largest `bit_depth_luma/chroma_minus8` in an H.265 SPS (§7.4.3.2).
 #[cfg(feature = "hevc")]
 const HEVC_BIT_DEPTH_MINUS8_MAX: u64 = 8;
-/// Default `chroma_format_idc` when the high-profile branch is absent.
-#[cfg(feature = "h264")]
-const DEFAULT_CHROMA_FORMAT_IDC: u8 = 1;
-/// Default luma/chroma bit depth when the high-profile branch is absent.
-#[cfg(feature = "h264")]
-const DEFAULT_BIT_DEPTH: u8 = 8;
-
-/// Scaling lists in a 4:2:0/4:2:2 SPS (ITU-T H.264 §7.3.2.1.1).
-#[cfg(feature = "h264")]
-const SCALING_LIST_COUNT: usize = 8;
-/// Scaling lists in a separate-colour-plane (4:4:4) SPS.
-#[cfg(feature = "h264")]
-const SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE: usize = 12;
-/// First scaling-list index whose table has 64 coefficients.
-#[cfg(feature = "h264")]
-const SCALING_LIST_LARGE_START_INDEX: usize = 6;
-/// Coefficients in the first six H.264 scaling lists.
-#[cfg(feature = "h264")]
-const SCALING_LIST_SMALL_LEN: usize = 16;
-/// Coefficients in the remaining H.264 scaling lists.
-#[cfg(feature = "h264")]
-const SCALING_LIST_LEN: usize = 64;
-/// Initial `last_scale`/`next_scale` (ITU-T H.264 §7.3.2.1.1).
-#[cfg(feature = "h264")]
-const DEFAULT_SCALING_VALUE: i64 = 8;
-/// Modulus of the scaling-list delta recurrence.
-#[cfg(feature = "h264")]
-const SCALING_MODULUS: i64 = 256;
 
 /// Largest `cpb_cnt_minus1` (H.264 §E.2.2 and H.265 §7.4.8: 0..=31).
 #[cfg(any(feature = "h264", feature = "hevc"))]

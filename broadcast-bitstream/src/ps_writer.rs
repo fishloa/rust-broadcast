@@ -10,29 +10,33 @@
 
 use alloc::vec::Vec;
 use broadcast_core::bits::BitBuf;
-use broadcast_core::error::{FieldOverflow, InvalidValue};
+use broadcast_core::error::InvalidValue;
 
 use crate::error::{Error, Result};
 use crate::rbsp::escape;
+
+/// `se(v)` code number factor: `2 * |value|` (H.264 §9.1.1 Table 9-3).
+const SE_CODE_FACTOR: u64 = 2;
 
 /// The `more_rbsp_data()` test (H.264 §7.2, H.265 §7.2, H.266 §7.2) over the
 /// bits of an unescaped RBSP: more data follows when the bits after the
 /// current position are not just the trailing `rbsp_stop_one_bit` and the
 /// zero bits that align it.
 pub(crate) fn more_rbsp_data(bits: &[u8], bit_pos: usize) -> bool {
-    let total = bits.len() * (u8::BITS as usize);
-    if bit_pos >= total {
-        return false;
-    }
-    let stop = total - 1;
-    let Some(byte) = bits.get(stop / (u8::BITS as usize)) else {
-        return false;
-    };
-    let shift = (u8::BITS as usize) - 1 - stop % (u8::BITS as usize);
-    if byte & (1u8 << shift) == 0 {
-        return true;
-    }
-    stop > bit_pos
+    // `rbsp_stop_one_bit` is the last bit equal to 1 of the RBSP (it is
+    // followed only by zero bits up to the end): more data follows when a 1
+    // bit lies after the current position other than that last one.
+    let last_one = bits
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, &b)| {
+            (b != 0).then(|| {
+                i * (u8::BITS as usize) + (u8::BITS as usize - 1 - b.trailing_zeros() as usize)
+            })
+        })
+        .unwrap_or(0);
+    last_one > bit_pos
 }
 
 /// A writer over the bits of one RBSP.
@@ -98,14 +102,13 @@ impl RbspWriter {
 
     /// `ue(v)`.
     pub(crate) fn ue(&mut self, value: u64, what: &'static str) -> Result<()> {
-        if value == u64::MAX {
-            return Err(Error::FieldOverflow(FieldOverflow::new(
+        let Some(code) = value.checked_add(1) else {
+            return Err(Error::InvalidValue(InvalidValue::new(
                 what,
                 value,
-                u64::MAX - 1,
+                "a ue(v) codeNum of 2^64-1 is outside the Exp-Golomb code (ITU-T H.264 §9.1)",
             )));
-        }
-        let code = value + 1;
+        };
         let len = u64::BITS - code.leading_zeros();
         let suffix = len
             .checked_sub(1)
@@ -123,12 +126,12 @@ impl RbspWriter {
             0
         } else if value > 0 {
             magnitude
-                .checked_mul(2)
+                .checked_mul(SE_CODE_FACTOR)
                 .and_then(|v| v.checked_sub(1))
                 .ok_or(Error::InvalidInput("se value out of range"))?
         } else {
             magnitude
-                .checked_mul(2)
+                .checked_mul(SE_CODE_FACTOR)
                 .ok_or(Error::InvalidInput("se value out of range"))?
         };
         self.ue(code, what)
@@ -140,6 +143,15 @@ impl RbspWriter {
             .write_bool(true, "rbsp_stop_one_bit")
             .map_err(Self::bit_error)?;
         self.bits.align_to_byte();
+        Ok(())
+    }
+
+    /// Whole zero bytes after `rbsp_trailing_bits()`, as some encoders pad a
+    /// NAL unit with (kept so a rewrite is byte-identical).
+    pub(crate) fn trailing_zero_bytes(&mut self, count: u8) -> Result<()> {
+        for _ in 0..count {
+            self.byte(0, "trailing_zero_byte")?;
+        }
         Ok(())
     }
 

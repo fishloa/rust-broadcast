@@ -17,6 +17,32 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
+/// Number of reference picture lists: list 0 and list 1 (§7.3.9).
+const NUM_REF_LISTS: usize = 2;
+/// Chroma components Cb and Cr (§7.3.8).
+const NUM_CHROMA_COMPONENTS: usize = 2;
+/// Offset of `log2_max_pic_order_cnt_lsb_minus4` to `MaxPicOrderCntLsb` width (§7.4.3.2.1).
+const POC_LSB_MINUS4_OFFSET: u8 = 4;
+/// Largest VCL `nal_unit_type` (H.266 Table 5: VCL types are 0..=11).
+const LAST_VCL_NAL_TYPE: u8 = 11;
+/// A single reference list (P slice) (§7.3.7).
+const COUNT_SINGLE: usize = 1;
+/// `nuh_layer_id` mask of the first header byte (§7.3.1.2).
+const LAYER_ID_MASK: u8 = 0x3F;
+/// `nal_unit_type` shift in the second header byte (§7.3.1.2).
+const NAL_TYPE_SHIFT: u8 = 3;
+/// `nal_unit_type` mask after the shift (§7.3.1.2).
+const NAL_TYPE_MASK: u8 = 0x1F;
+/// Bits in a byte.
+const BITS_PER_BYTE: usize = 8;
+
+// Field widths of the syntax elements, as their descriptors state.
+const PH_EXTENSION_DATA_BYTE_BITS: usize = 8;
+const PH_LMCS_APS_ID_BITS: usize = 2;
+const PH_SCALING_LIST_APS_ID_BITS: usize = 3;
+const SH_SLICE_HEADER_EXTENSION_DATA_BYTE_BITS: usize = 8;
+const SH_TS_RESIDUAL_CODING_RICE_IDX_MINUS1_BITS: usize = 3;
+
 /// `nal_unit_type` of a picture header NAL unit (H.266 Table 5).
 const PH_NAL_TYPE: u8 = 19;
 /// `nal_unit_type` of an IDR_W_RADL slice header NAL unit (H.266 Table 5).
@@ -117,7 +143,7 @@ pub struct VvcPictureHeader {
 /// header, one entry per list index that carries syntax.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VvcRefPicLists {
-    pub(crate) lists: [VvcRefPicList; 2],
+    pub(crate) lists: [VvcRefPicList; NUM_REF_LISTS],
 }
 
 /// One list of `ref_pic_lists()`.
@@ -156,8 +182,8 @@ pub struct VvcWeightFlags {
     pub(crate) chroma_weight_flag: bool,
     pub(crate) delta_luma_weight: i64,
     pub(crate) luma_offset: i64,
-    pub(crate) delta_chroma_weight: [i64; 2],
-    pub(crate) delta_chroma_offset: [i64; 2],
+    pub(crate) delta_chroma_weight: [i64; NUM_CHROMA_COMPONENTS],
+    pub(crate) delta_chroma_offset: [i64; NUM_CHROMA_COMPONENTS],
 }
 
 impl VvcPictureHeader {
@@ -216,7 +242,7 @@ impl VvcPictureHeader {
         }
         ph.ph_pic_parameter_set_id = pps_id as u8;
         ph.ph_pic_order_cnt_lsb = r.read_bits(
-            usize::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4 + 4),
+            usize::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4 + POC_LSB_MINUS4_OFFSET),
             "ph_pic_order_cnt_lsb",
         )? as u32;
         if ph.ph_gdr_pic_flag {
@@ -243,7 +269,7 @@ impl VvcPictureHeader {
         if sps.sps_lmcs_enabled_flag {
             ph.ph_lmcs_enabled_flag = r.read_flag("ph_lmcs_enabled_flag")?;
             if ph.ph_lmcs_enabled_flag {
-                ph.ph_lmcs_aps_id = r.read_bits(2, "ph_lmcs_aps_id")? as u8;
+                ph.ph_lmcs_aps_id = r.read_bits(PH_LMCS_APS_ID_BITS, "ph_lmcs_aps_id")? as u8;
                 if sps.sps_chroma_format_idc != 0 {
                     ph.ph_chroma_residual_scale_flag =
                         r.read_flag("ph_chroma_residual_scale_flag")?;
@@ -254,7 +280,8 @@ impl VvcPictureHeader {
             ph.ph_explicit_scaling_list_enabled_flag =
                 r.read_flag("ph_explicit_scaling_list_enabled_flag")?;
             if ph.ph_explicit_scaling_list_enabled_flag {
-                ph.ph_scaling_list_aps_id = r.read_bits(3, "ph_scaling_list_aps_id")? as u8;
+                ph.ph_scaling_list_aps_id =
+                    r.read_bits(PH_SCALING_LIST_APS_ID_BITS, "ph_scaling_list_aps_id")? as u8;
             }
         }
         if sps.sps_virtual_boundaries_enabled_flag && !sps.sps_virtual_boundaries_present_flag {
@@ -294,8 +321,9 @@ impl VvcPictureHeader {
         if pps.pps_picture_header_extension_present_flag {
             ph.ph_extension_length = read_ue_u32(r, "ph_extension_length")?;
             for _ in 0..ph.ph_extension_length {
-                ph.ph_extension_data_byte
-                    .push(r.read_bits(8, "ph_extension_data_byte")? as u8);
+                ph.ph_extension_data_byte.push(
+                    r.read_bits(PH_EXTENSION_DATA_BYTE_BITS, "ph_extension_data_byte")? as u8,
+                );
             }
         }
         Ok(ph)
@@ -562,7 +590,9 @@ impl VvcRefPicLists {
                 let mut ltrp = VvcLtrpInHeader::default();
                 if rpl.ltrp_in_header_flag {
                     ltrp.poc_lsb_lt = r.read_bits(
-                        usize::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4 + 4),
+                        usize::from(
+                            sps.sps_log2_max_pic_order_cnt_lsb_minus4 + POC_LSB_MINUS4_OFFSET,
+                        ),
                         "poc_lsb_lt",
                     )? as u8;
                 }
@@ -611,7 +641,7 @@ impl VvcPredWeightTable {
         sps: &VvcSequenceParameterSet,
         rpl: Option<&VvcRefPicLists>,
         pps: &VvcPps,
-        num_ref_idx_active: &[u64; 2],
+        num_ref_idx_active: &[u64; NUM_REF_LISTS],
     ) -> Result<()> {
         let chroma = sps.sps_chroma_format_idc != 0;
         self.luma_log2_weight_denom = read_ue_u32(r, "luma_log2_weight_denom")?;
@@ -703,7 +733,7 @@ pub struct VvcSliceHeader {
     pub(crate) sh_explicit_scaling_list_used_flag: bool,
     pub(crate) sh_rpl: Option<VvcRefPicLists>,
     pub(crate) sh_num_ref_idx_active_override_flag: bool,
-    pub(crate) sh_num_ref_idx_active_minus1: [u32; 2],
+    pub(crate) sh_num_ref_idx_active_minus1: [u32; NUM_REF_LISTS],
     pub(crate) sh_cabac_init_flag: bool,
     pub(crate) sh_collocated_from_l0_flag: bool,
     pub(crate) sh_collocated_ref_idx: u32,
@@ -773,7 +803,7 @@ impl VvcSliceHeader {
         ph: Option<&VvcPictureHeader>,
     ) -> Result<Self> {
         let (body, nal_type) = split_nal(nal, "VVC slice NAL header")?;
-        if nal_type > 11 {
+        if nal_type > LAST_VCL_NAL_TYPE {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "nal_unit_type",
                 u64::from(nal_type),
@@ -893,7 +923,11 @@ impl VvcSliceHeader {
             sh.sh_num_ref_idx_active_override_flag =
                 r.read_flag("sh_num_ref_idx_active_override_flag")?;
             if sh.sh_num_ref_idx_active_override_flag {
-                let count = if slice_type == SLICE_TYPE_B { 2 } else { 1 };
+                let count = if slice_type == SLICE_TYPE_B {
+                    NUM_REF_LISTS
+                } else {
+                    COUNT_SINGLE
+                };
                 for i in 0..count {
                     let entries = if i == 0 { rpl0 } else { rpl1 };
                     if entries > 1 {
@@ -903,7 +937,7 @@ impl VvcSliceHeader {
                 }
             }
         }
-        let mut num_ref_idx_active = [0u64; 2];
+        let mut num_ref_idx_active = [0u64; NUM_REF_LISTS];
         let rpl_entries = [rpl0, rpl1];
         for (i, active) in num_ref_idx_active.iter_mut().enumerate() {
             if slice_type == SLICE_TYPE_B || (slice_type == SLICE_TYPE_P && i == 0) {
@@ -1000,8 +1034,10 @@ impl VvcSliceHeader {
             .as_ref()
             .is_some_and(|ext| ext.sps_ts_residual_coding_rice_present_in_sh_flag);
         if !sh.sh_ts_residual_coding_disabled_flag && rice_present {
-            sh.sh_ts_residual_coding_rice_idx_minus1 =
-                r.read_bits(3, "sh_ts_residual_coding_rice_idx_minus1")? as u8;
+            sh.sh_ts_residual_coding_rice_idx_minus1 = r.read_bits(
+                SH_TS_RESIDUAL_CODING_RICE_IDX_MINUS1_BITS,
+                "sh_ts_residual_coding_rice_idx_minus1",
+            )? as u8;
         }
         let reverse_present = sps
             .sps_range_extension
@@ -1014,8 +1050,10 @@ impl VvcSliceHeader {
             let len = read_ue_u32(r, "sh_slice_header_extension_length")?;
             sh.sh_slice_header_extension_length = Some(len);
             for _ in 0..len {
-                sh.sh_slice_header_extension_data_byte
-                    .push(r.read_bits(8, "sh_slice_header_extension_data_byte")? as u8);
+                sh.sh_slice_header_extension_data_byte.push(r.read_bits(
+                    SH_SLICE_HEADER_EXTENSION_DATA_BYTE_BITS,
+                    "sh_slice_header_extension_data_byte",
+                )? as u8);
             }
         }
         let num_entry_points = entry_point_count(r, sps, pps, ph, &sh, &derived, nal_type)?;
@@ -1116,12 +1154,12 @@ pub fn vvc_slice_header_len(
             "VVC slice NAL header",
         )));
     }
-    let layer_id = nal[0] & 0x3F;
+    let layer_id = nal[0] & LAYER_ID_MASK;
     if layer_id != 0 {
         return Err(Error::Unsupported("VVC slice of a non-base layer"));
     }
-    let nal_type = (nal[1] >> 3) & 0x1F;
-    if nal_type > 11 {
+    let nal_type = (nal[1] >> NAL_TYPE_SHIFT) & NAL_TYPE_MASK;
+    if nal_type > LAST_VCL_NAL_TYPE {
         return Err(Error::Unsupported(
             "VVC NAL unit type is not a VCL NAL unit",
         ));
@@ -1133,9 +1171,10 @@ pub fn vvc_slice_header_len(
     let parsed = VvcSliceHeader::parse_reader(&mut r, nal_type, sps, pps, ph);
     r.release_into(scratch);
     let (_, header_bits, _) = parsed?;
-    let escaped = crate::rbsp::escaped_len_of_rbsp_prefix(body, header_bits.div_ceil(8)).ok_or(
-        Error::InvalidInput("slice header bytes outside the unescaped window"),
-    )?;
+    let escaped =
+        crate::rbsp::escaped_len_of_rbsp_prefix(body, header_bits.div_ceil(BITS_PER_BYTE)).ok_or(
+            Error::InvalidInput("slice header bytes outside the unescaped window"),
+        )?;
     Ok(VvcSliceHeaderLen {
         rbsp_bits: header_bits,
         nal_bytes: start + escaped,

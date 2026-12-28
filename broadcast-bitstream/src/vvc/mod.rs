@@ -33,6 +33,10 @@ use crate::id_table::IdTable;
 use crate::nal::{HEVC_NAL_HEADER_LEN, NalCodec, nal_unit_type};
 use alloc::vec::Vec;
 
+// Field widths of the syntax elements, as their descriptors state.
+const PPS_PIC_PARAMETER_SET_ID_BITS: usize = 6;
+const PPS_SEQ_PARAMETER_SET_ID_BITS: usize = 4;
+
 /// The SPS, PPS and picture headers a VVC stream has shown, by id, for
 /// locating slice headers: feed it every NAL unit of the stream with
 /// [`observe_nal`](Self::observe_nal) and ask
@@ -153,8 +157,12 @@ fn peek_vvc_pps_fields(nal: &[u8]) -> Option<(u64, u64)> {
         "VVC PPS",
     )
     .ok()?;
-    let pps_id = r.read_bits(6, "pps_pic_parameter_set_id").ok()?;
-    let sps_id = r.read_bits(4, "pps_seq_parameter_set_id").ok()?;
+    let pps_id = r
+        .read_bits(PPS_PIC_PARAMETER_SET_ID_BITS, "pps_pic_parameter_set_id")
+        .ok()?;
+    let sps_id = r
+        .read_bits(PPS_SEQ_PARAMETER_SET_ID_BITS, "pps_seq_parameter_set_id")
+        .ok()?;
     Some((pps_id, sps_id))
 }
 

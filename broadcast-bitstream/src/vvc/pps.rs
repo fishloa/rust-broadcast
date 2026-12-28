@@ -9,6 +9,14 @@ use crate::ps_writer::RbspWriter;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 
+/// Number of reference picture lists (list 0 and list 1) (§7.3.2.5).
+const NUM_REF_LISTS: usize = 2;
+
+// Field widths of the syntax elements, as their descriptors state.
+const PPS_LOG2_CTU_SIZE_MINUS5_BITS: usize = 2;
+const PPS_PIC_PARAMETER_SET_ID_BITS: usize = 6;
+const PPS_SEQ_PARAMETER_SET_ID_BITS: usize = 4;
+
 /// `nal_unit_type` of a PPS NAL unit (H.266 Table 5).
 const PPS_NAL_TYPE: u8 = 16;
 
@@ -51,7 +59,7 @@ pub struct VvcPps {
     pub(crate) pps_slices: Vec<VvcSliceLayout>,
     pub(crate) pps_loop_filter_across_slices_enabled_flag: bool,
     pub(crate) pps_cabac_init_present_flag: bool,
-    pub(crate) pps_num_ref_idx_default_active_minus1: [u32; 2],
+    pub(crate) pps_num_ref_idx_default_active_minus1: [u32; NUM_REF_LISTS],
     pub(crate) pps_rpl1_idx_present_flag: bool,
     pub(crate) pps_weighted_pred_flag: bool,
     pub(crate) pps_weighted_bipred_flag: bool,
@@ -280,8 +288,12 @@ impl VvcPps {
 impl VvcPps {
     fn parse_reader(r: &mut BitReader, sps: &VvcSequenceParameterSet) -> Result<Self> {
         let mut out = Self {
-            pps_pic_parameter_set_id: r.read_bits(6, "pps_pic_parameter_set_id")? as u8,
-            pps_seq_parameter_set_id: r.read_bits(4, "pps_seq_parameter_set_id")? as u8,
+            pps_pic_parameter_set_id: r
+                .read_bits(PPS_PIC_PARAMETER_SET_ID_BITS, "pps_pic_parameter_set_id")?
+                as u8,
+            pps_seq_parameter_set_id: r
+                .read_bits(PPS_SEQ_PARAMETER_SET_ID_BITS, "pps_seq_parameter_set_id")?
+                as u8,
             pps_mixed_nalu_types_in_pic_flag: r.read_flag("pps_mixed_nalu_types_in_pic_flag")?,
             pps_pic_width_in_luma_samples: read_ue_u32(r, "pps_pic_width_in_luma_samples")?,
             pps_pic_height_in_luma_samples: read_ue_u32(r, "pps_pic_height_in_luma_samples")?,
@@ -321,7 +333,8 @@ impl VvcPps {
         let mut single_slice_per_subpic = false;
         let mut num_slices_in_pic_minus1 = 0u32;
         if !out.pps_no_pic_partition_flag {
-            out.pps_log2_ctu_size_minus5 = r.read_bits(2, "pps_log2_ctu_size_minus5")? as u8;
+            out.pps_log2_ctu_size_minus5 =
+                r.read_bits(PPS_LOG2_CTU_SIZE_MINUS5_BITS, "pps_log2_ctu_size_minus5")? as u8;
             out.pps_num_exp_tile_columns_minus1 =
                 read_ue_u32(r, "pps_num_exp_tile_columns_minus1")?;
             out.pps_num_exp_tile_rows_minus1 = read_ue_u32(r, "pps_num_exp_tile_rows_minus1")?;
@@ -556,12 +569,12 @@ impl VvcPps {
     fn write(&self, w: &mut RbspWriter, sps: &VvcSequenceParameterSet) -> Result<()> {
         w.bits(
             u64::from(self.pps_pic_parameter_set_id),
-            6,
+            PPS_PIC_PARAMETER_SET_ID_BITS as u32,
             "pps_pic_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.pps_seq_parameter_set_id),
-            4,
+            PPS_SEQ_PARAMETER_SET_ID_BITS as u32,
             "pps_seq_parameter_set_id",
         )?;
         w.flag(
@@ -655,7 +668,7 @@ impl VvcPps {
         if !self.pps_no_pic_partition_flag {
             w.bits(
                 u64::from(self.pps_log2_ctu_size_minus5),
-                2,
+                PPS_LOG2_CTU_SIZE_MINUS5_BITS as u32,
                 "pps_log2_ctu_size_minus5",
             )?;
             w.ue(
@@ -1280,4 +1293,42 @@ fn all_ctbs(pic_width_in_ctbs_y: u64, cols: &[u64], rows: &[u64]) -> Vec<u64> {
         }
     }
     out
+}
+
+impl VvcPps {
+    /// `pps_pic_width_in_luma_samples`.
+    pub fn pps_pic_width_in_luma_samples(&self) -> u32 {
+        self.pps_pic_width_in_luma_samples
+    }
+
+    /// The same PPS with `pps_pic_width_in_luma_samples` set.
+    #[must_use]
+    pub fn with_pps_pic_width_in_luma_samples(mut self, width: u32) -> Self {
+        self.pps_pic_width_in_luma_samples = width;
+        self
+    }
+
+    /// `pps_pic_height_in_luma_samples`.
+    pub fn pps_pic_height_in_luma_samples(&self) -> u32 {
+        self.pps_pic_height_in_luma_samples
+    }
+
+    /// The same PPS with `pps_pic_height_in_luma_samples` set.
+    #[must_use]
+    pub fn with_pps_pic_height_in_luma_samples(mut self, height: u32) -> Self {
+        self.pps_pic_height_in_luma_samples = height;
+        self
+    }
+
+    /// `pps_init_qp_minus26`.
+    pub fn pps_init_qp_minus26(&self) -> i64 {
+        self.pps_init_qp_minus26
+    }
+
+    /// The same PPS with `pps_init_qp_minus26` set.
+    #[must_use]
+    pub fn with_pps_init_qp_minus26(mut self, qp: i64) -> Self {
+        self.pps_init_qp_minus26 = qp;
+        self
+    }
 }

@@ -406,156 +406,91 @@ pub(crate) fn peek_avc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
     u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
 }
 
-fn skip_avc_scaling_matrix(r: &mut BitReader, chroma_format_idc: u8) -> Result<()> {
-    let list_count = if chroma_format_idc != CHROMA_FORMAT_IDC_MAX {
-        SCALING_LIST_COUNT
-    } else {
-        SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE
-    };
-    for index in 0..list_count {
-        if !r.read_flag("seq_scaling_list_present_flag[i]")? {
-            continue;
-        }
-        let size: usize = if index < SCALING_LIST_LARGE_START_INDEX {
-            SCALING_LIST_SMALL_LEN
-        } else {
-            SCALING_LIST_LEN
-        };
-        let mut last_scale: i64 = DEFAULT_SCALING_VALUE;
-        let mut next_scale: i64 = DEFAULT_SCALING_VALUE;
-        for _ in 0..size {
-            if next_scale != 0 {
-                let delta_scale = r.read_se("delta_scale")?;
-                next_scale = (last_scale + delta_scale + SCALING_MODULUS) % SCALING_MODULUS;
-            }
-            if next_scale != 0 {
-                last_scale = next_scale;
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(feature = "h264")]
-fn read_avc_high_profile_fields(r: &mut BitReader) -> Result<(u8, bool, u8, u8)> {
+pub(super) fn decode_avc_sps_inner(
+    sps_bytes: &[u8],
+) -> Result<(
+    AvcSpsInfo,
+    AvcSliceSps,
+    SpsDisplayFacts,
+    Option<AvcVuiTiming>,
+    AvcReorderDepth,
+)> {
+    // The SPS is read by [`crate::avc_params::AvcSequenceParameterSet`], the
+    // same model the writer serializes; the facts below are derived from it.
+    let model = crate::avc_params::AvcSequenceParameterSet::parse(sps_bytes)?;
+    let profile_idc = model.profile_idc;
+    let constraint_flags = model.constraint_flags;
+    let level_idc = model.level_idc;
+
+    // §7.4.2.1: the facts decoder keeps its bounds on the fields it exposes.
     let chroma_format_idc = ue_to_u8(
-        r.read_ue("chroma_format_idc")?,
+        u64::from(model.chroma_format_idc),
         u64::from(CHROMA_FORMAT_IDC_MAX),
         "chroma_format_idc",
     )?;
-    let separate_colour_plane = if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
-        r.read_flag("separate_colour_plane_flag")?
-    } else {
-        false
-    };
     let bit_depth_luma = ue_bit_depth(
-        r.read_ue("bit_depth_luma_minus8")?,
+        u64::from(model.bit_depth_luma_minus8),
         H264_BIT_DEPTH_MINUS8_MAX,
         "bit_depth_luma_minus8",
     )?;
     let bit_depth_chroma = ue_bit_depth(
-        r.read_ue("bit_depth_chroma_minus8")?,
+        u64::from(model.bit_depth_chroma_minus8),
         H264_BIT_DEPTH_MINUS8_MAX,
         "bit_depth_chroma_minus8",
     )?;
-    let _ = r.read_flag("qpprime_y_zero_transform_bypass_flag")?;
-    if r.read_flag("seq_scaling_matrix_present_flag")? {
-        skip_avc_scaling_matrix(r, chroma_format_idc)?;
+    if model.num_ref_frames_in_pic_order_cnt_cycle > u64::from(u8::MAX) as u32 {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "num_ref_frames_in_pic_order_cnt_cycle",
+            u64::from(model.num_ref_frames_in_pic_order_cnt_cycle),
+            "out of range 0..=255 (H.264 §7.4.2.1)",
+        )));
     }
-    Ok((
-        chroma_format_idc,
-        separate_colour_plane,
-        bit_depth_luma,
-        bit_depth_chroma,
-    ))
-}
+    let separate_colour_plane = model.separate_colour_plane_flag;
 
-fn read_avc_poc_params(r: &mut BitReader) -> Result<(u64, u8, bool)> {
-    let pic_order_cnt_type = r.read_ue("pic_order_cnt_type")?;
-    if pic_order_cnt_type == 0 {
-        let lsb = r
-            .read_ue("log2_max_pic_order_cnt_lsb_minus4")?
-            .min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
-            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8;
-        return Ok((pic_order_cnt_type, lsb, false));
-    }
-    if pic_order_cnt_type == 1 {
-        let delta = r.read_flag("delta_pic_order_always_zero_flag")?;
-        let _ = r.read_se("offset_for_non_ref_pic")?;
-        let _ = r.read_se("offset_for_top_to_bottom_field")?;
-        let count = r.read_ue("num_ref_frames_in_pic_order_cnt_cycle")?;
-        if count > u64::from(u8::MAX) {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "num_ref_frames_in_pic_order_cnt_cycle",
-                count,
-                "out of range 0..=255 (H.264 §7.4.2.1)",
-            )));
-        }
-        for _ in 0..count {
-            let _ = r.read_se("offset_for_ref_frame[i]")?;
-        }
-        return Ok((pic_order_cnt_type, 0, delta));
-    }
-    Ok((pic_order_cnt_type, 0, false))
-}
-
-struct AvcGeometry {
-    coded_width: u64,
-    coded_height: u64,
-    width: u64,
-    height: u64,
-    output_rect: PictureRect,
-    chroma_array_type: u8,
-    frame_mbs_only: bool,
-    mb_adaptive_frame_field: bool,
-    pic_size_in_map_units: u64,
-}
-
-fn read_avc_geometry(
-    r: &mut BitReader,
-    separate_colour_plane: bool,
-    chroma_format_idc: u8,
-) -> Result<AvcGeometry> {
-    let _ = r.read_ue("max_num_ref_frames")?;
-    let _ = r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
-    let pic_width_in_mbs = r.read_ue("pic_width_in_mbs_minus1")? + 1;
-    let pic_height_in_map_units = r.read_ue("pic_height_in_map_units_minus1")? + 1;
-    let frame_mbs_only = r.read_flag("frame_mbs_only_flag")?;
-    let mb_adaptive_frame_field = if frame_mbs_only {
-        false
+    // log2_max_frame_num_minus4 is 0..=12 (clamped, not rejected).
+    let log2_max_frame_num_minus4 =
+        u64::from(model.log2_max_frame_num_minus4).min(LOG2_MAX_FRAME_NUM_MINUS4_MAX) as u8;
+    let log2_max_frame_num = log2_max_frame_num_minus4 + LOG2_MAX_FRAME_NUM_MINUS4_OFFSET;
+    let pic_order_cnt_type = model.pic_order_cnt_type as u64;
+    let log2_max_poc_lsb = if pic_order_cnt_type == 0 {
+        u64::from(model.log2_max_pic_order_cnt_lsb_minus4).min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
+            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8
     } else {
-        r.read_flag("mb_adaptive_frame_field_flag")?
+        0
     };
-    let _ = r.read_flag("direct_8x8_inference_flag")?;
-    let frame_cropping = r.read_flag("frame_cropping_flag")?;
-    let (crop_left, crop_right, crop_top, crop_bottom) = if frame_cropping {
-        (
-            r.read_ue("frame_crop_left_offset")?,
-            r.read_ue("frame_crop_right_offset")?,
-            r.read_ue("frame_crop_top_offset")?,
-            r.read_ue("frame_crop_bottom_offset")?,
-        )
-    } else {
-        (0, 0, 0, 0)
-    };
+    let delta_pic_order_always_zero = model.delta_pic_order_always_zero_flag;
+    let frame_mbs_only = model.frame_mbs_only_flag;
+    let pic_width_in_mbs = u64::from(model.pic_width_in_mbs_minus1) + 1;
+    let pic_height_in_map_units = u64::from(model.pic_height_in_map_units_minus1) + 1;
     let frame_height_in_mbs =
-        (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64) * pic_height_in_map_units;
+        (FRAME_MBS_ONLY_FACTOR - u64::from(frame_mbs_only)) * pic_height_in_map_units;
     let chroma_array_type = if separate_colour_plane {
         0
     } else {
         chroma_format_idc
     };
     let (crop_unit_x, crop_unit_y) = if chroma_array_type == 0 {
-        (1u64, FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64)
+        (1u64, FRAME_MBS_ONLY_FACTOR - u64::from(frame_mbs_only))
     } else {
         (
             u64::from(sub_width_c(chroma_format_idc)),
             u64::from(sub_height_c(chroma_format_idc))
-                * (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64),
+                * (FRAME_MBS_ONLY_FACTOR - u64::from(frame_mbs_only)),
         )
     };
     let coded_width = pic_width_in_mbs * AVC_MB_SIZE;
     let coded_height = frame_height_in_mbs * AVC_MB_SIZE;
+    let (crop_left, crop_right, crop_top, crop_bottom) = if model.frame_cropping_flag {
+        (
+            u64::from(model.frame_crop_left_offset),
+            u64::from(model.frame_crop_right_offset),
+            u64::from(model.frame_crop_top_offset),
+            u64::from(model.frame_crop_bottom_offset),
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
     let total_h = crop_unit_x.saturating_mul(crop_left.saturating_add(crop_right));
     let total_v = crop_unit_y.saturating_mul(crop_top.saturating_add(crop_bottom));
     let output_rect = crop_rect(
@@ -571,89 +506,39 @@ fn read_avc_geometry(
             u32::try_from(coded_height).unwrap_or(u32::MAX),
         )
     });
-    Ok(AvcGeometry {
-        coded_width,
-        coded_height,
-        width: coded_width.saturating_sub(total_h),
-        height: coded_height.saturating_sub(total_v),
-        output_rect,
-        chroma_array_type,
-        frame_mbs_only,
-        mb_adaptive_frame_field,
-        pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
-    })
-}
 
-#[cfg(feature = "h264")]
-pub(super) fn decode_avc_sps_inner(
-    sps_bytes: &[u8],
-) -> Result<(
-    AvcSpsInfo,
-    AvcSliceSps,
-    SpsDisplayFacts,
-    Option<AvcVuiTiming>,
-    AvcReorderDepth,
-)> {
-    need_in(sps_bytes, AVC_SPS_HEADER_LEN, "H.264 SPS header")?;
-
-    // Byte 0 is the NAL header (nal_ref_idc + nal_unit_type).
-    // Byte 1 is profile_idc.
-    let profile_idc = sps_bytes[1];
-    let constraint_flags = sps_bytes[AVC_SPS_CONSTRAINT_FLAGS_OFFSET];
-    let level_idc = sps_bytes[AVC_SPS_LEVEL_IDC_OFFSET];
-
-    // Unescape the RBSP: starts after level_idc (byte index 3, i.e. sps_bytes[4]).
-    let mut r = BitReader::with_unescape(&sps_bytes[AVC_SPS_HEADER_LEN..], "H.264 SPS")?;
-
-    // seq_parameter_set_id — ue(v)
-    // Saturating (not validated): `decode_avc_sps` never rejected these.
-    let sps_id = r.read_ue("seq_parameter_set_id")?.min(u8::MAX as u64) as u8;
-
-    let (chroma_format_idc, separate_colour_plane, bit_depth_luma, bit_depth_chroma) =
-        if is_high_profile(profile_idc) {
-            read_avc_high_profile_fields(&mut r)?
-        } else {
-            (
-                DEFAULT_CHROMA_FORMAT_IDC,
-                false,
-                DEFAULT_BIT_DEPTH,
-                DEFAULT_BIT_DEPTH,
-            )
-        };
-
-    // log2_max_frame_num_minus4 — ue(v)
-    // §7.4.2.1.1: log2_max_frame_num_minus4 is 0..=12 (clamped, not rejected).
-    let log2_max_frame_num = r
-        .read_ue("log2_max_frame_num_minus4")?
-        .min(LOG2_MAX_FRAME_NUM_MINUS4_MAX) as u8
-        + LOG2_MAX_FRAME_NUM_MINUS4_OFFSET;
-    let (pic_order_cnt_type, log2_max_poc_lsb, delta_pic_order_always_zero) =
-        read_avc_poc_params(&mut r)?;
-    let geometry = read_avc_geometry(&mut r, separate_colour_plane, chroma_format_idc)?;
-    // vui_parameters — ITU-T H.264 §E.1.1.  Walk in syntax order to reach
-    // timing_info; stop reading after timing_info_present_flag.
-    let vui = parse_avc_vui(&mut r);
-    let (num_units_in_tick, time_scale, fps) = vui.timing;
-    let avc_vui_timing = match (vui.timing.0, vui.timing.1) {
+    let vui = model.vui.as_ref().map(avc_vui_facts);
+    let (num_units_in_tick, time_scale, fps) =
+        vui.as_ref().map_or((None, None, None), |v| v.timing);
+    let avc_vui_timing = match (num_units_in_tick, time_scale) {
         (Some(n), Some(ts)) => Some(AvcVuiTiming {
             num_units_in_tick: n,
             time_scale: ts,
-            fixed_frame_rate: vui.fixed_frame_rate,
+            fixed_frame_rate: vui.as_ref().is_some_and(|v| v.fixed_frame_rate),
         }),
         _ => None,
     };
+    let aspect_ratio = vui.as_ref().and_then(|v| v.aspect_ratio);
+    let overscan_appropriate = vui.as_ref().and_then(|v| v.overscan_appropriate);
+    let video_signal = vui.as_ref().and_then(|v| v.video_signal);
+    let hrd = vui.as_ref().and_then(|v| v.hrd.clone());
+    let pic_timing = vui.as_ref().and_then(|v| v.pic_timing);
+    let restriction = vui.as_ref().and_then(|v| v.restriction);
 
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     let display = SpsDisplayFacts {
-        coded_width: clamp_u32(geometry.coded_width),
-        coded_height: clamp_u32(geometry.coded_height),
-        output_rect: geometry.output_rect,
+        coded_width: clamp_u32(coded_width),
+        coded_height: clamp_u32(coded_height),
+        output_rect,
         default_display_rect: None,
-        aspect_ratio: vui.aspect_ratio,
-        overscan_appropriate: vui.overscan_appropriate,
-        video_signal: vui.video_signal,
-        hrd: vui.hrd,
+        aspect_ratio,
+        overscan_appropriate,
+        video_signal,
+        hrd,
     };
+    let width = coded_width.saturating_sub(total_h) as u32;
+    let height = coded_height.saturating_sub(total_v) as u32;
+    let sps_id = model.seq_parameter_set_id.min(u32::from(u8::MAX)) as u8;
 
     Ok((
         build_avc_sps_info(
@@ -664,33 +549,132 @@ pub(super) fn decode_avc_sps_inner(
             separate_colour_plane,
             bit_depth_luma,
             bit_depth_chroma,
-            geometry.frame_mbs_only,
-            geometry.width as u32,
-            geometry.height as u32,
+            frame_mbs_only,
+            width,
+            height,
             (num_units_in_tick, time_scale, fps),
         ),
         AvcSliceSps {
             sps_id,
             separate_colour_plane,
             log2_max_frame_num,
-            pic_order_cnt_type: pic_order_cnt_type.min(u8::MAX as u64) as u8,
+            pic_order_cnt_type: pic_order_cnt_type.min(u64::from(u8::MAX)) as u8,
             log2_max_poc_lsb,
             delta_pic_order_always_zero,
-            frame_mbs_only: geometry.frame_mbs_only,
-            mb_adaptive_frame_field: geometry.mb_adaptive_frame_field,
-            chroma_array_type: geometry.chroma_array_type,
-            pic_size_in_map_units: geometry.pic_size_in_map_units,
-            pic_timing: vui.pic_timing,
+            frame_mbs_only,
+            mb_adaptive_frame_field: model.mb_adaptive_frame_field_flag,
+            chroma_array_type,
+            pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
+            pic_timing,
         },
         display,
         avc_vui_timing,
         AvcReorderDepth {
             profile_idc,
             constraint_flags,
-            max_num_reorder_frames: vui.restriction.map(|(reorder, _)| reorder),
-            max_dec_frame_buffering: vui.restriction.map(|(_, buffering)| buffering),
+            max_num_reorder_frames: restriction.map(|(reorder, _)| reorder),
+            max_dec_frame_buffering: restriction.map(|(_, buffering)| buffering),
         },
     ))
+}
+
+/// The facts of the model's VUI (ITU-T H.264 §E.1.1).
+#[cfg(feature = "h264")]
+fn avc_vui_facts(vui: &crate::avc_params::AvcVui) -> AvcVuiFacts {
+    let aspect_ratio = vui.aspect_ratio_info_present_flag.then(|| {
+        let extended =
+            (vui.aspect_ratio_idc == EXTENDED_SAR_IDC).then_some((vui.sar_width, vui.sar_height));
+        AspectRatioIdc::from_wire(vui.aspect_ratio_idc, extended)
+    });
+    let overscan_appropriate = vui
+        .overscan_info_present_flag
+        .then_some(vui.overscan_appropriate_flag);
+    let video_signal = vui.video_signal_type_present_flag.then(|| {
+        let video_format =
+            VideoFormat::from_wire(vui.video_format).unwrap_or(VideoFormat::Unspecified);
+        let colour = vui.colour_description_present_flag.then(|| {
+            ColourDescription::from_wire(
+                vui.colour_primaries,
+                vui.transfer_characteristics,
+                vui.matrix_coefficients,
+            )
+        });
+        VideoSignalType::new(video_format, vui.video_full_range_flag, colour)
+    });
+    let timing = if vui.timing_info_present_flag {
+        let fps = if vui.num_units_in_tick > 0 {
+            Some(vui.time_scale as f32 / (AVC_TICKS_PER_FRAME * vui.num_units_in_tick as f32))
+        } else {
+            None
+        };
+        (Some(vui.num_units_in_tick), Some(vui.time_scale), fps)
+    } else {
+        (None, None, None)
+    };
+    let timing_fixed = vui.timing_info_present_flag && vui.fixed_frame_rate_flag;
+    let hrd_full = |hrd: &crate::avc_params::AvcHrd| -> ((u8, u8, u8), Vec<CpbSpec>) {
+        let cpbs = hrd
+            .entries
+            .iter()
+            .filter_map(|e| {
+                CpbSpec::from_syntax(
+                    u64::from(e.bit_rate_value_minus1),
+                    u64::from(hrd.bit_rate_scale),
+                    u64::from(e.cpb_size_value_minus1),
+                    u64::from(hrd.cpb_size_scale),
+                    e.cbr_flag,
+                )
+            })
+            .collect();
+        (
+            (
+                hrd.cpb_removal_delay_length_minus1 + 1,
+                hrd.dpb_output_delay_length_minus1 + 1,
+                hrd.time_offset_length,
+            ),
+            cpbs,
+        )
+    };
+    let nal_full = vui.nal_hrd_parameters.as_ref().map(hrd_full);
+    let vcl_full = vui.vcl_hrd_parameters.as_ref().map(hrd_full);
+    let nal_delays = nal_full.as_ref().map(|(d, _)| *d);
+    let vcl_delays = vcl_full.as_ref().map(|(d, _)| *d);
+    let hrd = if nal_full.is_some() || vcl_full.is_some() {
+        Some(crate::hrd::HrdParameters {
+            nal: nal_full.map(|(_, c)| c),
+            vcl: vcl_full.map(|(_, c)| c),
+        })
+    } else {
+        None
+    };
+    let pic_timing = if vui.pic_struct_present_flag {
+        match (nal_delays, vcl_delays) {
+            (Some(a), Some(b)) if a != b => None,
+            (Some(a), _) | (None, Some(a)) => Some(AvcPicTimingLayout {
+                delay_bits: Some((a.0, a.1)),
+                time_offset_length: a.2,
+            }),
+            (None, None) => Some(AvcPicTimingLayout {
+                delay_bits: None,
+                time_offset_length: AVC_INFERRED_TIME_OFFSET_LENGTH,
+            }),
+        }
+    } else {
+        None
+    };
+    let restriction = vui
+        .bitstream_restriction_flag
+        .then_some((vui.max_num_reorder_frames, vui.max_dec_frame_buffering));
+    AvcVuiFacts {
+        aspect_ratio,
+        overscan_appropriate,
+        video_signal,
+        timing,
+        fixed_frame_rate: timing_fixed,
+        pic_timing,
+        restriction,
+        hrd,
+    }
 }
 
 /// Luma samples per macroblock side (H.264 §7.4.2.1.1: `PicWidthInMbs * 16`).
@@ -714,149 +698,4 @@ pub(super) struct AvcVuiFacts {
     pic_timing: Option<AvcPicTimingLayout>,
     restriction: Option<(u32, u32)>,
     hrd: Option<crate::hrd::HrdParameters>,
-}
-
-/// Walk the H.264 VUI syntax (ITU-T H.264 §E.1.1) in order through
-/// `pic_struct_present_flag`, collecting the timing info and the `pic_timing`
-/// SEI layout.
-///
-/// Each result stays at its default when VUI is absent or the bit-reader runs
-/// out of data before reaching it (e.g. truncated SPS); a fact read before the
-/// truncation is kept. Errors are swallowed because VUI is optional and its
-/// absence must not prevent the caller from using the already-decoded
-/// mandatory fields.
-#[cfg(feature = "h264")]
-pub(super) fn parse_avc_vui(r: &mut BitReader) -> AvcVuiFacts {
-    let mut facts = AvcVuiFacts::default();
-    let _ = parse_avc_vui_inner(r, &mut facts);
-    facts
-}
-
-/// Bits of `cpb_removal_delay_length_minus1` / `dpb_output_delay_length_minus1`
-/// (H.264 §E.1.2, `u(5)`), and of the other `u(5)` HRD fields.
-#[cfg(feature = "h264")]
-pub(super) const HRD_LENGTH_FIELD_BITS: usize = 5;
-
-/// Walk one H.264 `hrd_parameters()` (§E.1.2); returns
-/// `(cpb_removal_delay_length, dpb_output_delay_length, time_offset_length)` in
-/// bits and the CPBs.
-#[cfg(feature = "h264")]
-pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<((u8, u8, u8), Vec<CpbSpec>)> {
-    let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
-    if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "cpb_cnt_minus1",
-            cpb_cnt_minus1,
-            "out of range 0..=31 (H.264 §E.2.2)",
-        )));
-    }
-    let bit_rate_scale = r.read_bits(U4_BITS, "bit_rate_scale")?;
-    let cpb_size_scale = r.read_bits(U4_BITS, "cpb_size_scale")?;
-    let mut cpbs = Vec::new();
-    for _ in 0..=cpb_cnt_minus1 {
-        let bit_rate_value_minus1 = r.read_ue("bit_rate_value_minus1")?;
-        let cpb_size_value_minus1 = r.read_ue("cpb_size_value_minus1")?;
-        let cbr = r.read_flag("cbr_flag")?;
-        cpbs.extend(CpbSpec::from_syntax(
-            bit_rate_value_minus1,
-            bit_rate_scale,
-            cpb_size_value_minus1,
-            cpb_size_scale,
-            cbr,
-        ));
-    }
-    let _ = r.read_bits(
-        HRD_LENGTH_FIELD_BITS,
-        "initial_cpb_removal_delay_length_minus1",
-    )?;
-    let cpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "cpb_removal_delay_length_minus1")? as u8 + 1;
-    let dpb = r.read_bits(HRD_LENGTH_FIELD_BITS, "dpb_output_delay_length_minus1")? as u8 + 1;
-    let time_offset = r.read_bits(HRD_LENGTH_FIELD_BITS, "time_offset_length")? as u8;
-    Ok(((cpb, dpb, time_offset), cpbs))
-}
-
-#[cfg(feature = "h264")]
-pub(super) fn parse_avc_vui_inner(r: &mut BitReader, facts: &mut AvcVuiFacts) -> Result<()> {
-    // vui_parameters_present_flag  u(1)
-    let vui_present = r.read_flag("vui_parameters_present_flag")?;
-    if !vui_present {
-        return Ok(());
-    }
-
-    read_vui_picture(
-        r,
-        &mut facts.aspect_ratio,
-        &mut facts.overscan_appropriate,
-        &mut facts.video_signal,
-    )?;
-
-    // timing_info_present_flag  u(1)
-    let timing_present = r.read_flag("timing_info_present_flag")?;
-    if timing_present {
-        let num_units = r.read_bits(u32::BITS as usize, "num_units_in_tick")? as u32;
-        let ts = r.read_bits(u32::BITS as usize, "time_scale")? as u32;
-        let fixed = r.read_flag("fixed_frame_rate_flag")?;
-        let fps = if num_units > 0 {
-            Some(ts as f32 / (AVC_TICKS_PER_FRAME * num_units as f32))
-        } else {
-            None
-        };
-        facts.timing = (Some(num_units), Some(ts), fps);
-        facts.fixed_frame_rate = fixed;
-    }
-
-    // nal_hrd_parameters_present_flag / vcl_hrd_parameters_present_flag
-    let nal_full = if r.read_flag("nal_hrd_parameters_present_flag")? {
-        Some(parse_avc_hrd(r)?)
-    } else {
-        None
-    };
-    let vcl_full = if r.read_flag("vcl_hrd_parameters_present_flag")? {
-        Some(parse_avc_hrd(r)?)
-    } else {
-        None
-    };
-    let nal_hrd = nal_full.as_ref().map(|(delays, _)| *delays);
-    let vcl_hrd = vcl_full.as_ref().map(|(delays, _)| *delays);
-    if nal_full.is_some() || vcl_full.is_some() {
-        facts.hrd = Some(crate::hrd::HrdParameters {
-            nal: nal_full.map(|(_, cpbs)| cpbs),
-            vcl: vcl_full.map(|(_, cpbs)| cpbs),
-        });
-    }
-    if nal_hrd.is_some() || vcl_hrd.is_some() {
-        let _ = r.read_flag("low_delay_hrd_flag")?;
-    }
-    let pic_struct_present = r.read_flag("pic_struct_present_flag")?;
-    if pic_struct_present {
-        // CpbDpbDelaysPresentFlag (§E.2.1) is 1 when either HRD is present.
-        // When both are, the spec does not say which one sizes the SEI fields;
-        // read pic_struct only if they agree.
-        facts.pic_timing = match (nal_hrd, vcl_hrd) {
-            (Some(a), Some(b)) if a != b => None,
-            (Some(a), _) | (None, Some(a)) => {
-                let (cpb, dpb, time_offset) = a;
-                Some(AvcPicTimingLayout {
-                    delay_bits: Some((cpb, dpb)),
-                    time_offset_length: time_offset,
-                })
-            }
-            (None, None) => Some(AvcPicTimingLayout {
-                delay_bits: None,
-                time_offset_length: AVC_INFERRED_TIME_OFFSET_LENGTH,
-            }),
-        };
-    }
-    if r.read_flag("bitstream_restriction_flag")? {
-        let _ = r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
-        let _ = r.read_ue("max_bytes_per_pic_denom")?;
-        let _ = r.read_ue("max_bits_per_mb_denom")?;
-        let _ = r.read_ue("log2_max_mv_length_horizontal")?;
-        let _ = r.read_ue("log2_max_mv_length_vertical")?;
-        let reorder = r.read_ue("max_num_reorder_frames")?;
-        let buffering = r.read_ue("max_dec_frame_buffering")?;
-        let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-        facts.restriction = Some((clamp(reorder), clamp(buffering)));
-    }
-    Ok(())
 }

@@ -15,6 +15,80 @@ use crate::ps_writer::RbspWriter;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 
+/// Bit width of `gci_flags` (the low word of the constraint flag bit set).
+const GCI_FLAGS_WORD_BITS: u32 = 64;
+/// Offset of `log2_max_pic_order_cnt_lsb_minus4` to `MaxPicOrderCntLsb` width (§7.4.3.2.1).
+const POC_LSB_MINUS4_OFFSET: u8 = 4;
+/// `vps_ols_mode_idc` 2: explicit output layer sets (§7.3.2.3).
+const OLS_MODE_EXPLICIT: u8 = 2;
+/// Explicit output layer sets: `vps_num_output_layer_sets_minus2 + 2` (§7.3.2.3).
+const OLS_EXPLICIT_EXTRA: usize = 2;
+/// `sps_log2_ctu_size_minus5` bias to `CtbLog2SizeY` (§7.4.3.2.1).
+const CTB_LOG2_BIAS: u32 = 5;
+/// Bits in a byte.
+const BITS_PER_BYTE: usize = 8;
+/// `CtbSizeY` above 32 activates `sps_max_luma_transform_size_64_flag` (§7.3.2.4).
+const LUMA_TRANSFORM_64_CTB_THRESHOLD: u64 = 32;
+/// `sps_num_ref_pic_lists` loops: one when `sps_rpl1_same_as_rpl0_flag`, else two.
+const RPL_LIST_LOOPS_SHARED: usize = 1;
+/// Two `sps_num_ref_pic_lists` loops without `sps_rpl1_same_as_rpl0_flag` (§7.3.2.4).
+const RPL_LIST_LOOPS: usize = 2;
+/// `MaxNumMergeCand >= 2` gates `sps_gpm_enabled_flag` (§7.3.2.4).
+const GPM_MIN_MERGE_CAND: u64 = 2;
+/// `MaxNumMergeCand >= 3` gates `sps_max_num_merge_cand_minus_max_num_gpm_cand` (§7.3.2.4).
+const GPM_MAX_CAND_GUARD: u64 = 3;
+/// `chroma_format_idc` 3 (4:4:4) (Table 7).
+const CHROMA_FORMAT_444: u8 = 3;
+/// `bit_depth_minus8` offset to the bit depth (§7.4.3.2.1).
+const BIT_DEPTH_OFFSET: u8 = 8;
+
+/// QP tables when one table serves all chroma components (§7.3.2.4).
+const QP_TABLES_SHARED: usize = 1;
+/// QP tables with joint CbCr and separate chroma tables (§7.3.2.4).
+const QP_TABLES_WITH_JOINT_CBCR: usize = 3;
+/// QP tables for Cb and Cr without joint CbCr (§7.3.2.4).
+const QP_TABLES_CHROMA: usize = 2;
+
+// Field widths of the syntax elements, as their descriptors state.
+const BIT_RATE_SCALE_BITS: usize = 4;
+const CPB_SIZE_DU_SCALE_BITS: usize = 4;
+const CPB_SIZE_SCALE_BITS: usize = 4;
+const GCI_NUM_ADDITIONAL_BITS_BITS: usize = 8;
+const GENERAL_LEVEL_IDC_BITS: usize = 8;
+const GENERAL_PROFILE_IDC_BITS: usize = 7;
+const GENERAL_SUB_PROFILE_IDC_BITS: usize = 32;
+const GENERAL_SUB_PROFILE_IDC_J_BITS: usize = 32;
+const NUM_UNITS_IN_TICK_BITS: usize = 32;
+const PTL_NUM_SUB_PROFILES_BITS: usize = 8;
+const SPS_CHROMA_FORMAT_IDC_BITS: usize = 2;
+const SPS_EXTENSION_7BITS_BITS: usize = 7;
+const SPS_LOG2_CTU_SIZE_MINUS5_BITS: usize = 2;
+const SPS_LOG2_MAX_PIC_ORDER_CNT_LSB_MINUS4_BITS: usize = 4;
+const SPS_MAX_SUBLAYERS_MINUS1_BITS: usize = 3;
+const SPS_NUM_EXTRA_PH_BYTES_BITS: usize = 2;
+const SPS_NUM_EXTRA_SH_BYTES_BITS: usize = 2;
+const SPS_NUM_LADF_INTERVALS_MINUS2_BITS: usize = 2;
+const SPS_SEQ_PARAMETER_SET_ID_BITS: usize = 4;
+const SPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
+const SUBLAYER_LEVEL_IDC_BITS: usize = 8;
+const SUBLAYER_LEVEL_IDC_I_BITS: usize = 8;
+const TICK_DIVISOR_MINUS2_BITS: usize = 8;
+const TIME_SCALE_BITS: usize = 32;
+const VPS_DPB_MAX_TID_BITS: usize = 3;
+const VPS_HRD_MAX_TID_BITS: usize = 3;
+const VPS_LAYER_ID_BITS: usize = 6;
+const VPS_MAX_LAYERS_MINUS1_BITS: usize = 6;
+const VPS_MAX_SUBLAYERS_MINUS1_BITS: usize = 3;
+const VPS_MAX_TID_IL_REF_PICS_PLUS1_BITS: usize = 3;
+const VPS_NUM_OUTPUT_LAYER_SETS_MINUS2_BITS: usize = 8;
+const VPS_NUM_PTLS_MINUS1_BITS: usize = 8;
+const VPS_OLS_DPB_CHROMA_FORMAT_BITS: usize = 2;
+const VPS_OLS_MODE_IDC_BITS: usize = 2;
+const VPS_OLS_PTL_IDX_BITS: usize = 8;
+const VPS_PTL_MAX_TID_BITS: usize = 3;
+const VPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
+const VUI_PAYLOAD_BITS: usize = 8;
+
 /// H.266 A NAL unit header (`nal_unit_header()`, §7.3.1.2): two bytes.
 pub const VVC_NAL_HEADER_LEN: usize = 2;
 /// `nal_unit_type` shift in the second header byte (§7.3.1.2).
@@ -109,13 +183,13 @@ impl VvcProfileTierLevel {
     ) -> Result<Self> {
         let (general_profile_idc, general_tier_flag) = if profile_tier_present {
             (
-                r.read_bits(7, "general_profile_idc")? as u8,
+                r.read_bits(GENERAL_PROFILE_IDC_BITS, "general_profile_idc")? as u8,
                 r.read_flag("general_tier_flag")?,
             )
         } else {
             (0, false)
         };
-        let general_level_idc = r.read_bits(8, "general_level_idc")? as u8;
+        let general_level_idc = r.read_bits(GENERAL_LEVEL_IDC_BITS, "general_level_idc")? as u8;
         let ptl_frame_only_constraint_flag = r.read_flag("ptl_frame_only_constraint_flag")?;
         let ptl_multilayer_enabled_flag = r.read_flag("ptl_multilayer_enabled_flag")?;
         let mut out = Self {
@@ -139,14 +213,16 @@ impl VvcProfileTierLevel {
         for &present in &out.ptl_sublayer_level_present_flag {
             if present {
                 out.sublayer_level_idc
-                    .push(r.read_bits(8, "sublayer_level_idc[i]")? as u8);
+                    .push(r.read_bits(SUBLAYER_LEVEL_IDC_I_BITS, "sublayer_level_idc[i]")? as u8);
             }
         }
         if profile_tier_present {
-            let count = r.read_bits(8, "ptl_num_sub_profiles")? as u8;
+            let count = r.read_bits(PTL_NUM_SUB_PROFILES_BITS, "ptl_num_sub_profiles")? as u8;
             for _ in 0..count {
-                out.general_sub_profile_idc
-                    .push(r.read_bits(32, "general_sub_profile_idc[j]")? as u32);
+                out.general_sub_profile_idc.push(
+                    r.read_bits(GENERAL_SUB_PROFILE_IDC_J_BITS, "general_sub_profile_idc[j]")?
+                        as u32,
+                );
             }
         }
         Ok(out)
@@ -166,8 +242,8 @@ impl VvcProfileTierLevel {
             }
         }
         out.gci_flags = flags as u64;
-        out.gci_flags_high = (flags >> 64) as u64;
-        let additional = r.read_bits(8, "gci_num_additional_bits")?;
+        out.gci_flags_high = (flags >> GCI_FLAGS_WORD_BITS) as u64;
+        let additional = r.read_bits(GCI_NUM_ADDITIONAL_BITS_BITS, "gci_num_additional_bits")?;
         out.gci_num_additional_bits = additional as u8;
         let extra = if additional > GCI_EXTRA_FLAG_THRESHOLD {
             let mut bits = 0u8;
@@ -208,12 +284,16 @@ impl VvcProfileTierLevel {
         if profile_tier_present {
             w.bits(
                 u64::from(self.general_profile_idc),
-                7,
+                GENERAL_PROFILE_IDC_BITS as u32,
                 "general_profile_idc",
             )?;
             w.flag(self.general_tier_flag, "general_tier_flag")?;
         }
-        w.bits(u64::from(self.general_level_idc), 8, "general_level_idc")?;
+        w.bits(
+            u64::from(self.general_level_idc),
+            GENERAL_LEVEL_IDC_BITS as u32,
+            "general_level_idc",
+        )?;
         w.flag(
             self.ptl_frame_only_constraint_flag,
             "ptl_frame_only_constraint_flag",
@@ -254,7 +334,11 @@ impl VvcProfileTierLevel {
             ));
         }
         for &level in &self.sublayer_level_idc {
-            w.bits(u64::from(level), 8, "sublayer_level_idc")?;
+            w.bits(
+                u64::from(level),
+                SUBLAYER_LEVEL_IDC_BITS as u32,
+                "sublayer_level_idc",
+            )?;
         }
         if profile_tier_present {
             if self.general_sub_profile_idc.len() > usize::from(u8::MAX) {
@@ -266,11 +350,15 @@ impl VvcProfileTierLevel {
             }
             w.bits(
                 self.general_sub_profile_idc.len() as u64,
-                8,
+                PTL_NUM_SUB_PROFILES_BITS as u32,
                 "ptl_num_sub_profiles",
             )?;
             for &idc in &self.general_sub_profile_idc {
-                w.bits(u64::from(idc), 32, "general_sub_profile_idc")?;
+                w.bits(
+                    u64::from(idc),
+                    GENERAL_SUB_PROFILE_IDC_BITS as u32,
+                    "general_sub_profile_idc",
+                )?;
             }
         }
         Ok(())
@@ -282,13 +370,14 @@ impl VvcProfileTierLevel {
             self.gci_zero_alignment(w)?;
             return Ok(());
         }
-        let flags = u128::from(self.gci_flags) | (u128::from(self.gci_flags_high) << 64);
+        let flags =
+            u128::from(self.gci_flags) | (u128::from(self.gci_flags_high) << GCI_FLAGS_WORD_BITS);
         for i in 0..GCI_HEAD_BITS {
             w.flag((flags >> i) & 1 != 0, "general_constraints_info flag")?;
         }
         w.bits(
             u64::from(self.gci_num_additional_bits),
-            8,
+            GCI_NUM_ADDITIONAL_BITS_BITS as u32,
             "gci_num_additional_bits",
         )?;
         let extra = if self.gci_num_additional_bits > GCI_EXTRA_FLAG_THRESHOLD as u8 {
@@ -424,7 +513,9 @@ impl VvcRefPicListStruct {
                     }
                 } else if !ltrp_in_header_flag {
                     entry.rpls_poc_lsb_lt = r.read_bits(
-                        usize::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4 + 4),
+                        usize::from(
+                            sps.sps_log2_max_pic_order_cnt_lsb_minus4 + POC_LSB_MINUS4_OFFSET,
+                        ),
                         "rpls_poc_lsb_lt",
                     )? as u8;
                 }
@@ -441,7 +532,7 @@ impl VvcRefPicListStruct {
             num_ref_entries: num_ref_entries as u16,
             ltrp_in_header_flag,
             entries,
-            poc_lsb_bits: sps.sps_log2_max_pic_order_cnt_lsb_minus4 + 4,
+            poc_lsb_bits: sps.sps_log2_max_pic_order_cnt_lsb_minus4 + POC_LSB_MINUS4_OFFSET,
         })
     }
 
@@ -480,7 +571,9 @@ impl VvcRefPicListStruct {
                 } else if !self.ltrp_in_header_flag {
                     w.dynamic_bits(
                         u64::from(entry.rpls_poc_lsb_lt),
-                        u32::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4 + 4),
+                        u32::from(
+                            sps.sps_log2_max_pic_order_cnt_lsb_minus4 + POC_LSB_MINUS4_OFFSET,
+                        ),
                         "rpls_poc_lsb_lt",
                     )?;
                 }
@@ -520,8 +613,8 @@ pub struct VvcGeneralHrd {
 impl VvcGeneralHrd {
     fn parse(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            num_units_in_tick: r.read_bits(32, "num_units_in_tick")? as u32,
-            time_scale: r.read_bits(32, "time_scale")? as u32,
+            num_units_in_tick: r.read_bits(NUM_UNITS_IN_TICK_BITS, "num_units_in_tick")? as u32,
+            time_scale: r.read_bits(TIME_SCALE_BITS, "time_scale")? as u32,
             ..Self::default()
         };
         out.general_nal_hrd_params_present_flag =
@@ -534,12 +627,14 @@ impl VvcGeneralHrd {
             out.general_du_hrd_params_present_flag =
                 r.read_flag("general_du_hrd_params_present_flag")?;
             if out.general_du_hrd_params_present_flag {
-                out.tick_divisor_minus2 = r.read_bits(8, "tick_divisor_minus2")? as u8;
+                out.tick_divisor_minus2 =
+                    r.read_bits(TICK_DIVISOR_MINUS2_BITS, "tick_divisor_minus2")? as u8;
             }
-            out.bit_rate_scale = r.read_bits(4, "bit_rate_scale")? as u8;
-            out.cpb_size_scale = r.read_bits(4, "cpb_size_scale")? as u8;
+            out.bit_rate_scale = r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8;
+            out.cpb_size_scale = r.read_bits(CPB_SIZE_SCALE_BITS, "cpb_size_scale")? as u8;
             if out.general_du_hrd_params_present_flag {
-                out.cpb_size_du_scale = r.read_bits(4, "cpb_size_du_scale")? as u8;
+                out.cpb_size_du_scale =
+                    r.read_bits(CPB_SIZE_DU_SCALE_BITS, "cpb_size_du_scale")? as u8;
             }
             let cnt = r.read_ue("hrd_cpb_cnt_minus1")?;
             if cnt > u64::from(u32::MAX) {
@@ -551,8 +646,16 @@ impl VvcGeneralHrd {
     }
 
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
-        w.bits(u64::from(self.num_units_in_tick), 32, "num_units_in_tick")?;
-        w.bits(u64::from(self.time_scale), 32, "time_scale")?;
+        w.bits(
+            u64::from(self.num_units_in_tick),
+            NUM_UNITS_IN_TICK_BITS as u32,
+            "num_units_in_tick",
+        )?;
+        w.bits(
+            u64::from(self.time_scale),
+            TIME_SCALE_BITS as u32,
+            "time_scale",
+        )?;
         w.flag(
             self.general_nal_hrd_params_present_flag,
             "general_nal_hrd_params_present_flag",
@@ -573,14 +676,26 @@ impl VvcGeneralHrd {
             if self.general_du_hrd_params_present_flag {
                 w.bits(
                     u64::from(self.tick_divisor_minus2),
-                    8,
+                    TICK_DIVISOR_MINUS2_BITS as u32,
                     "tick_divisor_minus2",
                 )?;
             }
-            w.bits(u64::from(self.bit_rate_scale), 4, "bit_rate_scale")?;
-            w.bits(u64::from(self.cpb_size_scale), 4, "cpb_size_scale")?;
+            w.bits(
+                u64::from(self.bit_rate_scale),
+                BIT_RATE_SCALE_BITS as u32,
+                "bit_rate_scale",
+            )?;
+            w.bits(
+                u64::from(self.cpb_size_scale),
+                CPB_SIZE_SCALE_BITS as u32,
+                "cpb_size_scale",
+            )?;
             if self.general_du_hrd_params_present_flag {
-                w.bits(u64::from(self.cpb_size_du_scale), 4, "cpb_size_du_scale")?;
+                w.bits(
+                    u64::from(self.cpb_size_du_scale),
+                    CPB_SIZE_DU_SCALE_BITS as u32,
+                    "cpb_size_du_scale",
+                )?;
             }
             w.ue(u64::from(self.hrd_cpb_cnt_minus1), "hrd_cpb_cnt_minus1")?;
         }
@@ -869,9 +984,16 @@ pub struct VvcVpsLayer {
 impl VvcVideoParameterSet {
     fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            vps_video_parameter_set_id: r.read_bits(4, "vps_video_parameter_set_id")? as u8,
-            vps_max_layers_minus1: r.read_bits(6, "vps_max_layers_minus1")? as u8,
-            vps_max_sublayers_minus1: r.read_bits(3, "vps_max_sublayers_minus1")? as u8,
+            vps_video_parameter_set_id: r.read_bits(
+                VPS_VIDEO_PARAMETER_SET_ID_BITS,
+                "vps_video_parameter_set_id",
+            )? as u8,
+            vps_max_layers_minus1: r
+                .read_bits(VPS_MAX_LAYERS_MINUS1_BITS, "vps_max_layers_minus1")?
+                as u8,
+            vps_max_sublayers_minus1: r
+                .read_bits(VPS_MAX_SUBLAYERS_MINUS1_BITS, "vps_max_sublayers_minus1")?
+                as u8,
             ..Self::default()
         };
         if out.vps_max_layers_minus1 > 0 && out.vps_max_sublayers_minus1 > 0 {
@@ -883,7 +1005,7 @@ impl VvcVideoParameterSet {
         }
         for i in 0..=out.vps_max_layers_minus1 {
             let mut layer = VvcVpsLayer {
-                vps_layer_id: r.read_bits(6, "vps_layer_id")? as u8,
+                vps_layer_id: r.read_bits(VPS_LAYER_ID_BITS, "vps_layer_id")? as u8,
                 ..VvcVpsLayer::default()
             };
             if i > 0 && !out.vps_all_independent_layers_flag {
@@ -895,9 +1017,11 @@ impl VvcVideoParameterSet {
                         let direct = r.read_flag("vps_direct_ref_layer_flag")?;
                         layer.vps_direct_ref_layer_flag.push(direct);
                         if layer.vps_max_tid_ref_present_flag && direct {
-                            layer
-                                .vps_max_tid_il_ref_pics_plus1
-                                .push(r.read_bits(3, "vps_max_tid_il_ref_pics_plus1")? as u8);
+                            layer.vps_max_tid_il_ref_pics_plus1.push(r.read_bits(
+                                VPS_MAX_TID_IL_REF_PICS_PLUS1_BITS,
+                                "vps_max_tid_il_ref_pics_plus1",
+                            )?
+                                as u8);
                         }
                     }
                 }
@@ -910,11 +1034,14 @@ impl VvcVideoParameterSet {
             }
             if !out.vps_each_layer_is_an_ols_flag {
                 if !out.vps_all_independent_layers_flag {
-                    out.vps_ols_mode_idc = r.read_bits(2, "vps_ols_mode_idc")? as u8;
+                    out.vps_ols_mode_idc =
+                        r.read_bits(VPS_OLS_MODE_IDC_BITS, "vps_ols_mode_idc")? as u8;
                 }
-                if out.vps_ols_mode_idc == 2 {
-                    out.vps_num_output_layer_sets_minus2 =
-                        r.read_bits(8, "vps_num_output_layer_sets_minus2")? as u8;
+                if out.vps_ols_mode_idc == OLS_MODE_EXPLICIT {
+                    out.vps_num_output_layer_sets_minus2 = r.read_bits(
+                        VPS_NUM_OUTPUT_LAYER_SETS_MINUS2_BITS,
+                        "vps_num_output_layer_sets_minus2",
+                    )? as u8;
                     for _ in 1..=u16::from(out.vps_num_output_layer_sets_minus2) + 1 {
                         let mut flags = Vec::new();
                         for _ in 0..=out.vps_max_layers_minus1 {
@@ -925,7 +1052,8 @@ impl VvcVideoParameterSet {
                 }
             }
         }
-        out.vps_num_ptls_minus1 = r.read_bits(8, "vps_num_ptls_minus1")? as u8;
+        out.vps_num_ptls_minus1 =
+            r.read_bits(VPS_NUM_PTLS_MINUS1_BITS, "vps_num_ptls_minus1")? as u8;
         for i in 0..=out.vps_num_ptls_minus1 {
             if i > 0 {
                 out.vps_pt_present_flag
@@ -935,7 +1063,7 @@ impl VvcVideoParameterSet {
             }
             if !out.vps_default_ptl_dpb_hrd_max_tid_flag {
                 out.vps_ptl_max_tid
-                    .push(r.read_bits(3, "vps_ptl_max_tid")? as u8);
+                    .push(r.read_bits(VPS_PTL_MAX_TID_BITS, "vps_ptl_max_tid")? as u8);
             } else {
                 out.vps_ptl_max_tid.push(out.vps_max_sublayers_minus1);
             }
@@ -952,7 +1080,7 @@ impl VvcVideoParameterSet {
         if out.vps_num_ptls_minus1 > 0 && usize::from(out.vps_num_ptls_minus1) + 1 != total_olss {
             for _ in 0..total_olss {
                 out.vps_ols_ptl_idx
-                    .push(r.read_bits(8, "vps_ols_ptl_idx")? as u8);
+                    .push(r.read_bits(VPS_OLS_PTL_IDX_BITS, "vps_ols_ptl_idx")? as u8);
             }
         }
         if !out.vps_each_layer_is_an_ols_flag {
@@ -964,7 +1092,7 @@ impl VvcVideoParameterSet {
             let vps_num_dpb_params = out.vps_num_dpb_params_minus1 as usize + 1;
             for _ in 0..vps_num_dpb_params {
                 let max_tid = if !out.vps_default_ptl_dpb_hrd_max_tid_flag {
-                    r.read_bits(3, "vps_dpb_max_tid")? as u8
+                    r.read_bits(VPS_DPB_MAX_TID_BITS, "vps_dpb_max_tid")? as u8
                 } else {
                     out.vps_max_sublayers_minus1
                 };
@@ -979,8 +1107,9 @@ impl VvcVideoParameterSet {
                     .push(read_u32(r, "vps_ols_dpb_pic_width")?);
                 out.vps_ols_dpb_pic_height
                     .push(read_u32(r, "vps_ols_dpb_pic_height")?);
-                out.vps_ols_dpb_chroma_format
-                    .push(r.read_bits(2, "vps_ols_dpb_chroma_format")? as u8);
+                out.vps_ols_dpb_chroma_format.push(
+                    r.read_bits(VPS_OLS_DPB_CHROMA_FORMAT_BITS, "vps_ols_dpb_chroma_format")? as u8,
+                );
                 out.vps_ols_dpb_bitdepth_minus8
                     .push(read_u32(r, "vps_ols_dpb_bitdepth_minus8")?);
                 if vps_num_dpb_params > 1 && vps_num_dpb_params != num_multi_layer_olss {
@@ -1000,7 +1129,7 @@ impl VvcVideoParameterSet {
                     read_u32(r, "vps_num_ols_timing_hrd_params_minus1")?;
                 for _ in 0..=out.vps_num_ols_timing_hrd_params_minus1 {
                     let max_tid = if !out.vps_default_ptl_dpb_hrd_max_tid_flag {
-                        r.read_bits(3, "vps_hrd_max_tid")? as u8
+                        r.read_bits(VPS_HRD_MAX_TID_BITS, "vps_hrd_max_tid")? as u8
                     } else {
                         out.vps_max_sublayers_minus1
                     };
@@ -1046,15 +1175,15 @@ fn read_extension_data_bits(r: &mut BitReader) -> Result<Vec<bool>> {
 fn vps_total_num_olss(vps: &VvcVideoParameterSet) -> usize {
     if vps.vps_each_layer_is_an_ols_flag {
         usize::from(vps.vps_max_layers_minus1) + 1
-    } else if vps.vps_ols_mode_idc == 2 {
-        usize::from(vps.vps_num_output_layer_sets_minus2) + 2
+    } else if vps.vps_ols_mode_idc == OLS_MODE_EXPLICIT {
+        usize::from(vps.vps_num_output_layer_sets_minus2) + OLS_EXPLICIT_EXTRA
     } else {
         1
     }
 }
 
 fn vps_num_multi_layer_olss(vps: &VvcVideoParameterSet) -> usize {
-    if vps.vps_ols_mode_idc == 2 {
+    if vps.vps_ols_mode_idc == OLS_MODE_EXPLICIT {
         usize::from(vps.vps_num_output_layer_sets_minus2) + 1
     } else {
         vps_total_num_olss(vps)
@@ -1065,17 +1194,17 @@ impl VvcVideoParameterSet {
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.bits(
             u64::from(self.vps_video_parameter_set_id),
-            4,
+            VPS_VIDEO_PARAMETER_SET_ID_BITS as u32,
             "vps_video_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.vps_max_layers_minus1),
-            6,
+            VPS_MAX_LAYERS_MINUS1_BITS as u32,
             "vps_max_layers_minus1",
         )?;
         w.bits(
             u64::from(self.vps_max_sublayers_minus1),
-            3,
+            VPS_MAX_SUBLAYERS_MINUS1_BITS as u32,
             "vps_max_sublayers_minus1",
         )?;
         if self.vps_max_layers_minus1 > 0 && self.vps_max_sublayers_minus1 > 0 {
@@ -1098,7 +1227,11 @@ impl VvcVideoParameterSet {
             ));
         }
         for (i, layer) in self.layers.iter().enumerate() {
-            w.bits(u64::from(layer.vps_layer_id), 6, "vps_layer_id")?;
+            w.bits(
+                u64::from(layer.vps_layer_id),
+                VPS_LAYER_ID_BITS as u32,
+                "vps_layer_id",
+            )?;
             if i > 0 && !self.vps_all_independent_layers_flag {
                 w.flag(
                     layer.vps_independent_layer_flag,
@@ -1131,7 +1264,11 @@ impl VvcVideoParameterSet {
                                     "missing value",
                                 )
                             })?;
-                            w.bits(u64::from(value), 3, "vps_max_tid_il_ref_pics_plus1")?;
+                            w.bits(
+                                u64::from(value),
+                                VPS_MAX_TID_IL_REF_PICS_PLUS1_BITS as u32,
+                                "vps_max_tid_il_ref_pics_plus1",
+                            )?;
                             tid_idx += 1;
                         }
                     }
@@ -1147,12 +1284,16 @@ impl VvcVideoParameterSet {
             }
             if !self.vps_each_layer_is_an_ols_flag {
                 if !self.vps_all_independent_layers_flag {
-                    w.bits(u64::from(self.vps_ols_mode_idc), 2, "vps_ols_mode_idc")?;
+                    w.bits(
+                        u64::from(self.vps_ols_mode_idc),
+                        VPS_OLS_MODE_IDC_BITS as u32,
+                        "vps_ols_mode_idc",
+                    )?;
                 }
-                if self.vps_ols_mode_idc == 2 {
+                if self.vps_ols_mode_idc == OLS_MODE_EXPLICIT {
                     w.bits(
                         u64::from(self.vps_num_output_layer_sets_minus2),
-                        8,
+                        VPS_NUM_OUTPUT_LAYER_SETS_MINUS2_BITS as u32,
                         "vps_num_output_layer_sets_minus2",
                     )?;
                     let want = usize::from(self.vps_num_output_layer_sets_minus2) + 1;
@@ -1180,7 +1321,7 @@ impl VvcVideoParameterSet {
         }
         w.bits(
             u64::from(self.vps_num_ptls_minus1),
-            8,
+            VPS_NUM_PTLS_MINUS1_BITS as u32,
             "vps_num_ptls_minus1",
         )?;
         let ptl_count = usize::from(self.vps_num_ptls_minus1) + 1;
@@ -1200,7 +1341,11 @@ impl VvcVideoParameterSet {
                     self.vps_ptl_max_tid.get(i).copied().ok_or_else(|| {
                         inconsistent("vps_ptl_max_tid", i as u64, "missing value")
                     })?;
-                w.bits(u64::from(tid), 3, "vps_ptl_max_tid")?;
+                w.bits(
+                    u64::from(tid),
+                    VPS_PTL_MAX_TID_BITS as u32,
+                    "vps_ptl_max_tid",
+                )?;
             }
         }
         let pad = w.bits_written().next_multiple_of(u8::BITS as usize) - w.bits_written();
@@ -1225,7 +1370,11 @@ impl VvcVideoParameterSet {
                 ));
             }
             for &idx in &self.vps_ols_ptl_idx {
-                w.bits(u64::from(idx), 8, "vps_ols_ptl_idx")?;
+                w.bits(
+                    u64::from(idx),
+                    VPS_OLS_PTL_IDX_BITS as u32,
+                    "vps_ols_ptl_idx",
+                )?;
             }
         }
         if !self.vps_each_layer_is_an_ols_flag {
@@ -1249,7 +1398,11 @@ impl VvcVideoParameterSet {
             }
             for (max_tid, dpb) in &self.vps_dpb_params {
                 if !self.vps_default_ptl_dpb_hrd_max_tid_flag {
-                    w.bits(u64::from(*max_tid), 3, "vps_dpb_max_tid")?;
+                    w.bits(
+                        u64::from(*max_tid),
+                        VPS_DPB_MAX_TID_BITS as u32,
+                        "vps_dpb_max_tid",
+                    )?;
                 }
                 dpb.write(w, *max_tid, self.vps_sublayer_dpb_params_present_flag)?;
             }
@@ -1272,7 +1425,7 @@ impl VvcVideoParameterSet {
                 )?;
                 w.bits(
                     u64::from(self.vps_ols_dpb_chroma_format[i]),
-                    2,
+                    VPS_OLS_DPB_CHROMA_FORMAT_BITS as u32,
                     "vps_ols_dpb_chroma_format",
                 )?;
                 w.ue(
@@ -1317,7 +1470,11 @@ impl VvcVideoParameterSet {
                 }
                 for (max_tid, hrds) in &self.vps_ols_timing_hrd {
                     if !self.vps_default_ptl_dpb_hrd_max_tid_flag {
-                        w.bits(u64::from(*max_tid), 3, "vps_hrd_max_tid")?;
+                        w.bits(
+                            u64::from(*max_tid),
+                            VPS_HRD_MAX_TID_BITS as u32,
+                            "vps_hrd_max_tid",
+                        )?;
                     }
                     for hrd in hrds {
                         hrd.write(w, general)?;
@@ -1581,7 +1738,7 @@ impl VvcSpsRangeExtension {
 impl VvcSequenceParameterSet {
     /// `CtbLog2SizeY = sps_log2_ctu_size_minus5 + 5` (§7.4.3.2.1).
     pub fn ctb_log2_size_y(&self) -> u32 {
-        u32::from(self.sps_log2_ctu_size_minus5) + 5
+        u32::from(self.sps_log2_ctu_size_minus5) + CTB_LOG2_BIAS
     }
 
     /// `CtbSizeY = 1 << CtbLog2SizeY`.
@@ -1697,11 +1854,22 @@ impl VvcSequenceParameterSet {
 
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            sps_seq_parameter_set_id: r.read_bits(4, "sps_seq_parameter_set_id")? as u8,
-            sps_video_parameter_set_id: r.read_bits(4, "sps_video_parameter_set_id")? as u8,
-            sps_max_sublayers_minus1: r.read_bits(3, "sps_max_sublayers_minus1")? as u8,
-            sps_chroma_format_idc: r.read_bits(2, "sps_chroma_format_idc")? as u8,
-            sps_log2_ctu_size_minus5: r.read_bits(2, "sps_log2_ctu_size_minus5")? as u8,
+            sps_seq_parameter_set_id: r
+                .read_bits(SPS_SEQ_PARAMETER_SET_ID_BITS, "sps_seq_parameter_set_id")?
+                as u8,
+            sps_video_parameter_set_id: r.read_bits(
+                SPS_VIDEO_PARAMETER_SET_ID_BITS,
+                "sps_video_parameter_set_id",
+            )? as u8,
+            sps_max_sublayers_minus1: r
+                .read_bits(SPS_MAX_SUBLAYERS_MINUS1_BITS, "sps_max_sublayers_minus1")?
+                as u8,
+            sps_chroma_format_idc: r
+                .read_bits(SPS_CHROMA_FORMAT_IDC_BITS, "sps_chroma_format_idc")?
+                as u8,
+            sps_log2_ctu_size_minus5: r
+                .read_bits(SPS_LOG2_CTU_SIZE_MINUS5_BITS, "sps_log2_ctu_size_minus5")?
+                as u8,
             sps_ptl_dpb_hrd_params_present_flag: r
                 .read_flag("sps_ptl_dpb_hrd_params_present_flag")?,
             ..Self::default()
@@ -1735,19 +1903,23 @@ impl VvcSequenceParameterSet {
             r.read_flag("sps_entropy_coding_sync_enabled_flag")?;
         out.sps_entry_point_offsets_present_flag =
             r.read_flag("sps_entry_point_offsets_present_flag")?;
-        out.sps_log2_max_pic_order_cnt_lsb_minus4 =
-            r.read_bits(4, "sps_log2_max_pic_order_cnt_lsb_minus4")? as u8;
+        out.sps_log2_max_pic_order_cnt_lsb_minus4 = r.read_bits(
+            SPS_LOG2_MAX_PIC_ORDER_CNT_LSB_MINUS4_BITS,
+            "sps_log2_max_pic_order_cnt_lsb_minus4",
+        )? as u8;
         out.sps_poc_msb_cycle_flag = r.read_flag("sps_poc_msb_cycle_flag")?;
         if out.sps_poc_msb_cycle_flag {
             out.sps_poc_msb_cycle_len_minus1 = read_u32(r, "sps_poc_msb_cycle_len_minus1")?;
         }
-        out.sps_num_extra_ph_bytes = r.read_bits(2, "sps_num_extra_ph_bytes")? as u8;
-        for _ in 0..u32::from(out.sps_num_extra_ph_bytes) * 8 {
+        out.sps_num_extra_ph_bytes =
+            r.read_bits(SPS_NUM_EXTRA_PH_BYTES_BITS, "sps_num_extra_ph_bytes")? as u8;
+        for _ in 0..u32::from(out.sps_num_extra_ph_bytes) * BITS_PER_BYTE as u32 {
             out.sps_extra_ph_bit_present_flag
                 .push(r.read_flag("sps_extra_ph_bit_present_flag")?);
         }
-        out.sps_num_extra_sh_bytes = r.read_bits(2, "sps_num_extra_sh_bytes")? as u8;
-        for _ in 0..u32::from(out.sps_num_extra_sh_bytes) * 8 {
+        out.sps_num_extra_sh_bytes =
+            r.read_bits(SPS_NUM_EXTRA_SH_BYTES_BITS, "sps_num_extra_sh_bytes")? as u8;
+        for _ in 0..u32::from(out.sps_num_extra_sh_bytes) * BITS_PER_BYTE as u32 {
             out.sps_extra_sh_bit_present_flag
                 .push(r.read_flag("sps_extra_sh_bit_present_flag")?);
         }
@@ -1889,7 +2061,7 @@ impl VvcSequenceParameterSet {
             out.sps_log2_diff_max_tt_min_qt_inter_slice =
                 read_u32(r, "sps_log2_diff_max_tt_min_qt_inter_slice")?;
         }
-        if ctb > 32 {
+        if ctb > LUMA_TRANSFORM_64_CTB_THRESHOLD {
             out.sps_max_luma_transform_size_64_flag =
                 r.read_flag("sps_max_luma_transform_size_64_flag")?;
         }
@@ -1912,11 +2084,11 @@ impl VvcSequenceParameterSet {
             out.sps_same_qp_table_for_chroma_flag =
                 r.read_flag("sps_same_qp_table_for_chroma_flag")?;
             let tables = if out.sps_same_qp_table_for_chroma_flag {
-                1
+                QP_TABLES_SHARED
             } else if out.sps_joint_cbcr_enabled_flag {
-                3
+                QP_TABLES_WITH_JOINT_CBCR
             } else {
-                2
+                QP_TABLES_CHROMA
             };
             for _ in 0..tables {
                 let mut table = VvcQpTable {
@@ -1953,7 +2125,11 @@ impl VvcSequenceParameterSet {
         }
         out.sps_idr_rpl_present_flag = r.read_flag("sps_idr_rpl_present_flag")?;
         out.sps_rpl1_same_as_rpl0_flag = r.read_flag("sps_rpl1_same_as_rpl0_flag")?;
-        let lists = if out.sps_rpl1_same_as_rpl0_flag { 1 } else { 2 };
+        let lists = if out.sps_rpl1_same_as_rpl0_flag {
+            RPL_LIST_LOOPS_SHARED
+        } else {
+            RPL_LIST_LOOPS
+        };
         for _ in 0..lists {
             let count = read_u32(r, "sps_num_ref_pic_lists")?;
             out.sps_num_ref_pic_lists_in_sps = count as usize;
@@ -2005,9 +2181,9 @@ impl VvcSequenceParameterSet {
         out.sps_bcw_enabled_flag = r.read_flag("sps_bcw_enabled_flag")?;
         out.sps_ciip_enabled_flag = r.read_flag("sps_ciip_enabled_flag")?;
         let max_merge = out.max_num_merge_cand();
-        if max_merge >= 2 {
+        if max_merge >= GPM_MIN_MERGE_CAND {
             out.sps_gpm_enabled_flag = r.read_flag("sps_gpm_enabled_flag")?;
-            if out.sps_gpm_enabled_flag && max_merge >= 3 {
+            if out.sps_gpm_enabled_flag && max_merge >= GPM_MAX_CAND_GUARD {
                 out.sps_max_num_merge_cand_minus_max_num_gpm_cand =
                     read_u32(r, "sps_max_num_merge_cand_minus_max_num_gpm_cand")?;
             }
@@ -2027,7 +2203,9 @@ impl VvcSequenceParameterSet {
                 r.read_flag("sps_chroma_vertical_collocated_flag")?;
         }
         out.sps_palette_enabled_flag = r.read_flag("sps_palette_enabled_flag")?;
-        if out.sps_chroma_format_idc == 3 && !out.sps_max_luma_transform_size_64_flag {
+        if out.sps_chroma_format_idc == CHROMA_FORMAT_444
+            && !out.sps_max_luma_transform_size_64_flag
+        {
             out.sps_act_enabled_flag = r.read_flag("sps_act_enabled_flag")?;
         }
         if out.sps_transform_skip_enabled_flag || out.sps_palette_enabled_flag {
@@ -2040,8 +2218,10 @@ impl VvcSequenceParameterSet {
         }
         out.sps_ladf_enabled_flag = r.read_flag("sps_ladf_enabled_flag")?;
         if out.sps_ladf_enabled_flag {
-            out.sps_num_ladf_intervals_minus2 =
-                r.read_bits(2, "sps_num_ladf_intervals_minus2")? as u8;
+            out.sps_num_ladf_intervals_minus2 = r.read_bits(
+                SPS_NUM_LADF_INTERVALS_MINUS2_BITS,
+                "sps_num_ladf_intervals_minus2",
+            )? as u8;
             out.sps_ladf_lowest_interval_qp_offset =
                 r.read_se("sps_ladf_lowest_interval_qp_offset")?;
             for _ in 0..=u32::from(out.sps_num_ladf_intervals_minus2) {
@@ -2125,13 +2305,14 @@ impl VvcSequenceParameterSet {
                 )))?;
             for _ in 0..bytes {
                 out.sps_vui_payload
-                    .push(r.read_bits(8, "vui_payload")? as u8);
+                    .push(r.read_bits(VUI_PAYLOAD_BITS, "vui_payload")? as u8);
             }
         }
         out.sps_extension_flag = r.read_flag("sps_extension_flag")?;
         if out.sps_extension_flag {
             out.sps_range_extension_flag = r.read_flag("sps_range_extension_flag")?;
-            out.sps_extension_7bits = r.read_bits(7, "sps_extension_7bits")? as u8;
+            out.sps_extension_7bits =
+                r.read_bits(SPS_EXTENSION_7BITS_BITS, "sps_extension_7bits")? as u8;
             if out.sps_range_extension_flag {
                 out.sps_range_extension = Some(VvcSpsRangeExtension::parse(
                     r,
@@ -2163,27 +2344,27 @@ impl VvcSequenceParameterSet {
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.bits(
             u64::from(self.sps_seq_parameter_set_id),
-            4,
+            SPS_SEQ_PARAMETER_SET_ID_BITS as u32,
             "sps_seq_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.sps_video_parameter_set_id),
-            4,
+            SPS_VIDEO_PARAMETER_SET_ID_BITS as u32,
             "sps_video_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.sps_max_sublayers_minus1),
-            3,
+            SPS_MAX_SUBLAYERS_MINUS1_BITS as u32,
             "sps_max_sublayers_minus1",
         )?;
         w.bits(
             u64::from(self.sps_chroma_format_idc),
-            2,
+            SPS_CHROMA_FORMAT_IDC_BITS as u32,
             "sps_chroma_format_idc",
         )?;
         w.bits(
             u64::from(self.sps_log2_ctu_size_minus5),
-            2,
+            SPS_LOG2_CTU_SIZE_MINUS5_BITS as u32,
             "sps_log2_ctu_size_minus5",
         )?;
         w.flag(
@@ -2250,7 +2431,7 @@ impl VvcSequenceParameterSet {
         )?;
         w.bits(
             u64::from(self.sps_log2_max_pic_order_cnt_lsb_minus4),
-            4,
+            SPS_LOG2_MAX_PIC_ORDER_CNT_LSB_MINUS4_BITS as u32,
             "sps_log2_max_pic_order_cnt_lsb_minus4",
         )?;
         w.flag(self.sps_poc_msb_cycle_flag, "sps_poc_msb_cycle_flag")?;
@@ -2262,10 +2443,11 @@ impl VvcSequenceParameterSet {
         }
         w.bits(
             u64::from(self.sps_num_extra_ph_bytes),
-            2,
+            SPS_NUM_EXTRA_PH_BYTES_BITS as u32,
             "sps_num_extra_ph_bytes",
         )?;
-        if self.sps_extra_ph_bit_present_flag.len() != usize::from(self.sps_num_extra_ph_bytes) * 8
+        if self.sps_extra_ph_bit_present_flag.len()
+            != usize::from(self.sps_num_extra_ph_bytes) * BITS_PER_BYTE
         {
             return Err(inconsistent(
                 "sps_extra_ph_bit_present_flag",
@@ -2278,10 +2460,11 @@ impl VvcSequenceParameterSet {
         }
         w.bits(
             u64::from(self.sps_num_extra_sh_bytes),
-            2,
+            SPS_NUM_EXTRA_SH_BYTES_BITS as u32,
             "sps_num_extra_sh_bytes",
         )?;
-        if self.sps_extra_sh_bit_present_flag.len() != usize::from(self.sps_num_extra_sh_bytes) * 8
+        if self.sps_extra_sh_bit_present_flag.len()
+            != usize::from(self.sps_num_extra_sh_bytes) * BITS_PER_BYTE
         {
             return Err(inconsistent(
                 "sps_extra_sh_bit_present_flag",
@@ -2505,7 +2688,7 @@ impl VvcSequenceParameterSet {
                 "sps_log2_diff_max_tt_min_qt_inter_slice",
             )?;
         }
-        if ctb > 32 {
+        if ctb > LUMA_TRANSFORM_64_CTB_THRESHOLD {
             w.flag(
                 self.sps_max_luma_transform_size_64_flag,
                 "sps_max_luma_transform_size_64_flag",
@@ -2544,11 +2727,11 @@ impl VvcSequenceParameterSet {
                 "sps_same_qp_table_for_chroma_flag",
             )?;
             let tables = if self.sps_same_qp_table_for_chroma_flag {
-                1
+                QP_TABLES_SHARED
             } else if self.sps_joint_cbcr_enabled_flag {
-                3
+                QP_TABLES_WITH_JOINT_CBCR
             } else {
-                2
+                QP_TABLES_CHROMA
             };
             if self.sps_qp_tables.len() != tables {
                 return Err(inconsistent(
@@ -2612,9 +2795,9 @@ impl VvcSequenceParameterSet {
             "sps_rpl1_same_as_rpl0_flag",
         )?;
         let lists = if self.sps_rpl1_same_as_rpl0_flag {
-            1
+            RPL_LIST_LOOPS_SHARED
         } else {
-            2
+            RPL_LIST_LOOPS
         };
         if self.sps_rpls.len() != lists {
             return Err(inconsistent(
@@ -2698,9 +2881,9 @@ impl VvcSequenceParameterSet {
         w.flag(self.sps_bcw_enabled_flag, "sps_bcw_enabled_flag")?;
         w.flag(self.sps_ciip_enabled_flag, "sps_ciip_enabled_flag")?;
         let max_merge = self.max_num_merge_cand();
-        if max_merge >= 2 {
+        if max_merge >= GPM_MIN_MERGE_CAND {
             w.flag(self.sps_gpm_enabled_flag, "sps_gpm_enabled_flag")?;
-            if self.sps_gpm_enabled_flag && max_merge >= 3 {
+            if self.sps_gpm_enabled_flag && max_merge >= GPM_MAX_CAND_GUARD {
                 w.ue(
                     u64::from(self.sps_max_num_merge_cand_minus_max_num_gpm_cand),
                     "sps_max_num_merge_cand_minus_max_num_gpm_cand",
@@ -2728,7 +2911,9 @@ impl VvcSequenceParameterSet {
             )?;
         }
         w.flag(self.sps_palette_enabled_flag, "sps_palette_enabled_flag")?;
-        if self.sps_chroma_format_idc == 3 && !self.sps_max_luma_transform_size_64_flag {
+        if self.sps_chroma_format_idc == CHROMA_FORMAT_444
+            && !self.sps_max_luma_transform_size_64_flag
+        {
             w.flag(self.sps_act_enabled_flag, "sps_act_enabled_flag")?;
         }
         if self.sps_transform_skip_enabled_flag || self.sps_palette_enabled_flag {
@@ -2745,7 +2930,7 @@ impl VvcSequenceParameterSet {
         if self.sps_ladf_enabled_flag {
             w.bits(
                 u64::from(self.sps_num_ladf_intervals_minus2),
-                2,
+                SPS_NUM_LADF_INTERVALS_MINUS2_BITS as u32,
                 "sps_num_ladf_intervals_minus2",
             )?;
             w.se(
@@ -2912,7 +3097,7 @@ impl VvcSequenceParameterSet {
             w.flag(self.sps_range_extension_flag, "sps_range_extension_flag")?;
             w.bits(
                 u64::from(self.sps_extension_7bits),
-                7,
+                SPS_EXTENSION_7BITS_BITS as u32,
                 "sps_extension_7bits",
             )?;
             if self.sps_range_extension_flag {
@@ -2976,3 +3161,54 @@ impl VvcVideoParameterSet {
 
 /// `nal_unit_type` of a VPS NAL unit (H.266 Table 5).
 const VPS_NAL_TYPE: u8 = 14;
+
+impl VvcSequenceParameterSet {
+    /// `sps_seq_parameter_set_id`.
+    pub fn sps_seq_parameter_set_id(&self) -> u8 {
+        self.sps_seq_parameter_set_id
+    }
+
+    /// `sps_video_parameter_set_id`.
+    pub fn sps_video_parameter_set_id(&self) -> u8 {
+        self.sps_video_parameter_set_id
+    }
+
+    /// `sps_chroma_format_idc`.
+    pub fn sps_chroma_format_idc(&self) -> u8 {
+        self.sps_chroma_format_idc
+    }
+
+    /// `sps_bitdepth_minus8 + 8`.
+    pub fn bit_depth(&self) -> u8 {
+        self.sps_bitdepth_minus8 as u8 + BIT_DEPTH_OFFSET
+    }
+
+    /// `sps_pic_width_max_in_luma_samples`.
+    pub fn sps_pic_width_max_in_luma_samples(&self) -> u32 {
+        self.sps_pic_width_max_in_luma_samples
+    }
+
+    /// The same SPS with `sps_pic_width_max_in_luma_samples` set.
+    #[must_use]
+    pub fn with_pic_width_max_in_luma_samples(mut self, width: u32) -> Self {
+        self.sps_pic_width_max_in_luma_samples = width;
+        self
+    }
+
+    /// `sps_pic_height_max_in_luma_samples`.
+    pub fn sps_pic_height_max_in_luma_samples(&self) -> u32 {
+        self.sps_pic_height_max_in_luma_samples
+    }
+
+    /// The same SPS with `sps_pic_height_max_in_luma_samples` set.
+    #[must_use]
+    pub fn with_pic_height_max_in_luma_samples(mut self, height: u32) -> Self {
+        self.sps_pic_height_max_in_luma_samples = height;
+        self
+    }
+
+    /// The profile, tier and level record, when the SPS carries one.
+    pub fn profile_tier_level(&self) -> Option<&VvcProfileTierLevel> {
+        self.ptl.as_ref()
+    }
+}

@@ -242,6 +242,8 @@ pub mod annexb;
 pub mod au;
 #[cfg(feature = "av1")]
 pub mod av1;
+#[cfg(feature = "h264")]
+pub mod avc_params;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
 pub mod codec_config_ext;
@@ -266,6 +268,8 @@ pub mod h262;
 pub mod hdr;
 #[cfg(feature = "hevc")]
 pub mod hdr10plus;
+#[cfg(feature = "hevc")]
+pub mod hevc_params;
 #[cfg(feature = "hevc")]
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
