@@ -8,8 +8,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use broadcast_core::Profile;
-use rtmp_runtime::engine::{Bounds, Event, Reason, Server, Timings};
-use rtmp_runtime::server::ServerEvent;
+use rtmp_runtime::engine::{Bounds, Disconnect, Server, ServerEvent, Timings};
+use rtmp_runtime::server::ServerEvent as SessionServerEvent;
 use test_fixtures::process::spawn_group;
 
 use crate::engine_driver::{Clock, drive, guarded};
@@ -83,12 +83,12 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
         &mut server,
         &mut io,
         &clock,
-        |event: &Event| matches!(event, Event::Disconnected(_)),
+        |event: &ServerEvent| matches!(event, ServerEvent::Disconnected(_)),
         |event| match event {
-            Event::Server(ServerEvent::Publish { .. }) => {
+            ServerEvent::Session(SessionServerEvent::Publish { .. }) => {
                 p.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            Event::Server(ServerEvent::Media { flv }) => {
+            ServerEvent::Session(SessionServerEvent::Media { flv }) => {
                 let skip = if flv.starts_with(b"FLV") {
                     FLV_FILE_HEADER_LEN
                 } else {
@@ -123,6 +123,6 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
         video.load(std::sync::atomic::Ordering::SeqCst) > 0,
         "video seen"
     );
-    let _ = Reason::Closed;
+    let _ = Disconnect::Closed;
     let _ = ffmpeg.0.wait();
 }

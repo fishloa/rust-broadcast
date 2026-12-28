@@ -4,10 +4,10 @@
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 use rtmp_runtime::amf0::Amf0Value;
-use rtmp_runtime::client::{ClientEvent, ClientSession};
-use rtmp_runtime::engine::{Bounds, Client, EngineError, Event, Reason, Server, Timings};
+use rtmp_runtime::client::ClientSession;
+use rtmp_runtime::engine::{Bounds, Client, ClientEvent, Disconnect, EngineError, Server, Timings};
 use rtmp_runtime::ids::Timestamp;
-use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::server::ServerSession;
 
 use crate::support;
 
@@ -68,7 +68,7 @@ fn publish_until_ready(
     client: &mut Client,
     server: &mut Server,
     now: Instant,
-) -> (Vec<u8>, Vec<u8>, Vec<(String, Event)>) {
+) -> (Vec<u8>, Vec<u8>, Vec<(String, String)>) {
     let (mut client_bytes, mut server_bytes, mut log) = (Vec::new(), Vec::new(), Vec::new());
     client.on_connected(now).unwrap();
     server.on_connected(now).unwrap();
@@ -82,14 +82,14 @@ fn publish_until_ready(
         let mut server_events = Vec::new();
         drain(server, now, &mut server_bytes, &mut server_events);
         for event in server_events {
-            log.push(("server".to_string(), event));
+            log.push(("server".to_string(), event.name().to_string()));
         }
         let to_client = std::mem::take(&mut server_bytes);
         client.on_data(&to_client, now).unwrap();
         let mut client_events = Vec::new();
         drain(client, now, &mut client_bytes, &mut client_events);
         for event in client_events {
-            log.push(("client".to_string(), event));
+            log.push(("client".to_string(), event.name().to_string()));
         }
         if client.is_publishing() && client_bytes.is_empty() {
             break;
@@ -105,31 +105,19 @@ fn a_client_engine_publishes_through_a_server_engine() {
     let mut server = server_engine();
     let (_, _, log) = publish_until_ready(&mut client, &mut server, now);
     assert!(client.is_publishing(), "client reached Publishing");
-    let client_events: Vec<&Event> = log
+    let client_events: Vec<&str> = log
         .iter()
         .filter(|(side, _)| side == "client")
-        .map(|(_, event)| event)
+        .map(|(_, name)| name.as_str())
         .collect();
-    assert!(
-        client_events
-            .iter()
-            .any(|event| matches!(event, Event::Client(ClientEvent::Connected { .. })))
-    );
-    assert!(
-        client_events
-            .iter()
-            .any(|event| matches!(event, Event::Client(ClientEvent::Publishing)))
-    );
-    let server_events: Vec<&Event> = log
+    assert!(client_events.contains(&"connected"), "{client_events:?}");
+    assert!(client_events.contains(&"publishing"), "{client_events:?}");
+    let server_events: Vec<&str> = log
         .iter()
         .filter(|(side, _)| side == "server")
-        .map(|(_, event)| event)
+        .map(|(_, name)| name.as_str())
         .collect();
-    assert!(
-        server_events
-            .iter()
-            .any(|event| matches!(event, Event::Server(ServerEvent::Publish { .. })))
-    );
+    assert!(server_events.contains(&"publish"), "{server_events:?}");
 }
 
 #[test]
@@ -240,19 +228,57 @@ fn a_disconnected_connection_tells_once_and_closes_last() {
     let mut events = Vec::new();
     assert!(!drain(&mut client, now, &mut bytes, &mut events));
     assert!(!bytes.is_empty());
+    // The host closed the connection itself: no Close and no Send follow, the end is told
+    // once.
     client.on_closed(now);
-    // The end is one event and Close is the action after it: polling before reading the event
-    // must not give Close (nor anything else after the end).
+    let mut after = Vec::new();
+    let closed = drain(&mut client, now, &mut after, &mut events);
+    assert!(!closed, "the host closed it, so no Close action");
+    assert!(after.is_empty(), "nothing is sent on a closed connection");
+    assert!(matches!(
+        events.last(),
+        Some(ClientEvent::Disconnected(Disconnect::Closed))
+    ));
+    assert!(client.poll(now).is_none());
+}
+
+#[test]
+fn the_engine_ending_tells_once_and_closes_after_the_event() {
+    let now = at(0);
+    let timings = Timings::for_profile(broadcast_core::Profile::Server)
+        .with_handshake(core::time::Duration::from_secs(10))
+        .with_read_idle(core::time::Duration::from_millis(500));
+    let mut client = Client::new(
+        {
+            let mut cfg = support::client_config();
+            cfg.app = "live".into();
+            cfg.stream_key = "key".into();
+            cfg
+        },
+        timings,
+        Bounds::for_profile(broadcast_core::Profile::Server),
+    );
+    client.on_connected(now).unwrap();
+    let mut out = Vec::new();
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut out, &mut events);
+    client.on_deadline(at(500));
     assert!(
         client.poll(now).is_none(),
         "Close waits for the event to be read"
     );
-    let closed = drain(&mut client, now, &mut bytes, &mut events);
+    // Input after the end, before Close is taken, was already on its way: Ok and ignored.
+    assert!(client.on_data(b"garbage", now).is_ok());
+    out.clear();
+    let closed = drain(&mut client, now, &mut out, &mut events);
     assert!(closed, "Close comes after the last event");
-    let last = events.pop().unwrap();
-    assert!(matches!(last, Event::Disconnected(Reason::Closed)));
-    assert!(events.is_empty(), "one event, the last");
-    // Nothing more can happen after the end.
+    assert!(matches!(
+        events.last(),
+        Some(ClientEvent::Disconnected(Disconnect::Timeout {
+            what: "read"
+        }))
+    ));
+    // After Close is taken it is a mistake.
     assert!(client.on_data(b"garbage", now).is_err());
     assert!(client.poll(now).is_none());
 }
@@ -369,6 +395,8 @@ fn a_silent_peer_ends_with_timeout_read() {
     drain(&mut client, at(600), &mut out, &mut events);
     assert!(matches!(
         events.last(),
-        Some(Event::Disconnected(Reason::Timeout { what: "read" }))
+        Some(ClientEvent::Disconnected(Disconnect::Timeout {
+            what: "read"
+        }))
     ));
 }

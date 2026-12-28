@@ -61,11 +61,7 @@ impl Server {
     /// # Errors
     /// [`Error::InvalidLimits`] when a field of the config's limits is zero, or the OS random
     /// source of the session ids failed to start.
-    pub fn new(
-        config: RtspServerConfig,
-        timings: Timings,
-        bounds: Bounds,
-    ) -> Result<Self, Error> {
+    pub fn new(config: RtspServerConfig, timings: Timings, bounds: Bounds) -> Result<Self, Error> {
         let limits: RtspLimits = config.limits;
         let session_timeout = config.session_timeout.unwrap_or(DEFAULT_SESSION_TIMEOUT);
         Ok(Self {
@@ -198,16 +194,13 @@ impl Server {
                         }));
                     len
                 }
-                Step::Message {
-                    consumed: len, ..
-                } => {
+                Step::Message { consumed: len, .. } => {
                     let message = self.backlog.split_to(len);
                     match self.session.handle_request(&message) {
                         Ok((reply, events)) => {
                             self.outbox.push_send(reply);
                             for event in events {
-                                self.outbox
-                                    .push_event(ServerEvent::Session(event));
+                                self.outbox.push_event(ServerEvent::Session(event));
                             }
                         }
                         Err(error) => {
@@ -256,7 +249,8 @@ impl Connection for Server {
                         Severity::Degraded,
                         "RTSP message",
                     );
-                    self.outbox.push_event(ServerEvent::Damage(Box::new(damage)));
+                    self.outbox
+                        .push_event(ServerEvent::Damage(Box::new(damage)));
                 }
                 self.handshake_due = None;
                 self.idle_due = None;

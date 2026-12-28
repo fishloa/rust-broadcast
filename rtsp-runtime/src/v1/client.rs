@@ -271,7 +271,11 @@ impl Client {
 
     /// Queues the bytes of a host request or frame, or refuses them over the bound. A refused
     /// request is forgotten by the session (it is never sent); nothing else changes.
-    fn queue(&mut self, bytes: Vec<u8>, cseq: Option<u32>) -> Result<Option<RequestId>, EngineError> {
+    fn queue(
+        &mut self,
+        bytes: Vec<u8>,
+        cseq: Option<u32>,
+    ) -> Result<Option<RequestId>, EngineError> {
         if let Err(error) = fits(self.outbox.queued(), bytes.len(), self.bounds) {
             if let Some(cseq) = cseq {
                 self.session.forget_request(cseq);
@@ -420,7 +424,9 @@ impl Connection for Client {
         if self.session.has_buffered_input() {
             let damage = cut_off();
             match self.session.damage_policy().admit(damage) {
-                Ok(damage) => self.outbox.push_event(ClientEvent::Damage(Box::new(damage))),
+                Ok(damage) => self
+                    .outbox
+                    .push_event(ClientEvent::Damage(Box::new(damage))),
                 Err(error) => {
                     let damage = error.into_damage();
                     self.read_due = None;
@@ -475,10 +481,14 @@ impl Connection for Client {
         if self.outbox.phase().is_over() {
             return None;
         }
-        [self.read_due, self.session.next_deadline(), self.session_due]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.read_due,
+            self.session.next_deadline(),
+            self.session_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 

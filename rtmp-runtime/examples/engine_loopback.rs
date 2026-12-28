@@ -9,7 +9,7 @@
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
-use rtmp_runtime::engine::{Bounds, Client, Event, Server, Timings};
+use rtmp_runtime::engine::{Bounds, Client, ClientEvent, Server, Timings};
 use rtmp_runtime::ids::Timestamp;
 
 const NOW: Instant = Instant::from_millis(0);
@@ -17,7 +17,7 @@ const NOW: Instant = Instant::from_millis(0);
 fn drain_client(client: &mut Client, out: &mut Vec<u8>) -> bool {
     while let Some(event) = client.next_event() {
         println!("  client event: {}", event.name());
-        if let Event::Disconnected(reason) = event {
+        if let ClientEvent::Disconnected(reason) = event {
             println!("  disconnected: {}", reason.name());
         }
     }
@@ -107,9 +107,10 @@ fn main() {
     let mut to_client = Vec::new();
     drain_server(&mut server, &mut to_client);
 
+    // The host closes the connection: the end is told once and nothing is sent or closed.
     client.on_closed(NOW);
     let mut out = Vec::new();
     let closed = drain_client(&mut client, &mut out);
-    assert!(closed, "the engine says close");
+    assert!(!closed, "the host closed it: no Close to wait for");
     println!("closed");
 }

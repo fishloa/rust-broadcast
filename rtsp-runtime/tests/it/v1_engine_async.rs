@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use broadcast_core::Profile;
-use rtsp_runtime::v1::{Bounds, Client, ClientEvent as V1Event, Server, ServerEvent as V1ServerEvent, Timings};
+use rtsp_runtime::v1::{
+    Bounds, Client, ClientEvent as V1Event, Server, ServerEvent as V1ServerEvent, Timings,
+};
 use rtsp_runtime::{
     AsyncRtspClient, AsyncRtspServer, ClientEvent, Method, ServerEvent, SessionIdSource,
     SessionState, Transport, TransportSpec,

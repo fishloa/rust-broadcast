@@ -66,10 +66,10 @@ const CMD_FC_PUBLISH: &str = "FCPublish";
 /// The FMLE-style closing command that releases the publish name, sent before
 /// `deleteStream` (the mirror of [`CMD_FC_PUBLISH`]; FMLE-compatible publishers
 /// send it when the publish ends).
-const CMD_FC_UNPUBLISH: &str = "FCUnpublish";
+pub(crate) const CMD_FC_UNPUBLISH: &str = "FCUnpublish";
 /// The NetStream command that destroys the stream a publisher created
 /// (§7.2.2.3); the server sends no response.
-const CMD_DELETE_STREAM: &str = "deleteStream";
+pub(crate) const CMD_DELETE_STREAM: &str = "deleteStream";
 /// `play` Start argument (§7.2.2.1): `-2` plays the live stream of that name, else a recorded
 /// one, else waits for a live one.
 const PLAY_START_LIVE_OR_RECORDED: f64 = -2.0;
@@ -461,11 +461,6 @@ impl ClientSession {
         if self.state == ClientState::Init {
             self.config.mode = mode;
         }
-    }
-
-    /// Whether the session is in its closed state (`deleteStream` sent).
-    pub(crate) fn is_closed(&self) -> bool {
-        self.state == ClientState::Closed
     }
 
     /// The damage policy the session was built with.

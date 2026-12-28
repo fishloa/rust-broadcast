@@ -3,10 +3,9 @@
 //! [`Client`] and [`Server`] own the crate's present [`crate::client::ClientSession`] and
 //! [`crate::server::ServerSession`] and drive them, so no protocol message, timer or command
 //! is written twice. A command (`send_video`, `reconnect_request`, ...) takes the clock last,
-//! queues its bytes for [`Connection::poll`] and
-//! returns [`EngineError`] only for a mistake of the caller. What the peer does is
-//! [`Event::Disconnected`], by [`Reason`], the last event of the connection, followed by
-//! [`Action::Close`].
+//! queues its bytes for [`Connection::poll`] and returns [`EngineError`] only for a mistake of
+//! the caller. What the peer does is `Disconnected(Disconnect)`, the last event of the
+//! connection, followed by [`Action::Close`].
 //!
 //! | The host | calls |
 //! |---|---|
@@ -22,33 +21,46 @@
 //! # Timers
 //!
 //! Every timer is the caller's [`Timings`], built from a [`Profile`]
-//! like the limits are.
+//! like the limits are, and runs the way `crate::io::Driver` runs it.
 //!
-//! - `handshake`: was `Timeouts::handshake` of `crate::io::Driver`, where a handshake that
-//!   did not finish inside it ended the connection. Here it ends with [`Reason::Timeout`]
+//! - `handshake`: was `Timeouts::handshake` of `crate::io::Driver`: armed at the connection;
+//!   cleared when the session opens its stream (`Publishing` for the client, `Connected` for
+//!   the server — `RtmpSession::opens_stream`); when it passes, [`Disconnect::Timeout`]
 //!   `"handshake"`.
-//! - `read_idle`: was `Timeouts::read_idle` of `crate::io::Driver`, which ran while a read
-//!   waited and was cleared by any event, then only by media bytes once media had started.
-//!   Here it ends with [`Reason::Timeout`] `"read"`.
+//! - `read_idle`: was `Timeouts::read_idle` of `crate::io::Driver`: armed while the host
+//!   waits for the peer (from the connection and after every input); cleared by any event,
+//!   then, once the media phase began (the server's `Publish` event), only by media bytes.
+//!   When it passes, [`Disconnect::Timeout`] `"read"`.
 //!
 //! A `Duration::ZERO` turns a timer off: it never fires.
 //!
 //! # Queued bytes
 //!
 //! [`Bounds::max_queued_bytes`] bounds the bytes a connection has queued and the host has not
-//! polled yet. A command that sends media past it is [`EngineError::QueueFull`]; a protocol
-//! answer always goes out.
+//! polled yet. A command past it is [`EngineError::QueueFull`], and it is refused before the
+//! session is touched (the size is an upper bound of what the chunk writer would write), so
+//! nothing is encoded and nothing changes in the session. Protocol answers and the session's
+//! own messages always go out.
 //!
 //! # Damage
 //!
-//! A session's damage report travels as [`Event::Damage`], and the configuration's damage
-//! policy decides whether one also ends the session ([`Reason::Damage`]). Bytes left over in a
-//! half-formed message when the host reports the end of the input are reported as
-//! `DamageKind::InputTruncated` (they are the last thing before [`Reason::Closed`]).
+//! A damage report travels as `ClientEvent::Session(crate::client::ClientEvent::Damage(_))`
+//! (the server's likewise), and the configuration's damage policy decides whether one also
+//! ends the session ([`Disconnect::Damage`]). Bytes left over in a half-formed message when
+//! the host reports the end of the input are reported the same way
+//! (`DamageKind::InputTruncated`).
+//!
+//! # The end of a connection
+//!
+//! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
+//! then [`Action::Close`] once the host has read the events. After the end no input is taken as
+//! new work: [`Connection::on_data`] is `Ok` and ignored until `Action::Close` is taken, and
+//! `Err` after that. [`Connection::on_closed`] says the host closed the connection itself:
+//! nothing is sent or closed afterwards, and the events still wait to be read.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::time::Duration;
 
@@ -59,9 +71,12 @@ use broadcast_net::connection::{Action, Connection};
 
 use crate::RtmpError;
 use crate::amf0::Amf0Value;
-use crate::client::{ClientEvent, ClientMode, ClientSession, RtmpClientConfig};
+use crate::chunk::DEFAULT_CHUNK_SIZE_VALUE;
+use crate::client::{
+    ClientEvent as SessionClientEvent, ClientMode, ClientSession, RtmpClientConfig,
+};
 use crate::ids::Timestamp;
-use crate::server::{RtmpServerConfig, ServerEvent, ServerSession};
+use crate::server::{RtmpServerConfig, ServerEvent as SessionServerEvent, ServerSession};
 
 /// Every profile: 4 MiB of queued bytes, a burst of keyframes and the answers that came before.
 const BOUNDS_MAX_QUEUED_BYTES: usize = 4 << 20;
@@ -73,22 +88,24 @@ const TIMINGS_HANDSHAKE: Duration = Duration::from_secs(30);
 /// async adapter used.
 const TIMINGS_READ_IDLE: Duration = Duration::from_secs(10);
 
-/// Why one RTMP connection ended. The last event of a connection is [`Event::Disconnected`]
-/// with one of these.
+/// Upper bound of a chunk header: the one-byte basic header of chunk streams 2..63, the
+/// 11-byte Type 0 message header and the 4-byte extended timestamp (an RTMP 1.0 §5.3 header).
+const CHUNK_HEADER_BOUND: usize = 1 + 11 + 4;
+
+/// Upper bound of a continuation chunk header: the one-byte basic header and the 4-byte
+/// extended timestamp of a Type 3 chunk.
+const CONTINUATION_HEADER_BOUND: usize = 1 + 4;
+
+/// Why one RTMP connection ended. The last event of a connection is `Disconnected` with one of
+/// these.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
-pub enum Reason {
-    /// The host said the connection is closed ([`Connection::on_closed`]).
+pub enum Disconnect {
+    /// The host said the connection is closed ([`Connection::on_closed`]), or the session
+    /// itself ended the stream (`Eof` of a server session).
     Closed,
     /// The peer broke the protocol: the session's own error.
     Protocol(RtmpError),
-    /// The server refused `connect` or `publish`, with the status code and text it gave.
-    Refused {
-        /// The status code of the server, e.g. `NetStream.Publish.BadName`.
-        code: String,
-        /// The description that came with it.
-        description: String,
-    },
     /// The peer said nothing for too long.
     Timeout {
         /// What the time was for: `"handshake"` or `"read"`.
@@ -96,26 +113,22 @@ pub enum Reason {
     },
     /// A damage report the configuration's policy says ends the session.
     Damage(Box<Damage>),
-    /// The server asked this client to reconnect (E-RTMP v2 "Reconnect Request").
-    Reconnect(crate::ertmp::ReconnectRequest),
 }
 
-impl Reason {
+impl Disconnect {
     /// A short label of the reason.
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
             Self::Closed => "closed",
             Self::Protocol(_) => "protocol",
-            Self::Refused { .. } => "refused",
             Self::Timeout { .. } => "timeout",
             Self::Damage(_) => "damage",
-            Self::Reconnect(_) => "reconnect",
         }
     }
 }
 
-broadcast_core::impl_spec_display!(Reason);
+broadcast_core::impl_spec_display!(Disconnect);
 
 /// The caller's bounds of one engine, on top of the session's own limits.
 ///
@@ -125,7 +138,7 @@ broadcast_core::impl_spec_display!(Reason);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     /// Most bytes the engine queues and the host has not polled yet before a command that
-    /// sends media is [`EngineError::QueueFull`]; protocol answers still go out.
+    /// sends bytes is [`EngineError::QueueFull`]; protocol answers still go out.
     pub max_queued_bytes: usize,
 }
 
@@ -154,11 +167,11 @@ impl Bounds {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
-    /// The handshake must finish inside this, or the connection ends with [`Reason::Timeout`]
+    /// The handshake must finish inside this, or the connection ends with [`Disconnect::Timeout`]
     /// `"handshake"`. Was `Timeouts::handshake` of `crate::io::Driver`.
     pub handshake: Duration,
     /// The peer must send something inside this or the connection ends with
-    /// [`Reason::Timeout`] `"read"`; once media has started only media bytes count. Was
+    /// [`Disconnect::Timeout`] `"read"`; once media has started only media bytes count. Was
     /// `Timeouts::read_idle` of `crate::io::Driver`.
     pub read_idle: Duration,
 }
@@ -214,82 +227,124 @@ pub enum EngineError {
     Encode(#[from] RtmpError),
 }
 
-/// Something that happened on the connection, in order.
+/// Something that happened on a client connection, in order.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    /// A client-side session event.
-    Client(ClientEvent),
-    /// A server-side session event.
-    Server(ServerEvent),
-    /// A damage report of the session.
-    Damage(Box<Damage>),
+pub enum ClientEvent {
+    /// The session's own event.
+    Session(SessionClientEvent),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
     /// [`Connection::poll`].
-    Disconnected(Reason),
+    Disconnected(Disconnect),
 }
 
-impl Event {
+impl ClientEvent {
     /// A short label of the event.
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Client(event) => client_event_name(event),
-            Self::Server(event) => server_event_name(event),
-            Self::Damage(_) => "damage",
+            Self::Session(event) => client_session_event_name(event),
             Self::Disconnected(_) => "disconnected",
         }
     }
 }
 
-fn client_event_name(event: &ClientEvent) -> &'static str {
+fn client_session_event_name(event: &SessionClientEvent) -> &'static str {
     match event {
-        ClientEvent::Connected { .. } => "connected",
-        ClientEvent::StreamCreated { .. } => "stream created",
-        ClientEvent::Publishing => "publishing",
-        ClientEvent::Playing { .. } => "playing",
-        ClientEvent::Media { .. } => "media",
-        ClientEvent::StreamEnded => "stream ended",
-        ClientEvent::Error { .. } => "error",
-        ClientEvent::ReconnectRequest(_) => "reconnect request",
-        ClientEvent::Closed => "closed",
-        ClientEvent::Damage(_) => "damage",
+        SessionClientEvent::Connected { .. } => "connected",
+        SessionClientEvent::StreamCreated { .. } => "stream created",
+        SessionClientEvent::Publishing => "publishing",
+        SessionClientEvent::Playing { .. } => "playing",
+        SessionClientEvent::Media { .. } => "media",
+        SessionClientEvent::StreamEnded => "stream ended",
+        SessionClientEvent::Error { .. } => "error",
+        SessionClientEvent::ReconnectRequest(_) => "reconnect request",
+        SessionClientEvent::Closed => "closed",
+        SessionClientEvent::Damage(_) => "damage",
     }
 }
 
-fn server_event_name(event: &ServerEvent) -> &'static str {
-    match event {
-        ServerEvent::Connected { .. } => "connected",
-        ServerEvent::Publish { .. } => "publish",
-        ServerEvent::Media { .. } => "media",
-        ServerEvent::Eof => "eof",
-        ServerEvent::Unsupported { .. } => "unsupported",
-        ServerEvent::Damage(_) => "damage",
+/// Something that happened on a server connection, in order.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerEvent {
+    /// The session's own event.
+    Session(SessionServerEvent),
+    /// The connection ended; the last event of it. [`Action::Close`] follows from
+    /// [`Connection::poll`].
+    Disconnected(Disconnect),
+}
+
+impl ServerEvent {
+    /// A short label of the event.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Session(event) => server_session_event_name(event),
+            Self::Disconnected(_) => "disconnected",
+        }
     }
 }
 
-/// What one engine has to send and to tell, until the host takes it.
+fn server_session_event_name(event: &SessionServerEvent) -> &'static str {
+    match event {
+        SessionServerEvent::Connected { .. } => "connected",
+        SessionServerEvent::Publish { .. } => "publish",
+        SessionServerEvent::Media { .. } => "media",
+        SessionServerEvent::Eof => "eof",
+        SessionServerEvent::Unsupported { .. } => "unsupported",
+        SessionServerEvent::Damage(_) => "damage",
+    }
+}
+
+/// Where a connection is in its life: the one field that says whether it is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Not connected yet: `on_connected` has not been called.
+    Idle,
+    /// The connection is up.
+    Open,
+    /// The connection ended and `Disconnected` is queued. `close` is true when the engine
+    /// ended it and [`Action::Close`] is still to be given; false when the host said it closed
+    /// the connection and nothing is left to close.
+    Ended { close: bool },
+    /// [`Action::Close`] was handed out: nothing more is taken, sent or told.
+    Closed,
+}
+
+impl Phase {
+    const fn is_open(self) -> bool {
+        matches!(self, Self::Open)
+    }
+
+    const fn is_over(self) -> bool {
+        !matches!(self, Self::Idle | Self::Open)
+    }
+}
+
+/// What one engine has to send and to tell, until the host takes it. One type for the client
+/// and the server.
 #[derive(Debug)]
-struct Outbox {
+struct Outbox<E> {
     sends: VecDeque<Vec<u8>>,
     /// Bytes in `sends` that the host has not polled yet.
     queued: usize,
-    events: VecDeque<Event>,
-    /// Why the connection ended, once. The last event.
-    ending: Option<Reason>,
-    /// [`Action::Close`] was handed out.
-    closed: bool,
+    events: VecDeque<E>,
+    phase: Phase,
 }
 
-impl Outbox {
-    fn new() -> Self {
+impl<E> Outbox<E> {
+    const fn new() -> Self {
         Self {
             sends: VecDeque::new(),
             queued: 0,
             events: VecDeque::new(),
-            ending: None,
-            closed: false,
+            phase: Phase::Idle,
         }
+    }
+
+    const fn phase(&self) -> Phase {
+        self.phase
     }
 
     fn push_send(&mut self, bytes: Vec<u8>) {
@@ -300,60 +355,77 @@ impl Outbox {
         self.sends.push_back(bytes);
     }
 
-    fn push_event(&mut self, event: Event) {
-        if self.ending.is_none() {
+    fn push_event(&mut self, event: E) {
+        if self.phase.is_open() {
             self.events.push_back(event);
         }
     }
 
-    /// Ends the connection once: the reason is the last event.
-    fn end(&mut self, reason: Reason) {
-        if self.ending.is_none() {
-            self.ending = Some(reason.clone());
-            self.events.push_back(Event::Disconnected(reason));
+    /// Ends the connection once (`event` carries the reason): the last event, then
+    /// [`Action::Close`] once the host has read the events.
+    fn end(&mut self, event: E) {
+        if self.phase.is_open() {
+            self.phase = Phase::Ended { close: true };
+            self.events.push_back(event);
         }
     }
 
-    fn is_ending(&self) -> bool {
-        self.ending.is_some()
+    /// The host said the connection is closed: nothing is sent or closed any more. When the
+    /// engine had not ended it, `event` is the end, told once; when it had, the pending Close
+    /// is only cancelled. The events from before stay.
+    fn end_by_host(&mut self, event: impl FnOnce() -> E) {
+        match self.phase {
+            Phase::Idle | Phase::Open => {
+                self.phase = Phase::Ended { close: false };
+                self.events.push_back(event());
+            }
+            Phase::Ended { .. } => self.phase = Phase::Ended { close: false },
+            Phase::Closed => {}
+        }
+        self.sends.clear();
+        self.queued = 0;
     }
 
     fn poll(&mut self) -> Option<Action<Vec<u8>>> {
-        if self.closed {
-            return None;
-        }
         if let Some(bytes) = self.sends.pop_front() {
             self.queued -= bytes.len();
             return Some(Action::Send(bytes));
         }
-        if self.events.is_empty() && self.is_ending() {
-            self.closed = true;
-            return Some(Action::Close);
+        match self.phase {
+            Phase::Ended { close: true } if self.events.is_empty() => {
+                self.phase = Phase::Closed;
+                Some(Action::Close)
+            }
+            Phase::Ended { close: false } if self.events.is_empty() => {
+                self.phase = Phase::Closed;
+                None
+            }
+            _ => None,
         }
-        None
     }
 
-    fn next_event(&mut self) -> Option<Event> {
+    fn next_event(&mut self) -> Option<E> {
         self.events.pop_front()
     }
 }
 
-/// The timers of one connection: the handshake, then the read idle timer of `crate::io::Driver`.
+/// The timers of one connection, as `crate::io::Driver` keeps them.
 #[derive(Debug)]
 struct Timers {
     timings: Timings,
-    /// Runs from the start until the handshake ends.
+    /// Armed at the connection until the stream opens (`Session::opens_stream`); `opened`
+    /// keeps it from being armed again.
     handshake_due: Option<Instant>,
-    /// Runs while a read waits for the peer.
+    /// Armed while the host waits for the peer (from the connection and after every input).
     idle_due: Option<Instant>,
     /// Set once the media phase began: from then on only media bytes arm `idle_due` again.
     media_phase: bool,
-    /// The media byte count when `idle_due` was armed, or last checked.
+    /// The media byte count at the last look.
     media_mark: u64,
 }
 
 impl Timers {
-    fn new(timings: Timings) -> Self {
+    const fn new(timings: Timings) -> Self {
         Self {
             timings,
             handshake_due: None,
@@ -363,8 +435,8 @@ impl Timers {
         }
     }
 
-    fn deadline(&self, ended: bool) -> Option<Instant> {
-        if ended {
+    fn deadline(&self, over: bool) -> Option<Instant> {
+        if over {
             return None;
         }
         match (self.handshake_due, self.idle_due) {
@@ -373,20 +445,26 @@ impl Timers {
         }
     }
 
-    fn on_deadline(&mut self, now: Instant, outbox: &mut Outbox) -> bool {
-        if outbox.is_ending() {
+    /// `true` when a timer passed and ended the connection with `reason`.
+    fn on_deadline<E>(
+        &mut self,
+        now: Instant,
+        outbox: &mut Outbox<E>,
+        reason: fn(&'static str) -> E,
+    ) -> bool {
+        if !outbox.phase().is_open() {
             return false;
         }
         if self.handshake_due.is_some_and(|due| now >= due) {
             self.handshake_due = None;
             self.idle_due = None;
-            outbox.end(Reason::Timeout { what: "handshake" });
+            outbox.end(reason("handshake"));
             return true;
         }
         if self.idle_due.is_some_and(|due| now >= due) {
             self.handshake_due = None;
             self.idle_due = None;
-            outbox.end(Reason::Timeout { what: "read" });
+            outbox.end(reason("read"));
             return true;
         }
         false
@@ -395,35 +473,28 @@ impl Timers {
     /// The connection is up at `now`: the handshake timer starts from here.
     fn connected(&mut self, now: Instant) {
         self.handshake_due = arm(now, self.timings.handshake);
+        self.idle_due = arm(now, self.timings.read_idle);
     }
 
-    /// The handshake completed: no handshake timer.
-    fn handshake_done(&mut self) {
-        self.handshake_due = None;
-    }
-
-    /// A read wait starts at `now` if no idle deadline is armed.
+    /// A wait for the peer starts at `now` if no idle deadline is armed, as
+    /// `idle_deadline.get_or_insert_with(|| now + read_idle)` does before a read in `io.rs`.
     fn wait(&mut self, now: Instant) {
         if self.idle_due.is_none() && !self.timings.read_idle.is_zero() {
             self.idle_due = now.checked_add(self.timings.read_idle);
         }
     }
 
-    /// Events came out of the session: before the media phase the wait restarts, once it began
-    /// only media bytes restart it.
-    fn events_came(&mut self, events: &[Event]) {
-        if events.is_empty() {
-            return;
+    /// Events came out of the session, as `Driver::next_events` takes them: the stream opened
+    /// clears the handshake deadline; any event before the media phase clears the read wait;
+    /// the server's `Publish` begins the media phase.
+    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool) {
+        if opened {
+            self.handshake_due = None;
         }
-        if !self.media_phase {
+        if !events.is_empty() && !self.media_phase {
             self.idle_due = None;
         }
-        if events
-            .iter()
-            .any(|event| matches!(event, Event::Server(ServerEvent::Publish { .. })))
-        {
-            self.media_phase = true;
-        }
+        self.media_phase |= starts_media;
     }
 
     /// Media arrived (`media` is the session's media byte count): once the media phase began,
@@ -434,13 +505,6 @@ impl Timers {
         }
         self.media_mark = media;
     }
-
-    /// The host is writing a command that sends media at `now`: the read wait restarts.
-    fn command_sent(&mut self, now: Instant) {
-        if self.idle_due.is_none() && !self.timings.read_idle.is_zero() {
-            self.idle_due = now.checked_add(self.timings.read_idle);
-        }
-    }
 }
 
 fn arm(now: Instant, duration: Duration) -> Option<Instant> {
@@ -450,6 +514,312 @@ fn arm(now: Instant, duration: Duration) -> Option<Instant> {
     now.checked_add(duration)
 }
 
+/// The most bytes the chunk writer writes for a message payload of `payload` bytes at chunk
+/// size `chunk`: a Type 0 first chunk with its header and extended timestamp, then Type 3
+/// continuation chunks of a basic header and extended timestamp.
+fn encoded_upper_bound(payload: usize, chunk: usize) -> usize {
+    let chunk = chunk.max(1);
+    let continuations = payload.div_ceil(chunk);
+    payload
+        .saturating_add(CHUNK_HEADER_BOUND)
+        .saturating_add(continuations.saturating_mul(CONTINUATION_HEADER_BOUND))
+}
+
+/// The chunk size used for the upper bound: the writer starts at the 128-byte default and
+/// takes the configured size at `connect`, so the smaller of the two bounds both.
+fn chunk_for_bound(configured: u32) -> usize {
+    usize::try_from(configured.min(DEFAULT_CHUNK_SIZE_VALUE)).unwrap_or(usize::MAX)
+}
+
+/// The session behind one engine: the present [`ClientSession`] or [`ServerSession`], with
+/// what the engine has to know of it. One place for the code the two engines share.
+trait Session {
+    type SessionEvent;
+    type EngineEvent;
+
+    fn handle_data(
+        &mut self,
+        input: &[u8],
+    ) -> Result<(Vec<u8>, Vec<Self::SessionEvent>), RtmpError>;
+    fn wrap(event: Self::SessionEvent) -> Self::EngineEvent;
+    /// Whether the event says the stream opened: `Publishing` for the client, `Connected` for
+    /// the server (`RtmpSession::opens_stream` of `crate::codec`).
+    fn opens_stream(event: &Self::SessionEvent) -> bool;
+    /// Whether the event ends the stream from the session's side (`ServerEvent::Eof`).
+    fn is_eof(event: &Self::SessionEvent) -> bool;
+    /// Whether the event begins the media phase (`ServerEvent::Publish`).
+    fn starts_media(event: &Self::SessionEvent) -> bool;
+    fn media_bytes(&self) -> u64;
+    /// Bytes buffered from the peer that have not yet formed a message.
+    fn pending(&self) -> usize;
+    fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy;
+    /// The session's own event for a damage report.
+    fn damage_event(damage: Box<Damage>) -> Self::SessionEvent;
+    fn disconnected(reason: Disconnect) -> Self::EngineEvent;
+}
+
+impl Session for ClientSession {
+    type SessionEvent = SessionClientEvent;
+    type EngineEvent = ClientEvent;
+
+    fn handle_data(
+        &mut self,
+        input: &[u8],
+    ) -> Result<(Vec<u8>, Vec<SessionClientEvent>), RtmpError> {
+        ClientSession::handle_data(self, input)
+    }
+
+    fn wrap(event: SessionClientEvent) -> ClientEvent {
+        ClientEvent::Session(event)
+    }
+
+    fn opens_stream(event: &SessionClientEvent) -> bool {
+        matches!(event, SessionClientEvent::Publishing)
+    }
+
+    fn is_eof(event: &SessionClientEvent) -> bool {
+        matches!(event, SessionClientEvent::Closed)
+    }
+
+    fn starts_media(_event: &SessionClientEvent) -> bool {
+        false
+    }
+
+    fn media_bytes(&self) -> u64 {
+        self.media_bytes_received()
+    }
+
+    fn pending(&self) -> usize {
+        ClientSession::pending_len(self)
+    }
+
+    fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        ClientSession::damage_policy(self)
+    }
+
+    fn damage_event(damage: Box<Damage>) -> SessionClientEvent {
+        SessionClientEvent::Damage(damage)
+    }
+
+    fn disconnected(reason: Disconnect) -> ClientEvent {
+        ClientEvent::Disconnected(reason)
+    }
+}
+
+impl Session for ServerSession {
+    type SessionEvent = SessionServerEvent;
+    type EngineEvent = ServerEvent;
+
+    fn handle_data(
+        &mut self,
+        input: &[u8],
+    ) -> Result<(Vec<u8>, Vec<SessionServerEvent>), RtmpError> {
+        ServerSession::handle_data(self, input)
+    }
+
+    fn wrap(event: SessionServerEvent) -> ServerEvent {
+        ServerEvent::Session(event)
+    }
+
+    fn opens_stream(event: &SessionServerEvent) -> bool {
+        matches!(event, SessionServerEvent::Connected { .. })
+    }
+
+    fn is_eof(event: &SessionServerEvent) -> bool {
+        matches!(event, SessionServerEvent::Eof)
+    }
+
+    fn starts_media(event: &SessionServerEvent) -> bool {
+        matches!(event, SessionServerEvent::Publish { .. })
+    }
+
+    fn media_bytes(&self) -> u64 {
+        self.media_bytes_received()
+    }
+
+    fn pending(&self) -> usize {
+        ServerSession::pending_len(self)
+    }
+
+    fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        ServerSession::damage_policy(self)
+    }
+
+    fn damage_event(damage: Box<Damage>) -> SessionServerEvent {
+        SessionServerEvent::Damage(damage)
+    }
+
+    fn disconnected(reason: Disconnect) -> ServerEvent {
+        ServerEvent::Disconnected(reason)
+    }
+}
+
+/// One connection of an engine: the session, what is queued, the timers and where the
+/// connection is in its life. The code the client and the server share.
+#[derive(Debug)]
+struct Engine<S: Session> {
+    session: S,
+    outbox: Outbox<S::EngineEvent>,
+    timers: Timers,
+    bounds: Bounds,
+}
+
+impl<S: Session> Engine<S> {
+    const fn new(session: S, timings: Timings, bounds: Bounds) -> Self {
+        Self {
+            session,
+            outbox: Outbox::new(),
+            timers: Timers::new(timings),
+            bounds,
+        }
+    }
+
+    const fn phase(&self) -> Phase {
+        self.outbox.phase()
+    }
+
+    fn end(&mut self, reason: Disconnect) {
+        if self.outbox.phase().is_open() {
+            self.timers.handshake_due = None;
+            self.timers.idle_due = None;
+            self.outbox.end(S::disconnected(reason));
+        }
+    }
+
+    /// The connection is up at `now`: the timers start.
+    fn connected(&mut self, now: Instant) {
+        self.outbox.set_open();
+        self.timers.connected(now);
+    }
+
+    /// Queues bytes the session already encoded (an answer, or a command that passed the
+    /// bound check).
+    fn push_send(&mut self, bytes: Vec<u8>) {
+        self.outbox.push_send(bytes);
+    }
+
+    fn queued(&self) -> usize {
+        self.outbox.queued
+    }
+
+    fn data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        match self.outbox.phase() {
+            Phase::Closed | Phase::Idle => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Ended { .. } => return Ok(()),
+            Phase::Open => {}
+        }
+        self.timers.idle_due = None;
+        let media_before = self.session.media_bytes();
+        match self.session.handle_data(data) {
+            Ok((out, events)) => {
+                self.outbox.push_send(out);
+                let opened = events.iter().any(S::opens_stream);
+                let starts_media = events.iter().any(S::starts_media);
+                let eof = events.iter().any(S::is_eof);
+                let converted: Vec<S::EngineEvent> = events.into_iter().map(S::wrap).collect();
+                self.timers.events_came(&converted, opened, starts_media);
+                for event in converted {
+                    self.outbox.push_event(event);
+                }
+                self.timers
+                    .media_came(self.session.media_bytes().max(media_before));
+                if eof {
+                    self.end(Disconnect::Closed);
+                }
+                self.timers.wait(now);
+                Ok(())
+            }
+            Err(error) => {
+                self.end_from_error(error);
+                Ok(())
+            }
+        }
+    }
+
+    fn closed(&mut self) {
+        if self.outbox.phase().is_over() {
+            self.outbox.cancel_close();
+            return;
+        }
+        if self.outbox.phase() == Phase::Idle {
+            return;
+        }
+        if self.session.pending() > 0 {
+            let damage = crate::damage::truncated();
+            match self.session.damage_policy().admit(damage) {
+                Ok(damage) => self
+                    .outbox
+                    .push_event(S::wrap(S::damage_event(Box::new(damage)))),
+                Err(error) => {
+                    let damage = error.into_damage();
+                    self.outbox
+                        .end_by_host(|| S::disconnected(Disconnect::Damage(Box::new(damage))));
+                    return;
+                }
+            }
+        }
+        self.timers.handshake_due = None;
+        self.timers.idle_due = None;
+        self.outbox
+            .end_by_host(|| S::disconnected(Disconnect::Closed));
+    }
+
+    fn deadline(&mut self, now: Instant) {
+        let reason = |what: &'static str| S::disconnected(Disconnect::Timeout { what });
+        self.timers.on_deadline(now, &mut self.outbox, reason);
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.timers.deadline(self.outbox.phase().is_over())
+    }
+
+    fn poll(&mut self) -> Option<Action<Vec<u8>>> {
+        self.outbox.poll()
+    }
+
+    fn next_event(&mut self) -> Option<S::EngineEvent> {
+        self.outbox.next_event()
+    }
+
+    fn end_from_error(&mut self, error: RtmpError) {
+        match error {
+            RtmpError::Damage(error) => {
+                let damage = error.into_damage();
+                self.end(Disconnect::Damage(Box::new(damage)));
+            }
+            other => self.end(Disconnect::Protocol(other)),
+        }
+    }
+}
+
+impl<S> Outbox<S> {
+    fn set_open(&mut self) {
+        self.phase = Phase::Open;
+    }
+
+    fn cancel_close(&mut self) {
+        if matches!(self.phase, Phase::Ended { close: true }) {
+            self.phase = Phase::Ended { close: false };
+        }
+        self.sends.clear();
+        self.queued = 0;
+    }
+}
+
+/// The bound check a command makes before the session is asked to encode its bytes.
+fn fits(queued: usize, bytes: usize, bounds: Bounds) -> Result<(), EngineError> {
+    if queued.saturating_add(bytes) > bounds.max_queued_bytes {
+        return Err(EngineError::QueueFull {
+            limit: bounds.max_queued_bytes,
+        });
+    }
+    Ok(())
+}
+
 /// The RTMP client engine on the engine contract.
 ///
 /// It owns a [`ClientSession`] and uses it for every byte: [`on_connected`](Self::on_connected)
@@ -457,52 +827,50 @@ fn arm(now: Instant, duration: Duration) -> Option<Instant> {
 /// queues its answers, and the commands queue the session's bytes.
 #[derive(Debug)]
 pub struct Client {
-    session: ClientSession,
-    outbox: Outbox,
-    timers: Timers,
-    bounds: Bounds,
-    connected: bool,
-    ended: bool,
+    engine: Engine<ClientSession>,
+    /// The stream key, for the size of the closing commands before they are encoded.
+    stream_key: String,
+    /// The chunk size the writer uses for the bound of an encoded message.
+    chunk: usize,
 }
 
 impl Client {
     /// An engine over `config`, the caller's `timings` and `bounds`.
     #[must_use]
     pub fn new(config: RtmpClientConfig, timings: Timings, bounds: Bounds) -> Self {
+        let stream_key = config.stream_key.clone();
+        let chunk = chunk_for_bound(config.chunk_size);
         Self {
-            session: ClientSession::new(config),
-            outbox: Outbox::new(),
-            timers: Timers::new(timings),
-            bounds,
-            connected: false,
-            ended: false,
+            engine: Engine::new(ClientSession::new(config), timings, bounds),
+            stream_key,
+            chunk,
         }
     }
 
     /// The session this engine owns, for a query.
     #[must_use]
     pub fn session(&self) -> &ClientSession {
-        &self.session
+        &self.engine.session
     }
 
     /// Be a playing client instead of a publishing one. Only before
     /// [`on_connected`](Self::on_connected).
     #[must_use]
     pub fn with_mode(mut self, mode: ClientMode) -> Self {
-        self.session.set_mode(mode);
+        self.engine.session.set_mode(mode);
         self
     }
 
     /// The mode of this client.
     #[must_use]
     pub fn mode(&self) -> ClientMode {
-        self.session.mode()
+        self.engine.session.mode()
     }
 
     /// Whether the session is publishing.
     #[must_use]
     pub fn is_publishing(&self) -> bool {
-        self.session.is_publishing()
+        self.engine.session.is_publishing()
     }
 
     /// The connection is up at `now`: C0+C1 is queued for the next `poll` and the handshake
@@ -512,16 +880,14 @@ impl Client {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.connected || self.ended {
+        if self.engine.phase() != Phase::Idle {
             return Err(EngineError::NotAllowed {
                 what: "on_connected needs a connection this engine has not used",
             });
         }
-        self.connected = true;
-        self.timers.connected(now);
-        self.timers.wait(now);
-        let c0c1 = self.session.start();
-        self.outbox.push_send(c0c1);
+        self.engine.connected(now);
+        let c0c1 = self.engine.session.start();
+        self.engine.push_send(c0c1);
         Ok(())
     }
 
@@ -538,9 +904,11 @@ impl Client {
         data: &[u8],
         now: Instant,
     ) -> Result<(), EngineError> {
-        self.check_publishing()?;
-        let bytes = self.session.send_audio(timestamp, data)?;
-        self.queue_media(bytes, now)
+        self.room_for_payload(data.len())?;
+        let bytes = self.engine.session.send_audio(timestamp, data)?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
     }
 
     /// Queue a video message (type 9) at `timestamp`. Only once publishing.
@@ -553,9 +921,11 @@ impl Client {
         data: &[u8],
         now: Instant,
     ) -> Result<(), EngineError> {
-        self.check_publishing()?;
-        let bytes = self.session.send_video(timestamp, data)?;
-        self.queue_media(bytes, now)
+        self.room_for_payload(data.len())?;
+        let bytes = self.engine.session.send_video(timestamp, data)?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
     }
 
     /// Queue a metadata message (`@setDataFrame`/`onMetaData`, type 18). Only once publishing.
@@ -568,8 +938,16 @@ impl Client {
         now: Instant,
     ) -> Result<(), EngineError> {
         self.check_publishing()?;
-        let bytes = self.session.send_metadata(metadata)?;
-        self.queue_media(bytes, now)
+        let payload = crate::flv::set_data_frame_body(metadata)?;
+        fits(
+            self.engine.queued(),
+            encoded_upper_bound(payload.len(), self.chunk),
+            self.engine.bounds,
+        )?;
+        let bytes = self.engine.session.send_metadata(metadata)?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
     }
 
     /// Queue one message of a [`crate::flv::publish_open`] plan. Only once publishing.
@@ -581,9 +959,15 @@ impl Client {
         message: &crate::flv::PublishMessage,
         now: Instant,
     ) -> Result<(), EngineError> {
-        self.check_publishing()?;
-        let bytes = self.session.send_publish_message(message)?;
-        self.queue_media(bytes, now)
+        let payload = match message {
+            crate::flv::PublishMessage::Metadata(payload) => payload.len(),
+            crate::flv::PublishMessage::SequenceHeader { body, .. } => body.len(),
+        };
+        self.room_for_payload(payload)?;
+        let bytes = self.engine.session.send_publish_message(message)?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
     }
 
     /// Queue the closing commands (`FCUnpublish`, `deleteStream`). The session is then no
@@ -594,17 +978,32 @@ impl Client {
     /// over the bound, [`EngineError::Encode`] for a command the chunk writer refuses.
     pub fn close_publish(&mut self, now: Instant) -> Result<(), EngineError> {
         self.check_publishing()?;
-        let bytes = self.session.close_publish()?;
-        self.queue_media(bytes, now)
+        let unpublish = crate::amf0::Command {
+            name: crate::client::CMD_FC_UNPUBLISH.to_string(),
+            transaction_id: 0.0,
+            arguments: alloc::vec![Amf0Value::Null, Amf0Value::String(self.stream_key.clone()),],
+        };
+        let delete = crate::amf0::Command {
+            name: crate::client::CMD_DELETE_STREAM.to_string(),
+            transaction_id: 0.0,
+            arguments: alloc::vec![Amf0Value::Null, Amf0Value::Number(0.0)],
+        };
+        let upper = encoded_upper_bound(unpublish.to_body()?.len(), self.chunk)
+            .saturating_add(encoded_upper_bound(delete.to_body()?.len(), self.chunk));
+        fits(self.engine.queued(), upper, self.engine.bounds)?;
+        let bytes = self.engine.session.close_publish()?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
     }
 
     fn check_publishing(&self) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() {
+        if self.engine.phase().is_over() {
             return Err(EngineError::NotAllowed {
                 what: "the connection has ended",
             });
         }
-        if !self.session.is_publishing() {
+        if !self.engine.session.is_publishing() {
             return Err(EngineError::NotAllowed {
                 what: "this command requires the Publishing state",
             });
@@ -612,196 +1011,89 @@ impl Client {
         Ok(())
     }
 
-    fn queue_media(&mut self, bytes: Vec<u8>, now: Instant) -> Result<(), EngineError> {
-        let bound = self.bounds.max_queued_bytes;
-        if self.outbox.queued + bytes.len() > bound {
-            return Err(EngineError::QueueFull { limit: bound });
-        }
-        self.outbox.push_send(bytes);
-        self.timers.command_sent(now);
-        Ok(())
-    }
-
-    fn end(&mut self, reason: Reason) {
-        self.ended = true;
-        self.timers.handshake_due = None;
-        self.timers.idle_due = None;
-        self.outbox.end(reason);
+    /// Checks the room for a message whose payload takes `payload` bytes, before the session
+    /// is asked to encode it.
+    fn room_for_payload(&self, payload: usize) -> Result<(), EngineError> {
+        self.check_publishing()?;
+        fits(
+            self.engine.queued(),
+            encoded_upper_bound(payload, self.chunk),
+            self.engine.bounds,
+        )
     }
 }
 
 impl Connection for Client {
-    type Event = Event;
+    type Event = ClientEvent;
     type Error = EngineError;
     type Bytes = Vec<u8>;
 
     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() {
-            return Err(EngineError::NotAllowed {
-                what: "on_data needs an open connection",
-            });
-        }
-        self.timers.idle_due = None;
-        let media_before = self.session.media_bytes_received();
-        match self.session.handle_data(data) {
-            Ok((out, events)) => {
-                self.outbox.push_send(out);
-                let mut converted = Vec::with_capacity(events.len());
-                for event in events {
-                    if matches!(event, ClientEvent::Connected { .. }) {
-                        self.timers.handshake_done();
-                    }
-                    converted.push(self.map_client_event(event));
-                }
-                self.timers.events_came(&converted);
-                let mut disconnected = false;
-                for event in converted {
-                    if matches!(event, Event::Disconnected(_)) {
-                        disconnected = true;
-                    }
-                    self.outbox.push_event(event);
-                }
-                if disconnected {
-                    self.ended = true;
-                } else {
-                    self.timers
-                        .media_came(self.session.media_bytes_received().max(media_before));
-                    if self.session.is_closed() {
-                        self.end(Reason::Closed);
-                    }
-                }
-                self.timers.wait(now);
-                Ok(())
-            }
-            Err(error) => {
-                self.end_from_session(error);
-                Ok(())
-            }
-        }
+        self.engine.data(data, now)
     }
 
     fn on_closed(&mut self, now: Instant) {
         let _ = now;
-        if self.ended || self.outbox.is_ending() {
-            return;
-        }
-        if self.session.pending_len() > 0 && !self.session.is_closed() {
-            let damage = crate::damage::truncated();
-            match self.session.damage_policy().admit(damage) {
-                Ok(damage) => self.outbox.push_event(Event::Damage(Box::new(damage))),
-                Err(error) => {
-                    self.end(Reason::Damage(Box::new(error.into_damage())));
-                    return;
-                }
-            }
-        }
-        self.end(Reason::Closed);
+        self.engine.closed();
     }
 
     fn on_deadline(&mut self, now: Instant) {
-        if self.timers.on_deadline(now, &mut self.outbox) {
-            self.ended = true;
-        }
+        self.engine.deadline(now);
     }
 
     fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
-        self.outbox.poll()
+        self.engine.poll()
     }
 
-    fn next_event(&mut self) -> Option<Event> {
-        self.outbox.next_event()
+    fn next_event(&mut self) -> Option<ClientEvent> {
+        self.engine.next_event()
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.timers.deadline(self.ended)
-    }
-}
-
-impl Client {
-    fn map_client_event(&mut self, event: ClientEvent) -> Event {
-        match event {
-            ClientEvent::Damage(damage) => Event::Damage(damage),
-            ClientEvent::ReconnectRequest(request) => {
-                let reason = Reason::Reconnect(request.clone());
-                self.timers.handshake_due = None;
-                self.timers.idle_due = None;
-                self.outbox.end(reason);
-                Event::Client(ClientEvent::ReconnectRequest(request))
-            }
-            ClientEvent::Error { code, description } => {
-                let reason = Reason::Refused {
-                    code: code.clone(),
-                    description: description.clone(),
-                };
-                self.timers.handshake_due = None;
-                self.timers.idle_due = None;
-                self.outbox.end(reason);
-                Event::Client(ClientEvent::Error { code, description })
-            }
-            other => Event::Client(other),
-        }
-    }
-
-    fn end_from_session(&mut self, error: RtmpError) {
-        match error {
-            RtmpError::Damage(error) => {
-                let damage = error.into_damage();
-                self.end(Reason::Damage(Box::new(damage)));
-            }
-            other => self.end(Reason::Protocol(other)),
-        }
+        self.engine.next_deadline()
     }
 }
 
 /// The RTMP server engine on the engine contract.
 ///
 /// It owns a [`ServerSession`] and uses it for every byte. The RTMP server side speaks first
-/// only after the client's C0+C1 arrives, so [`Server::on_connected`] only starts the handshake
-/// timer; [`Connection::on_data`] works without it.
+/// only after the client's C0+C1 arrives, so [`Server::on_data`](Connection::on_data) answers
+/// it; [`Server::on_connected`] starts the timers.
 #[derive(Debug)]
 pub struct Server {
-    session: ServerSession,
-    outbox: Outbox,
-    timers: Timers,
-    bounds: Bounds,
-    connected: bool,
-    ended: bool,
+    engine: Engine<ServerSession>,
+    chunk: usize,
 }
 
 impl Server {
     /// An engine over `config`, the caller's `timings` and `bounds`.
     #[must_use]
     pub fn new(config: RtmpServerConfig, timings: Timings, bounds: Bounds) -> Self {
+        let chunk = chunk_for_bound(config.chunk_size);
         Self {
-            session: ServerSession::new(config),
-            outbox: Outbox::new(),
-            timers: Timers::new(timings),
-            bounds,
-            connected: false,
-            ended: false,
+            engine: Engine::new(ServerSession::new(config), timings, bounds),
+            chunk,
         }
     }
 
     /// The session this engine owns, for a query.
     #[must_use]
     pub fn session(&self) -> &ServerSession {
-        &self.session
+        &self.engine.session
     }
 
-    /// The connection is up at `now`: the handshake timer starts from `now`.
+    /// The connection is up at `now`: the timers start from `now`.
     ///
     /// # Errors
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.connected || self.ended {
+        if self.engine.phase() != Phase::Idle {
             return Err(EngineError::NotAllowed {
                 what: "on_connected needs a connection this engine has not used",
             });
         }
-        self.connected = true;
-        self.timers.connected(now);
-        self.timers.wait(now);
+        self.engine.connected(now);
         Ok(())
     }
 
@@ -816,110 +1108,52 @@ impl Server {
         request: &crate::ertmp::ReconnectRequest,
         now: Instant,
     ) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() {
+        if self.engine.phase().is_over() {
             return Err(EngineError::NotAllowed {
                 what: "the connection has ended",
             });
         }
-        let bytes = self.session.reconnect_request(request)?;
-        let bound = self.bounds.max_queued_bytes;
-        if self.outbox.queued + bytes.len() > bound {
-            return Err(EngineError::QueueFull { limit: bound });
-        }
-        self.outbox.push_send(bytes);
-        self.timers.command_sent(now);
+        let command = crate::amf0::Command {
+            name: "onStatus".to_string(),
+            transaction_id: 0.0,
+            arguments: alloc::vec![Amf0Value::Null, request.info_object()],
+        };
+        let upper = encoded_upper_bound(command.to_body()?.len(), self.chunk);
+        fits(self.engine.queued(), upper, self.engine.bounds)?;
+        let bytes = self.engine.session.reconnect_request(request)?;
+        self.engine.push_send(bytes);
+        let _ = now;
         Ok(())
-    }
-
-    fn end(&mut self, reason: Reason) {
-        self.ended = true;
-        self.timers.handshake_due = None;
-        self.timers.idle_due = None;
-        self.outbox.end(reason);
     }
 }
 
 impl Connection for Server {
-    type Event = Event;
+    type Event = ServerEvent;
     type Error = EngineError;
     type Bytes = Vec<u8>;
 
     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        if self.ended || self.outbox.is_ending() {
-            return Err(EngineError::NotAllowed {
-                what: "on_data needs an open connection",
-            });
-        }
-        self.timers.idle_due = None;
-        let media_before = self.session.media_bytes_received();
-        match self.session.handle_data(data) {
-            Ok((out, events)) => {
-                self.outbox.push_send(out);
-                let mut converted = Vec::with_capacity(events.len());
-                for event in events {
-                    if matches!(event, ServerEvent::Connected { .. }) {
-                        self.timers.handshake_done();
-                    }
-                    converted.push(match event {
-                        ServerEvent::Damage(damage) => Event::Damage(damage),
-                        other => Event::Server(other),
-                    });
-                }
-                self.timers.events_came(&converted);
-                for event in converted {
-                    self.outbox.push_event(event);
-                }
-                self.timers
-                    .media_came(self.session.media_bytes_received().max(media_before));
-                self.timers.wait(now);
-                Ok(())
-            }
-            Err(error) => {
-                match error {
-                    RtmpError::Damage(error) => {
-                        let damage = error.into_damage();
-                        self.end(Reason::Damage(Box::new(damage)));
-                    }
-                    other => self.end(Reason::Protocol(other)),
-                }
-                Ok(())
-            }
-        }
+        self.engine.data(data, now)
     }
 
     fn on_closed(&mut self, now: Instant) {
         let _ = now;
-        if self.ended || self.outbox.is_ending() {
-            return;
-        }
-        if self.session.pending_len() > 0 {
-            let damage = crate::damage::truncated();
-            match self.session.damage_policy().admit(damage) {
-                Ok(damage) => self.outbox.push_event(Event::Damage(Box::new(damage))),
-                Err(error) => {
-                    self.end(Reason::Damage(Box::new(error.into_damage())));
-                    return;
-                }
-            }
-        }
-        self.end(Reason::Closed);
+        self.engine.closed();
     }
 
     fn on_deadline(&mut self, now: Instant) {
-        if self.timers.on_deadline(now, &mut self.outbox) {
-            self.ended = true;
-        }
+        self.engine.deadline(now);
     }
 
     fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
-        self.outbox.poll()
+        self.engine.poll()
     }
 
-    fn next_event(&mut self) -> Option<Event> {
-        self.outbox.next_event()
+    fn next_event(&mut self) -> Option<ServerEvent> {
+        self.engine.next_event()
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.timers.deadline(self.ended)
+        self.engine.next_deadline()
     }
 }

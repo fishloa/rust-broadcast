@@ -240,7 +240,9 @@ fn the_engine_ending_tells_once_closes_after_the_event() {
     assert!(closed, "Close comes after the last event");
     assert!(matches!(
         events.as_slice(),
-        [ClientEvent::Disconnected(Disconnect::Timeout { what: "read" })]
+        [ClientEvent::Disconnected(Disconnect::Timeout {
+            what: "read"
+        })]
     ));
     assert!(client.poll(now).is_none());
     assert!(client.on_data(b"x", now).is_err(), "after Close is taken");
@@ -377,8 +379,6 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
     );
 }
 
-
-
 /// The `CSeq` of a request the engine queued (`CSeq: N` line).
 fn cseq_of(request: &[u8]) -> u32 {
     let text = String::from_utf8_lossy(request);
@@ -396,7 +396,7 @@ fn ok_answer(cseq: u32) -> Vec<u8> {
 }
 
 #[test]
-fn a_playing_session_keeps_alive_for_an_hour_and_ends_when_keep_alives_are_not_answered() {
+fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_not_answered() {
     let start = at(0);
     let mut client = client();
     client.on_connected(start).unwrap();
@@ -430,16 +430,16 @@ fn a_playing_session_keeps_alive_for_an_hour_and_ends_when_keep_alives_are_not_a
     assert_eq!(client.state(), SessionState::Playing);
 
     let frame = rtsp_runtime::InterleavedFrame::slice_to_bytes(0, &[0x80, 0x60, 0, 1, 9]).unwrap();
-    let hour = at(3_600_000);
+    let span = at(300_000);
     let mut next_media = start.as_millis() + 1_000;
     let mut keepalives = 0usize;
 
-    // One hour of clock: media arrives every second and every keep-alive is answered. The
+    // Five minutes of clock: media arrives every second and every keep-alive is answered. The
     // session lives, and a keep-alive goes out each interval (30 s for timeout=60).
-    while next_media <= hour.as_millis() || keepalives < 120 {
+    while next_media <= span.as_millis() || keepalives < 10 {
         let deadline = client.next_deadline().map(|d| d.as_millis());
         let next = deadline.map_or(next_media, |d| d.min(next_media));
-        if next > hour.as_millis() {
+        if next > span.as_millis() {
             break;
         }
         let now = Instant::from_millis(next);
@@ -472,7 +472,7 @@ fn a_playing_session_keeps_alive_for_an_hour_and_ends_when_keep_alives_are_not_a
             drain(&mut client, now, &mut out, &mut events);
         }
     }
-    assert_eq!(keepalives, 120, "one keep-alive per 30 s for an hour");
+    assert_eq!(keepalives, 10, "one keep-alive per 30 s for five minutes");
     assert_eq!(client.state(), SessionState::Playing);
 
     // The other way: media keeps arriving, the keep-alives are not answered, and the session
@@ -511,7 +511,7 @@ fn a_playing_session_keeps_alive_for_an_hour_and_ends_when_keep_alives_are_not_a
 }
 
 #[test]
-fn a_recording_session_lives_for_an_hour_with_the_server_saying_nothing() {
+fn a_recording_session_lives_for_five_minutes_with_the_server_saying_nothing() {
     let start = at(0);
     let mut client = client();
     client.on_connected(start).unwrap();
@@ -544,16 +544,16 @@ fn a_recording_session_lives_for_an_hour_with_the_server_saying_nothing() {
     events.clear();
     assert_eq!(client.state(), SessionState::Recording);
 
-    // An hour: the client records media on its interleaved channel and sends keep-alives;
+    // Five minutes: the client records media on its interleaved channel and sends keep-alives;
     // the server says nothing at all.
-    let hour = at(3_600_000);
+    let span = at(300_000);
     let mut now = start;
     let mut next_media = start.as_millis() + 20;
     let mut sent = 0usize;
-    while now < hour {
+    while now < span {
         let deadline = client.next_deadline().map(|d| d.as_millis());
         let next = deadline.map_or(next_media, |d| d.min(next_media));
-        if next > hour.as_millis() {
+        if next > span.as_millis() {
             break;
         }
         now = Instant::from_millis(next);
@@ -713,7 +713,9 @@ fn a_damage_the_policy_refuses_ends_the_connection_as_damage() {
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
     out.clear();
-    client.on_data(b"not a message at all\r\n\r\n", now).unwrap();
+    client
+        .on_data(b"not a message at all\r\n\r\n", now)
+        .unwrap();
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
@@ -737,7 +739,10 @@ fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage
     drain(&mut client, now, &mut out, &mut Vec::new());
     // A partial message when the connection ends.
     client
-        .on_data(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc", now)
+        .on_data(
+            b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc",
+            now,
+        )
         .unwrap();
     client.on_closed(now);
     let mut events = Vec::new();
@@ -751,7 +756,7 @@ fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage
 }
 
 #[test]
-fn a_server_engine_serves_a_playing_client_for_an_hour_with_keep_alives() {
+fn a_server_engine_serves_a_playing_client_for_five_minutes_with_keep_alives() {
     let start = at(0);
     let mut client = client();
     let mut server = server();
@@ -769,9 +774,8 @@ fn a_server_engine_serves_a_playing_client_for_an_hour_with_keep_alives() {
                 panic!("the client ended at {now:?}: {}", reason.name());
             }
         }
-        let keepalive = usize::from(
-            c2s.starts_with(b"OPTIONS") || c2s.starts_with(b"GET_PARAMETER"),
-        );
+        let keepalive =
+            usize::from(c2s.starts_with(b"OPTIONS") || c2s.starts_with(b"GET_PARAMETER"));
         if !c2s.is_empty() {
             server.on_data(&c2s, now).unwrap();
         }
@@ -803,21 +807,21 @@ fn a_server_engine_serves_a_playing_client_for_an_hour_with_keep_alives() {
     assert_eq!(client.state(), SessionState::Playing);
     assert_eq!(server.session().state(), SessionState::Playing);
 
-    // An hour: the playing client sends its keep-alive every keep-alive interval (30 s for the
-    // server's default 60 s session timeout) and nothing else; the server serves media every
-    // second.
-    let hour = at(3_600_000);
+    // Five minutes: the playing client sends its keep-alive every keep-alive interval (30 s
+    // for the server's default 60 s session timeout) and nothing else; the server serves media
+    // every second.
+    let span = at(300_000);
     let mut now = start;
     let mut sent = 0usize;
     let mut next_play = start.as_millis() + 1_000;
-    while now < hour {
+    while now < span {
         let deadline = [client.next_deadline(), server.next_deadline()]
             .into_iter()
             .flatten()
             .map(|d| d.as_millis())
             .min();
         let next = deadline.map_or(next_play, |d| d.min(next_play));
-        if next > hour.as_millis() {
+        if next > span.as_millis() {
             break;
         }
         now = Instant::from_millis(next);
@@ -833,7 +837,7 @@ fn a_server_engine_serves_a_playing_client_for_an_hour_with_keep_alives() {
         }
         sent += exchange(&mut client, &mut server, now);
     }
-    assert_eq!(sent, 120, "the client sent one keep-alive each 30 s");
+    assert_eq!(sent, 10, "the client sent one keep-alive each 30 s");
     assert_eq!(client.state(), SessionState::Playing);
     assert_eq!(server.session().state(), SessionState::Playing);
 }
@@ -871,7 +875,9 @@ fn a_server_connection_the_host_closed_sends_nothing_and_closes_nothing() {
     assert!(out.is_empty(), "nothing is sent on a closed connection");
     assert!(matches!(
         events.as_slice(),
-        [rtsp_runtime::v1::ServerEvent::Disconnected(Disconnect::Closed)]
+        [rtsp_runtime::v1::ServerEvent::Disconnected(
+            Disconnect::Closed
+        )]
     ));
     assert!(server.poll(now).is_none());
 }

@@ -12,11 +12,11 @@ use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 use broadcast_net::timeouts::Timeouts;
-use rtmp_runtime::client::ClientEvent;
-use rtmp_runtime::engine::{Bounds, Client, Event, Server, Timings};
+use rtmp_runtime::client::ClientEvent as SessionClientEvent;
+use rtmp_runtime::engine::{Bounds, Client, ClientEvent, Server, ServerEvent, Timings};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::io::{AsyncRtmpClient, RtmpClientConfig, RtmpConnection, RtmpServerConfig};
-use rtmp_runtime::server::ServerEvent;
+use rtmp_runtime::server::ServerEvent as SessionServerEvent;
 use rtmp_runtime::target::RtmpTarget;
 
 use crate::engine_driver::{Clock, drive, guarded};
@@ -67,8 +67,10 @@ async fn the_new_client_publishes_to_the_present_async_server() {
         while let Ok(Some(batch)) = conn.next_events().await {
             for event in batch {
                 match event {
-                    ServerEvent::Publish { .. } => published_task.store(true, Ordering::SeqCst),
-                    ServerEvent::Media { .. } => {
+                    SessionServerEvent::Publish { .. } => {
+                        published_task.store(true, Ordering::SeqCst)
+                    }
+                    SessionServerEvent::Media { .. } => {
                         seen_task.fetch_add(1, Ordering::SeqCst);
                     }
                     _ => {}
@@ -85,7 +87,7 @@ async fn the_new_client_publishes_to_the_present_async_server() {
     let mut client = engine_client("live", "key");
     client.on_connected(clock.now()).unwrap();
     let mut stop_when_publishing =
-        |event: &Event| matches!(event, Event::Client(ClientEvent::Publishing));
+        |event: &ClientEvent| matches!(event, ClientEvent::Session(SessionClientEvent::Publishing));
     guarded(drive(
         &mut client,
         &mut io,
@@ -110,7 +112,7 @@ async fn the_new_client_publishes_to_the_present_async_server() {
             clock.now(),
         )
         .unwrap();
-    let mut stop_on_end = |event: &Event| matches!(event, Event::Disconnected(_));
+    let mut stop_on_end = |event: &ClientEvent| matches!(event, ClientEvent::Disconnected(_));
     // The server task stops at two media events; the client driver would wait for the close,
     // so stop when the server saw them instead.
     let client_driver = drive(&mut client, &mut io, &clock, &mut stop_on_end, |_| {});
@@ -156,12 +158,12 @@ async fn the_present_async_client_publishes_to_the_new_server() {
             &mut server,
             &mut io,
             &server_clock,
-            |_event: &Event| false,
+            |_event: &ServerEvent| false,
             |event| match event {
-                Event::Server(ServerEvent::Publish { .. }) => {
+                ServerEvent::Session(SessionServerEvent::Publish { .. }) => {
                     published_task.store(true, Ordering::SeqCst);
                 }
-                Event::Server(ServerEvent::Media { .. }) => {
+                ServerEvent::Session(SessionServerEvent::Media { .. }) => {
                     media_task.fetch_add(1, Ordering::SeqCst);
                 }
                 _ => {}
@@ -249,7 +251,7 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
         let mut events = Vec::new();
         drain(&mut server, now, &mut back, &mut events);
         for event in events {
-            if let Event::Server(ServerEvent::Media { flv }) = event {
+            if let ServerEvent::Session(SessionServerEvent::Media { flv }) = event {
                 sent_media.extend_from_slice(&flv);
             }
         }
