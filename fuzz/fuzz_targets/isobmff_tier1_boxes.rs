@@ -73,6 +73,32 @@ fuzz_target!(|data: &[u8]| {
         17 => {
             let _ =
                 isobmff::sample_groups::SampleGroupDescriptionBox::parse(&boxed(*b"sgpd", body));
+            use broadcast_core::Parse as _;
+            use isobmff::sample_groups::*;
+            let _ = CleanApertureEntry::parse(body);
+            let _ = VisualDrapEntry::parse(body);
+            let _ = PixelAspectRatioEntry::parse(body);
+            let _ = SampleToMetadataItemEntry::parse(body);
+            let _ = AvcSubSequenceEntry::parse(body);
+            let _ = AvcLayerEntry::parse(body);
+            let _ = SyncSampleEntry::parse(body);
+            let _ = TemporalLayerEntry::parse(body);
+            let _ = TemporalSubLayerEntry::parse(body);
+            let _ = StepwiseTemporalLayerEntry::parse(body);
+            let _ = LhvcExternalBaseLayerInfo::parse(body);
+            let _ = LayerInfoGroupEntry::parse(body);
+            let _ = NaluMapEntry::parse(body);
+            let _ = ScalableGroupEntry::parse(body);
+            let _ = MultiviewGroupEntry::parse(body);
+            let _ = ScalableNaluMapEntry::parse(body);
+            let _ = DecodeRetimingEntry::parse(body);
+            let _ = ViewPriorityEntry::parse(body);
+            let _ = Av1ForwardKeyFrameSampleGroupEntry::parse(body);
+            let _ = Av1MultiFrameSampleGroupEntry::parse(body);
+            let _ = Av1SwitchFrameSampleGroupEntry::parse(body);
+            let _ = Av1MetadataSampleGroupEntry::parse(body);
+            let _ = PssAnnexGSampleGroupEntry::parse(body);
+            let _ = VideoHrdSampleGroupEntry::parse(body);
         }
         _ => {
             // A `ludt` child and the compact sample-to-group mapping: the

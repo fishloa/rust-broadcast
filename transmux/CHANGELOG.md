@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
+
 ### Fixed
 
+- Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
 - The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
 - The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
 
@@ -20,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later; `LlHlsSegmenter::follower_offset`: how far a rendition that follows another segmenter is served from its place; `StreamingTsHlsSegmenter::open_sequence`: the number of the segment being filled (#5260).
 - AV1 HDR10 static metadata and HDR10+ presence travel through the same places as H.265's: the `mdcv` / `clli` metadata OBUs of the `av1C` `configOBUs` and of the first sample fill `TrackSpec::hdr` and the `mdcv` / `clli` boxes of an `av01` sample entry (MP4 demux and the init-segment writer), `hdr10plus` is read from the first sample's metadata OBUs, the AV1 sequence header's `color_config()` fills the track's display colour (so HLS `VIDEO-RANGE` is derived as for H.265), and DASH / HLS announce HDR10+ (`SMPTE2094-40` / `cdm4`) for an AV1 track as for an HEVC one. A `mdcv` written from AV1 puts the primaries in the `mdcv` order of green, blue, red (AV1 is red, green, blue) (#5283).
 - The `transmux` command encrypts: `--encrypt cenc|cbcs` with the one key of `--key`, `--key-file` or `--key-env`, through `CencEncryptStage`, to CMAF, HLS, LL-HLS and DASH; any other output is refused with a typed error before anything is written, and an unreadable key source names the source, never the key. `--decrypt` takes keys from the same three sources. The IV is drawn from the operating system (`getrandom`, behind `cli`) (#5277).
 - `nominal_frame_rate` reads the frame rate of a VVC track from its SPS HRD (`FrameRateBasis::Normative`, fixed picture interval only; two pictures to a frame when `sps_field_seq_flag` is 1) (#5283).

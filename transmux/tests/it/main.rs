@@ -145,6 +145,8 @@ mod ir_timing;
 mod isobmff_bridge;
 mod issue_952_avcc_no_trailer;
 mod key_hygiene;
+#[cfg(feature = "hls")]
+mod leave_gap;
 mod live_join_boundaries;
 mod live_join_fixtures;
 mod ll_dash;

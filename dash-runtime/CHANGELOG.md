@@ -3,6 +3,10 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Documentation
+
+- The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
+
 ### Added
 
 - `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no; `PeriodDocument::with_serves_tracks`) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
@@ -12,6 +16,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
+- The origin (feature `server`) opens a new Period after a segment that lasted longer than its media (`SegmentEntry::without_media`) (#5260). `Period@start` and the numbers were both counted in target durations, so after a gap in the video every segment was announced earlier than its media, and a player that joined asked for numbers that did not exist yet. `PeriodAnchor::without_media_ns` and `PeriodCursor::time_without_media` carry it; the MPD of a presentation without such a segment is unchanged.
 - `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`; a host that serves single tracks calls `TrackRates::measure_tracks` for each segment); it was always `1` (#5276).
 - A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
 - Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).

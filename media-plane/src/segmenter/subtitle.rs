@@ -272,6 +272,8 @@ struct Core<D: CueDecoder> {
     origin_raw: Option<u64>,
     origin_dts: Option<(i64, Timescale)>,
     spans: BTreeMap<MediaSequence, Span>,
+    /// Ticks of each segment that the leader has no media for.
+    without_media: BTreeMap<MediaSequence, i64>,
     next_msn: Option<MediaSequence>,
     closed: Vec<Cue>,
     edge: i64,
@@ -299,6 +301,7 @@ impl<D: CueDecoder> Core<D> {
             origin_raw: None,
             origin_dts: None,
             spans: BTreeMap::new(),
+            without_media: BTreeMap::new(),
             next_msn: None,
             closed: Vec::new(),
             edge: 0,
@@ -377,8 +380,11 @@ impl<D: CueDecoder> Core<D> {
             };
             self.close_spans(leaders);
             self.publish_segments(Some(part.cut.msn), leaders, &mut ready);
-            let ticks = duration_ticks(part.duration).max(1);
-            let end = start.saturating_add(ticks);
+            let ticks = duration_ticks(part.duration);
+            let gap = self.without_media.get(&part.cut.msn).copied();
+            let gap = gap.filter(|gap| *gap < ticks);
+            let ticks = ticks - gap.unwrap_or(0);
+            let end = start.saturating_add(ticks.max(1));
             self.edge = self.edge.max(end);
             ready.push(Ready::Part(ReadyPart {
                 msn: part.cut.msn,
@@ -397,8 +403,8 @@ impl<D: CueDecoder> Core<D> {
             if span.end.is_none()
                 && let Some(duration) = leaders.get(&u32::try_from(msn.value()).unwrap_or(u32::MAX))
             {
-                let ticks = duration_ticks(*duration);
-                span.end = Some(span.start + ticks);
+                let gap = self.without_media.get(msn).copied().unwrap_or(0);
+                span.end = Some(span.start + duration_ticks(*duration) - gap);
             }
             if let Some(end) = span.end {
                 self.edge = self.edge.max(end);
@@ -432,6 +438,7 @@ impl<D: CueDecoder> Core<D> {
                 body: self.render(span.start, end),
             }));
             self.spans.remove(&msn);
+            self.without_media.remove(&msn);
             self.next_msn = msn.checked_next();
             let boundary = end;
             let retained: Vec<Cue> = std::mem::take(&mut self.closed)
@@ -566,6 +573,15 @@ impl SubtitleFollower {
     /// matching discontinuities in every rendition).
     pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
         self.breaks.insert(seq);
+    }
+
+    /// The leader's segment `seq` lasts `time` longer than its media.
+    pub(crate) fn time_without_media(&mut self, seq: u32, time: Duration) {
+        let gap = self
+            .core
+            .without_media
+            .entry(MediaSequence::new(seq.into()));
+        *gap.or_default() += duration_ticks(time);
     }
 
     /// Consumes one teletext PES sample, taking its 33-bit PTS if present and
@@ -1388,6 +1404,33 @@ mod tests {
             "third part carries the real end:\n{}",
             parts(&ready)[0].body
         );
+    }
+
+    /// The segment lasts 2 s, one of them without media, and so does its second part.
+    #[test]
+    fn an_open_cue_does_not_last_through_the_time_without_media() {
+        let one = MediaSequence::new(1);
+        let mut core = core();
+        let mut leaders = LeaderDurations::new();
+        core.decoder.open = Some((10_000, "hello".into()));
+        core.without_media.insert(one, 90_000);
+        let mut long = part(one, 1, PART_TICKS);
+        long.duration = Duration::from_millis(1_500);
+        let ready = core.on_parts(&[part(one, 0, 0), long], &leaders);
+        for part in parts(&ready) {
+            let end = if part.part_index == HlsPartIndex::ZERO {
+                "00:00:00.111 --> 00:00:00.500\nhello"
+            } else {
+                "00:00:00.111 --> 00:00:01.000\nhello"
+            };
+            assert!(part.body.contains(end), "{}", part.body);
+        }
+        let ready = close_segment(&mut core, &mut leaders, one);
+        let closed = segments(&ready)[0];
+        assert_eq!(closed.duration, TARGET_SECS);
+        let end = "00:00:00.111 --> 00:00:01.000\nhello";
+        assert!(closed.body.contains(end), "{}", closed.body);
+        assert!(core.without_media.is_empty());
     }
 
     #[test]

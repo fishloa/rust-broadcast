@@ -65,6 +65,8 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
+#[cfg(feature = "hls")]
+use core::num::NonZeroU32;
 use core::num::NonZeroUsize;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -351,6 +353,21 @@ impl PendingBuf {
     pub(crate) fn push(&mut self, sample: Sample) {
         self.bytes = self.bytes.saturating_add(sample.data.len());
         self.samples.push(sample);
+    }
+
+    /// Lengthen the sample at `index` by `ticks`; `false`, and nothing done,
+    /// when there is none or its duration could not state it.
+    #[cfg(feature = "hls")]
+    pub(crate) fn lengthen(&mut self, index: usize, ticks: u64) -> bool {
+        let Some(timing) = self.samples.get_mut(index).and_then(|s| s.timing.as_mut()) else {
+            return false;
+        };
+        let lasts = u64::from(timing.duration().unwrap_or(0)).saturating_add(ticks);
+        let Some(lasts) = u32::try_from(lasts).ok().and_then(NonZeroU32::new) else {
+            return false;
+        };
+        *timing = timing.with_duration(lasts);
+        true
     }
 
     pub(crate) fn drain(&mut self, range: core::ops::RangeTo<usize>) {

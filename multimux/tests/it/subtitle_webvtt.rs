@@ -1473,3 +1473,46 @@ async fn no_playlist_ever_lists_a_zero_duration_part() {
         "polls={polls} parts={parts_seen}"
     );
 }
+
+/// The video is away for three seconds, and a segment lasts that much longer than its media (issue
+/// #5260). A document of the cue on screen never says that it lasts longer than a later one does.
+#[tokio::test]
+async fn a_cue_does_not_last_through_the_time_without_video() {
+    const WHO: &str = "a_cue_does_not_last_through_the_time_without_video";
+    let Some(teletext) = test_fixtures::tsduck(TELETEXT_FIXTURE, WHO) else {
+        return;
+    };
+    let Some(video) = test_fixtures::require_bytes(VIDEO_FIXTURE, WHO) else {
+        return;
+    };
+    let teletext = std::fs::read(teletext).expect("read teletext fixture");
+    let mut media = compose(&video, &teletext);
+    let first = first_video_sync_dts(&media);
+    let track = media.tracks.iter_mut().find(|t| t.spec.config.is_video());
+    let track = track.expect("video");
+    let second = i64::from(track.spec.timescale.get());
+    let frame = std::num::NonZeroU32::new(track.spec.timescale.get() / 25).expect("a duration");
+    let mut away = false;
+    track.samples.retain_mut(|sample| {
+        let timing = sample.timing.expect("timed").with_duration(frame);
+        sample.timing = Some(timing);
+        let at = timing.dts().expect("a decode time") - first;
+        let lost = second * 5 / 2..second * 11 / 2;
+        away = lost.contains(&at) || (away && !sample.flags.is_sync);
+        !away
+    });
+    let rig = build_from(media, true);
+    let video = rig.ok_text("media.m3u8").await;
+    let longest = video.lines().filter_map(|l| l.strip_prefix("#EXTINF:"));
+    let longest = longest.filter_map(|l| l.split(',').next()?.parse::<f64>().ok());
+    assert!(longest.fold(0.0, f64::max) > 4.0, "the gap is left out");
+    let (_, playlist) = rig.playlist(&rig.subtitle_uri(false).await).await;
+    let mut ends: BTreeMap<i64, i64> = BTreeMap::new();
+    for document in fetch_vtt_segments(&rig, &playlist).await {
+        for cue in document.cues {
+            let said = ends.insert(cue.start_ms, cue.end_ms).unwrap_or(0);
+            assert!(said <= cue.end_ms, "said to last until {said}: {cue:?}");
+        }
+    }
+    assert!(ends.len() > 5, "{ends:?}");
+}

@@ -217,6 +217,10 @@ pub struct PeriodAnchor {
     /// The ordinal of the first Period of the run of period-connected Periods
     /// this one belongs to, which names their shared asset (§5.8.4.10).
     pub asset: Option<u64>,
+    /// How much later than its number says the Period starts, nanoseconds: the
+    /// time before it that segments lasted without media
+    /// (`SegmentEntry::without_media`), which no number stands for.
+    pub without_media_ns: u64,
 }
 
 impl PeriodAnchor {
@@ -228,6 +232,7 @@ impl PeriodAnchor {
             media_start_ns: 0,
             connected_to: None,
             asset: None,
+            without_media_ns: 0,
         }
     }
 
@@ -396,14 +401,18 @@ impl MpdStamp {
 /// generation differs from the previous segment's (a Period has one fixed set
 /// of encoded versions, ISO/IEC 23009-1 §5.3.2.4), or when it is a continued
 /// program's first segment and the numbering skipped the replaced program's
-/// unfinished segment, which no origin serves; otherwise it joins the open
-/// one.
+/// unfinished segment, which no origin serves, or when the segment before it
+/// lasted longer than its media, so that the numbers no longer give the times;
+/// otherwise it joins the open one.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct PeriodCursor {
     anchor: Option<PeriodAnchor>,
     last: Option<(bool, Generation, u64)>,
     skipped_numbers: bool,
+    /// The last segment had time without media.
+    late: bool,
+    without_media_ns: u64,
 }
 
 impl PeriodCursor {
@@ -433,7 +442,9 @@ impl PeriodCursor {
             segment
         };
         match self.anchor {
-            Some(open) if same_init && !self.skipped_numbers && !discontinuous => open,
+            Some(open) if same_init && !self.skipped_numbers && !self.late && !discontinuous => {
+                open
+            }
             previous => {
                 let connected = previous.filter(|_| same_init);
                 PeriodAnchor {
@@ -442,6 +453,7 @@ impl PeriodCursor {
                     media_start_ns,
                     connected_to: connected.map(|p| p.ordinal),
                     asset: connected.map(|p| p.asset.unwrap_or(p.ordinal)),
+                    without_media_ns: self.without_media_ns,
                 }
             }
         }
@@ -462,7 +474,16 @@ impl PeriodCursor {
         }
         self.last = Some((gap, generation, segment.0));
         self.skipped_numbers = false;
+        self.late = false;
         self.anchor
+    }
+
+    /// The segment last taken lasted `time` longer than its media: the next
+    /// one opens a Period, which starts that much later than its number says.
+    pub fn time_without_media(&mut self, time: Duration) {
+        let nanos = u64::try_from(time.as_nanos()).unwrap_or(0);
+        self.late |= nanos > 0;
+        self.without_media_ns = self.without_media_ns.saturating_add(nanos);
     }
 
     /// This cursor as the successor program sees it: its origin numbers init
@@ -478,6 +499,8 @@ impl PeriodCursor {
             skipped_numbers: self
                 .last
                 .is_some_and(|(_, _, number)| number.saturating_add(1) != first_public_seq),
+            late: self.late,
+            without_media_ns: self.without_media_ns,
         }
     }
 
@@ -827,6 +850,7 @@ impl DashState {
                 ),
                 instance: self.instance,
             });
+            period.time_without_media(entry.without_media);
         }
         if let Some(oldest) = kept.iter().find(|s| s.instance == self.instance) {
             self.retire_track_specs_before(oldest.segment_seq);
@@ -1047,7 +1071,7 @@ fn render_periods(
     let mut periods: Vec<Period> = Vec::new();
     let mut xml_of_first = String::new();
     let mut rendered: Vec<u64> = Vec::new();
-    for plan in &plans {
+    for (index, plan) in plans.iter().enumerate() {
         let Some(xml) = tracks::render_period(
             window,
             &plan.specs,
@@ -1083,14 +1107,19 @@ fn render_periods(
             .ok_or(DurationError::Unrepresentable)?
             .clone();
         let nominal_secs = target_duration.as_secs_f64();
+        let without_media = Duration::from_nanos(plan.anchor.without_media_ns);
         let start = period_start(plan.anchor.first_public_seq, first_number, nominal_secs)
+            .and_then(|start| start.checked_add(without_media))
             .ok_or(DurationError::Unrepresentable)?;
+        let next = plans.get(index + 1).map_or(without_media, |next| {
+            Duration::from_nanos(next.anchor.without_media_ns)
+        });
         period.id = Some(plan.anchor.ordinal.to_string());
         period.start = Some(start);
         period.duration = match plan.end_seq {
             Some(end) => Some(
                 period_start(end, first_number, nominal_secs)
-                    .and_then(|end| end.checked_sub(start))
+                    .and_then(|end| end.checked_add(next)?.checked_sub(start))
                     .ok_or(DurationError::Unrepresentable)?,
             ),
             None => None,

@@ -68,6 +68,7 @@ mod reserved_bits;
 mod sample_bytes_budget;
 mod sample_entry_audit;
 mod sample_entry_fixed_len;
+mod sample_group_clauses;
 mod sample_table;
 mod seek_sidx;
 mod serialize_field_width;
