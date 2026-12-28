@@ -246,7 +246,10 @@ fn set_wall_clock_emits_nothing_by_itself() {
         }
         (actions, events)
     };
-    assert_eq!(drain(&mut s), drain(&mut control));
+    let (actions, events) = drain(&mut s);
+    let (control_actions, control_events) = drain(&mut control);
+    assert_eq!(actions, control_actions);
+    assert!(support::same_events(&events, &control_events));
 }
 
 #[test]
@@ -482,28 +485,28 @@ fn clock_synced_compares_by_source_and_uncertainty() {
         source: ClockSource::UtcTiming,
         uncertainty_us: 1_500,
     };
-    assert_eq!(
-        a,
-        Event::ClockSynced {
+    assert!(support::same_event(
+        &a,
+        &Event::ClockSynced {
             source: ClockSource::UtcTiming,
             uncertainty_us: 1_500
         }
-    );
-    assert_ne!(
-        a,
-        Event::ClockSynced {
+    ));
+    assert!(!support::same_event(
+        &a,
+        &Event::ClockSynced {
             source: ClockSource::Host,
             uncertainty_us: 1_500
         }
-    );
-    assert_ne!(
-        a,
-        Event::ClockSynced {
+    ));
+    assert!(!support::same_event(
+        &a,
+        &Event::ClockSynced {
             source: ClockSource::UtcTiming,
             uncertainty_us: 1_501
         }
-    );
-    assert_ne!(a, Event::Discontinuity);
+    ));
+    assert!(!support::same_event(&a, &Event::Discontinuity));
     assert!(format!("{a:?}").contains("UtcTiming"));
 }
 

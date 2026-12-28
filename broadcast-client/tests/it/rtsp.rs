@@ -379,10 +379,13 @@ fn chunked_tcp_delivery_1_byte_and_arbitrary_splits_identical_events() {
     ]));
     assert_eq!(whole.len(), one_byte.len());
     assert!(
-        whole == one_byte,
+        support::same_events(&whole, &one_byte),
         "1-byte delivery changed the event sequence"
     );
-    assert!(whole == uneven, "uneven splits changed the event sequence");
+    assert!(
+        support::same_events(&whole, &uneven),
+        "uneven splits changed the event sequence"
+    );
 }
 
 fn media_only(events: &[Event]) -> Vec<Event> {
@@ -443,7 +446,7 @@ fn rtcp_sender_report_forwarded_without_error() {
     host.session.on_closed(conn, None, ts(host.now));
     let events = host.events();
     assert!(
-        media_only(&events) == media_only(&baseline),
+        support::same_events(&media_only(&events), &media_only(&baseline)),
         "RTCP traffic must not change the media payloads or their order"
     );
     let sent_rtcp = (fixture().frames().len().div_ceil(10) * 3) as u64;
@@ -947,7 +950,11 @@ fn stall_5s_notice_and_30s_reconnect_with_teardown_abort() {
     assert!(statuses(&events).contains(&Status::Stalled {
         stalled: Duration::from_secs(5)
     }));
-    assert!(events.contains(&Event::Starved(broadcast_client::StarveKind::NoData)));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Starved(broadcast_client::StarveKind::NoData)))
+    );
     host.advance_to(last_byte + 6 * SEC);
     assert!(statuses(&host.events()).contains(&Status::Stalled {
         stalled: Duration::from_secs(6)
@@ -1005,7 +1012,7 @@ fn server_closes_after_play_reconnects_at_once_with_discontinuity() {
     let events = host.events();
     let discontinuity = events
         .iter()
-        .position(|e| *e == Event::Discontinuity)
+        .position(|e| matches!(e, Event::Discontinuity))
         .expect("Discontinuity");
     let tracks = events
         .iter()
