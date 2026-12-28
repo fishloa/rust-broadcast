@@ -1,13 +1,14 @@
 //! Hostile-shape document growth: 0.25, 0.5, 1, 2 and 4 MB of attributes, namespaces, deep
-//! nesting and long text (4 MB is the Headend `max_bytes` these tests use). Work and allocation must grow linearly in the input size: a file-parsed document
-//! is measured with the thread counting allocator (allocated bytes, independent of time), and
-//! the parse must finish at every size, with `TooLarge` acceptable where a limit refuses it.
+//! nesting and long text (4 MB is the Headend `max_bytes` these tests use). Work and
+//! allocation must grow linearly in the input size: measured with the thread counting
+//! allocator (allocated bytes, independent of time); the parse must finish at every size, with
+//! `TooLarge` acceptable where a limit refuses it.
 //!
-//! `MulticastGatewayConfiguration::parse_str` takes a `&str`; the bytes of the document are
-//! therefore excluded from the measurement by reading through `parse_str` on a buffer that was
-//! built before the measurement window opens. That the document text itself is not counted is
-//! conservative when the crate clones attribute values: the shape with the most clones is the
-//! attributes shape, which is measured directly.
+//! `MulticastGatewayConfiguration::parse_str` takes a `&str`, which the caller builds before the
+//! measurement window opens; the shape with the most cloned values (attributes) is measured in
+//! full.
+
+#![cfg(feature = "std")]
 
 use broadcast_common::xml_chars::XmlLimits;
 use dvb_mabr::MulticastGatewayConfiguration;
