@@ -606,7 +606,7 @@ Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `
 
 #### rtmp-runtime
 
-Server-side publish session engine (`connect` -> `createStream` -> `publish`) and a client that plays from a server (`ClientMode::Play`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. The core is `no_std` + `alloc` with default features off.
+Server-side publish session engine (`connect` -> `createStream` -> `publish`) and a client that plays from a server (`ClientMode::Play`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. The `engine` module puts both on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The core is `no_std` + `alloc` with default features off.
 
 - **Standards:** Adobe RTMP 1.0 (Dec 2012); AMF0
 - **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish and play engine: a driveable ingest server state machine and a publish/play client over the handshake, chunk stream, AMF0, FLV and Enhanced RTMP v2 (E-RTMP) message layers; optional tokio socket adapter.
@@ -639,7 +639,7 @@ Parses and serializes the HBRMT payload header that carries uncompressed SDI ove
 
 #### rtsp-runtime
 
-Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; they have no socket adapter. Requires `std`.
+Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The `v1` module puts the RTSP 1.0 client and server on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; `v2::Client` is on the same contract. Requires `std`.
 
 - **Standards:** RFC 7826 (RTSP 2.0, feature `rtsp2`); RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth
 - **Cargo description:** Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter.

@@ -1680,6 +1680,9 @@ pub const TABLE: &[Crate] = &[
             "RtmpError",
             // Structured `thiserror` URL-rejection enum for `target::RtmpTarget` — no spec label.
             "RtmpUrlError",
+            // The engine contract's structured error and data-carrying event ADT.
+            "EngineError",
+            "Event",
             // The URL's scheme: a data-carrying discriminant (`Rtmp`, `Rtmps`,
             // `Other(String)` kept verbatim), not a fixed spec label set; the
             // error that carries it (`RtmpUrlError`) is skipped above.
@@ -1783,6 +1786,7 @@ pub const TABLE: &[Crate] = &[
         // label would be lossy — callers match the typed variant instead).
         skip: &[
             "Error",       // structured thiserror error
+            "EngineError", // the v1 engine contract's structured error
             "ClientEvent", // data-carrying ADT (Response/AuthRetry/MediaData)
             "ServerEvent", // data-carrying ADT (RequestAccepted/MethodNotValid/SessionSetup)
             // Reason enums for stringly-typed protocol errors (issue #2659).
