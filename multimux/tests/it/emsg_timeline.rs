@@ -45,6 +45,10 @@ use transmux::pipeline::{Sample, TrackSpec};
 const TARGET_DURATION: Duration = Duration::from_secs(1);
 /// One second of the video track's 90 kHz timescale.
 const ONE_SECOND: i64 = 90_000;
+/// Nanoseconds in one second.
+const NANOS_PER_SEC_INT: i128 = 1_000_000_000;
+/// Half a nanosecond-scale second, the rounding term of a nanosecond-to-tick rescale.
+const NANOS_HALF: i128 = NANOS_PER_SEC_INT / 2;
 
 fn source() -> (TrackSpec, Vec<Sample>) {
     let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts"))
@@ -325,6 +329,47 @@ async fn assert_emsg_at(served: &Served, last: u32, expected: i64) {
         served_times.contains(&expected),
         "the emsg's time must be the presentation time of a sample of segment {seq}: \
          {expected} not in {served_times:?}"
+    );
+    // What a player computes from the MPD and the box: Period@start +
+    // presentation_time / timescale - presentationTimeOffset / timescale
+    // (ISO/IEC 23009-1 §5.10.3.3.4), the same figure as for the samples.
+    let (status, mpd) = served.get("manifest.mpd").await;
+    assert_eq!(status, 200, "the MPD serves");
+    let mpd = String::from_utf8(mpd).expect("utf8");
+    let parsed = <broadcast_dash::Mpd as broadcast_core::ParseWith>::parse_with(
+        mpd.as_bytes(),
+        &test_harness::limits::dash(),
+    )
+    .expect("the MPD parses");
+    let mut start_numbers: Vec<u64> = Vec::new();
+    let mut starts: Vec<i128> = Vec::new();
+    let mut offsets: Vec<i128> = Vec::new();
+    for period in &parsed.periods {
+        let start = period.start.expect("Period@start");
+        for set in &period.adaptation_sets {
+            for rep in &set.representations {
+                let template = rep.segment.template.as_ref().expect("SegmentTemplate");
+                start_numbers.push(template.multi.start_number.unwrap_or(0));
+                starts.push(i128::try_from(start.as_nanos()).expect("fits"));
+                offsets.push(i128::from(
+                    template.multi.base.presentation_time_offset.unwrap_or(0),
+                ));
+            }
+        }
+    }
+    let index = (0..start_numbers.len())
+        .filter(|&i| start_numbers[i] <= u64::from(seq))
+        .max_by_key(|&i| start_numbers[i])
+        .expect("the segment's Period");
+    let ticks = |nanos: i128| {
+        (nanos * i128::from(timescale.get()) + NANOS_HALF) / i128::from(NANOS_PER_SEC_INT)
+    };
+    let period_start = ticks(starts[index]);
+    let player_event = period_start + i128::from(presentation_time) - offsets[index];
+    let player_sample = period_start + i128::from(expected) - offsets[index];
+    assert_eq!(
+        player_event, player_sample,
+        "a player fires the event at the picture's presentation time"
     );
 }
 
