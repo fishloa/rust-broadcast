@@ -12,6 +12,9 @@
 //! The header lays the fields out bit by bit (not byte-aligned): the reader
 //! here is a bit cursor over the substream frame. A `SYNCEXTSSH` sync word
 //! (`0x64582025`) opens each extension substream frame.
+//!
+//! Checked against the text of the standard only: no real DTS-HD file was available, so a value read
+//! here has not been compared with another reader.
 
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
