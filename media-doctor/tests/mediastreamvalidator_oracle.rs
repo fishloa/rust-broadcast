@@ -1077,6 +1077,7 @@ fn ssai_interstitial_daterange_validates_clean() {
         playout_limit: None,
         snap: Vec::new(),
         restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
+        other_attrs: Vec::new(),
     };
     let tag_line = interstitial
         .to_tag_line()
