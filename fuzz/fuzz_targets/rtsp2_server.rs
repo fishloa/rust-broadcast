@@ -45,7 +45,7 @@ struct Run {
     /// Requests of the server without an outcome.
     asked: BTreeSet<ServerRequestId>,
     events: Vec<ServerEvent>,
-    actions: Vec<ServerAction>,
+    actions: Vec<(ConnectionId, ServerAction)>,
     piece: usize,
 }
 
@@ -428,7 +428,7 @@ impl Run {
         }
     }
 
-    fn finish(mut self) -> (Vec<ServerEvent>, Vec<ServerAction>) {
+    fn finish(mut self) -> (Vec<ServerEvent>, Vec<(ConnectionId, ServerAction)>) {
         let ids: Vec<_> = self
             .server
             .sessions()
@@ -462,7 +462,7 @@ impl Run {
     }
 }
 
-fn run(flags: u8, piece: usize, mut script: &[u8]) -> (Vec<ServerEvent>, Vec<ServerAction>) {
+fn run(flags: u8, piece: usize, mut script: &[u8]) -> (Vec<ServerEvent>, Vec<(ConnectionId, ServerAction)>) {
     let mut run = Run::new(flags, piece);
     run.step(0, 0, &[]);
     while let [operation, argument, rest @ ..] = script {
@@ -502,11 +502,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     assert_same(&whole.0, &pieces.0);
-    let writes = |actions: Vec<ServerAction>| {
-        let is_flow = |action: &ServerAction| {
-            matches!(action, ServerAction::StopReading(_) | ServerAction::ResumeReading(_))
+    let writes = |actions: Vec<(ConnectionId, ServerAction)>| {
+        let is_flow = |(_, action): &(ConnectionId, ServerAction)| {
+            matches!(action, ServerAction::PauseRead | ServerAction::ResumeRead)
         };
-        actions.into_iter().filter(|action| !is_flow(action)).collect::<Vec<_>>()
+        actions.into_iter().filter(|entry| !is_flow(entry)).collect::<Vec<_>>()
     };
     assert_same(&writes(whole.1), &writes(pieces.1));
 });

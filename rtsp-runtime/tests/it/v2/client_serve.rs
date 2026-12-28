@@ -57,7 +57,9 @@ pub fn damage(events: &[Event]) -> Vec<&'static str> {
 
 /// The one notification among `events`.
 fn notification(events: &[Event], session: SessionKey) -> &Notification {
-    let mut news = events.iter().filter(|e| !matches!(e, Event::Damage(_)));
+    let mut news = events
+        .iter()
+        .filter(|e| !matches!(e, Event::Damage(_) | Event::Disconnected(_)));
     let told = match news.next() {
         Some(Event::Notified {
             session: told,
@@ -562,7 +564,7 @@ fn options_is_answered_with_the_methods_of_the_client() {
         assert_eq!(reply.status, 200);
         assert_eq!(reply.header("Public"), Some(PUBLIC));
         assert_eq!(reply.headers.len(), 3, "{reply:#?}");
-        assert_eq!(host.events(), [], "nothing for the host to do");
+        assert!(host.events().is_empty(), "nothing for the host to do");
     }
     let reply = host.reply(request(
         "OPTIONS",
@@ -675,7 +677,12 @@ fn a_request_in_any_place_among_pipelined_answers_disturbs_neither() {
             assert_eq!(reply.header("CSeq"), Some(cseq.to_string().as_str()));
         }
         assert_eq!(host.client.state(session), Some(SessionState::Play));
-        (host.events(), host.client.next_deadline())
+        let events: Vec<String> = host
+            .events()
+            .iter()
+            .map(|event| format!("{event:?}"))
+            .collect();
+        (events, host.client.next_deadline())
     };
     let quiet = run(&[], 0);
     // The server counts for itself (§18.20), so its numbers may be those of the client.
@@ -747,9 +754,9 @@ fn a_flood_of_requests_ends_the_connection_and_keeps_the_sessions() {
         host.client.send_frame(1, b"rtcp").unwrap();
     }
     host.receive(options.repeat(MOST - 1));
-    host.client.poll().unwrap();
+    host.client.poll(host.now).unwrap();
     host.receive(&options);
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 
     let wire = [options.repeat(3), answer(99, 200, "")].concat();
     host.receive(wire);
@@ -763,7 +770,7 @@ fn a_flood_of_requests_ends_the_connection_and_keeps_the_sessions() {
     let [lost @ .., Event::Disconnected(why)] = &events[..] else {
         panic!("{events:#?}");
     };
-    assert_eq!(*why, Disconnect::TooManyRequests);
+    assert!(matches!(why, Disconnect::Limit(limit) if limit.what == "unwritten answers"));
     assert_eq!(lost.len(), MOST, "the OPTIONS of the client: {lost:#?}");
     assert_eq!(host.written(), [Written::Close]);
     assert_eq!(host.client.state(session), Some(SessionState::Ready));
@@ -820,7 +827,7 @@ fn a_new_connection_starts_with_no_answer_waiting() {
     for _ in 0..3 {
         host.receive(options.repeat(PER));
         assert!(host.client.is_connected());
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
         host.connect(Security::Plain);
     }
     assert_eq!(host.written(), []);
@@ -854,7 +861,7 @@ fn a_limit_of_no_answers_is_refused() {
 fn a_request_that_announces_the_end_of_the_connection() {
     let (mut host, session, _) = playing(1);
     host.reply(request("OPTIONS", "*", "CSeq: 0\nConnection: keep-open"));
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.receive(request("OPTIONS", "*", "CSeq: 0\nConnection: close"));
     let written = host.written();
     assert!(matches!(&written[..], [Written::Reply(reply)] if reply.status == 200));
@@ -875,13 +882,15 @@ fn a_report_that_ends_the_connection_comes_after_answer_and_news() {
     let session = host.ready(ID, 1);
     play(&mut host, session, ID);
     let headers = format!("CSeq: 1\nSession: {ID}\nNotify-Reason: scale-change");
-    let failed = host
-        .client
-        .on_data(&request("PLAY_NOTIFY", SERVER, &headers), host.now);
-    assert!(matches!(failed, Err(ClientError::Connection(_))));
+    host.receive(request("PLAY_NOTIFY", SERVER, &headers));
     assert!(!host.client.is_connected());
     assert!(matches!(&host.written()[..], [Written::Reply(reply)] if reply.status == 200));
-    notification(&host.events(), session);
+    let events = host.events();
+    notification(&events, session);
+    assert!(matches!(
+        events.last(),
+        Some(Event::Disconnected(Disconnect::Damage(_)))
+    ));
     assert_eq!(host.written(), [Written::Close]);
 }
 

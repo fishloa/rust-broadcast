@@ -206,12 +206,14 @@ client.setup(session, &url.join("video")?, setup, now)?;
 client.play(session, &url, PlayRequest::new(), now)?;
 
 let mut requests = 0;
-while let Some(action) = client.poll() {
-    requests += 1; // write `Action::Write` to the connection
+while let Some(action) = client.poll(now) {
+    requests += 1; // write `Action::Send` to the connection
 }
 assert_eq!(requests, 2);
 // Then `on_data` with what arrives, `next_event` for what it means, and `on_deadline` at
-// `next_deadline`, which keeps the session alive.
+// `next_deadline`, which keeps the session alive. The client implements
+// `broadcast_net::connection::Connection` (docs/ENGINES.md): what the server, the network, the time or
+// the damage policy does is one `Event::Disconnected`, the last event of the connection.
 # Ok(())
 # }
 # #[cfg(not(feature = "rtsp2"))]
@@ -265,7 +267,7 @@ while let Some(event) = server.next_event() {
         server.respond(request, DescribeAnswer::new("application/sdp", "v=0\r\n")?, now)?;
     }
 }
-assert!(server.poll(now).is_some()); // write `ServerAction::Write` to its connection
+assert!(server.poll(now).is_some()); // `(ConnectionId, ServerAction::Send)` to write to the connection
 # Ok(())
 # }
 # #[cfg(not(feature = "rtsp2"))]

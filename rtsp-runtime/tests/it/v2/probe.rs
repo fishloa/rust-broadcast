@@ -3,9 +3,10 @@
 use core::time::Duration;
 
 use broadcast_core::stage::Instant;
+use broadcast_net::connection::Action;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    Event, NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome, Security,
+    Event, NoAnswerReason, Probe, ProbeConfig, ProbeError, ProbeEvent, ProbeOutcome, Security,
     V1Cause,
 };
 
@@ -26,15 +27,23 @@ fn probe_with(resource: &str) -> (Probe, Vec<u8>) {
         limits().transport,
     );
     let mut probe = Probe::new(config, TIMEOUT, start()).unwrap();
-    let Some(ProbeAction::Write(request)) = probe.poll() else {
+    let Some(Action::Send(request)) = probe.poll(start()) else {
         panic!("the request");
     };
-    assert!(probe.poll().is_none());
-    (probe, request)
+    assert!(probe.poll(start()).is_none());
+    (probe, request.into_bytes())
 }
 
 fn fresh() -> (Probe, Vec<u8>) {
     probe_with(RESOURCE)
+}
+
+/// The probe's outcome as its one event, when it is there.
+fn outcome(probe: &mut Probe) -> Option<ProbeOutcome> {
+    match probe.next_event() {
+        Some(ProbeEvent::Outcome(outcome)) => Some(*outcome),
+        _ => None,
+    }
 }
 
 fn cseq(request: &[u8]) -> u32 {
@@ -59,11 +68,11 @@ fn run(wire: &[u8], pieces: usize) -> (Option<ProbeOutcome>, Vec<u8>) {
     let mut rest = wire.chunks(size);
     for piece in rest.by_ref() {
         probe.on_data(piece, start()).unwrap();
-        if probe.has_outcome() {
-            break;
+        if let Some(outcome) = outcome(&mut probe) {
+            return (Some(outcome), rest.flatten().copied().collect());
         }
     }
-    (probe.take_outcome(), rest.flatten().copied().collect())
+    (None, rest.flatten().copied().collect())
 }
 
 #[test]
@@ -90,7 +99,7 @@ fn an_answer_in_rtsp_2_0_makes_the_connection_a_client_whose_cseq_goes_on() {
         options,
         events,
         ..
-    }) = probe.take_outcome()
+    }) = outcome(&mut probe)
     else {
         panic!("V2");
     };
@@ -98,7 +107,7 @@ fn an_answer_in_rtsp_2_0_makes_the_connection_a_client_whose_cseq_goes_on() {
     assert!(events.is_empty());
     assert_eq!(probe.next_deadline(), None);
     let next = client.options(None, &uri(RESOURCE), start()).unwrap();
-    let Some(rtsp_runtime::v2::Action::Write(bytes)) = client.poll() else {
+    let Some(rtsp_runtime::v2::Action::Send(bytes)) = client.poll(start()) else {
         panic!("a request");
     };
     assert_eq!(cseq(&bytes), first + 1, "{next}");
@@ -118,7 +127,7 @@ fn any_status_but_505_in_rtsp_2_x_is_rtsp_2() {
             .on_data(&answer("RTSP/2.0", status, Some(cseq(&request))), start())
             .unwrap();
         assert!(
-            matches!(probe.take_outcome(), Some(ProbeOutcome::V2 { .. })),
+            matches!(outcome(&mut probe), Some(ProbeOutcome::V2 { .. })),
             "{status}"
         );
     }
@@ -130,7 +139,7 @@ fn bytes_after_an_answer_in_2_0_are_read_by_the_client() {
     let mut wire = answer("RTSP/2.0", "200 OK", Some(cseq(&request)));
     wire.extend_from_slice(&[b'$', 4, 0, 3, 9, 9, 9]);
     probe.on_data(&wire, start()).unwrap();
-    let Some(ProbeOutcome::V2 { mut client, .. }) = probe.take_outcome() else {
+    let Some(ProbeOutcome::V2 { mut client, .. }) = outcome(&mut probe) else {
         panic!("V2");
     };
     let Some(Event::Media { frame, .. }) = client.next_event() else {
@@ -218,7 +227,7 @@ fn a_505_in_rtsp_2_0_is_v1() {
         .unwrap();
     let Some(ProbeOutcome::V1 {
         cause, leftover, ..
-    }) = probe.take_outcome()
+    }) = outcome(&mut probe)
     else {
         panic!("V1");
     };
@@ -232,16 +241,13 @@ fn a_1_0_server_that_leaves_the_cseq_out_is_still_heard_and_a_2_0_one_is_not() {
     probe
         .on_data(&answer("RTSP/1.0", "400 Bad Request", None), start())
         .unwrap();
-    assert!(matches!(
-        probe.take_outcome(),
-        Some(ProbeOutcome::V1 { .. })
-    ));
+    assert!(matches!(outcome(&mut probe), Some(ProbeOutcome::V1 { .. })));
 
     let (mut probe, _) = fresh();
     probe
         .on_data(&answer("RTSP/2.0", "200 OK", None), start())
         .unwrap();
-    assert!(probe.take_outcome().is_none(), "noise, not an answer");
+    assert!(outcome(&mut probe).is_none(), "noise, not an answer");
 }
 
 #[test]
@@ -254,14 +260,11 @@ fn an_answer_to_another_request_is_not_the_answer() {
     probe
         .on_data(&answer("RTSP/2.0", "200 OK", Some(other)), start())
         .unwrap();
-    assert!(probe.take_outcome().is_none());
+    assert!(outcome(&mut probe).is_none());
     probe
         .on_data(&answer("RTSP/2.0", "200 OK", Some(cseq(&request))), start())
         .unwrap();
-    assert!(matches!(
-        probe.take_outcome(),
-        Some(ProbeOutcome::V2 { .. })
-    ));
+    assert!(matches!(outcome(&mut probe), Some(ProbeOutcome::V2 { .. })));
 }
 
 #[test]
@@ -271,14 +274,11 @@ fn an_interim_answer_is_not_the_answer() {
     probe
         .on_data(&answer("RTSP/2.0", "100 Continue", Some(first)), start())
         .unwrap();
-    assert!(probe.take_outcome().is_none());
+    assert!(outcome(&mut probe).is_none());
     probe
         .on_data(&answer("RTSP/2.0", "200 OK", Some(first)), start())
         .unwrap();
-    assert!(matches!(
-        probe.take_outcome(),
-        Some(ProbeOutcome::V2 { .. })
-    ));
+    assert!(matches!(outcome(&mut probe), Some(ProbeOutcome::V2 { .. })));
 }
 
 #[test]
@@ -286,25 +286,25 @@ fn silence_is_no_answer_at_the_timeout_and_the_connection_is_closed() {
     let (mut probe, _) = fresh();
     let due = start().checked_add(TIMEOUT).unwrap();
     probe.on_deadline(due.checked_sub(Duration::from_nanos(1)).unwrap());
-    assert!(!probe.has_outcome());
+    assert!(outcome(&mut probe).is_none());
     probe.on_deadline(due);
     assert!(matches!(
-        probe.take_outcome(),
+        outcome(&mut probe),
         Some(ProbeOutcome::NoAnswer(NoAnswerReason::TimedOut))
     ));
-    assert_eq!(probe.poll(), Some(ProbeAction::Close));
+    assert_eq!(probe.poll(start()), Some(Action::Close));
     assert_eq!(probe.next_deadline(), None);
 }
 
 #[test]
 fn a_connection_that_closes_is_no_answer_and_is_not_closed_again() {
     let (mut probe, _) = fresh();
-    probe.on_closed();
+    probe.on_closed(start());
     assert!(matches!(
-        probe.take_outcome(),
+        outcome(&mut probe),
         Some(ProbeOutcome::NoAnswer(NoAnswerReason::Closed))
     ));
-    assert!(probe.poll().is_none());
+    assert!(probe.poll(start()).is_none());
 }
 
 #[test]
@@ -313,22 +313,27 @@ fn a_flood_without_an_answer_is_cut_off_at_the_callers_cap() {
     let cap = limits().transport.max_inbound_bytes;
     let chunk = vec![b'x'; 4096];
     let mut sent = 0;
-    while !probe.has_outcome() {
+    let mut got = None;
+    for _ in 0..100_000 {
         probe.on_data(&chunk, start()).unwrap();
         sent += chunk.len();
         assert!(
             sent <= cap + 4 * chunk.len().max(limits().transport.max_head_bytes),
             "{sent}"
         );
+        got = outcome(&mut probe);
+        if got.is_some() {
+            break;
+        }
     }
-    let Some(ProbeOutcome::NoAnswer(reason)) = probe.take_outcome() else {
+    let Some(ProbeOutcome::NoAnswer(reason)) = got else {
         panic!("no answer");
     };
     assert!(
         matches!(reason, NoAnswerReason::TooMuch | NoAnswerReason::Unreadable),
         "{reason}"
     );
-    assert_eq!(probe.poll(), Some(ProbeAction::Close));
+    assert_eq!(probe.poll(start()), Some(Action::Close));
 }
 
 #[test]
@@ -341,8 +346,8 @@ fn nothing_is_taken_after_the_outcome() {
         probe.on_data(b"x", start()),
         Err(ProbeError::Over)
     ));
-    assert!(probe.take_outcome().is_some());
-    assert!(probe.take_outcome().is_none());
+    assert!(outcome(&mut probe).is_some());
+    assert!(outcome(&mut probe).is_none());
 }
 
 #[test]
@@ -356,15 +361,15 @@ fn a_probe_whose_outcome_was_taken_does_nothing_more() {
             let answer = answer("RTSP/2.0", "200 OK", Some(cseq));
             probe.on_data(&answer, start()).unwrap();
         },
-        |probe, _| probe.on_closed(),
+        |probe, _| probe.on_closed(start()),
         |probe, _| probe.on_deadline(probe.next_deadline().unwrap()),
     ];
     for end in endings {
         let (mut probe, request) = fresh();
         let cseq = cseq(&request);
         end(&mut probe, cseq);
-        assert!(probe.take_outcome().is_some());
-        while probe.poll().is_some() {}
+        assert!(outcome(&mut probe).is_some());
+        while probe.poll(start()).is_some() {}
         for data in [
             answer("RTSP/1.0", "200 OK", Some(cseq)),
             answer("RTSP/2.0", "200 OK", Some(cseq)),
@@ -374,10 +379,10 @@ fn a_probe_whose_outcome_was_taken_does_nothing_more() {
             let again = probe.on_data(&data, start());
             assert!(matches!(again, Err(ProbeError::Over)), "{again:?}");
         }
-        probe.on_closed();
+        probe.on_closed(start());
         probe.on_deadline(Instant::from_millis(u64::MAX / 4));
-        assert!(!probe.has_outcome() && probe.take_outcome().is_none());
-        assert!(probe.poll().is_none());
+        assert!(outcome(&mut probe).is_none());
+        assert!(probe.poll(start()).is_none());
         assert_eq!(probe.next_deadline(), None);
     }
 }
@@ -463,7 +468,7 @@ fn an_interim_answer_in_1_0_is_waited_out_and_the_final_one_is_not_left_over() {
     probe.on_data(&wire, start()).unwrap();
     let Some(ProbeOutcome::V1 {
         status, leftover, ..
-    }) = probe.take_outcome()
+    }) = outcome(&mut probe)
     else {
         panic!("V1");
     };
@@ -480,7 +485,7 @@ fn what_came_before_an_answer_in_2_0_is_told_in_order_and_later_answers_in_2_x_a
     probe.on_data(&wire, start()).unwrap();
     let Some(ProbeOutcome::V2 {
         mut client, events, ..
-    }) = probe.take_outcome()
+    }) = outcome(&mut probe)
     else {
         panic!("V2");
     };
@@ -581,13 +586,13 @@ fn what_is_read_up_to_the_callers_cap_is_still_read() {
         probe.on_data(piece, start()).unwrap();
     }
     assert!(
-        !probe.has_outcome(),
+        probe.next_event().is_none(),
         "{} bytes are within the cap",
         wire.len()
     );
     probe.on_data(b"x", start()).unwrap();
     assert!(matches!(
-        probe.take_outcome(),
+        outcome(&mut probe),
         Some(ProbeOutcome::NoAnswer(NoAnswerReason::TooMuch))
     ));
 }

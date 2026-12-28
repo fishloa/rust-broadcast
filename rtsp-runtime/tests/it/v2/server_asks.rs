@@ -1609,8 +1609,8 @@ fn a_redirection_that_was_never_written_is_taken_back() {
         assert_eq!(bench.server.state(session), Some(SessionState::Play));
 
         let take = |bench: &mut Bench| {
-            let action = bench.server.poll(bench.now)?;
-            let rtsp_runtime::v2::ServerAction::Write { bytes, .. } = action else {
+            let (_, action) = bench.server.poll(bench.now)?;
+            let rtsp_runtime::v2::ServerAction::Send(bytes) = action else {
                 panic!("{action:?}")
             };
             let text = String::from_utf8_lossy(&bytes).into_owned();

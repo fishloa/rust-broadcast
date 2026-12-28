@@ -202,12 +202,11 @@ use broadcast_core::stage::Instant;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
 
     #[test]
     fn the_action_defaults_to_owned_bytes() {
-        let action: Action = Action::Send(vec![1, 2, 3]);
-        assert_eq!(action, Action::Send(vec![1, 2, 3]));
+        let action: Action = Action::Send(alloc::vec![1, 2, 3]);
+        assert_eq!(action, Action::Send(alloc::vec![1, 2, 3]));
         assert_eq!(Action::<Vec<u8>>::Close, Action::Close);
         assert_ne!(Action::<Vec<u8>>::PauseRead, Action::ResumeRead);
     }
@@ -230,7 +229,7 @@ pub enum Action<B = Vec<u8>> {
     Close,
 }
 
-impl Action {
+impl Action<alloc::vec::Vec<u8>> {
     /// A short label.
     #[must_use]
     pub const fn name(&self) -> &'static str {
