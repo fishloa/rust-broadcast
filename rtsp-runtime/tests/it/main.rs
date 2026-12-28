@@ -1,4 +1,5 @@
 mod client_accessors;
+mod contract_questions;
 mod client_framing;
 mod client_push_methods;
 mod damage_report;
