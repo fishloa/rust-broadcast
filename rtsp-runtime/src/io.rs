@@ -356,7 +356,10 @@ where
     /// The next protocol event the engine gave: a response to a request of the host, or a
     /// keep-alive it refused. `None` when the connection ended cleanly or media is ready in
     /// `pending_media`; a timeout is `Error::Timeout { what: "read" }`.
-    async fn next_event_waited(&mut self) -> Result<Option<crate::v1::ClientEvent>> {
+    async fn next_event_waited(
+        &mut self,
+        stop_on_media: bool,
+    ) -> Result<Option<crate::v1::ClientEvent>> {
         if let Some(error) = self.deferred_error.take() {
             return Err(error);
         }
@@ -367,13 +370,16 @@ where
             if self.ended.is_some() {
                 return self.ended_outcome_now();
             }
+            if stop_on_media && !self.pending_media.is_empty() {
+                return Ok(None);
+            }
             match self.driver.step().await {
                 Ok(_) => {
                     self.absorb_engine_events();
                     if self.driver.engine().queued() > 0 || self.driver.queued() > 0 {
                         self.flush_queued().await?;
                     }
-                    if !self.pending_media.is_empty() {
+                    if stop_on_media && !self.pending_media.is_empty() {
                         return Ok(None);
                     }
                 }
@@ -402,11 +408,8 @@ where
             return Err(self.no_answer_error());
         }
         loop {
-            let Some(event) = self.next_event_waited().await? else {
-                if self.ended.is_some() {
-                    return Err(self.no_answer_error());
-                }
-                continue;
+            let Some(event) = self.next_event_waited(false).await? else {
+                return Err(self.no_answer_error());
             };
             match event {
                 crate::v1::ClientEvent::Response {
@@ -888,7 +891,7 @@ where
                 continue;
             }
             if self.pending_events.is_empty() && self.ended.is_none() {
-                if self.next_event_waited().await?.is_none() {
+                if self.next_event_waited(true).await?.is_none() {
                     if !self.pending_media.is_empty() {
                         continue;
                     }
