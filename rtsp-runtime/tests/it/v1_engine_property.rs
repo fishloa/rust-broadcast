@@ -1,8 +1,6 @@
 //! The same input cut into pieces of any size gives the same events and the same sent bytes:
 //! for the RTSP 1.0 [`Client`] and [`Server`] engines of the contract.
 
-#![allow(clippy::items_after_statements)]
-
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
@@ -159,8 +157,3 @@ fn the_server_events_and_sent_bytes_do_not_depend_on_the_cut() {
         assert_eq!(piece.1, whole.1, "sent bytes with chunk {chunk}");
     }
 }
-
-const _: () = {
-    fn uses(_: Option<Event>) {}
-    let _ = uses;
-};

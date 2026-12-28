@@ -3,7 +3,7 @@
 //! [`Client`] and [`Server`] own the crate's present [`crate::ClientSession`] and
 //! [`crate::ServerSession`] and drive them, so no request, response, timer or keep-alive is
 //! written twice. A command (`describe`, `setup`, `play`, ...) takes the clock last, queues its
-//! bytes for [`Connection::poll`] and returns
+//! bytes for [`Connection::poll`](broadcast_net::connection::Connection::poll) and returns
 //! [`EngineError`] only for a mistake of the caller. What the peer does is
 //! [`Event::Disconnected`], by [`Disconnect`], the last event of the connection, followed by
 //! [`Action::Close`].
@@ -11,10 +11,10 @@
 //! | The host | calls |
 //! |---|---|
 //! | connected | [`Client::on_connected`], [`Server::on_connected`] |
-//! | received bytes, in pieces of any size | [`Connection::on_data`] |
-//! | the connection ended | [`Connection::on_closed`] |
-//! | reached [`Connection::next_deadline`] | [`Connection::on_deadline`] |
-//! | after any of these | [`Connection::poll`] until `None`, then [`Connection::next_event`] likewise |
+//! | received bytes, in pieces of any size | [`Connection::on_data`](broadcast_net::connection::Connection::on_data) |
+//! | the connection ended | [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) |
+//! | reached [`Connection::next_deadline`](broadcast_net::connection::Connection::next_deadline) | [`Connection::on_deadline`](broadcast_net::connection::Connection::on_deadline) |
+//! | after any of these | [`Connection::poll`](broadcast_net::connection::Connection::poll) until `None`, then [`Connection::next_event`](broadcast_net::connection::Connection::next_event) likewise |
 //!
 //! The names follow the RTSP 2.0 client of `v2`: `on_connected`, `describe`, `setup`, `play`,
 //! `pause`, `teardown`, `options`, `announce`, `record`, `send_frame`, and
@@ -55,7 +55,7 @@ use core::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use broadcast_net::connection::{Action, Connection};
+use broadcast_net::connection::Action;
 
 use crate::error::Error;
 
@@ -96,7 +96,7 @@ impl core::fmt::Display for RequestId {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Disconnect {
-    /// The host said the connection is closed ([`Connection::on_closed`]).
+    /// The host said the connection is closed ([`Connection::on_closed`](broadcast_net::connection::Connection::on_closed)).
     Closed,
     /// The peer broke the protocol: the session's own error.
     Protocol(Error),
@@ -205,6 +205,7 @@ pub enum EngineError {
     /// A request, or a connection, that the engine cannot take now: the session refuses the
     /// method in its state, or the connection has ended.
     #[error("not allowed in this state: {what}")]
+    #[non_exhaustive]
     NotAllowed {
         /// What was asked.
         what: &'static str,
@@ -212,6 +213,7 @@ pub enum EngineError {
     /// The queued bytes and this command would pass [`Bounds::max_queued_bytes`]: the caller
     /// has not polled.
     #[error("queued bytes would exceed {limit}: the caller has not polled")]
+    #[non_exhaustive]
     QueueFull {
         /// The bound that was crossed.
         limit: usize,
@@ -249,7 +251,7 @@ pub enum Event {
     /// Content the session skipped or repaired.
     Damage(Box<broadcast_core::damage::Damage>),
     /// The connection ended; the last event of it. [`Action::Close`] follows from
-    /// [`Connection::poll`].
+    /// [`Connection::poll`](broadcast_net::connection::Connection::poll).
     Disconnected(Disconnect),
 }
 
@@ -354,12 +356,3 @@ pub(crate) fn fits(queued: usize, len: usize, bounds: Bounds) -> Result<(), Engi
     }
     Ok(())
 }
-
-const _: () = {
-    fn assert_impls() {
-        fn takes<T: Connection>() {}
-        takes::<Client>();
-        takes::<Server>();
-    }
-    let _ = assert_impls;
-};

@@ -188,8 +188,3 @@ fn the_server_events_and_sent_bytes_do_not_depend_on_the_cut() {
         assert_eq!(piece.1, whole.1, "sent bytes with chunk {chunk}");
     }
 }
-
-const _: () = {
-    fn uses(_: Option<Event>) {}
-    let _ = uses;
-};

@@ -196,6 +196,7 @@ pub enum EngineError {
     /// A command that needs the session in a state it is not in, or a connection the engine no
     /// longer has.
     #[error("not allowed in this state: {what}")]
+    #[non_exhaustive]
     NotAllowed {
         /// Which state the command needs.
         what: &'static str,
@@ -203,6 +204,7 @@ pub enum EngineError {
     /// The queued bytes and this command would pass [`Bounds::max_queued_bytes`]: the caller
     /// has not polled.
     #[error("queued bytes would exceed {limit}: the caller has not polled")]
+    #[non_exhaustive]
     QueueFull {
         /// The bound that was crossed.
         limit: usize,
@@ -921,12 +923,3 @@ impl Connection for Server {
         self.timers.deadline(self.ended)
     }
 }
-
-const _: () = {
-    fn assert_impls() {
-        fn takes<T: Connection>() {}
-        takes::<Client>();
-        takes::<Server>();
-    }
-    let _ = assert_impls;
-};

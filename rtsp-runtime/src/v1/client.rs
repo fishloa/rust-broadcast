@@ -12,6 +12,10 @@ use crate::config::RtspClientConfig;
 use crate::error::Error;
 use crate::transport::Transport;
 
+/// RFC 2326 §12.37: the session timeout is twice the keep-alive interval the session reports
+/// (`ClientSession::keepalive_interval`, half the timeout or the floor).
+const KEEPALIVE_PER_TIMEOUT: u32 = 2;
+
 /// The RTSP 1.0 client engine on the engine contract.
 ///
 /// It owns the crate's [`ClientSession`] and uses it for every byte. `on_connected` starts the
@@ -276,7 +280,7 @@ impl Client {
     fn session_timeout(&self, now: Instant) -> Option<Instant> {
         self.session.session_id()?;
         let keepalive = self.session.keepalive_interval();
-        now.checked_add(keepalive * 2)
+        now.checked_add(keepalive.saturating_mul(KEEPALIVE_PER_TIMEOUT))
     }
 
     /// Re-reads the keep-alive deadline of the session; the read idle is armed only by the
