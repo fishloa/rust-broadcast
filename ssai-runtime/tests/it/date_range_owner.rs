@@ -5,20 +5,13 @@
 
 use broadcast_hls::{DateRange, DateRangeError, Error as HlsError};
 use ssai_runtime::InterstitialDateRange;
-use ssai_runtime::{AssetSource, Error, RestrictMode, SnapMode};
+use ssai_runtime::{AdBreakDecision, AssetSource, Error, RestrictMode, SnapMode};
 
 fn sample() -> InterstitialDateRange {
-    InterstitialDateRange {
-        id: "ad1".to_string(),
-        start_date: "2020-01-02T21:55:44.000Z".to_string(),
-        duration: Some(15.0),
-        asset: AssetSource::Uri("http://example.com/ad1.m3u8".to_string()),
-        resume_offset: Some(0.0),
-        playout_limit: None,
-        snap: Vec::new(),
-        restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
-        other_attrs: Vec::new(),
-    }
+    let mut decision = AdBreakDecision::single_asset("ad1", "http://example.com/ad1.m3u8");
+    decision.resume_offset = Some(0.0);
+    decision.restrict = vec![RestrictMode::Skip, RestrictMode::Jump];
+    InterstitialDateRange::from_decision(&decision, "2020-01-02T21:55:44.000Z", Some(15.0))
 }
 
 fn attribute_line(attribute: &str) -> String {
@@ -177,49 +170,49 @@ fn every_interstitial_x_attribute_survives_parse_and_render() {
     assert_eq!(
         parsed
             .other_attr("X-CONTENT-MAY-VARY")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("NO", true))
     );
     assert_eq!(
         parsed
             .other_attr("X-TIMELINE-OCCUPIES")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("RANGE", true))
     );
     assert_eq!(
         parsed
             .other_attr("X-TIMELINE-STYLE")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("PRIMARY", true))
     );
     assert_eq!(
         parsed
             .other_attr("X-SKIP-CONTROL-OFFSET")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("2", false))
     );
     assert_eq!(
         parsed
             .other_attr("X-SKIP-CONTROL-DURATION")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("5", false))
     );
     assert_eq!(
         parsed
             .other_attr("X-SKIP-CONTROL-LABEL-ID")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("Exit-Label", true))
     );
     assert_eq!(
         parsed
             .other_attr("X-COM-EXAMPLE-BEACON")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("123", false))
     );
     assert_eq!(
         parsed
             .other_attr("X-COM-EXAMPLE-AD-ID")
-            .map(|(v, q)| (v.as_str(), q)),
+            .map(|v| (v.as_str(), v.is_quoted())),
         Some(("XYZ123", true))
     );
     let names: Vec<&str> = parsed.other_attrs.iter().map(|(n, _)| n.as_str()).collect();

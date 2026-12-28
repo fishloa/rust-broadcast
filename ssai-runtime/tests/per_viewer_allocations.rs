@@ -8,7 +8,7 @@
 
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
 use ssai_runtime::playlist::{InterstitialDateRange, SessionPlaylistBase};
-use ssai_runtime::{AssetSource, render_session_playlist};
+use ssai_runtime::{AdBreakDecision, render_session_playlist};
 
 #[global_allocator]
 static A: test_alloc::ProcessCounting = test_alloc::ProcessCounting::new();
@@ -37,17 +37,9 @@ fn per_viewer_render_does_not_scale_with_segment_count() {
             ..Default::default()
         });
     }
-    let dr = InterstitialDateRange {
-        id: "ad1".into(),
-        start_date: "2020-01-02T21:55:44.000Z".into(),
-        duration: Some(15.0),
-        asset: AssetSource::Uri("http://ads.example/a.m3u8".into()),
-        resume_offset: None,
-        playout_limit: None,
-        snap: Vec::new(),
-        restrict: Vec::new(),
-        other_attrs: Vec::new(),
-    };
+    let decision = AdBreakDecision::single_asset("ad1", "http://ads.example/a.m3u8");
+    let dr =
+        InterstitialDateRange::from_decision(&decision, "2020-01-02T21:55:44.000Z", Some(15.0));
 
     let rendered = SessionPlaylistBase::new(&base).unwrap();
     let mut out = String::with_capacity(base.to_m3u8().unwrap().len() + 1024);

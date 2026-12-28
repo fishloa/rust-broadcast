@@ -49,6 +49,7 @@ pub const INTERSTITIAL_CLASS: &str = broadcast_hls::INTERSTITIAL_CLASS;
 /// A rendered Interstitial `EXT-X-DATERANGE` tag: an [`AdBreakDecision`]
 /// plus the base-tag scheduling fields (`START-DATE`, `DURATION`, RFC 8216bis
 /// §4.4.5.1) the decision itself does not carry.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterstitialDateRange {
     /// `ID` (quoted).
@@ -106,17 +107,18 @@ impl InterstitialDateRange {
         }
     }
 
-    /// The uninterpreted `X-` attribute `name` (§D.2, §D.3 or vendor), as
-    /// rendered or parsed: its value and whether it is a quoted-string.
-    pub fn other_attr(&self, name: &str) -> Option<(&AttrValue, bool)> {
+    /// The value of the uninterpreted `X-` attribute `name` (§D.2, §D.3 or vendor).
+    #[must_use]
+    pub fn other_attr(&self, name: &str) -> Option<&AttrValue> {
         self.other_attrs
             .iter()
             .find(|(n, _)| n.as_str() == name)
-            .map(|(_, v)| (v, v.is_quoted()))
+            .map(|(_, v)| v)
     }
 
     /// Replace [`Self::other_attrs`] with `attrs` (in the order given), e.g. to
     /// add the §D.3 skip-button-control attributes or a vendor extension.
+    #[must_use]
     pub fn with_other_attrs(mut self, attrs: Vec<(ClientAttrName, AttrValue)>) -> Self {
         self.other_attrs = attrs;
         self
