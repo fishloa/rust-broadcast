@@ -400,3 +400,300 @@ fn a_silent_peer_ends_with_timeout_read() {
         }))
     ));
 }
+
+/// One FLV tag read back from `ServerEvent::Media` runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tag {
+    kind: u8,
+    timestamp: u32,
+    payload: Vec<u8>,
+}
+
+/// Parses the FLV bytes of the server engine's `Media` events (the first carries the FLV file
+/// header).
+fn flv_tags(events: &[rtmp_runtime::engine::ServerEvent]) -> Vec<Tag> {
+    let mut bytes = Vec::new();
+    for event in events {
+        if let rtmp_runtime::engine::ServerEvent::Session(
+            rtmp_runtime::server::ServerEvent::Media { flv },
+        ) = event
+        {
+            bytes.extend_from_slice(flv);
+        }
+    }
+    let mut at = if bytes.starts_with(b"FLV") { 13 } else { 0 };
+    let mut tags = Vec::new();
+    while at + 11 <= bytes.len() {
+        let kind = bytes[at];
+        let size = usize::from(bytes[at + 1]) << 16
+            | usize::from(bytes[at + 2]) << 8
+            | usize::from(bytes[at + 3]);
+        let timestamp =
+            u32::from_be_bytes([bytes[at + 7], bytes[at + 4], bytes[at + 5], bytes[at + 6]]);
+        let payload = bytes[at + 11..at + 11 + size].to_vec();
+        tags.push(Tag {
+            kind,
+            timestamp,
+            payload,
+        });
+        at += 11 + size + 4;
+    }
+    tags
+}
+
+/// Pumps a fresh client engine and the new server engine against each other until the client
+/// publishes; returns both.
+fn publishing_pair(now: Instant, bounds: Bounds) -> (Client, Server) {
+    let mut cfg = support::client_config();
+    cfg.app = "live".into();
+    cfg.stream_key = "key".into();
+    cfg.tc_url = Some("rtmp://example.test:1935/live".into());
+    let mut client = Client::new(
+        cfg,
+        Timings::for_profile(broadcast_core::Profile::Server),
+        bounds,
+    );
+    let mut server = server_engine();
+    client.on_connected(now).unwrap();
+    server.on_connected(now).unwrap();
+    for _ in 0..16 {
+        let mut from_client = Vec::new();
+        drain(&mut client, now, &mut from_client, &mut Vec::new());
+        if !from_client.is_empty() {
+            server.on_data(&from_client, now).unwrap();
+        }
+        let mut from_server = Vec::new();
+        drain(&mut server, now, &mut from_server, &mut Vec::new());
+        if !from_server.is_empty() {
+            client.on_data(&from_server, now).unwrap();
+        }
+        if client.is_publishing() && from_client.is_empty() && from_server.is_empty() {
+            break;
+        }
+    }
+    assert!(client.is_publishing());
+    (client, server)
+}
+
+#[test]
+fn a_refused_message_leaves_the_session_as_it_was() {
+    let now = at(0);
+    let bound = 200usize;
+    let bounds = Bounds::for_profile(broadcast_core::Profile::Server).with_max_queued_bytes(bound);
+    let (mut client, mut server) = publishing_pair(now, bounds);
+    let mut out = Vec::new();
+    drain(&mut client, now, &mut out, &mut Vec::new());
+    assert!(out.is_empty(), "the queue is empty after publishing");
+
+    let mut accepted: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut refused = 0usize;
+    let mut server_events = Vec::new();
+    for step in 0..40u32 {
+        let payload: Vec<u8> = (0..40u8).map(|i| i.wrapping_add(step as u8)).collect();
+        let timestamp = step * 20;
+        match client.send_audio(Timestamp::from_millis(timestamp), &payload, now) {
+            Ok(()) => {}
+            Err(EngineError::QueueFull { .. }) => {
+                refused += 1;
+                // What is queued goes out, and the very same message is accepted then.
+                let mut bytes = Vec::new();
+                drain(&mut client, now, &mut bytes, &mut Vec::new());
+                server.on_data(&bytes, now).unwrap();
+                drain(&mut server, now, &mut Vec::new(), &mut server_events);
+                client
+                    .send_audio(Timestamp::from_millis(timestamp), &payload, now)
+                    .expect("the room was freed by polling");
+            }
+            Err(other) => panic!("unexpected: {other:?}"),
+        }
+        accepted.push((timestamp, payload));
+    }
+    assert!(refused > 0, "the bound was reached at least once");
+    let mut bytes = Vec::new();
+    drain(&mut client, now, &mut bytes, &mut Vec::new());
+    if !bytes.is_empty() {
+        server.on_data(&bytes, now).unwrap();
+    }
+    drain(&mut server, now, &mut Vec::new(), &mut server_events);
+    let got: Vec<(u32, Vec<u8>)> = flv_tags(&server_events)
+        .into_iter()
+        .filter(|tag| tag.kind == 8)
+        .map(|tag| (tag.timestamp, tag.payload))
+        .collect();
+    assert_eq!(
+        got, accepted,
+        "every accepted message arrived exactly, in order"
+    );
+}
+
+#[test]
+fn a_refused_close_publish_leaves_the_session_publishing() {
+    let now = at(0);
+    // Big enough for the publishing exchange, too small for the two closing commands after a
+    // message fills the queue.
+    let bound = 140usize;
+    let bounds = Bounds::for_profile(broadcast_core::Profile::Server).with_max_queued_bytes(bound);
+    let (mut client, mut server) = publishing_pair(now, bounds);
+    let mut out = Vec::new();
+    drain(&mut client, now, &mut out, &mut Vec::new());
+    assert!(out.is_empty());
+
+    // Fill the queue with audio messages until close_publish does not fit.
+    let mut messages = 0usize;
+    let payload = vec![0xAB; 30];
+    loop {
+        match client.send_audio(Timestamp::from_millis(messages as u32 * 20), &payload, now) {
+            Ok(()) => messages += 1,
+            Err(EngineError::QueueFull { .. }) => break,
+            Err(other) => panic!("unexpected: {other:?}"),
+        }
+        assert!(messages < 100, "the bound never fills");
+    }
+    assert!(
+        matches!(
+            client.close_publish(now),
+            Err(EngineError::QueueFull { .. })
+        ),
+        "close_publish did not fit"
+    );
+    assert!(
+        client.is_publishing(),
+        "the refused close left it publishing"
+    );
+
+    // Poll the queue (the server reads the audio), then the closing commands go out and the
+    // server sees the end.
+    let mut bytes = Vec::new();
+    drain(&mut client, now, &mut bytes, &mut Vec::new());
+    server.on_data(&bytes, now).unwrap();
+    let mut server_events = Vec::new();
+    drain(&mut server, now, &mut Vec::new(), &mut server_events);
+    let mut events = Vec::new();
+    client.close_publish(now).expect("the room is free");
+    assert!(!client.is_publishing(), "closing makes it not publishing");
+    let mut bytes = Vec::new();
+    drain(&mut client, now, &mut bytes, &mut events);
+    server.on_data(&bytes, now).unwrap();
+    drain(&mut server, now, &mut Vec::new(), &mut server_events);
+    assert!(
+        server_events.iter().any(|event| event.name() == "eof"),
+        "the server saw the end: {server_events:?}"
+    );
+    let tags: Vec<Tag> = flv_tags(&server_events)
+        .into_iter()
+        .filter(|tag| tag.kind == 8)
+        .collect();
+    assert_eq!(
+        tags.len(),
+        messages,
+        "every message before the close arrived"
+    );
+}
+
+/// Server bytes of a connect / createStream / publish attempt refused with BadName (the
+/// server expects another stream key), from the present sessions.
+fn refused_publish_server_bytes() -> Vec<u8> {
+    let mut cfg = support::client_config();
+    cfg.app = "live".into();
+    cfg.stream_key = "key".into();
+    cfg.tc_url = Some("rtmp://example.test:1935/live".into());
+    let mut client = ClientSession::new(cfg);
+    let mut server = ServerSession::new(
+        support::server_config().with_expected_stream_key(Some("other".to_string())),
+    );
+    let mut out = Vec::new();
+    let mut to_server = client.start();
+    for _ in 0..16 {
+        let (reply, _) = server.handle_data(&to_server).expect("server");
+        out.extend_from_slice(&reply);
+        let (next, events) = client.handle_data(&reply).expect("client");
+        let done = events.iter().any(|event| {
+            matches!(
+                event,
+                rtmp_runtime::client::ClientEvent::Error { .. }
+                    | rtmp_runtime::client::ClientEvent::Publishing
+            )
+        });
+        to_server = next;
+        if done {
+            break;
+        }
+    }
+    out
+}
+
+#[test]
+fn a_batch_of_events_comes_through_whole_and_the_same_cut_into_bytes() {
+    let server_bytes = refused_publish_server_bytes();
+    let run = |chunk: usize| -> Vec<String> {
+        let now = at(0);
+        let mut cfg = support::client_config();
+        cfg.app = "live".into();
+        cfg.stream_key = "key".into();
+        cfg.tc_url = Some("rtmp://example.test:1935/live".into());
+        let mut client = Client::new(
+            cfg,
+            Timings::for_profile(broadcast_core::Profile::Server),
+            Bounds::for_profile(broadcast_core::Profile::Server),
+        );
+        client.on_connected(now).unwrap();
+        let mut out = Vec::new();
+        let mut events = Vec::new();
+        drain(&mut client, now, &mut out, &mut Vec::new());
+        for piece in server_bytes.chunks(chunk) {
+            client.on_data(piece, now).unwrap();
+            drain(&mut client, now, &mut out, &mut events);
+        }
+        events
+            .iter()
+            .map(|event| event.name().to_string())
+            .collect()
+    };
+    let whole = run(server_bytes.len());
+    assert_eq!(
+        whole,
+        vec!["connected", "stream created", "error"],
+        "the three events of the batch, in order"
+    );
+    for chunk in [1usize, 2, 3, 7, 64] {
+        assert_eq!(run(chunk), whole, "the same events cut into {chunk}");
+    }
+}
+
+#[test]
+fn a_reconnect_request_is_an_event_and_the_connection_goes_on() {
+    let now = at(0);
+    let mut client = client("live", "key");
+    let mut server = server_engine();
+    let (_, _, _) = publish_until_ready(&mut client, &mut server, now);
+    assert!(client.is_publishing());
+    let mut out = Vec::new();
+    drain(&mut client, now, &mut out, &mut Vec::new());
+    out.clear();
+
+    // The server asks the client to reconnect (E-RTMP v2 "Reconnect Request").
+    let request = rtmp_runtime::ertmp::ReconnectRequest::new();
+    server.reconnect_request(&request, now).unwrap();
+    let mut to_client = Vec::new();
+    drain(&mut server, now, &mut to_client, &mut Vec::new());
+    let mut events = Vec::new();
+    client.on_data(&to_client, now).unwrap();
+    drain(&mut client, now, &mut out, &mut events);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            ClientEvent::Session(rtmp_runtime::client::ClientEvent::ReconnectRequest(_))
+        )),
+        "the request is told: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ClientEvent::Disconnected(_))),
+        "the connection goes on"
+    );
+    // It still works: a message goes out.
+    client
+        .send_audio(Timestamp::from_millis(20), &[0xAF, 0x01, 0x11], now)
+        .unwrap();
+}
