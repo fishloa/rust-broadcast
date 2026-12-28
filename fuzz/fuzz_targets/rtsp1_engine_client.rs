@@ -12,7 +12,7 @@ use rtsp_runtime::{
 
 // The RTSP 1.0 client engine of the contract: a script of host calls, server bytes and a
 // present `ServerSession` as the peer, in any order with a made-up clock. Whatever the server
-// does: no panic, nothing after `Action::Close`, `Err` from `on_data` only after Close or
+// does: no panic, nothing after `Action::Close`, input after the end is ignored;
 // `on_closed`, no deadline left at or before the `now` of `on_deadline`, `Disconnected` last
 // and told once, the queue bounded, and the events of the present `ClientSession` are all
 // there (none lost or added).
@@ -130,18 +130,13 @@ impl Run {
     fn feed(&mut self, data: &[u8], now: Instant) {
         for piece in data.chunks(self.piece) {
             if self.ended || self.closed {
-                let r = self.client.on_data(piece, now);
-                if self.closed || self.host_closed {
-                    assert!(r.is_err(), "on_data after Close was Ok");
-                } else {
-                    assert!(r.is_ok(), "on_data after the end was Err: {r:?}");
-                }
+                self.client.on_data(piece, now);
+                assert!(self.drain().is_empty(), "input after the end told something");
                 continue;
             }
             let outcome = self.mirror.handle_data(piece);
-            let r = self.client.on_data(piece, now);
+            self.client.on_data(piece, now);
             let events = self.drain();
-            assert!(r.is_ok(), "on_data: {r:?}");
             let engine: Vec<&'static str> = events.iter().filter_map(kind).collect();
             let session: Vec<&'static str> = outcome
                 .events

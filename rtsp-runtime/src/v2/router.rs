@@ -786,11 +786,10 @@ fn write_status(
 
 impl broadcast_net::connection::Connection for Router {
     type Event = RouterEvent;
-    type Error = RouterError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), RouterError> {
-        Router::on_data(self, data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        let _ = Router::on_data(self, data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -811,6 +810,16 @@ impl broadcast_net::connection::Connection for Router {
 
     fn next_deadline(&self) -> Option<Instant> {
         Router::next_deadline(self)
+    }
+
+    fn queued(&self) -> usize {
+        self.actions
+            .iter()
+            .map(|action| match action {
+                broadcast_net::connection::Action::Send(bytes) => bytes.len(),
+                _ => 0,
+            })
+            .sum()
     }
 }
 

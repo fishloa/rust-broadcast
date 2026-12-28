@@ -41,7 +41,7 @@ thiserror = { version = "2", default-features = false }
 socket2   = { workspace = true, optional = true, features = ["all"] }
 tracing   = { version = "0.1", optional = true }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
-tokio     = { version = "1", optional = true, default-features = false, features = ["io-util", "time"] }
+tokio     = { version = "1", optional = true, default-features = false, features = ["io-util", "time", "macros"] }
 
 [dev-dependencies]
 jiff = { version = "1", default-features = false, features = ["std"] }

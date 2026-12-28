@@ -225,27 +225,14 @@ impl Server {
 
 impl Connection for Server {
     type Event = ServerEvent;
-    type Error = EngineError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        match self.outbox.phase() {
-            Phase::Closed | Phase::Idle => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Ended { close: true } => return Ok(()),
-            Phase::Ended { close: false } => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Open => {}
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        if !self.outbox.phase().is_open() {
+            return;
         }
         self.backlog.extend_from_slice(data);
         self.drain_frames(now);
-        Ok(())
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -304,5 +291,9 @@ impl Connection for Server {
             .into_iter()
             .flatten()
             .min()
+    }
+
+    fn queued(&self) -> usize {
+        self.outbox.queued()
     }
 }

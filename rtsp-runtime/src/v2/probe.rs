@@ -499,11 +499,10 @@ fn read_cseq(value: &str, limits: &HeaderLimits) -> Option<CSeq> {
 
 impl broadcast_net::connection::Connection for Probe {
     type Event = Event;
-    type Error = ProbeError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ProbeError> {
-        Probe::on_data(self, data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        let _ = Probe::on_data(self, data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -524,5 +523,15 @@ impl broadcast_net::connection::Connection for Probe {
 
     fn next_deadline(&self) -> Option<Instant> {
         Probe::next_deadline(self)
+    }
+
+    fn queued(&self) -> usize {
+        self.actions
+            .iter()
+            .map(|action| match action {
+                broadcast_net::connection::Action::Send(bytes) => bytes.len(),
+                _ => 0,
+            })
+            .sum()
     }
 }

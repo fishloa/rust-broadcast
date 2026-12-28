@@ -105,7 +105,7 @@ fn q2_a_half_closed_peer_has_no_input_but_on_closed() {
     server.on_connected(now).unwrap();
     // A complete request, then the peer's FIN: on_closed is the only way to say "no more input".
     let request = b"OPTIONS rtsp://example.test/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n";
-    server.on_data(request, now).unwrap();
+    server.on_data(request, now);
     let mut out = Vec::new();
     let mut events = Vec::new();
     drain(&mut server, now, &mut out, &mut events);

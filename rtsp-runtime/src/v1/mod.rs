@@ -60,7 +60,7 @@
 //! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
 //! then [`Action::Close`] once the host has read it.
 //! After the end no input is taken as new work: [`Connection::on_data`](broadcast_net::connection::Connection::on_data)
-//! is `Ok` and ignored until `Action::Close` is taken, and `Err` after that.
+//! is ignored, before and after `Action::Close` is taken.
 //! [`Connection::on_closed`](broadcast_net::connection::Connection::on_closed) says the host
 //! closed the connection itself: nothing is sent or closed afterwards, and the events still
 //! wait to be read.

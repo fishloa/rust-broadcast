@@ -111,7 +111,7 @@ where
                         }
                         Ok(n) => {
                             read.extend_from_slice(&buf[..n]);
-                            let _ = engine.on_data(&buf[..n], clock.now());
+                            engine.on_data(&buf[..n], clock.now());
                         }
                         Err(_) => {
                             engine.on_closed(clock.now());
@@ -128,7 +128,7 @@ where
                 }
                 Ok(n) => {
                     read.extend_from_slice(&buf[..n]);
-                    let _ = engine.on_data(&buf[..n], clock.now());
+                    engine.on_data(&buf[..n], clock.now());
                 }
             },
         }

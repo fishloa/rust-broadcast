@@ -54,8 +54,8 @@
 //!
 //! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
 //! then [`Action::Close`] once the host has read the events. After the end no input is taken as
-//! new work: [`Connection::on_data`] is `Ok` and ignored until `Action::Close` is taken, and
-//! `Err` after that. [`Connection::on_closed`] says the host closed the connection itself:
+//! new work: [`Connection::on_data`] is ignored, before and after [`Action::Close`] is taken.
+//! [`Connection::on_closed`] says the host closed the connection itself:
 //! nothing is sent or closed afterwards, and the events still wait to be read.
 
 use alloc::boxed::Box;
@@ -699,24 +699,9 @@ impl<S: Session> Engine<S> {
         self.outbox.push_send(bytes);
     }
 
-    fn queued(&self) -> usize {
-        self.outbox.queued
-    }
-
-    fn data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        match self.outbox.phase() {
-            Phase::Closed | Phase::Idle => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Ended { close: true } => return Ok(()),
-            Phase::Ended { close: false } => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Open => {}
+    fn data(&mut self, data: &[u8], now: Instant) {
+        if self.outbox.phase() != Phase::Open {
+            return;
         }
         self.timers.idle_due = None;
         let media_before = self.session.media_bytes();
@@ -737,13 +722,15 @@ impl<S: Session> Engine<S> {
                     self.end(Disconnect::Closed);
                 }
                 self.timers.wait(now);
-                Ok(())
             }
             Err(error) => {
                 self.end_from_error(error);
-                Ok(())
             }
         }
+    }
+
+    fn queued(&self) -> usize {
+        self.outbox.queued
     }
 
     fn closed(&mut self) {
@@ -1041,11 +1028,10 @@ impl Client {
 
 impl Connection for Client {
     type Event = ClientEvent;
-    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        self.engine.data(data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        self.engine.data(data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1067,6 +1053,10 @@ impl Connection for Client {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
+    }
+
+    fn queued(&self) -> usize {
+        self.engine.queued()
     }
 }
 
@@ -1151,11 +1141,10 @@ impl Server {
 
 impl Connection for Server {
     type Event = ServerEvent;
-    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        self.engine.data(data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        self.engine.data(data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1177,5 +1166,9 @@ impl Connection for Server {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
+    }
+
+    fn queued(&self) -> usize {
+        self.engine.queued()
     }
 }

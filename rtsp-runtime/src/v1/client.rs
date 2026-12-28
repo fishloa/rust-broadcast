@@ -372,23 +372,11 @@ impl Client {
 
 impl Connection for Client {
     type Event = ClientEvent;
-    type Error = EngineError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        match self.outbox.phase() {
-            Phase::Closed => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Ended { close: true } => return Ok(()),
-            Phase::Ended { close: false } | Phase::Idle => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Open => {}
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        if !self.outbox.phase().is_open() {
+            return;
         }
         let outcome = self.session.handle_data(data);
         for event in outcome.events {
@@ -396,10 +384,9 @@ impl Connection for Client {
         }
         if let Some(error) = outcome.error {
             self.end_from_session_error(error);
-            return Ok(());
+            return;
         }
         self.arm_read(now);
-        Ok(())
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -478,6 +465,10 @@ impl Connection for Client {
         .into_iter()
         .flatten()
         .min()
+    }
+
+    fn queued(&self) -> usize {
+        self.outbox.queued()
     }
 }
 
