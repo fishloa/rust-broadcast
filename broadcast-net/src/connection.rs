@@ -194,6 +194,7 @@
 //! assert_eq!(engine.on_data(b"x\n", late), Err(Mistake::Closed));
 //! ```
 
+use alloc::vec::Vec;
 use core::fmt;
 
 use broadcast_core::stage::Instant;
