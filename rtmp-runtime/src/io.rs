@@ -6,18 +6,12 @@
 //! moves their bytes over any stream. This module turns those into the `async` surface:
 //! `AsyncRtmpServer`/`RtmpConnection` and `AsyncRtmpClient`.
 //!
-//! The read-idle and handshake bounds the caller configured as [`Timeouts`] are kept by this
-//! adapter itself (the engine runs with its `Timings` off): its `read_idle` is the time without
-//! a finished batch, not without a byte, so a peer that drips bytes is still given up (see
-//! `private/specs-verified/rtmp/rtmp-runtime/rtmp.md`).
-//!
 //! Every awaited IO is bounded by [`Timeouts`]. A deadline expiry is an [`io::Error`] of kind
 //! [`io::ErrorKind::TimedOut`]; a session's protocol error is [`io::ErrorKind::InvalidData`].
 
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
@@ -26,7 +20,6 @@ use broadcast_net::driver::{Driver, DriverConfig, DriverError, Step};
 use broadcast_net::timeouts::Timeouts;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
-use tokio::time::Instant as TokioInstant;
 
 use crate::amf0::Amf0Value;
 use crate::client::{ClientEvent, RtmpClientConfig as SessionClientConfig};
@@ -37,6 +30,13 @@ use crate::server::ServerEvent;
 use crate::target::RtmpTarget;
 
 const PROFILE: Profile = Profile::Server;
+
+/// The engine's timers for the caller's bounds.
+fn engine_timings(timeouts: &Timeouts) -> engine::Timings {
+    engine::Timings::for_profile(PROFILE)
+        .with_handshake(timeouts.handshake)
+        .with_read_idle(timeouts.read_idle)
+}
 
 fn timed_out(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, format!("RTMP {what} timed out"))
@@ -204,89 +204,6 @@ impl AcceptedRtmpConnection {
     }
 }
 
-/// The adapter's bounds and its own clock of one connection (the engine's `Timings` are off).
-#[derive(Debug)]
-struct Clock {
-    read_idle: Duration,
-    /// Armed at the connection; cleared by the event that opens the stream.
-    handshake_due: Option<TokioInstant>,
-    /// Armed when a wait starts and cleared only when a batch with events is handed out, so
-    /// `read_idle` bounds a whole batch, not each (possibly empty) chunk a peer drips. Once the
-    /// media phase begins it is cleared only by media bytes.
-    idle_due: Option<TokioInstant>,
-    media_phase: bool,
-    media_mark: u64,
-}
-
-impl Clock {
-    fn new(timeouts: Timeouts) -> Self {
-        Self {
-            read_idle: timeouts.read_idle,
-            handshake_due: TokioInstant::now().checked_add(timeouts.handshake),
-            idle_due: None,
-            media_phase: false,
-            media_mark: 0,
-        }
-    }
-
-    /// The deadline of the next wait, and what it is for.
-    fn due(&mut self) -> (TokioInstant, &'static str) {
-        let idle = *self
-            .idle_due
-            .get_or_insert_with(|| TokioInstant::now() + self.read_idle);
-        match self.handshake_due {
-            Some(handshake) if handshake < idle => (handshake, "handshake"),
-            _ => (idle, "read"),
-        }
-    }
-
-    /// A batch came out: `opened` clears the handshake bound, a batch with events before the
-    /// media phase clears the idle bound, and `starts_media` begins the media phase.
-    fn batch<E>(
-        &mut self,
-        events: &[E],
-        opened: impl Fn(&E) -> bool,
-        starts_media: impl Fn(&E) -> bool,
-    ) {
-        if events.iter().any(opened) {
-            self.handshake_due = None;
-        }
-        if !events.is_empty() && !self.media_phase {
-            self.idle_due = None;
-        }
-        self.media_phase |= events.iter().any(starts_media);
-    }
-
-    /// Media bytes arrived (`media` is the session's count): once the media phase began, only
-    /// media bytes clear the idle bound.
-    fn media(&mut self, media: u64) {
-        if self.media_phase && media > self.media_mark {
-            self.idle_due = None;
-        }
-        self.media_mark = media;
-    }
-}
-
-/// One wait of the adapter: the driver's step against the adapter's own deadline.
-enum Waited {
-    Stepped(Result<Step, DriverError>),
-    TimedOut,
-}
-
-async fn wait_step<S, C>(driver: &mut Driver<S, C>, due: TokioInstant) -> Waited
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-    C: Connection,
-{
-    let step = driver.step();
-    tokio::pin!(step);
-    tokio::select! {
-        biased;
-        result = &mut step => Waited::Stepped(result),
-        () = tokio::time::sleep_until(due) => Waited::TimedOut,
-    }
-}
-
 /// The io error an engine command's refusal is to this adapter.
 fn engine_error(error: engine::EngineError) -> io::Error {
     match error {
@@ -318,24 +235,16 @@ fn disconnect_error(reason: &Disconnect) -> Option<io::Error> {
     }
 }
 
-/// What the adapter's clock asks of an engine event: which events say the stream opened (the
-/// handshake is over) and which begin the media phase. Both sides of RTMP have their own: the
-/// client's `Publishing`, the server's `Connected` and `Publish`.
+/// What an engine event is to the batch reader: `is_eof` marks the session's own end of the
+/// stream (`Closed` on the client, `Eof` on the server), the last batch this connection hands
+/// out.
 trait Side {
     type Session;
-    fn opened(event: &Self::Session) -> bool;
-    fn starts_media(event: &Self::Session) -> bool;
     fn is_eof(event: &Self::Session) -> bool;
 }
 
 impl Side for ClientEvent {
     type Session = ClientEvent;
-    fn opened(event: &Self::Session) -> bool {
-        matches!(event, ClientEvent::Publishing)
-    }
-    fn starts_media(_event: &Self::Session) -> bool {
-        false
-    }
     fn is_eof(event: &Self::Session) -> bool {
         matches!(event, ClientEvent::Closed)
     }
@@ -343,36 +252,27 @@ impl Side for ClientEvent {
 
 impl Side for ServerEvent {
     type Session = ServerEvent;
-    fn opened(event: &Self::Session) -> bool {
-        matches!(event, ServerEvent::Connected { .. })
-    }
-    fn starts_media(event: &Self::Session) -> bool {
-        matches!(event, ServerEvent::Publish { .. })
-    }
     fn is_eof(event: &Self::Session) -> bool {
         matches!(event, ServerEvent::Eof)
     }
 }
 
 /// One `next_events` of an adapter: flush what the engine queued (reading what the peer sends
-/// meanwhile and keeping the events a read fed), then wait for the next input or the adapter's
+/// meanwhile and keeping the events a read fed), then wait for the next input or the engine's
 /// deadline, and return the events of that read (possibly none: a read that finished no
 /// message). `Ok(None)` once the connection ended.
 ///
-/// `events` pulls the engine's events apart into session events and an end reason; `media` is
-/// the session's media byte count.
-async fn next_batch<S, C, D, E>(
+/// `events` pulls the engine's events apart into session events and an end reason.
+async fn next_batch<S, C, D>(
     driver: &mut Driver<S, C>,
-    clock: &mut Clock,
     closed: &mut bool,
     ready: &mut Option<Vec<D::Session>>,
     ended: &mut Option<Disconnect>,
     mut events: impl FnMut(&mut C, &mut Vec<D::Session>, &mut Option<Disconnect>),
-    media: impl Fn(&C) -> u64,
 ) -> io::Result<Option<Vec<D::Session>>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
-    C: Connection<Event = E>,
+    C: Connection,
     D: Side,
 {
     if *closed {
@@ -416,7 +316,7 @@ where
             }
         }
         if let Some(batch) = ready.take() {
-            return finish_batch::<S, C, D, E>(driver, clock, closed, batch, &media);
+            return finish::<D>(batch, closed);
         }
         if let Some(reason) = ended.take() {
             *closed = true;
@@ -425,23 +325,33 @@ where
             }
             return Ok(None);
         }
-        // 2. Wait for input or the adapter's deadline.
-        let (due, what) = clock.due();
-        match wait_step(driver, due).await {
-            Waited::TimedOut => {
-                *closed = true;
-                return Err(timed_out(what));
-            }
-            Waited::Stepped(Ok(Step::Progress)) => {
-                if driver.took_input() {
-                    events(
-                        driver.engine_mut(),
-                        ready.get_or_insert_with(Vec::new),
-                        ended,
-                    );
+        // 2. Wait for input or the engine's deadline.
+        match driver.step().await {
+            Ok(Step::Progress) => {
+                events(
+                    driver.engine_mut(),
+                    ready.get_or_insert_with(Vec::new),
+                    ended,
+                );
+                if driver.queued() > 0 || driver.engine().queued() > 0 {
+                    // flush what this read queued before handing out the batch
+                    continue;
+                }
+                if let Some(reason) = ended.take() {
+                    if let Some(batch) = ready.take()
+                        && batch.iter().any(D::is_eof)
+                    {
+                        *closed = true;
+                        return Ok(Some(batch));
+                    }
+                    *closed = true;
+                    if let Some(error) = disconnect_error(&reason) {
+                        return Err(error);
+                    }
+                    return Ok(None);
                 }
             }
-            Waited::Stepped(Ok(Step::Over)) => {
+            Ok(Step::Over) => {
                 *closed = true;
                 events(
                     driver.engine_mut(),
@@ -458,32 +368,21 @@ where
                 }
                 return Ok(ready.take());
             }
-            Waited::Stepped(Err(error)) => {
+            Err(error) => {
                 *closed = true;
                 return Err(driver_error(error));
             }
-            Waited::Stepped(Ok(_)) => {}
+            Ok(_) => {}
         }
     }
 }
 
-/// Applies the clock's rules to one batch that came out and returns it.
-fn finish_batch<S, C, D, E>(
-    driver: &Driver<S, C>,
-    clock: &mut Clock,
-    closed: &mut bool,
+/// Closes the connection after the session's last event or a batch that ended the stream.
+fn finish<D: Side>(
     batch: Vec<D::Session>,
-    media: &impl Fn(&C) -> u64,
-) -> io::Result<Option<Vec<D::Session>>>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-    C: Connection<Event = E>,
-    D: Side,
-{
-    clock.media(media(driver.engine()));
-    clock.batch(&batch, D::opened, D::starts_media);
-    let eof = batch.iter().any(D::is_eof);
-    if eof || driver.is_over() {
+    closed: &mut bool,
+) -> io::Result<Option<Vec<D::Session>>> {
+    if batch.iter().any(D::is_eof) {
         *closed = true;
     }
     Ok(Some(batch))
@@ -497,7 +396,6 @@ where
 #[derive(Debug)]
 pub struct RtmpConnection<S = BoxStream> {
     driver: Driver<S, engine::Server>,
-    clock: Clock,
     /// The last batch ended with `Eof` or the peer closed: every later call is `None`.
     closed: bool,
     /// The events of a read that waits for its reply to be written; they survive a cancel.
@@ -511,9 +409,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     fn build(stream: S, config: RtmpServerConfig) -> Self {
-        let timings = engine::Timings::for_profile(PROFILE)
-            .with_handshake(Duration::ZERO)
-            .with_read_idle(Duration::ZERO);
+        let timings = engine_timings(&config.timeouts);
         let bounds = engine::Bounds::for_profile(PROFILE);
         let mut engine = engine::Server::new(config.session, timings, bounds);
         let _ = engine.on_connected(Instant::ZERO);
@@ -523,7 +419,6 @@ where
                 engine,
                 DriverConfig::for_profile(PROFILE).with_write(config.timeouts.write),
             ),
-            clock: Clock::new(config.timeouts),
             closed: false,
             ready: None,
             ended: None,
@@ -571,11 +466,8 @@ where
     /// deadline expiry ([`Timeouts`]) is [`io::ErrorKind::TimedOut`] and closes
     /// the connection too.
     pub async fn next_events(&mut self) -> io::Result<Option<Vec<ServerEvent>>> {
-        let mut clock =
-            std::mem::replace(&mut self.clock, Clock::new(Timeouts::for_profile(PROFILE)));
-        let result = next_batch::<S, _, ServerEvent, _>(
+        next_batch::<S, _, ServerEvent>(
             &mut self.driver,
-            &mut clock,
             &mut self.closed,
             &mut self.ready,
             &mut self.ended,
@@ -587,11 +479,8 @@ where
                     }
                 }
             },
-            |engine| engine.session().media_bytes_received(),
         )
-        .await;
-        self.clock = clock;
-        result
+        .await
     }
 }
 
@@ -636,7 +525,6 @@ impl RtmpClientConfig {
 #[derive(Debug)]
 pub struct AsyncRtmpClient<S = TcpStream> {
     driver: Driver<S, engine::Client>,
-    clock: Clock,
     closed: bool,
     /// The events of a read that waits for its reply to be written; they survive a cancel.
     ready: Option<Vec<ClientEvent>>,
@@ -677,9 +565,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         cfg.app = config.target.app.clone();
         cfg.stream_key = config.target.stream_key.clone();
         cfg.tc_url = Some(config.target.tc_url().to_owned());
-        let timings = engine::Timings::for_profile(PROFILE)
-            .with_handshake(Duration::ZERO)
-            .with_read_idle(Duration::ZERO);
+        let timings = engine_timings(&config.timeouts);
         let bounds = engine::Bounds::for_profile(PROFILE);
         let mut engine = engine::Client::new(cfg, timings, bounds);
         let now = Instant::ZERO;
@@ -690,7 +576,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
                 engine,
                 DriverConfig::for_profile(PROFILE).with_write(config.timeouts.write),
             ),
-            clock: Clock::new(config.timeouts),
             closed: false,
             ready: None,
             ended: None,
@@ -967,11 +852,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// Next batch of server events (acks, errors, close); `Ok(None)` at EOF.
     /// Same deadline rules and cancel-safety as [`RtmpConnection::next_events`].
     pub async fn next_events(&mut self) -> io::Result<Option<Vec<ClientEvent>>> {
-        let mut clock =
-            std::mem::replace(&mut self.clock, Clock::new(Timeouts::for_profile(PROFILE)));
-        let result = next_batch::<S, _, ClientEvent, _>(
+        next_batch::<S, _, ClientEvent>(
             &mut self.driver,
-            &mut clock,
             &mut self.closed,
             &mut self.ready,
             &mut self.ended,
@@ -983,11 +865,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
                     }
                 }
             },
-            |engine| engine.session().media_bytes_received(),
         )
-        .await;
-        self.clock = clock;
-        result
+        .await
     }
 }
 #[cfg(test)]

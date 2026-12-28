@@ -385,13 +385,13 @@ fn a_silent_peer_ends_with_timeout_read() {
     let deadline = client.next_deadline().expect("a deadline");
     assert_eq!(
         deadline,
-        at(600),
-        "an empty input is a sign of the peer? no: rearm"
+        at(500),
+        "input that finishes no batch does not restart the read idle"
     );
-    client.on_deadline(at(599));
-    drain(&mut client, at(599), &mut out, &mut events);
+    client.on_deadline(at(499));
+    drain(&mut client, at(499), &mut out, &mut events);
     assert!(events.is_empty(), "not yet");
-    client.on_deadline(at(600));
+    client.on_deadline(at(500));
     drain(&mut client, at(600), &mut out, &mut events);
     assert!(matches!(
         events.last(),

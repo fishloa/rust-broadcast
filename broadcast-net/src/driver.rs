@@ -246,6 +246,14 @@ where
         self.closing || self.ended
     }
 
+    /// Whether the stream ended (bytes read = 0, or a read error) or failed a write: nothing
+    /// more is read and the engine was told with `on_closed`. The engine may still have events
+    /// and bytes to take.
+    #[must_use]
+    pub fn idle(&self) -> bool {
+        self.ended || self.failed.is_some()
+    }
+
     /// Whether the last step fed the engine (`on_data`), once. A step that only wrote, waited or
     /// took a deadline returns `false`.
     pub fn took_input(&mut self) -> bool {
@@ -322,6 +330,10 @@ where
             self.stalled = Some(TokioInstant::now());
         }
         let reading = self.reading && may_read;
+        if reading {
+            let now = self.clock();
+            self.engine.on_wait(now);
+        }
         let deadline = self.engine.next_deadline();
         let wake = deadline.map(|due| self.deadline(due));
         let stall = self.stalled.map(|at| at + self.config.write);

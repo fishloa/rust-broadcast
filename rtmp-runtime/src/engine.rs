@@ -27,10 +27,11 @@
 //!   cleared when the session opens its stream (`Publishing` for the client, `Connected` for
 //!   the server — `RtmpSession::opens_stream`); when it passes, [`Disconnect::Timeout`]
 //!   `"handshake"`.
-//! - `read_idle`: was `Timeouts::read_idle` of `crate::io::Driver`: armed while the host
-//!   waits for the peer (from the connection and after every input); cleared by any event,
-//!   then, once the media phase began (the server's `Publish` event), only by media bytes.
-//!   When it passes, [`Disconnect::Timeout`] `"read"`.
+//! - `read_idle`: was `Timeouts::read_idle` of the async adapter: armed when the host waits
+//!   (`Connection::on_wait`) if not armed, restarted from the input's time by an input that
+//!   produced an event, then, once the media phase began (the server's `Publish` event),
+//!   only media bytes restart it. Input that produces no event does not restart it. When it
+//!   passes, [`Disconnect::Timeout`] `"read"`.
 //!
 //! A `Duration::ZERO` turns a timer off: it never fires.
 //!
@@ -170,9 +171,10 @@ pub struct Timings {
     /// The handshake must finish inside this, or the connection ends with [`Disconnect::Timeout`]
     /// `"handshake"`. Was `Timeouts::handshake` of `crate::io::Driver`.
     pub handshake: Duration,
-    /// The peer must send something inside this or the connection ends with
-    /// [`Disconnect::Timeout`] `"read"`; once media has started only media bytes count. Was
-    /// `Timeouts::read_idle` of `crate::io::Driver`.
+    /// The longest wait without a finished batch: input that produces no event does not restart
+    /// it, once media has started only media bytes do. A wait that starts with no deadline armed
+    /// arms it at that time. When it passes, the connection ends with [`Disconnect::Timeout`]
+    /// `"read"`. Was `Timeouts::read_idle` of the async adapter.
     pub read_idle: Duration,
 }
 
@@ -409,15 +411,17 @@ impl<E> Outbox<E> {
     }
 }
 
-/// The timers of one connection, as `crate::io::Driver` keeps them.
+/// The timers of one connection, as the async adapter's `Clock` kept them.
 #[derive(Debug)]
 struct Timers {
     timings: Timings,
     /// Armed at the connection until the handshake is over (`Session::handshake_done`).
     handshake_due: Option<Instant>,
-    /// Armed while the host waits for the peer (from the connection and after every input).
+    /// Time without a finished batch: armed at the connection and at a wait that starts
+    /// unarmed (`on_wait`); cleared by an input that produced an event, then once the media
+    /// phase began by media bytes only.
     idle_due: Option<Instant>,
-    /// Set once the media phase began: from then on only media bytes arm `idle_due` again.
+    /// Set once the media phase began: from then on only media bytes restart `idle_due`.
     media_phase: bool,
     /// The media byte count at the last look.
     media_mark: u64,
@@ -475,34 +479,34 @@ impl Timers {
         self.idle_due = arm(now, self.timings.read_idle);
     }
 
-    /// A wait for the peer starts at `now` if no idle deadline is armed, as
-    /// `idle_deadline.get_or_insert_with(|| now + read_idle)` does before a read in `io.rs`.
+    /// A wait for the peer starts at `now` if no idle deadline is armed: the adapter's
+    /// `idle_deadline.get_or_insert_with(|| now + read_idle)` before a read.
     fn wait(&mut self, now: Instant) {
         if self.idle_due.is_none() && !self.timings.read_idle.is_zero() {
             self.idle_due = now.checked_add(self.timings.read_idle);
         }
     }
 
-    /// Events came out of the session, as `Driver::next_events` takes them: `handshake_done`
-    /// clears the handshake deadline; any event before the media phase clears the read wait;
-    /// the server's `Publish` begins the media phase.
-    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool) {
+    /// Events came out of one piece of input: `opened` clears the handshake bound; an input
+    /// that produced an event before the media phase clears the read wait (the next wait arms
+    /// it from its own time), input that produced none leaves it running; once the media phase
+    /// began, only media bytes clear it.
+    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool, media: u64) {
         if opened {
             self.handshake_due = None;
         }
-        if !events.is_empty() && !self.media_phase {
-            self.idle_due = None;
-        }
-        self.media_phase |= starts_media;
-    }
-
-    /// Media arrived (`media` is the session's media byte count): once the media phase began,
-    /// only media bytes clear the idle deadline.
-    fn media_came(&mut self, media: u64) {
-        if self.media_phase && media > self.media_mark {
-            self.idle_due = None;
-        }
+        let media_grew = media > self.media_mark;
         self.media_mark = media;
+        let restart = if self.media_phase {
+            media_grew
+        } else {
+            !events.is_empty()
+        };
+        let entering_media = !self.media_phase && starts_media;
+        self.media_phase |= starts_media;
+        if restart || entering_media {
+            self.idle_due = None;
+        }
     }
 }
 
@@ -582,8 +586,11 @@ impl Session for ClientSession {
         matches!(event, SessionClientEvent::Closed)
     }
 
-    fn starts_media(_event: &SessionClientEvent) -> bool {
-        false
+    fn starts_media(event: &SessionClientEvent) -> bool {
+        matches!(
+            event,
+            SessionClientEvent::Publishing | SessionClientEvent::Playing { .. }
+        )
     }
 
     fn media_bytes(&self) -> u64 {
@@ -687,7 +694,8 @@ impl<S: Session> Engine<S> {
         }
     }
 
-    /// The connection is up at `now`: the timers start.
+    /// The connection is up at `now`: the timers start, and the wait for the peer's first
+    /// input counts from here.
     fn connected(&mut self, now: Instant) {
         self.outbox.set_open();
         self.timers.connected(now);
@@ -699,11 +707,10 @@ impl<S: Session> Engine<S> {
         self.outbox.push_send(bytes);
     }
 
-    fn data(&mut self, data: &[u8], now: Instant) {
+    fn data(&mut self, data: &[u8], _now: Instant) {
         if self.outbox.phase() != Phase::Open {
             return;
         }
-        self.timers.idle_due = None;
         let media_before = self.session.media_bytes();
         match self.session.handle_data(data) {
             Ok((out, events)) => {
@@ -712,16 +719,18 @@ impl<S: Session> Engine<S> {
                 let starts_media = events.iter().any(S::starts_media);
                 let eof = events.iter().any(S::is_eof);
                 let converted: Vec<S::EngineEvent> = events.into_iter().map(S::wrap).collect();
-                self.timers.events_came(&converted, opened, starts_media);
+                self.timers.events_came(
+                    &converted,
+                    opened,
+                    starts_media,
+                    self.session.media_bytes().max(media_before),
+                );
                 for event in converted {
                     self.outbox.push_event(event);
                 }
-                self.timers
-                    .media_came(self.session.media_bytes().max(media_before));
                 if eof {
                     self.end(Disconnect::Closed);
                 }
-                self.timers.wait(now);
             }
             Err(error) => {
                 self.end_from_error(error);
@@ -764,6 +773,12 @@ impl<S: Session> Engine<S> {
     fn deadline(&mut self, now: Instant) {
         let reason = |what: &'static str| S::disconnected(Disconnect::Timeout { what });
         self.timers.on_deadline(now, &mut self.outbox, reason);
+    }
+
+    fn on_wait(&mut self, now: Instant) {
+        if self.outbox.phase().is_open() {
+            self.timers.wait(now);
+        }
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -1082,6 +1097,10 @@ impl Connection for Client {
     fn queued(&self) -> usize {
         self.engine.queued()
     }
+
+    fn on_wait(&mut self, now: Instant) {
+        self.engine.on_wait(now);
+    }
 }
 
 /// The RTMP server engine on the engine contract.
@@ -1194,5 +1213,9 @@ impl Connection for Server {
 
     fn queued(&self) -> usize {
         self.engine.queued()
+    }
+
+    fn on_wait(&mut self, now: Instant) {
+        self.engine.on_wait(now);
     }
 }
