@@ -88,8 +88,10 @@ fn long_text_doc(target: usize) -> String {
     ))
 }
 
-fn shapes() -> Vec<(&'static str, fn(usize) -> String)> {
-    vec![
+type Shape = (&'static str, fn(usize) -> String);
+
+fn shapes() -> [Shape; 4] {
+    [
         ("attributes", attributes_doc),
         ("namespaces", namespaces_doc),
         ("nesting", nesting_doc),
@@ -106,9 +108,8 @@ fn hostile_shapes_grow_linearly() {
         for shift in 18..=22u32 {
             let size = 1usize << shift;
             let doc = make(size);
-            let (parsed, snapshot) = ThreadCounting::measure(|| {
-                MulticastGatewayConfiguration::parse_str(&doc, limits)
-            });
+            let (parsed, snapshot) =
+                ThreadCounting::measure(|| MulticastGatewayConfiguration::parse_str(&doc, limits));
             let bytes = doc.len();
             report.push_str(&format!(
                 "{name:10} {bytes:>9} B  allocated {:>11} B  parse={}\n",

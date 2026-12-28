@@ -175,35 +175,51 @@ fn every_interstitial_x_attribute_survives_parse_and_render() {
     );
     let parsed = InterstitialDateRange::parse_tag_line(line).expect("parses");
     assert_eq!(
-        parsed.other_attr("X-CONTENT-MAY-VARY").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-CONTENT-MAY-VARY")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("NO", true))
     );
     assert_eq!(
-        parsed.other_attr("X-TIMELINE-OCCUPIES").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-TIMELINE-OCCUPIES")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("RANGE", true))
     );
     assert_eq!(
-        parsed.other_attr("X-TIMELINE-STYLE").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-TIMELINE-STYLE")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("PRIMARY", true))
     );
     assert_eq!(
-        parsed.other_attr("X-SKIP-CONTROL-OFFSET").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-SKIP-CONTROL-OFFSET")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("2", false))
     );
     assert_eq!(
-        parsed.other_attr("X-SKIP-CONTROL-DURATION").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-SKIP-CONTROL-DURATION")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("5", false))
     );
     assert_eq!(
-        parsed.other_attr("X-SKIP-CONTROL-LABEL-ID").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-SKIP-CONTROL-LABEL-ID")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("Exit-Label", true))
     );
     assert_eq!(
-        parsed.other_attr("X-COM-EXAMPLE-BEACON").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-COM-EXAMPLE-BEACON")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("123", false))
     );
     assert_eq!(
-        parsed.other_attr("X-COM-EXAMPLE-AD-ID").map(|(v, q)| (v.as_str(), q)),
+        parsed
+            .other_attr("X-COM-EXAMPLE-AD-ID")
+            .map(|(v, q)| (v.as_str(), q)),
         Some(("XYZ123", true))
     );
     let names: Vec<&str> = parsed.other_attrs.iter().map(|(n, _)| n.as_str()).collect();
@@ -233,9 +249,15 @@ fn every_interstitial_x_attribute_survives_parse_and_render() {
     ] {
         assert!(again.contains(attr), "{attr} lost from {again}");
     }
-    assert_eq!(InterstitialDateRange::parse_tag_line(&again).unwrap(), parsed);
-    let owner = DateRange::parse_tag_line(&line).expect("owner parses");
-    assert_eq!(DateRange::parse_tag_line(&again).expect("owner parses render"), owner);
+    assert_eq!(
+        InterstitialDateRange::parse_tag_line(&again).unwrap(),
+        parsed
+    );
+    let owner = DateRange::parse_tag_line(line).expect("owner parses");
+    assert_eq!(
+        DateRange::parse_tag_line(&again).expect("owner parses render"),
+        owner
+    );
 }
 
 /// A caller-built tag carries extra `X-` attributes the same way, and an
@@ -246,10 +268,14 @@ fn caller_built_other_attrs_render_and_the_modeled_ones_cannot_be_overridden() {
     use broadcast_hls::{AttrValue, ClientAttrName};
     let mut dr = sample();
     let beacon = ClientAttrName::new("X-COM-EXAMPLE-BEACON").unwrap();
-    dr.other_attrs.push((beacon.clone(), AttrValue::bare("456").unwrap()));
+    dr.other_attrs
+        .push((beacon.clone(), AttrValue::bare("456").unwrap()));
     let line = dr.to_tag_line().expect("renders");
     assert!(line.contains("X-COM-EXAMPLE-BEACON=456"), "{line}");
     assert!(line.contains("X-RESTRICT=\"SKIP,JUMP\""), "{line}");
     let back = InterstitialDateRange::parse_tag_line(&line).unwrap();
-    assert_eq!(back.other_attrs, vec![(beacon.clone(), AttrValue::bare("456").unwrap())]);
+    assert_eq!(
+        back.other_attrs,
+        vec![(beacon.clone(), AttrValue::bare("456").unwrap())]
+    );
 }

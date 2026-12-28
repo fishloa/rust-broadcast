@@ -23,8 +23,8 @@ use broadcast_common::clock33::Clock33;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use playout_runtime::{
-    build_splice_insert, next_transition, to_section, BreakEdge, CodecConfigId, EntryKind,
-    Playhead, Schedule, ScheduleEntry, TransitionPlan,
+    BreakEdge, CodecConfigId, EntryKind, Playhead, Schedule, ScheduleEntry, TransitionPlan,
+    build_splice_insert, next_transition, to_section,
 };
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceMode};
 use std::time::Duration;
@@ -79,7 +79,11 @@ fn entry(id: String, t: u64, rng: &mut Rng) -> ScheduleEntry {
         id,
         kind: [EntryKind::Programme, EntryKind::Ad, EntryKind::Slate][rng.below(3) as usize],
         planned_start: t,
-        source_start_pts: if rng.chance(3) { rng.below(1 << 33) } else { rng.below(1_000) },
+        source_start_pts: if rng.chance(3) {
+            rng.below(1 << 33)
+        } else {
+            rng.below(1_000)
+        },
         codec_config: CodecConfigId::new(rng.below(2)),
     }
 }
@@ -99,7 +103,11 @@ fn generate(rng: &mut Rng) -> Case {
         initial.push(entry(format!("e{i}"), t, rng));
         t = t.saturating_add(len).saturating_add(1);
     }
-    let timescale = if rng.chance(3) { Some(Timescale::try_new(SCALE).expect("valid")) } else { None };
+    let timescale = if rng.chance(3) {
+        Some(Timescale::try_new(SCALE).expect("valid"))
+    } else {
+        None
+    };
     let mut ops = Vec::new();
     for _ in 0..OPS_PER_CASE {
         let op = match rng.below(10) {
@@ -116,7 +124,12 @@ fn generate(rng: &mut Rng) -> Case {
         };
         ops.push(op);
     }
-    Case { initial, start: 0, ops, timescale }
+    Case {
+        initial,
+        start: 0,
+        ops,
+        timescale,
+    }
 }
 
 fn model_active(entries: &[ScheduleEntry], now: u64) -> Option<usize> {
@@ -150,8 +163,16 @@ fn check_joins(entries: &[ScheduleEntry]) {
         }
         let boundary = Clock33::try_new(to.planned_start % (1 << 33)).expect("33-bit");
         let candidates = [boundary];
-        let edge = if matches!(to.kind, EntryKind::Ad) { BreakEdge::Enter } else { BreakEdge::Return };
-        let duration = if matches!(to.kind, EntryKind::Ad) { Some(Duration::from_secs(30)) } else { None };
+        let edge = if matches!(to.kind, EntryKind::Ad) {
+            BreakEdge::Enter
+        } else {
+            BreakEdge::Return
+        };
+        let duration = if matches!(to.kind, EntryKind::Ad) {
+            Some(Duration::from_secs(30))
+        } else {
+            None
+        };
         let (point, insert) = build_splice_insert(
             edge,
             100 + i as u32,
@@ -162,7 +183,10 @@ fn check_joins(entries: &[ScheduleEntry]) {
         )
         .expect("cue for a join");
         assert_eq!(point.snapped_pts, boundary, "join {i} at its planned start");
-        assert_eq!(insert.out_of_network_indicator, matches!(edge, BreakEdge::Enter));
+        assert_eq!(
+            insert.out_of_network_indicator,
+            matches!(edge, BreakEdge::Enter)
+        );
         let bytes = to_section(insert).try_to_bytes().expect("section bytes");
         let parsed = scte35_splice::SpliceInfoSection::parse(&bytes).expect("decode");
         let AnyCommand::SpliceInsert(reparsed) = parsed.clear.expect("clear").command else {
@@ -179,19 +203,31 @@ fn check_joins(entries: &[ScheduleEntry]) {
 fn check_active(schedule: &Schedule, entries: &[ScheduleEntry], now: u64) {
     let playhead = Playhead::new(now, Timescale::try_new(SCALE).expect("valid"));
     let ticks = schedule.timescale().map_or(now, |ts| {
-        broadcast_core::timescale::rescale_u64(now, playhead.timescale, ts, broadcast_core::timescale::Rounding::Floor)
+        broadcast_core::timescale::rescale_u64(
+            now,
+            playhead.timescale,
+            ts,
+            broadcast_core::timescale::Rounding::Floor,
+        )
     });
     let active_model = model_active(entries, ticks);
     let active_crate = schedule.active_at(ticks).map(|e| e.planned_start);
-    assert_eq!(active_crate, active_model.map(|i| entries[i].planned_start), "active at {now}");
-    let next_crate = next_transition(schedule, playhead)
-        .map(|p| (p.from.planned_start, p.to.planned_start));
+    assert_eq!(
+        active_crate,
+        active_model.map(|i| entries[i].planned_start),
+        "active at {now}"
+    );
+    let next_crate =
+        next_transition(schedule, playhead).map(|p| (p.from.planned_start, p.to.planned_start));
     let next_model = model_next(entries, ticks)
         .map(|(f, t)| (entries[f].planned_start, entries[t].planned_start));
     assert_eq!(next_crate, next_model, "next transition at {now}");
     let at_playhead = schedule.active_at(now).map(|e| e.planned_start);
     let active_model_at_playhead = model_active(entries, now).map(|i| entries[i].planned_start);
-    assert_eq!(at_playhead, active_model_at_playhead, "active_at(playhead ticks) at {now}");
+    assert_eq!(
+        at_playhead, active_model_at_playhead,
+        "active_at(playhead ticks) at {now}"
+    );
 }
 
 #[test]
@@ -238,7 +274,8 @@ fn schedule_model_invariants_over_generated_playlists() {
                     let entries = schedule.entries().to_vec();
                     if let Some((_, ni)) = model_next(&entries, playhead) {
                         let mut next_entries = entries.clone();
-                        next_entries[ni] = entry("repl".into(), entries[ni].planned_start, &mut rng);
+                        next_entries[ni] =
+                            entry("repl".into(), entries[ni].planned_start, &mut rng);
                         schedule = rebuild(&next_entries, case.timescale);
                         joins += 1;
                     }
@@ -257,7 +294,11 @@ fn schedule_model_invariants_over_generated_playlists() {
                 Op::CheckEdits => {
                     let entries = schedule.entries();
                     if entries.len() <= MAX_ENTRIES {
-                        assert!(entries.windows(2).all(|w| w[0].planned_start < w[1].planned_start));
+                        assert!(
+                            entries
+                                .windows(2)
+                                .all(|w| w[0].planned_start < w[1].planned_start)
+                        );
                         instants += 1;
                         check_active(&schedule, entries, playhead);
                         check_joins(entries);
@@ -268,11 +309,14 @@ fn schedule_model_invariants_over_generated_playlists() {
             if !entries.is_empty() && playhead < entries[0].planned_start {
                 assert!(schedule.active_at(playhead).is_none());
                 assert!(
-                    next_transition(&schedule, Playhead::new(playhead, Timescale::try_new(SCALE).unwrap()))
-                        .is_none()
+                    next_transition(
+                        &schedule,
+                        Playhead::new(playhead, Timescale::try_new(SCALE).unwrap())
+                    )
+                    .is_none()
                 );
             }
-            if entries.len() > 0 {
+            if !entries.is_empty() {
                 instants += 1;
                 check_active(&schedule, entries, playhead);
             }

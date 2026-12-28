@@ -28,11 +28,11 @@
 
 use broadcast_common::clock33::{Clock33, WRAP_33BIT};
 use broadcast_core::{Parse, Serialize};
-use playout_runtime::{build_splice_insert, to_section, BreakEdge};
+use playout_runtime::{BreakEdge, build_splice_insert, to_section};
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceMode};
 use ssai_runtime::{
-    condition_splice_point, AdBreakDecision, AssetSource, BreakState, InterstitialDateRange,
-    SessionLimits, SessionStore,
+    AdBreakDecision, AssetSource, BreakState, InterstitialDateRange, SessionLimits, SessionStore,
+    condition_splice_point,
 };
 use std::time::Duration;
 
@@ -183,7 +183,15 @@ impl Case {
             3 => Ad::Full,
             _ => Ad::Fail,
         };
-        Case { start, cues, ad, asset_ticks, resume_offset, playout_limit, support }
+        Case {
+            start,
+            cues,
+            ad,
+            asset_ticks,
+            resume_offset,
+            playout_limit,
+            support,
+        }
     }
 
     fn cues(&self) -> Vec<Cue> {
@@ -295,7 +303,11 @@ fn model(case: &Case) -> Seen {
         }
         None => case.ad.content_ticks(case.asset_ticks),
     };
-    let limit = if case.ad == Ad::Fail { None } else { case.playout_limit };
+    let limit = if case.ad == Ad::Fail {
+        None
+    } else {
+        case.playout_limit
+    };
     let limit_ticks = limit.map(wrap_seconds);
     let content_ticks = match limit_ticks {
         Some(l) if l < content_ticks => l,
@@ -338,7 +350,11 @@ fn wire(case: &Case, gaps: &mut Gaps) -> Vec<Wire> {
     let mut out = Vec::new();
     for (idx, cue) in cues.iter().enumerate() {
         let is_out = matches!(cue.kind, Kind::Out | Kind::OutImmediate);
-        let mut w = Wire { cue: *cue, boundary: None, pts: None };
+        let mut w = Wire {
+            cue: *cue,
+            boundary: None,
+            pts: None,
+        };
         match cue.kind {
             Kind::Cancel => {
                 gaps.cancel += 1;
@@ -354,7 +370,11 @@ fn wire(case: &Case, gaps: &mut Gaps) -> Vec<Wire> {
         }
         let boundary = case.boundary(&cues, idx);
         w.boundary = Some(boundary);
-        let edge = if is_out { BreakEdge::Enter } else { BreakEdge::Return };
+        let edge = if is_out {
+            BreakEdge::Enter
+        } else {
+            BreakEdge::Return
+        };
         let duration = if is_out && cue.auto_return {
             cue.duration_ticks.map(ns)
         } else {
@@ -396,14 +416,20 @@ fn wire(case: &Case, gaps: &mut Gaps) -> Vec<Wire> {
 fn tag_of(case: &Case, decision: &AdBreakDecision, start_pts: u64) -> Seen {
     let mut tag = InterstitialDateRange::from_decision(
         decision,
-        format!("2026-01-01T00:00:00.000Z"),
+        "2026-01-01T00:00:00.000Z".to_string(),
         Some(ticks_to_sec(case.ad.content_ticks(case.asset_ticks))),
     );
-    tag.playout_limit = if case.ad == Ad::Fail { None } else { case.playout_limit };
+    tag.playout_limit = if case.ad == Ad::Fail {
+        None
+    } else {
+        case.playout_limit
+    };
     tag.resume_offset = case.resume_offset;
     let line = tag.to_tag_line().expect("render tag");
     let back = InterstitialDateRange::parse_tag_line(&line).expect("parse tag");
-    let resume_offset_ticks = back.resume_offset.map(|r| if r >= 0.0 { wrap_seconds(r) } else { 0 });
+    let resume_offset_ticks = back
+        .resume_offset
+        .map(|r| if r >= 0.0 { wrap_seconds(r) } else { 0 });
     let list = matches!(back.asset, AssetSource::List(_));
     let want_list = matches!(case.ad, Ad::Two(..) | Ad::Empty);
     let first_tick = (start_pts + WRAP_33BIT - case.start) % WRAP_33BIT;
@@ -428,11 +454,11 @@ fn run_crate(case: &Case, gaps: &mut Gaps) -> Seen {
     for (wi, w) in wires.iter().enumerate() {
         match w.cue.kind {
             Kind::Cancel => {
-                if let Some((ai, _)) = activating {
-                    if wires[ai].cue.id == w.cue.id {
-                        cancelled = true;
-                        store.end("viewer");
-                    }
+                if let Some((ai, _)) = activating
+                    && wires[ai].cue.id == w.cue.id
+                {
+                    cancelled = true;
+                    store.end("viewer");
                 }
             }
             Kind::Out if w.pts.is_some() => {
@@ -449,15 +475,17 @@ fn run_crate(case: &Case, gaps: &mut Gaps) -> Seen {
                     .expect("begin break");
             }
             Kind::Return if w.pts.is_some() => {
-                if let Some((ai, _)) = activating {
-                    if wires[ai].cue.id == w.cue.id && !resumed && !cancelled {
-                        let pts = w.pts.expect("checked");
-                        let conditioned =
-                            condition_splice_point(clock(pts), &[clock(pts)], ns(TOLERANCE_TICKS))
-                                .expect("conditioned");
-                        store.resume("viewer", conditioned).expect("resume");
-                        resumed = true;
-                    }
+                if let Some((ai, _)) = activating
+                    && wires[ai].cue.id == w.cue.id
+                    && !resumed
+                    && !cancelled
+                {
+                    let pts = w.pts.expect("checked");
+                    let conditioned =
+                        condition_splice_point(clock(pts), &[clock(pts)], ns(TOLERANCE_TICKS))
+                            .expect("conditioned");
+                    store.resume("viewer", conditioned).expect("resume");
+                    resumed = true;
                 }
             }
             _ => {}
@@ -539,7 +567,11 @@ fn explain(case: &Case, gaps: &Gaps) -> String {
                 c.kind,
                 c.id,
                 c.pts,
-                if c.pts > WRAP_33BIT / 2 { "before-" } else { "near-" },
+                if c.pts > WRAP_33BIT / 2 {
+                    "before-"
+                } else {
+                    "near-"
+                },
                 c.duration_ticks,
                 c.auto_return
             )
@@ -570,22 +602,26 @@ fn compare(max_cases: usize, verbose: bool) -> Tally {
         // asked the same question.
         let mut fell_back = case;
         for slot in fell_back.cues.iter_mut() {
-            let replaced = slot.and_then(|c| {
-                match c.kind {
-                    Kind::Cancel => {
-                        gaps.cancel += 1;
-                        None
-                    }
-                    Kind::OutImmediate => {
-                        gaps.immediate += 1;
-                        Some(Cue { kind: Kind::Out, ..c })
-                    }
-                    Kind::ReturnImmediate => {
-                        gaps.immediate += 1;
-                        Some(Cue { kind: Kind::Return, ..c })
-                    }
-                    _ => Some(c),
+            let replaced = slot.and_then(|c| match c.kind {
+                Kind::Cancel => {
+                    gaps.cancel += 1;
+                    None
                 }
+                Kind::OutImmediate => {
+                    gaps.immediate += 1;
+                    Some(Cue {
+                        kind: Kind::Out,
+                        ..c
+                    })
+                }
+                Kind::ReturnImmediate => {
+                    gaps.immediate += 1;
+                    Some(Cue {
+                        kind: Kind::Return,
+                        ..c
+                    })
+                }
+                _ => Some(c),
             });
             *slot = replaced;
         }
@@ -660,7 +696,12 @@ fn the_model_comparison_detects_a_wrong_model() {
     let mut wrong = 0usize;
     for _ in 0..200 {
         let case = Case::generate(&mut rng);
-        if case.cues().iter().any(|c| matches!(c.kind, Kind::Cancel | Kind::OutImmediate | Kind::ReturnImmediate)) {
+        if case.cues().iter().any(|c| {
+            matches!(
+                c.kind,
+                Kind::Cancel | Kind::OutImmediate | Kind::ReturnImmediate
+            )
+        }) {
             continue;
         }
         let mut gaps = Gaps::default();
@@ -670,9 +711,13 @@ fn the_model_comparison_detects_a_wrong_model() {
         wrong_case.playout_limit = None;
         wrong_case.resume_offset = None;
         let bad = model(&wrong_case);
-        if bad.plays_ticks != got.plays_ticks || bad.resume_offset_ticks != got.resume_offset_ticks {
+        if bad.plays_ticks != got.plays_ticks || bad.resume_offset_ticks != got.resume_offset_ticks
+        {
             wrong += 1;
         }
     }
-    assert!(wrong > 0, "a wrong model must differ on some generated case");
+    assert!(
+        wrong > 0,
+        "a wrong model must differ on some generated case"
+    );
 }
