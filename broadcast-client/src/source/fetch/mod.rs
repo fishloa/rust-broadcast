@@ -22,6 +22,12 @@ use broadcast_core::units::NANOS_PER_MICRO;
 ///
 /// The sources keep their timers in whole microseconds, so `span` is rounded up to the
 /// next whole microsecond: a timer stored that way never fires before `now + span`.
+/// A span cut down to whole microseconds, the resolution the sources keep their timers in. A
+/// timeout given finer than that waits that many whole microseconds, as it always has.
+pub(crate) fn whole_micros(span: Duration) -> Duration {
+    Duration::from_micros(u64::try_from(span.as_micros()).unwrap_or(u64::MAX))
+}
+
 pub(crate) fn deadline(now: Instant, span: Duration) -> Option<Instant> {
     let micros = span.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO));
     now.checked_add(Duration::from_micros(u64::try_from(micros).ok()?))

@@ -26,7 +26,7 @@ pub(crate) struct Expired {
 impl Inactivity {
     pub(crate) fn new(limit: core::time::Duration) -> Self {
         Self {
-            limit,
+            limit: super::whole_micros(limit),
             deadlines: Deadlines::new(),
         }
     }

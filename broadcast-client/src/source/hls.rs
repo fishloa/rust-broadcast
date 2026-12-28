@@ -26,6 +26,7 @@ use crate::source::fetch::inflight::{
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_after};
+use crate::source::fetch::whole_micros;
 use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
@@ -173,9 +174,9 @@ impl HlsSource {
             max_redirects: config.max_redirects,
             flight: InFlight::new(
                 Timeouts {
-                    manifest: config.request_timeout,
-                    segment: config.segment_timeout,
-                    aux: config.hls_key_timeout,
+                    manifest: whole_micros(config.request_timeout),
+                    segment: whole_micros(config.segment_timeout),
+                    aux: whole_micros(config.hls_key_timeout),
                 },
                 config.segment_inactivity_timeout,
                 conn_alloc,

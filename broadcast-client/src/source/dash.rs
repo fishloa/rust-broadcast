@@ -40,6 +40,7 @@ use crate::source::fetch::inflight::{
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{Backoff, RefusedCapture, retry_after};
+use crate::source::fetch::whole_micros;
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_MILLI;
@@ -303,9 +304,9 @@ impl DashSource {
             refused_captures: BTreeMap::new(),
             flight: InFlight::new(
                 Timeouts {
-                    manifest: config.request_timeout,
-                    segment: config.segment_timeout,
-                    aux: config.dash.utc_timeout,
+                    manifest: whole_micros(config.request_timeout),
+                    segment: whole_micros(config.segment_timeout),
+                    aux: whole_micros(config.dash.utc_timeout),
                 },
                 config.segment_inactivity_timeout,
                 conn_alloc,
