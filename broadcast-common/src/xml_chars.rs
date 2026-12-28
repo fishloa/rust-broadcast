@@ -853,13 +853,18 @@ mod tests {
     fn an_attribute_without_a_name_is_refused_and_the_others_survive() {
         let xml = r#"<a xmlns:p="urn:p" = "1" p:v="2"/>"#;
         let mut reader = NsReader::from_str(xml);
-        let (_, event) = reader.read_resolved_event().expect("the start tag is readable");
+        let (_, event) = reader
+            .read_resolved_event()
+            .expect("the start tag is readable");
         let Event::Empty(start) = event else {
             panic!("the first event is an empty element");
         };
         let err = read_attributes(&reader, &start, |m| m.to_string()).expect_err("no name");
         assert!(err.contains("missing attribute name"), "{err}");
-        let raw: Vec<_> = start.attributes().map(|a| a.map(|a| a.key.as_ref().to_string())).collect();
+        let raw: Vec<_> = start
+            .attributes()
+            .map(|a| a.map(|a| a.key.as_ref().to_string()))
+            .collect();
         assert!(raw.iter().any(|a| a.is_err()), "{raw:?}");
     }
 
@@ -875,7 +880,10 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].to_string().contains("duplicated"), "{errors:?}");
         let mut reader = NsReader::from_str(xml);
-        assert!(reader.read_event().is_ok(), "the reader itself does not duplicate-check");
+        assert!(
+            reader.read_event().is_ok(),
+            "the reader itself does not duplicate-check"
+        );
     }
 
     #[test]

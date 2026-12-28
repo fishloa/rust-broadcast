@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn write_errors_name_the_io_fault() {
-        let error = std::io::Error::new(std::io::ErrorKind::Other, "disk full");
+        let error = std::io::Error::other("disk full");
         assert_eq!(describe_write(&error), "I/O error: disk full");
     }
 }

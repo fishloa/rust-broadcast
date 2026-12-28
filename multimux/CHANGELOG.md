@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 ### Changed
-- Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19, `quick-xml` 0.43. A host that installs its own `metrics` recorder needs `metrics` 0.25; metric names, labels and values are unchanged.
+- Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19, `quick-xml` 0.43. A host that installs its own `metrics` recorder needs `metrics` 0.25; metric names, labels and values are unchanged. Tests only: the rtsps private-CA fixture issues P-256 keys explicitly (rcgen 0.14.12's `KeyPair::generate` defaults to P-384).
 
 - **Documentation: the two long files are now nine short pages under `docs/`**, one subject each: getting started, configuration, inputs, outputs, security, admin API, recording, production and standards, also on docs.rs as the modules of the `multimux::pages` module. The README links to them. A test reads every JSON block of the pages and of the guide as a configuration, and keeps the option tables and the metric names equal to the code. `docs/COVERAGE.md` and `docs/PROGRAM.md` are removed, and `docs/mutation-table-dash-pull.md` moved to `docs/history/`.
 

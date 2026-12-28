@@ -35,7 +35,7 @@ impl Pki {
         let ca_certificate = ca.self_signed(&ca_key).expect("CA certificate");
         let issuer = Issuer::from_params(&ca, &ca_key);
         let issue = |name: &str| {
-            let key = KeyPair::generate().expect("key");
+            let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
             let certificate = CertificateParams::new(vec![name.to_string()])
                 .expect("parameters")
                 .signed_by(&key, &issuer)

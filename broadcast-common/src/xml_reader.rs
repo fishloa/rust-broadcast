@@ -259,9 +259,8 @@ mod tests {
 
     #[test]
     fn a_duplicate_namespace_declaration_is_a_live_reader_error() {
-        let mut reader = ScopedReader::new(
-            r#"<a xmlns="urn:1"><b xmlns:p="urn:2" xmlns:p="urn:3"/></a>"#,
-        );
+        let mut reader =
+            ScopedReader::new(r#"<a xmlns="urn:1"><b xmlns:p="urn:2" xmlns:p="urn:3"/></a>"#);
         assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
         let err = reader.read_event().expect_err("duplicate xmlns:p");
         assert!(
