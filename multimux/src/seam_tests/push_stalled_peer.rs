@@ -58,6 +58,9 @@ const POLL: Duration = Duration::from_millis(20);
 /// While a peer does not read, how often its protocol side checks that the
 /// peer still should: it does nothing with the socket in between.
 const PAUSE_POLL: Duration = Duration::from_millis(50);
+/// The stalled peer's fixed receive buffer (set on the listener before
+/// `listen`, so the kernel does not autotune the window up to megabytes).
+const PEER_RECV_BUFFER: usize = 32 * 1024;
 
 fn route_with(outputs: Vec<OutputKind>) -> Route {
     Route {
@@ -306,6 +309,12 @@ fn peer_listener() -> TcpListener {
     let sock = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("socket");
     sock.bind(&"127.0.0.1:0".parse::<SocketAddr>().expect("addr").into())
         .expect("bind peer");
+    // A small fixed receive buffer, set before `listen` (the autotuning
+    // off): without it Linux grows the receive window to megabytes and a
+    // peer that stopped reading is not felt for minutes. It is the stalled
+    // peer resting on its own side, not a property of the push measured.
+    sock.set_recv_buffer_size(PEER_RECV_BUFFER)
+        .expect("recv buffer");
     sock.listen(16).expect("listen");
     sock.set_read_timeout(Some(PEER_READ_TIMEOUT))
         .expect("read timeout");
