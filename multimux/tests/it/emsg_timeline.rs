@@ -163,7 +163,7 @@ impl Served {
     /// A fresh route's program, its DASH output and a segmenter on a trunk of
     /// `spec`.
     fn new(spec: &TrackSpec) -> Self {
-        Self::with_tracks(&[spec.clone()])
+        Self::with_tracks(std::slice::from_ref(spec))
     }
 
     /// A fresh route's program with every track of `specs`, its DASH output
