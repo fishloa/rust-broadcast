@@ -496,6 +496,11 @@ pub struct MediaTransportBounds {
     /// packets from replays any more: unless it was announced, they are dropped until the keys
     /// change. The last 32 times this many that lost their place are remembered; one before them
     /// is taken for a new source, and recorded packets of it with it.
+    ///
+    /// It also bounds the SSRCs this side encrypts for ([`MediaTransport::encrypt_rtp`],
+    /// [`MediaTransport::encrypt_rtcp`]): the write context keeps a rollover count and an SRTCP
+    /// index for every SSRC it has sent under and never drops one, so a new SSRC past this many
+    /// is refused with [`Error::Media`]. A sender that uses a few streams is far below it.
     pub max_ssrcs: usize,
 }
 
@@ -1047,6 +1052,12 @@ pub struct MediaTransport {
     selected_pair_addr: Option<SocketAddr>,
     srtp_read: Option<SrtpReader>,
     srtp_write: Option<SrtpContext>,
+    /// The SSRCs [`Self::encrypt_rtp`] and [`Self::encrypt_rtcp`] have
+    /// written under the current `srtp_write` context. The context keeps a
+    /// rollover counter and an SRTCP index for each SSRC sent under it and
+    /// never drops one, so the count is bounded by [`Self::max_ssrcs`]: an
+    /// SSRC beyond it is refused rather than growing the context without end.
+    write_ssrcs: HashSet<u32>,
     /// RFC 3711 §9.2 packet counters for the *current* `srtp_write`/
     /// `srtp_read` key epoch — see [`MAXIMUM_LIFETIME_PACKETS`] and
     /// [`Self::needs_rekey`]. Reset to zero by [`Self::rekey`].
@@ -1446,6 +1457,7 @@ impl MediaTransport {
             selected_pair_addr: None,
             srtp_read: None,
             srtp_write: None,
+            write_ssrcs: HashSet::new(),
             write_rtp_count: 0,
             write_rtcp_count: 0,
             read_rtp_count: 0,
@@ -2155,6 +2167,7 @@ impl MediaTransport {
         }
         self.srtp_read = None;
         self.srtp_write = None;
+        self.write_ssrcs.clear();
         self.retired_srtp_read = None;
     }
 
@@ -2266,6 +2279,7 @@ impl MediaTransport {
                 EndpointEvent::PeerClosed => {
                     self.srtp_read = None;
                     self.srtp_write = None;
+                    self.write_ssrcs.clear();
                     self.retired_srtp_read = None;
                     self.selected_pair_addr = None;
                     self.dtls_established = false;
@@ -2468,6 +2482,7 @@ impl MediaTransport {
         })?;
         self.srtp_read = Some(read_ctx);
         self.srtp_write = Some(write_ctx);
+        self.write_ssrcs.clear();
         self.dtls_established = true;
         Ok(())
     }
@@ -2479,9 +2494,11 @@ impl MediaTransport {
     /// # Errors
     ///
     /// Returns [`Error::Media`] if the DTLS handshake has not completed yet
-    /// (no write context exists) or if `rtc-srtp` itself rejects the
-    /// packet.
+    /// (no write context exists), if `packet.ssrc` is a new SSRC past the
+    /// [`MediaTransportBounds::max_ssrcs`] already encrypted for, or if
+    /// `rtc-srtp` itself rejects the packet.
     pub fn encrypt_rtp(&mut self, packet: &rtp_packet::RtpPacket<'_>) -> Result<Vec<u8>, Error> {
+        self.admit_write_ssrc(packet.ssrc.get())?;
         let ctx = self.srtp_write.as_mut().ok_or_else(|| {
             Error::Media(MediaError::Other(
                 "no srtp write context yet: dtls handshake has not completed".to_string(),
@@ -2497,6 +2514,25 @@ impl MediaTransport {
         Ok(protected.to_vec())
     }
 
+    /// Whether `ssrc` may be encrypted for under the write context: an SSRC
+    /// already written under it, or a new one while fewer than
+    /// [`Self::max_ssrcs`] have been. The context's per-SSRC state is never
+    /// dropped, so without this a sender that varies its SSRC would grow it
+    /// without end.
+    fn admit_write_ssrc(&mut self, ssrc: u32) -> Result<(), Error> {
+        if self.write_ssrcs.contains(&ssrc) {
+            return Ok(());
+        }
+        if self.write_ssrcs.len() >= self.max_ssrcs {
+            return Err(Error::Media(MediaError::Other(format!(
+                "srtp write: SSRC {ssrc} over the {}-SSRC limit (MediaTransportBounds::max_ssrcs)",
+                self.max_ssrcs
+            ))));
+        }
+        self.write_ssrcs.insert(ssrc);
+        Ok(())
+    }
+
     /// Encrypt an outbound RTCP compound packet (RFC 3711 §3.4 / RFC 3550
     /// §6.1) with the same write-side context [`Self::encrypt_rtp`] uses
     /// (RFC 3711 §3.2.1: master keys may be shared between SRTP/SRTCP,
@@ -2507,20 +2543,31 @@ impl MediaTransport {
     /// # Errors
     ///
     /// Returns [`Error::Media`] if the DTLS handshake has not completed yet
-    /// (no write context exists) or if `rtc-srtp` itself rejects the
-    /// packet.
+    /// (no write context exists), if the compound's sender SSRC is a new one
+    /// past the [`MediaTransportBounds::max_ssrcs`] already encrypted for, or
+    /// if `rtc-srtp` itself rejects the packet.
     pub fn encrypt_rtcp(
         &mut self,
         packet: &rtp_packet::rtcp::CompoundPacket,
     ) -> Result<Vec<u8>, Error> {
+        if self.srtp_write.is_none() {
+            return Err(Error::Media(MediaError::Other(
+                "no srtp write context yet: dtls handshake has not completed".to_string(),
+            )));
+        }
+        let plaintext = packet
+            .try_to_bytes()
+            .map_err(|e| Error::Media(MediaError::Other(format!("rtcp serialize: {e}"))))?;
+        let ssrc = plaintext
+            .get(4..8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0, u32::from_be_bytes);
+        self.admit_write_ssrc(ssrc)?;
         let ctx = self.srtp_write.as_mut().ok_or_else(|| {
             Error::Media(MediaError::Other(
                 "no srtp write context yet: dtls handshake has not completed".to_string(),
             ))
         })?;
-        let plaintext = packet
-            .try_to_bytes()
-            .map_err(|e| Error::Media(MediaError::Other(format!("rtcp serialize: {e}"))))?;
         let protected = ctx
             .encrypt_rtcp(&plaintext)
             .map_err(|e| Error::Media(MediaError::Other(format!("srtcp encrypt: {e}"))))?;
@@ -2610,6 +2657,7 @@ impl MediaTransport {
             self.retired_srtp_read = Some((old_read, now + RETIRED_KEY_RETENTION));
         }
         self.srtp_write = None;
+        self.write_ssrcs.clear();
         self.write_rtp_count = 0;
         self.write_rtcp_count = 0;
         self.read_rtp_count = 0;

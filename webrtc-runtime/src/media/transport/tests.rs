@@ -1041,6 +1041,76 @@ fn encrypt_rtp_before_handshake_errors() {
     }
 }
 
+/// The SRTP write context keeps a rollover counter and an SRTCP index for
+/// every SSRC it has encrypted for and never drops one, so a sender that
+/// varies its SSRC would grow it without end. The transport holds at most
+/// `max_ssrcs` SSRCs on the write side: one past that is refused (RTP or the
+/// RTCP compound's sender SSRC), and an SSRC already written carries on.
+#[test]
+fn encrypt_refuses_a_new_ssrc_past_the_write_bound() {
+    let (mut mt, _peer) = transport_with_completed_handshake(SetupRole::Passive);
+    let cap = u32::try_from(test_bounds().max_ssrcs).expect("a small bound");
+    let packet = |ssrc: u32| rtp_packet::RtpPacket {
+        marker: false,
+        payload_type: 96,
+        sequence_number: rtp_packet::SeqNo::new(1),
+        timestamp: 0,
+        ssrc: rtp_packet::Ssrc::new(ssrc),
+        csrc: Vec::new(),
+        extension: None,
+        padding: None,
+        payload: &[0xAA; 32],
+    };
+    for ssrc in 0..cap {
+        mt.encrypt_rtp(&packet(ssrc))
+            .expect("an SSRC within the write bound is encrypted");
+    }
+    let refused = mt
+        .encrypt_rtp(&packet(cap))
+        .expect_err("a new SSRC past the write bound is refused");
+    assert!(
+        refused.to_string().contains("SSRC"),
+        "the refusal names the SSRC: {refused}"
+    );
+    mt.encrypt_rtp(&packet(0))
+        .expect("an SSRC already written is still encrypted");
+    let report =
+        rtp_packet::rtcp::CompoundPacket::new(vec![rtp_packet::rtcp::RtcpPacket::SenderReport(
+            rtp_packet::rtcp::SenderReport::new(
+                rtp_packet::Ssrc::new(cap + 1),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Vec::new(),
+            ),
+        )])
+        .expect("a compound packet");
+    let refused = mt
+        .encrypt_rtcp(&report)
+        .expect_err("a new sender SSRC in RTCP is refused too");
+    assert!(
+        refused.to_string().contains("SSRC"),
+        "the refusal names the SSRC: {refused}"
+    );
+    let known =
+        rtp_packet::rtcp::CompoundPacket::new(vec![rtp_packet::rtcp::RtcpPacket::SenderReport(
+            rtp_packet::rtcp::SenderReport::new(
+                rtp_packet::Ssrc::new(0),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Vec::new(),
+            ),
+        )])
+        .expect("a compound packet");
+    mt.encrypt_rtcp(&known)
+        .expect("an SSRC already written is still encrypted in RTCP");
+}
+
 // -----------------------------------------------------------------------
 // Key lifetime / rekey (issue #948 item 3): RFC 3711 §8.2/§9.2's
 // `maximum_lifetime` trigger and RFC 5764 §5.2's key-retention rekey
