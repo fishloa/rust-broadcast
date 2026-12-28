@@ -1284,7 +1284,7 @@ impl DashClient {
         let restarts = restarts_in(lanes, &live.restarts);
         let mut listed: Option<Listed> = None;
         let mut proven = false;
-        let mut within_proven = false;
+        let mut sequences_restarted = false;
         let mut at_the_end = false;
         for lane in lanes {
             if let Some((Some(from), until)) = live.steps.iter().find_map(|s| match s {
@@ -1339,10 +1339,13 @@ impl DashClient {
                 }
             }
             proven |= live.steps.iter().any(|s| s.proven() && s.is_of(lane));
-            within_proven |= live
-                .steps
-                .iter()
-                .any(|s| s.proven() && !s.is_between() && s.is_of(lane));
+            let before = tail.index.checked_sub(1).and_then(at);
+            let has_sequences = tail.sub_number > 0 || before.is_some_and(|s| s.sub_number > 0);
+            sequences_restarted |= has_sequences
+                && live
+                    .steps
+                    .iter()
+                    .any(|s| s.proven() && !s.is_between() && s.is_of(lane));
             listed = listed.max(Some(Listed { from, until }));
         }
         let Some(listed) = listed else {
@@ -1377,7 +1380,7 @@ impl DashClient {
                     live.restarts.push((lane.kind, lane.set_id, s.at()));
                 }
             }
-            self.start_on_timeline(utc, listed, within_proven);
+            self.start_on_timeline(utc, listed, sequences_restarted);
             if let Some(run) = self.periods.last_mut() {
                 for lane in &mut run.lanes {
                     if between.contains(&StepLane::of(lane)) {
@@ -1401,10 +1404,11 @@ impl DashClient {
     }
 
     /// Start the Period again on its timeline. When the last segment listed is
-    /// out of the time-shift buffer by the availability start stated, or the
-    /// step back is followed (`restart`), the timeline is taken to lag the
-    /// clock by as much as that segment lies before `utc`.
-    fn start_on_timeline(&mut self, utc: i128, listed: Listed, restart: bool) {
+    /// out of the time-shift buffer by the availability start stated, or a list of Segment
+    /// Sequences has started again (`sequences`), the timeline is taken to lag the clock by as much
+    /// as that segment lies before `utc`. Without that a client finds the part that is about to
+    /// expire, for ever the last of its Sequence.
+    fn start_on_timeline(&mut self, utc: i128, listed: Listed, sequences: bool) {
         let held = self.live.as_ref().and_then(|l| l.lag);
         let Some(start) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
             return;
@@ -1415,7 +1419,7 @@ impl DashClient {
         let kept = listed
             .until
             .is_none_or(|u| u.saturating_sub(held_us) >= utc);
-        let lag = (restart || !kept).then(|| Lag {
+        let lag = (sequences || !kept).then(|| Lag {
             stated,
             by_us: utc.saturating_sub(from),
         });

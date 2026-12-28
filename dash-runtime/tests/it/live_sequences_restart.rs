@@ -391,6 +391,19 @@ fn an_old_edge_copy_is_not_followed_by_its_publish_time() {
     }
 }
 
+/// Nothing tells: no `@startNumber`, no `@publishTime`, and two of three answers come from edges that
+/// lag, so a second MPD that agrees and goes on is just another copy. A healthy stream plays on.
+#[test]
+fn an_old_edge_copy_that_nothing_tells_from_a_restart_is_not_followed() {
+    for mode in [Mode::TlTime, Mode::SeqTime, Mode::ListTl] {
+        for (window, lag) in [(8, 9), (8, 25), (30, 25), (30, 70), (200, 70)] {
+            let label = format!("{mode:?}, window {window}, edges {lag} behind");
+            let (sim, served) = run_with(mode, window, 0, Some(lag), 120_000, false, false);
+            assert_copy_not_followed(&sim, &served, &label);
+        }
+    }
+}
+
 #[test]
 fn a_step_back_at_the_start_of_a_sequence_and_with_a_long_window() {
     for mode in MODES {
