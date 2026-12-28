@@ -1111,6 +1111,77 @@ fn encrypt_refuses_a_new_ssrc_past_the_write_bound() {
         .expect("an SSRC already written is still encrypted in RTCP");
 }
 
+/// A sender that keeps its SSRC, as every sender in this workspace does,
+/// encrypts any number of packets at the bound: the limit counts SSRCs, not
+/// packets. RTP and RTCP of one SSRC share the one place.
+#[test]
+fn a_sender_that_keeps_its_ssrc_encrypts_any_number_of_packets() {
+    let (mut mt, _peer) = transport_with_completed_handshake(SetupRole::Passive);
+    for sequence in 0..10_000u16 {
+        let packet = rtp_packet::RtpPacket {
+            marker: false,
+            payload_type: 96,
+            sequence_number: rtp_packet::SeqNo::new(sequence),
+            timestamp: u32::from(sequence) * 3_600,
+            ssrc: rtp_packet::Ssrc::new(7),
+            csrc: Vec::new(),
+            extension: None,
+            padding: None,
+            payload: &[0xAA; 32],
+        };
+        mt.encrypt_rtp(&packet)
+            .expect("one SSRC, any number of packets");
+    }
+    let report = || {
+        rtp_packet::rtcp::CompoundPacket::new(vec![rtp_packet::rtcp::RtcpPacket::SenderReport(
+            rtp_packet::rtcp::SenderReport::new(
+                rtp_packet::Ssrc::new(7),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Vec::new(),
+            ),
+        )])
+        .expect("a compound packet")
+    };
+    for _ in 0..1_000 {
+        mt.encrypt_rtcp(&report())
+            .expect("one sender SSRC, any number of reports");
+    }
+}
+
+/// A rekey starts a new key epoch: the write SSRC set of the old context is
+/// let go, so the SSRCs written after the rekey start from none. A context is
+/// per SSRC (`private/specs-verified/ietf/webrtc-runtime/rfc3711-srtp.md`
+/// §3.2.3) and the rekey swaps in a new key context (§8.1, §9.2).
+#[test]
+fn rekey_frees_the_write_ssrcs_of_the_old_context() {
+    let (mut mt, _peer) = transport_with_completed_handshake(SetupRole::Active);
+    let cap = u32::try_from(test_bounds().max_ssrcs).expect("a small bound");
+    for ssrc in 0..cap {
+        let packet = rtp_packet::RtpPacket {
+            marker: false,
+            payload_type: 96,
+            sequence_number: rtp_packet::SeqNo::new(1),
+            timestamp: 0,
+            ssrc: rtp_packet::Ssrc::new(ssrc),
+            csrc: Vec::new(),
+            extension: None,
+            padding: None,
+            payload: &[0xAA; 32],
+        };
+        mt.encrypt_rtp(&packet).expect("within the bound");
+    }
+    assert_eq!(mt.write_ssrcs.len(), test_bounds().max_ssrcs);
+    mt.rekey(test_now()).expect("rekey");
+    assert!(
+        mt.write_ssrcs.is_empty(),
+        "a new key epoch holds no write SSRC yet"
+    );
+}
+
 // -----------------------------------------------------------------------
 // Key lifetime / rekey (issue #948 item 3): RFC 3711 §8.2/§9.2's
 // `maximum_lifetime` trigger and RFC 5764 §5.2's key-retention rekey
