@@ -4,6 +4,7 @@ mod client_adapter;
 mod damage_report;
 mod doc_comments;
 mod engine_contract;
+mod engine_property;
 #[cfg(feature = "tokio")]
 mod engine_async;
 #[cfg(feature = "tokio")]
