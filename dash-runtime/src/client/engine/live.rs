@@ -103,21 +103,83 @@ struct Listed {
 
 type LaneRestarts = Vec<(SetClass, Option<u64>, Restart)>;
 
-/// A step back in the list of a lane, not followed yet.
-struct StepBack {
+/// Which lane of the Period a step back belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StepLane {
     kind: SetClass,
     set_id: Option<u64>,
+}
+
+impl StepLane {
+    fn of(lane: &Lane) -> Self {
+        Self {
+            kind: lane.kind,
+            set_id: lane.set_id,
+        }
+    }
+}
+
+/// A step back within one list: its `S@t` goes back and the media before and
+/// after it are listed, not followed yet.
+struct Within {
+    lane: StepLane,
     at: Restart,
     /// Media time of the last segment listed when it was first seen.
     tail: u64,
     /// Whether a later MPD had the same step and listed more after it.
     proven: bool,
-    /// For a step between two MPDs: the media end of the last list that
-    /// stepped back, and the last segment time of the newest such list.
-    crossed: Option<(u64, u64)>,
-    /// The last segment of the newest MPD of the step, when the list cannot
-    /// be taken yet: its availability start and end.
-    pending: Option<(Option<i128>, Option<i128>)>,
+}
+
+/// A step back between two MPDs: the new list ends before the last accepted
+/// one, not followed yet.
+struct Between {
+    lane: StepLane,
+    /// The step as `Within` names it: at the media end of the accepted list.
+    at: Restart,
+    /// Media time of the last segment listed when it was first seen.
+    tail: u64,
+    /// The last segment of the newest MPD of the step: its availability start
+    /// and end, which the lanes of the clock go by while the list waits.
+    pending: (Option<i128>, Option<i128>),
+    /// Whether a later MPD had the same step and listed more after it.
+    proven: bool,
+}
+
+/// A step back in the list of a lane, not followed yet.
+enum StepBack {
+    Within(Within),
+    Between(Between),
+}
+
+impl StepBack {
+    fn lane(&self) -> StepLane {
+        match self {
+            Self::Within(w) => w.lane,
+            Self::Between(b) => b.lane,
+        }
+    }
+
+    fn is_of(&self, lane: &Lane) -> bool {
+        self.lane() == StepLane::of(lane)
+    }
+
+    fn at(&self) -> Restart {
+        match self {
+            Self::Within(w) => w.at,
+            Self::Between(b) => b.at,
+        }
+    }
+
+    fn proven(&self) -> bool {
+        match self {
+            Self::Within(w) => w.proven,
+            Self::Between(b) => b.proven,
+        }
+    }
+
+    fn is_between(&self) -> bool {
+        matches!(self, Self::Between(_))
+    }
 }
 
 /// How far a timeline runs behind the clock that `@availabilityStartTime`
@@ -146,12 +208,6 @@ pub(super) struct Live {
     restarts: LaneRestarts,
     steps: Vec<StepBack>,
     lag: Option<Lag>,
-}
-
-impl StepBack {
-    fn is_of(&self, lane: &Lane) -> bool {
-        self.kind == lane.kind && self.set_id == lane.set_id
-    }
 }
 
 impl Lag {
@@ -1195,12 +1251,12 @@ impl DashClient {
         let mut proven = false;
         let mut at_the_end = false;
         for lane in lanes {
-            if let Some((Some(from), until)) = live
-                .steps
-                .iter()
-                .find(|s| s.is_of(lane) && s.crossed.is_some() && !s.proven)
-                .and_then(|s| s.pending)
-            {
+            if let Some((Some(from), until)) = live.steps.iter().find_map(|s| match s {
+                StepBack::Between(b) if b.lane == StepLane::of(lane) && !b.proven => {
+                    Some(b.pending)
+                }
+                _ => None,
+            }) {
                 listed = listed.max(Some(Listed { from, until }));
                 continue;
             }
@@ -1215,10 +1271,7 @@ impl DashClient {
                 .available_until
                 .map(|u| i128_from_i64(u.as_microsecond()));
             let gone = until.is_some_and(|u| u < utc);
-            let pending = live
-                .steps
-                .iter()
-                .any(|s| s.is_of(lane) && s.crossed.is_some());
+            let pending = live.steps.iter().any(|s| s.is_between() && s.is_of(lane));
             if rep
                 .last
                 .is_some_and(|last| last.same_in(plan) == Some(tail.index))
@@ -1237,8 +1290,11 @@ impl DashClient {
                     live.restarts = restarts;
                     let passed = std::mem::take(&mut live.steps);
                     let (passed, seen): (Vec<StepBack>, Vec<StepBack>) =
-                        passed.into_iter().partition(|s| s.proven);
-                    live.steps = seen.into_iter().filter(|s| s.crossed.is_none()).collect();
+                        passed.into_iter().partition(StepBack::proven);
+                    live.steps = seen
+                        .into_iter()
+                        .filter(|s| matches!(s, StepBack::Within(_)))
+                        .collect();
                     self.mark_steps(pi, &passed);
                     return;
                 }
@@ -1246,7 +1302,7 @@ impl DashClient {
                     continue;
                 }
             }
-            proven |= live.steps.iter().any(|s| s.proven && s.is_of(lane));
+            proven |= live.steps.iter().any(|s| s.proven() && s.is_of(lane));
             listed = listed.max(Some(Listed { from, until }));
         }
         let Some(listed) = listed else {
@@ -1265,29 +1321,26 @@ impl DashClient {
             .checked_add(self.dash.max_doubt)
             .is_some_and(|due| now >= due);
         if proven || (waited && grew) {
-            let synthetic: Vec<(SetClass, Option<u64>)> =
-                self.live.as_ref().map_or(Vec::new(), |live| {
-                    live.steps
-                        .iter()
-                        .filter(|s| s.crossed.is_some())
-                        .map(|s| (s.kind, s.set_id))
-                        .collect()
-                });
+            let between: Vec<StepLane> = self.live.as_ref().map_or(Vec::new(), |live| {
+                live.steps
+                    .iter()
+                    .filter(|s| s.is_between())
+                    .map(StepBack::lane)
+                    .collect()
+            });
             if let Some(live) = self.live.as_mut() {
                 live.restarts = restarts;
                 for s in std::mem::take(&mut live.steps) {
+                    let lane = s.lane();
                     live.restarts
-                        .retain(|(kind, id, _)| (*kind, *id) != (s.kind, s.set_id));
-                    live.restarts.push((s.kind, s.set_id, s.at));
+                        .retain(|(kind, id, _)| (*kind, *id) != (lane.kind, lane.set_id));
+                    live.restarts.push((lane.kind, lane.set_id, s.at()));
                 }
             }
             self.start_on_timeline(utc, listed, proven);
             if let Some(run) = self.periods.last_mut() {
                 for lane in &mut run.lanes {
-                    if synthetic
-                        .iter()
-                        .any(|(k, id)| *k == lane.kind && *id == lane.set_id)
-                    {
+                    if between.contains(&StepLane::of(lane)) {
                         for rep in &mut lane.reps {
                             rep.tail = None;
                         }
@@ -2183,10 +2236,7 @@ impl DashClient {
                         t.lies_before(plan, tolerance) && !t.is_older_than(published)
                     })
             });
-        let lane_id = (
-            self.periods[pi].lanes[li].kind,
-            self.periods[pi].lanes[li].set_id,
-        );
+        let lane_lane = StepLane::of(&self.periods[pi].lanes[li]);
         let Some(at) = plan.restart().or_else(|| {
             synthetic.then(|| {
                 let end = self.periods[pi].lanes[li].current()?.tail?.end;
@@ -2195,7 +2245,7 @@ impl DashClient {
         }) else {
             if let Some(live) = self.live.as_mut() {
                 live.steps
-                    .retain(|s| s.crossed.is_none() || (s.kind, s.set_id) != lane_id);
+                    .retain(|s| !s.is_between() || s.lane() != lane_lane);
             }
             return true;
         };
@@ -2215,37 +2265,33 @@ impl DashClient {
         let Some(tail) = tail.map(|s| s.time_ticks) else {
             return false;
         };
+        let lane_key = StepLane::of(lane);
         match live.steps.iter_mut().find(|s| s.is_of(lane)) {
-            Some(step) if step.at == at => {
+            Some(StepBack::Within(step)) if !synthetic && step.at == at => {
                 step.proven |= tail > step.tail;
-                if synthetic {
-                    let end = self.periods[pi].lanes[li]
-                        .current()
-                        .and_then(|r| r.tail)
-                        .map_or(0, |t| t.end);
-                    step.proven |= step.crossed.is_some_and(|(_, c)| tail > c);
-                    step.crossed = Some((end, step.crossed.map_or(tail, |(_, c)| c.max(tail))));
-                    step.pending = Some(pending_of(plan));
-                }
+                step.proven
+            }
+            Some(StepBack::Between(step)) if synthetic && step.at == at => {
+                step.proven |= tail > step.tail;
+                step.pending = pending_of(plan);
                 step.proven
             }
             held => {
-                let end = if synthetic {
-                    self.periods[pi].lanes[li]
-                        .current()
-                        .and_then(|r| r.tail)
-                        .map_or(0, |t| t.end)
+                let step = if synthetic {
+                    StepBack::Between(Between {
+                        lane: lane_key,
+                        at,
+                        tail,
+                        pending: pending_of(plan),
+                        proven: false,
+                    })
                 } else {
-                    0
-                };
-                let step = StepBack {
-                    kind: lane.kind,
-                    set_id: lane.set_id,
-                    at,
-                    tail,
-                    proven: false,
-                    crossed: synthetic.then_some((end, tail)),
-                    pending: synthetic.then(|| pending_of(plan)),
+                    StepBack::Within(Within {
+                        lane: lane_key,
+                        at,
+                        tail,
+                        proven: false,
+                    })
                 };
                 match held {
                     Some(held) => *held = step,
