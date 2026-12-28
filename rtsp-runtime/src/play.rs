@@ -386,12 +386,29 @@ impl PlayPlan {
             return Err(Error::UnusableTransport);
         }
         let transport = negotiated.ok_or(Error::MissingTransport)?;
-        let (channel, rtcp_channel) = transport
+        let spec = transport
             .first()
             .filter(|spec| spec.lower_transport == Some(LowerTransport::Tcp))
-            .and_then(|spec| spec.interleaved)
-            .filter(|(rtp, rtcp)| rtp != rtcp)
             .ok_or(Error::UnusableTransport)?;
+        let (channel, rtcp_channel) = match spec.interleaved {
+            Some((rtp, _)) if spec.interleaved_single => {
+                // One channel named: RTCP takes the first channel higher than
+                // the RTP channel that the earlier setups do not use (§10.12).
+                let taken = |c: u8| {
+                    self.channels
+                        .iter()
+                        .take(index)
+                        .any(|(r, s)| *r == c || *s == c)
+                };
+                let mut rtcp = rtp.checked_add(1).ok_or(Error::UnusableTransport)?;
+                while taken(rtcp) {
+                    rtcp = rtcp.checked_add(1).ok_or(Error::UnusableTransport)?;
+                }
+                (rtp, rtcp)
+            }
+            Some((rtp, rtcp)) if rtp != rtcp => (rtp, rtcp),
+            _ => return Err(Error::UnusableTransport),
+        };
         let taken = self.channels.iter().take(index).find(|(rtp, rtcp)| {
             [rtp, rtcp]
                 .iter()
@@ -585,6 +602,32 @@ mod tests {
             plan.accept_setup(0, Some(&udp)),
             Err(Error::UnusableTransport)
         ));
+    }
+
+    /// RFC 2326 §10.12: a server that answers `interleaved=6` names one channel
+    /// for RTP; RTCP is taken on the first available channel higher than it.
+    #[test]
+    fn a_one_channel_answer_takes_the_next_free_channel_for_rtcp() {
+        let mut first = plan(None, None, &["trackID=0", "trackID=1"], 0).unwrap();
+        first
+            .accept_setup(0, Some(&interleaved("RTP/AVP/TCP;interleaved=0-1")))
+            .unwrap();
+        let single = interleaved("RTP/AVP/TCP;interleaved=2");
+        first.accept_setup(1, Some(&single)).unwrap();
+        assert_eq!(
+            first.channels(1),
+            Some((2, 3)),
+            "RTCP on the first free channel higher than 2"
+        );
+        // With 3 and 4 already taken by an earlier track, RTCP skips them.
+        let mut second = plan(None, None, &["trackID=0", "trackID=1"], 0).unwrap();
+        second
+            .accept_setup(0, Some(&interleaved("RTP/AVP/TCP;interleaved=3-4")))
+            .unwrap();
+        second
+            .accept_setup(1, Some(&interleaved("RTP/AVP/TCP;interleaved=2")))
+            .unwrap();
+        assert_eq!(second.channels(1), Some((2, 5)));
     }
 
     #[test]

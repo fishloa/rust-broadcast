@@ -1192,6 +1192,14 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
     if let Some(v) = &d.default_kid {
         e.push_attribute(("cenc:default_KID", v.as_str()));
     }
+    if name == "InbandEventStream" {
+        if let Some(v) = d.timescale {
+            e.push_attribute(("timescale", v.get().to_string().as_str()));
+        }
+        if let Some(v) = d.presentation_time_offset {
+            e.push_attribute(("presentationTimeOffset", v.to_string().as_str()));
+        }
+    }
     let has_children = d.url_query.is_some()
         || d.pssh.is_some()
         || !d.request_params.is_empty()
@@ -1316,7 +1324,7 @@ fn write_period(w: &mut Writer<Vec<u8>>, p: &Period) -> Result<(), MpdError> {
     if let Some(im) = &p.imported_mpd {
         let mut ie = BytesStart::new("ImportedMPD");
         if let Some(v) = im.earliest_resolution_time_offset {
-            ie.push_attribute(("earliestResolutionTimeOffset", v.to_string().as_str()));
+            ie.push_attribute(("earliestResolutionTimeOffset", format_xs_double(v).as_str()));
         }
         w.write_event(Event::Start(ie)).map_err(io_err)?;
         w.write_event(Event::Text(BytesText::new(&im.url)))
@@ -1369,7 +1377,7 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
         e.push_attribute(("mimeType", v.as_str()));
     }
     if let Some(v) = a.common.max_playout_rate {
-        e.push_attribute(("maxPlayoutRate", v.to_string().as_str()));
+        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
     }
     if let Some(v) = a.common.coding_dependency {
         e.push_attribute(("codingDependency", if v { "true" } else { "false" }));
@@ -1529,7 +1537,7 @@ fn write_representation(w: &mut Writer<Vec<u8>>, r: &Representation) -> Result<(
         e.push_attribute(("profiles", v.as_str()));
     }
     if let Some(v) = r.common.max_playout_rate {
-        e.push_attribute(("maxPlayoutRate", v.to_string().as_str()));
+        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
     }
     if let Some(v) = r.common.coding_dependency {
         e.push_attribute(("codingDependency", if v { "true" } else { "false" }));

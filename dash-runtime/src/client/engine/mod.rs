@@ -1247,7 +1247,7 @@ impl DashClient {
         };
         if let Some(url) = url {
             let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
-                Ok(imported) if crate::mpd::list::importable(&imported) => {
+                Ok(imported) if crate::mpd::list::importable_at(&imported, self.utc_at(now)) => {
                     match self.mpd.as_mut() {
                         Some(target) => {
                             crate::mpd::list::merge(target, pending.period, &imported, &url)
@@ -1264,7 +1264,6 @@ impl DashClient {
             self.fallback_period(pending.period);
         }
         self.start_list_periods();
-        let _ = now;
         Ok(())
     }
 

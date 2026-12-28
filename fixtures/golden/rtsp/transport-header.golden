@@ -11,8 +11,8 @@ RTP/AVP;unicast;mode="RECORD";append;interleaved=2-3
 RTP/AVP;multicast;layers=2;ttl=5
   RTP/AVP;multicast;ttl=5;layers=2
 RTP/AVP/TCP;unicast;interleaved=4,RTP/AVP;unicast;client_port=5000-5001
-  RTP/AVP/TCP;unicast;interleaved=4-4,RTP/AVP;unicast;client_port=5000-5001
+  RTP/AVP/TCP;unicast;interleaved=4,RTP/AVP;unicast;client_port=5000-5001
 RTP/AVP;unicast;source=10.0.0.1;destination=10.0.0.2
   RTP/AVP;unicast;destination=10.0.0.2;source=10.0.0.1
 RTP/AVP;unicast;interleaved=6
-  RTP/AVP;unicast;interleaved=6-6
+  RTP/AVP;unicast;interleaved=6

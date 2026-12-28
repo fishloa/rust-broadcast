@@ -225,6 +225,20 @@ where
         self.next_event_by(self.idle_deadline).await
     }
 
+    /// Writes the answer of a [`ClientEvent::ServerRequest`]. It is no request
+    /// of this client, so it does not count as keepalive activity.
+    async fn answer(&mut self, event: &ClientEvent) -> Result<()> {
+        let ClientEvent::ServerRequest { response, .. } = event else {
+            return Ok(());
+        };
+        bounded(
+            self.timeouts.write,
+            "write",
+            self.framed.send(response.clone()),
+        )
+        .await
+    }
+
     async fn next_event_by(
         &mut self,
         deadline: Option<tokio::time::Instant>,
@@ -246,7 +260,9 @@ where
             Ok(Some(r)) => {
                 self.idle_deadline =
                     tokio::time::Instant::now().checked_add(self.timeouts.read_idle);
-                r.map(Some)
+                let event = r?;
+                self.answer(&event).await?;
+                Ok(Some(event))
             }
         }
     }
@@ -627,6 +643,7 @@ where
                             }
                             self.pending_media.push_back(event);
                         }
+                        event @ ClientEvent::ServerRequest { .. } => self.answer(&event).await?,
                         // `AuthRetry`/any future variant: nothing to do for a
                         // send-only pusher.
                         _ => {}
@@ -690,7 +707,7 @@ where
                 // decoded in the same read stays queued in the codec for the
                 // next call, so it is not lost (§10.12).
                 ClientEvent::Response { cseq: rcseq, .. } if rcseq == cseq => return Ok(event),
-                ClientEvent::Response { .. } => {}
+                ClientEvent::Response { .. } | ClientEvent::ServerRequest { .. } => {}
                 ClientEvent::AuthRetry {
                     cseq: retry_cseq,
                     ref request,

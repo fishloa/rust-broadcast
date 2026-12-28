@@ -101,7 +101,24 @@ impl<P: Profile> Session<P> {
         &self.session_url
     }
 
-    /// Process an incoming POST (SDP offer).
+    /// [`Self::on_post`] for a request whose headers the host has: the body
+    /// must be stated as `application/sdp`
+    /// ([`check_offer_content_type`](crate::whip::check_offer_content_type)).
+    ///
+    /// # Errors
+    /// [`Error::UnsupportedMediaType`] for another content type, answered with
+    /// a `415`; [`Error::WrongState`] like [`Self::on_post`].
+    pub fn on_post_with_headers(
+        &mut self,
+        sdp_offer: Vec<u8>,
+        headers: &HeaderMap,
+    ) -> Result<Event, Error> {
+        http_util::check_offer_content_type(headers)?;
+        self.on_post(sdp_offer)
+    }
+
+    /// Process an incoming POST (SDP offer). The caller has checked its
+    /// `Content-Type`; [`Self::on_post_with_headers`] does it here.
     pub fn on_post(&mut self, sdp_offer: Vec<u8>) -> Result<Event, Error> {
         if self.state != State::AwaitingOffer {
             return Err(Error::WrongState {
@@ -317,6 +334,23 @@ fn server_state_name(s: &State) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_post_with_headers_is_checked_before_the_state_moves() {
+        let mut session = WhepSession::new("http://host/session/1".parse().expect("a URL"));
+        let mut headers = HeaderMap::new();
+        let mut stated = |value: &'static str| {
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static(value),
+            );
+            headers.clone()
+        };
+        let refused = session.on_post_with_headers(b"v=0".to_vec(), &stated("application/json"));
+        assert!(matches!(refused, Err(Error::UnsupportedMediaType { .. })));
+        let taken = session.on_post_with_headers(b"v=0".to_vec(), &stated("application/sdp"));
+        assert!(matches!(taken, Ok(Event::SdpOffer(offer)) if offer == b"v=0"));
+    }
 
     /// Audit-22 #3009: `WrongState` reports these names, so each server state
     /// must have its own. Bite test: a constant (the mutant) makes every

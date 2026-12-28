@@ -4,6 +4,8 @@
 ### Changed
 - Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19, `quick-xml` 0.43. A host that installs its own `metrics` recorder needs `metrics` 0.25; metric names, labels and values are unchanged. Tests only: the rtsps private-CA fixture issues P-256 keys explicitly (rcgen 0.14.12's `KeyPair::generate` defaults to P-384).
 
+- The browser tests of DASH sound play one browser at a time, each on a route of its own whose file has only just started, and wait until the chosen audio track's tone plays before measuring the sound over a second of media played; a failing player is reported beside the others that ran instead of failing them with errors of a shut-down server.
+
 - **Documentation: the two long files are now nine short pages under `docs/`**, one subject each: getting started, configuration, inputs, outputs, security, admin API, recording, production and standards, also on docs.rs as the modules of the `multimux::pages` module. The README links to them. A test reads every JSON block of the pages and of the guide as a configuration, and keeps the option tables and the metric names equal to the code. `docs/COVERAGE.md` and `docs/PROGRAM.md` are removed, and `docs/mutation-table-dash-pull.md` moved to `docs/history/`.
 
 - **For operators: the program is installed with `cargo install multimux`.** The `multimux-cli` crate is removed and gets no new versions (its last release stays on crates.io and keeps its known faults). If it is installed, run `cargo uninstall multimux-cli` first: cargo does not replace a program of another package. The program has TLS, WHIP and WHEP on by default; `--no-default-features` builds one without them, and a configuration that needs a missing feature is refused naming it.
@@ -26,6 +28,7 @@
 
 ### Changed
 
+- Behaviour change: the WHIP and WHEP endpoints answer `415` to a `POST` that states a content type other than `application/sdp` (RFC 9725 §4.2); it was accepted. `charset` and other parameters, letter case and a request without a `Content-Type` are accepted as before. `text/plain` is accepted too: a browser page that posts the offer without setting the type sends that (#5286).
 - Breaking: `InputSpec::Rtsp`, `OutputKind::RtspPush` and `OutputKind::RtmpPush` have a new field `tls: TlsClientSpec` (#5254, #5248); `tls: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
 - Breaking: `InputSpec::Srt` and `OutputKind::SrtPush` have a new field `encryption: SrtEncryptionSpec` (#5248); `encryption: Default::default()` keeps the behaviour. In JSON its two keys stand beside the others and are optional.
 - **For operators: a `passphrase` on an `srt` input or `srt_push` output now encrypts** (#5248). It was ignored, and the stream travelled in clear; with this version the other end must have the same passphrase, or the connection is refused.

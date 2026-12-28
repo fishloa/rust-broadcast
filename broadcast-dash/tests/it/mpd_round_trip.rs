@@ -831,3 +831,17 @@ fn adaptation_set_ranges_are_read_and_written() {
     let again = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("reparses");
     assert_eq!(again, mpd);
 }
+
+/// XML Schema writes an infinite `xs:double` as `INF`; `inf` is refused on reading.
+#[test]
+fn an_infinite_offset_or_rate_is_written_as_the_schema_spells_it() {
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:list:2024">
+      <Period id="p" start="PT0S"><ImportedMPD earliestResolutionTimeOffset="INF">ad.mpd</ImportedMPD>
+       <AdaptationSet mimeType="video/mp4" maxPlayoutRate="INF"><Representation id="v" bandwidth="1" maxPlayoutRate="INF"/></AdaptationSet>
+      </Period></MPD>"#;
+    let mpd = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("parse");
+    let written = mpd.to_xml().expect("write");
+    assert_eq!(written.matches("\"INF\"").count(), 3, "{written}");
+    let again = Mpd::parse_with(written.as_bytes(), &crate::support::limits()).expect("reparse");
+    assert_eq!(again, mpd);
+}

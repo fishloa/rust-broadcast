@@ -2706,3 +2706,110 @@ fn the_open_segment_carries_its_discontinuity() {
     let closed = media_body(&origin);
     assert_eq!(tags(&closed), 1, "{closed}");
 }
+
+// --- EXT-X-DATERANGE retained while its range goes on (RFC 8216bis §6.2.1) ---
+
+/// A date range that starts in one segment and lasts across several keeps
+/// being listed after the segment it came in rolls off the window, until its
+/// range has ended before the window's start.
+#[test]
+fn a_daterange_whose_range_goes_on_stays_listed_after_its_segment_leaves() {
+    use timed_metadata::event::{EventKind, SourcePayload};
+    use timed_metadata::{MediaDuration, TimedEvent};
+
+    let (trunk, origin, writer) = make_origin();
+    writer.set_time_anchor(TimeAnchor {
+        pts_90k: 0,
+        utc_epoch_ms: 1_000_000_000_000,
+    });
+    // An hour-long range announced in segment 1 (0..4 s of the timeline).
+    let long = TimedEvent::new(
+        EventKind::BreakStart,
+        SourcePayload::Scte35 {
+            raw: vec![0xFC, 0x30, 0x21],
+        },
+    )
+    .with_id(7)
+    .with_at(MediaTime::from_90khz_ticks(0))
+    .with_duration(MediaDuration::from_90khz_ticks(3600 * 90_000));
+    let trunk_writer = trunk.writer().expect("trunk writer");
+    trunk_writer.publish_event(long, EventAnchor::Media(MediaTime::from_90khz_ticks(0)));
+    writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+    writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4 * 90_000));
+    for seq in 1..=12u32 {
+        writer.note_segment_start(
+            SegmentSeq::new(seq + 1),
+            MediaTime::from_90khz_ticks(u64::from(seq) * 4 * 90_000),
+        );
+        seg(&writer, seq, Duration::from_secs(4), false);
+    }
+    let body = match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    assert!(
+        body.contains("#EXT-X-DATERANGE:ID=\"7\""),
+        "the hour-long range is still running:\n{body}"
+    );
+}
+
+/// A date range with an unknown duration (only a PLANNED-DURATION) never ends
+/// (RFC 8216bis §4.4.5.1), so it stays listed even after its segment leaves the
+/// window.
+#[test]
+fn a_daterange_with_unknown_duration_never_ends() {
+    use timed_metadata::event::{EventKind, SourcePayload};
+    use timed_metadata::{MediaDuration, TimedEvent};
+
+    let (trunk, origin, writer) = make_origin();
+    writer.set_time_anchor(TimeAnchor {
+        pts_90k: 0,
+        utc_epoch_ms: 1_000_000_000_000,
+    });
+    let short = TimedEvent::new(
+        EventKind::BreakStart,
+        SourcePayload::Scte35 {
+            raw: vec![0xFC, 0x30, 0x21],
+        },
+    )
+    .with_id(9)
+    .with_at(MediaTime::from_90khz_ticks(0))
+    .with_duration(MediaDuration::from_90khz_ticks(4 * 90_000));
+    let trunk_writer = trunk.writer().expect("trunk writer");
+    trunk_writer.publish_event(short, EventAnchor::Media(MediaTime::from_90khz_ticks(0)));
+    writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+    writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4 * 90_000));
+    for seq in 1..=12u32 {
+        writer.note_segment_start(
+            SegmentSeq::new(seq + 1),
+            MediaTime::from_90khz_ticks(u64::from(seq) * 4 * 90_000),
+        );
+        seg(&writer, seq, Duration::from_secs(4), false);
+    }
+    let body = match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    assert!(
+        body.contains("#EXT-X-DATERANGE:ID=\"9\""),
+        "the planned duration is not an end:\n{body}"
+    );
+}

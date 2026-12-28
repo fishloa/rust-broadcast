@@ -12,6 +12,7 @@ mod hls_version;
 mod interstitial_daterange;
 mod keys_at_maps;
 mod ll_hls;
+mod map_and_key_order;
 mod pdt_typed;
 mod playlist_lines;
 mod quoted_attr_roundtrip;

@@ -395,6 +395,21 @@ impl MasterPlaylist {
         Self::parse_detailed(input, limits, options).map(TolerantMasterPlaylist::into_playlist)
     }
 
+    /// Parse a Multivariant Playlist and return what [`Self::parse`] tolerated
+    /// as [`ParseDiagnostic`]s (a second `#EXT-X-VERSION`, RFC 8216bis
+    /// §4.4.1.2, reported as [`ParseDiagnosticKind::DuplicateVersion`]).
+    ///
+    /// # Errors
+    /// As [`Self::parse`].
+    pub fn parse_with_diagnostics(
+        input: &str,
+        limits: &crate::limits::Limits,
+    ) -> Result<(Self, Vec<ParseDiagnostic>)> {
+        let parsed = Self::parse_detailed(input, limits, &MasterPlaylistParseOptions::strict())?;
+        let diagnostics = parsed.diagnostics().to_vec();
+        Ok((parsed.into_playlist(), diagnostics))
+    }
+
     /// Parse a Multivariant Playlist tolerantly, keeping each source tag's
     /// line and raw attributes available through
     /// [`TolerantMasterPlaylist::media_source`],
@@ -427,6 +442,8 @@ impl MasterPlaylist {
         }
         // `0` (not `1`): see the identical comment in `MediaPlaylist::parse`.
         let mut version: u8 = 0;
+        let mut saw_version = false;
+        let mut diagnostics: Vec<ParseDiagnostic> = Vec::new();
         let mut variants: Vec<Variant> = Vec::new();
         let mut variant_sources: Vec<SourceMeta> = Vec::new();
         let mut iframe_variants: Vec<IFrameVariant> = Vec::new();
@@ -458,6 +475,14 @@ impl MasterPlaylist {
             if line == "#EXTM3U" {
                 saw_extm3u = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
+                if saw_version {
+                    diagnostics.push(ParseDiagnostic {
+                        kind: ParseDiagnosticKind::DuplicateVersion,
+                        line_no,
+                        line: line.to_string(),
+                    });
+                }
+                saw_version = true;
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
                 let (attrs, quoted) = parse_master_attrs(rest, options)?;
@@ -792,6 +817,7 @@ impl MasterPlaylist {
             media_sources,
             variant_sources,
             iframe_sources,
+            diagnostics,
         ))
     }
 

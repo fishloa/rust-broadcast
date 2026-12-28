@@ -207,6 +207,7 @@ mod lex;
 pub mod limits;
 mod method;
 pub mod play;
+pub mod range;
 pub mod sdp;
 pub mod server;
 mod server_config;
@@ -247,6 +248,7 @@ pub use transport::{Delivery, LowerTransport, Transport, TransportMode, Transpor
 pub use sdp::session_description;
 
 pub use method::{ExtensionMethod, InvalidMethod, Method};
+pub use range::Range;
 pub use status::{ExtensionStatus, InvalidStatusCode, StatusCode};
 
 /// Default TCP port for `rtsp://` (RFC 2326 §1 / IANA `rtsp`).

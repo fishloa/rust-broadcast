@@ -342,14 +342,88 @@ fn v2_keeps_the_daterange_on_the_first_kept_segment() {
 
     let body = playlist(&origin, Some(SkipDirective::V2));
     assert!(
-        body.contains("RECENTLY-REMOVED-DATERANGES=\"2002\""),
-        "only the skipped segment's daterange is removed: {body}"
+        body.contains("SKIPPED-SEGMENTS=1,RECENTLY-REMOVED-DATERANGES=\"\"\n"),
+        "a skipped daterange is still in the playlist, so none is removed: {body}"
     );
     assert_eq!(
         body.matches("#EXT-X-DATERANGE").count(),
         1,
         "the first kept segment's daterange stays: {body}"
     );
+}
+
+/// RFC 8216bis §6.2.1, §4.4.5.1: a date range with unknown duration (no DURATION or
+/// END-DATE; a PLANNED-DURATION is not an end) never ends, so it stays in the playlist
+/// after the segment it came in has left, and is never in `RECENTLY-REMOVED-DATERANGES`.
+#[test]
+fn v2_keeps_a_daterange_with_unknown_duration() {
+    const WINDOW: u32 = 8;
+    let (trunk, writer) = trunk_with(WINDOW as usize);
+    let origin = origin_for(&trunk, WINDOW as usize, true, "media.m3u8");
+    writer.set_time_anchor(TimeAnchor {
+        pts_90k: 0,
+        utc_epoch_ms: UTC_EPOCH_MS,
+    });
+    let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
+    let event = timed_metadata::Timeline::default()
+        .push_scte35(&splice)
+        .expect("a valid SCTE-35 cue");
+    let at = |seq: u32| MediaTime::from_90khz_ticks(u64::from(seq - 1) * 4 * PTS_TICKS_PER_SEC);
+    writer.note_segment_start(SegmentSeq::new(1), at(1));
+    writer.note_segment_start(SegmentSeq::new(2), at(2));
+    trunk
+        .writer()
+        .expect("trunk writer")
+        .publish_event(event, EventAnchor::Media(at(1)));
+
+    for seq in 1..=2 * WINDOW {
+        publish(&writer, seq, 4, false, &[1; 8]);
+        let body = playlist(&origin, None);
+        assert!(
+            body.contains("#EXT-X-DATERANGE:ID=\"2002\""),
+            "seq {seq}: the range has no end and stays listed: {body}"
+        );
+        let body = playlist(&origin, Some(SkipDirective::V2));
+        assert!(
+            body.contains("RECENTLY-REMOVED-DATERANGES=\"\""),
+            "seq {seq}: nothing has left the playlist: {body}"
+        );
+    }
+}
+
+/// A range with unknown duration is never removed, wherever its event was; what a source had
+/// before the origin's first segment was never in the playlist and is never listed.
+#[test]
+fn a_daterange_with_unknown_duration_is_never_removed() {
+    const WINDOW: u32 = 8;
+    let removed = |events_at: &[u32], published: core::ops::RangeInclusive<u32>| {
+        let (trunk, writer) = trunk_with(WINDOW as usize);
+        let origin = origin_for(&trunk, WINDOW as usize, true, "media.m3u8");
+        writer.set_time_anchor(TimeAnchor {
+            pts_90k: 0,
+            utc_epoch_ms: UTC_EPOCH_MS,
+        });
+        let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
+        let event = timed_metadata::Timeline::default()
+            .push_scte35(&splice)
+            .expect("a valid SCTE-35 cue");
+        let at = |seq: u32| MediaTime::from_90khz_ticks(u64::from(seq) * 4 * PTS_TICKS_PER_SEC);
+        let media = trunk.writer().expect("trunk writer");
+        for &seq in events_at {
+            writer.note_segment_start(SegmentSeq::new(seq), at(seq));
+            writer.note_segment_start(SegmentSeq::new(seq + 1), at(seq + 1));
+            media.publish_event(event.clone(), EventAnchor::Media(at(seq)));
+        }
+        for seq in published {
+            publish(&writer, seq, 4, false, &[1; 8]);
+        }
+        let body = playlist(&origin, Some(SkipDirective::V2));
+        let at = body.find("RECENTLY-REMOVED-DATERANGES=").expect("stated");
+        body[at..].split('"').nth(1).expect("quoted").to_string()
+    };
+    assert_eq!(removed(&[1, 3], 1..=11), "", "unknown duration never ends");
+    assert_eq!(removed(&[1, 5], 1..=11), "", "unknown duration never ends");
+    assert_eq!(removed(&[4], 5..=11), "", "never in the playlist");
 }
 
 fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {

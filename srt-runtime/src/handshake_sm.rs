@@ -463,8 +463,9 @@ pub struct HandshakeConfig {
     /// key-wrap/unwrap crypto is an explicit follow-up; this field is
     /// negotiated but not acted on in this release.
     pub encryption_field: EncryptionField,
-    /// Stream ID to advertise (Caller only — §3.2.1.3); `None` sends no
-    /// Stream ID extension.
+    /// Stream ID to advertise (§3.2.1.3): a Caller always sends it, a
+    /// Rendezvous peer when it wins the cookie contest, a Listener never.
+    /// `None` sends no Stream ID extension.
     pub stream_id: Option<String>,
     /// Group Membership to advertise (§3.2.1.4); `None` sends no Group
     /// extension.

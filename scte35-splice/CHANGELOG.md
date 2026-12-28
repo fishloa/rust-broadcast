@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `dvb_ta::StreamEventPayload` writes its three `reserved_zero_future_use` bits as 0 (ETSI TS 103 752-1 §6.3.1); they were written as 1. A payload with ones in them is read as before (#5286).
 - A splice descriptor no longer writes a `descriptor_length` of 255: ANSI/SCTE 35 2023r1 §10.2.1 (Table 17) limits it to 254, so a descriptor body that would need 255 or more is refused with `Error::FieldOverflow` instead (`write_header`, `SegmentationDescriptor`, `DvbDasDescriptor`). `AnySpliceDescriptor::Unknown` is the exception: a parsed descriptor of length 255 is written back byte for byte (#5294). Reading a 255 from the wire still works.
 
 ### Changed
