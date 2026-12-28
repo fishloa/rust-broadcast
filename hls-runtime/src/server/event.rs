@@ -150,13 +150,13 @@ pub fn segment_event_boxes_of(trunk: &Trunk, seq: SegmentSeq, segment: &[u8]) ->
         return boxes;
     };
     let start = segment_track_start(segment, track.track_id).or_else(|| {
-        trunk.segment(seq).and_then(|entry| {
-            Some(rescale_u64(
-                u64::from(entry.timeline_position.as_nanos()),
+        trunk.segment(seq).map(|entry| {
+            rescale_u64(
+                entry.timeline_position.as_nanos(),
                 Timescale::NANOS,
                 track.timescale,
                 Rounding::Nearest,
-            ))
+            )
         })
     });
     let Some(start) = start else {
@@ -221,25 +221,31 @@ fn carrying_track(trunk: &Trunk) -> Option<transmux::TrackSpec> {
 /// the decode time the samples of that track start at, in its own timescale.
 /// `None` when the segment does not parse or carries no such fragment.
 fn segment_track_start(segment: &[u8], track: TrackId) -> Option<u64> {
-    let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-    for item in isobmff::BoxIter::new(segment) {
-        let item = item.ok()?;
-        if !item.header.box_type.is(&isobmff::segments::MOOF) {
+    let moof = isobmff::BoxIter::new(segment)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
+    for traf in isobmff::BoxIter::new(moof.payload()).filter_map(Result::ok) {
+        if !traf.header.box_type.is(&isobmff::movie_fragment::TRAF) {
             continue;
         }
-        let mut budget = limits.max_zero_width_trun_samples;
-        let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_limited(
-            item.payload(),
-            &mut budget,
-            &limits,
-        )
-        .ok()?;
-        return moof
-            .traf
-            .iter()
-            .find(|traf| traf.tfhd.track_id == track)
-            .and_then(|traf| traf.tfdt.as_ref())
-            .map(isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::base_media_decode_time);
+        let mut tfhd = None;
+        let mut tfdt = None;
+        for child in isobmff::BoxIter::new(traf.payload()).filter_map(Result::ok) {
+            if child.header.box_type.is(&isobmff::movie_fragment::TFHD) {
+                tfhd = isobmff::movie_fragment::TrackFragmentHeaderBox::parse_body(child.payload())
+                    .ok();
+            } else if child.header.box_type.is(&isobmff::movie_fragment::TFDT) {
+                tfdt = isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(
+                    child.payload(),
+                )
+                .ok();
+            }
+        }
+        if tfhd.is_some_and(|tfhd| tfhd.track_id == track)
+            && let Some(tfdt) = tfdt
+        {
+            return Some(tfdt.base_media_decode_time());
+        }
     }
     None
 }
