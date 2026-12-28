@@ -197,7 +197,7 @@ pub fn read_event<'a>(
     match reader.read_resolved_event() {
         Ok((ns, event)) => Ok((namespace_of(ns), event)),
         Err(e) => Err(XmlCharError::Reader {
-            message: e.to_string(),
+            message: crate::xml_error::describe_reader(&e),
         }),
     }
 }
@@ -602,7 +602,7 @@ pub type XmlWriter = Writer<Vec<u8>>;
 /// written through the helpers below is escaped by quick-xml.
 #[must_use]
 pub fn new_writer() -> XmlWriter {
-    Writer::new_with_indent(Vec::new(), b' ', INDENT_SPACES)
+    Writer::new_with_indent(Vec::new(), ' ', INDENT_SPACES)
 }
 
 /// A write into an [`XmlWriter`]'s outcome.
@@ -643,7 +643,7 @@ impl core::error::Error for WriteRefusal {}
 
 fn write_event(w: &mut XmlWriter, event: Event<'_>) -> WriteOutcome {
     w.write_event(event)
-        .map_err(|e| WriteRefusal::Write(e.to_string()))
+        .map_err(|e| WriteRefusal::Write(crate::xml_error::describe_write(&e)))
 }
 
 /// `<?xml version="1.0" encoding="{encoding}"?>`.
@@ -826,6 +826,94 @@ mod tests {
         let mut reader = NsReader::from_str("<p:a xmlns:p=\"urn:\u{1}\"/>");
         let (ns, _) = reader.read_resolved_event().unwrap();
         assert_eq!(namespace_of(ns).unwrap_err(), XmlCharError::BadChar);
+    }
+
+    #[test]
+    fn namespace_declarations_may_not_repeat_or_bind_the_reserved_uris() {
+        for xml in [
+            r#"<a xmlns:p="urn:1" xmlns:p="urn:2"/>"#,
+            r#"<a xmlns="urn:1" xmlns="urn:2"/>"#,
+            r#"<a xmlns:="urn:1"/>"#,
+            r#"<a xmlns="http://www.w3.org/XML/1998/namespace"/>"#,
+            r#"<a xmlns="http://www.w3.org/2000/xmlns/"/>"#,
+        ] {
+            let mut reader = NsReader::from_str(xml);
+            let err = reader.read_event().expect_err(xml);
+            assert!(
+                matches!(err, quick_xml::Error::Namespace(_)),
+                "{xml}: {err:?}"
+            );
+        }
+        let mut reader = NsReader::from_str(r#"<a xmlns:p="urn:1"><b xmlns:p="urn:2"/></a>"#);
+        assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
+        assert!(matches!(reader.read_event(), Ok(Event::Empty(_))));
+    }
+
+    #[test]
+    fn an_attribute_without_a_name_is_refused_and_the_others_survive() {
+        let xml = r#"<a xmlns:p="urn:p" = "1" p:v="2"/>"#;
+        let mut reader = NsReader::from_str(xml);
+        let (_, event) = reader
+            .read_resolved_event()
+            .expect("the start tag is readable");
+        let Event::Empty(start) = event else {
+            panic!("the first event is an empty element");
+        };
+        let err = read_attributes(&reader, &start, |m| m.to_string()).expect_err("no name");
+        assert!(err.contains("missing attribute name"), "{err}");
+        let raw: Vec<_> = start
+            .attributes()
+            .map(|a| a.map(|a| a.key.as_ref().to_string()))
+            .collect();
+        assert!(raw.iter().any(|a| a.is_err()), "{raw:?}");
+    }
+
+    #[test]
+    fn a_duplicated_attribute_is_refused_at_its_second_occurrence() {
+        let xml = r#"<a x="1" x="2"/>"#;
+        let mut reader = NsReader::from_str(xml);
+        let (_, event) = reader.read_resolved_event().expect("tag readable");
+        let Event::Empty(start) = event else {
+            panic!("empty tag");
+        };
+        let errors: Vec<_> = start.attributes().filter_map(Result::err).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].to_string().contains("duplicated"), "{errors:?}");
+        let mut reader = NsReader::from_str(xml);
+        assert!(
+            reader.read_event().is_ok(),
+            "the reader itself does not duplicate-check"
+        );
+    }
+
+    #[test]
+    fn a_tag_rescan_of_the_attributes_past_a_duplicate_skips_the_whole_value() {
+        let xml = r#"<a key="1" key="dup x='y'" another="3"/>"#;
+        let mut reader = NsReader::from_str(xml);
+        let (_, event) = reader.read_resolved_event().expect("tag readable");
+        let Event::Empty(start) = event else {
+            panic!("empty tag");
+        };
+        let mut names = Vec::new();
+        let mut errors = 0;
+        for attr in start.attributes() {
+            match attr {
+                Ok(a) => names.push((a.key.as_ref().to_string(), a.value.to_string())),
+                Err(e) => {
+                    assert!(e.to_string().contains("duplicated"), "{e}");
+                    errors += 1;
+                }
+            }
+        }
+        assert_eq!(errors, 1, "one duplicate");
+        assert_eq!(
+            names,
+            [
+                (String::from("key"), String::from("1")),
+                (String::from("another"), String::from("3")),
+            ],
+            "the duplicate's quoted value with spaces is skipped whole"
+        );
     }
 
     #[test]
@@ -1100,5 +1188,63 @@ mod tests {
                 .windows(2)
                 .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
         );
+    }
+
+    #[test]
+    fn an_unqualified_element_and_a_reserved_prefix_still_resolve() {
+        let mut reader = NsReader::from_str(r#"<a xml:lang="en"><b xmlns="urn:1"/></a>"#);
+        let (ns, event) = reader.read_resolved_event().unwrap();
+        assert!(matches!(ns, ResolveResult::Unbound), "{ns:?}");
+        assert!(matches!(event, Event::Start(_)));
+        let (_, event) = reader.read_resolved_event().unwrap();
+        let Event::Empty(start) = event else {
+            panic!("second event is empty");
+        };
+        let resolver = reader.resolver();
+        assert!(matches!(
+            resolver.resolve_element(start.name()).0,
+            ResolveResult::Bound(uri) if uri.into_inner() == "urn:1"
+        ));
+    }
+
+    #[test]
+    fn a_character_reference_to_the_replacement_characters_is_an_illegal_reference() {
+        for xml in ["<a>&#xFFFE;</a>", "<a>&#xFFFF;</a>", "<a>&#0;</a>"] {
+            let mut reader = NsReader::from_str(xml);
+            let mut err = None;
+            loop {
+                match reader.read_event() {
+                    Ok(Event::Eof) => break,
+                    Ok(event) => {
+                        if let Err(e) = char_data(&event) {
+                            err = Some(e);
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        err = Some(XmlCharError::Reader {
+                            message: e.to_string(),
+                        });
+                        break;
+                    }
+                }
+            }
+            assert!(err.is_some(), "{xml} must be refused");
+        }
+    }
+
+    #[test]
+    fn attribute_values_keep_their_normalization_choices() {
+        let attrs = start_attributes("<a v=\"x\r\ny\tz\u{2028}w\"/>", |_, _| Ok(())).unwrap();
+        assert_eq!(attrs[0].value, "x y z\u{2028}w");
+        let attrs = start_attributes("<a v=\"  a   b  \"/>", |_, _| Ok(())).unwrap();
+        assert_eq!(attrs[0].value, "  a   b  ");
+    }
+
+    #[test]
+    fn a_cdata_end_marker_in_text_is_escaped_by_the_writer() {
+        let mut w = new_writer();
+        text_element(&mut w, "T", "a]]>b").unwrap();
+        assert_eq!(finish_document(w), "<T>a]]&gt;b</T>\n");
     }
 }

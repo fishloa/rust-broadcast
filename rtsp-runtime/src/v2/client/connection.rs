@@ -348,12 +348,10 @@ impl Connection {
             pending.answer_due = due;
             return due;
         }
-        let (first, last, session) = self.waiting_for(cseq)?;
+        let (_, _, session) = self.waiting_for(cseq)?;
         let run = self.silent.get_mut(&session)?;
-        if cseq == first {
-            run.first_sent = Some(now);
-        }
-        if cseq == last {
+        run.first_sent.get_or_insert(now);
+        if cseq == run.last {
             run.last_sent = Some(now);
         }
         run.answer_due = match (run.answer_due, due) {
@@ -459,6 +457,21 @@ mod tests {
         assert_eq!(connection.answer_due(), Some(at(3_700)));
         let middle = connection.answer_silent(numbers[1], false).unwrap();
         assert_eq!(middle.sent_at, Some(at(3_000)));
+    }
+
+    /// Another request between two keep-alives splits the numbers of the run, not the run.
+    #[test]
+    fn a_run_with_a_gap_in_its_numbers_keeps_the_time_of_its_first() {
+        let mut connection = connection();
+        for (number, millis) in [(7, 1_000), (9, 2_000), (11, 3_000)] {
+            connection.sent_silent(SESSION, cseq(number), &keep_alive());
+            connection.mark_sent(cseq(number), at(millis), TIMEOUT);
+        }
+        let run = connection.silent.get(&SESSION).unwrap();
+        assert_eq!(
+            (run.first_sent, run.last_sent),
+            (Some(at(1_000)), Some(at(3_000)))
+        );
     }
 
     /// A member never taken to write has no time and starts no timer.

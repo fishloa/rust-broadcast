@@ -26,6 +26,7 @@ thiserror         = { version = "2", default-features = false }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+test-alloc = { path = "../test-alloc" }
 
 [features]
 default = ["std"]
