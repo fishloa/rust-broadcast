@@ -115,6 +115,13 @@ impl InterstitialDateRange {
             .map(|(_, v)| (v, v.is_quoted()))
     }
 
+    /// Replace [`Self::other_attrs`] with `attrs` (in the order given), e.g. to
+    /// add the §D.3 skip-button-control attributes or a vendor extension.
+    pub fn with_other_attrs(mut self, attrs: Vec<(ClientAttrName, AttrValue)>) -> Self {
+        self.other_attrs = attrs;
+        self
+    }
+
     /// Render one `#EXT-X-DATERANGE:` line through
     /// [`broadcast_hls::DateRange`], whose new-tag attribute order (`ID`,
     /// `CLASS`, `START-DATE`, `DURATION`, `X-ASSET-URI`/`X-ASSET-LIST`,
@@ -418,17 +425,10 @@ mod tests {
     use broadcast_hls::{DecimalSeconds, MediaSegment};
 
     fn sample() -> InterstitialDateRange {
-        InterstitialDateRange {
-            id: "ad1".to_string(),
-            start_date: "2020-01-02T21:55:44.000Z".to_string(),
-            duration: Some(15.0),
-            asset: AssetSource::Uri("http://example.com/ad1.m3u8".to_string()),
-            resume_offset: Some(0.0),
-            playout_limit: None,
-            snap: Vec::new(),
-            restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
-            other_attrs: Vec::new(),
-        }
+        let mut decision = AdBreakDecision::single_asset("ad1", "http://example.com/ad1.m3u8");
+        decision.resume_offset = Some(0.0);
+        decision.restrict = vec![RestrictMode::Skip, RestrictMode::Jump];
+        InterstitialDateRange::from_decision(&decision, "2020-01-02T21:55:44.000Z", Some(15.0))
     }
 
     #[test]
@@ -452,17 +452,12 @@ mod tests {
 
     #[test]
     fn asset_list_variant_round_trips() {
-        let dr = InterstitialDateRange {
-            id: "ad2".to_string(),
-            start_date: "2020-01-02T21:55:44.000Z".to_string(),
-            duration: Some(30.0),
-            asset: AssetSource::List("http://example.com/adv.json".to_string()),
-            resume_offset: None,
-            playout_limit: Some(20.0),
-            snap: vec![SnapMode::Out, SnapMode::In],
-            restrict: Vec::new(),
-            other_attrs: Vec::new(),
-        };
+        let mut decision = AdBreakDecision::single_asset("ad2", "http://example.com/adv.json");
+        decision.asset = AssetSource::List("http://example.com/adv.json".to_string());
+        decision.playout_limit = Some(20.0);
+        decision.snap = vec![SnapMode::Out, SnapMode::In];
+        let dr =
+            InterstitialDateRange::from_decision(&decision, "2020-01-02T21:55:44.000Z", Some(30.0));
         let line = dr.to_tag_line().unwrap();
         assert!(line.contains(r#"X-ASSET-LIST="http://example.com/adv.json""#));
         assert!(line.contains(r#"X-SNAP="OUT,IN""#));
