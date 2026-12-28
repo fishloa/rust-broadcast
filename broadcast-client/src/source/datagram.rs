@@ -1,7 +1,7 @@
 //! Datagram ingest for the UDP and RTP sources: TS alignment checks, the RTP reorder buffer
 //! (RFC 3550 5.1 sequence numbers, RFC 3551 payload type 33 for MP2T) and the loss counters.
 //!
-//! Everything here is a pure function of the datagrams and the caller's `now_us`.
+//! Everything here is a pure function of the datagrams and the caller's `now`.
 
 use crate::ConnId;
 use alloc::string::ToString;
@@ -105,11 +105,11 @@ impl Ingest {
         self.discontinuity = false;
     }
 
-    pub(crate) fn push(&mut self, datagram: &[u8], now_us: u64) -> Released {
+    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> Released {
         self.stats.datagrams = self.stats.datagrams.saturating_add(1);
         let mut out = Vec::new();
         if self.rtp {
-            self.push_rtp(datagram, now_us, &mut out);
+            self.push_rtp(datagram, now, &mut out);
         } else if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
             out.push(datagram.to_vec());
         } else {
@@ -134,10 +134,10 @@ impl Ingest {
         self.finish(out)
     }
 
-    pub(crate) fn poll(&mut self, now_us: u64) -> Released {
+    pub(crate) fn poll(&mut self, now: Instant) -> Released {
         let mut out = Vec::new();
         while let Some((ext, oldest)) = self.buffer.first_held() {
-            let waited = Instant::from_micros(now_us).saturating_duration_since(oldest.arrived);
+            let waited = now.saturating_duration_since(oldest.arrived);
             if waited < self.wait {
                 break;
             }
@@ -161,7 +161,7 @@ impl Ingest {
         }
     }
 
-    fn push_rtp(&mut self, datagram: &[u8], now_us: u64, out: &mut Vec<Vec<u8>>) {
+    fn push_rtp(&mut self, datagram: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
         let Ok(packet) = RtpPacket::parse(datagram) else {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
@@ -182,9 +182,9 @@ impl Ingest {
             Verdict::First => {
                 self.buffer.set_expected(seq);
                 self.validity.new_source(seq);
-                self.sequenced(seq, packet.payload, now_us, out);
+                self.sequenced(seq, packet.payload, now, out);
             }
-            Verdict::Current => self.sequenced(seq, packet.payload, now_us, out),
+            Verdict::Current => self.sequenced(seq, packet.payload, now, out),
             Verdict::Switch(takeover) => {
                 self.resync();
                 self.stats.late = self
@@ -197,7 +197,7 @@ impl Ingest {
                         self.buffer.set_expected(*held_seq);
                         self.validity.new_source(*held_seq);
                     }
-                    self.sequenced(*held_seq, payload, now_us, out);
+                    self.sequenced(*held_seq, payload, now, out);
                 }
             }
             _ => self.stats.late = self.stats.late.saturating_add(1),
@@ -217,7 +217,7 @@ impl Ingest {
         }
     }
 
-    fn sequenced(&mut self, seq: u16, payload: &[u8], now_us: u64, out: &mut Vec<Vec<u8>>) {
+    fn sequenced(&mut self, seq: u16, payload: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
         match self.validity.update_seq(seq) {
             SeqVerdict::WildJumpArmed => {
                 self.stats.late = self.stats.late.saturating_add(1);
@@ -275,7 +275,7 @@ impl Ingest {
         self.buffer.hold(
             delta,
             Waiting {
-                arrived: Instant::from_micros(now_us),
+                arrived: now,
                 payload: payload.to_vec(),
             },
         );
@@ -474,10 +474,10 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn on_connected(&mut self, now_us: u64) -> Result<(), srt_runtime::Error> {
+    pub(crate) fn on_connected(&mut self, now: Instant) -> Result<(), srt_runtime::Error> {
         match &mut self.kind {
             Kind::Srt(s) => {
-                s.on_connected(now_us)?;
+                s.on_connected(now)?;
                 self.collect();
             }
             Kind::Sdp(s) => s.announce(),
@@ -486,9 +486,9 @@ impl Datagram {
         Ok(())
     }
 
-    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now_us: u64) -> Released {
+    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) -> Released {
         match &mut self.kind {
-            Kind::Udp(i) => i.push(bytes, now_us),
+            Kind::Udp(i) => i.push(bytes, now),
             Kind::Sdp(s) => {
                 let port = match &self.address {
                     Address::Bind(addr) => addr.port(),
@@ -498,18 +498,18 @@ impl Datagram {
                 Released::default()
             }
             Kind::Srt(s) => {
-                s.on_datagram(bytes, now_us);
+                s.on_datagram(bytes, now);
                 self.collect()
             }
         }
     }
 
-    pub(crate) fn poll(&mut self, now_us: u64) -> Released {
+    pub(crate) fn poll(&mut self, now: Instant) -> Released {
         match &mut self.kind {
-            Kind::Udp(i) => i.poll(now_us),
+            Kind::Udp(i) => i.poll(now),
             Kind::Sdp(_) => Released::default(),
             Kind::Srt(s) => {
-                s.poll(now_us);
+                s.poll(now);
                 self.collect()
             }
         }
@@ -537,18 +537,18 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn shutdown_datagram(&mut self, now_us: u64) -> Option<Vec<u8>> {
+    pub(crate) fn shutdown_datagram(&mut self, now: Instant) -> Option<Vec<u8>> {
         match &mut self.kind {
-            Kind::Srt(s) => s.shutdown_datagram(now_us),
+            Kind::Srt(s) => s.shutdown_datagram(now),
             Kind::Udp(_) | Kind::Sdp(_) => None,
         }
     }
 
-    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Instant> {
+    pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         match &self.kind {
             Kind::Udp(i) => i.next_deadline(),
             Kind::Sdp(_) => None,
-            Kind::Srt(s) => s.next_deadline(now_us),
+            Kind::Srt(s) => s.next_deadline(now),
         }
     }
 
@@ -598,6 +598,10 @@ mod tests {
     const SSRC_A: u32 = 0xA1A1_A1A1;
     const SSRC_B: u32 = 0xB2B2_B2B2;
 
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
+    }
+
     fn payload() -> [u8; TS_PACKET_SIZE] {
         let mut bytes = [0u8; TS_PACKET_SIZE];
         bytes[0] = TS_SYNC_BYTE;
@@ -633,7 +637,7 @@ mod tests {
         let body = payload();
         let mut last = Released::default();
         for i in 0..count {
-            last = ingest.push(&rtp(first.wrapping_add(i), ssrc, &body), 0);
+            last = ingest.push(&rtp(first.wrapping_add(i), ssrc, &body), at(0));
         }
         last
     }
@@ -643,13 +647,13 @@ mod tests {
         let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
-        let armed = ingest.push(&rtp(5_000, SSRC_A, &body), 0);
+        let armed = ingest.push(&rtp(5_000, SSRC_A, &body), at(0));
         assert!(armed.payloads.is_empty(), "the armed probe is dropped");
-        let released = ingest.push(&rtp(5_001, SSRC_A, &body), 0);
+        let released = ingest.push(&rtp(5_001, SSRC_A, &body), at(0));
         assert_eq!(released.payloads, vec![body.to_vec()]);
         assert!(released.discontinuity, "a restart is a discontinuity");
         assert_eq!(ingest.stats().lost, 0, "the restart is not a gap");
-        ingest.push(&rtp(5_002, SSRC_A, &body), 0);
+        ingest.push(&rtp(5_002, SSRC_A, &body), at(0));
         assert_eq!(ingest.stats().lost, 0);
         assert_eq!(ingest.stats().resyncs, 1);
     }
@@ -660,11 +664,11 @@ mod tests {
         push_run(&mut ingest, 100, 11, SSRC_A);
         assert_eq!(ingest.buffer.expected(), 111);
         let body = payload();
-        let late = ingest.push(&rtp(103, SSRC_A, &body), 0);
+        let late = ingest.push(&rtp(103, SSRC_A, &body), at(0));
         assert!(late.payloads.is_empty());
         assert_eq!(ingest.stats().late, 1, "exactly the window behind is late");
         assert_eq!(ingest.stats().resyncs, 0);
-        let resynced = ingest.push(&rtp(102, SSRC_A, &body), 0);
+        let resynced = ingest.push(&rtp(102, SSRC_A, &body), at(0));
         assert_eq!(resynced.payloads, vec![body.to_vec()]);
         assert_eq!(ingest.stats().resyncs, 1, "past the window resyncs");
     }
@@ -675,7 +679,7 @@ mod tests {
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         for seq in [10u16, 20, 30] {
-            let out = ingest.push(&rtp(seq, SSRC_B, &body), 0);
+            let out = ingest.push(&rtp(seq, SSRC_B, &body), at(0));
             assert!(out.payloads.is_empty());
         }
         assert_eq!(
@@ -684,12 +688,12 @@ mod tests {
             "sequence numbers too far apart to be one run"
         );
         assert_eq!(ingest.stats().resyncs, 0);
-        let out = ingest.push(&rtp(200, SSRC_B, &body), 0);
+        let out = ingest.push(&rtp(200, SSRC_B, &body), at(0));
         assert!(out.payloads.is_empty());
-        let out = ingest.push(&rtp(201, SSRC_B, &body), 0);
+        let out = ingest.push(&rtp(201, SSRC_B, &body), at(0));
         assert!(out.payloads.is_empty());
         assert_eq!(ingest.stats().late, 5, "five held, none delivered yet");
-        let out = ingest.push(&rtp(202, SSRC_B, &body), 0);
+        let out = ingest.push(&rtp(202, SSRC_B, &body), at(0));
         assert_eq!(
             out.payloads,
             vec![body.to_vec(); 6],
@@ -738,12 +742,12 @@ mod tests {
         };
         for (seq, ssrc, body) in packets {
             waiting += 1;
-            if take(ingest.push(&rtp(*seq, *ssrc, body), 0), &mut played) {
+            if take(ingest.push(&rtp(*seq, *ssrc, body), at(0)), &mut played) {
                 waiting = 0;
             }
             played.longest_wait = played.longest_wait.max(waiting);
         }
-        take(ingest.poll(u64::MAX / 2), &mut played);
+        take(ingest.poll(at(u64::MAX / 2)), &mut played);
         ingest.reset();
         take(ingest.finish(Vec::new()), &mut played);
         played.stats = ingest.stats();
@@ -904,11 +908,14 @@ mod tests {
             if n % 7 == 3 {
                 stray_seq = stray_seq.wrapping_mul(31).wrapping_add(17);
                 delivered += ingest
-                    .push(&rtp(stray_seq, SSRC_B, &body), 0)
+                    .push(&rtp(stray_seq, SSRC_B, &body), at(0))
                     .payloads
                     .len();
             }
-            delivered += ingest.push(&rtp(100 + n, SSRC_A, &body), 0).payloads.len();
+            delivered += ingest
+                .push(&rtp(100 + n, SSRC_A, &body), at(0))
+                .payloads
+                .len();
         }
         assert_eq!(delivered, 300);
         assert_eq!(ingest.stats().resyncs, 0);
@@ -916,7 +923,7 @@ mod tests {
         let mut restarted = 0;
         for n in 0..50u16 {
             restarted += ingest
-                .push(&rtp(9_000 + n, SSRC_B, &body), 0)
+                .push(&rtp(9_000 + n, SSRC_B, &body), at(0))
                 .payloads
                 .len();
         }
@@ -933,7 +940,7 @@ mod tests {
         let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
-        ingest.push(&rtp(112, SSRC_A, &body), 0);
+        ingest.push(&rtp(112, SSRC_A, &body), at(0));
         assert!(ingest.buffer.held_len() != 0);
         ingest.reset();
         assert_eq!(ingest.source.current(), None);

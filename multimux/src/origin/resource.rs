@@ -40,6 +40,7 @@
 //! alike.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use axum::body::Body;
@@ -420,10 +421,25 @@ fn present_segment(
     let Some(seq) = seq else {
         return HlsBody::Resource(bytes);
     };
-    HlsBody::Resource(hls_runtime::server::event::present_segment(
-        trunk, seq, bytes, cache,
-    ))
+    let stored_len = bytes.len();
+    let served = hls_runtime::server::event::present_segment(trunk, seq, bytes, cache);
+    if served.len() == stored_len
+        && !trunk.events_in_segment(seq).is_empty()
+        && !EVENTS_WITHOUT_SEGMENT_START.swap(true, Ordering::Relaxed)
+    {
+        tracing::warn!(
+            segment = seq.value(),
+            "a segment's timed events were left out of the segment as served: the segment's \
+             start on the trunk's timeline is unknown (it has rolled off the segment log); \
+             logged once"
+        );
+    }
+    HlsBody::Resource(served)
 }
+
+/// Whether the "timed events left out" warning has been logged, so it is
+/// logged once and not for every request.
+static EVENTS_WITHOUT_SEGMENT_START: AtomicBool = AtomicBool::new(false);
 
 use crate::defaults::SPLICED_SEGMENTS_KEPT;
 
@@ -1112,6 +1128,9 @@ mod tests {
         let route = route_numbered_from(OFFSET);
         let trunk = route.publish_new_program(program);
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,
@@ -1303,6 +1322,9 @@ mod tests {
             .with_part_capacity(nz(8));
         let trunk = Trunk::new(config);
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
 
         seg_writer.set_time_anchor(TimeAnchor {
@@ -1330,6 +1352,15 @@ mod tests {
             media_plane::ids::SegmentSeq::new(2),
             MediaTime::from_90khz_ticks(4_000_000),
         );
+        seg_writer
+            .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from_static(b"segment"),
+                media_plane::ids::SegmentSeq::new(1),
+                std::time::Duration::from_secs(4),
+                broadcast_core::stage::Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish segment");
         trunk
     }
 
@@ -1420,6 +1451,9 @@ mod tests {
                 .with_part_capacity(nz(8)),
         );
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,
@@ -1453,6 +1487,15 @@ mod tests {
             media_plane::ids::SegmentSeq::new(2),
             MediaTime::from_90khz_ticks(4_000_000),
         );
+        seg_writer
+            .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from_static(b"segment"),
+                media_plane::ids::SegmentSeq::new(1),
+                std::time::Duration::from_secs(4),
+                broadcast_core::stage::Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish segment");
 
         let styp: [u8; 12] = [0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h'];
         let mut seg_bytes = Vec::new();
@@ -1524,6 +1567,81 @@ mod tests {
             panic!("segment expected Resource body");
         };
         assert_eq!(seg_bytes.len(), 12);
+    }
+
+    /// A segment whose events cannot be placed because the segment's start
+    /// on the trunk's timeline is unknown (the segment rolled off the segment
+    /// log and its bytes carry no track timing) is served unchanged, and the
+    /// fact is logged once rather than silently dropped.
+    #[test]
+    fn events_left_out_for_an_unknown_segment_start_are_logged_once() {
+        let nz = |n: usize| std::num::NonZeroUsize::new(n).unwrap();
+        let trunk = Trunk::new(
+            crate::source::base_trunk_config()
+                .with_timed_capacity(nz(8))
+                .with_sparse_capacity(nz(8))
+                .with_segment_capacity(nz(1))
+                .with_event_capacity(nz(8))
+                .with_part_capacity(nz(8)),
+        );
+        let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
+        let seg_writer = trunk.segment_writer().expect("segment writer");
+        let splice_bytes = test_fixtures::read("scte35/splice-insert-2002.bin");
+        let mut timeline = timed_metadata::Timeline::default();
+        let ev = timeline.push_scte35(&splice_bytes).unwrap();
+        writer.publish_event(
+            ev.clone(),
+            EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
+        );
+        seg_writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        seg_writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4_000_000));
+        for seq in 1..=2u32 {
+            seg_writer
+                .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                    Bytes::from_static(b"segment"),
+                    SegmentSeq::new(seq),
+                    std::time::Duration::from_secs(4),
+                    broadcast_core::stage::Instant::from_nanos(0),
+                    false,
+                ))
+                .expect("publish segment");
+        }
+        assert!(
+            trunk.segment(SegmentSeq::new(1)).is_none(),
+            "segment 1 rolled off the segment log"
+        );
+        assert!(
+            !trunk.events_in_segment(SegmentSeq::new(1)).is_empty(),
+            "the event is still attributed to segment 1"
+        );
+
+        let (log, _guard) = crate::source::damage_log_tests::capture();
+        let bytes = Bytes::from_static(&[
+            0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h', b'm', b'o', b'o', b'f',
+        ]);
+        let count = || {
+            log.all_lines()
+                .iter()
+                .filter(|l| l.contains("timed events were left out"))
+                .count()
+        };
+        for _ in 0..2 {
+            let body = HlsBody::Resource(bytes.clone());
+            let out = present_segment(&trunk, &spliced_segments(), Some(SegmentSeq::new(1)), body);
+            let HlsBody::Resource(served) = out else {
+                panic!("expected resource");
+            };
+            assert_eq!(served, bytes, "the bytes are served unchanged");
+        }
+        assert_eq!(
+            count(),
+            1,
+            "the warning is logged once: {:?}",
+            log.all_lines()
+        );
     }
 
     fn range_route() -> Arc<RouteHandle> {
@@ -1904,6 +2022,9 @@ mod tests {
 
         // publish a SCTE-35 event into segment 1 so inject_segment_events changes bytes
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,

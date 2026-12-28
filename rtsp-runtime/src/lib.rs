@@ -91,6 +91,8 @@
 //!
 //! # How do I...
 //!
+//! - Drive the RTSP 1.0 engine on the contract of `docs/ENGINES.md`: [`v1::Client`] and
+//!   [`v1::Server`] (`broadcast_net::connection::Connection`), `examples/v1_engine_loopback.rs`.
 //! - Run a client and a server without sockets: [`ClientSession`],
 //!   [`ServerSession`], `examples/client_server_loopback.rs`.
 //! - Pull a stream from a `DESCRIBE` answer (one `SETUP` per track, then
@@ -141,7 +143,8 @@
 //!
 //! # Modules
 //!
-//! Sessions: [`client`] (the client engine and its events), [`server`] (the
+//! Engines on the engine contract: [`v1`] ([`v1::Client`], [`v1::Server`]). Sessions they own:
+//! [`client`] (the client engine and its events), [`server`] (the
 //! server engine and its events), [`state`] (the Appendix A states),
 //! [`play`] (the pull plan), [`config`] (one configuration per role),
 //! [`limits`] (the caller's bounds).
@@ -222,6 +225,7 @@ mod test_support;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod transport;
+pub mod v1;
 #[cfg(feature = "rtsp2")]
 pub mod v2;
 

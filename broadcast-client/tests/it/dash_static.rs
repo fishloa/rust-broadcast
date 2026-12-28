@@ -2,6 +2,7 @@
 //! completion, and the delivered samples equal what `Mp4Demux` makes of the concatenated init and
 //! segments (the oracle never sees the session).
 
+use crate::support;
 use crate::support::dash_common;
 use crate::support::dash_sim;
 
@@ -368,7 +369,10 @@ fn the_event_sequence_does_not_depend_on_how_the_bodies_are_chunked() {
     ] {
         let reference = chunk_run(mpd, 65_536);
         for chunk in [1usize, 1316] {
-            assert_eq!(chunk_run(mpd, chunk), reference, "{mpd} chunk {chunk}");
+            assert!(
+                support::same_events(&chunk_run(mpd, chunk), &reference),
+                "{mpd} chunk {chunk}"
+            );
         }
     }
 }
