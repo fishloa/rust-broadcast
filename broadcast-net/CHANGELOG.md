@@ -6,6 +6,10 @@
 
 - `connection`: the engine contract of `docs/ENGINES.md` (#5315): `Connection` (one byte-stream connection a host drives: `on_data`, `on_closed`, `on_deadline`, `poll(now)`, `next_event`, `next_deadline`) and `Action<B = Vec<u8>>` (`Send`, `PauseRead`, `ResumeRead`, `Close`), `no_std` + `alloc`, with the rules and a small line-based echo engine and its loop in the module docs.
 
+### Fixed
+
+- `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` (or `IPV6_MULTICAST_ALL`) off, which defaults to on there. Before, two groups on one port were mixed: the reader of group A received group B's packets too. The option does not exist elsewhere (#4955).
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

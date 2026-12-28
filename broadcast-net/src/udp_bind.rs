@@ -181,23 +181,52 @@ fn open(
 /// behaviour for an unspecified interface); [`UdpOptions::validate`] has
 /// already refused a source of the other family or a source that is itself a
 /// group.
+///
+/// On Linux a joined socket also turns off `IP_MULTICAST_ALL` /
+/// `IPV6_MULTICAST_ALL`, which default to on there: with it on, a socket bound
+/// to a port receives every group joined anywhere on the host, so two groups
+/// on one port mix (#4955). Elsewhere the option does not exist.
 fn join_group(socket: &Socket, join: &MulticastJoin) -> io::Result<()> {
     let interface = &join.interface;
     match (join.group, join.source) {
-        (IpAddr::V4(group), None) => socket.join_multicast_v4(&group, &interface.ipv4()),
+        (IpAddr::V4(group), None) => {
+            socket.join_multicast_v4(&group, &interface.ipv4())?;
+            without_multicast_all(socket, true)
+        }
         (IpAddr::V4(group), Some(IpAddr::V4(source))) => {
-            socket.join_ssm_v4(&source, &group, &interface.ipv4())
+            socket.join_ssm_v4(&source, &group, &interface.ipv4())?;
+            without_multicast_all(socket, true)
         }
         (IpAddr::V6(_), Some(_)) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "source-specific IPv6 multicast joins are not supported; set the join's source to none",
         )),
-        (IpAddr::V6(group), None) => socket.join_multicast_v6(&group, interface.ipv6_index()),
+        (IpAddr::V6(group), None) => {
+            socket.join_multicast_v6(&group, interface.ipv6_index())?;
+            without_multicast_all(socket, false)
+        }
         (IpAddr::V4(_), Some(IpAddr::V6(_))) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             JoinMismatch::SourceFamily.reason(),
         )),
     }
+}
+
+/// Turns `IP_MULTICAST_ALL` (IPv4) or `IPV6_MULTICAST_ALL` (IPv6) off on a
+/// socket that has just joined a group, where the OS has the option (Linux);
+/// elsewhere this is a no-op. See [`join_group`].
+#[cfg(target_os = "linux")]
+fn without_multicast_all(socket: &Socket, ipv4: bool) -> io::Result<()> {
+    if ipv4 {
+        socket.set_multicast_all_v4(false)
+    } else {
+        socket.set_multicast_all_v6(false)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn without_multicast_all(_socket: &Socket, _ipv4: bool) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
