@@ -85,14 +85,21 @@ fn main() {
             break;
         }
     }
-    assert!(client.is_publishing(), "the client publishes through the server");
+    assert!(
+        client.is_publishing(),
+        "the client publishes through the server"
+    );
     println!("publishing: {}", client.is_publishing());
 
     client
         .send_audio(Timestamp::from_millis(40), &[0xAF, 0x01, 0x11, 0x22], NOW)
         .expect("audio");
     client
-        .send_video(Timestamp::from_millis(40), &[0x17, 0x01, 0, 0, 0, 0x33, 0x44], NOW)
+        .send_video(
+            Timestamp::from_millis(40),
+            &[0x17, 0x01, 0, 0, 0, 0x33, 0x44],
+            NOW,
+        )
         .expect("video");
     let mut from_client = Vec::new();
     drain_client(&mut client, &mut from_client);

@@ -59,11 +59,7 @@ impl Client {
     ///
     /// # Errors
     /// [`Error::InvalidLimits`] when a field of the config's limits is zero.
-    pub fn new(
-        config: RtspClientConfig,
-        timings: Timings,
-        bounds: Bounds,
-    ) -> Result<Self, Error> {
+    pub fn new(config: RtspClientConfig, timings: Timings, bounds: Bounds) -> Result<Self, Error> {
         Ok(Self {
             session: ClientSession::new(config)?,
             outbox: Outbox::new(),

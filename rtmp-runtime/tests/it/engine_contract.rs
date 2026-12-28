@@ -110,21 +110,26 @@ fn a_client_engine_publishes_through_a_server_engine() {
         .filter(|(side, _)| side == "client")
         .map(|(_, event)| event)
         .collect();
-    assert!(client_events.iter().any(|event| matches!(
-        event,
-        Event::Client(ClientEvent::Connected { .. })
-    )));
-    assert!(client_events
-        .iter()
-        .any(|event| matches!(event, Event::Client(ClientEvent::Publishing))));
+    assert!(
+        client_events
+            .iter()
+            .any(|event| matches!(event, Event::Client(ClientEvent::Connected { .. })))
+    );
+    assert!(
+        client_events
+            .iter()
+            .any(|event| matches!(event, Event::Client(ClientEvent::Publishing)))
+    );
     let server_events: Vec<&Event> = log
         .iter()
         .filter(|(side, _)| side == "server")
         .map(|(_, event)| event)
         .collect();
-    assert!(server_events
-        .iter()
-        .any(|event| matches!(event, Event::Server(ServerEvent::Publish { .. }))));
+    assert!(
+        server_events
+            .iter()
+            .any(|event| matches!(event, Event::Server(ServerEvent::Publish { .. })))
+    );
 }
 
 #[test]
@@ -150,7 +155,12 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
 
     let mut from_client = present_client.start();
     let mut engine_client_out = Vec::new();
-    drain(&mut engine_client, now, &mut engine_client_out, &mut Vec::new());
+    drain(
+        &mut engine_client,
+        now,
+        &mut engine_client_out,
+        &mut Vec::new(),
+    );
     assert_eq!(engine_client_out, from_client, "C0+C1");
 
     let mut engine_server_out = Vec::new();
@@ -158,12 +168,22 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
         let (reply, _) = present_server.handle_data(&from_client).unwrap();
         engine_server.on_data(&from_client, now).unwrap();
         engine_server_out.clear();
-        drain(&mut engine_server, now, &mut engine_server_out, &mut Vec::new());
+        drain(
+            &mut engine_server,
+            now,
+            &mut engine_server_out,
+            &mut Vec::new(),
+        );
         assert_eq!(engine_server_out, reply, "server reply");
         let (next, _) = present_client.handle_data(&engine_server_out).unwrap();
         engine_client.on_data(&engine_server_out, now).unwrap();
         engine_client_out.clear();
-        drain(&mut engine_client, now, &mut engine_client_out, &mut Vec::new());
+        drain(
+            &mut engine_client,
+            now,
+            &mut engine_client_out,
+            &mut Vec::new(),
+        );
         assert_eq!(engine_client_out, next, "client reply");
         from_client = next;
         if present_client.is_publishing() {
@@ -173,7 +193,10 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
     assert!(engine_client.is_publishing());
     assert!(present_client.is_publishing());
 
-    for (timestamp, payload) in [(40u32, vec![0xAF, 0x01, 0x11, 0x22]), (80, vec![0x17, 0x01, 0, 0, 0, 0x33])] {
+    for (timestamp, payload) in [
+        (40u32, vec![0xAF, 0x01, 0x11, 0x22]),
+        (80, vec![0x17, 0x01, 0, 0, 0, 0x33]),
+    ] {
         let ts = Timestamp::from_millis(timestamp);
         let expected = if payload[0] == 0x17 {
             present_client.send_video(ts, &payload).unwrap()
@@ -186,7 +209,12 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
         } else {
             engine_client.send_audio(ts, &payload, now).unwrap();
         }
-        drain(&mut engine_client, now, &mut engine_client_out, &mut Vec::new());
+        drain(
+            &mut engine_client,
+            now,
+            &mut engine_client_out,
+            &mut Vec::new(),
+        );
         assert_eq!(engine_client_out, expected, "media bytes");
     }
 
@@ -194,7 +222,12 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
     let expected = present_client.send_metadata(&metadata).unwrap();
     engine_client.send_metadata(&metadata, now).unwrap();
     engine_client_out.clear();
-    drain(&mut engine_client, now, &mut engine_client_out, &mut Vec::new());
+    drain(
+        &mut engine_client,
+        now,
+        &mut engine_client_out,
+        &mut Vec::new(),
+    );
     assert_eq!(engine_client_out, expected, "metadata bytes");
 }
 
@@ -241,7 +274,8 @@ fn queued_bytes_over_the_bound_refuse_media_but_not_answers() {
     cfg.app = "live".into();
     cfg.stream_key = "key".into();
     cfg.tc_url = Some("rtmp://example.test:1935/live".into());
-    let small_bound = Bounds::for_profile(broadcast_core::Profile::Server).with_max_queued_bytes(32);
+    let small_bound =
+        Bounds::for_profile(broadcast_core::Profile::Server).with_max_queued_bytes(32);
     let mut client = Client::new(
         cfg,
         Timings::for_profile(broadcast_core::Profile::Server),
@@ -265,7 +299,10 @@ fn queued_bytes_over_the_bound_refuse_media_but_not_answers() {
             break;
         }
     }
-    assert!(client.is_publishing(), "the small bound must not block the publish answers");
+    assert!(
+        client.is_publishing(),
+        "the small bound must not block the publish answers"
+    );
     // Empty the queue first: the publish answers already went out.
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
@@ -273,7 +310,10 @@ fn queued_bytes_over_the_bound_refuse_media_but_not_answers() {
     let error = client
         .send_video(Timestamp::from_millis(0), &[0x17; 200], now)
         .unwrap_err();
-    assert!(matches!(error, EngineError::QueueFull { limit: 32 }), "{error:?}");
+    assert!(
+        matches!(error, EngineError::QueueFull { limit: 32 }),
+        "{error:?}"
+    );
     // A few bytes fit.
     client
         .send_audio(Timestamp::from_millis(0), &[0xAF, 0x01], now)
@@ -311,11 +351,18 @@ fn a_silent_peer_ends_with_timeout_read() {
     assert_eq!(deadline, at(500), "the read idle deadline");
     client.on_data(&[], at(100)).unwrap();
     let deadline = client.next_deadline().expect("a deadline");
-    assert_eq!(deadline, at(600), "an empty input is a sign of the peer? no: rearm");
+    assert_eq!(
+        deadline,
+        at(600),
+        "an empty input is a sign of the peer? no: rearm"
+    );
     client.on_deadline(at(599));
     drain(&mut client, at(599), &mut out, &mut events);
     assert!(events.is_empty(), "not yet");
     client.on_deadline(at(600));
     drain(&mut client, at(600), &mut out, &mut events);
-    assert!(matches!(events.last(), Some(Event::Disconnected(Reason::Timeout { what: "read" }))));
+    assert!(matches!(
+        events.last(),
+        Some(Event::Disconnected(Reason::Timeout { what: "read" }))
+    ));
 }

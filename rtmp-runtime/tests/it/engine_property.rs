@@ -51,7 +51,11 @@ fn scripted_server_bytes() -> Vec<u8> {
     out
 }
 
-fn rtmp_client_events_and_bytes(input: &[u8], chunk: usize, now: Instant) -> (Vec<String>, Vec<u8>) {
+fn rtmp_client_events_and_bytes(
+    input: &[u8],
+    chunk: usize,
+    now: Instant,
+) -> (Vec<String>, Vec<u8>) {
     let mut client = rtmp_client();
     client.on_connected(now).unwrap();
     let mut sent = Vec::new();
@@ -82,9 +86,17 @@ fn rtmp_client_events_and_bytes(input: &[u8], chunk: usize, now: Instant) -> (Ve
 #[test]
 fn the_client_events_and_sent_bytes_do_not_depend_on_the_cut() {
     let input = scripted_server_bytes();
-    assert!(input.len() > 200, "the script has server bytes: {}", input.len());
+    assert!(
+        input.len() > 200,
+        "the script has server bytes: {}",
+        input.len()
+    );
     let whole = rtmp_client_events_and_bytes(&input, input.len(), at(0));
-    assert!(whole.0.iter().any(|name| name == "connected"), "{:?}", whole.0);
+    assert!(
+        whole.0.iter().any(|name| name == "connected"),
+        "{:?}",
+        whole.0
+    );
     for chunk in [1usize, 2, 3, 5, 7, 13, 64, 129, 1024] {
         let piece = rtmp_client_events_and_bytes(&input, chunk, at(0));
         assert_eq!(piece.0, whole.0, "events with chunk {chunk}");
@@ -119,13 +131,20 @@ fn scripted_client_bytes() -> Vec<u8> {
     assert!(client.is_publishing(), "the script publishes");
     // One more audio message, so the server sees media after publish.
     let audio = client
-        .send_audio(rtmp_runtime::ids::Timestamp::from_millis(40), &[0xAF, 0x01, 0x11, 0x22])
+        .send_audio(
+            rtmp_runtime::ids::Timestamp::from_millis(40),
+            &[0xAF, 0x01, 0x11, 0x22],
+        )
         .unwrap();
     script.extend_from_slice(&audio);
     script
 }
 
-fn rtmp_server_events_and_bytes(input: &[u8], chunk: usize, now: Instant) -> (Vec<String>, Vec<u8>) {
+fn rtmp_server_events_and_bytes(
+    input: &[u8],
+    chunk: usize,
+    now: Instant,
+) -> (Vec<String>, Vec<u8>) {
     let mut server = Server::new(crate::support::server_config(), timings(), bounds());
     server.on_connected(now).unwrap();
     let mut sent = Vec::new();
@@ -152,9 +171,17 @@ fn rtmp_server_events_and_bytes(input: &[u8], chunk: usize, now: Instant) -> (Ve
 #[test]
 fn the_server_events_and_sent_bytes_do_not_depend_on_the_cut() {
     let input = scripted_client_bytes();
-    assert!(input.len() > 1000, "the script has client bytes: {}", input.len());
+    assert!(
+        input.len() > 1000,
+        "the script has client bytes: {}",
+        input.len()
+    );
     let whole = rtmp_server_events_and_bytes(&input, input.len(), at(0));
-    assert!(whole.0.iter().any(|name| name == "publish"), "{:?}", whole.0);
+    assert!(
+        whole.0.iter().any(|name| name == "publish"),
+        "{:?}",
+        whole.0
+    );
     for chunk in [1usize, 2, 3, 5, 7, 13, 64, 129, 1024] {
         let piece = rtmp_server_events_and_bytes(&input, chunk, at(0));
         assert_eq!(piece.0, whole.0, "events with chunk {chunk}");

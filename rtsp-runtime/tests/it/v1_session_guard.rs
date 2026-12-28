@@ -25,7 +25,8 @@ fn the_present_client_session_keeps_its_shape() {
     let _: fn(&mut ClientSession, &[u8]) -> HandleOutcome = ClientSession::handle_data;
     let _: fn(&ClientSession) -> Option<broadcast_core::stage::Instant> =
         ClientSession::next_deadline;
-    let _: fn(&mut ClientSession, broadcast_core::stage::Instant) -> Option<Vec<u8>> = |c, now| c.on_deadline(now).ok().flatten();
+    let _: fn(&mut ClientSession, broadcast_core::stage::Instant) -> Option<Vec<u8>> =
+        |c, now| c.on_deadline(now).ok().flatten();
 }
 
 #[test]
@@ -47,9 +48,11 @@ fn the_present_options_transcript_is_unchanged() {
     assert!(req.starts_with(b"OPTIONS rtsp://example.test/stream RTSP/1.0\r\n"));
     let (resp, events) = server.handle_request(&req).expect("server");
     assert!(resp.starts_with(b"RTSP/1.0 200 OK\r\n"));
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, ServerEvent::RequestAccepted { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ServerEvent::RequestAccepted { .. }))
+    );
     let back = client.handle_data_strict(&resp).expect("client");
     assert!(matches!(
         &back[0],

@@ -3,9 +3,9 @@
 //! closed state, damage policy). This pins the public surface a host of the present API relies
 //! on, so a change of behaviour there shows up here as well as in the golden transcripts.
 
+use rtmp_runtime::RtmpError;
 use rtmp_runtime::client::{ClientEvent, ClientSession, RtmpClientConfig};
 use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerSession};
-use rtmp_runtime::RtmpError;
 
 type ClientHandled = Result<(Vec<u8>, Vec<ClientEvent>), RtmpError>;
 type ServerHandled = Result<(Vec<u8>, Vec<ServerEvent>), RtmpError>;
@@ -57,9 +57,16 @@ fn the_present_publish_transcript_is_unchanged() {
     assert!(client.is_publishing(), "the present client still publishes");
     assert!(reply_bytes > 0, "the present server still answers");
     let audio = client
-        .send_audio(rtmp_runtime::ids::Timestamp::from_millis(40), &[0xAF, 0x01, 0x11, 0x22])
+        .send_audio(
+            rtmp_runtime::ids::Timestamp::from_millis(40),
+            &[0xAF, 0x01, 0x11, 0x22],
+        )
         .expect("audio");
     assert!(!audio.is_empty());
     let (_, events) = server.handle_data(&audio).expect("server");
-    assert!(events.iter().any(|e| matches!(e, ServerEvent::Media { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ServerEvent::Media { .. }))
+    );
 }

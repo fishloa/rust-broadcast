@@ -68,19 +68,23 @@ async fn the_new_client_plays_from_mediamtx() {
         ),
     )
     .unwrap();
-    let quiet: &mut dyn FnMut(&mut std::process::Command) = &mut |command: &mut std::process::Command| {
-        command
-            .current_dir(&*dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-    };
+    let quiet: &mut dyn FnMut(&mut std::process::Command) =
+        &mut |command: &mut std::process::Command| {
+            command
+                .current_dir(&*dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        };
     let mut server = std::process::Command::new(&mediamtx);
     server.arg(&config);
     quiet(&mut server);
     let _server: KillOnDrop = spawn_group(&mut server).unwrap();
     let started = std::time::Instant::now();
-    while tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_err()
+    {
         assert!(started.elapsed() < HANG_GUARD, "mediamtx listens");
         tokio::time::sleep(TICK).await;
     }
@@ -141,7 +145,9 @@ async fn the_new_client_plays_from_mediamtx() {
     }
     assert!(!setups.is_empty(), "the SDP has a track");
     let setup = setups[0].clone();
-    let setup_id = client.setup(&setup.control, &setup.transport, clock.now()).unwrap();
+    let setup_id = client
+        .setup(&setup.control, &setup.transport, clock.now())
+        .unwrap();
     let answer = guarded(until_answer(&mut client, &mut io, &clock, setup_id)).await;
     assert_eq!(answer.code, 200, "SETUP answer: {answer:?}");
     let _ = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
@@ -186,9 +192,15 @@ async fn until_answer(
         code: 0,
         body: Vec::new(),
     };
-    let mut stop = |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
+    let mut stop =
+        |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
     let _ = drive(client, io, clock, &mut stop, |event| {
-        if let Event::Response { request, status, body, .. } = event
+        if let Event::Response {
+            request,
+            status,
+            body,
+            ..
+        } = event
             && request == id
         {
             answer = Answer {

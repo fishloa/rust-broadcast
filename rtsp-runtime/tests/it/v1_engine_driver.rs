@@ -25,9 +25,7 @@ impl Clock {
     }
 
     pub fn now(&self) -> Instant {
-        Instant::from_micros(
-            u64::try_from(self.epoch.elapsed().as_micros()).unwrap_or(u64::MAX),
-        )
+        Instant::from_micros(u64::try_from(self.epoch.elapsed().as_micros()).unwrap_or(u64::MAX))
     }
 
     pub fn at(&self, at: Instant) -> tokio::time::Instant {

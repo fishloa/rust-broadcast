@@ -4,8 +4,8 @@
 
 #![cfg(feature = "tokio")]
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use broadcast_core::Profile;
@@ -84,17 +84,31 @@ async fn the_new_client_publishes_to_the_present_async_server() {
     let clock = Clock::new();
     let mut client = engine_client("live", "key");
     client.on_connected(clock.now()).unwrap();
-    let mut stop_when_publishing = |event: &Event| {
-        matches!(event, Event::Client(ClientEvent::Publishing))
-    };
-    guarded(drive(&mut client, &mut io, &clock, &mut stop_when_publishing, |_| {})).await;
+    let mut stop_when_publishing =
+        |event: &Event| matches!(event, Event::Client(ClientEvent::Publishing));
+    guarded(drive(
+        &mut client,
+        &mut io,
+        &clock,
+        &mut stop_when_publishing,
+        |_| {},
+    ))
+    .await;
     assert!(client.is_publishing(), "the new client reached Publishing");
 
     client
-        .send_audio(Timestamp::from_millis(40), &[0xAF, 0x01, 0x11, 0x22], clock.now())
+        .send_audio(
+            Timestamp::from_millis(40),
+            &[0xAF, 0x01, 0x11, 0x22],
+            clock.now(),
+        )
         .unwrap();
     client
-        .send_video(Timestamp::from_millis(40), &[0x17, 0x01, 0, 0, 0, 0x33, 0x44], clock.now())
+        .send_video(
+            Timestamp::from_millis(40),
+            &[0x17, 0x01, 0, 0, 0, 0x33, 0x44],
+            clock.now(),
+        )
         .unwrap();
     let mut stop_on_end = |event: &Event| matches!(event, Event::Disconnected(_));
     // The server task stops at two media events; the client driver would wait for the close,
@@ -113,7 +127,10 @@ async fn the_new_client_publishes_to_the_present_async_server() {
     })
     .await;
     guarded(server_task).await.unwrap();
-    assert!(published.load(Ordering::SeqCst), "the async server saw publish");
+    assert!(
+        published.load(Ordering::SeqCst),
+        "the async server saw publish"
+    );
     assert!(
         seen.load(Ordering::SeqCst) >= 2,
         "the async server saw the media: {}",
@@ -157,13 +174,18 @@ async fn the_present_async_client_publishes_to_the_new_server() {
     config.session.app = "live".into();
     config.session.stream_key = "key".into();
     let mut client = AsyncRtmpClient::from_stream(client_io, config);
-    guarded(client.publish()).await.expect("the present client publishes");
+    guarded(client.publish())
+        .await
+        .expect("the present client publishes");
     guarded(client.send_audio(Timestamp::from_millis(40), &[0xAF, 0x01, 0x11, 0x22]))
         .await
         .expect("audio");
-    guarded(client.send_video(Timestamp::from_millis(40), &[0x17, 0x01, 0, 0, 0, 0x33, 0x44]))
-        .await
-        .expect("video");
+    guarded(client.send_video(
+        Timestamp::from_millis(40),
+        &[0x17, 0x01, 0, 0, 0, 0x33, 0x44],
+    ))
+    .await
+    .expect("video");
     // The present client is idle in `publish` state; let the server read the media, then stop
     // it by closing the client stream.
     let wait = async {
@@ -236,7 +258,11 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
     // The first media event carries the FLV file header (9 bytes) and PreviousTagSize0 (4).
     assert_eq!(sent_media.len(), 13 + expected.len(), "media length");
     assert_eq!(&sent_media[..13], &flv[..13], "FLV file header");
-    assert_eq!(&sent_media[13..], &expected[..], "FLV tags are the fixture's");
+    assert_eq!(
+        &sent_media[13..],
+        &expected[..],
+        "FLV tags are the fixture's"
+    );
 }
 
 struct FlvTag {
@@ -251,7 +277,9 @@ fn flv_tags(flv: &[u8]) -> Vec<FlvTag> {
     let mut at = 9 + 4;
     while at + 11 <= flv.len() {
         let kind = flv[at];
-        let size = usize::from(flv[at + 1]) << 16 | usize::from(flv[at + 2]) << 8 | usize::from(flv[at + 3]);
+        let size = usize::from(flv[at + 1]) << 16
+            | usize::from(flv[at + 2]) << 8
+            | usize::from(flv[at + 3]);
         let timestamp = u32::from_be_bytes([flv[at + 7], flv[at + 4], flv[at + 5], flv[at + 6]]);
         let body = flv[at + 11..at + 11 + size].to_vec();
         let raw = flv[at..at + 11 + size + 4].to_vec();

@@ -37,7 +37,9 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
     ) {
         return;
     }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
     let port = listener.local_addr().expect("addr").port();
 
     let mut ffmpeg_cmd = std::process::Command::new(test_fixtures::process::tool("ffmpeg"));
@@ -69,11 +71,7 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
     let (stream, _peer) = guarded(listener.accept()).await.expect("accept");
     let mut io = stream;
     let clock = Clock::new();
-    let mut server = Server::new(
-        crate::support::server_config(),
-        timings(),
-        bounds(),
-    );
+    let mut server = Server::new(crate::support::server_config(), timings(), bounds());
     server.on_connected(clock.now()).unwrap();
     let audio = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let video = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -91,7 +89,11 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
                 p.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             Event::Server(ServerEvent::Media { flv }) => {
-                let skip = if flv.starts_with(b"FLV") { FLV_FILE_HEADER_LEN } else { 0 };
+                let skip = if flv.starts_with(b"FLV") {
+                    FLV_FILE_HEADER_LEN
+                } else {
+                    0
+                };
                 match flv.get(skip) {
                     Some(&TAG_AUDIO) => {
                         a.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -109,9 +111,18 @@ async fn ffmpeg_publishes_to_the_new_server_engine() {
     if ffmpeg.0.try_wait().ok().flatten().is_none() {
         ffmpeg.kill_group();
     }
-    assert!(published.load(std::sync::atomic::Ordering::SeqCst) > 0, "publish seen");
-    assert!(audio.load(std::sync::atomic::Ordering::SeqCst) > 0, "audio seen");
-    assert!(video.load(std::sync::atomic::Ordering::SeqCst) > 0, "video seen");
+    assert!(
+        published.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "publish seen"
+    );
+    assert!(
+        audio.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "audio seen"
+    );
+    assert!(
+        video.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "video seen"
+    );
     let _ = Reason::Closed;
     let _ = ffmpeg.0.wait();
 }

@@ -1,9 +1,9 @@
 //! The RTSP 1.0 server engine on the engine contract: [`Server`] owns a [`ServerSession`] and
 //! drives it through [`Connection`].
 
-use bytes::{Buf, BytesMut};
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
+use bytes::{Buf, BytesMut};
 
 use super::{Disconnect, EngineError, Event, Outbox, Timings, arm};
 use crate::error::Error;
@@ -140,9 +140,7 @@ impl Server {
                     });
                     len
                 }
-                Step::Message {
-                    consumed: len, ..
-                } => {
+                Step::Message { consumed: len, .. } => {
                     let message = self.backlog.split_to(len);
                     match self.session.handle_request(&message) {
                         Ok((reply, events)) => {
@@ -206,9 +204,7 @@ impl Connection for Server {
             return;
         }
         if self.handshake_due.is_some_and(|due| now >= due) {
-            self.end(Disconnect::Timeout {
-                what: "handshake",
-            });
+            self.end(Disconnect::Timeout { what: "handshake" });
             return;
         }
         if self.idle_due.is_some_and(|due| now >= due) {

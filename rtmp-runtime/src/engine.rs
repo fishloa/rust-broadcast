@@ -378,9 +378,7 @@ impl Timers {
         if self.handshake_due.is_some_and(|due| now >= due) {
             self.handshake_due = None;
             self.idle_due = None;
-            outbox.end(Reason::Timeout {
-                what: "handshake",
-            });
+            outbox.end(Reason::Timeout { what: "handshake" });
             return true;
         }
         if self.idle_due.is_some_and(|due| now >= due) {

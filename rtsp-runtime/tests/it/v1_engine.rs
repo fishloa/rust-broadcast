@@ -4,7 +4,7 @@
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 use rtsp_runtime::v1::{Bounds, Client, Disconnect, EngineError, Event, Server, Timings};
-use rtsp_runtime::{ServerSession, SessionState, SessionIdSource, Transport, TransportSpec};
+use rtsp_runtime::{ServerSession, SessionIdSource, SessionState, Transport, TransportSpec};
 use std::time::Duration;
 
 use crate::support;
@@ -66,20 +66,14 @@ fn drain<C: Connection>(
 #[test]
 fn the_engine_bytes_equal_the_present_sessions() {
     let now = at(0);
-    let mut engine_client = Client::new(
-        support::client_config(),
-        timings(),
-        bounds(),
-    )
-    .unwrap();
+    let mut engine_client = Client::new(support::client_config(), timings(), bounds()).unwrap();
     let mut engine_server = server();
     engine_client.on_connected(now).unwrap();
     engine_server.on_connected(now).unwrap();
 
     let mut present_client = crate::support::session();
     let mut present_server = ServerSession::new(
-        support::server_config()
-            .with_session_ids(SessionIdSource::counter(0xABCD)),
+        support::server_config().with_session_ids(SessionIdSource::counter(0xABCD)),
     )
     .unwrap();
 
@@ -101,7 +95,9 @@ fn the_engine_bytes_equal_the_present_sessions() {
     present_client.handle_data_strict(&server_out).unwrap();
     assert!(after_response.is_empty());
     let response = events.iter().find_map(|event| match event {
-        Event::Response { request, status, .. } => Some((*request, status.code())),
+        Event::Response {
+            request, status, ..
+        } => Some((*request, status.code())),
         _ => None,
     });
     assert_eq!(response, Some((id, 200)), "the answer names the request");
@@ -161,7 +157,10 @@ fn the_engine_bytes_equal_the_present_sessions() {
         Some(Event::Media { channel: 0, data }) if data.as_ref() == rtp
     ));
     let present = present_client.handle_data_strict(&wire).unwrap();
-    assert!(matches!(&present[0], rtsp_runtime::ClientEvent::MediaData { channel: 0, .. }));
+    assert!(matches!(
+        &present[0],
+        rtsp_runtime::ClientEvent::MediaData { channel: 0, .. }
+    ));
 }
 
 #[test]
@@ -209,7 +208,10 @@ fn a_disconnected_connection_tells_once_and_closes_last() {
     let mut events = Vec::new();
     let closed = drain(&mut client, now, &mut out, &mut events);
     assert!(closed, "Close comes after the last event");
-    assert!(matches!(events.first(), Some(Event::Disconnected(Disconnect::Closed))));
+    assert!(matches!(
+        events.first(),
+        Some(Event::Disconnected(Disconnect::Closed))
+    ));
     assert_eq!(events.len(), 1);
     assert!(client.on_data(b"x", now).is_err());
     assert!(client.poll(now).is_none());
@@ -243,7 +245,10 @@ fn a_frame_over_the_bound_is_refused_and_polling_frees_it() {
     let mut client = Client::new(support::client_config(), timings(), small).unwrap();
     client.on_connected(now).unwrap();
     let error = client.send_frame(0, &[0x80; 64]).unwrap_err();
-    assert!(matches!(error, EngineError::QueueFull { limit: 16 }), "{error:?}");
+    assert!(
+        matches!(error, EngineError::QueueFull { limit: 16 }),
+        "{error:?}"
+    );
     client.send_frame(0, &[0x80; 4]).unwrap();
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());

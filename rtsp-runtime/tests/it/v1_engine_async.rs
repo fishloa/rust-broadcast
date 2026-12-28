@@ -10,8 +10,8 @@ use std::time::Duration;
 use broadcast_core::Profile;
 use rtsp_runtime::v1::{Bounds, Client, Event, Server, Timings};
 use rtsp_runtime::{
-    AsyncRtspClient, AsyncRtspServer, ClientEvent, Method, ServerEvent,
-    SessionIdSource, SessionState, Transport, TransportSpec,
+    AsyncRtspClient, AsyncRtspServer, ClientEvent, Method, ServerEvent, SessionIdSource,
+    SessionState, Transport, TransportSpec,
 };
 
 use crate::v1_engine_driver::{Clock, drive, guarded};
@@ -44,7 +44,11 @@ async fn the_new_client_plays_from_the_present_async_server() {
     let server_task = tokio::spawn(async move {
         let mut accepted = Vec::new();
         for _ in 0..3 {
-            let events = srv.next_request().await.expect("next_request").expect("a request");
+            let events = srv
+                .next_request()
+                .await
+                .expect("next_request")
+                .expect("a request");
             for event in events {
                 if let ServerEvent::RequestAccepted { method, .. } = event {
                     accepted.push(method);
@@ -56,14 +60,16 @@ async fn the_new_client_plays_from_the_present_async_server() {
 
     let mut io = client_io;
     let clock = Clock::new();
-    let mut client =
-        Client::new(crate::support::client_config(), timings(), bounds()).unwrap();
+    let mut client = Client::new(crate::support::client_config(), timings(), bounds()).unwrap();
     client.on_connected(clock.now()).unwrap();
 
     // OPTIONS
     let id = client.options(URI, clock.now()).unwrap();
     let answers = guarded(wait_response(&mut client, &mut io, &clock, id)).await;
-    assert!(answers.contains(&(id, 200)), "OPTIONS answered: {answers:?}");
+    assert!(
+        answers.contains(&(id, 200)),
+        "OPTIONS answered: {answers:?}"
+    );
     // SETUP
     let id = client.setup(URI, &transport(), clock.now()).unwrap();
     let answers = guarded(wait_response(&mut client, &mut io, &clock, id)).await;
@@ -76,10 +82,7 @@ async fn the_new_client_plays_from_the_present_async_server() {
     assert_eq!(client.state(), SessionState::Playing);
 
     let (accepted, state) = guarded(server_task).await.unwrap();
-    assert_eq!(
-        accepted,
-        vec![Method::Options, Method::Setup, Method::Play]
-    );
+    assert_eq!(accepted, vec![Method::Options, Method::Setup, Method::Play]);
     assert_eq!(state, SessionState::Playing);
 }
 
@@ -91,11 +94,13 @@ async fn wait_response(
     id: rtsp_runtime::v1::RequestId,
 ) -> Vec<(rtsp_runtime::v1::RequestId, u16)> {
     let mut answers = Vec::new();
-    let mut stop = |event: &Event| {
-        matches!(event, Event::Response { request, .. } if *request == id)
-    };
+    let mut stop =
+        |event: &Event| matches!(event, Event::Response { request, .. } if *request == id);
     let _ = guarded(drive(client, io, clock, &mut stop, |event| {
-        if let Event::Response { request, status, .. } = event {
+        if let Event::Response {
+            request, status, ..
+        } = event
+        {
             answers.push((request, status.code()));
         }
     }))
@@ -145,7 +150,10 @@ async fn the_present_async_client_plays_from_the_new_server() {
     let ev = guarded(client.play(URI)).await.unwrap();
     assert!(matches!(ev, ClientEvent::Response { status, .. } if status.code() == 200));
     assert_eq!(client.state(), SessionState::Playing);
-    assert!(accepted.load(Ordering::SeqCst), "the new server accepted requests");
+    assert!(
+        accepted.load(Ordering::SeqCst),
+        "the new server accepted requests"
+    );
     drop(client);
     server_task.abort();
 }
