@@ -365,6 +365,15 @@ impl ClientSession {
         self.next_cseq
     }
 
+    /// The `CSeq`s of the requests still waiting for an answer, in ascending order. The engine of
+    /// [`crate::v1`] reads it around [`handle_data`](Self::handle_data) to tell which request
+    /// changed its `CSeq` (a `401` retry): the one gone is the request, the one new is its retry.
+    pub(crate) fn pending_cseqs(&self) -> Vec<u32> {
+        let mut cseqs: Vec<u32> = self.pending.keys().copied().collect();
+        cseqs.sort_unstable();
+        cseqs
+    }
+
     fn record_session_warning(&mut self, w: String) {
         self.session_warning_total += 1;
         if self.session_warnings.len() >= self.limits.max_session_warnings {

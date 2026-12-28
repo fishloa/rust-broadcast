@@ -222,6 +222,7 @@ mod test_support;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod transport;
+pub mod v1;
 #[cfg(feature = "rtsp2")]
 pub mod v2;
 
