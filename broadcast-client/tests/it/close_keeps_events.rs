@@ -54,7 +54,10 @@ fn assert_kept(source: &str, scenario: impl Fn(bool) -> Vec<Event>) {
         "{source}: the scenario owes the host nothing: {owed:?}"
     );
     let kept = scenario(true);
-    assert_eq!(kept, owed, "{source}: close dropped what was owed");
+    assert!(
+        support::same_events(&kept, &owed),
+        "{source}: close dropped what was owed"
+    );
 }
 
 fn fatal_count(events: &[Event]) -> usize {
@@ -145,7 +148,7 @@ fn a_refused_damage_report_keeps_its_events_in_order_and_ends_in_one_fatal_error
     let damaged = damaged_ts();
     let owed = ts_http(config(), &damaged, false);
     let kept = ts_http(config(), &damaged, true);
-    assert_eq!(kept, owed);
+    assert!(support::same_events(&kept, &owed));
     assert_eq!(fatal_count(&kept), 1, "{kept:?}");
     assert!(matches!(
         kept.last(),
@@ -303,7 +306,7 @@ fn a_fatal_error_stays_the_last_event_and_comes_once() {
     let owed = scenario(false);
     let kept = scenario(true);
     assert_eq!(fatal_count(&owed), 1, "{owed:?}");
-    assert_eq!(kept, owed);
+    assert!(support::same_events(&kept, &owed));
     assert!(matches!(
         kept.last(),
         Some(Event::Error { fatal: true, .. })
@@ -340,5 +343,5 @@ fn nothing_new_follows_a_close() {
     }
     let owed = drain(&mut session);
     let again = ts_http(test_harness::client::config(), &bytes[..head.len()], false);
-    assert_eq!(owed, again);
+    assert!(support::same_events(&owed, &again));
 }

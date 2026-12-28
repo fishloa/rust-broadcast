@@ -56,7 +56,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
         match self {
             Self::Hls(s) => s.poll(now, auth),
             Self::Dash(s) => s.poll(now, auth),
@@ -69,7 +69,7 @@ impl Adaptive {
         conn: ConnId,
         status: StatusCode,
         headers: &HeaderMap,
-        now: u64,
+        now: Instant,
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
@@ -80,7 +80,13 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: u64, auth: &mut AuthState) {
+    pub(crate) fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        auth: &mut AuthState,
+    ) {
         match self {
             Self::Hls(s) => s.on_data(conn, bytes, now, auth),
             Self::Dash(s) => s.on_data(conn, bytes, now, auth),
@@ -92,7 +98,7 @@ impl Adaptive {
         &mut self,
         conn: ConnId,
         error: Option<&TransportError>,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) {
         match self {
@@ -102,7 +108,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
         match self {
             Self::Hls(s) => s.resume(now, auth),
             Self::Dash(s) => s.resume(now, auth),
@@ -110,7 +116,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn reconnect(&mut self, now: u64, auth: &mut AuthState) {
+    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
         match self {
             Self::Hls(s) => s.reconnect(now, auth),
             Self::Dash(s) => s.reconnect(now, auth),
@@ -150,7 +156,7 @@ impl Adaptive {
     pub(crate) fn select_variant(
         &mut self,
         index: usize,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) -> Result<(), Error> {
         match self {
@@ -163,7 +169,7 @@ impl Adaptive {
     pub(crate) fn select_audio(
         &mut self,
         choice: Option<usize>,
-        now: u64,
+        now: Instant,
         auth: &mut AuthState,
     ) -> Result<(), Error> {
         match self {
@@ -191,7 +197,7 @@ impl Adaptive {
         match self {
             Self::Dash(s) => s.set_wall_clock(now, unix),
             Self::Smooth(s) => s.set_wall_clock(
-                now.as_micros(),
+                now,
                 u64::try_from(unix.as_microsecond()).unwrap_or(u64::MAX),
             ),
             _ => {}

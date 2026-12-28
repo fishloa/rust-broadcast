@@ -86,6 +86,169 @@ enum ReadGate {
     Conn(ConnId),
 }
 
+/// The source a session plays, one of them.
+enum Src {
+    /// TS over HTTP.
+    TsHttp(TsHttpSource),
+    /// A UDP, RTP or SRT socket, with the TS source it feeds.
+    Datagram {
+        datagram: Box<Datagram>,
+        ts: TsHttpSource,
+    },
+    /// HLS, DASH or Smooth.
+    Adaptive(Adaptive),
+    /// RTSP over TCP.
+    Rtsp(Box<RtspSource>),
+    /// RTMP play.
+    Rtmp(Box<RtmpSource>),
+}
+
+/// The kind of source a URL and a [`SourceKind`] name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    TsHttp,
+    Datagram,
+    Hls,
+    Dash,
+    Smooth,
+    Rtsp,
+    Rtmp,
+}
+
+impl Kind {
+    fn is_adaptive(self) -> bool {
+        matches!(self, Self::Hls | Self::Dash | Self::Smooth)
+    }
+}
+
+fn source_kind(url: &Url, kind: SourceKind) -> Result<Kind, Error> {
+    let scheme = url.scheme();
+    let by_url = match scheme {
+        SCHEME_RTSP | SCHEME_RTSPS => Some(Kind::Rtsp),
+        SCHEME_RTMP | SCHEME_RTMPS => Some(Kind::Rtmp),
+        SCHEME_UDP | SCHEME_RTP | SCHEME_SRT => Some(Kind::Datagram),
+        SCHEME_HTTP | SCHEME_HTTPS => Some(if has_playlist_extension(url) {
+            Kind::Hls
+        } else if has_mpd_extension(url) {
+            Kind::Dash
+        } else if is_smooth_manifest(url) {
+            Kind::Smooth
+        } else {
+            Kind::TsHttp
+        }),
+        _ => None,
+    };
+    let allowed = match (by_url, kind) {
+        (None, _) => false,
+        (Some(_), SourceKind::Auto) => true,
+        (Some(Kind::Rtsp), SourceKind::Rtsp) => true,
+        (Some(Kind::Rtmp), SourceKind::Rtmp) => true,
+        (Some(Kind::Datagram), SourceKind::Udp) => scheme == SCHEME_UDP,
+        (Some(Kind::Datagram), SourceKind::Rtp) => scheme == SCHEME_RTP,
+        (Some(Kind::Datagram), SourceKind::Srt) => scheme == SCHEME_SRT,
+        (
+            Some(Kind::TsHttp | Kind::Hls | Kind::Dash | Kind::Smooth),
+            SourceKind::TsHttp | SourceKind::Hls | SourceKind::Dash | SourceKind::Smooth,
+        ) => true,
+        _ => false,
+    };
+    if !allowed {
+        return Err(Error::UnsupportedScheme {
+            scheme: scheme.to_string(),
+        });
+    }
+    let chosen = match (kind, by_url) {
+        (SourceKind::TsHttp, Some(_)) => Kind::TsHttp,
+        (SourceKind::Hls, Some(_)) => Kind::Hls,
+        (SourceKind::Dash, Some(_)) => Kind::Dash,
+        (SourceKind::Smooth, Some(_)) => Kind::Smooth,
+        (_, Some(by_url)) => by_url,
+        (_, None) => {
+            return Err(Error::UnsupportedScheme {
+                scheme: scheme.to_string(),
+            });
+        }
+    };
+    Ok(chosen)
+}
+
+fn build_source(
+    kind: Kind,
+    url: &Url,
+    config: &Config,
+    now: Instant,
+    seed: u64,
+    auth: &AuthState,
+) -> Result<Src, Error> {
+    let ts = || {
+        TsHttpSource::with_seed(
+            url.clone(),
+            config.ts_http.clone(),
+            now,
+            seed,
+            HoldLimits::from_config(config),
+        )
+    };
+    Ok(match kind {
+        Kind::TsHttp => Src::TsHttp(ts()?),
+        Kind::Datagram => {
+            let datagram = match url.scheme() {
+                SCHEME_SRT => Box::new(Datagram::srt(url, &config.srt, config.profile)?),
+                scheme => Box::new(Datagram::udp(
+                    url,
+                    &config.udp,
+                    scheme == SCHEME_RTP,
+                    config.rtp_limits()?,
+                    config.max_sdp_tracks,
+                    config.rtsp_limits.max_sdp_bytes,
+                )?),
+            };
+            Src::Datagram {
+                datagram,
+                ts: ts()?,
+            }
+        }
+        Kind::Hls => Src::Adaptive(Adaptive::Hls(Box::new(HlsSession::new(url, config, seed)?))),
+        Kind::Dash => Src::Adaptive(Adaptive::Dash(Box::new(DashSource::new(
+            url,
+            config,
+            ConnAlloc::new(),
+            seed,
+        )?))),
+        Kind::Smooth => Src::Adaptive(Adaptive::Smooth(Box::new(SmoothSource::new(
+            url,
+            config,
+            ConnAlloc::new(),
+            seed,
+        )?))),
+        Kind::Rtmp => Src::Rtmp(Box::new(RtmpSource::new(
+            url,
+            &config.ts_http,
+            config.rtmp_play,
+            config.profile,
+            now,
+        )?)),
+        Kind::Rtsp => {
+            let rtsp = Box::new(RtspSource::new(
+                url,
+                &config.ts_http,
+                config.max_redirects,
+                now,
+                config.loss_event_bound()?,
+                config.rtsp_limits,
+                config.max_sdp_tracks,
+                #[cfg(feature = "rtsp2")]
+                config.rtsp_version,
+            )?);
+            let mut source = Src::Rtsp(rtsp);
+            if let Src::Rtsp(r) = &mut source {
+                r.on_credentials(now, auth);
+            }
+            source
+        }
+    })
+}
+
 /// Generic sans-IO client session.
 ///
 /// The host calls [`Session::poll`] until it returns `None` and drains [`Session::next_event`]
@@ -94,14 +257,10 @@ enum ReadGate {
 /// inside the callbacks themselves, not only by `poll`.
 pub struct Session {
     closed: bool,
-    now_us: u64,
+    now: Instant,
     config: Config,
     auth: AuthState,
-    source: TsHttpSource,
-    adaptive: Option<Adaptive>,
-    rtsp: Option<Box<RtspSource>>,
-    datagram: Option<Box<Datagram>>,
-    rtmp: Option<Box<RtmpSource>>,
+    source: Src,
     identity: Option<alloc::sync::Arc<crate::ClientIdentity>>,
     redirect_count: u32,
     next_conn: u32,
@@ -137,15 +296,6 @@ impl Session {
         Self::open_with_memory(url, config, now, None)
     }
 
-    /// The seed every retry jitter in this session is drawn from.
-    ///
-    /// A session reads no clock, so it is a pure function of the caller's `now_us`: two sessions
-    /// opened at one instant behave identically (which is what makes a caller's replay
-    /// reproducible), while sessions opened a microsecond apart jitter apart.
-    fn jitter_seed(now_us: u64) -> u64 {
-        now_us
-    }
-
     /// Open a session seeded with stall memory.
     pub fn open_with_memory(
         url: Url,
@@ -153,88 +303,20 @@ impl Session {
         now: Instant,
         seed: Option<buffering_runtime::StallMemorySnapshot>,
     ) -> Result<Self, Error> {
-        let now_us = now.as_micros();
-        let parsed = url;
-        let userinfo = broadcast_auth::credentials_from_url(&parsed)
+        let userinfo = broadcast_auth::credentials_from_url(&url)
             .map_err(|e| Error::InvalidUrl(e.to_string()))?;
         if let Some(creds) = &userinfo {
             headers::validate_credentials(creds)?;
         }
-        let parsed = broadcast_auth::strip_userinfo(&parsed)
-            .map_err(|e| Error::InvalidUrl(e.to_string()))?;
-        let scheme = parsed.scheme();
-        let is_rtsp_scheme = scheme == SCHEME_RTSP || scheme == SCHEME_RTSPS;
-        let is_http_scheme = scheme == SCHEME_HTTP || scheme == SCHEME_HTTPS;
-        let is_udp_scheme = scheme == SCHEME_UDP;
-        let is_rtp_scheme = scheme == SCHEME_RTP;
-        let is_srt_scheme = scheme == SCHEME_SRT;
-        let is_rtmp_scheme = scheme == SCHEME_RTMP || scheme == SCHEME_RTMPS;
-        let rtsp_allowed = matches!(config.kind, SourceKind::Auto | SourceKind::Rtsp);
-        let rtmp_allowed = matches!(config.kind, SourceKind::Auto | SourceKind::Rtmp);
-        let http_allowed = !matches!(
-            config.kind,
-            SourceKind::Rtsp
-                | SourceKind::Udp
-                | SourceKind::Rtp
-                | SourceKind::Srt
-                | SourceKind::Rtmp
-        );
-        let udp_allowed = matches!(config.kind, SourceKind::Auto | SourceKind::Udp);
-        let rtp_allowed = matches!(config.kind, SourceKind::Auto | SourceKind::Rtp);
-        let srt_allowed = matches!(config.kind, SourceKind::Auto | SourceKind::Srt);
-        if !((is_rtsp_scheme && rtsp_allowed)
-            || (is_http_scheme && http_allowed)
-            || (is_udp_scheme && udp_allowed)
-            || (is_rtp_scheme && rtp_allowed)
-            || (is_srt_scheme && srt_allowed)
-            || (is_rtmp_scheme && rtmp_allowed))
-        {
-            return Err(Error::UnsupportedScheme {
-                scheme: scheme.to_string(),
-            });
-        }
-        if is_rtsp_scheme && parsed.host().is_none() {
-            return Err(Error::InvalidUrl("missing host".to_string()));
-        }
-        let use_hls = is_http_scheme
-            && match config.kind {
-                SourceKind::Hls => true,
-                SourceKind::Auto => has_playlist_extension(&parsed),
-                _ => false,
-            };
-        let use_dash = is_http_scheme
-            && match config.kind {
-                SourceKind::Dash => true,
-                SourceKind::Auto => has_mpd_extension(&parsed),
-                _ => false,
-            };
-        let use_smooth = is_http_scheme
-            && match config.kind {
-                SourceKind::Smooth => true,
-                SourceKind::Auto => is_smooth_manifest(&parsed),
-                _ => false,
-            };
+        let url =
+            broadcast_auth::strip_userinfo(&url).map_err(|e| Error::InvalidUrl(e.to_string()))?;
         headers::validate(&config.extra_headers)?;
         headers::validate_cookies(&config.initial_cookies)?;
         config.validate()?;
-        let datagram = if is_udp_scheme || is_rtp_scheme {
-            Some(Box::new(Datagram::udp(
-                &parsed,
-                &config.udp,
-                is_rtp_scheme,
-                config.rtp_limits()?,
-                config.max_sdp_tracks,
-                config.rtsp_limits.max_sdp_bytes,
-            )?))
-        } else if is_srt_scheme {
-            Some(Box::new(Datagram::srt(
-                &parsed,
-                &config.srt,
-                config.profile,
-            )?))
-        } else {
-            None
-        };
+        let kind = source_kind(&url, config.kind)?;
+        if kind == Kind::Rtsp && url.host().is_none() {
+            return Err(Error::InvalidUrl("missing host".to_string()));
+        }
         let config_identity = config.client_identity.clone().map(alloc::sync::Arc::new);
         let buffer_cfg = config.buffer;
         let start_pending_wait = config.start_pending_track_wait;
@@ -244,7 +326,7 @@ impl Session {
             config.ts_http.read_ahead,
             config.ts_http.read_ahead_slice,
             config.ts_http.max_read_ahead_slices,
-            if use_hls || use_dash || use_smooth {
+            if kind.is_adaptive() {
                 Pull::Segments
             } else {
                 Pull::Connection
@@ -259,7 +341,7 @@ impl Session {
         let record_cap = config.max_recorded_buffer_inputs;
         let mut playout = Playout::new(config.playout);
         let mut auth = AuthState::new(
-            parsed.clone(),
+            url.clone(),
             config.extra_headers.clone(),
             config.auth_limits,
         );
@@ -267,80 +349,21 @@ impl Session {
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);
         }
-        let source = TsHttpSource::with_seed(
-            parsed.clone(),
-            config.ts_http.clone(),
-            Instant::from_micros(now_us),
-            Session::jitter_seed(now_us),
-            HoldLimits::from_config(&config),
-        )?;
-        let adaptive = if use_hls {
-            Some(Adaptive::Hls(Box::new(HlsSession::new(
-                &parsed,
-                &config,
-                Self::jitter_seed(now_us),
-            )?)))
-        } else if use_dash {
-            Some(Adaptive::Dash(Box::new(DashSource::new(
-                &parsed,
-                &config,
-                ConnAlloc::new(),
-                Self::jitter_seed(now_us),
-            )?)))
-        } else if use_smooth {
-            Some(Adaptive::Smooth(Box::new(SmoothSource::new(
-                &parsed,
-                &config,
-                ConnAlloc::new(),
-                Self::jitter_seed(now_us),
-            )?)))
-        } else {
-            None
-        };
-        let rtmp = if is_rtmp_scheme {
-            Some(Box::new(RtmpSource::new(
-                &parsed,
-                &config.ts_http,
-                config.rtmp_play,
-                config.profile,
-                now_us,
-            )?))
-        } else {
-            None
-        };
-        let mut rtsp = if is_rtsp_scheme {
-            Some(Box::new(RtspSource::new(
-                &parsed,
-                &config.ts_http,
-                config.max_redirects,
-                now,
-                config.loss_event_bound()?,
-                config.rtsp_limits,
-                config.max_sdp_tracks,
-                #[cfg(feature = "rtsp2")]
-                config.rtsp_version,
-            )?))
-        } else {
-            None
-        };
-        if let Some(r) = rtsp.as_mut() {
-            r.on_credentials(now, &auth);
-        }
-        if use_hls || use_dash || use_smooth {
+        // The retry jitter is seeded from the open instant, so two sessions opened at one instant
+        // behave identically and a caller's replay is reproducible.
+        let jitter_seed = now.as_micros();
+        let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
+        if kind.is_adaptive() {
             playout.engage(Source::Live {
                 target_duration_secs: None,
             });
         }
         Ok(Self {
             closed: false,
-            now_us,
+            now,
             config,
             auth,
             source,
-            adaptive,
-            rtsp,
-            datagram,
-            rtmp,
             identity: config_identity,
             redirect_count: 0,
             next_conn: FIRST_CONN_ID,
@@ -383,42 +406,48 @@ impl Session {
 
     /// Poll next action.
     pub fn poll(&mut self, now: Instant) -> Option<Action> {
-        let now_us = now.as_micros();
         if self.closed && self.actions.is_empty() {
             return None;
         }
         if !self.closed {
-            self.now_us = now_us;
-            if let Some(r) = self.rtsp.as_mut() {
-                r.poll(now, &self.auth);
-                self.flush_rtsp();
-            } else if let Some(r) = self.rtmp.as_mut() {
-                r.poll(now_us);
-                self.flush_rtmp();
-            } else if let Some(h) = self.adaptive.as_mut() {
-                h.poll(now_us, &mut self.auth);
-                let held = self.read_ahead.is_paused();
-                self.flush_adaptive();
-                // This poll released the gate: the requests it held go out now, there may be no
-                // other call before they are answered.
-                if held
-                    && !self.read_ahead.is_paused()
-                    && let Some(h) = self.adaptive.as_mut()
-                {
-                    h.poll(now_us, &mut self.auth);
+            self.now = now;
+            match &mut self.source {
+                Src::Rtsp(r) => {
+                    r.poll(now, &self.auth);
+                    self.flush_rtsp();
+                }
+                Src::Rtmp(r) => {
+                    r.poll(now);
+                    self.flush_rtmp();
+                }
+                Src::Adaptive(h) => {
+                    h.poll(now, &mut self.auth);
+                    let held = self.read_ahead.is_paused();
                     self.flush_adaptive();
+                    // This poll released the gate: the requests it held go out now, there may be no
+                    // other call before they are answered.
+                    if held
+                        && !self.read_ahead.is_paused()
+                        && let Src::Adaptive(h) = &mut self.source
+                    {
+                        h.poll(now, &mut self.auth);
+                        self.flush_adaptive();
+                    }
                 }
-            } else {
-                if let Some(d) = self.datagram.as_mut() {
-                    let released = d.poll(now_us);
-                    self.feed_released(released, now_us);
-                    self.datagram_effects(now_us);
+                Src::TsHttp(_) | Src::Datagram { .. } => {
+                    if let Src::Datagram { datagram, .. } = &mut self.source {
+                        let released = datagram.poll(now);
+                        self.feed_released(released, now);
+                        self.datagram_effects(now);
+                    }
+                    if !self.auth.is_waiting() {
+                        self.release_sdp_start(now);
+                        if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                            ts.on_deadline(now);
+                        }
+                    }
+                    self.drain_source();
                 }
-                if !self.auth.is_waiting() {
-                    self.release_sdp_start(now);
-                    self.source.on_deadline(Instant::from_micros(now_us));
-                }
-                self.drain_source();
             }
             self.settle_buffer();
         }
@@ -443,7 +472,7 @@ impl Session {
         if self.closed && self.events.is_empty() {
             return None;
         }
-        if !self.closed && self.adaptive.is_none() && self.rtsp.is_none() && self.rtmp.is_none() {
+        if !self.closed && matches!(self.source, Src::TsHttp(_) | Src::Datagram { .. }) {
             self.drain_source();
             self.settle_buffer();
         }
@@ -475,11 +504,15 @@ impl Session {
         headers: &HeaderMap,
         now: Instant,
     ) {
-        let now_us = now.as_micros();
-        if self.closed || self.rtsp.is_some() || self.datagram.is_some() || self.rtmp.is_some() {
+        if self.closed
+            || matches!(
+                self.source,
+                Src::Rtsp(_) | Src::Datagram { .. } | Src::Rtmp(_)
+            )
+        {
             return;
         }
-        self.now_us = now_us;
+        self.now = now;
         if status.is_success()
             && let Some(encoding) = crate::content_encoding::declared(headers)
             && self.is_pull_conn(conn)
@@ -496,12 +529,12 @@ impl Session {
             );
             return;
         }
-        if let Some(h) = self.adaptive.as_mut() {
+        if let Src::Adaptive(h) = &mut self.source {
             h.on_response(
                 conn,
                 status,
                 headers,
-                self.now_us,
+                self.now,
                 self.wall.as_ref(),
                 &mut self.auth,
             );
@@ -511,8 +544,7 @@ impl Session {
         let Some(req_url) = self.known_conns.get(&conn).cloned() else {
             return;
         };
-        self.auth
-            .receive_cookies(&req_url, headers, Instant::from_micros(self.now_us));
+        self.auth.receive_cookies(&req_url, headers, self.now);
         let lineage = self.conn_auth.get(&conn).copied().unwrap_or_default();
 
         if crate::redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
@@ -527,13 +559,11 @@ impl Session {
                 let lineage = self.conn_auth.remove(&conn).unwrap_or_default();
                 if self.live_conn == Some(conn) {
                     self.live_conn = None;
-                    self.clear_read_ahead(Instant::from_micros(self.now_us));
+                    self.clear_read_ahead(self.now);
                 }
                 self.actions.push_back(Action::Close { conn });
                 let new_conn = self.alloc_conn(target.clone());
-                let new_headers = self
-                    .auth
-                    .request_headers(&target, Instant::from_micros(self.now_us));
+                let new_headers = self.auth.request_headers(&target, self.now);
                 let authed = has_authorization(&new_headers);
                 self.conn_auth.insert(
                     new_conn,
@@ -566,7 +596,7 @@ impl Session {
             self.conn_auth.remove(&conn);
             if self.live_conn == Some(conn) {
                 self.live_conn = None;
-                self.clear_read_ahead(Instant::from_micros(self.now_us));
+                self.clear_read_ahead(self.now);
             }
             self.actions.push_back(Action::Close { conn });
 
@@ -581,9 +611,7 @@ impl Session {
                 | broadcast_auth::AuthDecision::ReplayStale => {
                     let stale_replayed = lineage.stale_replayed
                         || matches!(decision, broadcast_auth::AuthDecision::ReplayStale);
-                    let new_headers = self
-                        .auth
-                        .request_headers(&req_url, Instant::from_micros(self.now_us));
+                    let new_headers = self.auth.request_headers(&req_url, self.now);
                     let authed = has_authorization(&new_headers);
                     if !replay_allowed(lineage, authed, self.config.max_unauthenticated_replays) {
                         self.signal_connect_failure();
@@ -625,26 +653,28 @@ impl Session {
 
         if status.is_success() {
             self.redirect_count = 0;
-            self.clear_read_ahead(Instant::from_micros(self.now_us));
+            self.clear_read_ahead(self.now);
             self.live_conn = Some(conn);
         } else {
             self.known_conns.remove(&conn);
             self.conn_auth.remove(&conn);
             if self.live_conn == Some(conn) {
                 self.live_conn = None;
-                self.clear_read_ahead(Instant::from_micros(self.now_us));
+                self.clear_read_ahead(self.now);
             }
             if status != STATUS_TOO_MANY_REQUESTS && status != STATUS_SERVICE_UNAVAILABLE {
                 self.actions.push_back(Action::Close { conn });
             }
         }
-        self.source
-            .on_response(status, headers, Instant::from_micros(self.now_us));
+        let Src::TsHttp(ts) = &mut self.source else {
+            return;
+        };
+        ts.on_response(status, headers, self.now);
         if status == STATUS_TOO_MANY_REQUESTS || status == STATUS_SERVICE_UNAVAILABLE {
-            if self.source.refused_wants_body() {
+            if ts.refused_wants_body() {
                 self.refused_conns.insert(conn);
             } else {
-                self.source.flush_refused();
+                ts.flush_refused();
                 self.actions.push_back(Action::Close { conn });
             }
         }
@@ -652,9 +682,9 @@ impl Session {
     }
 
     fn is_pull_conn(&self, conn: ConnId) -> bool {
-        match &self.adaptive {
-            Some(h) => h.conns().contains(&conn),
-            None => self.known_conns.contains_key(&conn),
+        match &self.source {
+            Src::Adaptive(h) => h.conns().contains(&conn),
+            _ => self.known_conns.contains_key(&conn),
         }
     }
 
@@ -706,7 +736,6 @@ impl Session {
     /// (a pause tells the host to stop reading the socket; it never drops what
     /// the host already read), and they count toward the read-ahead measure.
     pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
-        let now_us = now.as_micros();
         if self.closed {
             return;
         }
@@ -714,88 +743,87 @@ impl Session {
             self.sniff_chunk(conn, bytes, now);
             return;
         }
-        if let Some(r) = self.rtsp.as_mut() {
-            self.now_us = now_us;
-            self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            let lost = r.on_data(conn, bytes, now, &mut self.auth);
-            self.read_ahead.on_bytes(r.take_media_bytes());
-            self.flush_rtsp();
-            if !bytes.is_empty() {
-                self.buffer.on_chunk(now_us, bytes.len(), &[]);
-                let evs = self.buffer.drain();
-                for e in evs {
-                    self.events.push_back(e);
+        match &mut self.source {
+            Src::Rtsp(r) => {
+                self.now = now;
+                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
+                let lost = r.on_data(conn, bytes, now, &mut self.auth);
+                let media = r.take_media_bytes();
+                self.read_ahead.on_bytes(media);
+                self.flush_rtsp();
+                self.buffer_chunk(now, bytes.len());
+                if lost {
+                    self.hint(Hint::SourceError, now);
                 }
             }
-            if lost {
-                self.hint(Hint::SourceError, Instant::from_micros(now_us));
+            Src::Rtmp(r) => {
+                self.now = now;
+                r.on_data(conn, bytes, now);
+                self.flush_rtmp();
+                self.buffer_chunk(now, bytes.len());
             }
-            return;
-        }
-        if let Some(r) = self.rtmp.as_mut() {
-            self.now_us = now_us;
-            r.on_data(conn, bytes, now_us);
-            self.flush_rtmp();
-            if !bytes.is_empty() {
-                self.buffer.on_chunk(now_us, bytes.len(), &[]);
-                let evs = self.buffer.drain();
-                for e in evs {
-                    self.events.push_back(e);
+            Src::Adaptive(h) => {
+                self.now = now;
+                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
+                h.on_data(conn, bytes, now, &mut self.auth);
+                self.flush_adaptive();
+            }
+            Src::Datagram { datagram, .. } => {
+                if !self.known_conns.contains_key(&conn) {
+                    return;
                 }
+                self.now = now;
+                let released = datagram.on_datagram(bytes, now);
+                self.feed_released(released, now);
+                self.datagram_effects(now);
             }
-            return;
-        }
-        if let Some(h) = self.adaptive.as_mut() {
-            self.now_us = now_us;
-            self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            h.on_data(conn, bytes, now_us, &mut self.auth);
-            self.flush_adaptive();
-            return;
-        }
-        if let Some(d) = self.datagram.as_mut() {
-            if !self.known_conns.contains_key(&conn) {
-                return;
-            }
-            self.now_us = now_us;
-            let released = d.on_datagram(bytes, now_us);
-            self.feed_released(released, now_us);
-            self.datagram_effects(now_us);
-            return;
-        }
-        if self.refused_conns.contains(&conn) {
-            self.now_us = now_us;
-            if self
-                .source
-                .on_refused_body(bytes, Instant::from_micros(now_us))
-            {
-                self.refused_conns.remove(&conn);
-                self.source.flush_refused();
-                self.actions.push_back(Action::Close { conn });
+            Src::TsHttp(ts) => {
+                if self.refused_conns.contains(&conn) {
+                    self.now = now;
+                    if ts.on_refused_body(bytes, now) {
+                        self.refused_conns.remove(&conn);
+                        ts.flush_refused();
+                        self.actions.push_back(Action::Close { conn });
+                        self.drain_source();
+                    }
+                    return;
+                }
+                if !self.known_conns.contains_key(&conn) {
+                    return;
+                }
+                self.now = now;
+                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
+                self.read_ahead.on_bytes(bytes.len());
+                ts.on_data(bytes, now);
                 self.drain_source();
+                if !bytes.is_empty() {
+                    let Src::TsHttp(ts) = &self.source else {
+                        return;
+                    };
+                    let pcrs = ts.pcrs();
+                    self.buffer.on_chunk(now, bytes.len(), pcrs);
+                    let evs = self.buffer.drain();
+                    for e in evs {
+                        self.events.push_back(e);
+                    }
+                }
             }
+        }
+    }
+
+    fn buffer_chunk(&mut self, now: Instant, len: usize) {
+        if len == 0 {
             return;
         }
-        if !self.known_conns.contains_key(&conn) {
-            return;
-        }
-        self.now_us = now_us;
-        self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-        self.read_ahead.on_bytes(bytes.len());
-        self.source.on_data(bytes, Instant::from_micros(now_us));
-        self.drain_source();
-        if !bytes.is_empty() {
-            self.buffer
-                .on_chunk(now_us, bytes.len(), self.source.pcrs());
-            let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
-            }
+        self.buffer.on_chunk(now, len, &[]);
+        let evs = self.buffer.drain();
+        for e in evs {
+            self.events.push_back(e);
         }
     }
 
     /// Closed callback.
     pub fn on_closed(&mut self, conn: ConnId, error: Option<TransportError>, now: Instant) {
-        let now_us = now.as_micros();
         if self.closed {
             return;
         }
@@ -805,53 +833,57 @@ impl Session {
         } else {
             Hint::SourceEnded
         };
-        if let Some(r) = self.rtsp.as_mut() {
-            self.now_us = now_us;
-            let ended = r.on_closed(conn, now);
-            self.flush_rtsp();
-            self.settle_buffer();
-            if ended {
-                self.hint(hint, now);
+        match &mut self.source {
+            Src::Rtsp(r) => {
+                self.now = now;
+                let ended = r.on_closed(conn, now);
+                self.flush_rtsp();
+                self.settle_buffer();
+                if ended {
+                    self.hint(hint, now);
+                }
             }
-            return;
-        }
-        if let Some(r) = self.rtmp.as_mut() {
-            self.now_us = now_us;
-            let ended = r.on_closed(conn, error.as_ref(), now_us);
-            self.flush_rtmp();
-            self.settle_buffer();
-            if ended {
-                self.hint(hint, now);
+            Src::Rtmp(r) => {
+                self.now = now;
+                let ended = r.on_closed(conn, error.as_ref(), now);
+                self.flush_rtmp();
+                self.settle_buffer();
+                if ended {
+                    self.hint(hint, now);
+                }
             }
-            return;
+            Src::Adaptive(h) => {
+                self.now = now;
+                h.on_closed(conn, error.as_ref(), now, &mut self.auth);
+                self.flush_adaptive();
+            }
+            Src::TsHttp(_) | Src::Datagram { .. } => {
+                if self.refused_conns.remove(&conn) {
+                    self.now = now;
+                    if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                        ts.flush_refused();
+                    }
+                    self.drain_source();
+                    return;
+                }
+                if !self.known_conns.contains_key(&conn) {
+                    return;
+                }
+                self.known_conns.remove(&conn);
+                self.conn_auth.remove(&conn);
+                if self.live_conn == Some(conn) {
+                    self.live_conn = None;
+                    self.clear_read_ahead(now);
+                }
+                self.now = now;
+                self.buffer.hint(now, hint);
+                if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                    ts.on_closed(error.as_ref(), now);
+                }
+                self.drain_source();
+                self.settle_buffer();
+            }
         }
-        if let Some(h) = self.adaptive.as_mut() {
-            self.now_us = now_us;
-            h.on_closed(conn, error.as_ref(), now_us, &mut self.auth);
-            self.flush_adaptive();
-            return;
-        }
-        if self.refused_conns.remove(&conn) {
-            self.now_us = now_us;
-            self.source.flush_refused();
-            self.drain_source();
-            return;
-        }
-        if !self.known_conns.contains_key(&conn) {
-            return;
-        }
-        self.known_conns.remove(&conn);
-        self.conn_auth.remove(&conn);
-        if self.live_conn == Some(conn) {
-            self.live_conn = None;
-            self.clear_read_ahead(now);
-        }
-        self.now_us = now_us;
-        self.buffer.hint(now_us, hint);
-        self.source
-            .on_closed(error.as_ref(), Instant::from_micros(now_us));
-        self.drain_source();
-        self.settle_buffer();
     }
 
     /// The host established the TCP connection requested by [`Action::TcpConnect`] (RTSP).
@@ -861,39 +893,40 @@ impl Session {
         if self.closed {
             return;
         }
-        if let Some(r) = self.rtsp.as_mut() {
-            r.on_connected(conn, Instant::from_micros(self.now_us));
-            self.flush_rtsp();
-            return;
-        }
-        if let Some(r) = self.rtmp.as_mut() {
-            r.on_connected(conn, self.now_us);
-            self.flush_rtmp();
-            return;
-        }
-        if self.datagram.is_some() && self.known_conns.contains_key(&conn) {
-            self.live_conn = Some(conn);
-            self.source.on_response(
-                StatusCode::OK,
-                &HeaderMap::new(),
-                Instant::from_micros(self.now_us),
-            );
-            self.drain_source();
-            let link_error = if let Some(d) = self.datagram.as_mut() {
-                d.on_connected(self.now_us).err()
-            } else {
-                None
-            };
-            self.datagram_effects(self.now_us);
-            if let Some(error) = link_error {
-                self.on_closed(
-                    conn,
-                    Some(TransportError::Other {
-                        reason: error.to_string(),
-                    }),
-                    Instant::from_micros(self.now_us),
-                );
+        match &mut self.source {
+            Src::Rtsp(r) => {
+                r.on_connected(conn, self.now);
+                self.flush_rtsp();
             }
+            Src::Rtmp(r) => {
+                r.on_connected(conn, self.now);
+                self.flush_rtmp();
+            }
+            Src::Datagram { .. } => {
+                if self.known_conns.contains_key(&conn) {
+                    self.live_conn = Some(conn);
+                    if let Src::Datagram { ts, .. } = &mut self.source {
+                        ts.on_response(StatusCode::OK, &HeaderMap::new(), self.now);
+                    }
+                    self.drain_source();
+                    let link_error = if let Src::Datagram { datagram, .. } = &mut self.source {
+                        datagram.on_connected(self.now).err()
+                    } else {
+                        None
+                    };
+                    self.datagram_effects(self.now);
+                    if let Some(error) = link_error {
+                        self.on_closed(
+                            conn,
+                            Some(TransportError::Other {
+                                reason: error.to_string(),
+                            }),
+                            self.now,
+                        );
+                    }
+                }
+            }
+            Src::Adaptive(_) | Src::TsHttp(_) => {}
         }
     }
 
@@ -922,20 +955,19 @@ impl Session {
     }
 
     fn read_ahead_applies(&self) -> bool {
-        self.read_ahead.enabled() && self.rtmp.is_none() && self.datagram.is_none()
+        self.read_ahead.enabled() && !matches!(self.source, Src::Rtmp(_) | Src::Datagram { .. })
     }
 
     /// Where this source's read-ahead gate lands. A segment-pull source is held
     /// before its next fetch is issued; a TS-over-HTTP or RTSP session stops the
     /// host reading the connection the media arrives on.
     fn read_gate(&self) -> ReadGate {
-        if self.adaptive.is_some() {
-            return ReadGate::Fetch;
+        match &self.source {
+            Src::Adaptive(_) => ReadGate::Fetch,
+            Src::Rtsp(rtsp) => rtsp.conn().map_or(ReadGate::Idle, ReadGate::Conn),
+            Src::TsHttp(_) => self.live_conn.map_or(ReadGate::Idle, ReadGate::Conn),
+            Src::Datagram { .. } | Src::Rtmp(_) => ReadGate::Idle,
         }
-        if let Some(rtsp) = self.rtsp.as_ref() {
-            return rtsp.conn().map_or(ReadGate::Idle, ReadGate::Conn);
-        }
-        self.live_conn.map_or(ReadGate::Idle, ReadGate::Conn)
     }
 
     /// The read-ahead measure's view of one event: track timescales and sample
@@ -1014,14 +1046,15 @@ impl Session {
         match gate {
             ReadGate::Idle => {}
             ReadGate::Fetch => {
-                if let Some(h) = self.adaptive.as_mut() {
+                if let Src::Adaptive(h) = &mut self.source {
                     h.set_read_paused(paused);
                 }
             }
             ReadGate::Conn(conn) => {
-                match self.rtsp.as_mut() {
-                    Some(rtsp) => rtsp.set_read_paused(paused, now),
-                    None => self.source.set_read_paused(paused, now),
+                match &mut self.source {
+                    Src::Rtsp(rtsp) => rtsp.set_read_paused(paused, now),
+                    Src::TsHttp(ts) => ts.set_read_paused(paused, now),
+                    _ => {}
                 }
                 self.paused_conn = paused.then_some(conn);
                 self.actions.push_back(if paused {
@@ -1036,15 +1069,13 @@ impl Session {
     /// Forget the read-ahead state without a `ResumeRead`: the connection it
     /// named is gone (a close, a reconnect or a new connection).
     fn clear_read_ahead(&mut self, now: Instant) {
-        let was_paused = self.paused_conn.take().is_some();
-        if was_paused {
-            self.source.set_read_paused(false, now);
-            if let Some(rtsp) = self.rtsp.as_mut() {
-                rtsp.set_read_paused(false, now);
-            }
-        }
-        if let Some(h) = self.adaptive.as_mut() {
-            h.set_read_paused(false);
+        self.paused_conn = None;
+        match &mut self.source {
+            Src::Rtsp(rtsp) => rtsp.set_read_paused(false, now),
+            Src::TsHttp(ts) => ts.set_read_paused(false, now),
+            Src::Datagram { ts, .. } => ts.set_read_paused(false, now),
+            Src::Adaptive(h) => h.set_read_paused(false),
+            Src::Rtmp(_) => {}
         }
         self.read_ahead.reset();
         self.track_timescales.clear();
@@ -1053,18 +1084,18 @@ impl Session {
     /// Datagram counters of a UDP, RTP or SRT session; all zero for any other source.
     #[must_use]
     pub fn datagram_stats(&self) -> crate::udp::DatagramStats {
-        self.datagram
-            .as_ref()
-            .map(|d| d.stats())
-            .unwrap_or_default()
+        match &self.source {
+            Src::Datagram { datagram, .. } => datagram.stats(),
+            _ => Default::default(),
+        }
     }
 
-    fn datagram_effects(&mut self, now_us: u64) {
+    fn datagram_effects(&mut self, now: Instant) {
         self.publish_sdp_output();
-        let Some(d) = self.datagram.as_mut() else {
+        let Src::Datagram { datagram, .. } = &mut self.source else {
             return;
         };
-        let effects = d.take_effects();
+        let effects = datagram.take_effects();
         let Some(conn) = self.live_conn else {
             return;
         };
@@ -1085,18 +1116,18 @@ impl Session {
             let error = (!clean).then(|| TransportError::Other {
                 reason: "srt link lost".to_string(),
             });
-            self.on_closed(conn, error, Instant::from_micros(now_us));
+            self.on_closed(conn, error, now);
         }
     }
 
     /// At the start timeout, release the units an SDP-described RTP session holds back for their
     /// order or duration: a source that has sent some has started, however slow it is.
     fn release_sdp_start(&mut self, now: Instant) {
-        if let Some(d) = self.datagram.as_mut()
-            && self.source.start_due(now)
-            && d.flush_sdp()
-        {
-            self.source.on_media(0, true, now);
+        let Src::Datagram { datagram, ts } = &mut self.source else {
+            return;
+        };
+        if ts.start_due(now) && datagram.flush_sdp() {
+            ts.on_media(0, true, now);
             self.publish_sdp_output();
         }
     }
@@ -1107,18 +1138,20 @@ impl Session {
         if self.config.udp.sdp.is_none() {
             return;
         }
-        let Some(d) = self.datagram.as_mut() else {
+        let Src::Datagram { datagram, .. } = &mut self.source else {
             return;
         };
-        let sampled = d.has_sdp_sample();
-        let (events, accepted) = d.take_sdp_output();
+        let sampled = datagram.has_sdp_sample();
+        let (events, accepted) = datagram.take_sdp_output();
         if accepted > 0 {
             self.payload_bytes = self.payload_bytes.saturating_add(accepted);
-            self.source.on_media(
-                usize::try_from(accepted).unwrap_or(usize::MAX),
-                sampled,
-                Instant::from_micros(self.now_us),
-            );
+            if let Src::Datagram { ts, .. } = &mut self.source {
+                ts.on_media(
+                    usize::try_from(accepted).unwrap_or(usize::MAX),
+                    sampled,
+                    self.now,
+                );
+            }
             self.drain_source();
         }
         for event in events {
@@ -1128,32 +1161,37 @@ impl Session {
         self.events.extend(drained);
     }
 
-    fn feed_released(&mut self, released: crate::source::datagram::Released, now_us: u64) {
+    fn feed_released(&mut self, released: crate::source::datagram::Released, now: Instant) {
         for damage in released.damage {
             self.publish_damage(damage);
             if self.closed {
                 return;
             }
         }
-        self.feed_payloads(&released.tail, now_us);
+        self.feed_payloads(&released.tail, now);
         if released.discontinuity {
             self.drain_source();
             self.buffer_reconnected();
             self.emit(Event::Discontinuity);
         }
-        self.feed_payloads(&released.payloads, now_us);
+        self.feed_payloads(&released.payloads, now);
     }
 
-    fn feed_payloads(&mut self, payloads: &[Vec<u8>], now_us: u64) {
+    fn feed_payloads(&mut self, payloads: &[Vec<u8>], now: Instant) {
         for payload in payloads {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
-            self.source.on_data(payload, Instant::from_micros(now_us));
+            if let Src::Datagram { ts, .. } = &mut self.source {
+                ts.on_data(payload, now);
+            }
             self.drain_source();
             if self.closed {
                 return;
             }
-            self.buffer
-                .on_chunk(now_us, payload.len(), self.source.pcrs());
+            let Src::Datagram { ts, .. } = &self.source else {
+                return;
+            };
+            let pcrs = ts.pcrs();
+            self.buffer.on_chunk(now, payload.len(), pcrs);
             let evs = self.buffer.drain();
             for e in evs {
                 self.events.push_back(e);
@@ -1169,7 +1207,7 @@ impl Session {
         match self.config.damage_policy.admit(damage) {
             Ok(damage) => self.events.push_back(Event::Damage(damage)),
             Err(error) => {
-                self.shut(Instant::from_micros(self.now_us));
+                self.shut(self.now);
                 self.events.push_back(Event::Damage(error.into_damage()));
                 self.events.push_back(Event::Error {
                     kind: crate::events::ErrorKind::DamageRefused,
@@ -1183,25 +1221,37 @@ impl Session {
     /// RTP packets the RTSP depayloader reported as lost or damaged so far (sequence gaps and
     /// unrecoverable access units); the stream continues past them.
     pub fn rtp_loss_count(&self) -> u64 {
-        self.rtsp.as_ref().map_or(0, |r| r.loss_events())
+        match &self.source {
+            Src::Rtsp(r) => r.loss_events(),
+            _ => 0,
+        }
     }
 
     /// Interleaved RTP frames the RTSP depayloader rejected as malformed so far; each costs only
     /// itself.
     pub fn rtp_malformed_count(&self) -> u64 {
-        self.rtsp.as_ref().map_or(0, |r| r.malformed_frames())
+        match &self.source {
+            Src::Rtsp(r) => r.malformed_frames(),
+            _ => 0,
+        }
     }
 
     /// Interleaved RTCP frames routed to the RTSP depayloader so far (sender reports etc.).
     pub fn rtcp_packet_count(&self) -> u64 {
-        self.rtsp.as_ref().map_or(0, |r| r.rtcp_frames())
+        match &self.source {
+            Src::Rtsp(r) => r.rtcp_frames(),
+            _ => 0,
+        }
     }
 
     /// Sender Reports the RTSP source could not use in this session: those carrying NTP time zero
     /// (an unsynchronised sender) plus each fresh set refused because the tracks' NTP clocks were
     /// more than an hour apart. Either leaves audio and video on their provisional placement.
     pub fn rtcp_rejected_count(&self) -> u64 {
-        self.rtsp.as_ref().map_or(0, |r| r.rtcp_rejected())
+        match &self.source {
+            Src::Rtsp(r) => r.rtcp_rejected(),
+            _ => 0,
+        }
     }
 
     /// Set credentials. `now` is the host clock at the call, as for every other input: the
@@ -1224,21 +1274,23 @@ impl Session {
         if self.config.preemptive_basic {
             self.auth.preauthorize_basic();
         }
-        if let Some(r) = self.rtsp.as_mut() {
+        if let Src::Rtsp(r) = &mut self.source {
             r.on_credentials(now, &self.auth);
             self.flush_rtsp();
             return Ok(());
         }
         // Every source resumes from the instant this call is given, not from the last one the
         // session saw: a host that idled would otherwise schedule its next request in the past.
-        self.now_us = now.as_micros();
-        if was_waiting && let Some(h) = self.adaptive.as_mut() {
-            h.resume(self.now_us, &mut self.auth);
+        self.now = now;
+        if was_waiting && let Src::Adaptive(h) = &mut self.source {
+            h.resume(self.now, &mut self.auth);
             self.flush_adaptive();
             return Ok(());
         }
         if was_waiting {
-            self.source.reconnect(Instant::from_micros(self.now_us));
+            if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                ts.reconnect(self.now);
+            }
             self.drain_source();
         }
         Ok(())
@@ -1267,7 +1319,7 @@ impl Session {
         if self.closed {
             return;
         }
-        if let Some(a) = self.adaptive.as_mut() {
+        if let Src::Adaptive(a) = &mut self.source {
             a.set_wall_clock(now, unix);
             self.flush_adaptive();
         }
@@ -1277,7 +1329,7 @@ impl Session {
     /// host generated for this playback session, used when the MPD names
     /// none (ISO/IEC 23009-1:2026 Table K.8). Other sources ignore it.
     pub fn set_cmcd_session(&mut self, session_id: String) {
-        if let Some(a) = self.adaptive.as_mut() {
+        if let Src::Adaptive(a) = &mut self.source {
             a.set_cmcd(Some(session_id), None);
         }
     }
@@ -1286,7 +1338,7 @@ impl Session {
     /// state, ...) for the requests of a DASH source; see
     /// [`dash_runtime::client::DashClient::set_cmcd_values`].
     pub fn set_cmcd_values(&mut self, values: dash_runtime::cmcd::CmcdPayload) {
-        if let Some(a) = self.adaptive.as_mut() {
+        if let Src::Adaptive(a) = &mut self.source {
             a.set_cmcd(None, Some(values));
         }
     }
@@ -1294,7 +1346,7 @@ impl Session {
     /// Live cookies as `(name, value)` pairs, for the host to persist and pass back as
     /// `Config::initial_cookies`. The values are secrets.
     pub fn cookies(&self) -> Vec<(String, String)> {
-        self.auth.cookies(Instant::from_micros(self.now_us))
+        self.auth.cookies(self.now)
     }
 
     /// Caller-initiated reconnect.
@@ -1302,31 +1354,31 @@ impl Session {
     /// A finite TS source restarts even after [`Status::Ended`]; an HLS session that has reported
     /// `Ended` ignores the call.
     pub fn reconnect(&mut self, now: Instant) {
-        let now_us = now.as_micros();
         if self.closed {
             return;
         }
-        self.now_us = now_us;
-        if let Some(r) = self.rtsp.as_mut() {
-            r.reconnect(now);
-            self.flush_rtsp();
-            self.settle_buffer();
-            return;
+        self.now = now;
+        match &mut self.source {
+            Src::Rtsp(r) => {
+                r.reconnect(now);
+                self.flush_rtsp();
+                self.settle_buffer();
+            }
+            Src::Rtmp(r) => {
+                r.reconnect(now);
+                self.flush_rtmp();
+                self.settle_buffer();
+            }
+            Src::Adaptive(h) => {
+                h.reconnect(now, &mut self.auth);
+                self.flush_adaptive();
+            }
+            Src::TsHttp(ts) | Src::Datagram { ts, .. } => {
+                ts.reconnect(now);
+                self.drain_source();
+                self.settle_buffer();
+            }
         }
-        if let Some(r) = self.rtmp.as_mut() {
-            r.reconnect(now_us);
-            self.flush_rtmp();
-            self.settle_buffer();
-            return;
-        }
-        if let Some(h) = self.adaptive.as_mut() {
-            h.reconnect(now_us, &mut self.auth);
-            self.flush_adaptive();
-            return;
-        }
-        self.source.reconnect(Instant::from_micros(now_us));
-        self.drain_source();
-        self.settle_buffer();
     }
 
     /// Switch to another variant of the last [`Event::Variants`]: an HLS variant of the master
@@ -1339,15 +1391,15 @@ impl Session {
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
     pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
-        self.now_us = now.as_micros();
-        let Some(h) = self.adaptive.as_mut() else {
+        self.now = now;
+        let Src::Adaptive(h) = &mut self.source else {
             return Err(Error::NotHls);
         };
         if self.closed {
             return Ok(());
         }
         let ended = h.is_ended();
-        h.select_variant(index, self.now_us, &mut self.auth)?;
+        h.select_variant(index, self.now, &mut self.auth)?;
         if !ended && h.variant_switch_restarts_playout() {
             self.playout.reset();
         }
@@ -1374,14 +1426,14 @@ impl Session {
         index: Option<usize>,
         now: Instant,
     ) -> Result<(), Error> {
-        self.now_us = now.as_micros();
-        let Some(h) = self.adaptive.as_mut() else {
+        self.now = now;
+        let Src::Adaptive(h) = &mut self.source else {
             return Err(Error::NotHls);
         };
         if self.closed {
             return Ok(());
         }
-        h.select_audio(index, self.now_us, &mut self.auth)?;
+        h.select_audio(index, self.now, &mut self.auth)?;
         self.flush_adaptive();
         Ok(())
     }
@@ -1389,14 +1441,13 @@ impl Session {
     /// Playback position update: the player's current presentation time on
     /// the 27 MHz clock ([`Clock27`]; `None` while it has no position yet).
     pub fn on_playback_position(&mut self, position: Option<Clock27>, now: Instant) {
-        let now_us = now.as_micros();
         if self.closed {
             return;
         }
-        self.now_us = now_us;
+        self.now = now;
         let pts = position.map(Clock27::ticks);
         self.read_ahead.on_position(pts, now);
-        self.buffer.on_playback_position(now_us, pts);
+        self.buffer.on_playback_position(now, pts);
         let evs = self.buffer.drain();
         for e in evs {
             self.events.push_back(e);
@@ -1417,13 +1468,12 @@ impl Session {
     /// judged on video alone, and a host that renders video only waits at most that long. After
     /// the first `Start` a dropped track stops counting at once.
     pub fn set_rendered_tracks(&mut self, tracks: &[TrackId], now: Instant) {
-        let now_us = now.as_micros();
         if self.closed {
             return;
         }
-        self.now_us = now_us;
-        if self.adaptive.is_some() || self.rtsp.is_some() || self.rtmp.is_some() {
-            self.buffer.set_rendered(self.now_us, Some(tracks));
+        self.now = now;
+        if matches!(self.source, Src::Adaptive(_) | Src::Rtsp(_) | Src::Rtmp(_)) {
+            self.buffer.set_rendered(self.now, Some(tracks));
             self.jump.set_rendered(Some(tracks));
             self.playout.set_rendered(Some(tracks));
             self.drain_playout();
@@ -1435,7 +1485,10 @@ impl Session {
     }
 
     fn sync_expected(&mut self) {
-        let missing = self.source.unresolved_kinds();
+        let missing = match &self.source {
+            Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.unresolved_kinds(),
+            _ => Default::default(),
+        };
         let absent = missing.iter().any(|kind| match kind {
             StreamKind::Video => !self.buffer.has_video(),
             StreamKind::Audio => !self.buffer.has_audio(),
@@ -1443,13 +1496,13 @@ impl Session {
         let audio_pending = missing.contains(&StreamKind::Audio) && !self.buffer.has_audio();
         let rendered = !self.buffer.rendered_explicit() || self.declaration.has_pending();
         self.buffer
-            .set_expecting(self.now_us, absent && rendered, audio_pending);
+            .set_expecting(self.now, absent && rendered, audio_pending);
     }
 
     fn apply_rendered(&mut self, resolution: crate::rendered::Resolution) {
         if resolution.changed {
             let rendered = resolution.rendered.as_deref();
-            self.buffer.set_rendered(self.now_us, rendered);
+            self.buffer.set_rendered(self.now, rendered);
             self.jump.set_rendered(rendered);
             self.playout.set_rendered(rendered);
         }
@@ -1474,11 +1527,11 @@ impl Session {
     /// Hint passthrough. `now` is the host clock at the call, which the buffer controller reads
     /// the hint at.
     pub fn hint(&mut self, h: Hint, now: Instant) {
-        self.now_us = now.as_micros();
+        self.now = now;
         if self.closed {
             return;
         }
-        self.buffer.hint(self.now_us, h);
+        self.buffer.hint(self.now, h);
         let evs = self.buffer.drain();
         for e in evs {
             self.events.push_back(e);
@@ -1488,7 +1541,7 @@ impl Session {
     /// Re-arm join state without PcrDiscontinuity hint or controller reset. `now` is the host
     /// clock at the call, as for every other input.
     pub fn rejoin(&mut self, now: Instant) {
-        self.now_us = now.as_micros();
+        self.now = now;
         if self.closed {
             return;
         }
@@ -1568,7 +1621,7 @@ impl Session {
     /// both return `None`. Nothing is added to the queue after the call. `now` is the host clock
     /// at the call, which the farewell's own timers are stamped with.
     pub fn close(&mut self, now: Instant) {
-        self.now_us = now.as_micros();
+        self.now = now;
         if self.closed {
             return;
         }
@@ -1591,28 +1644,31 @@ impl Session {
         self.push_srt_shutdown();
         let mut live: Vec<ConnId> = self.known_conns.keys().copied().collect();
         live.extend(self.refused_conns.iter().copied());
-        if let Some(h) = self.adaptive.as_ref() {
+        if let Src::Adaptive(h) = &self.source {
             live.extend(h.conns());
         }
         live.sort_unstable();
         order.extend(live.into_iter().filter(|c| seen.insert(*c)));
         self.actions
             .extend(order.into_iter().map(|conn| Action::Close { conn }));
-        if let Some(r) = self.rtsp.as_mut() {
-            r.take_actions();
-            r.close();
-            self.actions.extend(r.take_actions());
-        }
-        let rtmp_conn = self.rtmp.as_mut().and_then(|r| {
-            let conn = r.conn();
-            r.take_actions();
-            r.close();
-            conn
-        });
-        if let Some(conn) = rtmp_conn
-            && !seen.contains(&conn)
-        {
-            self.actions.push_back(Action::Close { conn });
+        match &mut self.source {
+            Src::Rtsp(r) => {
+                r.take_actions();
+                r.close();
+                let actions = r.take_actions();
+                self.actions.extend(actions);
+            }
+            Src::Rtmp(r) => {
+                let conn = r.conn();
+                r.take_actions();
+                r.close();
+                if let Some(conn) = conn
+                    && !seen.contains(&conn)
+                {
+                    self.actions.push_back(Action::Close { conn });
+                }
+            }
+            _ => {}
         }
         self.known_conns.clear();
         self.refused_conns.clear();
@@ -1622,8 +1678,8 @@ impl Session {
     }
 
     fn flush_rtsp(&mut self) {
-        if let Some(r) = self.rtsp.as_mut() {
-            r.sync_wake(Instant::from_micros(self.now_us));
+        if let Src::Rtsp(r) = &mut self.source {
+            r.sync_wake(self.now);
             self.actions.extend(r.take_actions());
             let events = r.take_events();
             for e in events {
@@ -1633,13 +1689,13 @@ impl Session {
             for e in evs {
                 self.events.push_back(e);
             }
-            self.refresh_read_ahead(Instant::from_micros(self.now_us));
+            self.refresh_read_ahead(self.now);
         }
     }
 
     fn flush_rtmp(&mut self) {
-        if let Some(r) = self.rtmp.as_mut() {
-            r.sync_wake(self.now_us);
+        if let Src::Rtmp(r) = &mut self.source {
+            r.sync_wake(self.now);
             self.actions.extend(r.take_actions());
             let events = r.take_events();
             for e in events {
@@ -1686,9 +1742,9 @@ impl Session {
     }
 
     fn buffer_tracks(&mut self, specs: &[TrackSpec]) {
-        self.buffer.retain_tracks(self.now_us, specs);
+        self.buffer.retain_tracks(self.now, specs);
         for spec in specs {
-            self.buffer.on_track_added(self.now_us, spec);
+            self.buffer.on_track_added(self.now, spec);
         }
     }
 
@@ -1696,14 +1752,14 @@ impl Session {
     /// `on_data` does it at its chunk boundary, every other entry point that releases samples
     /// ends here.
     fn settle_buffer(&mut self) {
-        self.buffer.flush_pending(self.now_us);
+        self.buffer.flush_pending(self.now);
         let evs = self.buffer.drain();
         self.events.extend(evs);
     }
 
     fn buffer_reconnected(&mut self) {
         self.buffer.rejoin();
-        self.buffer.hint(self.now_us, Hint::Reconnected);
+        self.buffer.hint(self.now, Hint::Reconnected);
     }
 
     fn buffer_sample(&mut self, track: TrackId, sample: &Sample) -> Option<Option<JoinDecision>> {
@@ -1712,32 +1768,32 @@ impl Session {
             return None;
         }
         let mut join = self.buffer.join_sample(track, sample);
-        if self.jump.is_jump(track, sample, join, self.now_us) {
+        if self.jump.is_jump(track, sample, join, self.now.as_micros()) {
             let handled = self.jump.already_handled();
             self.emit(Event::Discontinuity);
             self.read_ahead.reset_timeline();
             self.jump.begin_epoch(track, sample);
             if !handled {
-                self.buffer.on_demux_discontinuity(self.now_us);
+                self.buffer.on_demux_discontinuity(self.now);
                 join = self.buffer.join_sample(track, sample);
             }
         }
-        self.jump.record(track, sample, join, self.now_us);
+        self.jump.record(track, sample, join, self.now.as_micros());
         self.buffer.on_sample(track, sample, join);
         Some(join)
     }
 
     fn flush_adaptive(&mut self) {
-        if let Some(h) = self.adaptive.as_ref() {
+        if let Src::Adaptive(h) = &self.source {
             self.read_ahead.set_in_flight(h.media_bytes_in_flight());
         }
         self.drain_adaptive();
         self.read_ahead.settle();
-        self.refresh_read_ahead(Instant::from_micros(self.now_us));
+        self.refresh_read_ahead(self.now);
     }
 
     fn drain_adaptive(&mut self) {
-        let Some(h) = self.adaptive.as_mut() else {
+        let Src::Adaptive(h) = &mut self.source else {
             return;
         };
         self.actions.extend(h.take_actions());
@@ -1757,13 +1813,17 @@ impl Session {
                         continue;
                     }
                     *join = self.hls_joins.push(*track, sample);
-                    if self.jump.is_jump(*track, sample, *join, self.now_us) {
+                    if self
+                        .jump
+                        .is_jump(*track, sample, *join, self.now.as_micros())
+                    {
                         self.emit(Event::Discontinuity);
                         self.jump.begin_epoch(*track, sample);
                         self.hls_joins.rejoin();
                         *join = self.hls_joins.push(*track, sample);
                     }
-                    self.jump.record(*track, sample, *join, self.now_us);
+                    self.jump
+                        .record(*track, sample, *join, self.now.as_micros());
                 }
                 _ => {}
             }
@@ -1803,7 +1863,7 @@ impl Session {
             _ => {}
         }
         let announced = match &e {
-            Event::Tracks(specs) if self.adaptive.is_none() => Some(specs.clone()),
+            Event::Tracks(specs) if !matches!(self.source, Src::Adaptive(_)) => Some(specs.clone()),
             _ => None,
         };
         self.events.push_back(e);
@@ -1870,10 +1930,13 @@ impl Session {
     }
 
     fn push_srt_shutdown(&mut self) {
-        let (Some(d), Some(conn)) = (self.datagram.as_mut(), self.live_conn) else {
+        let Some(conn) = self.live_conn else {
             return;
         };
-        if let Some(bytes) = d.shutdown_datagram(self.now_us) {
+        let Src::Datagram { datagram, .. } = &mut self.source else {
+            return;
+        };
+        if let Some(bytes) = datagram.shutdown_datagram(self.now) {
             self.actions.push_back(Action::Send { conn, bytes });
         }
     }
@@ -1891,15 +1954,17 @@ impl Session {
         self.conn_auth.remove(&conn);
         if self.live_conn == Some(conn) {
             self.live_conn = None;
-            self.clear_read_ahead(Instant::from_micros(self.now_us));
+            self.clear_read_ahead(self.now);
         }
         self.actions.push_back(Action::Close { conn });
         self.signal_connect_failure();
     }
 
     fn signal_connect_failure(&mut self) {
-        self.source.on_failure(Instant::from_micros(self.now_us));
-        self.buffer.hint(self.now_us, Hint::SourceError);
+        if let Src::TsHttp(ts) = &mut self.source {
+            ts.on_failure(self.now);
+        }
+        self.buffer.hint(self.now, Hint::SourceError);
         self.drain_source();
         let evs = self.buffer.drain();
         for e in evs {
@@ -1908,11 +1973,16 @@ impl Session {
     }
 
     fn drain_source(&mut self) {
-        while !self.closed
-            && let Some(item) = self.source.poll_item()
-        {
+        while !self.closed {
+            let item = match &mut self.source {
+                Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.poll_item(),
+                _ => return,
+            };
+            let Some(item) = item else {
+                break;
+            };
             let Some(e) = item else {
-                self.buffer.on_demux_discontinuity(self.now_us);
+                self.buffer.on_demux_discontinuity(self.now);
                 self.playout.reset();
                 self.jump.note_reset();
                 continue;
@@ -1926,7 +1996,7 @@ impl Session {
                 Event::Status(Status::Establishing) => {
                     self.buffer.new_connection();
                     self.playout.disengage();
-                    self.clear_read_ahead(Instant::from_micros(self.now_us));
+                    self.clear_read_ahead(self.now);
                     self.emit(e);
                 }
                 Event::Tracks(specs) => {
@@ -1956,15 +2026,23 @@ impl Session {
         for e in evs {
             self.events.push_back(e);
         }
-        while !self.closed
-            && let Some(ta) = self.source.poll_action()
-        {
-            self.map_source_action(ta);
+        loop {
+            let action = match &mut self.source {
+                Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.poll_action(),
+                _ => None,
+            };
+            match action {
+                Some(ta) if !self.closed => self.map_source_action(ta),
+                _ => break,
+            }
         }
         self.sync_expected();
-        self.read_ahead
-            .set_samples_held(self.source.holds_samples());
-        self.refresh_read_ahead(Instant::from_micros(self.now_us));
+        let held = match &self.source {
+            Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.holds_samples(),
+            _ => false,
+        };
+        self.read_ahead.set_samples_held(held);
+        self.refresh_read_ahead(self.now);
         self.sync_ts_wake();
     }
 
@@ -1972,20 +2050,17 @@ impl Session {
         if self.closed || self.auth.is_waiting() {
             return;
         }
-        let datagram = self
-            .datagram
-            .as_ref()
-            .and_then(|d| d.next_deadline(self.now_us));
-        let Some(deadline) = self
-            .source
-            .next_deadline()
-            .into_iter()
-            .chain(datagram)
-            .min()
-        else {
+        let (ts_deadline, datagram_deadline) = match &self.source {
+            Src::TsHttp(ts) => (ts.next_deadline(), None),
+            Src::Datagram { datagram, ts } => {
+                (ts.next_deadline(), datagram.next_deadline(self.now))
+            }
+            _ => return,
+        };
+        let Some(deadline) = ts_deadline.into_iter().chain(datagram_deadline).min() else {
             return;
         };
-        let now = Instant::from_micros(self.now_us);
+        let now = self.now;
         // A deadline already passed is due on this poll (which raises the work); re-poll one tick
         // out so the session that fired it re-arms the next one. A deadline that fits no instant
         // is no deadline and arms no wake.
@@ -1999,7 +2074,7 @@ impl Session {
     /// Emit [`Action::WakeAt`] for `at` unless a wake this poll already holds fires no later, and
     /// remember it. `None` is a wake the host clock cannot reach: it is never emitted.
     fn arm_ts_wake(&mut self, at: Option<Instant>) {
-        let now = Instant::from_micros(self.now_us);
+        let now = self.now;
         let outstanding = self.ts_wake == at
             || at.is_some_and(|at| self.ts_wake.is_some_and(|w| w > now && w < at));
         if outstanding {
@@ -2014,17 +2089,20 @@ impl Session {
     /// Wait `after` before reopening a TS source: the policy's own backoff, measured from the
     /// last instant the host gave the session.
     fn schedule_reconnect(&mut self, after: Duration) {
-        let at = Instant::from_micros(self.now_us).checked_add(after);
+        let at = self.now.checked_add(after);
         self.arm_ts_wake(at);
     }
 
     fn map_source_action(&mut self, a: TsAction) {
         match a {
-            TsAction::Open { .. } if self.datagram.is_some() => {
-                let target = self.source.url().clone();
+            TsAction::Open { .. } if matches!(self.source, Src::Datagram { .. }) => {
+                let target = match &self.source {
+                    Src::Datagram { ts, .. } => ts.url().clone(),
+                    _ => return,
+                };
                 let conn = self.alloc_conn(target);
-                if let Some(d) = self.datagram.as_mut() {
-                    let bind = d.bind_action(conn);
+                if let Src::Datagram { datagram, .. } = &mut self.source {
+                    let bind = datagram.bind_action(conn);
                     self.actions.push_back(bind);
                 }
                 self.publish_sdp_output();
@@ -2032,12 +2110,13 @@ impl Session {
             TsAction::Open { .. } => {
                 self.redirect_count = 0;
                 self.close_refused_conns();
-                self.source.flush_refused();
-                let target = self.source.url().clone();
+                let Src::TsHttp(ts) = &mut self.source else {
+                    return;
+                };
+                ts.flush_refused();
+                let target = ts.url().clone();
                 let conn = self.alloc_conn(target.clone());
-                let headers = self
-                    .auth
-                    .request_headers(&target, Instant::from_micros(self.now_us));
+                let headers = self.auth.request_headers(&target, self.now);
                 let authed = has_authorization(&headers);
                 self.conn_auth.insert(
                     conn,
@@ -2066,7 +2145,7 @@ impl Session {
                 self.known_conns.clear();
                 self.conn_auth.clear();
                 self.live_conn = None;
-                self.clear_read_ahead(Instant::from_micros(self.now_us));
+                self.clear_read_ahead(self.now);
             }
             TsAction::Reconnect { after } => self.schedule_reconnect(after),
         }
@@ -2127,7 +2206,7 @@ impl core::fmt::Debug for Session {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Session")
             .field("closed", &self.closed)
-            .field("now_us", &self.now_us)
+            .field("now", &self.now)
             .field("auth", &self.auth)
             .finish_non_exhaustive()
     }
@@ -2136,6 +2215,19 @@ impl core::fmt::Debug for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    trait TestSource {
+        fn ts_source_mut(&mut self) -> &mut TsHttpSource;
+    }
+
+    impl TestSource for Session {
+        fn ts_source_mut(&mut self) -> &mut TsHttpSource {
+            let Src::TsHttp(ts) = &mut self.source else {
+                panic!("a TS-over-HTTP session");
+            };
+            ts
+        }
+    }
 
     #[test]
     fn a_manifest_url_with_a_format_query_is_not_smooth_even_when_encoded() {
@@ -2225,7 +2317,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        assert!(session.adaptive.is_some());
+        assert!(matches!(session.source, Src::Adaptive(_)));
         session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
@@ -2245,7 +2337,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        assert!(session.rtsp.is_some());
+        assert!(matches!(session.source, Src::Rtsp(_)));
         session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
@@ -2324,11 +2416,13 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        session.source.inject(Some(Event::Tracks(specs.clone())));
+        session
+            .ts_source_mut()
+            .inject(Some(Event::Tracks(specs.clone())));
         session.drain_source();
         assert!(specs.iter().all(|s| session.buffer.has_track(s.track_id)));
         session
-            .source
+            .ts_source_mut()
             .inject(Some(Event::Tracks(specs[1..].to_vec())));
         session.drain_source();
         assert!(!session.buffer.has_track(specs[0].track_id));
@@ -2370,14 +2464,14 @@ mod tests {
         .unwrap();
         assert_eq!(session.default_rendered_tracks(), (None, None));
         session
-            .source
+            .ts_source_mut()
             .inject(Some(Event::Tracks(vec![high.clone()])));
         session.drain_source();
         assert_eq!(
             session.default_rendered_tracks(),
             (None, Some(high.track_id))
         );
-        session.source.inject(Some(Event::Tracks(vec![
+        session.ts_source_mut().inject(Some(Event::Tracks(vec![
             high.clone(),
             video.clone(),
             low.clone(),
@@ -2443,17 +2537,19 @@ mod tests {
         )
         .unwrap();
         session
-            .source
+            .ts_source_mut()
             .inject(Some(Event::Tracks(vec![video.spec.clone()])));
         for i in 0..6 {
             session
-                .source
+                .ts_source_mut()
                 .inject(Some(at(i, i as i64 * TICKS_PER_FRAME)));
         }
-        session.source.inject(None);
-        session.source.inject(Some(at(0, 6 * TICKS_PER_FRAME)));
+        session.ts_source_mut().inject(None);
         session
-            .source
+            .ts_source_mut()
+            .inject(Some(at(0, 6 * TICKS_PER_FRAME)));
+        session
+            .ts_source_mut()
             .inject(Some(at(1, 7 * TICKS_PER_FRAME + JUMP_TICKS)));
         session.drain_source();
         let mut discontinuities = 0;

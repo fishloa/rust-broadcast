@@ -180,7 +180,7 @@ fn encrypted_media_playlist_decrypts_to_same_samples_as_plaintext() {
     let expected = baseline();
     let mut h = encrypted_host(hls_config(), vec![good_key()]);
     h.run_to_end();
-    assert_eq!(data_events(&h.events), expected);
+    assert!(support::same_events(&data_events(&h.events), &expected));
     assert!(errors(&h.events).is_empty(), "{:?}", errors(&h.events));
     assert_eq!(h.events.iter().filter(|e| is_ended(e)).count(), 1);
 }
@@ -395,7 +395,7 @@ fn key_wrong_length_calls_on_key_error_and_retries_with_backoff() {
         })
         .collect();
     assert_eq!(attempts, vec![1, 2]);
-    assert_eq!(data_events(&h.events), baseline());
+    assert!(support::same_events(&data_events(&h.events), &baseline()));
 }
 
 #[test]
@@ -547,7 +547,7 @@ fn key_rotation_fetches_second_key() {
     h.run_to_end();
     assert_eq!(h.hits(KEY_URL), 1);
     assert_eq!(h.hits(KEY2_URL), 1);
-    assert_eq!(data_events(&h.events), baseline());
+    assert!(support::same_events(&data_events(&h.events), &baseline()));
     assert!(errors(&h.events).is_empty());
 }
 
@@ -609,7 +609,7 @@ fn chunked_key_body_1_byte_chunks_ok() {
     let mut h = encrypted_host(hls_config(), vec![good_key()]);
     h.chunk = 1;
     h.run_to_end();
-    assert_eq!(data_events(&h.events), baseline());
+    assert!(support::same_events(&data_events(&h.events), &baseline()));
     assert_eq!(h.hits(KEY_URL), 1);
     assert!(errors(&h.events).is_empty());
 }
@@ -930,5 +930,5 @@ fn a_decoded_segment_resets_the_key_failure_count() {
         ]
     );
     assert!(h.events.iter().any(is_ended));
-    assert_eq!(data_events(&h.events), baseline());
+    assert!(support::same_events(&data_events(&h.events), &baseline()));
 }

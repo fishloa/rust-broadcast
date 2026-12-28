@@ -670,7 +670,7 @@ fn close_keeps_events_queued_before_it_then_next_event_returns_none() {
         !owed.is_empty(),
         "the answer to the 403 was queued before the close"
     );
-    assert_eq!(session.next_event(), None);
+    assert!(session.next_event().is_none());
     let actions: Vec<Action> = std::iter::from_fn(|| session.poll(ts(0)))
         .take(RUNAWAY_PROBE)
         .collect();
