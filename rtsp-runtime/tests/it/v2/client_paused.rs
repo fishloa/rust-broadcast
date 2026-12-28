@@ -41,7 +41,7 @@ fn silent_by_session(host: &mut Host, time: Duration) -> Vec<(u32, String)> {
     while host.now < end {
         let due = host.client.next_deadline().expect("a keep-alive is due");
         host.now = due.max(host.now);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         cseqs.extend(
             host.sent()
                 .iter()
@@ -60,7 +60,7 @@ fn keep_alives_go_on_at_their_rhythm_for_hours_and_leave_the_room_alone() {
     let expected = (2 * HOUR).as_secs() / HALF.as_secs();
     let count = u64::try_from(cseqs.len()).unwrap();
     assert!(count >= expected - 1 && count <= expected + 1, "{count}");
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 
     let sent = host.client.options(None, &uri(SERVER), host.now);
     assert!(sent.is_ok(), "the room for the host's requests: {sent:?}");
@@ -87,12 +87,12 @@ fn what_waits_in_the_connection_is_matched_in_any_order_and_number() {
     for cseq in order {
         host.answer(cseq, 200, &format!("Session: {ID}"));
     }
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     assert!(host.client.is_connected());
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_ne!(host.client.next_deadline(), host.now.checked_add(RESPONSE));
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(
         host.client.is_connected(),
         "nobody is late: everything was answered"
@@ -115,7 +115,7 @@ fn the_first_answer_that_says_the_session_is_gone_is_acted_on_and_the_rest_are_t
     for cseq in rest {
         host.answer(*cseq, 454, "");
     }
-    assert_eq!(host.events(), [], "no damage and no more events");
+    assert!(host.events().is_empty(), "no damage and no more events");
     assert!(host.client.is_connected());
 }
 
@@ -144,10 +144,10 @@ fn a_server_that_answers_nothing_after_the_pause_is_given_up_within_one_response
     host.client.set_reading(true, host.now);
     let due = host.now.checked_add(RESPONSE).unwrap();
     host.wait(RESPONSE - Duration::from_millis(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
     host.now = due;
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
     let news = host.news();
     assert!(
@@ -190,7 +190,7 @@ fn a_request_of_the_host_waiting_when_reading_stops_is_not_given_up_for_the_paus
     assert!(waits > host.now.checked_add(RESPONSE).unwrap(), "{waits:?}");
     silent_for(&mut host, HOUR);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.client.set_reading(true, host.now);
     host.answer(options.cseq(), 200, "");
     let news = host.news();
@@ -224,11 +224,11 @@ fn two_sessions_kept_alive_while_nobody_reads_are_each_matched_afterwards() {
         host.answer(*cseq, 200, &format!("Session: {id}"));
     }
     let _ = (first, second);
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 }
 
 const OTHER: &str = "ijklmnop";
@@ -309,11 +309,11 @@ fn every_session_is_kept_alive_for_the_whole_pause_and_matched_afterwards() {
     for (cseq, id) in sent.iter().rev() {
         host.answer(*cseq, 200, &format!("Session: {id}"));
     }
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn an_answer_that_comes_twice_does_not_stand_for_one_that_never_comes() {
         "the second answer finds no request"
     );
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected(), "{missing} was never answered");
 }
 
@@ -362,11 +362,10 @@ fn an_interim_answer_to_a_keep_alive_of_the_run_changes_nothing() {
     let cseqs = silent_for(&mut host, HALF * 3);
     host.client.set_reading(true, host.now);
     host.answer(cseqs[0], 100, "");
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.answer(cseqs[0], 200, &format!("Session: {ID}"));
-    assert_eq!(
-        host.events(),
-        [],
+    assert!(
+        host.events().is_empty(),
         "the final answer still finds its request"
     );
 }
@@ -411,7 +410,7 @@ fn what_a_run_of_a_closed_connection_counted_is_forgotten_with_it() {
     host.client.set_reading(false, host.now);
     silent_for(&mut host, HOUR);
     host.client.set_reading(true, host.now);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.events();
     host.actions();
     host.wait(Duration::from_secs(1));
@@ -427,7 +426,7 @@ fn a_connection_replaced_during_the_pause_is_judged_when_reading_resumes() {
     let (mut host, _) = session();
     host.client.set_reading(false, host.now);
     silent_for(&mut host, HALF * 3);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.events();
     host.actions();
     host.wait(Duration::from_secs(1));
@@ -439,7 +438,7 @@ fn a_connection_replaced_during_the_pause_is_judged_when_reading_resumes() {
     );
     host.client.set_reading(true, host.now);
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected(), "the new server never answered");
 }
 
@@ -456,7 +455,7 @@ fn stopping_and_starting_again_does_not_keep_a_dead_server_from_being_found() {
         host.wait(Duration::from_secs(5));
         host.client.set_reading(true, host.now);
         host.wait(Duration::from_secs(1));
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         host.actions();
     }
     assert!(
@@ -478,9 +477,125 @@ fn bytes_that_came_during_the_pause_give_what_still_waits_a_fresh_response_time(
     host.client.set_reading(true, host.now);
     host.events();
     host.wait(RESPONSE - Duration::from_secs(3));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected(), "{lost:?} {answered:?}");
     host.wait(Duration::from_secs(3));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
+}
+
+/// A run whose members are taken to write all at once (the same reading of the clock): each is
+/// found, though it is not the last of the run, and the session's life counts from that time,
+/// not from the time the keep-alive was made.
+#[test]
+fn a_run_polled_all_at_once_counts_from_that_one_time() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let due1 = host.client.next_deadline().unwrap();
+    host.now = due1;
+    host.client.on_deadline(host.now);
+    let due2 = host.client.next_deadline().unwrap();
+    host.now = due2;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(1));
+    let taken = host.now;
+    let cseqs: Vec<u32> = host.sent().iter().map(|sent| sent.cseq()).collect();
+    assert_eq!(cseqs.len(), 2, "two keep-alives wait to be written");
+    host.client.set_reading(true, host.now);
+    host.events();
+    // The last one fails, which ends nothing; the first one succeeds: the session lives from
+    // when the first was taken to write.
+    host.answer(cseqs[1], 500, "");
+    host.answer(cseqs[0], 200, &format!("Session: {ID}"));
+    let due = host.client.next_deadline().unwrap();
+    assert!(
+        due >= taken.checked_add(HALF).unwrap(),
+        "{due:?} must not be before {:?}",
+        taken.checked_add(HALF).unwrap()
+    );
+    let _ = (due1, due2);
+}
+
+/// Two keep-alives of one run taken to write at different times: each counts from when it was
+/// taken, and the session's life is that of the first one taken, answered.
+#[test]
+fn a_run_polled_one_by_one_counts_from_when_each_was_taken() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let due1 = host.client.next_deadline().unwrap();
+    host.now = due1;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(6));
+    let taken1 = host.now;
+    let first = host.client.poll(taken1).expect("the first keep-alive");
+    let due2 = host.client.next_deadline().unwrap();
+    assert_eq!(due2, due1.checked_add(HALF).unwrap());
+    host.now = due2;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(2));
+    let taken2 = host.now;
+    let second = host.client.poll(taken2).expect("the second keep-alive");
+    let cseq = |action: &rtsp_runtime::v2::Action| match action {
+        rtsp_runtime::v2::Action::Send(bytes) => {
+            let sent = super::host::Sent::read(bytes);
+            sent.cseq()
+        }
+        other => panic!("{other:?}"),
+    };
+    let (first, second) = (cseq(&first), cseq(&second));
+    host.client.set_reading(true, host.now);
+    host.events();
+    host.answer(second, 500, "");
+    host.answer(first, 200, &format!("Session: {ID}"));
+    let due = host.client.next_deadline().unwrap();
+    assert_eq!(
+        due,
+        taken1.checked_add(HALF).unwrap(),
+        "the session lives from when the first keep-alive was taken to write"
+    );
+    let _ = taken2;
+}
+
+/// A request the host made but never polled never left: it has no answer timer, so reading
+/// stopping and starting again does not start one and the server is not called unresponsive
+/// for it.
+#[test]
+fn a_request_that_was_never_polled_gets_no_answer_timer_from_the_pause() {
+    let (mut host, _) = session();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let before = host.client.next_deadline();
+    assert!(
+        before.is_none_or(|due| due > host.now.checked_add(RESPONSE).unwrap()),
+        "no answer timer yet: {before:?}"
+    );
+    host.client.set_reading(false, host.now);
+    host.client.set_reading(true, host.now);
+    assert_eq!(
+        host.client.next_deadline(),
+        before,
+        "no timer for a request that never left"
+    );
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now);
+    assert!(host.client.is_connected(), "not called unresponsive");
+    let events = host.events();
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, Event::Disconnected(_))),
+        "{events:#?}"
+    );
+    // Still there to be taken to write, and only then its timer starts: one response time
+    // after the poll the server is unresponsive for it.
+    host.sent_one();
+    let due = host.now.checked_add(RESPONSE).unwrap();
+    host.now = due;
+    host.client.on_deadline(due);
+    assert!(!host.client.is_connected());
+    assert!(matches!(
+        host.events().last(),
+        Some(Event::Disconnected(
+            rtsp_runtime::v2::Disconnect::Unresponsive
+        ))
+    ));
 }

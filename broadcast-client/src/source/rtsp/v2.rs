@@ -19,9 +19,9 @@ use broadcast_core::stage::Instant;
 use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{
     AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, DescribeRequest,
-    Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe, ProbeAction,
-    ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile, Security,
-    SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
+    Disconnect, Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe,
+    ProbeAction, ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile,
+    Security, SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
 };
 use rtsp_runtime::{Method, StatusCode};
 use url::Url;
@@ -274,9 +274,9 @@ impl RtspSource {
                 );
                 match Probe::new(probe, self.cfg.start_timeout, now) {
                     Ok(mut probe) => {
-                        while let Some(action) = probe.poll() {
-                            if let ProbeAction::Write(bytes) = action {
-                                self.write_to_conn(bytes);
+                        while let Some(action) = probe.poll(now) {
+                            if let ProbeAction::Send(bytes) = action {
+                                self.write_to_conn(bytes.into_bytes());
                             }
                         }
                         self.version.wire = Wire::Probing(Box::new(probe));
@@ -327,7 +327,7 @@ impl RtspSource {
         let Wire::Probing(probe) = &mut self.version.wire else {
             return false;
         };
-        probe.on_closed();
+        probe.on_closed(now);
         self.settle_probe(now, None);
         true
     }
@@ -346,11 +346,11 @@ impl RtspSource {
         let Wire::Probing(probe) = &mut self.version.wire else {
             return;
         };
-        let Some(outcome) = probe.take_outcome() else {
+        let Some(rtsp_runtime::v2::ProbeEvent::Outcome(outcome)) = probe.next_event() else {
             return;
         };
         self.version.wire = Wire::V1;
-        match outcome {
+        match *outcome {
             ProbeOutcome::V2 { client, events, .. } => {
                 self.remember(RtspVersion::V2);
                 if !self.start_2_0(*client, RtspVersionReason::Answered2) {
@@ -435,6 +435,31 @@ impl RtspSource {
         }
     }
 
+    /// The host says the connection ended: the v2 client is told (`on_closed`) and what it
+    /// reports meanwhile is handled as for any other event, the end of the connection itself
+    /// aside: the host knows the connection ended, so no `Close` is asked for (the 1.0 client is
+    /// not told at all). The phase of the source is then handled as for 1.0: `conn = None`,
+    /// and for a live one the depacketiser flushed, the connection state forgotten and the
+    /// backoff started.
+    pub(super) fn closed_2_0(&mut self, now: Instant) -> bool {
+        let Wire::V2(engine) = &mut self.version.wire else {
+            return false;
+        };
+        engine.client.on_closed(now);
+        loop {
+            let Wire::V2(engine) = &mut self.version.wire else {
+                return true;
+            };
+            let Some(event) = engine.client.next_event() else {
+                return true;
+            };
+            if matches!(event, ClientEvent::Disconnected(_)) {
+                continue;
+            }
+            self.handle_2_0(event, now, None);
+        }
+    }
+
     pub(super) fn on_data_2_0(
         &mut self,
         conn: crate::ConnId,
@@ -451,11 +476,8 @@ impl RtspSource {
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
             Wire::V2(engine) => {
-                let result = engine.client.on_data(bytes, now);
+                let _ = engine.client.on_data(bytes, now);
                 self.pump_2_0(now, Some(auth));
-                if result.is_err() && self.conn == Some(conn) {
-                    self.connection_lost(now);
-                }
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
         }
@@ -516,8 +538,8 @@ impl RtspSource {
                 return;
             };
             let mut writes = Vec::new();
-            while let Some(action) = engine.client.poll() {
-                if let ClientAction::Write(bytes) = action {
+            while let Some(action) = engine.client.poll(now) {
+                if let ClientAction::Send(bytes) = action {
                     writes.push(bytes.into_bytes());
                 }
             }
@@ -570,8 +592,15 @@ impl RtspSource {
             ClientEvent::TornDownByServer { .. } => self
                 .events
                 .push_back(Event::RtspNotice(RtspNotice::TornDown)),
+            ClientEvent::Disconnected(
+                Disconnect::Unreadable(_) | Disconnect::Damage(_) | Disconnect::Limit(_),
+            ) => self.connection_lost(now),
             ClientEvent::SessionEnded { .. } | ClientEvent::Disconnected(_) => {
                 self.connection_over(now);
+            }
+            ClientEvent::KeepAliveNotSent { .. } => {
+                self.drop_connection(true);
+                self.after_connection_end(now);
             }
             _ => {}
         }
@@ -790,14 +819,7 @@ impl RtspSource {
         let Wire::V2(engine) = &mut self.version.wire else {
             return;
         };
-        if engine.client.on_deadline(now).is_err() {
-            self.pump_2_0(now, None);
-            if self.is_2_0() {
-                self.drop_connection(true);
-                self.after_connection_end(now);
-            }
-            return;
-        }
+        engine.client.on_deadline(now);
         self.pump_2_0(now, None);
     }
 
@@ -818,8 +840,8 @@ impl RtspSource {
         if sent.is_err() {
             return;
         }
-        while let Some(action) = engine.client.poll() {
-            if let ClientAction::Write(bytes) = action {
+        while let Some(action) = engine.client.poll(now) {
+            if let ClientAction::Send(bytes) = action {
                 self.actions.push_back(Action::Send {
                     conn,
                     bytes: bytes.into_bytes(),

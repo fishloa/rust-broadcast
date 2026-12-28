@@ -2,13 +2,13 @@
 members' `version` lines in Cargo.lock directly, never by re-resolving with an
 unlocked `cargo metadata`.
 
-The real lock carries two windows-sys entries (0.52.0 and 0.61.2), kept apart
-by the MSRV-compatible resolver; an unlocked re-resolution against the current
-tree floated one of them and the guard then rejected the diff. These tests
-copy the REAL Cargo.lock and the member manifests into a scratch tree, bump a
-member's version, run the script's refresh function, and assert only that
-member's version line changed while `cargo metadata --locked --offline` still
-passes on the scratch workspace.
+The real lock carries several windows-sys entries (0.52.0, 0.61.2 and 0.101.0),
+kept apart by the MSRV-compatible resolver; an unlocked re-resolution against
+the current tree floated one of them and the guard then rejected the diff.
+These tests copy the REAL Cargo.lock and the member manifests into a scratch
+tree, bump a member's version, run the script's refresh function, and assert
+only that member's version line changed while `cargo metadata --locked
+--offline` still passes on the scratch workspace.
 """
 
 import importlib.util
@@ -113,6 +113,7 @@ def test_refresh_lock_edits_only_the_bumped_member_version(tmp_path, monkeypatch
     assert after[idx : idx + 80].startswith(f'name = "broadcast-core"\nversion = "{new}"')
     assert f'name = "windows-sys"\nversion = "0.52.0"' in after
     assert f'name = "windows-sys"\nversion = "0.61.2"' in after
+    assert f'name = "windows-sys"\nversion = "0.101.0"' in after
     assert mod.lock_violations(before, after) == []
 
 
@@ -136,9 +137,9 @@ def test_refresh_lock_keeps_duplicate_windows_sys_and_passes_locked_metadata(tmp
         text=True,
     )
     assert r.returncode == 0, r.stderr
-    # the lock still holds both windows-sys entries after the refresh
+    # the lock still holds every windows-sys entry after the refresh
     pk = tomllib.loads(after)["package"]
-    assert {p["version"] for p in pk if p["name"] == "windows-sys" and "source" in p} == {"0.52.0", "0.61.2"}
+    assert {p["version"] for p in pk if p["name"] == "windows-sys" and "source" in p} == {"0.52.0", "0.61.2", "0.101.0"}
 
 
 def test_refresh_side_lock_edits_only_member_versions(tmp_path, monkeypatch):

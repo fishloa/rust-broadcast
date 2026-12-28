@@ -429,6 +429,8 @@ impl RtspSource {
         if self.probe_closed(now) {
             return self.discontinuity_pending;
         }
+        #[cfg(feature = "rtsp2")]
+        self.closed_2_0(now);
         match self.phase {
             Phase::WaitingAuth(_) => {
                 self.conn = None;

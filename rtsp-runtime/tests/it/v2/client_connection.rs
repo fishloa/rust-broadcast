@@ -42,7 +42,7 @@ fn nothing_is_sent_without_a_connection() {
     ));
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.client.state(session), Some(SessionState::Init));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     assert!(matches!(
         host.client.on_connected(Security::Plain, host.now),
@@ -57,7 +57,7 @@ fn a_session_made_over_tls_goes_on_over_tls() {
     let mut host = Host::new(config(SERVER));
     host.connect(Security::Tls);
     let session = host.ready(ID, 1);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     for _ in 0..2 {
         let refused = host.client.on_connected(Security::Plain, host.now);
         assert!(matches!(refused, Err(ClientError::TlsRequired)));
@@ -66,13 +66,13 @@ fn a_session_made_over_tls_goes_on_over_tls() {
     }
     host.connect(Security::Tls);
     assert_eq!(host.sent_one().header("Session"), Some(ID));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.client.forget(session, host.now).unwrap();
     // One that was made without may move to TLS and back.
     host.connect(Security::Plain);
     host.ready(OTHER, 1);
     for security in [Security::Tls, Security::Plain] {
-        host.client.on_closed().unwrap();
+        host.client.on_closed(host.now);
         host.connect(security);
         assert_eq!(host.sent_one().header("Session"), Some(OTHER));
     }
@@ -92,13 +92,18 @@ fn sessions_survive_and_unanswered_requests_are_lost_for_good() {
         .describe(&uri(SERVER), Default::default(), host.now)
         .unwrap();
     host.sent();
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     let events = host.events();
     assert_eq!(
         lost(&events),
         [(play, Method::Play), (describe, Method::Describe)]
     );
-    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events.len(),
+        3,
+        "the lost requests, and the end of the connection"
+    );
+    assert!(matches!(events[2], Event::Disconnected(Disconnect::Closed)));
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.client.state(first), Some(SessionState::Ready));
     assert_eq!(host.client.streams(first).len(), 2);
@@ -114,7 +119,7 @@ fn sessions_survive_and_unanswered_requests_are_lost_for_good() {
     for request in &sent {
         host.answer(request.cseq(), 200, "");
     }
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     assert_eq!(host.sent(), []);
 
     // Both go on where they were.
@@ -129,7 +134,13 @@ fn sessions_survive_and_unanswered_requests_are_lost_for_good() {
 fn a_session_that_is_gone_is_found_out_by_the_keep_alive() {
     let mut host = Host::connected();
     let session = host.ready(ID, 1);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
+    let events = host.events();
+    assert!(
+        matches!(&events[..], [Event::Disconnected(Disconnect::Closed)]),
+        "the end of the old connection is its last event: {events:#?}"
+    );
+    // The session is told on the next connection, which is when the keep-alive finds it gone.
     host.connect(Security::Plain);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 454, "");
@@ -149,7 +160,7 @@ fn a_session_without_an_identifier_begins_anew() {
         .play(session, &uri(SERVER), PlayRequest::new(), host.now)
         .unwrap();
     host.sent();
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     assert_eq!(lost(&host.events()).len(), 2);
     assert_eq!(host.client.state(session), Some(SessionState::Init));
     host.connect(Security::Plain);
@@ -165,7 +176,7 @@ fn channels_belong_to_the_connection() {
     let mut host = Host::connected();
     host.ready(ID, 1);
     assert_eq!(host.client.channel_owner(0).unwrap().uri(), &track(0));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     assert_eq!(host.client.channel_owner(0), None);
 }
@@ -175,7 +186,7 @@ fn channels_belong_to_the_connection() {
 fn unwritten_requests_do_not_move_to_the_next_connection() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     assert_eq!(host.actions(), []);
     assert_eq!(lost(&host.events()).len(), 1);
@@ -191,21 +202,21 @@ fn a_request_without_an_answer_ends_the_connection() {
     assert_eq!(host.client.next_deadline(), Some(due));
 
     host.wait(RESPONSE_TIMEOUT - Duration::from_nanos(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_eq!(host.actions(), []);
     host.wait(Duration::from_nanos(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let events = host.events();
     assert_eq!(host.actions(), [Action::Close]);
     assert_eq!(lost(&events), [(request, Method::Options)]);
-    assert_eq!(
+    assert!(matches!(
         events.last(),
-        Some(&Event::Disconnected(Disconnect::Unresponsive))
-    );
+        Some(Event::Disconnected(Disconnect::Unresponsive))
+    ));
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.client.state(session), Some(SessionState::Ready));
-    host.client.on_closed().unwrap();
-    assert_eq!(host.events(), []);
+    host.client.on_closed(host.now);
+    assert!(host.events().is_empty());
 }
 
 /// §10.4: "After receiving a 100 response, the requester SHOULD continue waiting".
@@ -217,11 +228,11 @@ fn an_interim_answer_starts_the_wait_again() {
     for _ in 0..5 {
         host.wait(RESPONSE_TIMEOUT - Duration::from_secs(1));
         host.answer(cseq, 100, "");
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         assert!(host.client.is_connected());
     }
     host.wait(RESPONSE_TIMEOUT);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
 }
 
@@ -245,7 +256,10 @@ fn an_answer_that_closes_ends_the_connection_after_it_is_told() {
     let events = host.events();
     assert!(matches!(&events[0], Event::Response { request, .. } if *request == play));
     assert_eq!(lost(&events[1..]), [(options, Method::Options)]);
-    assert_eq!(events[2], Event::Disconnected(Disconnect::ServerCloses));
+    assert!(matches!(
+        events[2],
+        Event::Disconnected(Disconnect::ServerCloses)
+    ));
     assert_eq!(events.len(), 3, "nothing after the end counts: {events:?}");
     assert_eq!(host.actions(), [Action::Close]);
 }
@@ -255,12 +269,15 @@ fn an_answer_that_closes_ends_the_connection_after_it_is_told() {
 fn giving_up_keeps_the_order_of_the_actions() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
+    // The timer of the answer starts when the host takes the request to write it (§10.4).
+    host.sent_one();
+    host.client.send_frame(1, b"rtcp").unwrap();
     host.wait(RESPONSE_TIMEOUT);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     host.events();
     assert!(matches!(
         host.actions()[..],
-        [Action::Write(_), Action::Close]
+        [Action::Send(_), Action::Close]
     ));
 }
 
@@ -268,8 +285,9 @@ fn giving_up_keeps_the_order_of_the_actions() {
 fn an_old_close_does_not_close_the_new_connection() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent_one();
     host.wait(RESPONSE_TIMEOUT);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     host.connect(Security::Plain);
     assert_eq!(host.actions(), []);
 }
@@ -278,12 +296,14 @@ fn an_old_close_does_not_close_the_new_connection() {
 fn a_message_cut_off_by_the_end_is_reported() {
     let mut host = Host::connected();
     host.receive("RTSP/2.0 200 OK\r\nCS");
-    assert_eq!(host.events(), []);
-    host.client.on_closed().unwrap();
-    let [Event::Damage(damage)] = &host.events()[..] else {
-        panic!("one report");
+    assert!(host.events().is_empty());
+    host.client.on_closed(host.now);
+    let events = host.events();
+    let [Event::Damage(damage), Event::Disconnected(expected)] = &events[..] else {
+        panic!("one report, and the end of the connection: {events:?}");
     };
     assert_eq!(damage.kind(), DamageKind::InputTruncated);
+    assert!(matches!(expected, Disconnect::Closed));
 }
 
 #[test]
@@ -310,7 +330,7 @@ fn numbers_run_out_with_an_error_and_a_new_connection_has_all_of_them() {
     let refused = host.client.options(None, &uri(SERVER), host.now);
     assert!(matches!(refused, Err(ClientError::NumbersUsedUp("CSeq"))));
     assert_eq!(host.sent().len(), 2);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     host.setup(second, 0);
     assert_eq!(host.sent_one().cseq(), 999_999_998);
@@ -323,7 +343,7 @@ fn a_frame_goes_out_between_the_messages() {
     host.client.send_frame(1, b"rtcp").unwrap();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
     let actions = host.actions();
-    let Action::Write(frame) = &actions[1] else {
+    let Action::Send(frame) = &actions[1] else {
         panic!("a write");
     };
     assert_eq!(frame.as_slice(), b"$\x01\0\x04rtcp");
@@ -341,7 +361,7 @@ fn a_session_the_server_never_named_does_not_outlive_the_connection() {
     let nameless = setup_headers(ID, 0).replace(&format!("Session: {ID}\n"), "");
     host.answer(cseq, 200, &nameless);
     assert_eq!(host.client.state(session), Some(SessionState::Ready));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     assert_eq!(host.client.state(session), Some(SessionState::Init));
     assert!(host.client.streams(session).is_empty());
 }
@@ -352,11 +372,16 @@ fn a_request_behind_a_keep_alive_is_lost_and_told() {
     let mut host = Host::connected();
     host.ready(ID, 1);
     host.wait(Duration::from_secs(30));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     let options = host.client.options(None, &uri(SERVER), host.now).unwrap();
     assert_eq!(host.sent().len(), 2);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     let events = host.events();
     assert_eq!(lost(&events), [(options, Method::Options)]);
-    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events.len(),
+        2,
+        "the lost request, and the end of the connection"
+    );
+    assert!(matches!(events[1], Event::Disconnected(Disconnect::Closed)));
 }
