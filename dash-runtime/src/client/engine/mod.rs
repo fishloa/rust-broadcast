@@ -69,6 +69,8 @@ pub(super) struct Tail {
     pub(super) timescale: Timescale,
     period_start_us: i128,
     number: u64,
+    /// `@publishTime` of the MPD this list came in, when it said one.
+    published: Option<jiff::Timestamp>,
 }
 
 impl Tail {
@@ -81,7 +83,26 @@ impl Tail {
             timescale: seg.timescale,
             period_start_us: plan.period_start_micros(),
             number: seg.number,
+            published: None,
         })
+    }
+
+    /// Notes `@publishTime` of the MPD the list came in.
+    pub(super) fn published_in(mut self, published: Option<jiff::Timestamp>) -> Self {
+        self.published = published;
+        self
+    }
+
+    /// Keeps the newest `@publishTime` seen among the lists accepted.
+    pub(super) fn newest_published(self, older: Option<Self>) -> Self {
+        let published = older.and_then(|o| o.published).max(self.published);
+        Self { published, ..self }
+    }
+
+    /// Whether `published` lies before the `@publishTime` of the MPD this list
+    /// came in: an older copy of the MPD from an edge that lags.
+    pub(super) fn is_older_than(&self, published: Option<jiff::Timestamp>) -> bool {
+        matches!((published, self.published), (Some(n), Some(o)) if n < o)
     }
 
     /// Whether `plan` ends after this tail by more than `tolerance`, in

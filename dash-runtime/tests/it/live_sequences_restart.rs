@@ -56,6 +56,8 @@ struct Sequences {
     back: i64,
     mode: Mode,
     lag: Option<i64>,
+    numbers: bool,
+    publish: bool,
     answers: usize,
     pool: Pool,
     served: Served,
@@ -66,7 +68,7 @@ impl Sequences {
         if i >= self.at { i - self.back } else { i }
     }
 
-    fn mpd(&self, complete: i64, behind: i64) -> String {
+    fn mpd(&self, complete: i64, behind: i64, published: i64) -> String {
         let first = (complete - behind - self.window).max(0);
         let last = complete - behind;
         let list: Vec<i64> = (first..last).collect();
@@ -97,9 +99,14 @@ impl Sequences {
                 Mode::TlTime | Mode::SeqTime => format!("seg/{kind}/$Time${sub}.m4s"),
                 Mode::ListTl => String::new(),
             };
+            let number_attr = match (self.mode, self.numbers) {
+                (Mode::NumDur, true) => r#" startNumber="1""#.to_string(),
+                (_, true) => format!(r#" startNumber="{number}""#),
+                (_, false) => String::new(),
+            };
             let body = match self.mode {
                 Mode::NumDur => format!(
-                    r#"<SegmentTemplate timescale="{ts}" duration="{d}" startNumber="1" media="{media}" initialization="{init}"/>"#
+                    r#"<SegmentTemplate timescale="{ts}" duration="{d}"{number_attr} media="{media}" initialization="{init}"/>"#
                 ),
                 Mode::ListTl => {
                     let urls: String = list
@@ -107,11 +114,11 @@ impl Sequences {
                         .map(|i| format!(r#"<SegmentURL media="seg/{kind}/i{i}.m4s"/>"#))
                         .collect();
                     format!(
-                        r#"<SegmentList timescale="{ts}" startNumber="{number}"><Initialization sourceURL="seg/{kind}/init.mp4"/><SegmentTimeline>{entries}</SegmentTimeline>{urls}</SegmentList>"#
+                        r#"<SegmentList timescale="{ts}"{number_attr}><Initialization sourceURL="seg/{kind}/init.mp4"/><SegmentTimeline>{entries}</SegmentTimeline>{urls}</SegmentList>"#
                     )
                 }
                 _ => format!(
-                    r#"<SegmentTemplate timescale="{ts}" startNumber="{number}" media="{media}" initialization="{init}"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>"#
+                    r#"<SegmentTemplate timescale="{ts}"{number_attr} media="{media}" initialization="{init}"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>"#
                 ),
             };
             format!(
@@ -119,10 +126,14 @@ impl Sequences {
             )
         };
         let _ = k;
+        let publish = if self.publish {
+            format!(r#" publishTime="{}""#, xs_datetime_ms(AST_US + published))
+        } else {
+            String::new()
+        };
         format!(
-            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}" publishTime="{}" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S"><Period id="P0" start="PT0S">{}{}</Period><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
+            r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" availabilityStartTime="{}"{publish} minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT{}S" suggestedPresentationDelay="PT6S" minBufferTime="PT2S" maxSegmentDuration="PT2S"><Period id="P0" start="PT0S">{}{}</Period><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{UTC_URL}"/></MPD>"#,
             xs_datetime_ms(AST_US),
-            xs_datetime_ms(AST_US + AT * SEGMENT_US),
             self.window * SEGMENT_US / MICROS,
             set("video", VIDEO_TS),
             set("audio", AUDIO_TS),
@@ -165,7 +176,10 @@ impl Origin for Sequences {
                 None => 0,
             };
             self.answers += 1;
-            return Outcome::Resp(HttpResp::ok(self.mpd(complete, behind).into_bytes()));
+            let published = at_us - behind * SEGMENT_US;
+            return Outcome::Resp(HttpResp::ok(
+                self.mpd(complete, behind, published).into_bytes(),
+            ));
         }
         let mut parts = req.url.rsplit('/');
         let (Some(file), Some(kind)) = (parts.next(), parts.next()) else {
@@ -197,12 +211,26 @@ fn run(mode: Mode, window: i64, back: i64, lag: Option<i64>) -> (Sim, Served) {
 }
 
 fn run_at(mode: Mode, window: i64, back: i64, lag: Option<i64>, offset_us: i64) -> (Sim, Served) {
+    run_with(mode, window, back, lag, offset_us, true, false)
+}
+
+fn run_with(
+    mode: Mode,
+    window: i64,
+    back: i64,
+    lag: Option<i64>,
+    offset_us: i64,
+    numbers: bool,
+    publish: bool,
+) -> (Sim, Served) {
     let origin = Sequences {
         window,
         at: AT,
         back,
         mode,
         lag,
+        numbers,
+        publish,
         answers: 0,
         pool: Pool::load(),
         served: Served::default(),
@@ -291,35 +319,52 @@ fn a_step_back_between_two_mpds_plays_every_mode_in_order() {
     }
 }
 
+fn assert_copy_not_followed(sim: &Sim, served: &Served, label: &str) {
+    let played = served.borrow().clone();
+    for audio in [false, true] {
+        let got: Vec<(i64, i64)> = played
+            .iter()
+            .filter(|(a, _, _)| *a == audio)
+            .map(|(_, seq, sub)| (*seq, *sub))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for s in &got {
+            assert!(seen.insert(*s), "{label}: {s:?} played twice: {got:?}");
+        }
+        assert!(
+            got.windows(2).all(|w| w[1] >= w[0]),
+            "{label}: went back: {got:?}"
+        );
+    }
+    assert_eq!(
+        sim.count(|o| matches!(o, Output::Discontinuity)),
+        0,
+        "{label}: a copy was followed"
+    );
+}
+
+/// Only the segment numbers tell the copy from the restart: the MPD states no
+/// `@publishTime`.
 #[test]
-fn an_old_edge_copy_is_not_followed() {
+fn an_old_edge_copy_is_not_followed_by_its_number() {
     for mode in MODES {
         for window in [8, 30, 200] {
             let label = format!("{mode:?}, window {window}");
-            let (sim, served) = run(mode, window, 0, Some(70));
-            let played = served.borrow().clone();
-            for audio in [false, true] {
-                let got: Vec<(i64, i64)> = played
-                    .iter()
-                    .filter(|(a, _, _)| *a == audio)
-                    .map(|(_, seq, sub)| (*seq, *sub))
-                    .collect();
-                let mut seen = std::collections::BTreeSet::new();
-                for s in &got {
-                    assert!(seen.insert(*s), "{label}: {s:?} played twice: {got:?}");
-                }
-                assert!(
-                    got.windows(2).all(|w| w[1] >= w[0]),
-                    "{label}: went back: {got:?}"
-                );
-            }
-            assert_eq!(
-                sim.count(|o| matches!(o, Output::Discontinuity)),
-                0,
-                "{label}: a copy was followed: played {:?} errors {:?}",
-                served.borrow().len(),
-                sim.errors
-            );
+            let (sim, served) = run_with(mode, window, 0, Some(70), 120_000, true, false);
+            assert_copy_not_followed(&sim, &served, &label);
+        }
+    }
+}
+
+/// Only `@publishTime` tells the copy from the restart: the origin states none
+/// of the segment numbers, so every MPD lists numbers 1 to the window.
+#[test]
+fn an_old_edge_copy_is_not_followed_by_its_publish_time() {
+    for mode in [Mode::TlTime, Mode::SeqTime, Mode::ListTl] {
+        for window in [8, 30, 200] {
+            let label = format!("{mode:?}, window {window}");
+            let (sim, served) = run_with(mode, window, 0, Some(70), 120_000, false, true);
+            assert_copy_not_followed(&sim, &served, &label);
         }
     }
 }

@@ -1198,7 +1198,7 @@ impl DashClient {
             if let Some((Some(from), until)) = live
                 .steps
                 .iter()
-                .find(|s| s.is_of(lane) && s.crossed.is_some())
+                .find(|s| s.is_of(lane) && s.crossed.is_some() && !s.proven)
                 .and_then(|s| s.pending)
             {
                 listed = listed.max(Some(Listed { from, until }));
@@ -2175,9 +2175,13 @@ impl DashClient {
     /// it (a source that loops).
     fn admits(&mut self, pi: usize, li: usize, plan: &SegmentPlan) -> bool {
         let tolerance = self.step_tolerance();
+        let published = self.mpd.as_ref().and_then(|m| m.publish_time);
         let synthetic = plan.restart().is_none()
             && self.periods[pi].lanes[li].current().is_some_and(|r| {
-                r.joined && r.tail.is_some_and(|t| t.lies_before(plan, tolerance))
+                r.joined
+                    && r.tail.is_some_and(|t| {
+                        t.lies_before(plan, tolerance) && !t.is_older_than(published)
+                    })
             });
         let lane_id = (
             self.periods[pi].lanes[li].kind,
@@ -2306,12 +2310,15 @@ impl DashClient {
         if let Ok(p) = planned
             && self.admits(pi, li, &p.plan)
         {
+            let published = self.mpd.as_ref().and_then(|m| m.publish_time);
             let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
             if !current {
-                let tail = Tail::of(&p.plan);
+                let tail = Tail::of(&p.plan).map(|t| t.published_in(published));
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 rep.plan = Some(p.plan);
-                rep.tail = tail.or(rep.tail);
+                if let Some(tail) = tail {
+                    rep.tail = Some(tail.newest_published(rep.tail));
+                }
                 return;
             }
             let unreached = self.lists_an_old_timeline(&p.plan);
@@ -2331,7 +2338,7 @@ impl DashClient {
             {
                 mpd.availability_start_time = Some(lag.stated);
             }
-            let tail = Tail::of(&p.plan);
+            let tail = Tail::of(&p.plan).map(|t| t.published_in(published));
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined && !stepped {
@@ -2343,8 +2350,8 @@ impl DashClient {
                     .zip(first)
                     .is_some_and(|(last, first)| !last.leads_to(&first));
                 rep.plan = Some(p.plan);
-                if !unreached {
-                    rep.tail = tail.or(rep.tail);
+                if !unreached && let Some(tail) = tail {
+                    rep.tail = Some(tail.newest_published(rep.tail));
                 }
                 rep.joined && !unreached && rep.next_issue == 0 && missed
             };
