@@ -847,6 +847,12 @@ impl Client {
         &self.engine.session
     }
 
+    /// The session this engine owns, for a query of the server's capabilities and the
+    /// message encoders that do not queue through the engine (`encode_*` of the async adapter).
+    pub fn session_mut(&mut self) -> &mut ClientSession {
+        &mut self.engine.session
+    }
+
     /// Be a playing client instead of a publishing one. Only before
     /// [`on_connected`](Self::on_connected).
     #[must_use]
@@ -945,6 +951,24 @@ impl Client {
             self.engine.bounds,
         )?;
         let bytes = self.engine.session.send_metadata(metadata)?;
+        self.engine.push_send(bytes);
+        let _ = now;
+        Ok(())
+    }
+
+    /// Queue already-framed bytes as they are (an `encode_*` output, or a message of
+    /// [`crate::flv::publish_open`]), on an open connection.
+    ///
+    /// # Errors
+    /// [`EngineError::NotAllowed`] when the connection is not open or has ended,
+    /// [`EngineError::QueueFull`] over [`Bounds::max_queued_bytes`].
+    pub fn write_frame(&mut self, bytes: Vec<u8>, now: Instant) -> Result<(), EngineError> {
+        if !self.engine.phase().is_open() {
+            return Err(EngineError::NotAllowed {
+                what: "write_frame needs an open connection",
+            });
+        }
+        fits(self.engine.queued(), bytes.len(), self.engine.bounds)?;
         self.engine.push_send(bytes);
         let _ = now;
         Ok(())

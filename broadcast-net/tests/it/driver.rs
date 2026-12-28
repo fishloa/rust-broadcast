@@ -452,7 +452,8 @@ async fn two_drivers_that_write_much_each_read_while_they_write() {
     let mut driver_a = Driver::new(a, left, config(Duration::from_secs(30)));
     let mut driver_b = Driver::new(b, right, config(Duration::from_secs(30)));
     let (mut got_a, mut got_b) = (0usize, 0usize);
-    for _ in 0..200_000 {
+    let mut idle_rounds = 0;
+    for _ in 0..2_000_000 {
         if got_a == SIZE && got_b == SIZE {
             break;
         }
@@ -474,8 +475,17 @@ async fn two_drivers_that_write_much_each_read_while_they_write() {
                 }
             }
         }
-        if driver_a.queued() == 0 && driver_b.queued() == 0 {
-            break;
+        if driver_a.queued() == 0
+            && driver_b.queued() == 0
+            && driver_a.engine().sends.is_empty()
+            && driver_b.engine().sends.is_empty()
+        {
+            idle_rounds += 1;
+            if idle_rounds > 4 {
+                break;
+            }
+        } else {
+            idle_rounds = 0;
         }
     }
     assert_eq!(got_a, SIZE, "each peer got the other's bytes");
