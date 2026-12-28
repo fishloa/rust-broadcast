@@ -1200,10 +1200,14 @@ async fn whip_flood_server_in_child() {
                 .finish(),
         );
     }
+    let hist_path = std::env::var_os("WHIP_MEMORY_HIST").map(std::path::PathBuf::from);
     let (addr1, shared1, _token1) = crate::source::whip::serve_for_test_with_read_load().await;
     let (addr2, shared2, _token2) = crate::source::whip::serve_for_test_with_read_load().await;
     let _tokens = (_token1, _token2);
     let _ = std::fs::write(&addr_path, format!("{addr1}\n{addr2}\n"));
+    if hist_path.is_some() {
+        crate::seam_tests::mp4_file_memory::A.arm_sizes();
+    }
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     loop {
         ticker.tick().await;
@@ -1215,6 +1219,17 @@ async fn whip_flood_server_in_child() {
                 packets: [shared1.rtp_packets(), shared2.rtp_packets()],
             },
         );
+        if let Some(hist_path) = &hist_path {
+            let text: String = crate::seam_tests::mp4_file_memory::A
+                .size_classes()
+                .into_iter()
+                .map(|(class, bytes, blocks)| format!("{class} {bytes} {blocks}\n"))
+                .collect();
+            let tmp = hist_path.with_extension("tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, hist_path);
+            }
+        }
     }
 }
 
@@ -1410,6 +1425,596 @@ async fn a_hostile_whip_publisher_does_not_disturb_another_route() {
     assert!(
         end.packets[1] > 0,
         "the honest publisher's route received nothing"
+    );
+    drop(server);
+}
+
+/// How long the honest-publisher memory probe runs: 20 s by default (a CI
+/// smoke check); `WHIP_MEMORY_SECONDS` overrides it for a measurement run.
+const WHIP_MEMORY_SECONDS_SHORT: u64 = 20;
+const WHIP_MEMORY_SAMPLE_EVERY: Duration = Duration::from_secs(10);
+
+fn whip_memory_seconds() -> u64 {
+    std::env::var("WHIP_MEMORY_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(WHIP_MEMORY_SECONDS_SHORT)
+}
+
+/// A publisher whose stream never announces a track (no parameter sets),
+/// no attack, in a server of its own process: its samples are held in the
+/// pre-announcement hold until the session ends, then let go. The hold is
+/// bounded and the server's live bytes fall back when the session ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_publisher_that_never_announces_is_held_until_its_session_ends() {
+    let seconds = whip_memory_seconds();
+    let scratch = test_fixtures::process::scratch_dir("whip-memory");
+    let addr_path = scratch.join("addr");
+    let state_path = scratch.join("state");
+    let log_path = scratch.join("log");
+    let hist_path = scratch.join("hist");
+    let mut server = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    server
+        .args([
+            "--exact",
+            "seam_tests::webrtc_hostile_peers::whip_flood_server_in_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(WHIP_SERVER_ADDR, &addr_path)
+        .env(WHIP_SERVER_STATE, &state_path)
+        .env(WHIP_SERVER_LOG, &log_path)
+        .env("WHIP_MEMORY_HIST", &hist_path);
+    let server = test_fixtures::process::spawn_tied_to_parent(
+        &server,
+        std::process::Stdio::null(),
+        std::process::Stdio::null(),
+    )
+    .expect("start the server");
+    let server_pid = server.pid;
+    let addr1: SocketAddr = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_path)
+                && let Some(a) = text.lines().next()
+                && let Ok(a) = a.trim().parse()
+            {
+                break a;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server never wrote its address"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    let honest = Peer::connect(addr1, "/whip").await;
+    let frames = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let publisher = {
+        let (frames, stop) = (frames.clone(), stop.clone());
+        let mut honest = honest;
+        tokio::spawn(async move {
+            let mut frame = 0u32;
+            while !stop.load(Ordering::Relaxed) {
+                let packet = rtp_packet::RtpPacket {
+                    marker: false,
+                    payload_type: 96,
+                    sequence_number: rtp_packet::SeqNo::new(frame as u16),
+                    timestamp: frame.wrapping_mul(3600),
+                    ssrc: rtp_packet::Ssrc::new(0x2222_0001),
+                    csrc: Vec::new(),
+                    extension: None,
+                    padding: None,
+                    payload: &[0x65; 8],
+                };
+                if let Ok(sealed) = honest.media.encrypt_rtp(&packet) {
+                    let _ = honest.socket.send_to(&sealed, honest.server).await;
+                }
+                frame += 1;
+                frames.store(u64::from(frame), Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(1000 / 25)).await;
+            }
+            honest
+        })
+    };
+    while read_whip_state(&state_path).is_none_or(|s| s.sessions[0] < 1) {
+        assert!(
+            frames.load(Ordering::Relaxed) < 10_000,
+            "admission waited too long"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let started = Instant::now();
+    let mut samples = Vec::new();
+    println!("t s, live KB, rss MB, packets, frames");
+    loop {
+        tokio::time::sleep(WHIP_MEMORY_SAMPLE_EVERY).await;
+        let state = read_whip_state(&state_path).expect("state");
+        let t = started.elapsed().as_secs();
+        println!(
+            "{t}, {}, {}, {}, {}",
+            state.live >> 10,
+            rss_mb(server_pid),
+            state.packets[0],
+            frames.load(Ordering::Relaxed)
+        );
+        samples.push((t, state.live));
+        if t >= seconds {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = publisher.await;
+    let end = read_whip_state(&state_path).expect("state");
+    println!("honest publisher done: live {} KB", end.live >> 10);
+    if let Ok(text) = std::fs::read_to_string(&hist_path) {
+        let rows: Vec<(usize, usize, usize)> = text
+            .lines()
+            .filter_map(|l| {
+                let mut p = l.split_whitespace();
+                Some((
+                    p.next()?.parse().ok()?,
+                    p.next()?.parse().ok()?,
+                    p.next()?.parse().ok()?,
+                ))
+            })
+            .collect();
+        let total: usize = rows.iter().map(|r| r.1).sum();
+        println!("size-class live (total {total} bytes):");
+        for (class, bytes, blocks) in rows {
+            println!("  class<= {class} B: {bytes} B in {blocks} blocks");
+        }
+    }
+    if samples.len() >= 3 {
+        let n = samples.len();
+        let a = samples[n - 3].1;
+        let b = samples[n - 2].1;
+        let c = samples[n - 1].1;
+        println!("last samples KB: {} {} {}", a >> 10, b >> 10, c >> 10);
+    }
+    // While the session held its samples, the live bytes are the held
+    // samples plus the growable buffer's slack: the hold's configured cap
+    // (`HeldLimits::for_profile(Server)` bytes), with less than one doubling
+    // of the buffer on top. A run long enough to end the session (the hold's
+    // sample count at 25 fps is 43 minutes) falls back below the cap; before
+    // that the bytes never pass it. A session may also end earlier on its
+    // own: the child's logs hold no line for that end.
+    let limits = crate::source::held_limits();
+    let cap = limits.bytes;
+    let peak = samples.iter().map(|(_, bytes)| *bytes).max().unwrap_or(0);
+    let last = samples.last().map_or(0, |(_, bytes)| *bytes);
+    let end = read_whip_state(&state_path).expect("state");
+    println!(
+        "held cap {cap} bytes ({} samples), peak {peak} bytes, last {last} bytes, sessions at end {:?}",
+        limits.samples, end.sessions
+    );
+    assert!(
+        peak <= cap + (cap >> 1),
+        "the pre-announcement hold passed its configured {cap} bytes: peak {peak}"
+    );
+    assert!(
+        end.sessions[0] > 0 || last << 1 < cap,
+        "the session ended but its held bytes stayed: {last} of {cap}"
+    );
+    assert!(
+        samples.len() >= 2,
+        "the run took fewer than two samples: check WHIP_MEMORY_SECONDS"
+    );
+    drop(server);
+}
+
+/// The video track of the committed TS fixture: a real H.264 stream with its
+/// parameter sets in the first sample, so a publisher sending it announces a
+/// track as an honest encoder does.
+fn real_video() -> (TrackSpec, Vec<Sample>) {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux h264-aac.ts");
+    let video = media
+        .tracks
+        .into_iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("a video track");
+    (video.spec, video.samples)
+}
+
+/// Sends the fixture's video, looping, as RTP over `peer` as an honest WHIP
+/// publisher: every sample packetised with its parameter sets on sync
+/// samples, one sequence numbering and one SSRC, timestamps on the 90 kHz
+/// clock; `fps` samples a second (25 is the capture's own rate).
+async fn publish_real_video(
+    peer: &mut Peer,
+    spec: &TrackSpec,
+    samples: &[Sample],
+    fps: u32,
+    stop: &std::sync::atomic::AtomicBool,
+    sent: &AtomicU64,
+) {
+    const SSRC: u32 = 0x2222_0001;
+    const PT: u8 = 96;
+    const MTU: usize = 1200;
+    let pts0 = samples[0].timing.and_then(|t| t.pts()).unwrap_or(0);
+    let last = samples.len() - 1;
+    let span = samples[last].timing.and_then(|t| t.pts()).unwrap_or(0) - pts0
+        + i64::from(samples[last].timing.and_then(|t| t.duration()).unwrap_or(1));
+    let mut seq: u16 = 0;
+    let mut lap: i64 = 0;
+    let mut index = 0usize;
+    let interval = Duration::from_nanos(1_000_000_000 / u64::from(fps));
+    let mut next = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        let sample = &samples[index];
+        let ts = samples[index].timing.and_then(|t| t.pts()).unwrap_or(0) - pts0 + lap * span;
+        let ts = u32::try_from(ts.rem_euclid(i64::from(u32::MAX))).unwrap_or(0);
+        if let Ok(packets) =
+            transmux::packetise_video_sample(spec, sample, MTU, PT, SSRC, sample.flags.is_sync)
+        {
+            for pkt in packets {
+                let mut wire = pkt.header.to_vec();
+                wire[2..4].copy_from_slice(&seq.to_be_bytes());
+                wire[4..8].copy_from_slice(&ts.to_be_bytes());
+                wire[8..12].copy_from_slice(&SSRC.to_be_bytes());
+                wire.extend_from_slice(&pkt.payload);
+                if let Ok(parsed) =
+                    <rtp_packet::RtpPacket<'_> as broadcast_core::Parse>::parse(&wire)
+                    && let Ok(sealed) = peer.media.encrypt_rtp(&parsed)
+                {
+                    let _ = peer.socket.send_to(&sealed, peer.server).await;
+                    seq = seq.wrapping_add(1);
+                    sent.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        index += 1;
+        if index == samples.len() {
+            index = 0;
+            lap += 1;
+        }
+        next += interval;
+        let now = Instant::now();
+        if next > now {
+            tokio::time::sleep(next - now).await;
+        } else {
+            next = now;
+        }
+    }
+}
+
+/// One honest WHIP publisher of a real H.264 stream (the TS fixture's video
+/// track, announced with its parameter sets), no attack: the server's live
+/// bytes every 10 s. The growth must stop once its buffers have filled.
+/// `WHIP_MEMORY_FPS` makes the source faster than real time; `WHIP_MEMORY_SECONDS`
+/// sets the run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whip_memory_of_a_real_publisher_plateaus() {
+    let seconds = whip_memory_seconds();
+    let fps: u32 = std::env::var("WHIP_MEMORY_FPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(25);
+    let scratch = test_fixtures::process::scratch_dir("whip-memory-real");
+    let addr_path = scratch.join("addr");
+    let state_path = scratch.join("state");
+    let log_path = scratch.join("log");
+    let mut server = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    server
+        .args([
+            "--exact",
+            "seam_tests::webrtc_hostile_peers::whip_flood_server_in_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(WHIP_SERVER_ADDR, &addr_path)
+        .env(WHIP_SERVER_STATE, &state_path)
+        .env(WHIP_SERVER_LOG, &log_path);
+    let server = test_fixtures::process::spawn_tied_to_parent(
+        &server,
+        std::process::Stdio::null(),
+        std::process::Stdio::null(),
+    )
+    .expect("start the server");
+    let server_pid = server.pid;
+    let addr1: SocketAddr = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_path)
+                && let Some(a) = text.lines().next()
+                && let Ok(a) = a.trim().parse()
+            {
+                break a;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server never wrote its address"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    let honest = Peer::connect(addr1, "/whip").await;
+    let (spec, samples) = real_video();
+    let sent = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let publisher = {
+        let (sent, stop) = (sent.clone(), stop.clone());
+        let mut honest = honest;
+        tokio::spawn(async move {
+            publish_real_video(&mut honest, &spec, &samples, fps, &stop, &sent).await;
+            honest
+        })
+    };
+    while read_whip_state(&state_path).is_none_or(|s| s.sessions[0] < 1) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let started = Instant::now();
+    let mut samples_live = Vec::new();
+    println!("t s, live KB, rss MB, packets, rtp packets sent");
+    loop {
+        tokio::time::sleep(WHIP_MEMORY_SAMPLE_EVERY).await;
+        let state = read_whip_state(&state_path).expect("state");
+        let t = started.elapsed().as_secs();
+        println!(
+            "{t}, {}, {}, {}, {}",
+            state.live >> 10,
+            rss_mb(server_pid),
+            state.packets[0],
+            sent.load(Ordering::Relaxed)
+        );
+        samples_live.push((t, state.live));
+        if t >= seconds {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = publisher.await;
+    let end = read_whip_state(&state_path).expect("state");
+    println!(
+        "real publisher done: live {} KB, packets {}",
+        end.live >> 10,
+        end.packets[0]
+    );
+    if samples_live.len() >= 3 {
+        let n = samples_live.len();
+        println!(
+            "last samples KB: {} {} {}",
+            samples_live[n - 3].1 >> 10,
+            samples_live[n - 2].1 >> 10,
+            samples_live[n - 1].1 >> 10
+        );
+    }
+    // A plateau: once the first samples have filled the buffers, the live
+    // bytes stay within the sample-to-sample jitter (1 MiB) of the sample
+    // taken after the first ten seconds. A line would pass this.
+    let rest: Vec<usize> = samples_live
+        .iter()
+        .skip(1)
+        .map(|(_, bytes)| *bytes)
+        .collect();
+    let low = rest.iter().copied().min().unwrap_or(0);
+    let high = rest.iter().copied().max().unwrap_or(0);
+    assert!(
+        !rest.is_empty(),
+        "the run took a single sample: check WHIP_MEMORY_SECONDS"
+    );
+    assert!(
+        high.saturating_sub(low) <= 1 << 20,
+        "live bytes after the first sample span {} bytes ({low}..{high}): {} KB",
+        high.saturating_sub(low),
+        samples_live
+            .iter()
+            .map(|(t, b)| format!("{t}:{}", b >> 10))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    assert!(
+        end.sessions[0] > 0,
+        "the publisher's session ended during the run"
+    );
+    drop(server);
+}
+
+/// A WHEP viewer's session sends with one SSRC for its whole life: the
+/// identity is chosen once when the viewer is admitted and every packet is
+/// stamped with it. Many samples, one SSRC.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_whep_viewer_session_sends_one_ssrc_for_its_whole_life() {
+    let rig = WhepRig::new(1, server_limits()).await;
+    let WhepRig {
+        addr,
+        writer,
+        probes,
+        cancel,
+        ..
+    } = rig;
+    let viewer = Peer::connect(addr, "/whep").await;
+    let mut viewer = viewer;
+    let frames = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let publisher = {
+        let (frames, stop) = (frames.clone(), stop.clone());
+        tokio::spawn(async move {
+            let mut frame = 0u32;
+            while !stop.load(Ordering::Relaxed) {
+                writer.publish(TRACK, RetentionClass::Timed, flood_frame(frame));
+                frame += 1;
+                frames.store(u64::from(frame), Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(1000 / FLOOD_FPS)).await;
+            }
+        })
+    };
+    let mut ssrcs = std::collections::BTreeSet::new();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        for event in viewer.pump().await {
+            if let MediaEvent::Rtp(rtp) = event {
+                ssrcs.insert(rtp.ssrc);
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = publisher.await;
+    assert!(
+        frames.load(Ordering::Relaxed) > FLOOD_FPS,
+        "the route published only {} samples",
+        frames.load(Ordering::Relaxed)
+    );
+    assert!(!ssrcs.is_empty(), "the viewer received no RTP");
+    assert_eq!(
+        ssrcs.len(),
+        1,
+        "one viewer session sends with one SSRC, got {ssrcs:?}"
+    );
+    let _ = probes;
+    cancel.cancel();
+}
+
+/// One WHEP viewer that stays, no attack, server in its own process: the
+/// server's live bytes every 10 s. The viewer sends an RTCP receiver report
+/// every 2 s as a live viewer does, keeping its session past the inbound
+/// silence timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whep_memory_of_one_viewer_that_stays_plateaus() {
+    let seconds = whip_memory_seconds();
+    let scratch = test_fixtures::process::scratch_dir("whep-memory");
+    let addr_path = scratch.join("addr");
+    let state_path = scratch.join("state");
+    let log_path = scratch.join("log");
+    let mut server = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    server
+        .args([
+            "--exact",
+            "seam_tests::webrtc_hostile_peers::whep_flood_server_in_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(FLOOD_SERVER_ADDR, &addr_path)
+        .env(FLOOD_SERVER_STATE, &state_path)
+        .env(FLOOD_SERVER_LOG, &log_path);
+    let server = test_fixtures::process::spawn_tied_to_parent(
+        &server,
+        std::process::Stdio::null(),
+        std::process::Stdio::null(),
+    )
+    .expect("start the server");
+    let server_pid = server.pid;
+    let addr: SocketAddr = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_path)
+                && let Ok(addr) = text.trim().parse()
+            {
+                break addr;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server never wrote its address"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    let viewer = Peer::connect(addr, "/whep").await;
+    let received = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let viewer_task = {
+        let (received, stop) = (received.clone(), stop.clone());
+        let mut viewer = viewer;
+        tokio::spawn(async move {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut last_report = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                if last_report.elapsed() >= Duration::from_secs(2) {
+                    viewer.send_receiver_report().await;
+                    last_report = Instant::now();
+                }
+                for event in viewer.pump().await {
+                    if let MediaEvent::Rtp(rtp) = event
+                        && rtp.payload.len() > FLOOD_FRAME_AT + 4
+                    {
+                        let frame = u32::from_be_bytes(
+                            rtp.payload[FLOOD_FRAME_AT..FLOOD_FRAME_AT + 4]
+                                .try_into()
+                                .unwrap(),
+                        );
+                        if seen.insert(frame) {
+                            received.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+            viewer
+        })
+    };
+
+    let started = Instant::now();
+    let mut samples_live = Vec::new();
+    println!("t s, live KB, rss MB, published, received");
+    loop {
+        tokio::time::sleep(WHIP_MEMORY_SAMPLE_EVERY).await;
+        let state = read_server_state(&state_path).expect("state");
+        let t = started.elapsed().as_secs();
+        println!(
+            "{t}, {}, {}, {}, {}",
+            state.live >> 10,
+            rss_mb(server_pid),
+            state.published,
+            received.load(Ordering::Relaxed)
+        );
+        samples_live.push((t, state.live));
+        if t >= seconds {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = viewer_task.await;
+    let end = read_server_state(&state_path).expect("state");
+    println!(
+        "whep viewer done: live {} KB, published {}, received {}",
+        end.live >> 10,
+        end.published,
+        received.load(Ordering::Relaxed)
+    );
+    if samples_live.len() >= 3 {
+        let n = samples_live.len();
+        println!(
+            "last samples KB: {} {} {}",
+            samples_live[n - 3].1 >> 10,
+            samples_live[n - 2].1 >> 10,
+            samples_live[n - 1].1 >> 10
+        );
+    }
+    // The viewer's buffers fill in the first samples; from then on the live
+    // bytes stay within 1 MiB. Published and received grow together, so the
+    // viewer is still being served at the end.
+    let rest: Vec<usize> = samples_live
+        .iter()
+        .skip(1)
+        .map(|(_, bytes)| *bytes)
+        .collect();
+    assert!(
+        !rest.is_empty(),
+        "the run took a single sample: check WHIP_MEMORY_SECONDS"
+    );
+    let low = rest.iter().copied().min().unwrap_or(0);
+    let high = rest.iter().copied().max().unwrap_or(0);
+    assert!(
+        high.saturating_sub(low) <= 1 << 20,
+        "live bytes after the first sample span {} bytes: {}",
+        high.saturating_sub(low),
+        samples_live
+            .iter()
+            .map(|(t, b)| format!("{t}:{}", b >> 10))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    assert!(
+        received.load(Ordering::Relaxed) + 8 >= end.published,
+        "the viewer fell behind: received {}, published {}",
+        received.load(Ordering::Relaxed),
+        end.published
     );
     drop(server);
 }

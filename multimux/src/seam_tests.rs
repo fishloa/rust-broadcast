@@ -273,3 +273,7 @@ pub mod write_stall;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_stalled_peer;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod memory_long_run;
