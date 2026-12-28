@@ -312,8 +312,8 @@ fn audio_samples_equal_bare_hlsclient_oracle_per_track() {
     h.run_to_end();
     let got_video = sample_events_as(&h.events, |t| !is_audio_track(t), 0);
     let got_audio = sample_events_as(&h.events, is_audio_track, AUDIO_TRACK_ID_OFFSET);
-    assert_eq!(got_video, video_oracle);
-    assert_eq!(got_audio, audio_oracle);
+    assert!(support::same_events(&got_video, &video_oracle));
+    assert!(support::same_events(&got_audio, &audio_oracle));
 }
 
 #[test]
@@ -894,9 +894,11 @@ fn rendition_key_fetch_uses_shared_machinery() {
         AUDIO_PLAYLIST_URL,
         &f.audio.bodies(AUDIO_DIR, AUDIO_PLAYLIST_URL),
     );
-    assert_eq!(
-        sample_events_as(&h.events, is_audio_track, AUDIO_TRACK_ID_OFFSET),
-        oracle,
+    assert!(
+        support::same_events(
+            &sample_events_as(&h.events, is_audio_track, AUDIO_TRACK_ID_OFFSET),
+            &oracle
+        ),
         "decrypted audio equals the plaintext oracle"
     );
     assert!(
@@ -1227,11 +1229,12 @@ fn a_fatal_main_error_drops_the_audio_adapter_error_of_the_same_instant() {
         .iter()
         .filter(|e| matches!(e, Event::Error { .. }))
         .collect();
-    assert_eq!(
-        errors,
-        vec![&Event::Error {
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(matches!(
+        errors[0],
+        Event::Error {
             kind: ErrorKind::KeyFetchFailed { status: None },
             fatal: true,
-        }]
-    );
+        }
+    ));
 }
