@@ -1117,6 +1117,16 @@ impl DashClient {
         }
     }
 
+    /// Start measuring the clock's reach afresh, remembering where each lane
+    /// last delivered: a rejoin does not go back before that.
+    pub(super) fn reach_afresh(&mut self) {
+        if let Some(live) = self.live.as_mut() {
+            let ends = std::mem::take(&mut live.reach.ends);
+            live.reach = Reach::default();
+            live.reach.ends = ends;
+        }
+    }
+
     pub(super) fn forget_other_lanes(&mut self, pi: usize) {
         let lanes = &self.periods[pi].lanes;
         if let Some(live) = self.live.as_mut() {
@@ -1173,26 +1183,25 @@ impl DashClient {
                 since.checked_add(most).is_none_or(|due| now < due)
             });
         if !finishing {
-            self.rejoin_presentation(utc, bound);
+            self.rejoin_presentation(utc);
         }
     }
 
     /// Start again at the live edge of the clock's reading `utc`, or where
     /// the output stopped when that lies after the join point and is reached
     /// within the wait `bound`.
-    fn rejoin_presentation(&mut self, utc: i128, bound: Duration) {
+    fn rejoin_presentation(&mut self, utc: i128) {
         let mut ends = self
             .live
-            .as_mut()
-            .map(|l| std::mem::take(&mut l.reach).ends)
+            .as_ref()
+            .map(|l| l.reach.ends.clone())
             .unwrap_or_default();
         let Some(ast) = self.mpd.as_ref().and_then(|m| m.availability_start_time) else {
             return;
         };
         let edge = utc.saturating_sub(i128_from_i64(ast.as_microsecond()));
         let join = edge.saturating_sub(duration_micros(self.delay(Duration::ZERO)));
-        let latest = edge.saturating_add(duration_micros(bound));
-        ends.retain(|(_, _, end)| *end > join && *end <= latest);
+        ends.retain(|(_, _, end)| *end > join);
         let at = ends.iter().map(|(_, _, end)| *end).min().unwrap_or(join);
         if let Some(index) = self.period_holding(at) {
             self.start_again(index, &ends);

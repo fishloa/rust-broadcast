@@ -1626,10 +1626,10 @@ impl DashClient {
         self.rep_loc.clear();
         self.prev = None;
         self.inits.clear();
+        self.reach_afresh();
         if let Some(live) = self.live.as_mut() {
             live.early.clear();
             live.missing_seen.clear();
-            live.reach = live::Reach::default();
             live.astray = None;
         }
     }
