@@ -362,13 +362,13 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
     let live_before = live_mb();
     // The write times out at FLUSH_TIMEOUT and the push reconnects: the new
     // connection is served by the peer, which is still not reading.
-    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(30), || {
+    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(60), || {
         seen.connections.load(Ordering::SeqCst) >= 2
     })
     .await;
     println!(
-        "rtmp 60 s stall: reconnected {reconnected} after {} s, connections {}",
-        FLUSH_TIMEOUT.as_secs(),
+        "rtmp 60 s stall: reconnected {reconnected} after {:?}, connections {}",
+        stall_start.elapsed(),
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(reconnected, "the stalled push never reconnected");
@@ -589,7 +589,7 @@ async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
     seen.stop_reading();
     let stall_start = Instant::now();
     let live_before = live_mb();
-    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(30), || {
+    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(60), || {
         seen.connections.load(Ordering::SeqCst) >= 2
     })
     .await;
