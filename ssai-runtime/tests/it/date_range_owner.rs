@@ -5,19 +5,13 @@
 
 use broadcast_hls::{DateRange, DateRangeError, Error as HlsError};
 use ssai_runtime::InterstitialDateRange;
-use ssai_runtime::{AssetSource, Error, RestrictMode, SnapMode};
+use ssai_runtime::{AdBreakDecision, AssetSource, Error, RestrictMode, SnapMode};
 
 fn sample() -> InterstitialDateRange {
-    InterstitialDateRange {
-        id: "ad1".to_string(),
-        start_date: "2020-01-02T21:55:44.000Z".to_string(),
-        duration: Some(15.0),
-        asset: AssetSource::Uri("http://example.com/ad1.m3u8".to_string()),
-        resume_offset: Some(0.0),
-        playout_limit: None,
-        snap: Vec::new(),
-        restrict: vec![RestrictMode::Skip, RestrictMode::Jump],
-    }
+    let mut decision = AdBreakDecision::single_asset("ad1", "http://example.com/ad1.m3u8");
+    decision.resume_offset = Some(0.0);
+    decision.restrict = vec![RestrictMode::Skip, RestrictMode::Jump];
+    InterstitialDateRange::from_decision(&decision, "2020-01-02T21:55:44.000Z", Some(15.0))
 }
 
 fn attribute_line(attribute: &str) -> String {
@@ -154,4 +148,127 @@ fn a_negative_playout_limit_is_not_rendered() {
         range.to_tag_line(),
         Err(Error::InvalidDuration { .. })
     ));
+}
+
+// Appendix D.2 and D.3 attributes beyond the ones this crate interprets, and a vendor
+// extension (Appendix D.6 `X-COM-EXAMPLE-BEACON`), survive parse -> render in their order and
+// with their value kind. The lines are worked out by hand from
+// `private/specs-verified/hls/ietf/rfc8216bis-interstitials.md` §D.2, §D.3, §D.6, §D.7.
+#[test]
+fn every_interstitial_x_attribute_survives_parse_and_render() {
+    let line = concat!(
+        "#EXT-X-DATERANGE:ID=\"ad1\",CLASS=\"com.apple.hls.interstitial\",",
+        "START-DATE=\"2020-01-02T21:55:44.000Z\",DURATION=15,",
+        "X-ASSET-URI=\"http://example.com/ad1.m3u8\",X-RESUME-OFFSET=0,",
+        "X-PLAYOUT-LIMIT=12.5,X-SNAP=\"OUT,IN\",X-RESTRICT=\"SKIP,JUMP\",",
+        "X-CONTENT-MAY-VARY=\"NO\",X-TIMELINE-OCCUPIES=\"RANGE\",",
+        "X-TIMELINE-STYLE=\"PRIMARY\",X-SKIP-CONTROL-OFFSET=2,",
+        "X-SKIP-CONTROL-DURATION=5,X-SKIP-CONTROL-LABEL-ID=\"Exit-Label\",",
+        "X-COM-EXAMPLE-BEACON=123,X-COM-EXAMPLE-AD-ID=\"XYZ123\""
+    );
+    let parsed = InterstitialDateRange::parse_tag_line(line).expect("parses");
+    assert_eq!(
+        parsed
+            .other_attr("X-CONTENT-MAY-VARY")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("NO", true))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-TIMELINE-OCCUPIES")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("RANGE", true))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-TIMELINE-STYLE")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("PRIMARY", true))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-SKIP-CONTROL-OFFSET")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("2", false))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-SKIP-CONTROL-DURATION")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("5", false))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-SKIP-CONTROL-LABEL-ID")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("Exit-Label", true))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-COM-EXAMPLE-BEACON")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("123", false))
+    );
+    assert_eq!(
+        parsed
+            .other_attr("X-COM-EXAMPLE-AD-ID")
+            .map(|v| (v.as_str(), v.is_quoted())),
+        Some(("XYZ123", true))
+    );
+    let names: Vec<&str> = parsed.other_attrs.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "X-CONTENT-MAY-VARY",
+            "X-TIMELINE-OCCUPIES",
+            "X-TIMELINE-STYLE",
+            "X-SKIP-CONTROL-OFFSET",
+            "X-SKIP-CONTROL-DURATION",
+            "X-SKIP-CONTROL-LABEL-ID",
+            "X-COM-EXAMPLE-BEACON",
+            "X-COM-EXAMPLE-AD-ID"
+        ]
+    );
+    let again = parsed.to_tag_line().expect("renders");
+    for attr in [
+        "X-CONTENT-MAY-VARY=\"NO\"",
+        "X-TIMELINE-OCCUPIES=\"RANGE\"",
+        "X-TIMELINE-STYLE=\"PRIMARY\"",
+        "X-SKIP-CONTROL-OFFSET=2",
+        "X-SKIP-CONTROL-DURATION=5",
+        "X-SKIP-CONTROL-LABEL-ID=\"Exit-Label\"",
+        "X-COM-EXAMPLE-BEACON=123",
+        "X-COM-EXAMPLE-AD-ID=\"XYZ123\"",
+    ] {
+        assert!(again.contains(attr), "{attr} lost from {again}");
+    }
+    assert_eq!(
+        InterstitialDateRange::parse_tag_line(&again).unwrap(),
+        parsed
+    );
+    let owner = DateRange::parse_tag_line(line).expect("owner parses");
+    assert_eq!(
+        DateRange::parse_tag_line(&again).expect("owner parses render"),
+        owner
+    );
+}
+
+/// A caller-built tag carries extra `X-` attributes the same way, and an
+/// attribute the crate does model cannot be smuggled through `other_attrs`
+/// to override it silently.
+#[test]
+fn caller_built_other_attrs_render_and_the_modeled_ones_cannot_be_overridden() {
+    use broadcast_hls::{AttrValue, ClientAttrName};
+    let mut dr = sample();
+    let beacon = ClientAttrName::new("X-COM-EXAMPLE-BEACON").unwrap();
+    dr.other_attrs
+        .push((beacon.clone(), AttrValue::bare("456").unwrap()));
+    let line = dr.to_tag_line().expect("renders");
+    assert!(line.contains("X-COM-EXAMPLE-BEACON=456"), "{line}");
+    assert!(line.contains("X-RESTRICT=\"SKIP,JUMP\""), "{line}");
+    let back = InterstitialDateRange::parse_tag_line(&line).unwrap();
+    assert_eq!(
+        back.other_attrs,
+        vec![(beacon.clone(), AttrValue::bare("456").unwrap())]
+    );
 }

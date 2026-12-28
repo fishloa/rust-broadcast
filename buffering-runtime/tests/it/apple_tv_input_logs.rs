@@ -520,7 +520,8 @@ fn rai3_stall_pauses_explained_late_registration_and_open_loop() {
     assert_eq!(late.stalls, 1);
 }
 
-/// The start gate (`LEARN_STEPS` closed delivery windows per delivering track)
+/// The start gate (more than `LEARN_STEPS` closed delivery windows, i.e. three, per delivering
+/// track)
 /// on the real Apple TV input logs, closed loop, tracks registered up front.
 /// Measured against the same replay with the gate bypassed: at `initial_us`
 /// 500 ms and 1.8 s the gate costs NOTHING (the start is bound by the audio
