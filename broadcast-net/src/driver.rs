@@ -279,9 +279,10 @@ where
         self.turn(true).await
     }
 
-    /// Writes what the engine queued, without reading the stream, and takes [`Action::Close`]
-    /// (what came before it is written, then the stream is shut down). `Ok(true)` when anything
-    /// was written or the connection was closed; `Ok(false)` when nothing was queued.
+    /// One write step of [`Driver::step`] without reading the stream: writes what the engine
+    /// queued and takes [`Action::Close`] (what came before it is written, then the stream is
+    /// shut down). `Ok(true)` once the connection is over; `Ok(false)` while it goes on. A host
+    /// loops until [`Driver::queued`] and the engine's queue are empty or this returns `true`.
     ///
     /// # Errors
     /// [`DriverError::Io`] or [`DriverError::WriteTimeout`] as in [`Driver::step`]; the engine
@@ -290,10 +291,8 @@ where
         if self.is_over() {
             return Ok(true);
         }
-        let before = self.queued();
         match self.turn(false).await {
-            Ok(Step::Over) => Ok(true),
-            Ok(_) => Ok(self.queued() < before),
+            Ok(_) => Ok(self.is_over()),
             Err(error) => Err(error),
         }
     }
