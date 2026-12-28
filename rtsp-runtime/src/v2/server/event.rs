@@ -146,29 +146,9 @@ impl fmt::Debug for RequestUri {
     }
 }
 
-/// What the host does next, in order.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ServerAction {
-    /// Write these bytes, whole and in order. `Debug` prints only their number, since they may hold a
-    /// session identifier.
-    #[non_exhaustive]
-    Write {
-        /// To this connection.
-        connection: ConnectionId,
-        /// The bytes.
-        bytes: RequestBytes,
-    },
-    /// Read nothing more from the connection: the server holds as many bytes of it as
-    /// [`max_inbound_bytes`](crate::RtspLimits::max_inbound_bytes) allows, and what is in them has to
-    /// wait. What was read already may still be given to the server.
-    StopReading(ConnectionId),
-    /// Read from the connection again.
-    ResumeReading(ConnectionId),
-    /// Close the connection. It is over for the server: do not call
-    /// [`on_closed`](super::Server::on_closed) for it.
-    Close(ConnectionId),
-}
+/// What the host does next with one connection, in order: [`broadcast_net::connection::Action`] over
+/// [`RequestBytes`]. [`Server::poll`](super::Server::poll) gives the connection it is for.
+pub type ServerAction = broadcast_net::connection::Action<RequestBytes>;
 
 /// Something that happened, or a request to answer. The host answers each [`Ticket`] once.
 #[non_exhaustive]
@@ -408,6 +388,7 @@ pub enum ServerEvent {
         stream: Option<StreamHandle>,
     },
     /// The server closes a connection: [`ServerAction::Close`] says so to the host.
+
     #[non_exhaustive]
     Disconnected {
         /// The connection.
@@ -439,7 +420,7 @@ pub enum ConnectionEnd {
     Idle,
     /// The client sent `Connection: close` (RFC 7826 §18.12).
     ClientCloses,
-    /// The host went on reading after [`ServerAction::StopReading`], until the server held twice what
+    /// The host went on reading after [`ServerAction::PauseRead`], until the server held twice what
     /// it may.
     Overrun,
     /// The host asked for it: [`Server::disconnect`](super::Server::disconnect).

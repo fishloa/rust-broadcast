@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use broadcast_auth::Credentials;
 use broadcast_core::Profile;
+use broadcast_core::stage::Instant;
 use rtsp_runtime::v2::*;
 use rtsp_runtime::{InterleavedFrame, StatusCode};
 use workspace_guards::scan::non_test_source;
@@ -196,10 +197,11 @@ fn client(printed: &mut Printed) {
     let sent = host.client.set_parameter(None, &uri(URL), ask, now);
     sent.unwrap();
     printed.add("Client", &host.client);
-    let bytes = host.client.poll().unwrap();
+    let now = host.now;
+    let bytes = host.client.poll(now).unwrap();
     printed.add("Action", &bytes);
     let cseq = match &bytes {
-        Action::Write(bytes) => host::Sent::read(bytes).cseq(),
+        Action::Send(bytes) => host::Sent::read(bytes).cseq(),
         other => panic!("{other:?}"),
     };
     let headers = format!("Session: {SECRET}\r\nCSeq: 5\r\nContent-Length: 7");
@@ -250,7 +252,7 @@ fn probe_and_router(printed: &mut Printed) {
     ] {
         let wait = core::time::Duration::from_secs(1);
         let mut probe = Probe::new(config.clone(), wait, now).unwrap();
-        printed.add("ProbeAction", &probe.poll());
+        printed.add("ProbeAction", &probe.poll(Instant::ZERO));
         let (first, rest) = answer.as_bytes().split_at(20);
         probe.on_data(b"X-hunter2", now).unwrap();
         printed.add("Probe", &probe);
@@ -258,7 +260,7 @@ fn probe_and_router(printed: &mut Printed) {
         probe.on_data(first, now).unwrap();
         probe.on_data(rest, now).unwrap();
         printed.add("Probe", &probe);
-        printed.add("ProbeOutcome", &probe.take_outcome().unwrap());
+        printed.add("ProbeOutcome", &probe.next_event().unwrap());
     }
     let versions = AcceptVersions::both();
     let config = RouterConfig::new(versions, limits);
@@ -275,7 +277,7 @@ fn probe_and_router(printed: &mut Printed) {
         while let Some(event) = router.next_event() {
             printed.add("RouterEvent", &event);
         }
-        while let Some(action) = router.poll() {
+        while let Some(action) = router.poll(Instant::ZERO) {
             printed.add("RouterAction", &action);
         }
     }

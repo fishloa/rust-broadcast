@@ -143,24 +143,22 @@ impl Bench {
     }
 
     fn drain(&mut self) {
-        while let Some(action) = self.server.poll(self.now) {
+        while let Some((connection, action)) = self.server.poll(self.now) {
             match action {
-                ServerAction::Write {
-                    connection, bytes, ..
-                } => {
+                ServerAction::Send(bytes) => {
                     assert!(!self.closed.contains(&connection), "written after the end");
                     self.written
                         .entry(connection)
                         .or_default()
                         .extend_from_slice(&bytes);
                 }
-                ServerAction::StopReading(connection) => {
+                ServerAction::PauseRead => {
                     assert!(self.stopped.insert(connection), "stopped twice");
                 }
-                ServerAction::ResumeReading(connection) => {
+                ServerAction::ResumeRead => {
                     assert!(self.stopped.remove(&connection), "not stopped");
                 }
-                ServerAction::Close(connection) => {
+                ServerAction::Close => {
                     assert!(self.closed.insert(connection), "closed twice");
                 }
                 other => panic!("{other:?}"),

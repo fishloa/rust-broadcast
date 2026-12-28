@@ -3462,6 +3462,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "jiff",
+ "rtmp-runtime",
  "rtsp-types",
  "rustls",
  "rustls-platform-verifier",

@@ -35,6 +35,7 @@ assert_eq!((reply.first, reply.last, reply.complete_length), (240, 255, Some(256
 ## What it does
 
 - Holds the policy and vocabulary that more than one runtime needs and no wire format needs: `backoff` (the one jittered retry and reconnect owner), `failures` (the one consecutive-failure counter), `timeouts`, `abr`, `net` (`UdpOptions`, `MulticastJoin`), `range`, `range_request`, `content_range`, `weighted_queue`.
+- `connection`: the engine contract (`docs/ENGINES.md`): `Connection` and `Action` name how a host drives a protocol engine over one byte-stream connection (the shape RTSP 2.0's client and RTMP's sessions implement).
 - Behind features: `http_date`, `url_ref`, `mono_utc`, `range_conv`, and `udp_bind`, the one applier of `UdpOptions` to a real socket.
 - It moved out of `broadcast-common` so a change to a retry schedule or an HTTP helper no longer forces a major release on every parser crate.
 
@@ -55,7 +56,7 @@ Every module: [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/m
 | IETF RFC 9110 §14.1 to §14.4, §15.5.17 | The `Range: bytes=` header value for a byte range (`range`); which bytes a `GET` gets and with what status, including `If-Range` (`range_request`); `Content-Range` of a 206 answer (`content_range`) | both | Several ranges in one request are answered with the whole representation (no `multipart/byteranges`); an `If-Range` is never matched, because a resource here has no validator |
 | IETF RFC 3986 §5 | Reference resolution (`url_ref`, feature `url`), through the `url` crate, with ASCII control characters refused first | convert | none known (not compared with the text) |
 
-By design: no clock and no I/O; every timeout, schedule and bound belongs to the caller. The other modules (`backoff`, `failures`, `timeouts`, `abr`, `net`, `weighted_queue`, `mono_utc`) implement no standard.
+By design: no clock and no I/O; every timeout, schedule and bound belongs to the caller. The other modules (`backoff`, `failures`, `timeouts`, `abr`, `net`, `weighted_queue`, `mono_utc`, `connection`) implement no standard.
 
 ## Feature flags
 

@@ -472,7 +472,7 @@ impl World {
 
     fn cut(&mut self) {
         if self.current.is_some() {
-            self.client.on_closed().unwrap();
+            self.client.on_closed(self.bench.now);
             self.count("cut");
             self.client_closed();
             self.collect(None);
@@ -497,8 +497,9 @@ impl World {
     /// made of the client.
     fn collect(&mut self, about: Option<SessionKey>) {
         self.collect_server();
-        while let Some(action) = self.client.poll() {
-            let Action::Write(bytes) = action else {
+        let now = self.bench.now;
+        while let Some(action) = self.client.poll(now) {
+            let Action::Send(bytes) = action else {
                 panic!("{action:?}")
             };
             self.client_writes(&bytes, about);
@@ -508,7 +509,7 @@ impl World {
                 self.say(format!("client: {event:?}"));
             }
         }
-        if let Some(action) = self.client.poll() {
+        if let Some(action) = self.client.poll(now) {
             assert_eq!(action, Action::Close);
             self.count("client closes");
             self.client_closed();
@@ -547,17 +548,15 @@ impl World {
 
     fn hear_server(&mut self) {
         // A question is about the first request without an answer, so the answers come first.
-        while let Some(action) = self.bench.server.poll(self.bench.now) {
+        while let Some((connection, action)) = self.bench.server.poll(self.bench.now) {
             match action {
-                ServerAction::Write {
-                    connection, bytes, ..
-                } => self.server_writes(connection.get(), &bytes),
-                ServerAction::Close(connection) => self.server_closes(connection.get()),
-                ServerAction::StopReading(connection) => {
+                ServerAction::Send(bytes) => self.server_writes(connection.get(), &bytes),
+                ServerAction::Close => self.server_closes(connection.get()),
+                ServerAction::PauseRead => {
                     self.bench.stopped.insert(connection);
                     self.say(format!("the server stops reading {connection}"));
                 }
-                ServerAction::ResumeReading(connection) => {
+                ServerAction::ResumeRead => {
                     self.bench.stopped.remove(&connection);
                     self.say(format!("the server reads {connection} again"));
                 }
@@ -860,7 +859,7 @@ impl World {
         let pipe = self.pipes.get_mut(&number).unwrap();
         let Some(bytes) = pipe.down.pop_front() else {
             if !self.referee.lines[&number].is_up {
-                self.client.on_closed().unwrap();
+                self.client.on_closed(self.bench.now);
                 self.client_closed();
                 self.collect(None);
             }
@@ -917,7 +916,8 @@ impl World {
     }
 
     fn client_is_asked(&mut self, number: u64, asked: &Sent) {
-        let Some(Action::Write(reply)) = self.client.poll() else {
+        let now = self.bench.now;
+        let Some(Action::Send(reply)) = self.client.poll(now) else {
             panic!("no answer to {asked:?}")
         };
         let got = read_all(&reply).0.remove(0);
@@ -964,10 +964,7 @@ impl World {
             .unwrap();
         // The next requests are answered by the engine, or are the next question.
         let front = self.bench.server.poll(self.bench.now);
-        if let Some(ServerAction::Write {
-            connection, bytes, ..
-        }) = front
-        {
+        if let Some((connection, ServerAction::Send(bytes))) = front {
             self.server_writes(connection.get(), &bytes);
         }
         self.mood = Mood::Willing;
@@ -1251,7 +1248,7 @@ impl World {
                     .next_deadline()
                     .is_none_or(|due| due > now)
             );
-            self.client.on_deadline(now).unwrap();
+            self.client.on_deadline(now);
             assert!(self.client.next_deadline().is_none_or(|due| due > now));
             self.collect(None);
             self.check();
