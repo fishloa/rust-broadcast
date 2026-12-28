@@ -311,7 +311,7 @@ fn queued_bytes_over_the_bound_refuse_media_but_not_answers() {
         .send_video(Timestamp::from_millis(0), &[0x17; 200], now)
         .unwrap_err();
     assert!(
-        matches!(error, EngineError::QueueFull { limit: 32 }),
+        matches!(error, EngineError::QueueFull { limit: 32, .. }),
         "{error:?}"
     );
     // A few bytes fit.

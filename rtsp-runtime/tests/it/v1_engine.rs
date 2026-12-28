@@ -246,7 +246,7 @@ fn a_frame_over_the_bound_is_refused_and_polling_frees_it() {
     client.on_connected(now).unwrap();
     let error = client.send_frame(0, &[0x80; 64]).unwrap_err();
     assert!(
-        matches!(error, EngineError::QueueFull { limit: 16 }),
+        matches!(error, EngineError::QueueFull { limit: 16, .. }),
         "{error:?}"
     );
     client.send_frame(0, &[0x80; 4]).unwrap();

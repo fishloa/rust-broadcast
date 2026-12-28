@@ -4,7 +4,7 @@
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
-use rtsp_runtime::v1::{Bounds, Client, Event, Server, Timings};
+use rtsp_runtime::v1::{Bounds, Client, Server, Timings};
 use rtsp_runtime::{ClientSession, ServerSession, SessionIdSource, Transport, TransportSpec};
 
 const URI: &str = "rtsp://example.test/stream";
