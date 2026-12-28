@@ -124,16 +124,25 @@ async fn bounded<T>(
     })
 }
 
+/// The push's TCP connection, its unsent bytes bounded the way the origin
+/// bounds its connections' (`TCP_NOTSENT_LOWAT` on Linux; see
+/// [`crate::origin::write_stall::report_progress_early`]).
+async fn dial(config: &RtmpTransportConfig) -> Result<TcpStream, RtmpConnectError> {
+    bounded(config.timeouts.connect, "connect", async {
+        let addresses = config.target.resolve().await?;
+        let stream = TcpStream::connect(&addresses[..]).await?;
+        crate::origin::write_stall::report_progress_early(&stream);
+        Ok(stream)
+    })
+    .await
+}
+
 async fn open(config: &RtmpTransportConfig) -> Result<Box<dyn Connection>, RtmpConnectError> {
     let target = &config.target;
     if target.tls && !cfg!(feature = "tls") {
         return Err(RtmpConnectError::TlsNotBuilt);
     }
-    let tcp = bounded(config.timeouts.connect, "connect", async {
-        let addresses = target.resolve().await?;
-        Ok(TcpStream::connect(&addresses[..]).await?)
-    })
-    .await?;
+    let tcp = dial(config).await?;
     if target.tls {
         bounded(
             config.timeouts.handshake,
@@ -783,6 +792,36 @@ mod interleave_tests {
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
+
+    /// On Linux the push's socket caps the unsent bytes its kernel keeps
+    /// (`TCP_NOTSENT_LOWAT`), the origin's bound: a peer that stopped
+    /// reading fails the push's write bound instead of waiting for the
+    /// megabytes the kernel's autotuning took (tcp(7), `tcp_wmem`).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[tokio::test]
+    async fn the_push_socket_caps_its_unsent_bytes_on_linux() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let _server = tokio::spawn(async move {
+            if let Ok((_sock, _)) = listener.accept().await {
+                std::future::pending::<()>().await;
+            }
+        });
+        let url = format!("rtmp://{addr}/live/key");
+        let target = RtmpTarget::parse(&url).expect("target");
+        let config = RtmpTransportConfig::new(target, crate::source::default_timeouts());
+        let stream = dial(&config).await.expect("socket");
+        let lowat = socket2::SockRef::from(&stream)
+            .tcp_notsent_lowat()
+            .expect("TCP_NOTSENT_LOWAT");
+        assert_eq!(
+            lowat,
+            crate::origin::write_stall::MAX_UNSENT_BYTES,
+            "the push socket's TCP_NOTSENT_LOWAT must be the origin's bound"
+        );
+    }
 
     /// Audit run 7, W17: a server that accepts the TCP connection but never
     /// replies to the RTMP handshake must fail the connect within the

@@ -51,7 +51,7 @@ mod refusal_log;
 pub(crate) mod resource;
 pub mod supervisor;
 pub(crate) mod track;
-mod write_stall;
+pub(crate) mod write_stall;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;

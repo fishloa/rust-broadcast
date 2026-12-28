@@ -53,7 +53,7 @@ pub(crate) const STREAM_PIECE_BYTES: usize = 16 * 1024;
 /// drain: it would look stalled. With this bound the socket is writable again
 /// after half of it has left (`tcp(7)`, `tcp_notsent_lowat`).
 #[cfg(any(target_os = "linux", target_os = "android"))]
-const MAX_UNSENT_BYTES: u32 = 128 * 1024;
+pub(crate) const MAX_UNSENT_BYTES: u32 = 128 * 1024;
 
 /// Make a slow reader's progress visible at the socket.
 #[cfg(any(target_os = "linux", target_os = "android"))]

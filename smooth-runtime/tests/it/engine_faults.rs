@@ -279,7 +279,7 @@ fn a_selector_picks_the_requested_video_quality() {
 const TFXD_TIME_RANGE: std::ops::Range<usize> = 304..312;
 
 #[test]
-fn a_tfxd_time_beyond_i64_drops_the_fragment_without_panicking() {
+fn a_tfxd_time_beyond_i64_is_reported_as_repaired_not_refused() {
     let mut hostile = fixture(&format!("av/{FIRST_VIDEO}"));
     hostile[TFXD_TIME_RANGE].fill(0xFF);
     let mut host = av_host(SmoothClientConfig::new(
@@ -290,7 +290,20 @@ fn a_tfxd_time_beyond_i64_drops_the_fragment_without_panicking() {
     ));
     host.route(FIRST_VIDEO, vec![Reply::Body(hostile)]);
     host.run_until(|o| o.iter().any(is_ended));
-    assert!(host.has(|o| matches!(o, Output::Dropped(Dropped::Fragment { status: None, .. }))));
+    assert!(
+        !host.has(|o| matches!(o, Output::Dropped(Dropped::Fragment { status: None, .. }))),
+        "a tfxd beyond i64 does not refuse the fragment: the manifest is believed"
+    );
+    assert!(
+        host.has(|o| matches!(o, Output::Damage(d) if d.kind() == broadcast_core::damage::DamageKind::TimelineRepaired)),
+        "the lying tfxd is reported as repaired"
+    );
+    let video: Vec<i64> = video_dts(&host);
+    assert_eq!(
+        video.first().copied(),
+        Some(0),
+        "it starts at the manifest's c@t"
+    );
     assert!(host.has(is_ended));
 }
 

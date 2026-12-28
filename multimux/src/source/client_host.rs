@@ -442,6 +442,7 @@ enum Message {
 pub(crate) struct SessionLabels {
     what: &'static str,
     connect: Duration,
+    handshake: Duration,
     read: Duration,
     not_found_phase: Option<Phase>,
     session_retries: bool,
@@ -452,6 +453,7 @@ impl SessionLabels {
         Self {
             what,
             connect: timeouts.connect,
+            handshake: timeouts.handshake,
             read: timeouts.read_idle,
             not_found_phase: None,
             session_retries: false,
@@ -767,7 +769,7 @@ impl SessionStep {
                 ..
             } => match self
                 .tls
-                .connect(&host, port, tls, self.labels.connect)
+                .connect(&host, port, tls, self.labels.connect, self.labels.handshake)
                 .await
             {
                 Ok((reader, writer)) => {
@@ -1418,29 +1420,29 @@ impl TlsHost {
         port: u16,
         tls: bool,
         connect_timeout: Duration,
+        handshake_timeout: Duration,
     ) -> Result<(BoxedRead, BoxedWrite), String> {
         let addr = if host.contains(':') {
             format!("[{host}]:{port}")
         } else {
             format!("{host}:{port}")
         };
-        let opened = async {
-            let tcp = TcpStream::connect(&addr)
-                .await
-                .map_err(|e| format!("connect {addr}: {e}"))?;
-            if tls {
-                self.handshake(host, &addr, tcp).await
-            } else {
-                let (reader, writer) = tcp.into_split();
-                Ok((
-                    Box::new(reader) as BoxedRead,
-                    Box::new(writer) as BoxedWrite,
-                ))
-            }
-        };
-        tokio::time::timeout(connect_timeout, opened)
+        let tcp = tokio::time::timeout(connect_timeout, TcpStream::connect(&addr))
             .await
             .map_err(|_| format!("connect {addr}: no response within {connect_timeout:?}"))?
+            .map_err(|e| format!("connect {addr}: {e}"))?;
+        if !tls {
+            let (reader, writer) = tcp.into_split();
+            return Ok((
+                Box::new(reader) as BoxedRead,
+                Box::new(writer) as BoxedWrite,
+            ));
+        }
+        tokio::time::timeout(handshake_timeout, self.handshake(host, &addr, tcp))
+            .await
+            .map_err(|_| {
+                format!("TLS handshake {addr}: no response within {handshake_timeout:?}")
+            })?
     }
 
     #[cfg(feature = "tls")]
@@ -2663,12 +2665,54 @@ mod tests {
             }
         });
         let result = TlsHost::default()
-            .connect("127.0.0.1", port, true, Duration::from_secs(5))
+            .connect(
+                "127.0.0.1",
+                port,
+                true,
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+            )
             .await;
         assert!(
             result.is_err(),
             "a peer that does not speak TLS must fail the handshake"
         );
         let _ = server.await;
+    }
+
+    #[cfg(feature = "tls")]
+    #[tokio::test]
+    async fn a_silent_tls_server_is_given_up_at_the_handshake_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let port = listener.local_addr().expect("addr").port();
+        let _held = tokio::spawn(async move {
+            let _accepted = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let started = std::time::Instant::now();
+        let result = TlsHost::default()
+            .connect(
+                "127.0.0.1",
+                port,
+                true,
+                Duration::from_secs(30),
+                Duration::from_millis(150),
+            )
+            .await;
+        let elapsed = started.elapsed();
+        let error = match result {
+            Ok(_) => panic!("a server that never answers the handshake is given up"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("TLS handshake") && error.contains("no response"),
+            "the failure names the handshake: {error}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "the handshake timeout (150 ms) bounds it, not the connect timeout (30 s): {elapsed:?}"
+        );
     }
 }

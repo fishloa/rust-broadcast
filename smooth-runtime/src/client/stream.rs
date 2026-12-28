@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::MICROS_PER_SEC;
@@ -226,8 +227,18 @@ impl Stream {
     }
 
     /// Feed one fragment body to this stream's demux stage and return its
-    /// samples rebased so the fragment starts at its `tfxd` time, or at `start`
-    /// when it carries none.
+    /// samples rebased so the fragment starts at the time the manifest lists
+    /// for it (`start`, its `c@t`).
+    ///
+    /// The manifest's `c@t` and the fragment's `tfxd` (MS-SSTR 2.2.4.4,
+    /// `private/specs-verified/microsoft/isobmff/ms-sstr-tfxd-tfrf.md`) both
+    /// state the absolute time of the fragment's first sample. The manifest is
+    /// believed: the fragment starts at `start`. A `tfxd` that differs from it
+    /// is reported as `TimelineRepaired`, except one that differs by rounding:
+    /// less than half of one sample's duration (an encoder that rounds its
+    /// timestamps to a sample boundary is not damage). A `tfxd` beyond `i64`
+    /// only differs and is reported, never refusing the fragment. A fragment
+    /// with a relative `tfdt` is rebased the same way.
     pub(crate) fn fragment_samples(
         &mut self,
         body: &[u8],
@@ -244,14 +255,21 @@ impl Stream {
         if segment.damaged {
             return Err(FragmentFault::Demux);
         }
-        let desired = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time());
-        let desired = i64::try_from(desired).map_err(|_| FragmentFault::TimeOutOfRange)?;
+        let listed = i64::try_from(start).map_err(|_| FragmentFault::TimeOutOfRange)?;
+        let stated = fragment_tfxd(body).map(|t| t.fragment_absolute_time());
+        let mut sample_duration = None;
         let mut out = Vec::new();
         for track in segment
             .tracks
             .into_iter()
             .filter(|t| t.spec.track_id == local)
         {
+            if sample_duration.is_none() {
+                sample_duration = track
+                    .samples
+                    .first()
+                    .and_then(|s| s.timing.and_then(|t| t.duration()));
+            }
             let Some(first_dts) = track
                 .samples
                 .first()
@@ -259,7 +277,7 @@ impl Stream {
             else {
                 continue;
             };
-            let offset = desired
+            let offset = listed
                 .checked_sub(first_dts)
                 .ok_or(FragmentFault::TimeOutOfRange)?;
             for mut sample in track.samples {
@@ -270,6 +288,19 @@ impl Stream {
                     t.shift(shifted - current);
                 }
                 out.push(sample);
+            }
+        }
+        if let Some(stated) = stated {
+            let differs = match i64::try_from(stated) {
+                Ok(stated) => !within_rounding(stated, listed, sample_duration),
+                Err(_) => true,
+            };
+            if differs {
+                self.damage.push(Damage::new(
+                    DamageKind::TimelineRepaired,
+                    Severity::Degraded,
+                    "Smooth tfxd",
+                ));
             }
         }
         Ok(out)
@@ -312,6 +343,16 @@ pub(crate) fn live_join(
 pub(crate) enum FragmentFault {
     Demux,
     TimeOutOfRange,
+}
+
+/// Whether a `tfxd` time `stated` and the manifest's `listed` differ only by
+/// rounding: no more than half of one sample's duration apart.
+fn within_rounding(stated: i64, listed: i64, sample_duration: Option<u32>) -> bool {
+    let Some(duration) = sample_duration else {
+        return stated == listed;
+    };
+    let half = i64::from(duration) >> 1;
+    stated.abs_diff(listed) <= u64::try_from(half).unwrap_or(0)
 }
 
 fn shift(time: Option<i64>, offset: i64) -> Result<Option<i64>, FragmentFault> {
