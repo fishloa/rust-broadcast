@@ -779,6 +779,36 @@ fn write_status(
     }
 }
 
+impl broadcast_net::connection::Connection for Router {
+    type Event = RouterEvent;
+    type Error = RouterError;
+    type Bytes = Vec<u8>;
+
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), RouterError> {
+        Router::on_data(self, data, now)
+    }
+
+    fn on_closed(&mut self, now: Instant) {
+        Router::on_closed(self, now);
+    }
+
+    fn on_deadline(&mut self, now: Instant) {
+        Router::on_deadline(self, now);
+    }
+
+    fn poll(&mut self, now: Instant) -> Option<RouterAction> {
+        Router::poll(self, now)
+    }
+
+    fn next_event(&mut self) -> Option<RouterEvent> {
+        Router::next_event(self)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        Router::next_deadline(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,35 +863,5 @@ mod tests {
         let mut router = router(crate::test_support::limits().with_max_head_bytes(LINE + 1));
         feed(&mut router, &vec![b'x'; LINE], 1);
         assert_eq!(router.examined, LINE);
-    }
-}
-
-impl broadcast_net::connection::Connection for Router {
-    type Event = RouterEvent;
-    type Error = RouterError;
-    type Bytes = Vec<u8>;
-
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), RouterError> {
-        Router::on_data(self, data, now)
-    }
-
-    fn on_closed(&mut self, now: Instant) {
-        Router::on_closed(self, now);
-    }
-
-    fn on_deadline(&mut self, now: Instant) {
-        Router::on_deadline(self, now);
-    }
-
-    fn poll(&mut self, now: Instant) -> Option<RouterAction> {
-        Router::poll(self, now)
-    }
-
-    fn next_event(&mut self) -> Option<RouterEvent> {
-        Router::next_event(self)
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        Router::next_deadline(self)
     }
 }

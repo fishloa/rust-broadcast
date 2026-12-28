@@ -317,11 +317,11 @@ impl World {
             if self.host.client.next_deadline().is_none_or(|due| due > now) {
                 break;
             }
-            let _ = self.host.client.on_deadline(now);
+            self.host.client.on_deadline(now);
             self.assert_settled("on_deadline");
             self.serve_whatever_comes();
         }
-        let _ = self.host.client.on_deadline(now);
+        self.host.client.on_deadline(now);
         self.assert_settled("an unneeded on_deadline");
         self.serve_whatever_comes();
     }

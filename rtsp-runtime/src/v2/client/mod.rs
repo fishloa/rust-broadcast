@@ -816,7 +816,6 @@ impl Client {
     ///
     /// # Errors
     /// [`ClientError::AlreadyConnected`], and [`ClientError::TlsRequired`] when the
-
     /// connection has no TLS the server or one of the sessions needs. Nothing else fails here: what
     /// the server or the last connection left behind that the damage policy refuses is told as an
     /// [`Event::Disconnected`] of the new connection, which is then already over.
@@ -948,11 +947,11 @@ impl Client {
     /// a report itself: that refusal is then the reason (the first one is the one to tell).
     fn give_up(&mut self, failure: Failure) {
         let refused = self.end_connection().err();
-        if let Some(error) = refused {
-            if !matches!(failure, Failure::Refused(_)) {
-                self.finish(Failure::Refused(error).into_reason());
-                return;
-            }
+        if let Some(error) = refused
+            && !matches!(failure, Failure::Refused(_))
+        {
+            self.finish(Failure::Refused(error).into_reason());
+            return;
         }
         self.finish(failure.into_reason());
     }
@@ -1048,11 +1047,11 @@ impl Client {
             };
         };
         connection.push(data);
-        if let Err(error) = self.receive(now) {
-            if self.connection.is_some() {
-                // The first failure is the one to tell.
-                self.give_up(Failure::from(error));
-            }
+        if let Err(error) = self.receive(now)
+            && self.connection.is_some()
+        {
+            // The first failure is the one to tell.
+            self.give_up(Failure::from(error));
         }
         Ok(())
     }
@@ -1229,7 +1228,7 @@ impl Client {
                 }
                 self.authorization(&pending)
             }
-            Err(error) => Err(crate::Error::from(error)),
+            Err(error) => Err(error),
         };
         let withheld = match authorization {
             Ok(Some(authorization)) => {

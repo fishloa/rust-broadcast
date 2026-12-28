@@ -1,7 +1,7 @@
 //! `examples/v2_server.rs` against clients that do as they like.
 
 #[path = "../../../examples/v2_server.rs"]
-mod v2_server;
+pub(crate) mod v2_server;
 
 use core::time::Duration;
 use std::io::{ErrorKind, Read, Write};
