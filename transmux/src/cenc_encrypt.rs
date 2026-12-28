@@ -102,6 +102,7 @@
 
 use core::fmt;
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
