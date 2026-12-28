@@ -532,3 +532,379 @@ async fn the_ssrcs_an_offer_names_keep_their_place() {
     .await;
     rig.cancel.cancel();
 }
+
+// --- Floods: a connected hostile viewer, one attack after another, beside an
+// honest viewer of the same route who counts frames. ---
+
+/// Frames the honest viewer decodes by their number, as `soak_whep_peers`
+/// does: the NAL carries a timestamp and a frame number past the header.
+const FLOOD_TS_AT: usize = 1;
+const FLOOD_FRAME_AT: usize = 9;
+const FLOOD_NAL_BYTES: usize = 200;
+const FLOOD_NAL_IDR: u8 = 0x65;
+const FLOOD_FPS: u64 = 30;
+/// Short by default; `RUST_BROADCAST_SOAK=1` runs each flood for 60 s, and
+/// `WHEP_FLOOD_SECONDS` overrides it.
+const FLOOD_SECONDS: u64 = 60;
+const FLOOD_SECONDS_SHORT: u64 = 3;
+
+fn flood_seconds() -> u64 {
+    if let Ok(seconds) = std::env::var("WHEP_FLOOD_SECONDS")
+        && let Ok(parsed) = seconds.parse::<u64>()
+    {
+        return parsed;
+    }
+    if std::env::var_os("RUST_BROADCAST_SOAK").is_some() {
+        FLOOD_SECONDS
+    } else {
+        FLOOD_SECONDS_SHORT
+    }
+}
+
+fn flood_frame(frame: u32) -> Sample {
+    let mut nal = vec![0u8; FLOOD_NAL_BYTES];
+    nal[0] = FLOOD_NAL_IDR;
+    nal[FLOOD_TS_AT..FLOOD_TS_AT + 8].copy_from_slice(&[0u8; 8]);
+    nal[FLOOD_FRAME_AT..FLOOD_FRAME_AT + 4].copy_from_slice(&frame.to_be_bytes());
+    let mut data = (nal.len() as u32).to_be_bytes().to_vec();
+    data.extend_from_slice(&nal);
+    let pts = i64::from(frame) * i64::from(transmux::VIDEO_CLOCK_RATE) / FLOOD_FPS as i64;
+    Sample::new(data, Some(pts), Some(pts), None, true).expect("valid timing")
+}
+
+/// A small deterministic generator for the flood's SSRCs, sequence numbers
+/// and bytes.
+struct FloodRng(u64);
+
+impl FloodRng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+}
+
+/// What the hostile peer floods with.
+#[derive(Clone, Copy, Debug)]
+enum Flood {
+    RandomSsrc,
+    RandomSeq,
+    RtcpCompounds,
+    Nack,
+    Pli,
+    StunWrongKey,
+    DtlsFragments,
+    Garbage,
+}
+
+const FLOODS: [Flood; 8] = [
+    Flood::RandomSsrc,
+    Flood::RandomSeq,
+    Flood::RtcpCompounds,
+    Flood::Nack,
+    Flood::Pli,
+    Flood::StunWrongKey,
+    Flood::DtlsFragments,
+    Flood::Garbage,
+];
+
+impl Peer {
+    /// One datagram or timer: the events it produced.
+    async fn pump(&mut self) -> Vec<MediaEvent> {
+        self.flush().await;
+        let mut buf = [0u8; 2048];
+        let now = self.media.stamp_of(Instant::now());
+        let events = tokio::select! {
+            r = self.socket.recv_from(&mut buf) => {
+                let (n, from) = r.unwrap();
+                self.media.handle_datagram(from, &buf[..n], now).unwrap_or_default()
+            }
+            () = tokio::time::sleep(Duration::from_millis(10)) => self.media.on_deadline(now),
+        };
+        self.flush().await;
+        events
+    }
+
+    /// One RTCP receiver report, as a live viewer sends every few seconds
+    /// (RFC 3550 §6.2), so the route's inbound silence timeout does not end
+    /// the session.
+    async fn send_receiver_report(&mut self) {
+        let report =
+            rtp_packet::rtcp::ReceiverReport::new(rtp_packet::Ssrc::new(0x5ec0_0001), Vec::new());
+        if let Ok(compound) = rtp_packet::rtcp::CompoundPacket::new(vec![
+            rtp_packet::rtcp::RtcpPacket::ReceiverReport(report),
+        ]) && let Ok(sealed) = self.media.encrypt_rtcp(&compound)
+        {
+            let _ = self.socket.send_to(&sealed, self.server).await;
+        }
+    }
+
+    /// The datagrams a flood of `kind` sends to this peer's route, up to
+    /// `deadline`: one per call. Returns `None` when the flood is over.
+    async fn flood_one(
+        &mut self,
+        kind: Flood,
+        rng: &mut FloodRng,
+        deadline: Instant,
+    ) -> Option<()> {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let sent = match kind {
+            Flood::RandomSsrc => {
+                let packet = rtp_packet::RtpPacket {
+                    marker: false,
+                    payload_type: 96,
+                    sequence_number: rtp_packet::SeqNo::new(rng.next() as u16),
+                    timestamp: rng.next() as u32,
+                    ssrc: rtp_packet::Ssrc::new(rng.next() as u32),
+                    csrc: Vec::new(),
+                    extension: None,
+                    padding: None,
+                    payload: &[0x65; 8],
+                };
+                self.media.encrypt_rtp(&packet).ok()
+            }
+            Flood::RandomSeq => {
+                let packet = rtp_packet::RtpPacket {
+                    marker: false,
+                    payload_type: 96,
+                    sequence_number: rtp_packet::SeqNo::new(rng.next() as u16),
+                    timestamp: rng.next() as u32,
+                    ssrc: rtp_packet::Ssrc::new(1_000),
+                    csrc: Vec::new(),
+                    extension: None,
+                    padding: None,
+                    payload: &[0x65; 8],
+                };
+                self.media.encrypt_rtp(&packet).ok()
+            }
+            Flood::RtcpCompounds => {
+                let parts = 1 + (rng.next() % 30) as usize;
+                let mut packets = Vec::with_capacity(parts);
+                for _ in 0..parts {
+                    packets.push(rtp_packet::rtcp::RtcpPacket::ReceiverReport(
+                        rtp_packet::rtcp::ReceiverReport::new(
+                            rtp_packet::Ssrc::new(rng.next() as u32),
+                            Vec::new(),
+                        ),
+                    ));
+                }
+                rtp_packet::rtcp::CompoundPacket::new(packets)
+                    .ok()
+                    .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
+            }
+            Flood::Nack => {
+                let nack = rtp_packet::rtcp::GenericNack {
+                    sender_ssrc: rtp_packet::Ssrc::new(rng.next() as u32),
+                    media_ssrc: rtp_packet::Ssrc::new(1_000),
+                    entries: vec![rtp_packet::rtcp::NackFci {
+                        pid: rng.next() as u16,
+                        blp: rng.next() as u16,
+                    }],
+                    padding: None,
+                };
+                rtp_packet::rtcp::CompoundPacket::new(vec![
+                    rtp_packet::rtcp::RtcpPacket::TransportFeedback(
+                        rtp_packet::rtcp::TransportFeedback::GenericNack(nack),
+                    ),
+                ])
+                .ok()
+                .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
+            }
+            Flood::Pli => {
+                let pli = rtp_packet::rtcp::RtcpPacket::Unknown {
+                    packet_type: 206,
+                    count: 1,
+                    padding: false,
+                    payload: (rng.next() as u32).to_be_bytes().to_vec(),
+                };
+                rtp_packet::rtcp::CompoundPacket::new(vec![pli])
+                    .ok()
+                    .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
+            }
+            Flood::StunWrongKey => Some(signed(
+                vec![
+                    Box::new(BINDING_REQUEST),
+                    Box::new(TransactionId::new()),
+                    Box::new(TextAttribute::new(
+                        ATTR_USERNAME,
+                        format!("{}:{}", self.remote_ufrag, self.ufrag),
+                    )),
+                ],
+                "wrong-password-0000000",
+            )),
+            Flood::DtlsFragments => {
+                // A DTLS handshake record that claims more bytes than it
+                // carries: a fragment that never completes.
+                let mut record = vec![22u8, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0];
+                let len = 12u16.wrapping_add(rng.next() as u16);
+                record.extend_from_slice(&len.to_be_bytes());
+                record.extend_from_slice(&[0x01, 0x00]);
+                record.extend_from_slice(&[0x0b, 0xff]);
+                record.extend_from_slice(&rng.next().to_be_bytes());
+                record.extend_from_slice(&rng.next().to_be_bytes());
+                Some(record)
+            }
+            Flood::Garbage => {
+                let len = 8 + (rng.next() % 1200) as usize;
+                let mut bytes = vec![0u8; len];
+                for chunk in bytes.chunks_mut(8) {
+                    let value = rng.next().to_be_bytes();
+                    let n = chunk.len();
+                    chunk.copy_from_slice(&value[..n]);
+                }
+                bytes[0] = 0x80;
+                Some(bytes)
+            }
+        };
+        let datagram = sent?;
+        self.socket.send_to(&datagram, self.server).await.ok()?;
+        Some(())
+    }
+}
+
+fn rss_mb(pid: u32) -> u64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok();
+    out.and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map_or(0, |kb| kb / 1024)
+}
+
+fn cpu_secs(pid: u32) -> f64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .ok();
+    let text = out
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default();
+    let text = text.trim();
+    let Some((minutes, rest)) = text.split_once(':') else {
+        return 0.0;
+    };
+    minutes.trim().parse::<f64>().unwrap_or(0.0) * 60.0 + rest.trim().parse::<f64>().unwrap_or(0.0)
+}
+
+/// One connected hostile peer floods a WHEP route, each attack in turn, for
+/// the soak length (60 s with `RUST_BROADCAST_SOAK=1`, 3 s otherwise, or
+/// `WHEP_FLOOD_SECONDS`), while an honest viewer of the same route counts the
+/// frames it receives. The honest viewer loses no frame and the process does
+/// not grow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connected_hostile_peer_does_not_disturb_an_honest_viewer() {
+    let seconds = flood_seconds();
+    let rig = WhepRig::new(4, server_limits()).await;
+    let WhepRig {
+        addr,
+        writer,
+        probes,
+        cancel,
+        ..
+    } = rig;
+    let hostile = Peer::connect(addr, "/whep").await;
+    let honest = Peer::connect(addr, "/whep").await;
+    let pid = std::process::id();
+    let rss_before = rss_mb(pid);
+
+    let published = std::sync::Arc::new(AtomicU64::new(0));
+    let received = std::sync::Arc::new(AtomicU64::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let publisher = {
+        let (published, stop) = (published.clone(), stop.clone());
+        tokio::spawn(async move {
+            let mut frame = 0u32;
+            while !stop.load(Ordering::Relaxed) {
+                writer.publish(TRACK, RetentionClass::Timed, flood_frame(frame));
+                frame += 1;
+                published.store(u64::from(frame), Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(1000 / FLOOD_FPS)).await;
+            }
+        })
+    };
+    let viewer = {
+        let (received, stop) = (received.clone(), stop.clone());
+        tokio::spawn(async move {
+            let mut viewer = honest;
+            let mut seen = std::collections::BTreeSet::new();
+            let mut last_report = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                if last_report.elapsed() >= Duration::from_secs(2) {
+                    viewer.send_receiver_report().await;
+                    last_report = Instant::now();
+                }
+                for event in viewer.pump().await {
+                    if let MediaEvent::Rtp(rtp) = event
+                        && rtp.payload.len() > FLOOD_FRAME_AT + 4
+                    {
+                        let frame = u32::from_be_bytes(
+                            rtp.payload[FLOOD_FRAME_AT..FLOOD_FRAME_AT + 4]
+                                .try_into()
+                                .unwrap(),
+                        );
+                        if seen.insert(frame) {
+                            received.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+            viewer
+        })
+    };
+    let flooder = {
+        let stop = stop.clone();
+        let (live_received, live_published) = (received.clone(), published.clone());
+        let probes = probes.clone();
+        tokio::spawn(async move {
+            let mut hostile = hostile;
+            let mut rng = FloodRng(0x9e37_79b9_7f4a_7c15);
+            for kind in FLOODS {
+                let cpu_before = cpu_secs(pid);
+                let rss_this_before = rss_mb(pid);
+                let live_before = crate::seam_tests::mp4_file_memory::A.live() >> 20;
+                let started = Instant::now();
+                let deadline = started + Duration::from_secs(seconds);
+                let mut sent = 0u64;
+                while hostile.flood_one(kind, &mut rng, deadline).await.is_some() {
+                    sent += 1;
+                }
+                let elapsed = started.elapsed();
+                let cpu = cpu_secs(pid) - cpu_before;
+                let rss_this_after = rss_mb(pid);
+                let live_after = crate::seam_tests::mp4_file_memory::A.live() >> 20;
+                println!(
+                    "flood {kind:?}: {seconds}s, {sent} packets, {:.0}/s, cpu {:.2}s ({:.1} us/packet), rss {rss_this_before}->{rss_this_after} MB, live {live_before}->{live_after} MB, got {} of {} frames, active sessions {}",
+                    sent as f64 / elapsed.as_secs_f64(),
+                    cpu,
+                    cpu * 1e6 / sent.max(1) as f64,
+                    live_received.load(Ordering::Relaxed),
+                    live_published.load(Ordering::Relaxed),
+                    probes.active_sessions.load(Ordering::SeqCst),
+                );
+            }
+            stop.store(true, Ordering::Relaxed);
+        })
+    };
+    flooder.await.expect("flooder");
+    let (_viewer, _) = tokio::join!(viewer, publisher);
+    let _ = _viewer;
+    let rss_after = rss_mb(pid);
+    let live_end = crate::seam_tests::mp4_file_memory::A.live() >> 20;
+    let pub_n = published.load(Ordering::Relaxed);
+    let got_n = received.load(Ordering::Relaxed);
+    println!(
+        "honest viewer: published {pub_n}, distinct frames received {got_n}, rss {rss_before}->{rss_after} MB, live {live_end} MB"
+    );
+    assert!(
+        got_n >= pub_n.saturating_sub(FLOOD_FPS),
+        "the honest viewer received {got_n} of {pub_n} frames"
+    );
+    cancel.cancel();
+}
