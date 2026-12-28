@@ -21,7 +21,10 @@ mod trace_model;
 const REQUIRE_ENVS: [&str; 2] = ["REQUIRE_FFMPEG_ORACLE", "REQUIRE_EXTERNAL_TOOLS"];
 
 fn ffmpeg_ok() -> bool {
-    let Ok(out) = Command::new("ffmpeg").args(["-hide_banner", "-bsfs"]).output() else {
+    let Ok(out) = Command::new("ffmpeg")
+        .args(["-hide_banner", "-bsfs"])
+        .output()
+    else {
         return false;
     };
     out.status.success() && String::from_utf8_lossy(&out.stdout).contains("trace_headers")
@@ -58,19 +61,20 @@ fn codec_of(path: &Path) -> Option<&'static str> {
 
 fn trace(path: &Path) -> Option<String> {
     let mut c = Command::new("ffmpeg");
-    c.args(["-hide_banner", "-v", "trace", "-i"]).arg(path).args([
-        "-map",
-        "0:v:0",
-        "-c",
-        "copy",
-        "-bsf:v",
-        "trace_headers",
-        "-f",
-        "null",
-        "-",
-    ]);
-    let out =
-        test_fixtures::process::output_bounded(&mut c, Duration::from_secs(120)).ok()?;
+    c.args(["-hide_banner", "-v", "trace", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-c",
+            "copy",
+            "-bsf:v",
+            "trace_headers",
+            "-f",
+            "null",
+            "-",
+        ]);
+    let out = test_fixtures::process::output_bounded(&mut c, Duration::from_secs(120)).ok()?;
     Some(String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -94,9 +98,25 @@ fn collect_media(root: &Path, out: &mut Vec<PathBuf>) {
                 .unwrap_or_default();
             if matches!(
                 ext.as_str(),
-                "ts" | "m2ts" | "mp4" | "m4s" | "mkv" | "webm" | "mov" | "264" | "h264"
-                    | "265" | "hevc" | "266" | "vvc" | "hvc" | "m4v" | "3gp" | "flv" | "ps"
-                    | "mpeg" | "mpg"
+                "ts" | "m2ts"
+                    | "mp4"
+                    | "m4s"
+                    | "mkv"
+                    | "webm"
+                    | "mov"
+                    | "264"
+                    | "h264"
+                    | "265"
+                    | "hevc"
+                    | "266"
+                    | "vvc"
+                    | "hvc"
+                    | "m4v"
+                    | "3gp"
+                    | "flv"
+                    | "ps"
+                    | "mpeg"
+                    | "mpg"
             ) {
                 out.push(p);
             }
@@ -138,7 +158,9 @@ fn trace_headers_matches_the_h264_h265_h266_models() {
         if size < 256 || size > limit {
             continue;
         }
-        let Some(codec) = codec_of(file) else { continue };
+        let Some(codec) = codec_of(file) else {
+            continue;
+        };
         if trace_model::is_sample_encrypted(file) {
             continue;
         }
@@ -149,20 +171,29 @@ fn trace_headers_matches_the_h264_h265_h266_models() {
         }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut skip_partial = false;
-            let diffs = trace_model::compare_file(file, codec, &trace, true, &mut tally, &mut skip_partial);
+            let diffs =
+                trace_model::compare_file(file, codec, &trace, true, &mut tally, &mut skip_partial);
             if diffs.is_empty() {
                 return diffs;
             }
             let mut alt = trace_model::Tally::default();
             let mut alt_skip = false;
-            let plain = trace_model::compare_file(file, codec, &trace, false, &mut alt, &mut alt_skip);
+            let plain =
+                trace_model::compare_file(file, codec, &trace, false, &mut alt, &mut alt_skip);
             if plain.is_empty() {
-                eprintln!("{}: coded stream bytes (not the demuxer's output) match trace_headers", file.display());
+                eprintln!(
+                    "{}: coded stream bytes (not the demuxer's output) match trace_headers",
+                    file.display()
+                );
                 tally.plain |= alt.plain;
                 return plain;
             }
             if skip_partial {
-                eprintln!("{}: {} structure(s) neither ffmpeg nor the model parsed; the rest agree", file.display(), diffs.len());
+                eprintln!(
+                    "{}: {} structure(s) neither ffmpeg nor the model parsed; the rest agree",
+                    file.display(),
+                    diffs.len()
+                );
                 return Vec::new();
             }
             diffs
@@ -204,13 +235,23 @@ fn debug_one_file() {
 
 #[test]
 fn debug_fail() {
-    for rel in ["mp4/cenc.mp4", "flv/av.flv", "mp4/piff-sample-encrypted.mp4"] {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(rel);
+    for rel in [
+        "mp4/cenc.mp4",
+        "flv/av.flv",
+        "mp4/piff-sample-encrypted.mp4",
+    ] {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../fixtures")
+            .join(rel);
         let nals = trace_model::nals_of(&p);
         eprintln!("{rel}: {} nals", nals.len());
         for (i, n) in nals.iter().enumerate() {
             if matches!(n.first(), Some(0x67 | 0x68 | 0x27 | 0x28)) {
-                eprintln!("  nal {i}: {} bytes {:02x?}", n.len(), &n[..n.len().min(24)]);
+                eprintln!(
+                    "  nal {i}: {} bytes {:02x?}",
+                    n.len(),
+                    &n[..n.len().min(24)]
+                );
             }
         }
     }
@@ -218,8 +259,14 @@ fn debug_fail() {
 
 #[test]
 fn debug_cenc_sps() {
-    let nal: Vec<u8> = vec![0x67, 0x42, 0xc0, 0x0d, 0xd9, 0x0a, 0x2d, 0x4b, 0x10, 0x3c, 0x2a, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x03, 0x00, 0xf4, 0x78, 0x5b, 0x9c];
-    eprintln!("{:?}", broadcast_bitstream::avc_params::AvcSequenceParameterSet::parse(&nal).map(|_| ()));
+    let nal: Vec<u8> = vec![
+        0x67, 0x42, 0xc0, 0x0d, 0xd9, 0x0a, 0x2d, 0x4b, 0x10, 0x3c, 0x2a, 0x00, 0x00, 0x03, 0x00,
+        0x02, 0x00, 0x00, 0x03, 0x00, 0xf4, 0x78, 0x5b, 0x9c,
+    ];
+    eprintln!(
+        "{:?}",
+        broadcast_bitstream::avc_params::AvcSequenceParameterSet::parse(&nal).map(|_| ())
+    );
 }
 
 #[test]
@@ -227,21 +274,34 @@ fn debug_cenc_nals() {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/mp4/cenc.mp4");
     let nals = trace_model::nals_of(&p);
     for (i, n) in nals.iter().enumerate().take(6) {
-        eprintln!("  nal {i}: {} bytes {:02x?}", n.len(), &n[..n.len().min(30)]);
+        eprintln!(
+            "  nal {i}: {} bytes {:02x?}",
+            n.len(),
+            &n[..n.len().min(30)]
+        );
     }
 }
 
 #[test]
 fn debug_piff_nals() {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/mp4/piff-sample-encrypted.mp4");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/mp4/piff-sample-encrypted.mp4");
     let nals = trace_model::nals_of(&p);
     for (i, n) in nals.iter().enumerate().take(8) {
-        eprintln!("  nal {i}: {} bytes {:02x?}", n.len(), &n[..n.len().min(30)]);
+        eprintln!(
+            "  nal {i}: {} bytes {:02x?}",
+            n.len(),
+            &n[..n.len().min(30)]
+        );
     }
     let stderr = trace(&p).unwrap();
     let tr = trace_model::parse_trace(&stderr);
     for (k, t) in tr.structures.iter().take(6) {
-        eprintln!("{k:?}: {} elements first={:?}", t.names.len(), t.names.first());
+        eprintln!(
+            "{k:?}: {} elements first={:?}",
+            t.names.len(),
+            t.names.first()
+        );
     }
 }
 
@@ -251,12 +311,20 @@ fn debug_flv_nals() {
     let nals = trace_model::plain_annexb_of(&p);
     eprintln!("plain: {} nals", nals.len());
     for (i, n) in nals.iter().take(10).enumerate() {
-        eprintln!("  nal {i}: {} bytes {:02x?}", n.len(), &n[..n.len().min(20)]);
+        eprintln!(
+            "  nal {i}: {} bytes {:02x?}",
+            n.len(),
+            &n[..n.len().min(20)]
+        );
     }
     let nals2 = trace_model::nals_of(&p);
     eprintln!("demux: {} nals", nals2.len());
     for (i, n) in nals2.iter().take(10).enumerate() {
-        eprintln!("  nal {i}: {} bytes {:02x?}", n.len(), &n[..n.len().min(20)]);
+        eprintln!(
+            "  nal {i}: {} bytes {:02x?}",
+            n.len(),
+            &n[..n.len().min(20)]
+        );
     }
 }
 
@@ -266,12 +334,23 @@ fn debug_flv_sps() {
     let nals = trace_model::plain_annexb_of(&p);
     for (i, n) in nals.iter().enumerate() {
         if n.first().map(|b| b & 0x1f) == Some(7) {
-            eprintln!("sps at nal {i}: len {} {:02x?}", n.len(), &n[..n.len().min(40)]);
+            eprintln!(
+                "sps at nal {i}: len {} {:02x?}",
+                n.len(),
+                &n[..n.len().min(40)]
+            );
         }
     }
     let stderr = trace(&p).unwrap();
     let tr = trace_model::parse_trace(&stderr);
     for (k, t) in tr.structures.iter() {
-        eprintln!("{k:?}: {} elements, stop={:?} first bits {:?}", t.names.len(), t.names.iter().position(|n| n.ends_with("rbsp_stop_one_bit")), t.bits.first());
+        eprintln!(
+            "{k:?}: {} elements, stop={:?} first bits {:?}",
+            t.names.len(),
+            t.names
+                .iter()
+                .position(|n| n.ends_with("rbsp_stop_one_bit")),
+            t.bits.first()
+        );
     }
 }

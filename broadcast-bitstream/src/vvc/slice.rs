@@ -187,6 +187,26 @@ pub struct VvcWeightFlags {
 }
 
 impl VvcPictureHeader {
+    /// `ph_pic_parameter_set_id`.
+    pub fn ph_pic_parameter_set_id(&self) -> u8 {
+        self.ph_pic_parameter_set_id
+    }
+
+    /// `ph_inter_slice_allowed_flag`.
+    pub fn ph_inter_slice_allowed_flag(&self) -> bool {
+        self.ph_inter_slice_allowed_flag
+    }
+
+    /// `ph_gdr_or_irap_pic_flag`.
+    pub fn ph_gdr_or_irap_pic_flag(&self) -> bool {
+        self.ph_gdr_or_irap_pic_flag
+    }
+
+    /// `ph_pic_order_cnt_lsb`.
+    pub fn ph_pic_order_cnt_lsb(&self) -> u32 {
+        self.ph_pic_order_cnt_lsb
+    }
+
     /// Parse `picture_header_rbsp()` from a picture header NAL unit (2-byte
     /// header included).
     pub fn parse(nal: &[u8], sps: &VvcSequenceParameterSet, pps: &VvcPps) -> Result<Self> {

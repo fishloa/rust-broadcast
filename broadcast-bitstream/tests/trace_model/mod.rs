@@ -4,15 +4,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use broadcast_bitstream::annexb::{
-    annexb_from_nals, iter_annexb_nals, iter_length_prefixed_nals,
-};
+use broadcast_bitstream::annexb::{annexb_from_nals, iter_annexb_nals, iter_length_prefixed_nals};
 use broadcast_bitstream::avc_params::{AvcPictureParameterSet, AvcSequenceParameterSet};
+use broadcast_bitstream::bitreader::BitReader;
 use broadcast_bitstream::hevc_params::{
     HevcPictureParameterSet, HevcSequenceParameterSet, HevcVideoParameterSet,
 };
 use broadcast_bitstream::nal::NalCodec;
+use broadcast_bitstream::vvc::pps::VvcPps;
 use broadcast_bitstream::vvc::ps::{VvcSequenceParameterSet, VvcVideoParameterSet};
+use broadcast_bitstream::vvc::slice::{VvcPictureHeader, VvcSliceHeader};
 
 #[derive(Default)]
 pub struct Tally {
@@ -122,14 +123,22 @@ pub fn parse_trace(stderr: &str) -> Trace {
         let Some(entry) = current.as_mut() else {
             continue;
         };
-        let Ok(bit) = first.parse::<usize>() else { continue };
-        let Some(rest_no_bit) = rest.strip_prefix(first) else { continue };
+        let Ok(bit) = first.parse::<usize>() else {
+            continue;
+        };
+        let Some(rest_no_bit) = rest.strip_prefix(first) else {
+            continue;
+        };
         let rest_no_bit = rest_no_bit.trim_start();
         let name_end = rest_no_bit.find(' ').unwrap_or(rest_no_bit.len());
         let name = &rest_no_bit[..name_end];
         let after = &rest_no_bit[name_end..];
-        let Some((_, value)) = after.rsplit_once('=') else { continue };
-        let Ok(value) = value.trim().parse::<i64>() else { continue };
+        let Some((_, value)) = after.rsplit_once('=') else {
+            continue;
+        };
+        let Ok(value) = value.trim().parse::<i64>() else {
+            continue;
+        };
         entry.1.names.push(strip_index(name));
         entry.1.values.push(value);
         entry.1.bits.push(bit);
@@ -386,11 +395,41 @@ pub fn compare_file(
     let tally_elements = |kind: &str, n: usize, tally: &mut Tally| {
         *tally.elements.entry(kind.to_string()).or_default() += n;
     };
-    let structures: Vec<(Kind, &Traced)> =
-        trace.structures.iter().map(|(k, t)| (*k, t)).collect();
+    let structures: Vec<(Kind, &Traced)> = trace.structures.iter().map(|(k, t)| (*k, t)).collect();
     let mut si = 0usize;
+    let mut sps_by_id: BTreeMap<u8, VvcSequenceParameterSet> = BTreeMap::new();
+    let mut pps_by_id: BTreeMap<u8, VvcPps> = BTreeMap::new();
+    let mut current_ph: Option<VvcPictureHeader> = None;
     for nal in &nals {
         let kind = nal_kind(codec_enum, nal);
+        if codec_enum == NalCodec::Vvc {
+            match kind {
+                Some(Kind::Sps) => {
+                    if let Ok(sps) = VvcSequenceParameterSet::parse(nal) {
+                        sps_by_id.insert(sps.sps_seq_parameter_set_id(), sps);
+                    }
+                }
+                Some(Kind::Pps) => {
+                    if let Some(sps_id) = vvc_pps_sps_id(nal)
+                        && let Some(sps) = sps_by_id.get(&sps_id)
+                        && let Ok(pps) = VvcPps::parse(nal, sps)
+                    {
+                        pps_by_id.insert(pps.pps_pic_parameter_set_id(), pps);
+                    }
+                }
+                Some(Kind::Ph) => {
+                    if let Some(pps_id) = vvc_ph_pps_id(nal)
+                        && let Some(pps) = pps_by_id.get(&pps_id)
+                        && let Some(sps) = sps_by_id.get(&pps.pps_seq_parameter_set_id())
+                    {
+                        current_ph = VvcPictureHeader::parse(nal, sps, pps).ok();
+                    } else {
+                        current_ph = None;
+                    }
+                }
+                _ => {}
+            }
+        }
         let Some(kind) = kind else { continue };
         if si >= structures.len() {
             break;
@@ -426,6 +465,48 @@ pub fn compare_file(
             (NalCodec::Vvc, Kind::Sps) => VvcSequenceParameterSet::parse(nal)
                 .map(|m| debug_fields(&m))
                 .map_err(|e| e.to_string()),
+            (NalCodec::Vvc, Kind::Pps) => {
+                let Some(sps_id) = vvc_pps_sps_id(nal) else {
+                    *skipped_partial = true;
+                    continue;
+                };
+                let Some(sps) = sps_by_id.get(&sps_id) else {
+                    *skipped_partial = true;
+                    continue;
+                };
+                VvcPps::parse(nal, sps)
+                    .map(|m| debug_fields(&m))
+                    .map_err(|e| e.to_string())
+            }
+            (NalCodec::Vvc, Kind::Ph) => {
+                let Some(pps_id) = vvc_ph_pps_id(nal) else {
+                    *skipped_partial = true;
+                    continue;
+                };
+                let (Some(pps), Some(sps)) = (
+                    pps_by_id.get(&pps_id),
+                    pps_by_id
+                        .get(&pps_id)
+                        .and_then(|p| sps_by_id.get(&p.pps_seq_parameter_set_id())),
+                ) else {
+                    *skipped_partial = true;
+                    continue;
+                };
+                VvcPictureHeader::parse(nal, sps, pps)
+                    .map(|m| debug_fields(&m))
+                    .map_err(|e| e.to_string())
+            }
+            (NalCodec::Vvc, Kind::Sh) => {
+                let Some((sps, pps, ph)) =
+                    vvc_slice_context(&sps_by_id, &pps_by_id, current_ph.as_ref(), nal)
+                else {
+                    *skipped_partial = true;
+                    continue;
+                };
+                VvcSliceHeader::parse(nal, sps, pps, ph)
+                    .map(|m| debug_fields(&m))
+                    .map_err(|e| e.to_string())
+            }
             _ => continue,
         };
         let fields = match parsed {
@@ -454,7 +535,9 @@ fn compare_maps(
 ) -> usize {
     let mut compared = 0usize;
     for (name, values) in expected {
-        let Some(mine) = actual.get(name) else { continue };
+        let Some(mine) = actual.get(name) else {
+            continue;
+        };
         compared += values.len().min(mine.len());
         if values != mine {
             diffs.push(format!("{kind:?} {name}: trace {values:?} model {mine:?}"));
@@ -496,7 +579,9 @@ mod tests {
 
     #[test]
     fn debug_parser_reads_a_struct() {
-        let node = parse_debug("AvcSequenceParameterSet { forbidden_zero_bit: false, profile_idc: 100, vui: Some(AvcVui { aspect_ratio_idc: 1, nal_hrd_parameters: None }), offset_for_ref_frame: [1, -2] }");
+        let node = parse_debug(
+            "AvcSequenceParameterSet { forbidden_zero_bit: false, profile_idc: 100, vui: Some(AvcVui { aspect_ratio_idc: 1, nal_hrd_parameters: None }), offset_for_ref_frame: [1, -2] }",
+        );
         let mut out = BTreeMap::new();
         flatten(&node, "", &mut out);
         assert_eq!(out.get("profile_idc"), Some(&vec![100]));
@@ -505,9 +590,10 @@ mod tests {
     }
 }
 
-
 fn parses_in_ffmpeg(tr: &Traced) -> bool {
-    tr.names.iter().any(|n| n.ends_with("rbsp_stop_one_bit") || n == "byte_alignment_bit_equal_to_one")
+    tr.names
+        .iter()
+        .any(|n| n.ends_with("rbsp_stop_one_bit") || n == "byte_alignment_bit_equal_to_one")
 }
 
 /// Whether the file carries sample encryption (a `sinf` box in its MP4 bytes):
@@ -518,4 +604,73 @@ pub fn is_sample_encrypted(path: &Path) -> bool {
         return false;
     };
     bytes.windows(4).any(|w| w == b"sinf")
+}
+
+fn vvc_pps_sps_id(nal: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(nal.get(2..)?, "VVC PPS").ok()?;
+    r.read_bits(6, "pps_pic_parameter_set_id").ok()?;
+    r.read_bits(4, "pps_seq_parameter_set_id")
+        .ok()
+        .map(|v| v as u8)
+}
+
+fn vvc_ph_pps_id(nal: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(nal.get(2..)?, "VVC PH").ok()?;
+    let gdr = r.read_flag("ph_gdr_or_irap_pic_flag").ok()?;
+    r.read_flag("ph_non_ref_pic_flag").ok()?;
+    if gdr {
+        r.read_flag("ph_gdr_pic_flag").ok()?;
+    }
+    let inter = r.read_flag("ph_inter_slice_allowed_flag").ok()?;
+    if inter {
+        r.read_flag("ph_intra_slice_allowed_flag").ok()?;
+    }
+    r.read_ue("ph_pic_parameter_set_id")
+        .ok()
+        .and_then(|v| u8::try_from(v).ok())
+}
+
+fn vvc_slice_inline_pps_id(nal: &[u8]) -> Option<Option<u8>> {
+    let mut r = BitReader::with_unescape(nal.get(2..)?, "VVC SH").ok()?;
+    let inline = r.read_flag("sh_picture_header_in_slice_header_flag").ok()?;
+    if !inline {
+        return Some(None);
+    }
+    let gdr = r.read_flag("ph_gdr_or_irap_pic_flag").ok()?;
+    r.read_flag("ph_non_ref_pic_flag").ok()?;
+    if gdr {
+        r.read_flag("ph_gdr_pic_flag").ok()?;
+    }
+    let inter = r.read_flag("ph_inter_slice_allowed_flag").ok()?;
+    if inter {
+        r.read_flag("ph_intra_slice_allowed_flag").ok()?;
+    }
+    r.read_ue("ph_pic_parameter_set_id")
+        .ok()
+        .and_then(|v| u8::try_from(v).ok())
+        .map(Some)
+}
+
+fn vvc_slice_context<'a>(
+    sps_by_id: &'a BTreeMap<u8, VvcSequenceParameterSet>,
+    pps_by_id: &'a BTreeMap<u8, VvcPps>,
+    current_ph: Option<&'a VvcPictureHeader>,
+    nal: &[u8],
+) -> Option<(
+    &'a VvcSequenceParameterSet,
+    &'a VvcPps,
+    Option<&'a VvcPictureHeader>,
+)> {
+    let inline = vvc_slice_inline_pps_id(nal)?;
+    let pps_id = match inline {
+        Some(id) => id,
+        None => current_ph?.ph_pic_parameter_set_id(),
+    };
+    let pps = pps_by_id.get(&pps_id)?;
+    let sps = sps_by_id.get(&pps.pps_seq_parameter_set_id())?;
+    if inline.is_some() {
+        Some((sps, pps, None))
+    } else {
+        Some((sps, pps, current_ph))
+    }
 }
