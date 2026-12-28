@@ -969,6 +969,7 @@ pub(crate) async fn run_rtmp_with_clock(
     // per-session clock origin, publish-then-reap and the live-session gauge
     // are its bookkeeping, identical to every other concurrently-admitting
     // push ingest.
+    let feed_events = trunk_config.timed_capacity.get();
     let mut admitted: AdmittedDriver<RtmpListener, DriverProgress> = AdmittedDriver::new(
         ListenDriver::new(
             RtmpListener {
@@ -994,18 +995,27 @@ pub(crate) async fn run_rtmp_with_clock(
             Some((id, outcome)) = outcomes.recv() => {
                 let now = admitted.now(id, clock());
                 match outcome {
-                    ReadOutcome::Events(events) => admitted.feed(id, &events[..], now),
-                    ReadOutcome::Eof => admitted.finish(id),
+                    ReadOutcome::Events(events) => {
+                        for slice in events.chunks(feed_events) {
+                            admitted.feed(id, slice, now);
+                            advance(&mut admitted, id, route_handle).await;
+                        }
+                    }
+                    ReadOutcome::Eof => {
+                        admitted.finish(id);
+                        advance(&mut admitted, id, route_handle).await;
+                    }
                     ReadOutcome::TransportError(reason) => {
                         tracing::warn!(error = %reason, "rtmp: session read failed");
                         admitted.finish(id);
+                        advance(&mut admitted, id, route_handle).await;
                     }
                     ReadOutcome::TimedOut => {
                         tracing::warn!("rtmp: session idle past read timeout");
                         admitted.finish(id);
+                        advance(&mut admitted, id, route_handle).await;
                     }
                 }
-                advance(&mut admitted, id, route_handle).await;
                 if admitted.reap(id)
                     && let Some(handle) = reader_handles.remove(&id)
                 {

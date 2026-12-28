@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- The RTMP ingest feeds a read's events to the session in slices of the trunk's timed capacity, advancing the segmenter between slices: a transport reading a large chunk at once no longer overflows the bounded sample ring and loses the start of the publish (#5315).
 - Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19, `quick-xml` 0.43. A host that installs its own `metrics` recorder needs `metrics` 0.25; metric names, labels and values are unchanged. Tests only: the rtsps private-CA fixture issues P-256 keys explicitly (rcgen 0.14.12's `KeyPair::generate` defaults to P-384).
 
 - The browser tests of DASH sound play one browser at a time, each on a route of its own whose file has only just started, and wait until the chosen audio track's tone plays before measuring the sound over a second of media played; a failing player is reported beside the others that ran instead of failing them with errors of a shut-down server.

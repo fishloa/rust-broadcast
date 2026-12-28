@@ -559,14 +559,14 @@ where
     /// bytes or a read error, then tell the engine and return the error.
     async fn failed_turn(&mut self) -> Result<Step, DriverError> {
         match self.read_now().await {
-            Polled::Bytes(_) => Ok(Step::Progress),
+            Polled::Bytes(count) => Ok(self.fed(count)),
             Polled::Ended => Err(self.end_failed()),
             Polled::None => {
                 let Driver { stream, read, .. } = self;
                 let (mut reader, _) = tokio::io::split(stream);
                 match reader.read(read).await {
                     Ok(0) | Err(_) => Err(self.end_failed()),
-                    Ok(_) => Ok(Step::Progress),
+                    Ok(count) => Ok(self.fed(count)),
                 }
             }
         }

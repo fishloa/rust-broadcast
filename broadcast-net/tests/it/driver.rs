@@ -964,3 +964,94 @@ async fn a_source_that_never_pauses_gets_timers_and_writes_through() {
     let got = reader.await.unwrap_or(0);
     assert_eq!(got, BYTES, "the peer took the whole payload");
 }
+
+/// A stream whose writes fail with a reset once `resetting` is set; after that its reads see
+/// the end (zero bytes) once the inner stream has nothing more to give.
+struct Resetting {
+    io: DuplexStream,
+    resetting: Arc<AtomicBool>,
+    refused: Arc<AtomicBool>,
+}
+
+impl AsyncRead for Resetting {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if !self.refused.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
+        match Pin::new(&mut self.io).poll_read(cx, buf) {
+            Poll::Pending => Poll::Ready(Ok(())),
+            other => other,
+        }
+    }
+}
+
+impl AsyncWrite for Resetting {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.resetting.load(Ordering::SeqCst) {
+            self.refused.store(true, Ordering::SeqCst);
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "reset by peer",
+            )));
+        }
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// A peer that writes all its bytes and hangs up at once (its socket is reset: our next write
+/// fails), while the engine has an answer nobody will read: what the peer sent last still lies
+/// in the buffer and is fed to the engine before the write error is returned.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_hangs_up_with_an_answer_in_flight_loses_no_byte_it_sent() {
+    const SENT: usize = 4096;
+    let (mut peer, client_io) = tokio::io::duplex(SENT);
+    let resetting = Arc::new(AtomicBool::new(false));
+    let refused = Arc::new(AtomicBool::new(false));
+    let stream = Resetting {
+        io: client_io,
+        resetting: Arc::clone(&resetting),
+        refused: Arc::clone(&refused),
+    };
+    let mut engine = Sink::new();
+    engine.to_send = Some(vec![b'a'; 64 * 1024]);
+    let mut driver = Driver::new(stream, engine, config(Duration::from_secs(10)));
+    // The peer writes its whole message, then resets: our pending write fails while the data
+    // still lies unread (the stream holds the data back until the write has failed).
+    peer.write_all(&vec![b'p'; SENT]).await.unwrap();
+    resetting.store(true, Ordering::SeqCst);
+    let mut outcome = None;
+    for _ in 0..64 {
+        match driver.step().await {
+            Ok(_) => {}
+            Err(error) => {
+                outcome = Some(error);
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        driver.engine().got,
+        SENT,
+        "every byte the peer sent was fed first"
+    );
+    let error = outcome.expect("the write error is returned after the stream ended");
+    assert!(matches!(error, DriverError::Io(_)), "{error:?}");
+    assert!(driver.is_over());
+    drop(peer);
+}

@@ -268,6 +268,7 @@ async fn next_batch<S, C, D>(
     closed: &mut bool,
     ready: &mut Option<Vec<D::Session>>,
     ended: &mut Option<Disconnect>,
+    failed: &mut Option<io::Error>,
     mut events: impl FnMut(&mut C, &mut Vec<D::Session>, &mut Option<Disconnect>),
 ) -> io::Result<Option<Vec<D::Session>>>
 where
@@ -275,6 +276,10 @@ where
     C: Connection,
     D: Side,
 {
+    if let Some(error) = failed.take() {
+        *closed = true;
+        return Err(error);
+    }
     if *closed {
         return Ok(None);
     }
@@ -310,6 +315,15 @@ where
                 }
                 Err(error) => {
                     *closed = true;
+                    events(
+                        driver.engine_mut(),
+                        ready.get_or_insert_with(Vec::new),
+                        ended,
+                    );
+                    if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
+                        *failed = Some(driver_error(error));
+                        return Ok(ready.take());
+                    }
                     return Err(driver_error(error));
                 }
                 Ok(_) => {}
@@ -370,6 +384,15 @@ where
             }
             Err(error) => {
                 *closed = true;
+                events(
+                    driver.engine_mut(),
+                    ready.get_or_insert_with(Vec::new),
+                    ended,
+                );
+                if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
+                    *failed = Some(driver_error(error));
+                    return Ok(ready.take());
+                }
                 return Err(driver_error(error));
             }
             Ok(_) => {}
@@ -402,6 +425,9 @@ pub struct RtmpConnection<S = BoxStream> {
     ready: Option<Vec<ServerEvent>>,
     /// The end reason of the engine, kept until the events before it are handed out.
     ended: Option<Disconnect>,
+    /// An error of the driver, returned once the events the engine gave before it were
+    /// handed out.
+    failed: Option<io::Error>,
 }
 
 impl<S> RtmpConnection<S>
@@ -422,6 +448,7 @@ where
             closed: false,
             ready: None,
             ended: None,
+            failed: None,
         }
     }
 }
@@ -471,6 +498,7 @@ where
             &mut self.closed,
             &mut self.ready,
             &mut self.ended,
+            &mut self.failed,
             |engine, ready, ended| {
                 while let Some(event) = engine.next_event() {
                     match event {
@@ -530,6 +558,9 @@ pub struct AsyncRtmpClient<S = TcpStream> {
     ready: Option<Vec<ClientEvent>>,
     /// The end reason of the engine, kept until the events before it are handed out.
     ended: Option<Disconnect>,
+    /// An error of the driver, returned once the events the engine gave before it were
+    /// handed out.
+    failed: Option<io::Error>,
 }
 
 impl AsyncRtmpClient<TcpStream> {
@@ -579,6 +610,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
             closed: false,
             ready: None,
             ended: None,
+            failed: None,
         }
     }
 
@@ -857,6 +889,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
             &mut self.closed,
             &mut self.ready,
             &mut self.ended,
+            &mut self.failed,
             |engine, ready, ended| {
                 while let Some(event) = engine.next_event() {
                     match event {
