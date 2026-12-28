@@ -46,9 +46,13 @@ rules, not the trait.
 3. **A timer and a closed connection cannot be refused:** `on_deadline` and `on_closed` return nothing.
 4. **The end of a connection is one event**, `Disconnected(reason)`, whoever ended it, and the last of that connection.
    The reasons are the protocol's own.
-5. **`poll` takes the clock**, because the time a request leaves starts its answer timer.
+5. **`poll` takes the clock**, because the time a request leaves starts its answer timer. `next_deadline` is
+   asked again after `poll`, for a send may have started a timer.
 6. After `Close` nothing more is sent; the driver writes what came before it.
 7. Limits and times come from the caller; an engine reads no clock and opens nothing.
+
+`on_closed` after the engine has given the connection up (it has already told `Disconnected` and has a `Close`
+still to be polled) only cancels that `Close`: no second `Disconnected`, and nothing else.
 
 ## Where it lives
 

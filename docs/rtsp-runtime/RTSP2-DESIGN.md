@@ -79,12 +79,15 @@ As built for #5315, the contract is `broadcast_net::connection::Connection`:
   `ServerAction` is the same shared action.
 - `Err` is only a mistake of the caller. What the peer, the network, the time or the damage policy does is an
   `Event::Disconnected(Disconnect)`, the last event of that connection: `Unresponsive`, `ServerCloses`,
-  `ServerTerminates`, `Redirected`, `Unreadable(Box<Error>)` (a message the codec refuses, a head or backlog over the
-  limit), `Damage(Box<Damage>)` (a report the policy refuses), `Limit(Box<LimitExceeded>)` (the server sent more
-  requests than the caller allows to wait unanswered, §10.2) and `Closed` (the host said `on_closed`). `on_closed(now)`
-  and `on_deadline(now)` return nothing; `ClientError::Connection` is gone, and `on_connected` no longer returns an
-  error for what the peer did. `Action::Close` follows the last event when the client or the server ended the
-  connection, and does not follow a host's own `on_closed`.
+  `ServerTerminates`, `Redirected`, `Unreadable(Box<Error>)` (what cannot be parsed), `Damage(Box<Damage>)` (a report
+  the policy refuses), `Limit(Box<LimitExceeded>)` (a limit the caller set the server exceeded: a head, a message,
+  an inbound backlog, or more requests than the caller lets wait unanswered, §10.2; the name is in
+  `LimitExceeded::what`) and `Closed` (the host said `on_closed`). `on_closed(now)` and `on_deadline(now)` return
+  nothing; `ClientError::Connection` is gone, and `on_connected` no longer returns an error for what the peer did.
+  `Action::Close` follows the last event when the client or the server ended the connection, and does not follow a
+  host's own `on_closed`; an `on_closed` after the client gave up only cancels a pending `Close`, and adds no second
+  `Disconnected`. A keep-alive that cannot be sent is an `Event::KeepAliveNotSent { session, error }`. `Disconnect`
+  and `Event` have no `PartialEq`.
 - **The answer timer starts at poll.** `poll(now)` takes the clock: a request's answer timer (§10.4) counts from the
   moment the host takes the bytes to write them, as it does for `v2::Server` (which has taken `now` since #5136), and
   not from the call that made the request. Before, a request made and not yet polled could already time out, and a
