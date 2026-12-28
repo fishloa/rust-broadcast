@@ -312,6 +312,118 @@ mod cenc_decrypt_copies {
     const CENC_SHARED_BUDGET_X100: usize = 169;
 }
 
+#[cfg(feature = "cenc")]
+mod cenc_decrypt_sample_allocations {
+    use super::measure;
+    use broadcast_core::cenc::CencScheme;
+    use broadcast_core::ids::TrackId;
+    use broadcast_core::stage::{Instant, Stage};
+    use bytes::Bytes;
+    use isobmff::cenc::{SubSampleEntry, TrackEncryptionBox};
+    use std::sync::Arc;
+    use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
+    use transmux::ir::{
+        CodecConfig, ConstantIvSenc, DataIdentity, Sample, SampleProtection, TrackProtection,
+        TrackSpec,
+    };
+    use transmux::mux_stage::MuxInput;
+
+    const KID: [u8; 16] = [0x11; 16];
+    const KEY: [u8; 16] = [0x22; 16];
+    const TRACK: TrackId = TrackId::new(1);
+    const SAMPLES: usize = 64;
+
+    /// The decrypt stage copied each sample's IV into a fresh `Vec<u8>` and
+    /// cloned its subsample `Vec` before ciphering, two allocations per
+    /// sample. The IV and the subsample map are read in place from the
+    /// sample's `SampleProtection`, and the rewrite needs no copy of a
+    /// uniquely owned sample: `SAMPLES` decrypts make no allocation at all.
+    #[test]
+    fn decrypting_a_sample_allocates_nothing_for_its_iv_or_subsamples() {
+        for (scheme, version, pattern, iv_len) in [
+            (CencScheme::Cenc, 0u8, (0u8, 0u8), 8usize),
+            (CencScheme::Cbcs, 1, (1, 9), 16),
+            (CencScheme::Cbc1, 0, (0, 0), 16),
+        ] {
+            let mut stage = CencDecryptStage::new(KeyMap::new().with_key(KID, KEY), 1 << 20);
+            let mut spec = TrackSpec::new(
+                TRACK,
+                broadcast_core::timescale::Timescale::try_new(1_000).expect("timescale"),
+                CodecConfig::Data {
+                    identity: DataIdentity::Mp4 {
+                        handler: *b"vide",
+                        sample_entry: Bytes::new(),
+                    },
+                },
+            );
+            spec.protection = Some(TrackProtection::new(
+                scheme,
+                TrackEncryptionBox {
+                    wire: Default::default(),
+                    version,
+                    default_crypt_byte_block: pattern.0,
+                    default_skip_byte_block: pattern.1,
+                    default_is_protected: 1,
+                    default_per_sample_iv_size: u8::try_from(iv_len).expect("iv length"),
+                    default_kid: KID,
+                    default_constant_iv: None,
+                },
+                ConstantIvSenc::Emit,
+            ));
+            stage
+                .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+                .expect("track");
+            let mut samples = Vec::with_capacity(SAMPLES);
+            for index in 0..SAMPLES {
+                let mut sample = Sample::timed(
+                    Bytes::from(vec![0xABu8; 64]),
+                    index as i64,
+                    index as i64,
+                    Some(core::num::NonZeroU32::MIN),
+                );
+                sample.protection = Some(Arc::new(SampleProtection {
+                    iv: Bytes::from(vec![0x5Au8; iv_len]),
+                    subsamples: vec![SubSampleEntry {
+                        bytes_of_clear_data: 8,
+                        bytes_of_protected_data: 56,
+                    }],
+                    key_group: None,
+                    keyed_entry: None,
+                }));
+                samples.push(sample);
+            }
+            let (polled, allocs, bytes) = measure(|| {
+                let mut polled = 0usize;
+                for sample in samples {
+                    stage
+                        .feed(
+                            MuxInput::Sample {
+                                track: TRACK,
+                                sample,
+                            },
+                            Instant::ZERO,
+                        )
+                        .expect("sample");
+                    while let Some(item) = stage.poll() {
+                        if let MuxInput::Sample { sample, .. } = item {
+                            assert!(sample.protection.is_none());
+                            polled += 1;
+                        }
+                    }
+                }
+                polled
+            });
+            assert_eq!(polled, SAMPLES, "{scheme:?}");
+            eprintln!("{scheme:?}: {allocs} allocations, {bytes} bytes for {SAMPLES} decrypts");
+            assert_eq!(
+                allocs, 0,
+                "{scheme:?}: {allocs} allocations for {SAMPLES} samples; IV and subsample map \
+                 are borrowed, a unique sample is rewritten in place"
+            );
+        }
+    }
+}
+
 #[path = "it/support/progressive.rs"]
 mod progressive_support;
 
