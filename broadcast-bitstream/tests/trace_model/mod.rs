@@ -387,16 +387,16 @@ pub fn nals_of(path: &Path) -> Vec<Vec<u8>> {
                         ));
                     }
                 }
-            } else if let Some(body) = find_box_body(&bytes, b"avcC") {
-                if let Ok(record) = isobmff::AVCDecoderConfigurationRecord::parse(body) {
-                    for n in record.sps.iter() {
-                        out.extend_from_slice(&[0, 0, 0, 1]);
-                        out.extend_from_slice(n.get());
-                    }
-                    for n in record.pps.iter() {
-                        out.extend_from_slice(&[0, 0, 0, 1]);
-                        out.extend_from_slice(n.get());
-                    }
+            } else if let Some(body) = find_box_body(&bytes, b"avcC")
+                && let Ok(record) = isobmff::AVCDecoderConfigurationRecord::parse(body)
+            {
+                for n in record.sps.iter() {
+                    out.extend_from_slice(&[0, 0, 0, 1]);
+                    out.extend_from_slice(n.get());
+                }
+                for n in record.pps.iter() {
+                    out.extend_from_slice(&[0, 0, 0, 1]);
+                    out.extend_from_slice(n.get());
                 }
             }
         }
@@ -624,23 +624,6 @@ fn nal_kind(codec: NalCodec, nal: &[u8]) -> Option<Kind> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_parser_reads_a_struct() {
-        let node = parse_debug(
-            "AvcSequenceParameterSet { forbidden_zero_bit: false, profile_idc: 100, vui: Some(AvcVui { aspect_ratio_idc: 1, nal_hrd_parameters: None }), offset_for_ref_frame: [1, -2] }",
-        );
-        let mut out = BTreeMap::new();
-        flatten(&node, "", &mut out);
-        assert_eq!(out.get("profile_idc"), Some(&vec![100]));
-        assert_eq!(out.get("vui.aspect_ratio_idc"), Some(&vec![1]));
-        assert_eq!(out.get("offset_for_ref_frame[]"), Some(&vec![1, -2]));
-    }
-}
-
 fn parses_in_ffmpeg(tr: &Traced) -> bool {
     tr.names
         .iter()
@@ -734,4 +717,21 @@ fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> Option<&'a [u8]> {
         return None;
     }
     Some(&data[start + 8..start + size])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_parser_reads_a_struct() {
+        let node = parse_debug(
+            "AvcSequenceParameterSet { forbidden_zero_bit: false, profile_idc: 100, vui: Some(AvcVui { aspect_ratio_idc: 1, nal_hrd_parameters: None }), offset_for_ref_frame: [1, -2] }",
+        );
+        let mut out = BTreeMap::new();
+        flatten(&node, "", &mut out);
+        assert_eq!(out.get("profile_idc"), Some(&vec![100]));
+        assert_eq!(out.get("vui.aspect_ratio_idc"), Some(&vec![1]));
+        assert_eq!(out.get("offset_for_ref_frame[]"), Some(&vec![1, -2]));
+    }
 }

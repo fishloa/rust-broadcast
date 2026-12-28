@@ -243,7 +243,7 @@ fn vvc_slice_header_length_is_the_traced_byte_alignment_end() {
     let mut headers = 0usize;
     for file in &files {
         let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-        if size < 256 || size > (16 << 20) {
+        if !(256..=(16 << 20)).contains(&size) {
             continue;
         }
         if codec_of(file) != Some("vvc") || trace_model::is_sample_encrypted(file) {
@@ -279,11 +279,7 @@ fn vvc_slice_header_length_is_the_traced_byte_alignment_end() {
             else {
                 continue;
             };
-            if t != 19 {
-                sets.observe_nal(nal);
-            } else {
-                sets.observe_nal(nal);
-            }
+            sets.observe_nal(nal);
             if t <= 11 {
                 match sets.slice_header_len(nal, 4096) {
                     Ok(len) => got.push(len.rbsp_bits() + 16),

@@ -108,26 +108,25 @@ fn sps_nals(codec: NalCodec, path: &Path) -> Vec<Vec<u8>> {
             }
             match codec {
                 NalCodec::Avc => {
-                    if let Some(body) = find_box_body(&bytes, b"avcC") {
-                        if let Ok(r) =
+                    if let Some(body) = find_box_body(&bytes, b"avcC")
+                        && let Ok(r) =
                             <isobmff::AVCDecoderConfigurationRecord as broadcast_core::Parse>::parse(
                                 body,
                             )
-                        {
-                            for n in r.sps.iter() {
-                                out.push(n.get().to_vec());
-                            }
+                    {
+                        for n in r.sps.iter() {
+                            out.push(n.get().to_vec());
                         }
                     }
                 }
                 NalCodec::Vvc => {
-                    if let Some(body) = find_box_body(&bytes, b"vvcC") {
-                        if let Ok(r) = isobmff::vvc_config::VvcConfigurationBox::parse_body(body) {
-                            for a in &r.config.arrays {
-                                if a.nal_unit_type == 15 {
-                                    for n in &a.nalus {
-                                        out.push(n.clone());
-                                    }
+                    if let Some(body) = find_box_body(&bytes, b"vvcC")
+                        && let Ok(r) = isobmff::vvc_config::VvcConfigurationBox::parse_body(body)
+                    {
+                        for a in &r.config.arrays {
+                            if a.nal_unit_type == 15 {
+                                for n in &a.nalus {
+                                    out.push(n.clone());
                                 }
                             }
                         }
