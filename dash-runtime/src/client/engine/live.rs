@@ -182,6 +182,25 @@ impl StepBack {
     }
 }
 
+/// The Periods an MPD lists, by id and start, and the media end of the last
+/// segment the newest of them lists.
+#[derive(Clone, PartialEq, Eq)]
+struct PeriodStep {
+    periods: Vec<(Option<String>, Option<i64>)>,
+    tail: Option<u64>,
+}
+
+/// What became of the Periods of the MPD taken last, against the runs held.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remap {
+    Ok,
+    /// The Periods could not be told apart from the runs held.
+    Failed,
+    /// A Period of a run held is gone while a later one is listed: the list
+    /// has moved past the Period played, or came from an edge that lags.
+    Gone,
+}
+
 /// How far a timeline runs behind the clock that `@availabilityStartTime`
 /// puts it on.
 #[derive(Clone, Copy)]
@@ -208,6 +227,9 @@ pub(super) struct Live {
     restarts: LaneRestarts,
     steps: Vec<StepBack>,
     lag: Option<Lag>,
+    /// An MPD whose Periods went back below the one played, waiting for a
+    /// second MPD that has the same Periods and lists more after them.
+    period_step: Option<PeriodStep>,
 }
 
 impl Lag {
@@ -245,6 +267,7 @@ impl Live {
             restarts: LaneRestarts::new(),
             steps: Vec::new(),
             lag: None,
+            period_step: None,
         }
     }
 }
@@ -1444,6 +1467,12 @@ impl DashClient {
     }
 
     fn on_clock_ready(&mut self, now: Instant) {
+        self.on_clock_ready_after(now, &[]);
+    }
+
+    /// [`Self::on_clock_ready`], carrying on after `ends` (presentation time)
+    /// for each lane that they were at.
+    fn on_clock_ready_after(&mut self, now: Instant, ends: &[(SetClass, Option<u64>, i128)]) {
         let Some(utc) = self.utc_now(now) else {
             return;
         };
@@ -1457,6 +1486,13 @@ impl DashClient {
             }
             (Some(t), None) => self.activate(t),
             _ => {}
+        }
+        if let Some(run) = self.periods.last_mut() {
+            let start_us = run.start_us;
+            for lane in &mut run.lanes {
+                lane.resume_us = counterpart_end(ends, lane.kind, lane.set_id)
+                    .map(|end| end.saturating_sub(start_us).max(0));
+            }
         }
         if !self.periods.is_empty() {
             self.issue = self.periods.len() - 1;
@@ -1665,11 +1701,38 @@ impl DashClient {
             live.early.remove(&id);
             live.missing_seen.remove(&rep);
         }
-        if let Some((pi, li, _)) = self.rep_loc.get(&rep).copied()
-            && let Some(lane) = self.periods.get_mut(pi).and_then(|p| p.lanes.get_mut(li))
-        {
-            lane.expired_run = 0;
-            lane.failing = false;
+        if let Some((pi, li, _)) = self.rep_loc.get(&rep).copied() {
+            if let Some(lane) = self.periods.get_mut(pi).and_then(|p| p.lanes.get_mut(li)) {
+                lane.expired_run = 0;
+                lane.failing = false;
+            }
+            self.note_accepted(pi, li, id);
+        }
+    }
+
+    fn note_accepted(&mut self, pi: usize, li: usize, id: ResourceId) {
+        let (kind, set_id) = {
+            let Some(lane) = self.periods.get(pi).and_then(|p| p.lanes.get(li)) else {
+                return;
+            };
+            (lane.kind, lane.set_id)
+        };
+        let (Some(live), Some(info)) = (self.live.as_mut(), self.reqs.get(&id)) else {
+            return;
+        };
+        let Some(end) = info.end_us else {
+            return;
+        };
+        if let Some(from) = info.avail_from {
+            live.reach.delivered = live
+                .reach
+                .delivered
+                .max(Some(i128_from_i64(from.as_microsecond())));
+        }
+        let ends = &mut live.reach.ends;
+        match ends.iter_mut().find(|(k, s, _)| *k == kind && *s == set_id) {
+            Some(held) => held.2 = held.2.max(end),
+            None => ends.push((kind, set_id, end)),
         }
     }
 
@@ -1995,6 +2058,7 @@ impl DashClient {
                 || ids_differ
                 || has_reset
         };
+        let old = self.mpd.take();
         self.mpd = Some(new);
         if patch_location {
             self.notice_once(Notice::PatchIgnored);
@@ -2003,17 +2067,36 @@ impl DashClient {
         if event_streams && unhandled {
             self.notice_once(Notice::EventStreamIgnored);
         }
-        if reset || !self.remap_periods() {
+        if reset {
             self.reset_presentation(now);
             return;
+        }
+        let r = self.remap_periods();
+        match r {
+            Remap::Ok => {
+                if let Some(live) = self.live.as_mut() {
+                    live.period_step = None;
+                }
+            }
+            Remap::Failed => {
+                self.reset_presentation(now);
+                return;
+            }
+            Remap::Gone => {
+                if self.period_list_went_back(old) {
+                    return;
+                }
+                self.reset_presentation_after(now);
+                return;
+            }
         }
         self.replan_all();
         self.drain();
     }
 
-    fn remap_periods(&mut self) -> bool {
+    fn remap_periods(&mut self) -> Remap {
         let Some(mpd) = self.mpd.as_ref() else {
-            return false;
+            return Remap::Failed;
         };
         let timings = period_timings(mpd);
         let mut moves: Vec<(usize, usize)> = Vec::new();
@@ -2039,10 +2122,15 @@ impl DashClient {
                     })
                 });
             let later = || (0..mpd.periods.len()).any(|i| start_of(i) > Some(run.start_us));
+            let before = || {
+                mpd.periods.is_empty()
+                    || (0..mpd.periods.len()).all(|i| start_of(i).is_some_and(|s| s < run.start_us))
+            };
             match found {
                 Some(ni) => moves.push((pi, ni)),
-                None if run.finished && !later() => {}
-                None => return false,
+                None if run.finished && !later() && !before() => {}
+                None if later() || before() => return Remap::Gone,
+                None => return Remap::Failed,
             }
         }
         let mut vanished: Vec<(usize, usize)> = Vec::new();
@@ -2130,7 +2218,7 @@ impl DashClient {
         for (pi, li) in vanished {
             self.replace_vanished(pi, li);
         }
-        true
+        Remap::Ok
     }
 
     fn replace_vanished(&mut self, pi: usize, li: usize) {
@@ -2407,9 +2495,86 @@ impl DashClient {
         }
     }
 
+    /// Whether the MPD taken last lists the Periods a shorter list back than
+    /// the one played, which `remap_periods` refused: an old copy across a
+    /// Period change, or a Period gone while its run is not finished.
+    /// Followed only once a second MPD has the same Periods and lists more
+    /// after them; until then the MPD held before stays.
+    fn period_list_went_back(&mut self, old: Option<Mpd>) -> bool {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return false;
+        };
+        let step = self.period_step_of(mpd);
+        let Some(live) = self.live.as_mut() else {
+            return false;
+        };
+        let proven = live.period_step.as_ref().is_some_and(|held| {
+            held.periods == step.periods
+                && match (held.tail, step.tail) {
+                    (Some(was), Some(now)) => now > was,
+                    _ => false,
+                }
+        });
+        if proven {
+            live.period_step = None;
+            return false;
+        }
+        live.period_step = Some(step);
+        self.mpd = old;
+        true
+    }
+
+    /// The Periods an MPD lists, by id and start, and the media end of the
+    /// last segment the newest of them lists.
+    fn period_step_of(&self, mpd: &Mpd) -> PeriodStep {
+        let timings = period_timings(mpd);
+        let periods: Vec<(Option<String>, Option<i64>)> = mpd
+            .periods
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                (
+                    p.id.clone(),
+                    timings
+                        .get(i)
+                        .and_then(|t| t.start)
+                        .map(|s| duration_micros(s) as i64),
+                )
+            })
+            .collect();
+        let mut tail = None;
+        let last = mpd.periods.len().saturating_sub(1);
+        'sets: for (si, set) in mpd.periods[last].adaptation_sets.iter().enumerate() {
+            for ri in 0..set.representations.len() {
+                if let Ok(p) = plan_representation(
+                    mpd,
+                    RepRef::at(last, si, ri),
+                    &self.plan_options().after_restart(),
+                ) {
+                    tail = Tail::of(&p.plan).map(|t| t.end);
+                    break 'sets;
+                }
+            }
+        }
+        PeriodStep { periods, tail }
+    }
+
     fn reset_presentation(&mut self, now: Instant) {
         self.clear_requests();
         self.on_clock_ready(now);
+    }
+
+    /// [`Self::reset_presentation`] after the list of Periods went back and
+    /// was proven: each lane goes on where it was accepted, not from the
+    /// clock alone, so nothing accepted is played again.
+    fn reset_presentation_after(&mut self, now: Instant) {
+        let ends = self
+            .live
+            .as_ref()
+            .map(|l| l.reach.ends.clone())
+            .unwrap_or_default();
+        self.clear_requests();
+        self.on_clock_ready_after(now, &ends);
     }
 }
 
