@@ -488,6 +488,11 @@ impl ServerSession {
         &self.peer_caps
     }
 
+    /// The damage policy the session was built with.
+    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
+        &self.config.damage_policy
+    }
+
     /// The bytes of an `onStatus` `NetConnection.Connect.ReconnectRequest`
     /// (E-RTMP v2 "Reconnect Request"): transaction 0, a null command object
     /// and the request's info object, on the `NetConnection` (message stream
