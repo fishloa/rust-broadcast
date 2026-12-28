@@ -378,15 +378,6 @@ impl ClientSession {
         self.pending.get(&cseq)?.retried_from
     }
 
-    /// The `CSeq` a request sent under `cseq` is re-sent with after a `401`: the first retry
-    /// whose `retried_from` is `cseq`.
-    pub(crate) fn retry_of(&self, cseq: u32) -> Option<u32> {
-        self.pending
-            .iter()
-            .find(|(_, entry)| entry.retried_from == Some(cseq))
-            .map(|(next, _)| *next)
-    }
-
     /// Forgets a request the engine built but did not queue (over its bound): its pending entry
     /// is dropped, so no answer is waited for. The `CSeq` it took stays used.
     pub(crate) fn forget_request(&mut self, cseq: u32) {

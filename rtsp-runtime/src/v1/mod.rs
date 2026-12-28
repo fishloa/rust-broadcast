@@ -280,6 +280,9 @@ pub enum ClientEvent {
     Response {
         /// The request the answer belongs to.
         request: RequestId,
+        /// The `CSeq` the request was sent (last) with: a `401` retry keeps the request under
+        /// a new `CSeq`.
+        cseq: u32,
         /// The method of the request.
         method: crate::Method,
         /// The status of the answer.

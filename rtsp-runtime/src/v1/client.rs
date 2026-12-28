@@ -106,12 +106,6 @@ impl Client {
         }
     }
 
-    /// Whether the engine gave this `CSeq` to a request the host made (not a keep-alive).
-    #[must_use]
-    pub fn is_host_request(&self, cseq: u32) -> bool {
-        self.requests.contains_key(&cseq)
-    }
-
     /// The credentials a `401` is answered with (RFC 2326 §14). The retry runs inside the
     /// engine: the bytes the session builds are queued under the [`RequestId`] of the request
     /// the server answered with `401`.
@@ -383,6 +377,7 @@ impl Client {
                 if let Some(id) = self.requests.remove(&cseq) {
                     self.outbox.push_event(ClientEvent::Response {
                         request: id,
+                        cseq,
                         method,
                         status,
                         body,

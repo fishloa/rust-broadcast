@@ -111,19 +111,51 @@ fn engine_bounds() -> crate::v1::Bounds {
     crate::v1::Bounds::for_profile(PROFILE)
 }
 
-/// Whether the connection ended, and how.
-enum Ended {
-    Open,
-    Closed,
-    Failed(Error),
-}
-
 /// The adapter's error for a driver fault: a stalled write is `Timeout { what: "write" }`, an io
 /// error is `Io` of the context it happened in.
 fn driver_fault(fault: broadcast_net::driver::DriverError, context: IoContext) -> Error {
     match fault {
         broadcast_net::driver::DriverError::Io(source) => io_err(context, source),
         _ => Error::Timeout { what: "write" },
+    }
+}
+
+/// The adapter's error for the engine's reason of an end: `None` for a clean close or a
+/// damage report. A handshake timeout reads as a read timeout, as the adapter always called it.
+fn disconnect_error(reason: crate::v1::Disconnect) -> Option<Error> {
+    match reason {
+        crate::v1::Disconnect::Closed | crate::v1::Disconnect::Damage(_) => None,
+        crate::v1::Disconnect::Protocol(error) => Some(error),
+        crate::v1::Disconnect::Timeout { what: "handshake" } => {
+            Some(Error::Timeout { what: "read" })
+        }
+        crate::v1::Disconnect::Timeout { what } => Some(Error::Timeout { what }),
+        crate::v1::Disconnect::SessionTimeout => Some(io_err(
+            IoContext::Read,
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the server's RTSP session timed out",
+            ),
+        )),
+    }
+}
+
+/// The adapter's error for a command the engine refused.
+fn engine_error(
+    method: Method,
+    state: crate::SessionState,
+    error: crate::v1::EngineError,
+) -> Error {
+    match error {
+        crate::v1::EngineError::Session(error) => error,
+        crate::v1::EngineError::NotAllowed { .. } => Error::MethodNotValidInState { method, state },
+        crate::v1::EngineError::QueueFull { .. } => io_err(
+            IoContext::Socket,
+            std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "the engine's write queue is full: poll it",
+            ),
+        ),
     }
 }
 
@@ -144,9 +176,9 @@ pub struct AsyncRtspClient<S> {
     /// Media events surfaced while awaiting a response (e.g. interleaved frames
     /// arriving between control messages), buffered for `recv_interleaved`.
     pending_media: VecDeque<ClientEvent>,
-    /// The session events the engine gave that no call has consumed yet: a cancelled exchange
-    /// leaves a response for a later call here.
-    pending_events: VecDeque<ClientEvent>,
+    /// The engine's events no call has consumed yet: a response an exchange that was cancelled
+    /// left here, or a refused keep-alive the pusher's drain has to see.
+    pending_events: VecDeque<crate::v1::ClientEvent>,
     timeouts: Timeouts,
     limits: crate::limits::RtspLimits,
     /// A paced packet was queued with the engine and taken from its pacer, but the flush that
@@ -157,10 +189,6 @@ pub struct AsyncRtspClient<S> {
     ended: Option<crate::v1::Disconnect>,
     /// A decode error the pusher's drain saw and held back for the next read.
     deferred_error: Option<Error>,
-    /// The `CSeq` each request id was sent with (a `401` retry keeps the id under a new one).
-    cseq_by_id: std::collections::HashMap<u64, u32>,
-    /// The next `CSeq` the engine's session will hand out.
-    known_cseq: u32,
 }
 
 impl AsyncRtspClient<TcpStream> {
@@ -226,10 +254,7 @@ where
             paced_unflushed: false,
             ended: None,
             deferred_error: None,
-            cseq_by_id: std::collections::HashMap::new(),
-            known_cseq: 0,
         };
-        client.known_cseq = client.driver.engine().session().peek_next_cseq();
         client.absorb_engine_events();
         client
     }
@@ -290,51 +315,28 @@ where
         }
     }
 
-    /// Drains the engine's events into the adapter: a response (with the `CSeq` the engine sent
-    /// its request with) or a refused keep-alive into `pending_events`, media into
-    /// `pending_media`, the end of the connection into `ended`.
+    /// Drains the engine's events into the adapter: media into `pending_media` (bounded), a
+    /// protocol event into `pending_events`, the end of the connection into `ended`.
     fn absorb_engine_events(&mut self) {
         while let Some(event) = self.driver.engine_mut().next_event() {
             match event {
-                crate::v1::ClientEvent::Response {
-                    request,
-                    method,
-                    status,
-                    body,
-                } => {
-                    let cseq = self.cseq_by_id.get(&request.get()).copied().unwrap_or(0);
-                    self.pending_events.push_back(ClientEvent::Response {
-                        cseq,
-                        method,
-                        status,
-                        body,
-                    });
-                }
-                crate::v1::ClientEvent::ServerRequest { .. } => {}
-                crate::v1::ClientEvent::KeepAliveRefused { method, status } => {
-                    self.pending_events.push_back(ClientEvent::Response {
-                        cseq: 0,
-                        method,
-                        status,
-                        body: Vec::new(),
-                    });
-                }
                 crate::v1::ClientEvent::Media { channel, data } => {
-                    self.pending_events
-                        .push_back(ClientEvent::MediaData { channel, data });
+                    self.push_media(ClientEvent::MediaData { channel, data });
                 }
                 crate::v1::ClientEvent::Damage(damage) => {
-                    self.pending_events.push_back(ClientEvent::Damage(damage));
+                    self.push_media(ClientEvent::Damage(damage));
                 }
                 crate::v1::ClientEvent::Disconnected(disconnect) => {
                     self.ended = Some(disconnect);
                 }
+                crate::v1::ClientEvent::ServerRequest { .. } => {}
+                other => self.pending_events.push_back(other),
             }
         }
     }
 
-    /// The `RequestId` the engine gives the request it next builds: counted from 0, one a
-    /// request. The CSeq it is sent with is `session.peek_next_cseq()` before the command.
+    /// Runs one command of the engine and returns the [`crate::v1::RequestId`] it gives the
+    /// request: counted from 0, one a request.
     fn issue(
         &mut self,
         method: Method,
@@ -343,46 +345,47 @@ where
             stage::Instant,
         ) -> std::result::Result<crate::v1::RequestId, crate::v1::EngineError>,
     ) -> Result<crate::v1::RequestId> {
-        let cseq = self.driver.engine().session().peek_next_cseq();
         let now = self.now();
-        let id = match build(self.driver.engine_mut(), now) {
-            Ok(id) => id,
-            Err(error) => return Err(self.engine_error(method, error)),
-        };
-        self.cseq_by_id.insert(id.get(), cseq);
-        Ok(id)
+        build(self.driver.engine_mut(), now).map_err(|error| self.engine_error(method, error))
     }
 
-    /// The `CSeq` the request `id` was (last) sent with: follows a `401` retry.
-    fn current_cseq(&self, id: crate::v1::RequestId) -> u32 {
-        let first = self.cseq_by_id.get(&id.get()).copied();
-        let session = self.driver.engine().session();
-        let mut cseq = first;
-        for _ in 0..8 {
-            let Some(current) = cseq else { break };
-            match session.retry_of(current) {
-                Some(next) if Some(next) != cseq => cseq = Some(next),
-                _ => break,
+    fn engine_error(&self, method: Method, error: crate::v1::EngineError) -> Error {
+        engine_error(method, self.state(), error)
+    }
+
+    /// The next protocol event the engine gave: a response to a request of the host, or a
+    /// keep-alive it refused. `None` when the connection ended cleanly or media is ready in
+    /// `pending_media`; a timeout is `Error::Timeout { what: "read" }`.
+    async fn next_event_waited(&mut self) -> Result<Option<crate::v1::ClientEvent>> {
+        if let Some(error) = self.deferred_error.take() {
+            return Err(error);
+        }
+        loop {
+            if let Some(event) = self.pending_events.pop_front() {
+                return Ok(Some(event));
+            }
+            if self.ended.is_some() {
+                return self.ended_outcome_now();
+            }
+            match self.driver.step().await {
+                Ok(_) => {
+                    self.absorb_engine_events();
+                    if self.driver.engine().queued() > 0 || self.driver.queued() > 0 {
+                        self.flush_queued().await?;
+                    }
+                    if !self.pending_media.is_empty() {
+                        return Ok(None);
+                    }
+                }
+                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
             }
         }
-        cseq.unwrap_or(0)
     }
 
-    /// The adapter's error for a command the engine refused.
-    fn engine_error(&self, method: Method, error: crate::v1::EngineError) -> Error {
-        match error {
-            crate::v1::EngineError::Session(error) => error,
-            crate::v1::EngineError::NotAllowed { .. } => Error::MethodNotValidInState {
-                method,
-                state: self.state(),
-            },
-            crate::v1::EngineError::QueueFull { .. } => io_err(
-                IoContext::Socket,
-                std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "the engine's write queue is full: poll it",
-                ),
-            ),
+    fn ended_outcome_now(&mut self) -> Result<Option<crate::v1::ClientEvent>> {
+        match self.ended.take() {
+            Some(reason) => self.ended_outcome(reason),
+            None => Ok(None),
         }
     }
 
@@ -400,94 +403,62 @@ where
         }
         loop {
             let Some(event) = self.next_event_waited().await? else {
-                return Err(self.no_answer_error());
+                if self.ended.is_some() {
+                    return Err(self.no_answer_error());
+                }
+                continue;
             };
             match event {
-                ClientEvent::Response {
+                crate::v1::ClientEvent::Response {
+                    request,
                     cseq,
                     method,
                     status,
                     body,
-                } => {
-                    if cseq == self.current_cseq(id) {
-                        return Ok(ClientEvent::Response {
-                            cseq,
-                            method,
-                            status,
-                            body,
-                        });
-                    }
+                } if request == id => {
+                    return Ok(ClientEvent::Response {
+                        cseq,
+                        method,
+                        status,
+                        body,
+                    });
                 }
-                ClientEvent::ServerRequest { .. } | ClientEvent::AuthRetry { .. } => {}
-                ClientEvent::MediaData { .. } | ClientEvent::Damage(_) => self.push_media(event),
-            }
-        }
-    }
-
-    /// The next event the engine gave, waiting for input or the engine's deadline. `Ok(None)`
-    /// when the connection ended cleanly; a timeout is `Error::Timeout { what: "read" }`.
-    async fn next_event_waited(&mut self) -> Result<Option<ClientEvent>> {
-        if let Some(error) = self.deferred_error.take() {
-            return Err(error);
-        }
-        loop {
-            if let Some(event) = self.pending_events.pop_front() {
-                return Ok(Some(event));
-            }
-            if let Some(reason) = self.ended.take() {
-                return self.ended_outcome(reason);
-            }
-            match self.driver.step().await {
-                Ok(Step::Over | Step::Progress) | Ok(_) => {
-                    self.absorb_engine_events();
-
-                    if self.driver.engine().queued() > 0 || self.driver.queued() > 0 {
-                        self.flush_queued().await?;
-                    }
-                }
-                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
+                crate::v1::ClientEvent::Response { .. }
+                | crate::v1::ClientEvent::KeepAliveRefused { .. }
+                | crate::v1::ClientEvent::ServerRequest { .. }
+                | crate::v1::ClientEvent::Media { .. }
+                | crate::v1::ClientEvent::Damage(_)
+                | crate::v1::ClientEvent::Disconnected(_) => {}
             }
         }
     }
 
     /// What the end of the connection is to a read.
-    fn ended_outcome(&mut self, reason: crate::v1::Disconnect) -> Result<Option<ClientEvent>> {
-        match reason {
-            crate::v1::Disconnect::Closed => Ok(None),
-            crate::v1::Disconnect::Protocol(error) => Err(error),
-            crate::v1::Disconnect::Timeout { what } => Err(Error::Timeout { what }),
-            crate::v1::Disconnect::SessionTimeout => Err(io_err(
-                IoContext::Read,
-                std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the server's RTSP session timed out",
-                ),
-            )),
-            _ => Ok(None),
+    fn ended_outcome(
+        &mut self,
+        reason: crate::v1::Disconnect,
+    ) -> Result<Option<crate::v1::ClientEvent>> {
+        match disconnect_error(reason) {
+            Some(error) => Err(error),
+            None => Ok(None),
         }
     }
 
     /// The error a request with no answer on a connection that closed is: the peer closed
     /// before answering (or the engine's own reason).
     fn no_answer_error(&mut self) -> Error {
-        match self.ended.take() {
-            Some(crate::v1::Disconnect::Protocol(error)) => error,
-            Some(crate::v1::Disconnect::Timeout { what }) => Error::Timeout { what },
-            Some(crate::v1::Disconnect::SessionTimeout) => io_err(
-                IoContext::Read,
-                std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the server's RTSP session timed out",
-                ),
-            ),
-            _ => io_err(
-                IoContext::Read,
-                std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "peer closed connection before response",
-                ),
-            ),
-        }
+        self.ended
+            .take()
+            .and_then(disconnect_error)
+            .unwrap_or_else(|| {
+                io_err(
+                    IoContext::Read,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed connection before response",
+                    ),
+                )
+            })
     }
 
     /// Sends `OPTIONS` and awaits the response.
@@ -815,15 +786,10 @@ where
         if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
             self.flush_queued().await?;
         }
-        if let Some(reason) = self.ended.take() {
-            return match reason {
-                crate::v1::Disconnect::Closed => Ok(()),
-                crate::v1::Disconnect::Protocol(error) => Err(error),
-                crate::v1::Disconnect::Timeout { what } => Err(Error::Timeout { what }),
-                _ => Ok(()),
-            };
+        match self.ended.take().and_then(disconnect_error) {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Non-blockingly read whatever the peer has already sent (control
@@ -868,15 +834,12 @@ where
     fn drained(&mut self) -> Result<()> {
         let mut error = None;
         while let Some(event) = self.pending_events.pop_front() {
-            match event {
-                ClientEvent::Response {
-                    method,
-                    status: StatusCode::SessionNotFound,
-                    ..
-                } => error = Some(Error::SessionNotFound { method }),
-                ClientEvent::Response { .. } | ClientEvent::ServerRequest { .. } => {}
-                ClientEvent::MediaData { .. } | ClientEvent::Damage(_) => self.push_media(event),
-                ClientEvent::AuthRetry { .. } => {}
+            if let crate::v1::ClientEvent::KeepAliveRefused {
+                method,
+                status: StatusCode::SessionNotFound,
+            } = event
+            {
+                error = Some(Error::SessionNotFound { method });
             }
         }
         match error {
@@ -902,35 +865,51 @@ where
     pub async fn recv_interleaved(&mut self) -> Result<Option<ClientEvent>> {
         loop {
             if let Some(event) = self.pending_media.pop_front() {
+                if let ClientEvent::Damage(damage) = &event
+                    && is_cut_off(damage)
+                {
+                    return Err(io_err(
+                        IoContext::Read,
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "peer closed connection mid-message",
+                        ),
+                    ));
+                }
                 return Ok(Some(event));
             }
             self.poll_keepalive().await?;
             self.driver.poll_now();
             self.absorb_engine_events();
-            match self.next_event_waited().await? {
-                None if self.driver.engine().session().has_buffered_input() => {
-                    return Err(io_err(
-                        IoContext::Read,
-                        std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "peer closed connection mid-message",
-                        ),
-                    ));
+            if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
+                self.flush_queued().await?;
+            }
+            if !self.pending_media.is_empty() {
+                continue;
+            }
+            if self.pending_events.is_empty() && self.ended.is_none() {
+                if self.next_event_waited().await?.is_none() {
+                    if !self.pending_media.is_empty() {
+                        continue;
+                    }
+                    let _ = self.ended_outcome_now();
+                    if self.driver.engine().session().has_buffered_input() {
+                        return Err(io_err(
+                            IoContext::Read,
+                            std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "peer closed connection mid-message",
+                            ),
+                        ));
+                    }
+                    return Ok(None);
                 }
-                None => return Ok(None),
-                Some(ClientEvent::Damage(damage)) if is_cut_off(&damage) => {
-                    return Err(io_err(
-                        IoContext::Read,
-                        std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "peer closed connection mid-message",
-                        ),
-                    ));
+            } else {
+                self.pending_events.clear();
+                if self.ended.is_some() {
+                    self.ended_outcome_now()?;
+                    return Ok(None);
                 }
-                Some(ev @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_))) => {
-                    return Ok(Some(ev));
-                }
-                Some(_) => {}
             }
         }
     }
@@ -1155,24 +1134,8 @@ where
     }
 
     /// The end of the connection, taken once.
-    fn ended_error(&mut self) -> Ended {
-        match self.ended.take() {
-            None => Ended::Open,
-            Some(crate::v1::Disconnect::Closed) => Ended::Closed,
-            Some(crate::v1::Disconnect::Protocol(error)) => Ended::Failed(error),
-            Some(crate::v1::Disconnect::Timeout { what: "handshake" }) => {
-                Ended::Failed(Error::Timeout { what: "read" })
-            }
-            Some(crate::v1::Disconnect::Timeout { what }) => Ended::Failed(Error::Timeout { what }),
-            Some(crate::v1::Disconnect::SessionTimeout) => Ended::Failed(io_err(
-                IoContext::Read,
-                std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the server's RTSP session timed out",
-                ),
-            )),
-            Some(_) => Ended::Closed,
-        }
+    fn ended_error(&mut self) -> Option<Option<Error>> {
+        self.ended.take().map(disconnect_error)
     }
 
     /// Reads the next complete request or interleaved frame, handling a
@@ -1198,9 +1161,9 @@ where
                 return Ok(Some(batch));
             }
             match self.ended_error() {
-                Ended::Failed(error) => return Err(error),
-                Ended::Closed => return Ok(None),
-                Ended::Open => {}
+                Some(Some(error)) => return Err(error),
+                Some(None) => return Ok(None),
+                None => {}
             }
             if !flushed {
                 return Ok(None);
@@ -1220,36 +1183,17 @@ where
         self.driver
             .engine_mut()
             .send_frame(channel, payload)
-            .map_err(|error| match error {
-                crate::v1::EngineError::Session(error) => error,
-                _ => match error {
-                    crate::v1::EngineError::QueueFull { .. } => io_err(
-                        IoContext::Socket,
-                        std::io::Error::new(
-                            std::io::ErrorKind::WouldBlock,
-                            "the write queue is full",
-                        ),
-                    ),
-                    _ => Error::MethodNotValidInState {
-                        method: Method::Options,
-                        state: self.state(),
-                    },
-                },
-            })?;
+            .map_err(|error| engine_error(Method::Options, self.state(), error))?;
         if !self.flush_queued().await? {
-            match self.ended_error() {
-                Ended::Failed(error) => return Err(error),
-                Ended::Closed => {
-                    return Err(io_err(
-                        IoContext::Socket,
-                        std::io::Error::new(
-                            std::io::ErrorKind::ConnectionAborted,
-                            "the connection ended",
-                        ),
-                    ));
-                }
-                Ended::Open => {}
-            }
+            return Err(self.ended_error().flatten().unwrap_or_else(|| {
+                io_err(
+                    IoContext::Socket,
+                    std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "the connection ended",
+                    ),
+                )
+            }));
         }
         Ok(())
     }
