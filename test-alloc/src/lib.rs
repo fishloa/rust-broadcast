@@ -180,10 +180,66 @@ impl ProcessPeak {
             .fetch_add(size, Ordering::SeqCst)
             .saturating_add(size);
         self.peak.fetch_max(live, Ordering::SeqCst);
+        record_size_alloc(size);
     }
 
     fn record_free(&self, size: usize) {
         self.live.fetch_sub(size, Ordering::SeqCst);
+        record_size_free(size);
+    }
+
+    /// Start counting live bytes and live blocks by size class from zero;
+    /// the counts stand once [`Self::size_classes`] is read.
+    pub fn arm_sizes(&self) {
+        for class in 0..SIZE_CLASSES {
+            SIZE_LIVE[class].store(0, Ordering::SeqCst);
+            SIZE_COUNT[class].store(0, Ordering::SeqCst);
+        }
+        SIZES_ARMED.store(true, Ordering::SeqCst);
+    }
+
+    /// `(upper bound in bytes, live bytes, live blocks)` for every size class
+    /// that holds anything, armed by [`Self::arm_sizes`]. Class `k > 0` holds
+    /// requests of `(2^(k-1), 2^k]` bytes.
+    pub fn size_classes(&self) -> Vec<(usize, usize, usize)> {
+        (0..SIZE_CLASSES)
+            .filter_map(|class| {
+                let bytes = SIZE_LIVE[class].load(Ordering::SeqCst);
+                let blocks = SIZE_COUNT[class].load(Ordering::SeqCst);
+                (bytes > 0).then(|| (if class == 0 { 1 } else { 1usize << class }, bytes, blocks))
+            })
+            .collect()
+    }
+}
+
+/// Size classes of [`ProcessPeak::size_classes`]: powers of two, class 0
+/// being a request of at most one byte.
+const SIZE_CLASSES: usize = usize::BITS as usize;
+static SIZES_ARMED: AtomicBool = AtomicBool::new(false);
+static SIZE_LIVE: [AtomicUsize; SIZE_CLASSES] = [const { AtomicUsize::new(0) }; SIZE_CLASSES];
+static SIZE_COUNT: [AtomicUsize; SIZE_CLASSES] = [const { AtomicUsize::new(0) }; SIZE_CLASSES];
+
+fn size_class(size: usize) -> usize {
+    if size <= 1 {
+        0
+    } else {
+        SIZE_CLASSES - (size - 1).leading_zeros() as usize
+    }
+}
+
+fn record_size_alloc(size: usize) {
+    if SIZES_ARMED.load(Ordering::Relaxed) {
+        let class = size_class(size);
+        SIZE_LIVE[class].fetch_add(size, Ordering::SeqCst);
+        SIZE_COUNT[class].fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn record_size_free(size: usize) {
+    if SIZES_ARMED.load(Ordering::Relaxed) {
+        let class = size_class(size);
+        SIZE_LIVE[class].fetch_sub(size, Ordering::SeqCst);
+        SIZE_COUNT[class].fetch_sub(1, Ordering::SeqCst);
     }
 }
 

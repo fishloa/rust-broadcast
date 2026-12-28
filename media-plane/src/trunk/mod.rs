@@ -1391,6 +1391,22 @@ impl Trunk {
             .map(|(_, start)| *start)
     }
 
+    /// Closed segment `seq` as it is in the bounded segment log — its bytes
+    /// and its [`SegmentEntry::timeline_position`] — or `None` once it has
+    /// rolled off the front of that log. A reused sequence number answers
+    /// with the most recently published entry.
+    pub fn segment(&self, seq: SegmentSeq) -> Option<SegmentEntry> {
+        let state = self.lock_state();
+        state
+            .segments
+            .log
+            .entries
+            .iter()
+            .rev()
+            .find(|e| e.sequence_number == seq)
+            .cloned()
+    }
+
     /// Every currently-resolved event whose media time falls within segment
     /// `segment_number`'s span: `[start_N, start_{N+1})` once
     /// [`SegmentWriter::note_segment_start`] has reported the *next*

@@ -379,22 +379,17 @@ fn decrypt_sample(
             (tenc.clone(), key)
         }
     };
-    let (iv, subsamples) = if effective.default_per_sample_iv_size == 0 {
+    let protection = sample.protection.as_ref();
+    let (iv, subsamples): (&[u8], &[SubSampleEntry]) = if effective.default_per_sample_iv_size == 0
+    {
         let iv = effective
             .default_constant_iv
-            .clone()
+            .as_deref()
             .ok_or(Error::CencMissingSampleProtection { track })?;
-        let subsamples = sample
-            .protection
-            .as_ref()
-            .map(|p| p.subsamples.clone())
-            .unwrap_or_default();
+        let subsamples = protection.map_or(&[][..], |p| p.subsamples.as_slice());
         (iv, subsamples)
     } else {
-        let protection = sample
-            .protection
-            .as_ref()
-            .ok_or(Error::CencMissingSampleProtection { track })?;
+        let protection = protection.ok_or(Error::CencMissingSampleProtection { track })?;
         if protection.iv.len() != usize::from(effective.default_per_sample_iv_size) {
             return Err(Error::CencIvSizeMismatch {
                 track,
@@ -402,25 +397,25 @@ fn decrypt_sample(
                 sample: protection.iv.len(),
             });
         }
-        (protection.iv.to_vec(), protection.subsamples.clone())
+        (protection.iv.as_ref(), protection.subsamples.as_slice())
     };
-    cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
+    cenc_crypto::validate_sample_decrypt(scheme, &effective, iv, subsamples, sample.data.len())?;
     cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
-        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, key, &subsamples, buf),
+        CencScheme::Cenc => cenc_crypto::apply_ctr(iv, key, subsamples, buf),
         CencScheme::Cens => cenc_crypto::apply_ctr_pattern(
-            &iv,
+            iv,
             key,
             (
                 effective.default_crypt_byte_block,
                 effective.default_skip_byte_block,
             ),
-            &subsamples,
+            subsamples,
             buf,
         ),
         CencScheme::Cbcs => {
-            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, key, buf, CbcsOp::Decrypt)
+            cenc_crypto::cbcs_sample(&effective, iv, subsamples, key, buf, CbcsOp::Decrypt)
         }
-        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, key, buf, CbcsOp::Decrypt),
+        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(iv, subsamples, key, buf, CbcsOp::Decrypt),
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;
     sample.protection = None;

@@ -246,6 +246,7 @@ pub const TABLE: &[Crate] = &[
             "DolbySurroundMode",
             "DownmixLevel",
             "DownmixMode",
+            "DtsHdCodingMode",
             "Mpeg2Level",
             "Mpeg2Profile",
             "PictureCodingType",

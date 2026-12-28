@@ -66,7 +66,7 @@ One object in the file is the server: the `config` object.
 | `idle_write_timeout_secs` | `30.0` | How long a client may take nothing of a response before its connection is closed. |
 | `h2_idle_timeout_secs` | `60.0` | How long an HTTP/2 connection with no open stream may stay open. |
 | `whep_media_sockets_per_ip` | `8` | UDP media sockets a WHEP output binds per address; viewers are spread over them. |
-| `ingest_connect_timeout_secs` | `10.0` | Connect and handshake timeout for every input. |
+| `ingest_connect_timeout_secs` | `10.0` | Connect timeout for every input. The TLS handshake that follows a connect is bounded by the transport handshake timeout (10 s). |
 | `ingest_read_timeout_secs` | `30.0` | How long an input may deliver nothing before the attempt fails. |
 | `healthy_connection_secs` | `30.0` | How long a connection must stay up before its reconnect delay starts again from the first step. |
 | `reconnect_first_wait_secs` | `0.5` | First wait before an input is opened again. |

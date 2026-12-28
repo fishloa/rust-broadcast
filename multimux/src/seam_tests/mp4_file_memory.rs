@@ -24,7 +24,7 @@ use media_plane::trunk::Trunk;
 use test_harness::big_media::{BigFmp4Options, BigMp4Options, write_big_fmp4, write_big_mp4};
 
 #[global_allocator]
-static A: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
+pub(super) static A: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
 /// Generated file size: far above the memory budget.
 const FILE_BYTES: u64 = 8 << 30;

@@ -24,7 +24,7 @@ pub const ALLOW: &[Allow] = &[
     Allow {
         crate_name: "webrtc-runtime",
         path: "src/media/transport.rs",
-        line: 1682,
+        line: 1694,
         needle: "on_deadline",
         reason: "#5315: the older WebRTC media transport is not on the contract yet; its on_deadline returns the MediaEvents of the deadline",
     },

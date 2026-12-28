@@ -58,6 +58,11 @@ fn is_dtls(datagram: &[u8]) -> bool {
     (FIRST_DTLS_BYTE..=LAST_DTLS_BYTE).contains(&datagram[0])
 }
 
+/// The peer here stands for a hostile peer with its own stack: it encrypts
+/// for as many SSRCs as an attack sends. The victim keeps the bound under
+/// test.
+const PEER_MAX_SSRCS: usize = 1 << 24;
+
 fn bounds(profile: Profile) -> MediaTransportBounds {
     MediaTransportBounds::for_profile(profile, Instant::now())
 }
@@ -99,7 +104,12 @@ impl Session {
         );
         let mut session = Session {
             victim: transport(SetupRole::Passive, ours, &fp_theirs, bounds),
-            peer: transport(SetupRole::Active, theirs, &fp_ours, bounds),
+            peer: transport(
+                SetupRole::Active,
+                theirs,
+                &fp_ours,
+                bounds.with_max_ssrcs(PEER_MAX_SSRCS),
+            ),
             now: stage::Instant::ZERO,
             record_seq: 1000,
         };

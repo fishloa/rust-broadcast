@@ -250,9 +250,10 @@ impl Default for PullLimits {
     }
 }
 
-/// Default bound on how long a source's `connect()` waits for the ingest
-/// handshake to complete (TCP/TLS connect, plus any protocol handshake —
-/// RTSP DESCRIBE/SETUP/PLAY, or waiting for the first PMT/init segment) —
+/// Default bound on how long a source's `connect()` waits for the transport
+/// connect to complete (plus any protocol handshake —
+/// RTSP DESCRIBE/SETUP/PLAY, or waiting for the first PMT/init segment; TLS
+/// is bounded by [`DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT`]) —
 /// issue #663 P5 (audit-ingest #3): a stalled/half-open server (accepts the
 /// TCP connection but never replies) must not hang `connect()` forever,
 /// starving [`crate::origin::supervisor::supervise_driver`]'s backoff of a
@@ -335,8 +336,8 @@ pub fn default_timeouts() -> Timeouts {
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
 /// audit-ingest #3), shared by every source kind so `Config` needs two
 /// process-wide knobs rather than one pair per input type: `connect` bounds the
-/// whole connect handshake and `read_idle` each read/receive step once
-/// connected. Either expiring surfaces as a [`crate::error::MultimuxError`],
+/// transport connect, `handshake` the TLS handshake that follows it, and
+/// `read_idle` each read/receive step once connected. Either expiring surfaces as a [`crate::error::MultimuxError`],
 /// which [`crate::origin::supervisor::supervise_driver`] treats exactly like
 /// any other ingest error: log, mark the route reconnecting, retry with
 /// backoff, never a silent hang.

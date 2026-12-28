@@ -353,6 +353,8 @@ mod ts_hls;
 mod ts_hls_audio_catch_up;
 #[path = "support/ts_hls_stage.rs"]
 mod ts_hls_stage;
+#[cfg(feature = "hls")]
+mod ts_hls_track_change;
 mod ts_mux;
 mod ts_mux_pcr_gap_limit;
 mod ts_mux_pcr_order;

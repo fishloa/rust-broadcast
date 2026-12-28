@@ -279,6 +279,39 @@ fn dial_address(url: &url::Url) -> Option<String> {
     Some(format!("{host}:{}", url.port().unwrap_or(default_port)))
 }
 
+/// Plain RTSP over a TCP socket whose unsent bytes are bounded the way the
+/// origin bounds its connections' (`TCP_NOTSENT_LOWAT` on Linux): a peer that
+/// stopped reading is felt within the push's write bound, not after the
+/// kernel's megabytes have drained.
+async fn connect_plain(
+    addr: &str,
+    io: rtsp_runtime::RtspClientIoConfig,
+) -> Result<rtsp_runtime::AsyncRtspClient<TcpStream>, RtspPushError> {
+    let stream = dial_plain(addr, io.timeouts.connect)
+        .await
+        .map_err(RtspPushError::Connect)?;
+    Ok(rtsp_runtime::AsyncRtspClient::from_stream(stream, io))
+}
+
+/// Connects `addr` within `connect_timeout`, with the socket's unsent bytes
+/// bounded ([`connect_plain`]).
+async fn dial_plain(
+    addr: &str,
+    connect_timeout: std::time::Duration,
+) -> Result<TcpStream, RtspConnectError> {
+    let stream = match tokio::time::timeout(connect_timeout, TcpStream::connect(addr)).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(error)) => return Err(RtspConnectError::Rtsp(error.into())),
+        Err(_) => {
+            return Err(RtspConnectError::Rtsp(rtsp_runtime::Error::timeout(
+                "connect",
+            )));
+        }
+    };
+    crate::origin::write_stall::report_progress_early(&stream);
+    Ok(stream)
+}
+
 #[cfg(feature = "tls")]
 async fn connect_tls(
     url: &url::Url,
@@ -296,8 +329,24 @@ async fn connect_tls(
         None => crate::source::client_host::tls_client_config(&config.tls_files)
             .map_err(|(_, reason)| RtspConnectError::TlsFiles(reason))?,
     };
+    let handshake_timeout = io.timeouts.handshake;
+    let stream = dial_plain(addr, io.timeouts.connect).await?;
+    let stream = match tokio::time::timeout(
+        handshake_timeout,
+        rtsp_runtime::tls::connect(stream, &server_name, &tls),
+    )
+    .await
+    {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(error)) => return Err(RtspConnectError::Rtsp(error)),
+        Err(_) => {
+            return Err(RtspConnectError::Rtsp(rtsp_runtime::Error::timeout(
+                "handshake",
+            )));
+        }
+    };
     Ok(PushClient::Tls(Box::new(
-        rtsp_runtime::AsyncRtspClient::connect_tls(addr, &server_name, &tls, io).await?,
+        rtsp_runtime::AsyncRtspClient::from_stream(stream, io),
     )))
 }
 
@@ -418,11 +467,7 @@ impl PushTransport for RtspTransport {
         let mut client = if parsed.scheme() == RTSPS_SCHEME {
             connect_tls(&parsed, &addr, config, io).await?
         } else {
-            PushClient::Plain(Box::new(
-                rtsp_runtime::AsyncRtspClient::connect(&addr, io)
-                    .await
-                    .map_err(|e| RtspPushError::Connect(e.into()))?,
-            ))
+            PushClient::Plain(Box::new(connect_plain(&addr, io).await?))
         };
 
         match client.options(&clean_url).await {
@@ -893,6 +938,35 @@ pub enum RtspProtocolError {
 mod tests {
     use super::*;
     use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
+
+    /// On Linux the push's socket caps the unsent bytes its kernel keeps
+    /// (`TCP_NOTSENT_LOWAT`), the origin's bound: a peer that stopped
+    /// reading fails the push's write bound instead of waiting for the
+    /// megabytes the kernel's autotuning took (tcp(7), `tcp_wmem`).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[tokio::test]
+    async fn the_push_socket_caps_its_unsent_bytes_on_linux() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let _server = tokio::spawn(async move {
+            if let Ok((_sock, _)) = listener.accept().await {
+                std::future::pending::<()>().await;
+            }
+        });
+        let stream = dial_plain(&addr.to_string(), std::time::Duration::from_secs(5))
+            .await
+            .expect("socket");
+        let lowat = socket2::SockRef::from(&stream)
+            .tcp_notsent_lowat()
+            .expect("TCP_NOTSENT_LOWAT");
+        assert_eq!(
+            lowat,
+            crate::origin::write_stall::MAX_UNSENT_BYTES,
+            "the push socket's TCP_NOTSENT_LOWAT must be the origin's bound"
+        );
+    }
 
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).

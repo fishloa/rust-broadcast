@@ -316,8 +316,14 @@ async fn every_address_a_catch_up_playlist_lists_answers() {
     every_catchup_playlist_answers(&client, &stream, 0..2).await;
     wait_for_period(&tmp, 3).await;
     every_catchup_playlist_answers(&client, &stream, 2..4).await;
-    let pruned = client.get(format!("{stream}/vod/p0.m3u8")).send().await;
-    assert_eq!(pruned.unwrap().status(), StatusCode::NOT_FOUND);
+    let pruned_url = format!("{stream}/vod/p0.m3u8");
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    let mut status = client.get(&pruned_url).send().await.unwrap().status();
+    while status != StatusCode::NOT_FOUND && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        status = client.get(&pruned_url).send().await.unwrap().status();
+    }
+    assert_eq!(status, StatusCode::NOT_FOUND, "the oldest period is pruned");
 
     server.abort();
     let _ = server.await;

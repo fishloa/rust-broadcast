@@ -255,6 +255,12 @@ impl std::panic::UnwindSafe for Error {}
 impl std::panic::RefUnwindSafe for Error {}
 
 impl Error {
+    /// Builds [`Self::Timeout`].
+    #[must_use]
+    pub fn timeout(what: &'static str) -> Self {
+        Self::Timeout { what }
+    }
+
     /// Builds [`Self::InvalidUrl`].
     #[must_use]
     pub fn invalid_url(what: &'static str) -> Self {
