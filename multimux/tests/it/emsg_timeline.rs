@@ -31,7 +31,6 @@ use multimux::output::Output;
 use multimux::output::dash::DashOutput;
 use multimux::route::{RouteConfig, RouteHandle};
 use test_harness::values::nz;
-use test_harness::values::timescale as ts;
 use timed_metadata::MediaTime;
 use transmux::pipeline::{Sample, TrackSpec};
 
@@ -85,81 +84,70 @@ fn parse_emsg_boxes(bytes: &[u8]) -> Vec<isobmff::emsg::EmsgBox<'_>> {
     out
 }
 
-/// The `tfdt` of the first fragment of `segment`: the decode time its video
-/// samples start at, in the video track's timescale.
-fn first_tfdt(segment: &[u8]) -> u64 {
-    let child = |body: &[u8], kind: &[u8; 4]| {
-        isobmff::BoxIter::new(body)
-            .filter_map(Result::ok)
-            .find(|b| b.header.box_type.is(kind))
-            .map(|b| b.payload().to_vec())
-    };
-    let moof = isobmff::BoxIter::new(segment)
-        .filter_map(Result::ok)
-        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))
-        .expect("the segment has a moof")
-        .payload()
-        .to_vec();
-    let traf = child(&moof, &isobmff::movie_fragment::TRAF).expect("a traf");
-    let tfdt = child(&traf, &isobmff::movie_fragment::TFDT).expect("a tfdt");
-    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&tfdt)
-        .expect("tfdt parses")
-        .base_media_decode_time()
+/// The presentation time of every video sample in `segment` as served, in the
+/// video track's timescale: each fragment's `tfdt` plus the durations of the
+/// samples before it plus its composition offset (`pts - dts`), the times a
+/// player presents them at.
+fn served_presentation_times(segment: &[u8], track: broadcast_core::ids::TrackId) -> Vec<i64> {
+    let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
+    let mut out = Vec::new();
+    for b in isobmff::BoxIter::new(segment).filter_map(Result::ok) {
+        if !b.header.box_type.is(&isobmff::segments::MOOF) {
+            continue;
+        }
+        let mut budget = limits.max_zero_width_trun_samples;
+        let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_limited(
+            b.payload(),
+            &mut budget,
+            &limits,
+        )
+        .expect("the moof parses");
+        let Some(traf) = moof.traf.iter().find(|t| t.tfhd.track_id == track) else {
+            continue;
+        };
+        let tfdt = traf.tfdt.as_ref().expect("a tfdt").base_media_decode_time();
+        let ranges =
+            isobmff::frag_offsets::sample_ranges_in(b.start as u64, &moof, track, &mdats, 1 << 30)
+                .expect("sample ranges");
+        let mut dts = i64::try_from(tfdt).expect("fits");
+        for r in &ranges {
+            out.push(dts + r.composition_offset);
+            dts += i64::from(r.duration);
+        }
+    }
+    out
 }
 
-/// What one served Period's `SegmentTemplate` says.
-#[derive(Debug, Clone)]
-struct PeriodFacts {
-    start: Duration,
-    start_number: u64,
-    presentation_time_offset: u64,
-    timescale: Timescale,
-}
-
-fn period_facts(mpd: &str) -> Vec<PeriodFacts> {
-    let parsed = <broadcast_dash::Mpd as broadcast_core::ParseWith>::parse_with(
-        mpd.as_bytes(),
-        &test_harness::limits::dash(),
-    )
-    .expect("the MPD parses");
-    parsed
-        .periods
-        .iter()
-        .map(|p| {
-            let mut facts = None;
-            for set in &p.adaptation_sets {
-                for r in &set.representations {
-                    if let Some(t) = r.segment.template.as_ref() {
-                        facts = Some(PeriodFacts {
-                            start: p.start.expect("Period@start"),
-                            start_number: t.multi.start_number.unwrap_or(0),
-                            presentation_time_offset: t
-                                .multi
-                                .base
-                                .presentation_time_offset
-                                .unwrap_or(0),
-                            timescale: t.multi.base.timescale.unwrap_or(ts(1)),
-                        });
-                    }
-                }
-            }
-            facts.expect("a SegmentTemplate")
-        })
-        .collect()
-}
-
-/// The presentation time (seconds from the start of the presentation) a DASH
-/// client computes for an `emsg` of `segment` with `presentation_time`
-/// (version 1, `emsg.timescale`), per ISO/IEC 23009-1 §5.10.3.3.4: the media
-/// presentation time on the movie timeline, relative to the Period's start
-/// adjusted by the Representation's `@presentationTimeOffset`:
-/// `Period@start + presentation_time / timescale - presentationTimeOffset /
-/// timescale`. For the v0 form the earliest presentation time of the segment
-/// (`tfdt`) is added to the delta instead.
-fn presentation_seconds(period: &PeriodFacts, seconds: f64) -> f64 {
-    let start = period.start.as_secs_f64();
-    let offset = period.presentation_time_offset as f64 / f64::from(period.timescale.get());
-    start + seconds - offset
+/// The segment that carries the one `emsg` of `served` (searching segments
+/// `1..=last`), its `presentation_time` and `emsg.timescale`, and its
+/// `tfdt`.
+async fn emsg_segment(served: &Served, last: u32) -> (u32, u64, Timescale) {
+    let mut found = Vec::new();
+    for seq in 1..=last {
+        let Some(body) = served.segment(seq).await else {
+            continue;
+        };
+        let boxes = parse_emsg_boxes(&body);
+        for emsg in boxes {
+            let isobmff::emsg::PresentationTime::Absolute(presentation_time) =
+                emsg.presentation_time
+            else {
+                panic!("version 1 carries an absolute presentation_time");
+            };
+            found.push((
+                seq,
+                presentation_time,
+                emsg.timescale.expect("an emsg timescale"),
+            ));
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "exactly one segment carries an emsg: {found:?}"
+    );
+    found.pop().expect("one")
 }
 
 struct Served {
@@ -175,6 +163,16 @@ impl Served {
     /// A fresh route's program, its DASH output and a segmenter on a trunk of
     /// `spec`.
     fn new(spec: &TrackSpec) -> Self {
+        Self::with_tracks(&[spec.clone()])
+    }
+
+    /// A fresh route's program with every track of `specs`, its DASH output
+    /// and a segmenter. `spec` is the video track (the one the emsg goes on).
+    fn with_tracks(specs: &[TrackSpec]) -> Self {
+        let video = specs
+            .iter()
+            .find(|t| t.config.is_video())
+            .expect("a video track");
         let trunk = Trunk::new(
             test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(1 << 16))
@@ -184,7 +182,7 @@ impl Served {
                 .with_part_capacity(nz(1 << 16)),
         );
         let writer = trunk.writer().expect("trunk writer");
-        writer.set_tracks(vec![spec.clone()]);
+        writer.set_tracks(specs.to_vec());
         let route = Arc::new(RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(TARGET_DURATION)
@@ -192,7 +190,7 @@ impl Served {
                 .with_window_segments(64),
         ));
         route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
-        route.set_track_specs(ProgramId::new(0), vec![spec.clone()]);
+        route.set_track_specs(ProgramId::new(0), specs.to_vec());
         let segmenter = ProgramSegmenter::try_new_with_siblings(
             &trunk,
             route.segmenter_config(),
@@ -218,13 +216,19 @@ impl Served {
             writer,
             route,
             segmenter,
-            spec: spec.clone(),
+            spec: video.clone(),
         }
     }
 
     fn publish(&mut self, sample: &Sample) {
         self.writer
             .publish(self.spec.track_id, RetentionClass::Timed, sample.clone());
+        self.pump();
+    }
+
+    fn publish_on(&mut self, track_id: broadcast_core::ids::TrackId, sample: &Sample) {
+        self.writer
+            .publish(track_id, RetentionClass::Timed, sample.clone());
         self.pump();
     }
 
@@ -266,111 +270,138 @@ impl Served {
         let (status, body) = self.get(&format!("seg-1-{seq}.m4s")).await;
         (status == 200).then_some(body)
     }
-
-    async fn mpd(&self) -> Vec<PeriodFacts> {
-        let (status, body) = self.get("manifest.mpd").await;
-        assert_eq!(status, 200, "the MPD serves");
-        period_facts(&String::from_utf8(body).expect("utf8"))
-    }
 }
 
-/// The one `emsg` box of segment `seq`, its `presentation_time` and its
-/// `emsg.timescale`, (or panics).
-async fn segment_emsg(served: &Served, seq: u32) -> (u64, Timescale, u64) {
+/// Demuxed video samples of a committed capture, and the track's spec.
+fn video_of(fixture: &str) -> (TrackSpec, Vec<Sample>) {
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read(fixture))
+        .expect("demux the capture");
+    let video = media
+        .tracks
+        .into_iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("the capture has a video track");
+    (video.spec, video.samples)
+}
+
+fn pts_of(sample: &Sample) -> i64 {
+    sample.timing.and_then(|t| t.pts()).expect("a PTS")
+}
+
+fn dts_of(sample: &Sample) -> i64 {
+    sample.timing.and_then(|t| t.dts()).expect("a DTS")
+}
+
+/// Asserts that the one `emsg` of `served` (in the segment carrying it) says
+/// its event sits exactly on the picture presented at `expected` ticks of the
+/// video track: its `presentation_time` is `expected` and is the presentation
+/// time of a sample of the served segment that carries the box.
+///
+/// A player computes the event's presentation time as `Period@start +
+/// presentation_time / timescale - presentationTimeOffset / timescale`
+/// (ISO/IEC 23009-1 §5.10.3.3.4) — the same time the segment's samples are
+/// presented at.
+async fn assert_emsg_at(served: &Served, last: u32, expected: i64) {
+    let (seq, presentation_time, timescale) = emsg_segment(served, last).await;
     let body = served.segment(seq).await.expect("the segment serves");
-    let boxes = parse_emsg_boxes(&body);
-    assert_eq!(boxes.len(), 1, "segment {seq} carries exactly one emsg");
-    let emsg = &boxes[0];
+    let served_times = served_presentation_times(&body, served.spec.track_id);
     assert_eq!(
-        emsg.version(),
-        isobmff::emsg::EmsgVersion::RepresentationRelative,
-        "SCTE-35 emsg is version 1 (ANSI/SCTE 214-1:2024 §7.7.1(2))"
+        timescale, served.spec.timescale,
+        "the emsg's timescale is the carrying track's"
     );
-    let isobmff::emsg::PresentationTime::Absolute(presentation_time) = emsg.presentation_time
-    else {
-        panic!("version 1 carries an absolute presentation_time");
-    };
-    let timescale = emsg.timescale.expect("an emsg timescale");
-    (presentation_time, timescale, first_tfdt(&body))
+    assert_eq!(
+        presentation_time as i64, expected,
+        "the emsg must say the served presentation time {expected} (segment {seq}); served \
+         samples' presentation times are {served_times:?}"
+    );
+    assert!(
+        served_times.contains(&expected),
+        "the emsg's time must be the presentation time of a sample of segment {seq}: \
+         {expected} not in {served_times:?}"
+    );
+}
+
+/// A cue anchored exactly on the PTS of the picture at `index` of the capture
+/// `fixture` is carried at that picture's presentation time on the served
+/// timeline — the source PTS less the source DTS of the first sample, the
+/// start of the served decode clock — and is the presentation time of that
+/// sample in the served segment, tick for tick, with B-frames.
+async fn cue_on_picture(fixture: &str, index: usize) {
+    let (spec, samples) = video_of(fixture);
+    let origin = dts_of(&samples[0]);
+    let pts = pts_of(&samples[index]);
+    let until = dts_of(&samples[index]) + ONE_SECOND;
+    let mut served = Served::new(&spec);
+    for sample in &samples {
+        served.publish(sample);
+        if dts_of(sample) >= until {
+            break;
+        }
+    }
+    let (event, anchor) = scte35_event(pts as u64);
+    served.publish_event(event, anchor);
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    assert_emsg_at(&served, last, pts - origin).await;
 }
 
 #[tokio::test]
-async fn a_cue_carries_its_time_on_the_served_timeline_not_the_sources_pts() {
+async fn a_cue_on_the_pts_of_an_idr_picture_lands_on_its_presentation_time() {
+    cue_on_picture("ts/h264-aac-40s.ts", 0).await;
+}
+
+#[tokio::test]
+async fn a_cue_on_the_pts_of_a_mid_segment_picture_lands_on_its_presentation_time() {
+    cue_on_picture("ts/h264-aac-40s.ts", 5).await;
+}
+
+#[tokio::test]
+async fn a_cue_on_the_pts_of_a_mid_segment_picture_lands_on_its_presentation_time_open_gop() {
+    cue_on_picture("ts/gulli-opengop.ts", 5).await;
+}
+
+#[tokio::test]
+async fn a_cue_on_the_pts_of_an_idr_picture_lands_on_its_presentation_time_open_gop() {
+    let (_, samples) = video_of("ts/gulli-opengop.ts");
+    let idr = samples
+        .iter()
+        .position(|s| s.flags.is_sync)
+        .expect("a sync picture");
+    cue_on_picture("ts/gulli-opengop.ts", idr).await;
+}
+
+/// A cue on a picture of a second run: the served timeline continues where the
+/// first run's decode clock ended (tests 2 has 2 s of first run), so the
+/// picture at `index` of the second run is served at 2 s plus its own
+/// presentation time within its run (its source PTS less the first sample's
+/// source DTS).
+#[tokio::test]
+async fn a_cue_on_a_picture_after_a_jump_of_a_hundred_seconds_lands_on_its_served_time() {
     let (spec, samples) = source();
-    let first_pts = samples
-        .first()
-        .and_then(|s| s.timing.and_then(|t| t.pts()))
-        .expect("a first PTS");
+    let origin = dts_of(&samples[0]);
     let mut served = Served::new(&spec);
-    // Two seconds of source: two one-second segments.
+    let first_pts = pts_of(&samples[0]);
     for sample in &samples {
-        if sample
-            .timing
-            .and_then(|t| t.pts())
-            .is_some_and(|p| p >= first_pts + 2 * ONE_SECOND)
-        {
+        if pts_of(sample) - first_pts >= 2 * ONE_SECOND {
             break;
         }
         served.publish(sample);
     }
-
-    // A cue 1.5 s after the source's first sample: half a second into the
-    // second segment (the first segment is the first second of source).
-    let event_at = first_pts + ONE_SECOND + ONE_SECOND / 2;
-    let (event, anchor) = scte35_event(event_at as u64);
-    served.publish_event(event, anchor);
-    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
-    served.pump();
-
-    let periods = served.mpd().await;
-    let first = &periods[0];
-    assert_eq!(first.start, Duration::ZERO);
-    assert_eq!(first.presentation_time_offset, 0);
-
-    // Segment 2's samples start 1 s into the served timeline; the cue is
-    // 0.5 s after that = 1.5 s, in the video track's 90 kHz timescale.
-    let (presentation_time, timescale, tfdt) = segment_emsg(&served, 2).await;
-    assert_eq!(tfdt, 90_000, "segment 2 is one second in");
-    assert_eq!(timescale, ts(90_000));
-    assert_eq!(
-        presentation_time, 135_000,
-        "the box must say 1.5 s on the served timeline, not the source's PTS"
-    );
-    let seconds =
-        presentation_seconds(first, presentation_time as f64 / f64::from(timescale.get()));
-    assert!(
-        (seconds - 1.5).abs() < 1e-9,
-        "a player fires it at {seconds} s"
-    );
-}
-
-#[tokio::test]
-async fn a_cue_after_a_jump_of_a_hundred_seconds_carries_its_served_time() {
-    let (spec, samples) = source();
-    let first_pts = samples
-        .first()
-        .and_then(|s| s.timing.and_then(|t| t.pts()))
-        .expect("a first PTS");
-    let mut served = Served::new(&spec);
-    let seconds = |served: &mut Served, first: usize, last: usize| {
-        // Two seconds of the capture round `first..last` seconds after its first sample.
-        for sample in &samples {
-            let at = sample.timing.and_then(|t| t.pts()).unwrap_or(first_pts) - first_pts;
-            if at >= (last as i64) * ONE_SECOND {
-                break;
-            }
-            if at >= (first as i64) * ONE_SECOND {
-                served.publish(sample);
-            }
-        }
-    };
-    seconds(&mut served, 0, 2);
-    // A jump of 100 s: the same pictures carry a source PTS 100 s later.
     const JUMP: i64 = 100 * ONE_SECOND;
-    for sample in &samples {
-        let at = sample.timing.and_then(|t| t.pts()).unwrap_or(first_pts) - first_pts;
-        if at >= 2 * ONE_SECOND {
+    let target = 5usize;
+    for (i, sample) in samples.iter().enumerate() {
+        if pts_of(sample) - first_pts >= 2 * ONE_SECOND {
             break;
+        }
+        if i == target {
+            let cue_pts = pts_of(sample) + JUMP;
+            let (event, anchor) = scte35_event(cue_pts as u64);
+            served.publish_event(event, anchor);
         }
         let mut shifted = sample.clone();
         if let Some(t) = shifted.timing.as_mut() {
@@ -378,106 +409,70 @@ async fn a_cue_after_a_jump_of_a_hundred_seconds_carries_its_served_time() {
         }
         served.publish(&shifted);
     }
-
-    // A cue 0.5 s after the jump's start: in the second segment of the new
-    // Period (its first segment is the first second after the jump).
-    let event_at = first_pts + JUMP + ONE_SECOND + ONE_SECOND / 2;
-    let (event, anchor) = scte35_event(event_at as u64);
-    served.publish_event(event, anchor);
     served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
     served.pump();
-
-    let periods = served.mpd().await;
-    assert_eq!(periods.len(), 2, "the jump opens a second Period");
-    let after = &periods[1];
-    assert_eq!(after.start, Duration::from_secs(2));
-    assert_eq!(after.start_number, 3, "the new Period starts at seq 3");
-    assert_eq!(after.presentation_time_offset, 2 * 90_000);
-
-    // The new Period's first segment (seq 3) is at 2 s; the cue is in seq 4.
-    let (presentation_time, timescale, tfdt) = segment_emsg(&served, 4).await;
-    assert_eq!(
-        tfdt,
-        3 * 90_000,
-        "segment 4 is the second second after the jump"
-    );
-    assert_eq!(presentation_time, 3 * 90_000 + 45_000);
-    let seconds =
-        presentation_seconds(after, presentation_time as f64 / f64::from(timescale.get()));
-    assert!(
-        (seconds - 3.5).abs() < 1e-9,
-        "a player fires the cue 3.5 s into the presentation, got {seconds}"
-    );
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    let expected = 2 * ONE_SECOND + (pts_of(&samples[target]) - origin);
+    assert_emsg_at(&served, last, expected).await;
 }
 
 #[tokio::test]
-async fn a_cue_after_a_jump_back_carries_its_served_time() {
+async fn a_cue_on_a_picture_after_a_jump_back_lands_on_its_served_time() {
     let (spec, samples) = source();
-    let first_pts = samples
-        .first()
-        .and_then(|s| s.timing.and_then(|t| t.pts()))
-        .expect("a first PTS");
+    let origin = dts_of(&samples[0]);
+    let first_pts = pts_of(&samples[0]);
     let mut served = Served::new(&spec);
-    // A first run far into the source clock (the capture's first 2 s).
     const START: i64 = 600 * ONE_SECOND;
-    let run = |served: &mut Served, origin: i64| {
-        for sample in &samples {
-            let at = sample.timing.and_then(|t| t.pts()).unwrap_or(first_pts) - first_pts;
-            if at >= 2 * ONE_SECOND {
+    let run = |served: &mut Served, shift: i64, cue: bool| {
+        for (i, sample) in samples.iter().enumerate() {
+            if pts_of(sample) - first_pts >= 2 * ONE_SECOND {
                 break;
+            }
+            if cue && i == 5 {
+                let (event, anchor) = scte35_event((pts_of(sample) + shift) as u64);
+                served.publish_event(event, anchor);
             }
             let mut moved = sample.clone();
             if let Some(t) = moved.timing.as_mut() {
-                t.shift(origin - first_pts);
+                t.shift(shift);
             }
             served.publish(&moved);
         }
     };
-    run(&mut served, START);
-    // A jump back to the capture's own clock.
-    run(&mut served, 0);
-
-    let event_at = ONE_SECOND + ONE_SECOND / 2;
-    let (event, anchor) = scte35_event(event_at as u64);
-    served.publish_event(event, anchor);
+    run(&mut served, START - first_pts, false);
+    run(&mut served, -first_pts, true);
     served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
     served.pump();
-
-    let periods = served.mpd().await;
-    assert_eq!(periods.len(), 2, "the jump back opens a second Period");
-    let after = &periods[1];
-    assert_eq!(after.start, Duration::from_secs(2));
-    assert_eq!(after.presentation_time_offset, 2 * 90_000);
-    let (presentation_time, timescale, tfdt) = segment_emsg(&served, 4).await;
-    assert_eq!(tfdt, 3 * 90_000);
-    assert_eq!(presentation_time, 3 * 90_000 + 45_000);
-    let seconds =
-        presentation_seconds(after, presentation_time as f64 / f64::from(timescale.get()));
-    assert!(
-        (seconds - 3.5).abs() < 1e-9,
-        "a player fires it at {seconds} s"
-    );
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    let expected = 2 * ONE_SECOND + (pts_of(&samples[5]) - origin);
+    assert_emsg_at(&served, last, expected).await;
 }
 
 #[tokio::test]
-async fn a_cue_after_a_reconnect_carries_its_served_time() {
+async fn a_cue_on_a_picture_after_a_reconnect_lands_on_its_served_time() {
     let (spec, samples) = source();
-    let first_pts = samples
-        .first()
-        .and_then(|s| s.timing.and_then(|t| t.pts()))
-        .expect("a first PTS");
-    // A route continuing a presentation 3 s in (a reconnect: the new program
-    // starts its media timeline at the old one's end).
+    let origin = dts_of(&samples[0]);
+    let first_pts = pts_of(&samples[0]);
     let mut served = Served::new(&spec);
     served
         .segmenter
         .continue_after_reconnect(Duration::from_secs(3));
-    // The source's clock starts at 10 s after the reconnect.
     const ORIGIN: i64 = 10 * ONE_SECOND;
-    for sample in &samples {
-        let at = sample.timing.and_then(|t| t.pts()).unwrap_or(first_pts) - first_pts;
-        if at >= 2 * ONE_SECOND {
+    for (i, sample) in samples.iter().enumerate() {
+        if pts_of(sample) - first_pts >= 2 * ONE_SECOND {
             break;
+        }
+        if i == 5 {
+            let (event, anchor) = scte35_event((pts_of(sample) - first_pts + ORIGIN) as u64);
+            served.publish_event(event, anchor);
         }
         let mut moved = sample.clone();
         if let Some(t) = moved.timing.as_mut() {
@@ -485,23 +480,261 @@ async fn a_cue_after_a_reconnect_carries_its_served_time() {
         }
         served.publish(&moved);
     }
-    let event_at = ORIGIN + ONE_SECOND + ONE_SECOND / 2;
-    let (event, anchor) = scte35_event(event_at as u64);
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    let expected = 3 * ONE_SECOND + (pts_of(&samples[5]) - origin);
+    assert_emsg_at(&served, last, expected).await;
+}
+
+/// Source samples of the capture with an audio track, its audio shifted by
+/// `audio_shift` ticks of the audio track's clock (negative: audio starts
+/// earlier than the video).
+fn with_audio(
+    audio_shift: i64,
+) -> (
+    Vec<TrackSpec>,
+    Vec<Sample>,
+    Vec<Sample>,
+    broadcast_core::ids::TrackId,
+) {
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts"))
+        .expect("demux the capture");
+    let video = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("video");
+    let audio = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_audio())
+        .expect("audio");
+    let audio_samples: Vec<Sample> = audio
+        .samples
+        .iter()
+        .map(|s| {
+            let mut moved = s.clone();
+            if let Some(t) = moved.timing.as_mut() {
+                t.shift(audio_shift);
+            }
+            moved
+        })
+        .collect();
+    (
+        vec![video.spec.clone(), audio.spec.clone()],
+        video.samples.clone(),
+        audio_samples,
+        audio.spec.track_id,
+    )
+}
+
+fn feed_both(
+    served: &mut Served,
+    video: &[Sample],
+    audio: &[Sample],
+    audio_id: broadcast_core::ids::TrackId,
+    until: i64,
+) {
+    let mut a = audio.iter().peekable();
+    for sample in video {
+        served.publish(sample);
+        while let Some(next) = a.peek() {
+            if dts_of(next) <= dts_of(sample) {
+                served.publish_on(audio_id, next);
+                a.next();
+            } else {
+                break;
+            }
+        }
+        if dts_of(sample) >= until {
+            break;
+        }
+    }
+    for rest in a {
+        served.publish_on(audio_id, rest);
+    }
+}
+
+#[tokio::test]
+async fn audio_starting_before_the_video_does_not_move_the_saved_emsg_time() {
+    let (specs, video, audio, audio_id) = with_audio(-44_100 / 2);
+    let origin = dts_of(&video[0]);
+    let mut served = Served::with_tracks(&specs);
+    let cue = pts_of(&video[5]);
+    let (event, anchor) = scte35_event(cue as u64);
+    served.publish_event(event, anchor);
+    feed_both(
+        &mut served,
+        &video,
+        &audio,
+        audio_id,
+        dts_of(&video[5]) + ONE_SECOND,
+    );
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    assert_emsg_at(&served, last, pts_of(&video[5]) - origin).await;
+}
+
+#[tokio::test]
+async fn audio_starting_after_the_video_does_not_move_the_saved_emsg_time() {
+    let (specs, video, audio, audio_id) = with_audio(44_100 / 2);
+    let origin = dts_of(&video[0]);
+    let mut served = Served::with_tracks(&specs);
+    let cue = pts_of(&video[5]);
+    let (event, anchor) = scte35_event(cue as u64);
+    served.publish_event(event, anchor);
+    feed_both(
+        &mut served,
+        &video,
+        &audio,
+        audio_id,
+        dts_of(&video[5]) + ONE_SECOND,
+    );
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    assert_emsg_at(&served, last, pts_of(&video[5]) - origin).await;
+}
+
+/// The capture's video samples with every composition offset rewritten to
+/// `offset` ticks (its own PTS set `offset` after its DTS): a picture order
+/// with a known offset on every picture, positive or negative.
+fn with_composition_offsets(samples: &[Sample], offset: impl Fn(usize) -> i64) -> Vec<Sample> {
+    samples
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut moved = s.clone();
+            if let Some(t) = moved.timing {
+                moved.timing = Some(t.with_composition(dts_of(s), dts_of(s) + offset(i)));
+            }
+            moved
+        })
+        .collect()
+}
+
+async fn cue_on_shifted(spec: &TrackSpec, samples: &[Sample], index: usize) {
+    let origin = dts_of(&samples[0]);
+    let cue = pts_of(&samples[index]);
+    let mut served = Served::new(spec);
+    for sample in samples {
+        served.publish(sample);
+        if dts_of(sample) >= dts_of(&samples[index]) + ONE_SECOND {
+            break;
+        }
+    }
+    let (event, anchor) = scte35_event(cue as u64);
     served.publish_event(event, anchor);
     served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
     served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    assert_emsg_at(&served, last, cue - origin).await;
+}
 
-    let periods = served.mpd().await;
-    let first = &periods[0];
-    // The segment 2's samples start at 4 s on the served timeline (3 s
-    // continuation + 1 s); the cue is 0.5 s in = 4.5 s.
-    let (presentation_time, timescale, tfdt) = segment_emsg(&served, 2).await;
-    assert_eq!(tfdt, 4 * 90_000);
-    assert_eq!(presentation_time, 4 * 90_000 + 45_000);
-    let seconds =
-        presentation_seconds(first, presentation_time as f64 / f64::from(timescale.get()));
-    assert!(
-        (seconds - 4.5).abs() < 1e-9,
-        "a player fires it at {seconds} s"
+#[tokio::test]
+async fn a_cue_with_composition_offsets_of_one_to_four_frames_lands_on_its_picture() {
+    let (spec, samples) = source();
+    const FRAME: i64 = 3_600;
+    let offsets = with_composition_offsets(&samples, |i| FRAME * (i as i64 % 4 + 1));
+    cue_on_shifted(&spec, &offsets, 0).await;
+    cue_on_shifted(&spec, &offsets, 5).await;
+}
+
+#[tokio::test]
+async fn a_cue_with_negative_composition_offsets_lands_on_its_picture() {
+    let (spec, samples) = source();
+    const FRAME: i64 = 3_600;
+    let offsets = with_composition_offsets(&samples, |i| -FRAME * (i as i64 % 4));
+    let negative = offsets
+        .iter()
+        .position(|s| pts_of(s) < dts_of(s))
+        .expect("a picture before its decode time");
+    cue_on_shifted(&spec, &offsets, negative).await;
+    cue_on_shifted(&spec, &offsets, 5).await;
+}
+
+#[tokio::test]
+async fn a_cue_on_the_last_tick_before_a_segment_ends_belongs_to_that_segment() {
+    let (spec, samples) = video_of("ts/h264-aac-40s.ts");
+    let origin = dts_of(&samples[0]);
+    // The capture cuts a segment every 25 pictures; the 26th picture's PTS is
+    // the next segment's earliest presentation time.
+    let next_first = pts_of(&samples[25]);
+    let last_tick = next_first - 1;
+    let mut served = Served::new(&spec);
+    for sample in &samples {
+        served.publish(sample);
+        if dts_of(sample) >= dts_of(&samples[25]) + ONE_SECOND {
+            break;
+        }
+    }
+    let (event, anchor) = scte35_event(last_tick as u64);
+    served.publish_event(event, anchor);
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let (seq, presentation_time, timescale) = emsg_segment(&served, 8).await;
+    assert_eq!(
+        seq, 1,
+        "the last tick before the next segment's picture is in segment 1"
     );
+    assert_eq!(timescale, spec.timescale);
+    assert_eq!(
+        presentation_time as i64,
+        last_tick - origin,
+        "the cue sits one tick before the next segment's first picture on the served timeline"
+    );
+}
+
+#[tokio::test]
+async fn a_cue_beyond_the_33_bit_clock_lands_on_its_picture() {
+    let (spec, samples) = source();
+    let origin = dts_of(&samples[0]);
+    const WRAP: i64 = 1 << 33;
+    let mut moved: Vec<Sample> = samples
+        .iter()
+        .map(|s| {
+            let mut m = s.clone();
+            if let Some(t) = m.timing.as_mut() {
+                t.shift(WRAP);
+            }
+            m
+        })
+        .collect();
+    let cue = pts_of(&samples[5]) + WRAP;
+    let mut served = Served::new(&spec);
+    for sample in &moved {
+        served.publish(sample);
+        if dts_of(sample) >= dts_of(&moved[5]) + ONE_SECOND {
+            break;
+        }
+    }
+    moved.clear();
+    let (event, anchor) = scte35_event(cue as u64);
+    served.publish_event(event, anchor);
+    served.segmenter.flush(broadcast_core::stage::Instant::ZERO);
+    served.pump();
+    let last = served
+        .trunk
+        .last_closed_segment()
+        .expect("a segment closed")
+        .value();
+    assert_emsg_at(&served, last, pts_of(&samples[5]) - origin).await;
 }

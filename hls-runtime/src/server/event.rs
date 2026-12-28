@@ -135,13 +135,16 @@ pub fn segment_event_boxes(trunk: &Trunk, seq: SegmentSeq) -> Vec<u8> {
 /// timeline of the track carrying the box — the timeline of the samples of
 /// its segment — in that track's timescale (ANSI/SCTE 214-1:2024 §7.7.3(3),
 /// `private/specs-verified/scte/dash/scte-214-1-2024.md`; ISO/IEC 23009-1
-/// §5.10.3.3.4): the segment's own start on that timeline (its `tfdt`, else
-/// the start the trunk reported) plus the event's distance from the
-/// segment's source start (its
-/// [`media_plane::trunk::SegmentWriter::note_segment_start`]), the same
-/// mapping the segment's samples follow. An event of a segment whose start
-/// on that timeline is not known is left out rather than stamped with a
-/// time that would fire at the wrong moment.
+/// §5.10.3.3.4): the earliest presentation time of the segment on that
+/// timeline (its `tfdt` plus the earliest of its samples' presentation times
+/// less the `tfdt`, from the segment's own bytes) plus the event's distance
+/// from the segment's source start — its earliest presentation time on the
+/// source's 90 kHz clock, [`Trunk::segment_start_time`]. That is the affine
+/// map the samples of the segment follow: a sample's served presentation time
+/// is its source presentation time less the same constant, however the
+/// pictures are reordered. An event of a segment whose start on that timeline
+/// is not known is left out rather than stamped with a time that would fire
+/// at the wrong moment.
 #[must_use]
 pub fn segment_event_boxes_of(trunk: &Trunk, seq: SegmentSeq, segment: &[u8]) -> Vec<u8> {
     let mut boxes = Vec::new();
@@ -149,16 +152,18 @@ pub fn segment_event_boxes_of(trunk: &Trunk, seq: SegmentSeq, segment: &[u8]) ->
     let Some(track) = carrying_track(trunk) else {
         return boxes;
     };
-    let start = segment_track_start(segment, track.track_id).or_else(|| {
-        trunk.segment(seq).map(|entry| {
-            rescale_u64(
-                entry.timeline_position.as_nanos(),
-                Timescale::NANOS,
-                track.timescale,
-                Rounding::Nearest,
-            )
-        })
-    });
+    let start = segment_track_timing(segment, track.track_id)
+        .map(|(tfdt, ept)| i128::from(tfdt) + i128::from(ept))
+        .or_else(|| {
+            trunk.segment(seq).map(|entry| {
+                i128::from(rescale_u64(
+                    entry.timeline_position.as_nanos(),
+                    Timescale::NANOS,
+                    track.timescale,
+                    Rounding::Nearest,
+                ))
+            })
+        });
     let Some(start) = start else {
         return boxes;
     };
@@ -175,12 +180,13 @@ pub fn segment_event_boxes_of(trunk: &Trunk, seq: SegmentSeq, segment: &[u8]) ->
         let offset = media_time
             .ticks_90khz()
             .saturating_sub(source_start.ticks_90khz());
-        let presentation_time = start.saturating_add(rescale_u64(
+        let presentation_time = u64::try_from(start.saturating_add(i128::from(rescale_u64(
             offset,
             PTS_TIMESCALE,
             track.timescale,
             Rounding::Nearest,
-        ));
+        ))))
+        .unwrap_or(0);
         let duration = entry.event.duration.map(|d| {
             rescale_u64(
                 d.ticks_90khz(),
@@ -217,37 +223,156 @@ fn carrying_track(trunk: &Trunk) -> Option<transmux::TrackSpec> {
         .cloned()
 }
 
-/// The `tfdt` (`baseMediaDecodeTime`) of `track` in `segment`'s first `moof`:
-/// the decode time the samples of that track start at, in its own timescale.
-/// `None` when the segment does not parse or carries no such fragment.
-fn segment_track_start(segment: &[u8], track: TrackId) -> Option<u64> {
-    let moof = isobmff::BoxIter::new(segment)
-        .filter_map(Result::ok)
-        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
-    for traf in isobmff::BoxIter::new(moof.payload()).filter_map(Result::ok) {
-        if !traf.header.box_type.is(&isobmff::movie_fragment::TRAF) {
+/// The `tfdt` (`baseMediaDecodeTime`) of `track` in `segment`'s first fragment
+/// and the earliest presentation time of its samples less that `tfdt`, both in
+/// the track's timescale: the decode time the samples of that track start at,
+/// and how far before it (below zero) or after it the first picture of the
+/// track is presented (`decode time + composition offset`). `None` when the
+/// segment does not parse or carries no such fragment.
+fn segment_track_timing(segment: &[u8], track: TrackId) -> Option<(u64, i64)> {
+    let mut first_tfdt: Option<u64> = None;
+    let mut earliest: Option<i64> = None;
+    for moof in isobmff::BoxIter::new(segment).filter_map(Result::ok) {
+        if !moof.header.box_type.is(&isobmff::segments::MOOF) {
             continue;
         }
-        let mut tfhd = None;
-        let mut tfdt = None;
-        for child in isobmff::BoxIter::new(traf.payload()).filter_map(Result::ok) {
-            if child.header.box_type.is(&isobmff::movie_fragment::TFHD) {
-                tfhd = isobmff::movie_fragment::TrackFragmentHeaderBox::parse_body(child.payload())
+        for traf in isobmff::BoxIter::new(moof.payload()).filter_map(Result::ok) {
+            if !traf.header.box_type.is(&isobmff::movie_fragment::TRAF) {
+                continue;
+            }
+            let mut tfhd = None;
+            let mut tfdt = None;
+            let mut runs: Vec<&[u8]> = Vec::new();
+            for child in isobmff::BoxIter::new(traf.payload()).filter_map(Result::ok) {
+                let kind = child.header.box_type;
+                if kind.is(&isobmff::movie_fragment::TFHD) {
+                    tfhd = isobmff::movie_fragment::TrackFragmentHeaderBox::parse_body(
+                        child.payload(),
+                    )
                     .ok();
-            } else if child.header.box_type.is(&isobmff::movie_fragment::TFDT) {
-                tfdt = isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(
-                    child.payload(),
-                )
-                .ok();
+                } else if kind.is(&isobmff::movie_fragment::TFDT) {
+                    tfdt =
+                        isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(
+                            child.payload(),
+                        )
+                        .ok();
+                } else if kind.is(&isobmff::movie_fragment::TRUN) {
+                    runs.push(child.payload());
+                }
+            }
+            let (Some(tfhd), Some(tfdt)) = (tfhd, tfdt) else {
+                continue;
+            };
+            if tfhd.track_id != track {
+                continue;
+            }
+            let base = tfdt.base_media_decode_time();
+            first_tfdt.get_or_insert(base);
+            let default_duration = i64::from(tfhd.default_sample_duration.unwrap_or(0));
+            let mut dts = i64::try_from(base).ok()?;
+            for run in runs {
+                let (next, low) = run_earliest(run, dts, default_duration)?;
+                dts = next;
+                if let Some(low) = low {
+                    earliest = Some(earliest.map_or(low, |at| at.min(low)));
+                }
             }
         }
-        if tfhd.is_some_and(|tfhd| tfhd.track_id == track)
-            && let Some(tfdt) = tfdt
-        {
-            return Some(tfdt.base_media_decode_time());
-        }
     }
-    None
+    let first_tfdt = first_tfdt?;
+    let earliest = earliest?;
+    Some((
+        first_tfdt,
+        earliest.saturating_sub(i64::try_from(first_tfdt).ok()?),
+    ))
+}
+
+/// The decode time after the samples of one `trun`, and the earliest of their
+/// presentation times (`decode time + composition offset`), starting from
+/// `dts`. `None` when the run is malformed; `None` for the earliest time when
+/// the run states no decode time or offset to place a sample at.
+fn run_earliest(run: &[u8], dts: i64, default_duration: i64) -> Option<(i64, Option<i64>)> {
+    use isobmff::movie_fragment::{
+        TRUN_DATA_OFFSET_PRESENT, TRUN_FIRST_SAMPLE_FLAGS_PRESENT,
+        TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
+        TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
+    };
+    const WORD: usize = 4;
+    const VERSION_AT: usize = 0;
+    const FLAGS_AT: usize = 1;
+    const COUNT_AT: usize = 4;
+    const HEADER_LEN: usize = 8;
+    let version = *run.get(VERSION_AT)?;
+    let flags = u32::from_be_bytes([
+        0,
+        *run.get(FLAGS_AT)?,
+        *run.get(FLAGS_AT + 1)?,
+        *run.get(FLAGS_AT + 2)?,
+    ]);
+    let count = u32::from_be_bytes([
+        *run.get(COUNT_AT)?,
+        *run.get(COUNT_AT + 1)?,
+        *run.get(COUNT_AT + 2)?,
+        *run.get(COUNT_AT + 3)?,
+    ]);
+    let mut at = HEADER_LEN;
+    if flags & TRUN_DATA_OFFSET_PRESENT != 0 {
+        at = at.checked_add(WORD)?;
+    }
+    if flags & TRUN_FIRST_SAMPLE_FLAGS_PRESENT != 0 {
+        at = at.checked_add(WORD)?;
+    }
+    let has_duration = flags & TRUN_SAMPLE_DURATION_PRESENT != 0;
+    let has_size = flags & TRUN_SAMPLE_SIZE_PRESENT != 0;
+    let has_flags = flags & TRUN_SAMPLE_FLAGS_PRESENT != 0;
+    let has_offset = flags & TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT != 0;
+    let entry = WORD
+        * (usize::from(has_duration)
+            + usize::from(has_size)
+            + usize::from(has_flags)
+            + usize::from(has_offset));
+    if entry == 0 {
+        let step = i64::from(count).saturating_mul(default_duration);
+        return Some((dts.saturating_add(step), Some(dts)));
+    }
+    let mut low: Option<i64> = None;
+    let mut dts = dts;
+    for _ in 0..count {
+        let mut field = at;
+        let read_word = |at: usize| -> Option<i64> {
+            Some(i64::from(u32::from_be_bytes(
+                run.get(at..at + WORD)?.try_into().ok()?,
+            )))
+        };
+        let duration = if has_duration {
+            let v = read_word(field)?;
+            field += WORD;
+            v
+        } else {
+            default_duration
+        };
+        if has_size {
+            field += WORD;
+        }
+        if has_flags {
+            field += WORD;
+        }
+        let offset = if has_offset {
+            let bytes: [u8; WORD] = run.get(field..field + WORD)?.try_into().ok()?;
+            if version == 0 {
+                i64::from(u32::from_be_bytes(bytes))
+            } else {
+                i64::from(i32::from_be_bytes(bytes))
+            }
+        } else {
+            0
+        };
+        let presentation = dts.saturating_add(offset);
+        low = Some(low.map_or(presentation, |at| at.min(presentation)));
+        dts = dts.saturating_add(duration);
+        at += entry;
+    }
+    Some((dts, low))
 }
 
 /// `segment` as served for `seq`: the stored bytes with `seq`'s event boxes

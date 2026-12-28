@@ -1001,6 +1001,10 @@ pub struct ProgramSegmenter {
     /// [`Self::anchor`] says, 90 kHz: the anchor was taken after a gap that has
     /// been left out since.
     anchor_moves: BTreeMap<u32, i64>,
+    /// Each segment's earliest presentation time among the leading track's
+    /// samples, on the source's 90 kHz clock: the segment's start on the source
+    /// clock that [`SegmentWriter::note_segment_start`] reports for it.
+    segment_earliest_pts: BTreeMap<u32, u64>,
     /// Keeps the tracks in step across a gap that not all of them have.
     ///
     /// `None` for a programme with audio in a rendition of its own, whose times
@@ -1086,6 +1090,16 @@ const MILLIS_ROUNDING: u128 = MILLIS_PER_SEC_U128 / 2;
 pub(crate) struct MediaAnchor {
     source_90k: u64,
     timeline_ns: u64,
+}
+
+/// The start on the source clock of the segment whose start is `timeline_ns`
+/// on this segmenter's internal timeline, by [`MediaAnchor`]: the anchor plus
+/// the decode time elapsed since it. Used where no sample of the segment was
+/// seen to take the earliest presentation time from.
+fn anchor_segment_start(anchor: MediaAnchor, timeline_ns: u64) -> u64 {
+    let delta_ns = timeline_ns.saturating_sub(anchor.timeline_ns);
+    let delta_90k = rescale_u64(delta_ns, Timescale::NANOS, PTS_TIMESCALE, Rounding::Floor);
+    anchor.source_90k.saturating_add(delta_90k)
 }
 
 /// Rolling-window depth [`StreamingTsHlsSegmenter::new`] is given —
@@ -1613,6 +1627,7 @@ impl ProgramSegmenter {
             timeline: transmux::JumpDetector::new(config.timeline_jump),
             without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
+            segment_earliest_pts: BTreeMap::new(),
             gaps: muxed.then(track_gaps::TrackGaps::default),
             ingest_origin: now,
         };
@@ -1976,6 +1991,15 @@ impl ProgramSegmenter {
                 }
             }
         }
+        let leading_pts_90k = self.leads(track_id).then(|| {
+            let timescale = self
+                .published_tracks
+                .iter()
+                .find(|t| t.track_id == track_id)
+                .map(|t| t.timescale)?;
+            let pts = sample.timing.and_then(|t| t.pts())?;
+            (timescale.get() > 0).then(|| rescale_to_90k(pts, timescale))
+        });
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(track_id, sample) {
@@ -1986,6 +2010,10 @@ impl ProgramSegmenter {
             {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
             }
+        } else if let Some(Some(pts)) = leading_pts_90k {
+            let open = self.seg.open_segment();
+            let earliest = self.segment_earliest_pts.entry(open).or_insert(pts);
+            *earliest = (*earliest).min(pts);
         }
     }
 
@@ -2487,13 +2515,19 @@ impl ProgramSegmenter {
         // Tell the trunk where this segment starts on the media (90 kHz)
         // clock, so `Trunk::events_in_segment` can attribute inband SCTE-35
         // events to it (issue #1083, W9 — no production caller of
-        // `note_segment_start` existed before this). The start is derived
-        // from the real anchor plus this segment's exact internal-timeline
-        // offset — no per-segment rounding accumulation (issue #1083, E).
-        if let Some(anchor) = self.anchor {
-            let delta_ns = self.next_timeline_ns.saturating_sub(anchor.timeline_ns);
-            let delta_90k = rescale_u64(delta_ns, Timescale::NANOS, PTS_TIMESCALE, Rounding::Floor);
-            let start_90k = anchor.source_90k.saturating_add(delta_90k);
+        // `note_segment_start` existed before this). A segment's start on the
+        // source clock is its earliest presentation time, the lowest PTS among
+        // the leading track's samples, which is not the anchor plus the decode
+        // time elapsed when the source's pictures are reordered (the first
+        // sample's composition offset is not the segment's).
+        let start_90k = self
+            .segment_earliest_pts
+            .remove(&segment.segment_seq.value())
+            .or_else(|| {
+                self.anchor
+                    .map(|anchor| anchor_segment_start(anchor, self.next_timeline_ns))
+            });
+        if let Some(start_90k) = start_90k {
             self.segment_writer.note_segment_start(
                 segment.segment_seq,
                 timed_metadata::MediaTime::from_90khz_ticks(start_90k),

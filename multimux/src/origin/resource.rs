@@ -40,6 +40,7 @@
 //! alike.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use axum::body::Body;
@@ -420,10 +421,24 @@ fn present_segment(
     let Some(seq) = seq else {
         return HlsBody::Resource(bytes);
     };
-    HlsBody::Resource(hls_runtime::server::event::present_segment(
-        trunk, seq, bytes, cache,
-    ))
+    let served = hls_runtime::server::event::present_segment(trunk, seq, bytes.clone(), cache);
+    if served == bytes
+        && !trunk.events_in_segment(seq).is_empty()
+        && !EVENTS_WITHOUT_SEGMENT_START.swap(true, Ordering::Relaxed)
+    {
+        tracing::warn!(
+            segment = seq.value(),
+            "a segment's timed events were left out of the segment as served: the segment's \
+             start on the trunk's timeline is unknown (it has rolled off the segment log); \
+             logged once"
+        );
+    }
+    HlsBody::Resource(served)
 }
+
+/// Whether the "timed events left out" warning has been logged, so it is
+/// logged once and not for every request.
+static EVENTS_WITHOUT_SEGMENT_START: AtomicBool = AtomicBool::new(false);
 
 use crate::defaults::SPLICED_SEGMENTS_KEPT;
 
