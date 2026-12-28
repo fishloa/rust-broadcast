@@ -413,8 +413,7 @@ impl<E> Outbox<E> {
 #[derive(Debug)]
 struct Timers {
     timings: Timings,
-    /// Armed at the connection until the stream opens (`Session::opens_stream`); `opened`
-    /// keeps it from being armed again.
+    /// Armed at the connection until the handshake is over (`Session::handshake_done`).
     handshake_due: Option<Instant>,
     /// Armed while the host waits for the peer (from the connection and after every input).
     idle_due: Option<Instant>,
@@ -484,7 +483,7 @@ impl Timers {
         }
     }
 
-    /// Events came out of the session, as `Driver::next_events` takes them: the stream opened
+    /// Events came out of the session, as `Driver::next_events` takes them: `handshake_done`
     /// clears the handshake deadline; any event before the media phase clears the read wait;
     /// the server's `Publish` begins the media phase.
     fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool) {
@@ -542,9 +541,11 @@ trait Session {
         input: &[u8],
     ) -> Result<(Vec<u8>, Vec<Self::SessionEvent>), RtmpError>;
     fn wrap(event: Self::SessionEvent) -> Self::EngineEvent;
-    /// Whether the event says the stream opened: `Publishing` for the client, `Connected` for
-    /// the server (`RtmpSession::opens_stream` of `crate::codec`).
-    fn opens_stream(event: &Self::SessionEvent) -> bool;
+    /// Whether the event says the handshake is over: `Connected` on both sides. `io.rs` clears
+    /// its handshake deadline on `RtmpSession::opens_stream` instead, which is `Publishing` for
+    /// the client; a playing client never sees that event, and its handshake is over anyway
+    /// when the server accepts `connect`.
+    fn handshake_done(event: &Self::SessionEvent) -> bool;
     /// Whether the event ends the stream from the session's side (`ServerEvent::Eof`).
     fn is_eof(event: &Self::SessionEvent) -> bool;
     /// Whether the event begins the media phase (`ServerEvent::Publish`).
@@ -573,8 +574,8 @@ impl Session for ClientSession {
         ClientEvent::Session(event)
     }
 
-    fn opens_stream(event: &SessionClientEvent) -> bool {
-        matches!(event, SessionClientEvent::Publishing)
+    fn handshake_done(event: &SessionClientEvent) -> bool {
+        matches!(event, SessionClientEvent::Connected { .. })
     }
 
     fn is_eof(event: &SessionClientEvent) -> bool {
@@ -621,7 +622,7 @@ impl Session for ServerSession {
         ServerEvent::Session(event)
     }
 
-    fn opens_stream(event: &SessionServerEvent) -> bool {
+    fn handshake_done(event: &SessionServerEvent) -> bool {
         matches!(event, SessionServerEvent::Connected { .. })
     }
 
@@ -717,7 +718,7 @@ impl<S: Session> Engine<S> {
         match self.session.handle_data(data) {
             Ok((out, events)) => {
                 self.outbox.push_send(out);
-                let opened = events.iter().any(S::opens_stream);
+                let opened = events.iter().any(S::handshake_done);
                 let starts_media = events.iter().any(S::starts_media);
                 let eof = events.iter().any(S::is_eof);
                 let converted: Vec<S::EngineEvent> = events.into_iter().map(S::wrap).collect();
@@ -871,6 +872,12 @@ impl Client {
     #[must_use]
     pub fn is_publishing(&self) -> bool {
         self.engine.session.is_publishing()
+    }
+
+    /// Whether there is an open connection.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.engine.phase().is_open()
     }
 
     /// The connection is up at `now`: C0+C1 is queued for the next `poll` and the handshake
@@ -1080,6 +1087,12 @@ impl Server {
     #[must_use]
     pub fn session(&self) -> &ServerSession {
         &self.engine.session
+    }
+
+    /// Whether there is an open connection.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.engine.phase().is_open()
     }
 
     /// The connection is up at `now`: the timers start from `now`.

@@ -5,6 +5,7 @@ mod damage_report;
 mod doc_comments;
 #[cfg(feature = "tokio")]
 mod engine_async;
+mod engine_clock;
 mod engine_contract;
 #[cfg(feature = "tokio")]
 mod engine_driver;
