@@ -804,6 +804,39 @@ impl AnySegmenter {
         }
     }
 
+    /// Take the tracks that are not in `keep` out of a running TS-HLS
+    /// segmenter. Returns whether there was one.
+    fn retain_tracks(&mut self, keep: &[TrackSpec]) -> bool {
+        let AnySegmenter::Ts(seg) = self else {
+            return false;
+        };
+        let gone: Vec<TrackId> = seg
+            .tracks()
+            .map(|t| t.track_id)
+            .filter(|id| !keep.iter().any(|k| k.track_id == *id))
+            .collect();
+        for track_id in &gone {
+            if let Err(e) = seg.remove_track(*track_id) {
+                tracing::warn!(error = %e, %track_id, "TS-HLS segmenter kept a removed track");
+            }
+        }
+        !gone.is_empty()
+    }
+
+    fn has_video(&self) -> bool {
+        match self {
+            AnySegmenter::Fmp4(_) => false,
+            AnySegmenter::Ts(seg) => seg.tracks().any(|t| t.config.is_video()),
+        }
+    }
+
+    fn awaits_video(&self) -> bool {
+        match self {
+            AnySegmenter::Fmp4(_) => false,
+            AnySegmenter::Ts(seg) => seg.awaits_video(),
+        }
+    }
+
     /// Apply a changed track spec in place (issue #1425). fMP4 cannot, and
     /// reports `Unknown` so the caller keeps its rebuild path.
     fn update_track(
@@ -957,7 +990,7 @@ pub struct ProgramSegmenter {
     reported_break: bool,
     /// The segments that breaks opened, each until its first part is queued.
     opened_by_break: BTreeSet<u32>,
-    /// Set when an fMP4 rebuild re-armed [`Self::start_gate_open`] mid-stream:
+    /// Set when a track change re-armed [`Self::start_gate_open`] mid-stream:
     /// the gate then holds back only video, so audio that is not part of the
     /// change keeps flowing.
     gate_video_only: bool,
@@ -1333,6 +1366,11 @@ impl ProgramSegmenter {
                     self.config.limits.start_gate_max_video_dropped
                 );
             } else if !opens_gate {
+                // The TS segmenter drops what comes before the key frame of a
+                // new video itself, and reads the source's clock in it.
+                let passes_on =
+                    self.gate_video_only && matches!(self.config.container, Container::MpegTs);
+                let mut passed = None;
                 self.start_gate_dropped += 1;
                 if is_video_sample {
                     self.start_gate_video_dropped += 1;
@@ -1346,7 +1384,9 @@ impl ProgramSegmenter {
                         && timescale.is_some_and(|timescale| {
                             self.idr_wait.observe_dropped(&sample, timescale)
                         });
-                    if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
+                    if passes_on {
+                        passed = Some(sample);
+                    } else if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
                         self.hold_for_fallback(is_video_sample, track_id, sample);
                     }
                     if tripped {
@@ -1369,7 +1409,7 @@ impl ProgramSegmenter {
                 } else if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
                     self.hold_for_fallback(false, track_id, sample);
                 }
-                return None;
+                return passed;
             }
             self.start_gate_open = true;
             self.gate_video_only = false;
@@ -1388,7 +1428,7 @@ impl ProgramSegmenter {
         Some(sample)
     }
 
-    fn rearm_start_gate(&mut self, fmp4: bool) {
+    fn rearm_start_gate(&mut self, video_only: bool) {
         self.start_gate_open = false;
         self.start_gate_dropped = 0;
         self.start_gate_video_dropped = 0;
@@ -1396,13 +1436,10 @@ impl ProgramSegmenter {
         if let Some(gaps) = &mut self.gaps {
             gaps.restart();
         }
-        if fmp4 {
-            self.gate_video_only = true;
-        } else {
-            self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
-            self.idr_hold.clear();
-            self.idr_hold_bytes = 0;
-        }
+        self.gate_video_only = video_only;
+        self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
+        self.idr_hold.clear();
+        self.idr_hold_bytes = 0;
     }
 
     /// Start this run's media timeline where `route_handle` says `program`'s
@@ -1799,6 +1836,9 @@ impl ProgramSegmenter {
                 }
             } else if matches!(item, SampleCursorItem::Discontinuity) {
                 self.reported_break = true;
+                if let AnySegmenter::Ts(seg) = &mut self.seg {
+                    seg.leave_timeline();
+                }
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
                     program = program.get(),
@@ -2094,10 +2134,10 @@ impl ProgramSegmenter {
     /// [`Trunk::track_generation`] advancing past `self.track_generation`
     /// (issue #781).
     ///
-    /// For [`Container::MpegTs`], [`StreamingTsHlsSegmenter::add_track`]
-    /// admits new tracks into the running segmenter in place — the next
-    /// muxed segment carries them. Removals are handled by the trunk alone
-    /// (samples stop arriving for the removed track).
+    /// For [`Container::MpegTs`], the running segmenter changes its tracks in
+    /// place: [`StreamingTsHlsSegmenter::remove_track`] for each one the set
+    /// no longer has, then [`StreamingTsHlsSegmenter::add_track`] for each new
+    /// one. It is rebuilt after a gap, or when the set changes nothing in it.
     ///
     /// For [`Container::Fmp4`], [`LlHlsSegmenter`] has no `add_track` so
     /// the segmenter is rebuilt from the trunk's current track set. Rebuilding
@@ -2148,21 +2188,25 @@ impl ProgramSegmenter {
             return TrackChange::NoMuxableMedia;
         }
 
-        let mut any_admitted = false;
-        for spec in new_specs.iter().filter(|_| self.gap.is_none()) {
-            match self.seg.update_track(spec, events) {
-                Ok(transmux::UpdateTrackOutcome::Unchanged) => {}
-                Ok(transmux::UpdateTrackOutcome::Unknown) => {
-                    any_admitted |= self.seg.add_track(spec, events);
-                }
-                Ok(_) => any_admitted = true,
-                Err(_) => {
-                    any_admitted |= self.seg.add_track(spec, events);
-                }
+        let mut admitted = false;
+        if is_ts && self.gap.is_none() {
+            let audio_alone = !self.seg.has_video();
+            admitted = self.seg.retain_tracks(&new_specs);
+            for spec in &new_specs {
+                admitted |= match self.seg.update_track(spec, events) {
+                    Ok(transmux::UpdateTrackOutcome::Unchanged) => false,
+                    Ok(transmux::UpdateTrackOutcome::Unknown) | Err(_) => {
+                        self.seg.add_track(spec, events)
+                    }
+                    Ok(_) => true,
+                };
+            }
+            if admitted && self.seg.awaits_video() && (self.start_gate_open || audio_alone) {
+                self.rearm_start_gate(self.anchor.is_some());
             }
         }
 
-        if matches!(self.config.container, Container::Fmp4) || !any_admitted {
+        if !admitted {
             let mut first_segment = None;
             // Rebuild the segmenter from the trunk's current complete
             // track set. The previous segmenter's buffered samples have
@@ -2256,8 +2300,8 @@ impl ProgramSegmenter {
                     }
                 }
                 Container::MpegTs => {
-                    // TS segmenter: the rebuild path. Should only be reached
-                    // if add_track failed on every new track (unusual).
+                    // TS segmenter: the rebuild path, after a gap or when the
+                    // set changed nothing.
                     //
                     // Seeded from `self.segment_writer.next_sequence_number()`
                     // — same reasoning as `try_new`'s own Ts arm: the plain
@@ -2265,7 +2309,20 @@ impl ProgramSegmenter {
                     // cut segment `0`, which this `Trunk` (already holding
                     // segments from the *old* segmenter this rebuild is
                     // replacing) rejects as non-monotonic forever after.
+                    // The old segmenter's last segment is published first: it
+                    // takes the next number.
+                    if let AnySegmenter::Ts(old) = &mut self.seg
+                        && let Err(e) = broadcast_core::stage::Stage::finish(&mut **old)
+                    {
+                        tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
+                    }
+                    let closed = self.seg.take_ready_segments();
+                    self.publish_in_stream_order(Vec::new(), closed);
+                    let last_queued = self.last_queued_segment(trunk);
                     let mut next_seq = self.segment_writer.next_sequence_number();
+                    if let Some(last) = last_queued {
+                        next_seq = next_seq.max(SegmentSeq::new(last).saturating_next());
+                    }
                     if let Some(gap) = self.gap {
                         next_seq = next_seq.max(gap.resume_segment);
                     }
@@ -2280,21 +2337,11 @@ impl ProgramSegmenter {
                             if self.idr_fallback_active {
                                 seg.fall_back_to_any_rap();
                             }
-                            let replaced =
-                                std::mem::replace(&mut self.seg, AnySegmenter::Ts(Box::new(seg)));
-                            if let AnySegmenter::Ts(mut old) = replaced {
-                                if let Err(e) = broadcast_core::stage::Stage::finish(&mut *old) {
-                                    tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
-                                }
-                                let mut segments: Vec<ReadySegment> = Vec::new();
-                                while let Some(item) = broadcast_core::stage::Stage::poll(&mut *old)
-                                {
-                                    if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
-                                        segments.push(ReadySegment::from(*segment));
-                                    }
-                                }
-                                self.publish_in_stream_order(Vec::new(), segments);
+                            if last_queued.is_some() {
+                                seg.set_start_time(Duration::from_nanos(self.next_timeline_ns));
+                                self.mark_next_discontinuous = true;
                             }
+                            self.seg = AnySegmenter::Ts(Box::new(seg));
                             self.rearm_start_gate(false);
                             tracing::info!(
                                 "TS segmenter rebuilt with updated track set for \
