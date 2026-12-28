@@ -157,7 +157,8 @@ fn the_host_saying_closed_ends_as_closed() {
 /// failure as its one `Disconnected` event: it checks `on_data` returns and no other fact.
 #[test]
 fn a_host_that_only_reads_events_sees_every_failure() {
-    let cases: Vec<Box<dyn Fn(&mut Host) -> Vec<Event>>> = vec![
+    type Case = Box<dyn Fn(&mut Host) -> Vec<Event>>;
+    let cases: Vec<Case> = vec![
         // Unreadable.
         Box::new(|host| {
             host.client
