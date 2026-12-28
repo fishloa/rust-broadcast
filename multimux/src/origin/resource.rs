@@ -421,8 +421,9 @@ fn present_segment(
     let Some(seq) = seq else {
         return HlsBody::Resource(bytes);
     };
-    let served = hls_runtime::server::event::present_segment(trunk, seq, bytes.clone(), cache);
-    if served == bytes
+    let stored_len = bytes.len();
+    let served = hls_runtime::server::event::present_segment(trunk, seq, bytes, cache);
+    if served.len() == stored_len
         && !trunk.events_in_segment(seq).is_empty()
         && !EVENTS_WITHOUT_SEGMENT_START.swap(true, Ordering::Relaxed)
     {

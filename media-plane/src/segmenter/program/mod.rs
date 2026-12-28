@@ -2520,8 +2520,10 @@ impl ProgramSegmenter {
         // the leading track's samples, which is not the anchor plus the decode
         // time elapsed when the source's pictures are reordered (the first
         // sample's composition offset is not the segment's).
-        let start_90k = self
+        let later = self
             .segment_earliest_pts
+            .split_off(&segment.segment_seq.value().saturating_add(1));
+        let start_90k = std::mem::replace(&mut self.segment_earliest_pts, later)
             .remove(&segment.segment_seq.value())
             .or_else(|| {
                 self.anchor

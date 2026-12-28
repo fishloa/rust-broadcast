@@ -231,6 +231,8 @@ fn carrying_track(trunk: &Trunk) -> Option<transmux::TrackSpec> {
 /// segment does not parse or carries no such fragment.
 fn segment_track_timing(segment: &[u8], track: TrackId) -> Option<(u64, i64)> {
     let mut first_tfdt: Option<u64> = None;
+    // Samples that take no bytes in their `trun`: never more than the segment has bytes.
+    let mut zero_width = segment.len();
     let mut earliest: Option<i64> = None;
     for moof in isobmff::BoxIter::new(segment).filter_map(Result::ok) {
         if !moof.header.box_type.is(&isobmff::segments::MOOF) {
@@ -271,7 +273,7 @@ fn segment_track_timing(segment: &[u8], track: TrackId) -> Option<(u64, i64)> {
             let default_duration = i64::from(tfhd.default_sample_duration.unwrap_or(0));
             let mut dts = i64::try_from(base).ok()?;
             for run in runs {
-                let (next, low) = run_earliest(run, dts, default_duration)?;
+                let (next, low) = run_earliest(run, dts, default_duration, &mut zero_width)?;
                 dts = next;
                 if let Some(low) = low {
                     earliest = Some(earliest.map_or(low, |at| at.min(low)));
@@ -287,92 +289,25 @@ fn segment_track_timing(segment: &[u8], track: TrackId) -> Option<(u64, i64)> {
     ))
 }
 
-/// The decode time after the samples of one `trun`, and the earliest of their
-/// presentation times (`decode time + composition offset`), starting from
-/// `dts`. `None` when the run is malformed; `None` for the earliest time when
-/// the run states no decode time or offset to place a sample at.
-fn run_earliest(run: &[u8], dts: i64, default_duration: i64) -> Option<(i64, Option<i64>)> {
-    use isobmff::movie_fragment::{
-        TRUN_DATA_OFFSET_PRESENT, TRUN_FIRST_SAMPLE_FLAGS_PRESENT,
-        TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
-        TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
-    };
-    const WORD: usize = 4;
-    const VERSION_AT: usize = 0;
-    const FLAGS_AT: usize = 1;
-    const COUNT_AT: usize = 4;
-    const HEADER_LEN: usize = 8;
-    let version = *run.get(VERSION_AT)?;
-    let flags = u32::from_be_bytes([
-        0,
-        *run.get(FLAGS_AT)?,
-        *run.get(FLAGS_AT + 1)?,
-        *run.get(FLAGS_AT + 2)?,
-    ]);
-    let count = u32::from_be_bytes([
-        *run.get(COUNT_AT)?,
-        *run.get(COUNT_AT + 1)?,
-        *run.get(COUNT_AT + 2)?,
-        *run.get(COUNT_AT + 3)?,
-    ]);
-    let mut at = HEADER_LEN;
-    if flags & TRUN_DATA_OFFSET_PRESENT != 0 {
-        at = at.checked_add(WORD)?;
-    }
-    if flags & TRUN_FIRST_SAMPLE_FLAGS_PRESENT != 0 {
-        at = at.checked_add(WORD)?;
-    }
-    let has_duration = flags & TRUN_SAMPLE_DURATION_PRESENT != 0;
-    let has_size = flags & TRUN_SAMPLE_SIZE_PRESENT != 0;
-    let has_flags = flags & TRUN_SAMPLE_FLAGS_PRESENT != 0;
-    let has_offset = flags & TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT != 0;
-    let entry = WORD
-        * (usize::from(has_duration)
-            + usize::from(has_size)
-            + usize::from(has_flags)
-            + usize::from(has_offset));
-    if entry == 0 {
-        let step = i64::from(count).saturating_mul(default_duration);
-        return Some((dts.saturating_add(step), Some(dts)));
-    }
+/// The decode time after the samples of one `trun`, and the earliest of their presentation times
+/// (`decode time + composition offset`), starting from `dts`. `None` when the run is malformed; a run
+/// of no samples has no earliest time.
+fn run_earliest(
+    run: &[u8],
+    dts: i64,
+    default_duration: i64,
+    zero_width: &mut usize,
+) -> Option<(i64, Option<i64>)> {
+    let run =
+        isobmff::movie_fragment::TrackFragmentRunBox::parse_body_budgeted(run, zero_width).ok()?;
+    let mut at = dts;
     let mut low: Option<i64> = None;
-    let mut dts = dts;
-    for _ in 0..count {
-        let mut field = at;
-        let read_word = |at: usize| -> Option<i64> {
-            Some(i64::from(u32::from_be_bytes(
-                run.get(at..at + WORD)?.try_into().ok()?,
-            )))
-        };
-        let duration = if has_duration {
-            let v = read_word(field)?;
-            field += WORD;
-            v
-        } else {
-            default_duration
-        };
-        if has_size {
-            field += WORD;
-        }
-        if has_flags {
-            field += WORD;
-        }
-        let offset = if has_offset {
-            let bytes: [u8; WORD] = run.get(field..field + WORD)?.try_into().ok()?;
-            if version == 0 {
-                i64::from(u32::from_be_bytes(bytes))
-            } else {
-                i64::from(i32::from_be_bytes(bytes))
-            }
-        } else {
-            0
-        };
-        let presentation = dts.saturating_add(offset);
-        low = Some(low.map_or(presentation, |at| at.min(presentation)));
-        dts = dts.saturating_add(duration);
-        at += entry;
+    for sample in &run.samples {
+        let shown = at.saturating_add(sample.sample_composition_time_offset.unwrap_or(0));
+        low = Some(low.map_or(shown, |low| low.min(shown)));
+        at = at.saturating_add(sample.sample_duration.map_or(default_duration, i64::from));
     }
-    Some((dts, low))
+    Some((at, low))
 }
 
 /// `segment` as served for `seq`: the stored bytes with `seq`'s event boxes
