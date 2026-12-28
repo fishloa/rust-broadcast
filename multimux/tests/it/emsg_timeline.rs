@@ -662,7 +662,13 @@ async fn a_cue_with_composition_offsets_of_one_to_four_frames_lands_on_its_pictu
 async fn a_cue_with_negative_composition_offsets_lands_on_its_picture() {
     let (spec, samples) = source();
     const FRAME: i64 = 3_600;
-    let offsets = with_composition_offsets(&samples, |i| -FRAME * (i as i64 % 4));
+    let offsets = with_composition_offsets(&samples, |i| {
+        if i == 0 {
+            FRAME
+        } else {
+            -FRAME * (i as i64 % 4)
+        }
+    });
     let negative = offsets
         .iter()
         .position(|s| pts_of(s) < dts_of(s))
