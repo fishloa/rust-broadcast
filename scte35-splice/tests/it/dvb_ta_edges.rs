@@ -265,7 +265,7 @@ fn stream_event_payload_carousel_reference_round_trips() {
     #[rustfmt::skip]
     let expected: [u8; 7] = [
         0x01,
-        0xF0,
+        0x10,
         0x00,
         0x03, b'o', b'b', b'j',
     ];
@@ -289,7 +289,7 @@ fn stream_event_payload_temi_and_private_data_round_trip() {
     #[rustfmt::skip]
     let expected: [u8; 17] = [
         0x04,
-        0xF2, 0x11, 0x22, 0xAA,
+        0x12, 0x11, 0x22, 0xAA,
         0x07, 0x43, 0x55, 0x45, 0x49, 0x01, 0x02, 0x03,
         0x03, b'o', b'b', b'j',
     ];
@@ -313,7 +313,7 @@ fn stream_event_payload_inline_section_round_trips() {
         carriage: Scte35Carriage::Inline(SpliceInfoSection::parse(&section).unwrap()),
     };
     let bytes = payload.try_to_bytes().unwrap();
-    assert_eq!(&bytes[..4], &[0x03, 0xE1, 0xB0, 0xB1]);
+    assert_eq!(&bytes[..4], &[0x03, 0x01, 0xB0, 0xB1]);
     assert_eq!(bytes[4], 0x00, "private_data_length");
     assert_eq!(&bytes[5..], &section[..]);
     let parsed = StreamEventPayload::parse(&bytes).unwrap();
@@ -487,7 +487,7 @@ fn a_four_byte_specifier_with_no_private_bytes_is_valid() {
     };
     #[rustfmt::skip]
     let expected: [u8; 8] = [
-        0x01, 0xF0,
+        0x01, 0x10,
         0x04, 0x43, 0x55, 0x45, 0x49,
         0x00,
     ];
@@ -560,4 +560,13 @@ fn a_dvb_data_region_filling_the_buffer_needs_the_private_data_length() {
             )
         ))
     );
+}
+
+/// ETSI TS 103 752-1 §6.3.1: the `reserved_zero_future_use` bits are 0; ones in them are read
+/// and not written back.
+#[test]
+fn the_reserved_bits_of_a_stream_event_payload_are_written_as_zero() {
+    let ones = [1, 0xF0, 0x00, 1, b'o'];
+    let payload = StreamEventPayload::parse(&ones).unwrap();
+    assert_eq!(payload.try_to_bytes().unwrap(), [1, 0x10, 0x00, 1, b'o']);
 }

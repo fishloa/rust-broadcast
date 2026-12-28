@@ -36,7 +36,6 @@ const TEMI_FIELDS_LEN: usize = 2;
 const EVENT_TYPE_SHIFT: u32 = 4;
 const EVENT_TYPE_MASK: u8 = 0x01;
 const TIMELINE_TYPE_BITS: u32 = 4;
-const RESERVED_BITS: u8 = 0xE0;
 const PRIVATE_DATA_SPECIFIER_LEN: usize = core::mem::size_of::<u32>();
 
 /// `event_type` value for inline carriage (`SCTE_35_section()` follows).
@@ -355,9 +354,8 @@ impl Serialize for StreamEventPayload<'_> {
                 ),
             ));
         }
-        // reserved(3)=1, event_type(1), timeline_type(4).
-        buf[FLAGS_OFFSET] =
-            RESERVED_BITS | (self.carriage.event_type() << EVENT_TYPE_SHIFT) | timeline_bits;
+        // reserved_zero_future_use(3), all 0, event_type(1), timeline_type(4).
+        buf[FLAGS_OFFSET] = (self.carriage.event_type() << EVENT_TYPE_SHIFT) | timeline_bits;
         let mut pos = HEADER_LEN;
         if let Some((tag, id)) = self.temi {
             buf[pos] = tag;
@@ -448,8 +446,8 @@ mod tests {
         let bytes = payload.try_to_bytes().unwrap();
         // DVB_data_length = 1 (just the flags byte, no temi).
         assert_eq!(bytes[0], 1);
-        // flags: reserved 0xE0 | event_type 0 | timeline 0x1 = 0xE1.
-        assert_eq!(bytes[1], 0xE1);
+        // flags: reserved 0 | event_type 0 | timeline 0x1.
+        assert_eq!(bytes[1], 0x01);
         // private_data_length = 0.
         assert_eq!(bytes[2], 0);
         // then the section (table_id 0xFC).
@@ -477,8 +475,8 @@ mod tests {
         let bytes = payload.try_to_bytes().unwrap();
         // DVB_data_length = 1 + 2 (temi) = 3.
         assert_eq!(bytes[0], 3);
-        // flags: 0xE0 | timeline 0x2 = 0xE2.
-        assert_eq!(bytes[1], 0xE2);
+        // flags: reserved 0 | event_type 0 | timeline 0x2.
+        assert_eq!(bytes[1], 0x02);
         assert_eq!(bytes[2], 0x07); // temi_component_tag
         assert_eq!(bytes[3], 0x10); // temi_timeline_id
         // private_data_length = 4 + 2 = 6.
@@ -501,8 +499,8 @@ mod tests {
             carriage: Scte35Carriage::CarouselObject(name),
         };
         let bytes = payload.try_to_bytes().unwrap();
-        // flags: event_type 1 -> 0xE0 | 0x10 = 0xF0.
-        assert_eq!(bytes[1], 0xF0);
+        // flags: reserved 0 | event_type 1 | timeline 0.
+        assert_eq!(bytes[1], 0x10);
         // private_data_length = 0; then name_len, then name.
         assert_eq!(bytes[2], 0);
         assert_eq!(bytes[3] as usize, name.len());

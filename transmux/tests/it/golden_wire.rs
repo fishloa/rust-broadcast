@@ -74,7 +74,7 @@ fn hls_iv_text_matches_golden() {
         let tag = key.to_tag_line().unwrap();
         let rendered = format!(
             "0x{}",
-            broadcast_common::hex::hex_encode(&key.iv.expect("the key carries the IV"))
+            broadcast_common::hex::hex_encode_upper(&key.iv.expect("the key carries the IV"))
         );
         assert!(
             tag.ends_with(&rendered),

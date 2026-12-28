@@ -335,6 +335,8 @@ fn client_run(bytes: &[u8], cuts: &[usize], small: bool) -> Vec<String> {
         from = to;
         for event in outcome.events {
             lines.push(match event {
+                // The loops this was recorded from dropped the server's requests.
+                ClientEvent::ServerRequest { .. } => continue,
                 ClientEvent::Damage(d) => {
                     let range = d.location().byte_range();
                     format!(

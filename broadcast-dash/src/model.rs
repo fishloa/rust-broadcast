@@ -189,6 +189,12 @@ pub struct Descriptor {
     /// The `SupVideoInfo` child of a supplementary video descriptor
     /// (5.8.5.16).
     pub sup_video_info: Option<SupVideoInfo>,
+    /// `@timescale` on an `InbandEventStream` (5.10.3, `EventStreamType`):
+    /// ticks per second of its Events. `None` when absent.
+    pub timescale: Option<Timescale>,
+    /// `@presentationTimeOffset` on an `InbandEventStream` (5.10.3,
+    /// `EventStreamType`), in the timescale. `None` when absent.
+    pub presentation_time_offset: Option<u64>,
 }
 
 /// `up:UrlQueryInfo` (Annex I.2).

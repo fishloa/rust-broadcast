@@ -41,7 +41,9 @@ const ITERATIONS: usize = 6;
 /// (12 retransmissions = ~3 s) can be eaten entirely by the time it takes to
 /// spawn the external `srt-live-transmit` process under heavy machine load.
 fn patient_config() -> HandshakeConfig {
-    crate::handshake_config().with_max_retries(60)
+    crate::handshake_config()
+        .with_max_retries(60)
+        .with_stream_id(Some("live/camera-1".into()))
 }
 
 fn patient_receiving_config() -> HandshakeConfig {

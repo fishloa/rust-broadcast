@@ -9,7 +9,8 @@ pub struct Bye {
     /// Optional textual reason for leaving.
     pub reason: Option<String>,
     /// The trailing `P` (padding) octets, `None` when the packet carries none
-    /// (RFC 3550 §6.6).
+    /// (RFC 3550 §6.6). The null octets that fill the word after a reason are
+    /// separate from it and are not listed here.
     pub padding: Option<RtcpPadding>,
 }
 
@@ -20,6 +21,10 @@ impl Bye {
             Some(r) => 1 + r.len(),
             None => 0,
         }
+    }
+
+    fn padding_len(&self) -> usize {
+        self.padding.as_ref().map_or(0, |p| p.octets().len())
     }
 }
 
@@ -88,12 +93,8 @@ impl Serialize for Bye {
         let raw = RTCP_HEADER_LEN
             + self.sources.len() * WORD_LEN
             + self.reason_unpadded_len()
-            + self.padding.as_ref().map_or(0, |p| p.octets().len());
-        if self.padding.is_some() {
-            raw
-        } else {
-            raw.div_ceil(WORD_LEN) * WORD_LEN
-        }
+            + self.padding_len();
+        raw.next_multiple_of(WORD_LEN)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -138,9 +139,8 @@ impl Serialize for Bye {
             buf[off] = r.len() as u8;
             off += 1;
             buf[off..off + r.len()].copy_from_slice(r.as_bytes());
-            off += r.len();
         }
-        write_padding_tail(buf, off, &self.padding);
+        write_padding_tail(buf, len - self.padding_len(), &self.padding);
         Ok(len)
     }
 }

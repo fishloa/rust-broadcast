@@ -627,6 +627,9 @@ pub struct LinkCounts {
     /// Refresh keys that reached their switchover point unconfirmed by the peer, so the old key
     /// stayed in use.
     pub key_refresh_unconfirmed: u64,
+    /// Sent packets this side gave up on because they were not acknowledged before they were too
+    /// late to be played (§4.6).
+    pub send_dropped: u64,
 }
 
 /// Which count-based causes a link has already reported.
@@ -641,13 +644,40 @@ impl DamageOnce {
     }
 }
 
-/// One queued outbound DATA datagram. `retransmit` names the sequence number when the datagram is
-/// a retransmission, so the sender's "already queued" mark is cleared when it leaves the queue
-/// (#2819).
+/// One queued outbound DATA datagram and its sequence number.
 #[derive(Debug)]
 struct OutboundData {
+    seq: u32,
     bytes: Vec<u8>,
-    retransmit: Option<u32>,
+}
+
+/// The recommended `TLPKTDROP_THRESHOLD`, 1.25 times the latency (§4.6), as a ratio.
+const TLPKTDROP_LATENCY_NUM: u32 = 5;
+const TLPKTDROP_LATENCY_DEN: u32 = 4;
+/// "The SRT sender keeps packets for at least 1 second" (§4.6).
+const MIN_SENDER_DROP_THRESHOLD: Duration = Duration::from_secs(1);
+
+/// The sending side of Too-Late Packet Drop (§4.6).
+#[derive(Debug, Clone, Copy)]
+struct TooLate {
+    /// Age past which a retransmission no longer goes before new data: the receiver will have
+    /// played on by the time it arrives.
+    yields_after: Duration,
+    /// Age past which a sent packet is dropped.
+    dropped_after: Duration,
+}
+
+impl TooLate {
+    fn for_latency(latency: Duration) -> Self {
+        let threshold = latency
+            .saturating_mul(TLPKTDROP_LATENCY_NUM)
+            .checked_div(TLPKTDROP_LATENCY_DEN)
+            .unwrap_or(Duration::MAX);
+        Self {
+            yields_after: threshold,
+            dropped_after: threshold.max(MIN_SENDER_DROP_THRESHOLD),
+        }
+    }
 }
 
 type SekSlot = Option<(Zeroizing<Vec<u8>>, [u8; crate::crypto::SALT_LEN])>;
@@ -769,7 +799,12 @@ pub struct Link {
     livecc: LiveCC,
     staged: BTreeMap<u32, Payload>,
     outbound_control: Vec<Vec<u8>>,
+    /// Retransmissions, sent before anything in `outbound_data` (§4.8.2).
+    outbound_retransmits: VecDeque<OutboundData>,
+    /// First transmissions, in sequence order.
     outbound_data: VecDeque<OutboundData>,
+    /// `None` without Too-Late Packet Drop: then every retransmission is waited for.
+    too_late: Option<TooLate>,
     next_message_number: u32,
     next_send_seq: u32,
     last_rx_us: u64,
@@ -848,7 +883,13 @@ impl Link {
             livecc: LiveCC::new(params.max_bw),
             staged: BTreeMap::new(),
             outbound_control: Vec::new(),
+            outbound_retransmits: VecDeque::new(),
             outbound_data: VecDeque::new(),
+            too_late: setup
+                .params
+                .flags
+                .tlpktdrop()
+                .then(|| TooLate::for_latency(setup.params.latency)),
             next_message_number: 1,
             next_send_seq: params.initial_seq_number,
             last_rx_us: now_us,
@@ -926,10 +967,52 @@ impl Link {
         if self.peer_left() {
             return false;
         }
+        !self.send_window_full()
+    }
+
+    fn send_window_full(&self) -> bool {
         let window = usize::try_from(self.max_flow_window)
             .unwrap_or(usize::MAX)
             .max(1);
-        self.sender.buffered_count() < window
+        self.sender.buffered_count() >= window
+    }
+
+    fn first_unsent(&self) -> Option<u32> {
+        self.outbound_data.front().map(|data| data.seq)
+    }
+
+    fn no_data_queued(&self) -> bool {
+        self.data_queued() == 0
+    }
+
+    fn data_queued(&self) -> usize {
+        self.outbound_retransmits.len() + self.outbound_data.len() + self.sender.overdue_count()
+    }
+
+    /// The submission time of a packet that is `age` old at `now_us`, if the link is that old.
+    fn submitted_before(&self, now_us: u64, age: Duration) -> Option<Instant> {
+        self.elapsed(now_us)
+            .as_micros()
+            .checked_sub(micros(age))
+            .map(Instant::from_micros)
+    }
+
+    /// Too-Late Packet Drop on the sending side (§4.6): what was sent longer ago than the
+    /// threshold can no longer be played, so its room goes to newer packets. Run when a newer
+    /// packet comes or the window has no room for one, never for the last packets of a stream.
+    fn drop_too_late_sent(&mut self, now_us: u64) {
+        let Some(cutoff) = self.too_late.and_then(|too_late| {
+            // What cannot have been acknowledged yet is not given up on.
+            let age = too_late.dropped_after.max(self.sender.ack_wait());
+            self.submitted_before(now_us, age)
+        }) else {
+            return;
+        };
+        let dropped = self.sender.drop_too_late(cutoff, self.first_unsent());
+        self.counts.send_dropped = self
+            .counts
+            .send_dropped
+            .saturating_add(u64::try_from(dropped).unwrap_or(u64::MAX));
     }
 
     /// The link's own clock: `now` since the connection started.
@@ -992,7 +1075,7 @@ impl Link {
     /// How many DATA and control datagrams are still queued for the wire.
     #[must_use]
     pub fn queued_len(&self) -> usize {
-        self.outbound_data.len() + self.outbound_control.len()
+        self.data_queued() + self.outbound_control.len()
     }
 
     /// How many sent DATA packets are still unacknowledged. A closing sender drains these before
@@ -1238,7 +1321,7 @@ impl Link {
         if let Some(t) = self.sender.next_deadline() {
             at = fold(at, span(self.epoch_us, t.as_micros()));
         }
-        if self.outbound_control.is_empty() && self.outbound_data.is_empty() {
+        if self.outbound_control.is_empty() && self.no_data_queued() {
             at = fold(
                 at,
                 span(self.last_tx_us, micros(self.timers.cadence.keepalive)),
@@ -1248,7 +1331,7 @@ impl Link {
         if let Some(pending) = &self.km_pending {
             at = fold(at, pending.resend_at_us);
         }
-        if !self.outbound_data.is_empty() {
+        if !self.no_data_queued() {
             at = fold(at, self.next_data_send_at_us);
         }
         // Never a deadline already past, and never a spin: the same 1 ms floor every hosted
@@ -1260,7 +1343,7 @@ impl Link {
     /// when the queue is empty or its slot has already arrived.
     #[must_use]
     pub fn next_paced_send_wait(&self, now: Instant) -> Option<Duration> {
-        if self.outbound_data.is_empty() {
+        if self.no_data_queued() {
             return None;
         }
         let deadline = self.next_data_send_at_us?;
@@ -1308,8 +1391,9 @@ impl Link {
 
         // The counters are kept within their wire widths, so framing them cannot fail; if it ever
         // did, the payload is dropped, not the link.
+        let seq = self.next_send_seq;
         let Ok(bytes) = self.sender.on_data_keyed(
-            self.next_send_seq,
+            seq,
             self.next_message_number,
             payload,
             key_flag,
@@ -1319,10 +1403,8 @@ impl Link {
         };
         self.next_send_seq = seq_next(self.next_send_seq);
         self.next_message_number = next_message_number(self.next_message_number);
-        self.outbound_data.push_back(OutboundData {
-            bytes,
-            retransmit: None,
-        });
+        self.outbound_data.push_back(OutboundData { seq, bytes });
+        self.drop_too_late_sent(now_us);
     }
 
     /// Take the datagrams queued for the peer since the last call, in send order: first
@@ -1332,11 +1414,39 @@ impl Link {
     #[must_use]
     pub fn take_sent(&mut self) -> Vec<Vec<u8>> {
         let mut sent = core::mem::take(&mut self.outbound_control);
-        sent.reserve(self.outbound_data.len());
-        while let Some(datagram) = self.outbound_data.pop_front() {
-            sent.push(datagram.bytes);
+        sent.reserve(self.data_queued());
+        while let Some(bytes) = self.next_data(None) {
+            sent.push(bytes);
         }
         sent
+    }
+
+    /// The next DATA datagram for the wire: a retransmission before any first transmission
+    /// (§4.8.2), unless it would arrive too late to be played or no NAK asks for it.
+    fn next_data(&mut self, now_us: Option<u64>) -> Option<Vec<u8>> {
+        let late_before = now_us.and_then(|now_us| self.late_before(now_us));
+        while let Some(data) = self.outbound_retransmits.pop_front() {
+            let Some(submitted_at) = self.sender.submitted_at(data.seq) else {
+                continue;
+            };
+            if late_before.is_some_and(|cutoff| submitted_at < cutoff) {
+                self.sender.defer(data.seq);
+                continue;
+            }
+            self.sender.on_retransmit_sent(data.seq);
+            return Some(data.bytes);
+        }
+        if let Some(data) = self.outbound_data.pop_front() {
+            return Some(data.bytes);
+        }
+        let now = now_us.map(|now_us| self.elapsed(now_us));
+        self.sender.next_overdue(now)
+    }
+
+    /// Packets submitted before this instant come too late to be played (§4.6).
+    fn late_before(&self, now_us: u64) -> Option<Instant> {
+        self.too_late
+            .and_then(|too_late| self.submitted_before(now_us, too_late.yields_after))
     }
 
     /// Process one datagram from the peer at `now`, returning what it delivered.
@@ -1501,8 +1611,7 @@ impl Link {
                     self.outbound_control.push(ackack_bytes);
                 }
             }
-            // Record the reported loss; the next timer pass drains the retransmit queue —
-            // retransmits are queued ahead of any new first-time data (rules 5, 15, 16).
+            // Record the reported loss; the next timer pass drains the loss list.
             ControlPacket::Nak(nak) => self.sender.on_nak(nak),
             ControlPacket::AckAck(ackack) => self.receiver.on_ackack(ackack, now),
             ControlPacket::DropReq(d) => self.handle_dropreq(d, now, batch),
@@ -1532,6 +1641,7 @@ impl Link {
     /// closed (`private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt` §4.3).
     fn drain(&mut self, now_us: u64, batch: &mut Batch) {
         self.outbound_control.clear();
+        self.outbound_retransmits.clear();
         self.outbound_data.clear();
         let due = self.tsbpd.tick(self.elapsed(now_us));
         self.release(&due, batch);
@@ -1678,21 +1788,22 @@ impl Link {
         }
 
         // Retransmitted DATA packets first (rules 5, 15, 16, 18): they drain the NAK-populated
-        // loss list and are queued before any first-time data, reproducing the sans-IO engine's
-        // "loss list before first transmission" priority.
+        // loss list into a queue of their own, which `next_data` empties before any first-time data.
+        if self.send_window_full() {
+            self.drop_too_late_sent(now_us);
+        }
         let queue_cap = usize::try_from(self.max_flow_window).unwrap_or(usize::MAX);
-        for (seq, bytes) in self.sender.tick(now) {
+        let (first_unsent, late_before) = (self.first_unsent(), self.late_before(now_us));
+        for (seq, bytes) in self.sender.tick_reported(now, first_unsent, late_before) {
             self.livecc.on_data_packet(
                 u64::try_from(bytes.len().saturating_sub(SRT_HEADER_LEN)).unwrap_or(u64::MAX),
             );
             // Retransmissions are capped at the negotiated flow window: a NAK naming the whole
             // send buffer must not turn into an unbounded queue (#2819). A dropped retransmission
             // stays in the sender's loss list and is offered again by a later tick.
-            if self.outbound_data.len() < queue_cap {
-                self.outbound_data.push_back(OutboundData {
-                    bytes,
-                    retransmit: Some(seq),
-                });
+            if self.outbound_retransmits.len() + self.outbound_data.len() < queue_cap {
+                self.outbound_retransmits
+                    .push_back(OutboundData { seq, bytes });
             } else {
                 self.sender.on_retransmit_dropped(seq);
             }
@@ -1702,7 +1813,7 @@ impl Link {
         // peer's own idle timeout ends it. Judged before this pass's ACK/NAK are queued: it asks
         // whether anything has gone out for a second, not whether something is about to.
         if self.outbound_control.is_empty()
-            && self.outbound_data.is_empty()
+            && self.no_data_queued()
             && now_us.saturating_sub(self.last_tx_us) >= micros(self.timers.cadence.keepalive)
         {
             self.queue_keepalive(now_us);
@@ -1746,18 +1857,15 @@ impl Link {
         let mut count = self.outbound_control.len();
         sent.append(&mut self.outbound_control);
         let mut paced = 0;
-        while !self.outbound_data.is_empty() && paced < self.pacing_burst_packets {
+        while !self.no_data_queued() && paced < self.pacing_burst_packets {
             if let Some(deadline) = self.next_data_send_at_us
                 && now_us < deadline
             {
                 break;
             }
-            let Some(datagram) = self.outbound_data.pop_front() else {
+            let Some(bytes) = self.next_data(Some(now_us)) else {
                 break;
             };
-            if let Some(seq) = datagram.retransmit {
-                self.sender.on_retransmit_sent(seq);
-            }
             let period = micros(self.livecc.on_ack_received());
             let floor =
                 now_us.saturating_sub(period.saturating_mul(self.pacing_burst_packets as u64));
@@ -1765,11 +1873,11 @@ impl Link {
             self.next_data_send_at_us = base.checked_add(period);
             paced += 1;
             count += 1;
-            sent.push(datagram.bytes);
+            sent.push(bytes);
         }
         // An idle connection owes nothing: drop an expired slot so the next backlog starts at
         // "now" instead of replaying the idle gap as credit.
-        if self.outbound_data.is_empty() {
+        if self.no_data_queued() {
             self.next_data_send_at_us = self.next_data_send_at_us.filter(|&t| t > now_us);
         }
         if count > 0 {
@@ -3242,6 +3350,9 @@ mod link_key_tests {
 
 #[cfg(test)]
 mod retransmit_tests;
+
+#[cfg(test)]
+mod loss_tests;
 
 #[cfg(test)]
 mod key_lifetime_tests;

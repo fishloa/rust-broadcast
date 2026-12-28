@@ -358,17 +358,25 @@ impl DanglingLine {
 /// Put a dangling line back among the pending pre-tags where it stood on the
 /// wire (after the parts that preceded it), so a render reproduces it in the
 /// same place. `other` is a second dangling line recorded earlier; its
-/// position moves when this line lands before it.
+/// position moves when this line lands before it. `map_line_at` is the place
+/// of a pending `#EXT-X-MAP` line among the same pre-tags, which moves with
+/// them.
 pub(super) fn place_dangling_line(
     pre_tags: &mut Vec<String>,
     trailing: &mut Vec<OpenTag>,
     dangling: &DanglingLine,
     other: Option<&mut DanglingLine>,
+    map_line_at: &mut Option<usize>,
 ) {
     let at = dangling.at;
     pre_tags.insert(at, dangling.line.clone());
     for tag in trailing.iter_mut().filter(|tag| tag.pre_tag_index >= at) {
         tag.pre_tag_index += 1;
+    }
+    if let Some(index) = map_line_at.as_mut()
+        && *index >= at
+    {
+        *index += 1;
     }
     if dangling.parts_before > 0 {
         let position = trailing
@@ -453,6 +461,9 @@ pub(super) const CONTROL_MAX_C1: u32 = 0x9F;
 
 /// Hold-back floor as a multiple of `PART-TARGET` (RFC 8216bis §6.2.4).
 pub(super) const HOLD_BACK_PART_TARGETS: f64 = 3.0;
+/// The smallest legal `PART-HOLD-BACK`, in Part Target Durations (RFC 8216bis
+/// §4.4.3.8).
+pub(super) const MIN_HOLD_BACK_PART_TARGETS: f64 = 2.0;
 
 /// Fractional digits in a millihertz value: 1000 mHz per Hz.
 pub(super) const MILLIHERTZ_PER_HZ_DECIMAL: u32 = 1000;
@@ -499,6 +510,19 @@ pub(super) fn validate_quoted_string(value: &str, what: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// Reject a value that would end its line: an `#EXTINF` title is plain text to
+/// the end of the line (RFC 8216 §4.3.2.1), so a `"` in it is fine.
+pub(super) fn validate_line(value: &str, what: &str) -> Result<()> {
+    match value.chars().find(|c| matches!(c, '\r' | '\n')) {
+        Some(bad) => Err(Error::InvalidQuotedString {
+            what: what.to_string(),
+            bad_char: bad,
+            value: value.to_string(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The opaque playlist-level tag lines that [`MediaPlaylist::iframes_only`]
@@ -657,9 +681,11 @@ pub(super) fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Resu
     })
 }
 
-/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
+/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal
+/// (RFC 8216bis §4.2: a hexadecimal-sequence is `0x` and digits of `[0-9]`
+/// and `[A-F]`).
 pub(super) fn render_iv(iv: &[u8; KEY_MATERIAL_LEN]) -> String {
-    format!("0x{}", hex_encode(iv))
+    format!("0x{}", broadcast_common::hex::hex_encode_upper(iv))
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).
@@ -670,7 +696,10 @@ pub(super) fn push_session_key_line(s: &mut String, sk: &SessionKey) -> Result<(
         s.push_str(&format!(",URI=\"{uri}\""));
     }
     if let Some(iv) = &sk.iv {
-        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
+        s.push_str(&format!(
+            ",IV=0x{}",
+            broadcast_common::hex::hex_encode_upper(iv)
+        ));
     }
     if let Some(kf) = &sk.keyformat {
         validate_quoted_string(kf, "EXT-X-SESSION-KEY KEYFORMAT")?;
@@ -1903,6 +1932,7 @@ pub struct TolerantMasterPlaylist {
     media: Vec<SourceMeta>,
     variants: Vec<SourceMeta>,
     iframe_variants: Vec<SourceMeta>,
+    diagnostics: Vec<ParseDiagnostic>,
 }
 
 impl TolerantMasterPlaylist {
@@ -1911,13 +1941,23 @@ impl TolerantMasterPlaylist {
         media: Vec<SourceMeta>,
         variants: Vec<SourceMeta>,
         iframe_variants: Vec<SourceMeta>,
+        diagnostics: Vec<ParseDiagnostic>,
     ) -> Self {
         Self {
             playlist,
             media,
             variants,
             iframe_variants,
+            diagnostics,
         }
+    }
+
+    /// Defects of the text that were tolerated (a second `#EXT-X-VERSION`,
+    /// RFC 8216bis §4.4.1.2, reported as
+    /// [`ParseDiagnosticKind::DuplicateVersion`]).
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ParseDiagnostic] {
+        &self.diagnostics
     }
 
     /// The typed model.

@@ -1,25 +1,19 @@
 //! Legal-duplicate transport-stream-packet detection — ITU-T H.222.0
 //! (08/2023) / ISO/IEC 13818-1 §2.4.3.3.
 //!
-//! Cited via `private/specs-verified/mpeg/mpeg-ts/` (§2.4.3.3 — duplicate
-//! packets). Rec. ITU-T H.222.0 (08/2023) §2.4.3.3 (PDF p. 48) allows a
-//! duplicate only as a pair of consecutive packets on one PID: the copy keeps
-//! the original's continuity_counter and both have an adaptation_field_control
-//! of '01' or '11', it repeats every byte of the original except that the
-//! PCR fields, when present, carry a valid encoded value.
+//! The clause (`private/specs-verified/mpeg/mpeg-ts/`, PDF p. 48) sets three
+//! independent conditions:
 //!
-//! Three independent properties fall out of that rule:
-//!
-//! 1. **"each byte of the original packet"**, with the PCR fields the
-//!    *sole* exception — a payload-only comparison is too lenient. A packet
-//!    differing in, say, `splice_countdown` or OPCR is NOT a legal
-//!    duplicate. [`is_legal_duplicate_pair`] implements exactly this byte
-//!    comparison.
-//! 2. **`adaptation_field_control` must be `01` or `11`** — a byte-identical
-//!    repeat of a non-payload-bearing packet (`00`/`10`) is not a "duplicate"
-//!    in the spec's sense at all.
-//! 3. **"two, and only two"** — a third consecutive repeat is an error
-//!    regardless of byte-identity. This is necessarily stateful (a pairwise
+//! 1. Every byte of the packet is repeated. Only the PCR may differ, because it
+//!    states when each copy was sent. A comparison of the payload alone is too
+//!    lenient: a packet that differs in, say, `splice_countdown` or OPCR is NOT
+//!    a legal duplicate. [`is_legal_duplicate_pair`] is this byte comparison.
+//! 2. The packet has a payload (`adaptation_field_control` is `01` or `11`), so
+//!    its `continuity_counter` would otherwise have moved on. A byte-identical
+//!    repeat of a packet without one (`00`/`10`) is not a duplicate in this
+//!    sense at all.
+//! 3. A packet is repeated once at most, and at once: a third copy in a row is
+//!    an error whatever its bytes. This is necessarily stateful (a pairwise
 //!    comparison alone cannot see the run length), so it is exposed via
 //!    [`check_duplicate`], which takes whether the *previous* transition in
 //!    the run already consumed the one legal repeat.
@@ -67,15 +61,15 @@ fn pcr_field_range(pkt: &[u8]) -> Option<core::ops::Range<usize>> {
     }
 }
 
-/// Whether `curr` is a legal §2.4.3.3 duplicate of `prev`, ignoring the
-/// "two, and only two" cardinality rule (see [`check_duplicate`] for that).
+/// Whether `curr` is a legal §2.4.3.3 duplicate of `prev`, without
+/// asking whether it is the first repeat (see [`check_duplicate`] for that).
 ///
 /// `prev`/`curr` are raw TS-packet bytes — any equal length of at least 4
 /// bytes (the usual case is the fixed 188-byte packet, but this makes no
 /// assumption about total packet size). Differing lengths are never a
 /// duplicate.
 ///
-/// A duplicate requires, per the spec text quoted at the module level:
+/// A duplicate requires, as the module documentation says:
 /// - `curr`'s `adaptation_field_control` indicates a payload (`01` or
 ///   `11`) — checking only `curr` is sufficient because the byte-for-byte
 ///   comparison below (which includes byte 3, the AFC/CC byte) forces
@@ -120,9 +114,8 @@ pub enum DuplicateVerdict {
     Legal,
     /// `curr` is byte-identical (PCR excepted) to `prev`, but the caller
     /// signalled that the *previous* transition already consumed the one
-    /// legal repeat (`dup_already_used == true`). Per "two, and only two
-    /// consecutive" packets, a third consecutive repeat is itself a
-    /// continuity fault.
+    /// legal repeat (`dup_already_used == true`): a third copy in a row is
+    /// itself a continuity fault.
     IllegalThirdRepeat,
 }
 
@@ -139,8 +132,8 @@ impl DuplicateVerdict {
 
 broadcast_core::impl_spec_display!(DuplicateVerdict);
 
-/// Check whether `curr` is a legal duplicate of `prev`, folding in the
-/// "two, and only two" cardinality rule via `dup_already_used`: the
+/// Check whether `curr` is a legal duplicate of `prev`, including
+/// that a packet is repeated once at most, via `dup_already_used`: the
 /// caller's record of whether the *previous* packet on this PID was
 /// already accepted as the one legal repeat of ITS predecessor.
 ///

@@ -66,6 +66,7 @@ pub const FU_END_MASK: u8 = 0x40;
 pub const STAP_A_SIZE_LEN: usize = 2;
 /// The FU indicator and FU header that lead every FU-A payload.
 pub const FU_A_HEADER_LEN: usize = 2;
+const MIN_FRAGMENTS: usize = 2;
 
 /// The SDP `a=fmtp` value of an H.264 `packetization-mode=1` stream (RFC 6184
 /// §8.1): the payload type, then `packetization-mode`, `profile-level-id` (six
@@ -134,6 +135,11 @@ pub struct FuAFragment {
 /// Split one NAL into FU-A fragments of at most `budget` body bytes each
 /// (RFC 6184 §5.8).
 ///
+/// There are always at least two: the start and the end bit must not be set
+/// in the same FU header, so a NAL that fits one fragment is cut in half (the
+/// second half of a lone NAL header is empty, which §5.8 allows). Send such a
+/// NAL as a single NAL unit packet instead.
+///
 /// # Errors
 ///
 /// [`Error::InvalidValue`] for an empty NAL or a zero `budget`.
@@ -154,7 +160,12 @@ pub fn fu_a(nal: &[u8], budget: usize) -> Result<Vec<FuAFragment>> {
     }
     let indicator = (nal_octet & NAL_FNRI_MASK) | NAL_TYPE_FU_A;
     let nal_type = nal_octet & NAL_TYPE_MASK;
-    let chunks = super::chunks(nal.len() - 1, budget);
+    let body_len = nal.len() - 1;
+    let mut chunks = super::chunks(body_len, budget);
+    if chunks.len() == 1 {
+        let first_len = body_len.div_ceil(MIN_FRAGMENTS);
+        chunks = alloc::vec![0..first_len, first_len..body_len];
+    }
     let count = chunks.len();
     Ok(chunks
         .into_iter()

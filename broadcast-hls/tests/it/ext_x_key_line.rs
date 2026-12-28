@@ -148,3 +148,34 @@ fn injection_is_rejected_not_rendered() {
         Err(Error::InvalidAttrValue { .. })
     ));
 }
+
+#[test]
+fn session_key_iv_and_cenc_keyid_are_written_in_uppercase_hex() {
+    let master = broadcast_hls::MasterPlaylist::parse(
+        "#EXTM3U\n\
+         #EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"k\",IV=0x0A0000000000000000000000000000FF\n\
+         #EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n",
+        &crate::support::limits(),
+    )
+    .unwrap();
+    let rendered = master.to_m3u8().unwrap();
+    assert!(
+        rendered.contains("IV=0x0A0000000000000000000000000000FF"),
+        "{rendered}"
+    );
+    let mixed = broadcast_hls::cenc_ext_x_key(
+        broadcast_core::cenc::CencScheme::Cbcs,
+        &TEST_KID_MIXED,
+        "https://k",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        mixed.ends_with("KEYID=0x0123456789ABCDEF0123456789ABCDEF"),
+        "{mixed}"
+    );
+}
+
+const TEST_KID_MIXED: [u8; 16] = [
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+];

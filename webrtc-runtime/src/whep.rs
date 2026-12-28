@@ -12,6 +12,8 @@ pub mod viewer;
 /// Content types used in WHEP signalling.
 pub use crate::session::content_type;
 
+pub use crate::http_util::check_offer_content_type;
+
 /// HTTP status codes specific to WHEP (superset of WHIP).
 pub mod status {
     /// Resource created; the SDP offer/answer is in the response body.

@@ -278,9 +278,8 @@ fn skip_yes_keeps_dateranges_v2_drops_them() {
                 "v2 should keep only the inside daterange: {rendered}"
             );
             assert!(
-                rendered.contains(
-                    "#EXT-X-SKIP:SKIPPED-SEGMENTS=2,RECENTLY-REMOVED-DATERANGES=\"2002\""
-                ),
+                rendered
+                    .contains("#EXT-X-SKIP:SKIPPED-SEGMENTS=2,RECENTLY-REMOVED-DATERANGES=\"\"\n"),
                 "v2 skip line: {rendered}"
             );
         } else {
