@@ -27,6 +27,24 @@ pub(crate) fn deadline(now: Instant, span: Duration) -> Option<Instant> {
     now.checked_add(Duration::from_micros(u64::try_from(micros).ok()?))
 }
 
+/// The largest body each kind of fetch may carry: a manifest, a media segment and a key.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BodyLimits {
+    pub(crate) manifest: usize,
+    pub(crate) segment: usize,
+    pub(crate) key: usize,
+}
+
+impl BodyLimits {
+    pub(crate) fn from_config(config: &crate::events::Config) -> Self {
+        Self {
+            manifest: config.max_manifest_bytes,
+            segment: config.max_segment_bytes,
+            key: config.max_key_bytes,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

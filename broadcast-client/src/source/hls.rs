@@ -18,6 +18,7 @@ use url::Url;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{AUDIO_TRACK_ID_OFFSET, Action, Config, ErrorKind, Event, Status};
+use crate::source::fetch::BodyLimits;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::inflight::{
@@ -80,13 +81,6 @@ impl PurposeKind for Purpose {
             Self::Key(_) => TimeoutClass::Aux,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BodyLimits {
-    manifest: usize,
-    segment: usize,
-    key: usize,
 }
 
 type Req = inflight::Req<Purpose, ()>;
@@ -160,11 +154,7 @@ impl HlsSource {
             max_retry_after: config.ts_http.max_retry_after,
             max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             max_passes: config.max_passes_per_instant,
-            body_limits: BodyLimits {
-                manifest: config.max_manifest_bytes,
-                segment: config.max_segment_bytes,
-                key: config.max_key_bytes,
-            },
+            body_limits: BodyLimits::from_config(config),
             max_key_failures: config.max_key_failures,
             key_failures: Attempts::default(),
             seg_retry: BTreeSet::new(),

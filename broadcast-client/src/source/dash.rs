@@ -32,6 +32,7 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, Status};
 use crate::playout::Source;
+use crate::source::fetch::BodyLimits;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::inflight::{
@@ -117,12 +118,6 @@ impl PurposeKind for Purpose {
             Self::Utc(_) => TimeoutClass::Aux,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BodyLimits {
-    manifest: usize,
-    segment: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -297,10 +292,7 @@ impl DashSource {
             max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             pull,
             output_bound,
-            body_limits: BodyLimits {
-                manifest: config.max_manifest_bytes,
-                segment: config.max_segment_bytes,
-            },
+            body_limits: BodyLimits::from_config(config),
             backoff,
             max_redirects: config.max_redirects,
             max_key_failures: config.max_key_failures,
