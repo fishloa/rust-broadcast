@@ -4,10 +4,10 @@
 
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
+use rtsp_runtime::SessionIdSource;
 use rtsp_runtime::v1::{
     Bounds, Client as V1Client, Disconnect as V1Disconnect, Server as V1Server, Timings,
 };
-use rtsp_runtime::SessionIdSource;
 use std::time::Duration;
 
 use crate::support;
@@ -121,7 +121,10 @@ fn q2_a_half_closed_peer_has_no_input_but_on_closed() {
         )),
         "the connection is over: {events:?}"
     );
-    assert!(!closed, "on_closed is the host closing: no Close action comes back");
+    assert!(
+        !closed,
+        "on_closed is the host closing: no Close action comes back"
+    );
     assert!(out2.is_empty(), "nothing is sent after on_closed");
 }
 
@@ -138,7 +141,10 @@ fn q3_the_driver_cannot_begin_a_connection_for_the_engine() {
     let mut client = V1Client::new(support::client_config(), timings(), bounds()).unwrap();
     // Before `on_connected` every command is refused (Idle): the host must call it by name.
     let refused = client.options("rtsp://example.test/stream", now);
-    assert!(refused.is_err(), "a client is not usable before on_connected");
+    assert!(
+        refused.is_err(),
+        "a client is not usable before on_connected"
+    );
     client.on_connected(now).unwrap();
     assert!(
         client.options("rtsp://example.test/stream", now).is_ok(),
@@ -175,7 +181,7 @@ fn q4_send_needs_an_owned_byte_buffer_today() {
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
-        out.iter().any(|b| *b == 0),
+        out.contains(&0),
         "the engine held its own copy: changing the caller's buffer does not change the frame"
     );
     // `Action::Send(B)` takes the buffer by value: a borrowed `&[u8]` is not an option.
