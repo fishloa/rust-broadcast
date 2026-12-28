@@ -243,7 +243,10 @@ fn a_disconnected_connection_tells_once_and_closes_last() {
     client.on_closed(now);
     // The end is one event and Close is the action after it: polling before reading the event
     // must not give Close (nor anything else after the end).
-    assert!(client.poll(now).is_none(), "Close waits for the event to be read");
+    assert!(
+        client.poll(now).is_none(),
+        "Close waits for the event to be read"
+    );
     let closed = drain(&mut client, now, &mut bytes, &mut events);
     assert!(closed, "Close comes after the last event");
     let last = events.pop().unwrap();
