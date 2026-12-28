@@ -197,7 +197,10 @@ enum Remap {
     /// The Periods could not be told apart from the runs held.
     Failed,
     /// A Period of a run held is gone while a later one is listed: the list
-    /// has moved past the Period played, or came from an edge that lags.
+    /// has moved past the Period played.
+    Follow,
+    /// The newest Period listed is before the Period of a run held, which is
+    /// not finished: the list went back below the Period played.
     Gone,
 }
 
@@ -2082,6 +2085,10 @@ impl DashClient {
                 self.reset_presentation(now);
                 return;
             }
+            Remap::Follow => {
+                self.reset_presentation_after(now);
+                return;
+            }
             Remap::Gone => {
                 if self.period_list_went_back(old) {
                     return;
@@ -2122,14 +2129,13 @@ impl DashClient {
                     })
                 });
             let later = || (0..mpd.periods.len()).any(|i| start_of(i) > Some(run.start_us));
-            let before = || {
-                mpd.periods.is_empty()
-                    || (0..mpd.periods.len()).all(|i| start_of(i).is_some_and(|s| s < run.start_us))
-            };
+            let older =
+                || (0..mpd.periods.len()).all(|i| start_of(i).is_some_and(|s| s < run.start_us));
             match found {
                 Some(ni) => moves.push((pi, ni)),
-                None if run.finished && !later() && !before() => {}
-                None if later() || before() => return Remap::Gone,
+                None if run.finished && !later() => {}
+                None if older() && !run.finished => return Remap::Gone,
+                None if later() && !run.finished => return Remap::Follow,
                 None => return Remap::Failed,
             }
         }
