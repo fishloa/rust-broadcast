@@ -1112,6 +1112,9 @@ mod tests {
         let route = route_numbered_from(OFFSET);
         let trunk = route.publish_new_program(program);
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,
@@ -1303,6 +1306,9 @@ mod tests {
             .with_part_capacity(nz(8));
         let trunk = Trunk::new(config);
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
 
         seg_writer.set_time_anchor(TimeAnchor {
@@ -1330,6 +1336,15 @@ mod tests {
             media_plane::ids::SegmentSeq::new(2),
             MediaTime::from_90khz_ticks(4_000_000),
         );
+        seg_writer
+            .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from_static(b"segment"),
+                media_plane::ids::SegmentSeq::new(1),
+                std::time::Duration::from_secs(4),
+                broadcast_core::stage::Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish segment");
         trunk
     }
 
@@ -1420,6 +1435,9 @@ mod tests {
                 .with_part_capacity(nz(8)),
         );
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,
@@ -1453,6 +1471,15 @@ mod tests {
             media_plane::ids::SegmentSeq::new(2),
             MediaTime::from_90khz_ticks(4_000_000),
         );
+        seg_writer
+            .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from_static(b"segment"),
+                media_plane::ids::SegmentSeq::new(1),
+                std::time::Duration::from_secs(4),
+                broadcast_core::stage::Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish segment");
 
         let styp: [u8; 12] = [0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h'];
         let mut seg_bytes = Vec::new();
@@ -1904,6 +1931,9 @@ mod tests {
 
         // publish a SCTE-35 event into segment 1 so inject_segment_events changes bytes
         let writer = trunk.writer().expect("writer");
+        writer.set_tracks(vec![crate::testutil::video_spec(
+            broadcast_core::ids::TrackId::new(1),
+        )]);
         let seg_writer = trunk.segment_writer().expect("segment writer");
         seg_writer.set_time_anchor(TimeAnchor {
             pts_90k: 0,
