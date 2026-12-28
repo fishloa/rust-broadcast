@@ -47,7 +47,7 @@ rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1", features = ["rtsp
 scte35-splice = { path = "../scte35-splice", version = "9.2.0" }
 srt-runtime = { path = "../srt-runtime", version = "0.14.1", features = ["tokio"] }
 st2022 = { path = "../st2022", version = "0.7.1" }
-ssai-runtime = { path = "../ssai-runtime", version = "0.10.0" }
+ssai-runtime = { path = "../ssai-runtime", version = "0.11.0" }
 rist-runtime = { path = "../rist-runtime", version = "0.11.1", features = ["psk"] }
 rtp-packet = { path = "../rtp-packet", version = "0.11.1" }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", features = ["av1"] }
