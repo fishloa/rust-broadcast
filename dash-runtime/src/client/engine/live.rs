@@ -1249,6 +1249,7 @@ impl DashClient {
         let restarts = restarts_in(lanes, &live.restarts);
         let mut listed: Option<Listed> = None;
         let mut proven = false;
+        let mut within_proven = false;
         let mut at_the_end = false;
         for lane in lanes {
             if let Some((Some(from), until)) = live.steps.iter().find_map(|s| match s {
@@ -1303,6 +1304,10 @@ impl DashClient {
                 }
             }
             proven |= live.steps.iter().any(|s| s.proven() && s.is_of(lane));
+            within_proven |= live
+                .steps
+                .iter()
+                .any(|s| s.proven() && !s.is_between() && s.is_of(lane));
             listed = listed.max(Some(Listed { from, until }));
         }
         let Some(listed) = listed else {
@@ -1337,7 +1342,7 @@ impl DashClient {
                     live.restarts.push((lane.kind, lane.set_id, s.at()));
                 }
             }
-            self.start_on_timeline(utc, listed, proven);
+            self.start_on_timeline(utc, listed, within_proven);
             if let Some(run) = self.periods.last_mut() {
                 for lane in &mut run.lanes {
                     if between.contains(&StepLane::of(lane)) {
@@ -2228,13 +2233,9 @@ impl DashClient {
     /// it (a source that loops).
     fn admits(&mut self, pi: usize, li: usize, plan: &SegmentPlan) -> bool {
         let tolerance = self.step_tolerance();
-        let published = self.mpd.as_ref().and_then(|m| m.publish_time);
         let synthetic = plan.restart().is_none()
             && self.periods[pi].lanes[li].current().is_some_and(|r| {
-                r.joined
-                    && r.tail.is_some_and(|t| {
-                        t.lies_before(plan, tolerance) && !t.is_older_than(published)
-                    })
+                r.joined && r.tail.is_some_and(|t| t.lies_before(plan, tolerance))
             });
         let lane_lane = StepLane::of(&self.periods[pi].lanes[li]);
         let Some(at) = plan.restart().or_else(|| {
@@ -2302,6 +2303,10 @@ impl DashClient {
         }
     }
 
+    /// Whether a list in the MPD `new` lies ahead of the accepted tail by more
+    /// than the step tolerance, while the timeline was taken to lag the clock:
+    /// a fresh edge answering where the lagging one did, so the timeline no
+    /// longer runs behind the clock.
     /// Difference, in microseconds, below which two timelines are taken to be
     /// the same media.
     fn step_tolerance(&self) -> i128 {
@@ -2356,35 +2361,21 @@ impl DashClient {
         if let Ok(p) = planned
             && self.admits(pi, li, &p.plan)
         {
-            let published = self.mpd.as_ref().and_then(|m| m.publish_time);
             let current = ri + 1 == self.periods[pi].lanes[li].reps.len();
             if !current {
-                let tail = Tail::of(&p.plan).map(|t| t.published_in(published));
+                let tail = Tail::of(&p.plan);
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 rep.plan = Some(p.plan);
-                if let Some(tail) = tail {
-                    rep.tail = Some(tail.newest_published(rep.tail));
-                }
+                rep.tail = tail.or(rep.tail);
                 return;
             }
             let unreached = self.lists_an_old_timeline(&p.plan);
             let tolerance = self.step_tolerance();
-            let (stepped, ahead) = {
+            let stepped = {
                 let rep = &self.periods[pi].lanes[li].reps[ri];
-                let joined_tail = rep.tail.filter(|_| rep.joined);
-                let stepped = joined_tail.is_some_and(|t| t.lies_before(&p.plan, tolerance));
-                let ahead =
-                    !unreached && rep.tail.is_some_and(|t| t.lies_after(&p.plan, tolerance));
-                (stepped, ahead)
+                rep.joined && rep.tail.is_some_and(|t| t.lies_before(&p.plan, tolerance))
             };
-            if ahead
-                && let Some(live) = self.live.as_mut()
-                && let Some(lag) = live.lag.take()
-                && let Some(mpd) = self.mpd.as_mut()
-            {
-                mpd.availability_start_time = Some(lag.stated);
-            }
-            let tail = Tail::of(&p.plan).map(|t| t.published_in(published));
+            let tail = Tail::of(&p.plan);
             let marker = {
                 let rep = &mut self.periods[pi].lanes[li].reps[ri];
                 if rep.joined && !stepped {
@@ -2396,8 +2387,8 @@ impl DashClient {
                     .zip(first)
                     .is_some_and(|(last, first)| !last.leads_to(&first));
                 rep.plan = Some(p.plan);
-                if !unreached && let Some(tail) = tail {
-                    rep.tail = Some(tail.newest_published(rep.tail));
+                if !unreached {
+                    rep.tail = tail.or(rep.tail);
                 }
                 rep.joined && !unreached && rep.next_issue == 0 && missed
             };

@@ -58,14 +58,32 @@ struct Sequences {
     lag: Option<i64>,
     numbers: bool,
     publish: bool,
+    /// At this segment the origin pauses: the media time of every segment
+    /// from it on jumps ahead by this many segments.
+    pause: Option<(i64, i64)>,
     answers: usize,
     pool: Pool,
     served: Served,
 }
 
 impl Sequences {
+    fn complete_at(&self, at_us: i64) -> i64 {
+        let mut n = (at_us / SEGMENT_US).max(0);
+        while n > 0 && (self.listed(n - 1) + 1) * SEGMENT_US > at_us {
+            n -= 1;
+        }
+        while (self.listed(n) + 1) * SEGMENT_US <= at_us {
+            n += 1;
+        }
+        n
+    }
+
     fn listed(&self, i: i64) -> i64 {
-        if i >= self.at { i - self.back } else { i }
+        let t = if i >= self.at { i - self.back } else { i };
+        match self.pause {
+            Some((from, by)) if i >= from => t + by,
+            _ => t,
+        }
     }
 
     fn mpd(&self, complete: i64, behind: i64, published: i64) -> String {
@@ -169,7 +187,10 @@ impl Origin for Sequences {
             return Outcome::Resp(HttpResp::ok(xs_datetime_ms(at_utc_us).into_bytes()));
         }
         let at_us = at_utc_us - AST_US;
-        let complete = at_us / SEGMENT_US;
+        let complete = match self.pause {
+            Some(_) => self.complete_at(at_us),
+            None => at_us / SEGMENT_US,
+        };
         if req.url == MPD_URL {
             let behind = match self.lag {
                 Some(lag) => [0, lag, lag][self.answers % 3],
@@ -231,6 +252,7 @@ fn run_with(
         lag,
         numbers,
         publish,
+        pause: None,
         answers: 0,
         pool: Pool::load(),
         served: Served::default(),
@@ -378,4 +400,59 @@ fn a_step_back_at_the_start_of_a_sequence_and_with_a_long_window() {
             assert_clean(&sim, &served, mode, back, &label);
         }
     }
+}
+
+/// A step back followed, then the origin pauses and goes on: the list jumps ahead by the
+/// pause; nothing after it is lost or played twice.
+#[test]
+fn a_pause_after_a_followed_step_back_keeps_playing() {
+    let origin = Sequences {
+        window: 5,
+        at: AT,
+        back: 3,
+        mode: Mode::ListTl,
+        lag: Some(9),
+        numbers: true,
+        publish: false,
+        pause: Some((AT + 30, 48)),
+        answers: 0,
+        pool: Pool::load(),
+        served: Served::default(),
+    };
+    let served = origin.served.clone();
+    let world = World::new(AST_US + JOINED * SEGMENT_US + 120_000);
+    let mut sim = Sim::new(
+        MPD_URL,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+        world,
+        Box::new(origin),
+    );
+    sim.run_for(400 * MICROS as u64);
+    let played = served.borrow().clone();
+    for audio in [false, true] {
+        let got: Vec<i64> = played
+            .iter()
+            .filter(|(a, _, _)| *a == audio)
+            .map(|(_, seq, _)| *seq)
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for s in &got {
+            assert!(seen.insert(*s), "pause: {s} played twice: {got:?}");
+        }
+        let after: Vec<i64> = got.iter().copied().filter(|s| *s > AT + 30).collect();
+        assert!(
+            !after.is_empty(),
+            "nothing played after the pause: {:?} seg {} mpd {}",
+            got.last(),
+            sim.requests(common::world::Kind::Segment).len(),
+            sim.requests(common::world::Kind::Mpd).len()
+        );
+        let mut t = after.clone();
+        t.sort_unstable();
+        t.dedup();
+        let worst = t.windows(2).map(|w| w[1] - w[0] - 1).max().unwrap_or(0);
+        assert!(worst <= 2, "pause: lost {worst} segments after it: {t:?}");
+    }
+    assert!(sim.fatal().is_none());
 }
