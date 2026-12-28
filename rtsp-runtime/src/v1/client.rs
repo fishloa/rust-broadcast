@@ -393,8 +393,8 @@ impl Connection for Client {
                     what: "on_data needs an open connection",
                 });
             }
-            Phase::Ended { .. } => return Ok(()),
-            Phase::Idle => {
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } | Phase::Idle => {
                 return Err(EngineError::NotAllowed {
                     what: "on_data needs an open connection",
                 });

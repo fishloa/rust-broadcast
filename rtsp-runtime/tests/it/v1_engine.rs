@@ -235,6 +235,8 @@ fn the_engine_ending_tells_once_closes_after_the_event() {
         client.poll(now).is_none(),
         "Close waits for the event to be read"
     );
+    // Input after the end, before Close is taken, was already on its way: Ok and ignored.
+    assert!(client.on_data(b"x", now).is_ok());
     let mut events = Vec::new();
     let closed = drain(&mut client, now, &mut out, &mut events);
     assert!(closed, "Close comes after the last event");
@@ -246,6 +248,33 @@ fn the_engine_ending_tells_once_closes_after_the_event() {
     ));
     assert!(client.poll(now).is_none());
     assert!(client.on_data(b"x", now).is_err(), "after Close is taken");
+}
+
+#[test]
+fn after_the_engine_ended_on_closed_only_cancels_close() {
+    let now = at(0);
+    let t = Timings::for_profile(broadcast_core::Profile::Server)
+        .with_read_idle(Duration::from_millis(500))
+        .with_handshake(Duration::from_millis(500));
+    let mut client = Client::new(support::client_config(), t, bounds()).unwrap();
+    client.on_connected(now).unwrap();
+    client.options(URI, now).unwrap();
+    let mut out = Vec::new();
+    drain(&mut client, now, &mut out, &mut Vec::new());
+    client.on_deadline(at(500));
+    // The engine gave up; the host says the connection is closed now: no Close, the end event
+    // stays.
+    client.on_closed(at(500));
+    let mut events = Vec::new();
+    let closed = drain(&mut client, now, &mut out, &mut events);
+    assert!(!closed, "Close was cancelled");
+    assert!(matches!(
+        events.as_slice(),
+        [ClientEvent::Disconnected(Disconnect::Timeout {
+            what: "read"
+        })]
+    ));
+    assert!(client.poll(now).is_none());
 }
 
 #[test]

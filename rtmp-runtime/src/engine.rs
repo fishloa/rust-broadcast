@@ -710,7 +710,12 @@ impl<S: Session> Engine<S> {
                     what: "on_data needs an open connection",
                 });
             }
-            Phase::Ended { .. } => return Ok(()),
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
             Phase::Open => {}
         }
         self.timers.idle_due = None;

@@ -697,3 +697,41 @@ fn a_reconnect_request_is_an_event_and_the_connection_goes_on() {
         .send_audio(Timestamp::from_millis(20), &[0xAF, 0x01, 0x11], now)
         .unwrap();
 }
+
+#[test]
+fn after_the_engine_ended_on_closed_only_cancels_close() {
+    let now = at(0);
+    let timings = Timings::for_profile(broadcast_core::Profile::Server)
+        .with_handshake(core::time::Duration::from_secs(10))
+        .with_read_idle(core::time::Duration::from_millis(500));
+    let mut client = Client::new(
+        {
+            let mut cfg = support::client_config();
+            cfg.app = "live".into();
+            cfg.stream_key = "key".into();
+            cfg
+        },
+        timings,
+        Bounds::for_profile(broadcast_core::Profile::Server),
+    );
+    client.on_connected(now).unwrap();
+    let mut out = Vec::new();
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut out, &mut events);
+    client.on_deadline(at(500));
+    // The engine gave up; the host says the connection is closed now: no Close, the end event
+    // stays.
+    client.on_closed(at(500));
+    let closed = drain(&mut client, now, &mut out, &mut events);
+    assert!(!closed, "Close was cancelled");
+    assert!(
+        matches!(
+            events.as_slice(),
+            [ClientEvent::Disconnected(Disconnect::Timeout {
+                what: "read"
+            })]
+        ),
+        "the end was told once: {events:?}"
+    );
+    assert!(client.poll(now).is_none());
+}

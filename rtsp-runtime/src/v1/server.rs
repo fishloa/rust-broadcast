@@ -230,7 +230,12 @@ impl Connection for Server {
                     what: "on_data needs an open connection",
                 });
             }
-            Phase::Ended { .. } => return Ok(()),
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
             Phase::Open => {}
         }
         self.backlog.extend_from_slice(data);
