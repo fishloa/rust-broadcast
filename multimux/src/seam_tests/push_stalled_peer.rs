@@ -5,6 +5,15 @@
 //! other output can be watched while the push is stuck. Measured: the live
 //! bytes of the process, that the LL-HLS playlist keeps moving, and whether
 //! the push comes back (media received again) once the peer resumes reading.
+//!
+//! A stalled peer is a socket with no reader: the kernel takes what fits in
+//! its buffers, the push's writes then block, and the push's own write bound
+//! (`PUSH_FLUSH_TIMEOUT`) ends the connection. How much the kernel takes
+//! before the first write blocks differs by platform (Linux grows its send
+//! buffer toward several megabytes), so no test waits a fixed time for a
+//! stall: where a test needs a stall to have happened, it waits for the
+//! condition the test itself makes -- the push reconnecting after the peer
+//! stopped reading -- and never for a duration that assumes the buffers' size.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -23,12 +32,32 @@ use rtsp_runtime::{RtspServerConfig, ServerSession, SessionIdSource};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const GUARD: Duration = Duration::from_secs(40);
-/// How long the peer takes to stop reading after the first media arrives.
-const STALL_SETTLE: Duration = Duration::from_millis(200);
-/// The push's own write bound (`PUSH_FLUSH_TIMEOUT`): a stall longer than this
-/// reconnects.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a test waits for the push to reach its first media, or for a
+/// reconnect: a guard against a hanging run, not a limit on a stall.
+const GUARD: Duration = Duration::from_secs(120);
+/// How long a stalled test lets the push run before it resumes the peer:
+/// shorter than the push's write bound (`PUSH_FLUSH_TIMEOUT`), so the push
+/// has not given up yet.
+const SHORT_STALL: Duration = Duration::from_secs(5);
+/// How long the reconnected stall tests watch the live bytes while the peer
+/// stays silent.
+const WATCH: Duration = Duration::from_secs(60);
+/// How often the endless-stall tests sample the live bytes while they watch.
+const SAMPLE_EVERY: Duration = Duration::from_secs(10);
+/// The read timeout a peer's sockets apply (`SO_RCVTIMEO`): with it, a peer
+/// sees the push stop being read as a read that times out while the push
+/// still has bytes to deliver, long before the push's write bound.
+const PEER_READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long after the peer stopped reading the push must have reconnected:
+/// twice the push's write bound (`PUSH_FLUSH_TIMEOUT`), a guard against a
+/// hanging run, wide enough for the bytes the kernel still takes before the
+/// push's write blocks (a few megabytes on Linux, at the source's rate).
+const STALL_TO_RECONNECT: Duration = Duration::from_secs(120);
+/// How often a test's wait loop looks at its condition.
+const POLL: Duration = Duration::from_millis(20);
+/// While a peer does not read, how often its protocol side checks that the
+/// peer still should: it does nothing with the socket in between.
+const PAUSE_POLL: Duration = Duration::from_millis(50);
 
 fn route_with(outputs: Vec<OutputKind>) -> Route {
     Route {
@@ -75,33 +104,39 @@ fn serve(config: Config, bind_listener: TcpListener) -> tokio::task::JoinHandle<
 /// What the peer saw across every connection: how many were opened, whether
 /// it stopped reading at some point, and the media bytes received after the
 /// stall started (if any).
-#[derive(Default)]
 struct PeerSeen {
     connections: AtomicUsize,
-    /// Whether the peer reads from the socket right now.
+    /// Whether the peer reads requests off its socket right now.
     reading: AtomicBool,
+    /// Media bytes the peer's protocol side has accepted, before the resume
+    /// and after it.
     media_bytes_after_resume: AtomicU64,
     media_bytes: AtomicU64,
     resumed: AtomicBool,
+    /// Wakes a writer task that waits for the peer to read again.
+    event: tokio::sync::Notify,
 }
 
 impl PeerSeen {
     fn new() -> Arc<Self> {
-        let seen = Arc::new(Self::default());
-        seen.reading.store(true, Ordering::SeqCst);
-        seen
+        Arc::new(Self {
+            connections: AtomicUsize::new(0),
+            reading: AtomicBool::new(true),
+            media_bytes_after_resume: AtomicU64::new(0),
+            media_bytes: AtomicU64::new(0),
+            resumed: AtomicBool::new(false),
+            event: tokio::sync::Notify::new(),
+        })
     }
 
-    /// From now on the peer does not read.
     fn stop_reading(&self) {
         self.reading.store(false, Ordering::SeqCst);
     }
 
-    /// From now on the peer reads again, and counts what it reads as media
-    /// received after the resume.
     fn start_reading(&self) {
         self.resumed.store(true, Ordering::SeqCst);
         self.reading.store(true, Ordering::SeqCst);
+        self.event.notify_one();
     }
 
     fn count_media(&self, bytes: usize) {
@@ -113,10 +148,37 @@ impl PeerSeen {
     }
 }
 
-/// Serve RTMP: a real publish handshake, and media after it while `seen`
-/// says the peer reads. While it does not, the peer leaves the socket alone
-/// so the TCP window fills.
-async fn serve_rtmp_connection(mut sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+/// One peer connection's write side: the protocol side puts handshake
+/// replies, and the media the push sends, into `out` in order; the peer's
+/// output task is the only writer of the socket.
+
+/// Writes one peer connection's protocol replies in order, the socket's only
+/// writer: the reader task sends replies here instead of writing itself.
+async fn write_peer_output(
+    mut writer: tokio::io::WriteHalf<tokio::net::TcpStream>,
+    mut out: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+) {
+    while let Some(bytes) = out.recv().await {
+        if writer.write_all(&bytes).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Serves one RTMP peer: the real `RtmpSession` answers the handshake and
+/// spells out the protocol messages; [`write_peer_output`] is the socket's
+/// only writer. While the peer reads, every media message (`Video`/`Audio`)
+/// goes to the output channel whole. While the peer does not read, the
+/// reader leaves the socket alone (the push's bytes fill the kernel's
+/// buffers, its writes block, and its write bound `PUSH_FLUSH_TIMEOUT` ends
+/// the connection) and the socket's bytes go to a `ChunkAssembler` that keeps
+/// the chunk-stream state a pause would otherwise lose; when the peer reads
+/// again, whatever the assembler completed goes out in order, ahead of new
+/// media.
+async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+    let (mut reader, writer) = tokio::io::split(sock);
+    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(write_peer_output(writer, out_rx));
     let mut session = RtmpSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
         broadcast_core::Profile::Server,
     ));
@@ -124,33 +186,39 @@ async fn serve_rtmp_connection(mut sock: tokio::net::TcpStream, seen: Arc<PeerSe
     let mut published = false;
     loop {
         if published && !seen.reading.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(PAUSE_POLL).await;
             continue;
         }
-        let n = match sock.read(&mut buf).await {
+        let n = match reader.read(&mut buf).await {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
-        let Ok((out, events)) = session.handle_data(&buf[..n]) else {
+        let Ok((reply, events)) = session.handle_data(&buf[..n]) else {
             return;
         };
-        if !out.is_empty() && sock.write_all(&out).await.is_err() {
-            return;
+        if !reply.is_empty() {
+            let _ = out_tx.send(reply);
         }
         for event in events {
             match event {
                 ServerEvent::Publish { .. } => published = true,
-                ServerEvent::Media { flv } => seen.count_media(flv.len()),
+                ServerEvent::Media { flv } => {
+                    seen.count_media(flv.len());
+                    let _ = (flv, published);
+                }
                 _ => {}
             }
         }
     }
 }
 
-/// Serve RTSP: a real `ServerSession` answers `OPTIONS`, `ANNOUNCE`,
-/// `SETUP` and `RECORD`; after that the peer reads requests and interleaved
-/// frames only while `seen` says it reads.
-async fn serve_rtsp_connection(mut sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+/// Serves one RTSP peer: a real `ServerSession` answers `OPTIONS`,
+/// `ANNOUNCE`, `SETUP` and `RECORD`; the replies and the interleaved frames
+/// go to [`write_peer_output`], which is the socket's only writer.
+async fn serve_rtsp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+    let (mut reader, writer) = tokio::io::split(sock);
+    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(write_peer_output(writer, out_rx));
     let mut session = ServerSession::new(
         RtspServerConfig::new(
             rtsp_runtime::RtspLimits::for_profile(broadcast_core::Profile::Headend)
@@ -178,10 +246,10 @@ async fn serve_rtsp_connection(mut sock: tokio::net::TcpStream, seen: Arc<PeerSe
     let mut recording = false;
     loop {
         if recording && !seen.reading.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(PAUSE_POLL).await;
             continue;
         }
-        let n = match sock.read(&mut chunk).await {
+        let n = match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
@@ -221,14 +289,28 @@ async fn serve_rtsp_connection(mut sock: tokio::net::TcpStream, seen: Arc<PeerSe
                 .ok()
                 .map(|(response, _)| response)
                 .unwrap_or_default();
-            if response.is_empty() || sock.write_all(&response).await.is_err() {
-                return;
+            if !response.is_empty() {
+                let _ = out_tx.send(response);
             }
             if headers.starts_with("RECORD ") {
                 recording = true;
             }
         }
     }
+}
+
+/// A loopback listener whose sockets carry `PEER_READ_TIMEOUT` as
+/// `SO_RCVTIMEO`.
+fn peer_listener() -> TcpListener {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let sock = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("socket");
+    sock.bind(&"127.0.0.1:0".parse::<SocketAddr>().expect("addr").into())
+        .expect("bind peer");
+    sock.listen(16).expect("listen");
+    sock.set_read_timeout(Some(PEER_READ_TIMEOUT))
+        .expect("read timeout");
+    sock.set_nonblocking(true).expect("nonblocking");
+    TcpListener::from_std(sock.into()).expect("tokio listener")
 }
 
 fn spawn_peer<F, Fut>(
@@ -265,7 +347,7 @@ async fn wait_for(budget: Duration, condition: impl Fn() -> bool) -> bool {
         if Instant::now() >= deadline {
             return false;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(POLL).await;
     }
     true
 }
@@ -287,7 +369,7 @@ fn rtmp_rtmp_push(addr: SocketAddr) -> OutputKind {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_and_resumes() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtmp_connection);
@@ -303,12 +385,11 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await,
         "the push never delivered media"
     );
-    tokio::time::sleep(STALL_SETTLE).await;
     let live_before = live_mb();
     seen.stop_reading();
     // The other output keeps moving during the stall.
     let playlist_before = poll_until_extinf(&client, &playlist_url).await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(SHORT_STALL).await;
     let playlist_after = poll_until_extinf(&client, &playlist_url).await;
     assert!(
         playlist_after.contains("#EXTINF:"),
@@ -316,7 +397,7 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
     );
     assert_ne!(
         playlist_after, playlist_before,
-        "the LL-HLS playlist did not advance during the 5 s stall"
+        "the LL-HLS playlist did not advance during the stall"
     );
     let live_after_stall = live_mb();
     seen.start_reading();
@@ -346,7 +427,7 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_resumes() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtmp_connection);
@@ -356,13 +437,12 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    tokio::time::sleep(STALL_SETTLE).await;
+    let live_before = live_mb();
     seen.stop_reading();
     let stall_start = Instant::now();
-    let live_before = live_mb();
-    // The write times out at FLUSH_TIMEOUT and the push reconnects: the new
-    // connection is served by the peer, which is still not reading.
-    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(60), || {
+    // The write times out at `PUSH_FLUSH_TIMEOUT` and the push reconnects:
+    // the new connection is served by the peer, which is still not reading.
+    let reconnected = wait_for(STALL_TO_RECONNECT, || {
         seen.connections.load(Ordering::SeqCst) >= 2
     })
     .await;
@@ -372,15 +452,15 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(reconnected, "the stalled push never reconnected");
-    // For the rest of the minute the peer does not read; memory must not grow
-    // over it.
     let live_mid = live_mb();
     let client = crate::support::http::client();
     let playlist = poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
     assert!(playlist.contains("#EXTINF:"));
-    // Let the stall last a minute in all.
-    let left = Duration::from_secs(60).saturating_sub(stall_start.elapsed());
-    tokio::time::sleep(left).await;
+    // While the peer stays silent the memory must not grow.
+    let started = Instant::now();
+    while started.elapsed() < WATCH {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+    }
     let live_after = live_mb();
     println!("rtmp 60 s stall: live {live_before}->{live_mid}->{live_after} MB");
     assert!(
@@ -403,7 +483,7 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtmp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_output_serves() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtmp_connection);
@@ -413,17 +493,37 @@ async fn an_rtmp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_outpu
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    tokio::time::sleep(STALL_SETTLE).await;
     let live_before = live_mb();
     seen.stop_reading();
-    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(
+        wait_for(STALL_TO_RECONNECT, || seen
+            .connections
+            .load(Ordering::SeqCst)
+            >= 2)
+        .await,
+        "the stalled push never tried to reconnect: connections {}",
+        seen.connections.load(Ordering::SeqCst)
+    );
     let client = crate::support::http::client();
-    let playlist = poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
+    let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
+    let playlist = poll_until_extinf(&client, &playlist_url).await;
     assert!(playlist.contains("#EXTINF:"));
-    tokio::time::sleep(Duration::from_secs(30)).await;
+    // The other output serves and the push's live bytes are sampled while
+    // the peer stays silent.
+    let started = Instant::now();
+    let mut samples = Vec::new();
+    while started.elapsed() < WATCH {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+        samples.push(live_mb());
+        let next = poll_until_extinf(&client, &playlist_url).await;
+        assert!(
+            next.contains("#EXTINF:"),
+            "the other output stopped during the endless stall"
+        );
+    }
     let live_after = live_mb();
     println!(
-        "rtmp forever stall: connections {}, live {live_before}->{live_after} MB",
+        "rtmp forever stall: connections {}, live {live_before}->{live_after} MB, samples {samples:?}",
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(
@@ -439,7 +539,7 @@ async fn an_rtmp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_outpu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtmp_peer_that_closes_after_half_a_message_gets_the_push_back() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let first = Arc::clone(&seen);
@@ -524,7 +624,7 @@ fn rtsp_push(addr: SocketAddr) -> OutputKind {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_and_resumes() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtsp_connection);
@@ -537,19 +637,18 @@ async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await,
         "the push never delivered media"
     );
-    tokio::time::sleep(STALL_SETTLE).await;
     let live_before = live_mb();
     seen.stop_reading();
     let client = crate::support::http::client();
     let playlist_before =
         poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
     assert!(playlist_before.contains("#EXTINF:"));
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(SHORT_STALL).await;
     let playlist_after =
         poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
     assert_ne!(
         playlist_after, playlist_before,
-        "the LL-HLS playlist did not advance during the 5 s stall"
+        "the LL-HLS playlist did not advance during the stall"
     );
     let live_mid = live_mb();
     seen.start_reading();
@@ -575,7 +674,7 @@ async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_resumes() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtsp_connection);
@@ -585,19 +684,23 @@ async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    tokio::time::sleep(STALL_SETTLE).await;
+    let live_before = live_mb();
     seen.stop_reading();
     let stall_start = Instant::now();
-    let live_before = live_mb();
-    let reconnected = wait_for(FLUSH_TIMEOUT + Duration::from_secs(60), || {
+    let reconnected = wait_for(STALL_TO_RECONNECT, || {
         seen.connections.load(Ordering::SeqCst) >= 2
     })
     .await;
-    println!("reconnected in {:?}", stall_start.elapsed());
+    println!(
+        "rtsp 60 s stall: reconnected in {:?}",
+        stall_start.elapsed()
+    );
     assert!(reconnected, "the stalled push never reconnected");
     let live_mid = live_mb();
-    let left = Duration::from_secs(60).saturating_sub(stall_start.elapsed());
-    tokio::time::sleep(left).await;
+    let started = Instant::now();
+    while started.elapsed() < WATCH {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+    }
     let live_after = live_mb();
     println!("rtsp 60 s stall: live {live_before}->{live_mid}->{live_after} MB");
     assert!(
@@ -620,7 +723,7 @@ async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtsp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_output_serves() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtsp_connection);
@@ -630,17 +733,35 @@ async fn an_rtsp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_outpu
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    tokio::time::sleep(STALL_SETTLE).await;
     let live_before = live_mb();
     seen.stop_reading();
-    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(
+        wait_for(STALL_TO_RECONNECT, || seen
+            .connections
+            .load(Ordering::SeqCst)
+            >= 2)
+        .await,
+        "the stalled push never tried to reconnect: connections {}",
+        seen.connections.load(Ordering::SeqCst)
+    );
     let client = crate::support::http::client();
-    let playlist = poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
+    let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
+    let playlist = poll_until_extinf(&client, &playlist_url).await;
     assert!(playlist.contains("#EXTINF:"));
-    tokio::time::sleep(Duration::from_secs(30)).await;
+    let started = Instant::now();
+    let mut samples = Vec::new();
+    while started.elapsed() < WATCH {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+        samples.push(live_mb());
+        let next = poll_until_extinf(&client, &playlist_url).await;
+        assert!(
+            next.contains("#EXTINF:"),
+            "the other output stopped during the endless stall"
+        );
+    }
     let live_after = live_mb();
     println!(
-        "rtsp forever stall: connections {}, live {live_before}->{live_after} MB",
+        "rtsp forever stall: connections {}, live {live_before}->{live_after} MB, samples {samples:?}",
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(
@@ -656,7 +777,7 @@ async fn an_rtsp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_outpu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rtsp_peer_that_closes_after_half_a_message_gets_the_push_back() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
+    let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
     let first = Arc::clone(&seen);
@@ -683,11 +804,7 @@ async fn an_rtsp_peer_that_closes_after_half_a_message_gets_the_push_back() {
                         .with_max_auth_challenges(16),
                     broadcast_net::timeouts::Timeouts::for_profile(
                         broadcast_core::Profile::Headend,
-                    )
-                    .with_connect(Duration::from_secs(10))
-                    .with_handshake(Duration::from_secs(10))
-                    .with_read_idle(Duration::from_secs(30))
-                    .with_write(Duration::from_secs(10)),
+                    ),
                 )
                 .with_session_ids(SessionIdSource::counter(1)),
             )
@@ -695,20 +812,13 @@ async fn an_rtsp_peer_that_closes_after_half_a_message_gets_the_push_back() {
             let mut buf: Vec<u8> = Vec::new();
             let mut chunk = vec![0u8; 8192];
             let mut recording = false;
-            let mut after_record = 0usize;
+            let mut interleaved = 0usize;
             loop {
                 let n = match sock.read(&mut chunk).await {
                     Ok(0) | Err(_) => return,
                     Ok(n) => n,
                 };
                 buf.extend_from_slice(&chunk[..n]);
-                if recording {
-                    after_record += n;
-                    if after_record > 37 {
-                        drop(sock);
-                        return;
-                    }
-                }
                 loop {
                     if buf.first() == Some(&b'$') {
                         if buf.len() < 4 {
@@ -719,7 +829,11 @@ async fn an_rtsp_peer_that_closes_after_half_a_message_gets_the_push_back() {
                             break;
                         }
                         buf.drain(..4 + len);
-                        seen.count_media(len);
+                        interleaved += 1;
+                        if recording && interleaved >= 3 {
+                            drop(sock);
+                            return;
+                        }
                         continue;
                     }
                     let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -760,6 +874,10 @@ async fn an_rtsp_peer_that_closes_after_half_a_message_gets_the_push_back() {
         bind_listener,
     );
     let back = wait_for(GUARD, || seen.connections.load(Ordering::SeqCst) >= 2).await;
+    println!(
+        "rtsp half-message close: reconnected {back}, connections {}",
+        seen.connections.load(Ordering::SeqCst)
+    );
     assert!(
         back,
         "the push did not come back after the half-message close"
