@@ -77,7 +77,7 @@ fn rtmp_client_events_and_bytes(
     };
     drain(&mut client, &mut sent, &mut events);
     for piece in input.chunks(chunk.max(1)) {
-        client.on_data(piece, now);
+        client.on_data(piece, now).unwrap();
         drain(&mut client, &mut sent, &mut events);
     }
     (events, sent)
@@ -150,7 +150,7 @@ fn rtmp_server_events_and_bytes(
     let mut sent = Vec::new();
     let mut events = Vec::new();
     for piece in input.chunks(chunk.max(1)) {
-        server.on_data(piece, now);
+        server.on_data(piece, now).unwrap();
         while let Some(event) = server.next_event() {
             events.push(event.name().to_string());
         }

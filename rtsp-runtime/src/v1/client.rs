@@ -77,76 +77,10 @@ impl Client {
         })
     }
 
-    /// An engine over an already-built session (the async adapter's config carries one),
-    /// the caller's `timings` and `bounds`.
-    #[must_use]
-    pub fn from_session(session: ClientSession, timings: Timings, bounds: Bounds) -> Self {
-        Self {
-            session,
-            outbox: Outbox::new(),
-            timings,
-            bounds,
-            next_request: 0,
-            requests: HashMap::new(),
-            keepalives: HashSet::new(),
-            read_due: None,
-            session_due: None,
-        }
-    }
-
     /// The session this engine owns, for a query.
     #[must_use]
     pub fn session(&self) -> &ClientSession {
         &self.session
-    }
-
-    /// Sends this engine's keep-alive if its deadline has passed (RFC 2326 §10.6), queues its
-    /// bytes for [`Connection::poll`], and tells nothing to the host: the answer is not an
-    /// event. A no-op when no keep-alive is due. Unlike [`Connection::on_deadline`], it checks
-    /// no other timer.
-    ///
-    /// # Errors
-    /// [`EngineError::NotAllowed`] with no open connection, [`EngineError::Session`] for a
-    /// keep-alive the session cannot build.
-    pub fn keepalive(&mut self, now: Instant) -> Result<(), EngineError> {
-        if !self.outbox.phase().is_open() {
-            return Err(EngineError::NotAllowed {
-                what: "a keepalive needs an open connection",
-            });
-        }
-        let cseq = self.session.peek_next_cseq();
-        match self.session.on_deadline(now) {
-            Ok(Some(bytes)) => {
-                self.keepalives.insert(cseq);
-                self.outbox.push_send(bytes);
-                self.arm_read(now);
-                Ok(())
-            }
-            Ok(None) => Ok(()),
-            Err(error) => Err(EngineError::Session(error)),
-        }
-    }
-
-    /// The session this engine owns, for a query the async adapter takes off it
-    /// (`content_base`, `take_negotiated_transport`).
-    pub fn session_mut(&mut self) -> &mut ClientSession {
-        &mut self.session
-    }
-
-    /// The `CSeq` the request with this id was (last) sent with: a `401` retry keeps the id
-    /// under a new `CSeq`.
-    #[must_use]
-    pub fn cseq_of(&self, request: RequestId) -> Option<u32> {
-        self.requests
-            .iter()
-            .find_map(|(cseq, id)| (*id == request).then_some(*cseq))
-    }
-
-    /// The id the engine gave the request it is awaiting an answer for with this `CSeq`: a
-    /// response turned back into [`ClientEvent::Response`] for the async adapter.
-    #[must_use]
-    pub fn request_of(&self, cseq: u32) -> Option<RequestId> {
-        self.requests.get(&cseq).copied()
     }
 
     /// The credentials a `401` is answered with (RFC 2326 §14). The retry runs inside the
@@ -377,23 +311,10 @@ impl Client {
     }
 
     /// When the server's session timeout falls due, counted from `now`: the time of an answer
-    /// that shows the session is alive. `None` without a session, or when
-    /// [`Timings::session_timeout`] is zero (off).
+    /// that shows the session is alive. `None` without a session.
     fn session_due_at(&self, now: Instant) -> Option<Instant> {
-        if self.timings.session_timeout.is_zero() {
-            return None;
-        }
         self.session.session_id()?;
         now.checked_add(self.timeout())
-    }
-
-    /// The keep-alive deadline of the session: `last_activity + keepalive_interval()`, `None`
-    /// when [`Timings::keepalive`] is zero (off) or no session exists.
-    fn keepalive_due(&self) -> Option<Instant> {
-        if self.timings.keepalive.is_zero() {
-            return None;
-        }
-        self.session.next_deadline()
     }
 
     /// Handles one event of the session: what the host is told, what the engine does by
@@ -408,18 +329,13 @@ impl Client {
             } => {
                 if self.keepalives.remove(&cseq) {
                     // The answer to the engine's own keep-alive: the session is alive, and
-                    // the host is not told unless the server refused it.
+                    // the host is not told.
                     self.session_due = self.session_due_at(now);
-                    if !status.is_success() {
-                        self.outbox
-                            .push_event(ClientEvent::KeepAliveRefused { method, status });
-                    }
                     return;
                 }
                 if let Some(id) = self.requests.remove(&cseq) {
                     self.outbox.push_event(ClientEvent::Response {
                         request: id,
-                        cseq,
                         method,
                         status,
                         body,
@@ -456,11 +372,23 @@ impl Client {
 
 impl Connection for Client {
     type Event = ClientEvent;
+    type Error = EngineError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) {
-        if !self.outbox.phase().is_open() {
-            return;
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        match self.outbox.phase() {
+            Phase::Closed => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } | Phase::Idle => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Open => {}
         }
         let outcome = self.session.handle_data(data);
         for event in outcome.events {
@@ -468,9 +396,10 @@ impl Connection for Client {
         }
         if let Some(error) = outcome.error {
             self.end_from_session_error(error);
-            return;
+            return Ok(());
         }
         self.arm_read(now);
+        Ok(())
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -516,9 +445,6 @@ impl Connection for Client {
             self.end(Disconnect::SessionTimeout);
             return;
         }
-        if self.timings.keepalive.is_zero() {
-            return;
-        }
         let cseq = self.session.peek_next_cseq();
         match self.session.on_deadline(now) {
             Ok(Some(bytes)) => {
@@ -544,14 +470,14 @@ impl Connection for Client {
         if self.outbox.phase().is_over() {
             return None;
         }
-        [self.read_due, self.keepalive_due(), self.session_due]
-            .into_iter()
-            .flatten()
-            .min()
-    }
-
-    fn queued(&self) -> usize {
-        self.outbox.queued()
+        [
+            self.read_due,
+            self.session.next_deadline(),
+            self.session_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 

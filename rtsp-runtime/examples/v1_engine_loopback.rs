@@ -71,25 +71,25 @@ fn main() {
 
     client.options(URL, NOW).expect("options");
     let request = drain_client(&mut client);
-    server.on_data(&request, NOW);
+    server.on_data(&request, NOW).expect("server reads");
     let answer = drain_server(&mut server);
-    client.on_data(&answer, NOW);
+    client.on_data(&answer, NOW).expect("client reads");
     let _ = drain_client(&mut client);
 
     let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
     client.setup(TRACK, &transport, NOW).expect("setup");
     let request = drain_client(&mut client);
-    server.on_data(&request, NOW);
+    server.on_data(&request, NOW).expect("server reads");
     let answer = drain_server(&mut server);
-    client.on_data(&answer, NOW);
+    client.on_data(&answer, NOW).expect("client reads");
     let _ = drain_client(&mut client);
     assert_eq!(client.state(), SessionState::Ready);
 
     client.play(URL, NOW).expect("play");
     let request = drain_client(&mut client);
-    server.on_data(&request, NOW);
+    server.on_data(&request, NOW).expect("server reads");
     let answer = drain_server(&mut server);
-    client.on_data(&answer, NOW);
+    client.on_data(&answer, NOW).expect("client reads");
     let _ = drain_client(&mut client);
     assert_eq!(client.state(), SessionState::Playing);
     println!("playing: true");
@@ -97,7 +97,7 @@ fn main() {
     // The server sends a frame (RTP on the interleaved channel) and the client tells it.
     server.send_frame(0, &[0x80, 0x60, 0, 1, 9]).expect("frame");
     let frame = drain_server(&mut server);
-    client.on_data(&frame, NOW);
+    client.on_data(&frame, NOW).expect("client reads");
     let _ = drain_client(&mut client);
 
     // The host closes the connection: the end is told once and nothing is sent or closed.

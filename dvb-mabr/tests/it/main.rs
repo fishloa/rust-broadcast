@@ -19,3 +19,4 @@ pub fn test_limits() -> broadcast_common::xml_chars::XmlLimits {
         .with_max_attribute_bytes(8 * 1024)
         .with_max_attributes(256)
 }
+mod growth;

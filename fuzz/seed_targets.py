@@ -80,6 +80,8 @@ TARGETS: dict[str, dict] = {
     "defacto_tags": {"recipes": (("mkv_elem", ""),)},
     "dvb_csa": {"recipes": (("ts_payload", "", (bytes(8),)), ("ts_pkt", "", (bytes(8),)))},
     "dvb_mabr": {"recipes": (("text", "mabr"),)},
+    "ssai_runtime": {"recipes": ()},
+    "playout_runtime": {"recipes": ()},
     "dvr_playlist": {"recipes": (("text", "m3u8", (b"\x08", b"\x09")),)},
     "emsg": {"recipes": (("mp4_box", "emsg"), ("bin", "emsg"))},
     "hls_client_feed": {"recipes": (("text", "m3u8"),)},

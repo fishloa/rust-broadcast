@@ -74,19 +74,19 @@ fn client_run(input: &[Vec<u8>], chunk: usize) -> (Vec<String>, Vec<u8>) {
     let _ = client.options(URI, clock).unwrap();
     drain(&mut client, &mut sent, &mut events);
     for byte in input[0].chunks(chunk.max(1)) {
-        client.on_data(byte, clock);
+        client.on_data(byte, clock).unwrap();
         drain(&mut client, &mut sent, &mut events);
     }
     let _ = client.setup(URI, &transport(), clock).unwrap();
     drain(&mut client, &mut sent, &mut events);
     for byte in input[1].chunks(chunk.max(1)) {
-        client.on_data(byte, clock);
+        client.on_data(byte, clock).unwrap();
         drain(&mut client, &mut sent, &mut events);
     }
     let _ = client.play(URI, clock).unwrap();
     drain(&mut client, &mut sent, &mut events);
     for byte in input[2].chunks(chunk.max(1)) {
-        client.on_data(byte, clock);
+        client.on_data(byte, clock).unwrap();
         drain(&mut client, &mut sent, &mut events);
     }
     assert_eq!(client.state(), rtsp_runtime::SessionState::Playing);
@@ -128,7 +128,7 @@ fn server_run(input: &[u8], chunk: usize) -> (Vec<String>, Vec<u8>) {
     let mut sent = Vec::new();
     let mut events = Vec::new();
     for piece in input.chunks(chunk.max(1)) {
-        server.on_data(piece, now);
+        server.on_data(piece, now).unwrap();
         while let Some(event) = server.next_event() {
             events.push(event.name().to_string());
         }

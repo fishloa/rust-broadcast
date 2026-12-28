@@ -152,13 +152,7 @@ impl Server {
     fn arm_after_frame(&mut self, now: Instant) {
         if self.session.session_id().is_some() {
             self.idle_due = None;
-            // The session timeout is its own timer: turning `read_idle` off does not turn it
-            // off (`Timings::session_timeout` does).
-            self.session_due = if self.timings.session_timeout.is_zero() {
-                None
-            } else {
-                arm(now, self.session_timeout)
-            };
+            self.session_due = arm(now, self.session_timeout);
         } else {
             self.session_due = None;
             self.idle_due = arm(now, self.timings.read_idle);
@@ -231,14 +225,27 @@ impl Server {
 
 impl Connection for Server {
     type Event = ServerEvent;
+    type Error = EngineError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) {
-        if !self.outbox.phase().is_open() {
-            return;
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        match self.outbox.phase() {
+            Phase::Closed | Phase::Idle => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Open => {}
         }
         self.backlog.extend_from_slice(data);
         self.drain_frames(now);
+        Ok(())
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -297,9 +304,5 @@ impl Connection for Server {
             .into_iter()
             .flatten()
             .min()
-    }
-
-    fn queued(&self) -> usize {
-        self.outbox.queued()
     }
 }

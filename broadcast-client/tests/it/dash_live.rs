@@ -3,6 +3,7 @@
 //! session through its callbacks; segment availability, the join and the clock ladder are asserted
 //! on the wire and on the events.
 
+use crate::support;
 use crate::support::dash_checks;
 use crate::support::dash_common;
 use crate::support::dash_sim;
@@ -881,7 +882,10 @@ fn the_live_event_sequence_does_not_depend_on_how_the_bodies_are_chunked() {
     let reference = run(65_536);
     assert!(reference.iter().any(|e| matches!(e, Event::Sample { .. })));
     for chunk in [1_316usize, 4_096] {
-        assert_eq!(run(chunk), reference, "chunk {chunk}");
+        assert!(
+            support::same_events(&run(chunk), &reference),
+            "chunk {chunk}"
+        );
     }
 }
 
@@ -1006,7 +1010,10 @@ fn a_media_time_that_goes_back_is_played_on() {
         let next = sim.events[started[1]..]
             .iter()
             .find(|e| matches!(e, Event::Discontinuity | Event::Sample { .. }));
-        assert_eq!(next, Some(&Event::Discontinuity), "listed {listed}");
+        assert!(
+            matches!(next, Some(Event::Discontinuity)),
+            "listed {listed}"
+        );
         let mut played = served.borrow().clone();
         let answered = played.len();
         played.sort_unstable();

@@ -218,12 +218,12 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
         let mut out = Vec::new();
         drain(&mut client, now, &mut out, &mut Vec::new());
         if !out.is_empty() {
-            server.on_data(&out, now);
+            server.on_data(&out, now).unwrap();
         }
         let mut back = Vec::new();
         drain(&mut server, now, &mut back, &mut server_events);
         if !back.is_empty() {
-            client.on_data(&back, now);
+            client.on_data(&back, now).unwrap();
         }
         if client.is_publishing() {
             break;
@@ -246,7 +246,7 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
         }
         let mut out = Vec::new();
         drain(&mut client, now, &mut out, &mut Vec::new());
-        server.on_data(&out, now);
+        server.on_data(&out, now).unwrap();
         let mut back = Vec::new();
         let mut events = Vec::new();
         drain(&mut server, now, &mut back, &mut events);

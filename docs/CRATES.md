@@ -95,9 +95,9 @@ compare the table above with the in-tree versions below.
 | [`hls-runtime`](#hls-runtime) | Sans-IO HLS and Low-Latency HLS client and origin engines; the caller makes every request. | 0.18.2 | [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime) | yes | 7 | on crates.io |
 | [`smooth-runtime`](#smooth-runtime) | Sans-IO Smooth Streaming client engine: manifest refresh, stream selection, chunk plans, track discovery, retry, live join and discontinuity. | 0.6.2 | [![crates.io](https://img.shields.io/crates/v/smooth-runtime.svg)](https://crates.io/crates/smooth-runtime) | no | 7 | on crates.io |
 | [`broadcast-client`](#broadcast-client) | One sans-IO client session that plays HLS, DASH, Smooth, RTSP, RTMP, SRT, and MPEG-TS over HTTP, UDP or RTP. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-client.svg)](https://crates.io/crates/broadcast-client) | no | 8 | on crates.io |
-| [`ssai-runtime`](#ssai-runtime) | Sans-IO SCTE 35 server-side ad insertion core with HLS Interstitials rendering. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
+| [`ssai-runtime`](#ssai-runtime) | Sans-IO SCTE 35 server-side ad insertion core with HLS Interstitials rendering. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
 | [`dvb-tools`](#dvb-tools) | DVB stream analyzer CLI: dump / services / epg / pids / t2mi. | 17.5.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
-| [`playout-runtime`](#playout-runtime) | Sans-IO linear channel playout: schedule model, transition planning, SCTE 35 splice_insert emission points. | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
+| [`playout-runtime`](#playout-runtime) | Sans-IO linear channel playout: schedule model, transition planning, SCTE 35 splice_insert emission points. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
 | [`ts-remux`](#ts-remux) | MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot. | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/ts-remux.svg)](https://crates.io/crates/ts-remux) | yes | 4 | on crates.io |
 | [`ts-fix`](#ts-fix) | MPEG-2 TS repair/remux engine and CLI: continuity, PID filter, PAT/PMT regen, stuffing, PCR restamp. | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
 | [`media-doctor`](#media-doctor) | Media diagnostics: lint-style TS checks, HLS/DASH/fMP4/CMAF validation, optional Prometheus endpoint and CLI. | 0.20.2 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
@@ -724,7 +724,7 @@ Per-session ad-break state, a pluggable `AdDecisionProvider`, splice-point condi
 
 - **Standards:** SCTE 35; draft-pantos-hls-rfc8216bis Appendix D (interstitials)
 - **Cargo description:** Sans-IO SCTE-35 SSAI session core: per-session ad-break state, a pluggable ad-decision trait, splice-point conditioning, and per-session HLS Interstitial playlist rendering. No HTTP, no ad-decision client. no_std.
-- **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
+- **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls)
 - **Used by (workspace):** [`playout-runtime`](#playout-runtime)
 - **Links:** [README](../ssai-runtime/README.md) · [CHANGELOG](../ssai-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/ssai-runtime) · [docs.rs](https://docs.rs/ssai-runtime)
@@ -746,7 +746,7 @@ Assembles a linear channel from an ordered programme/ad/slate schedule, plans ea
 
 - **Standards:** SCTE 35 (via scte35-splice)
 - **Cargo description:** Sans-IO linear channel playout: a schedule model (programme/ad/slate), transition planning across a join (PTS-rebase offset + discontinuity detection), and SCTE-35 splice_insert() emission points built with scte35-splice. No HTTP, no tokio, no transcoding.
-- **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`scte35-splice`](#scte35-splice), [`ssai-runtime`](#ssai-runtime)
 - **Used by (workspace):** none
 - **Links:** [README](../playout-runtime/README.md) · [CHANGELOG](../playout-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/playout-runtime) · [docs.rs](https://docs.rs/playout-runtime)

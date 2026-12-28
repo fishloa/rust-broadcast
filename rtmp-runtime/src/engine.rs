@@ -27,11 +27,10 @@
 //!   cleared when the session opens its stream (`Publishing` for the client, `Connected` for
 //!   the server — `RtmpSession::opens_stream`); when it passes, [`Disconnect::Timeout`]
 //!   `"handshake"`.
-//! - `read_idle`: was `Timeouts::read_idle` of the async adapter: armed when the host waits
-//!   (`Connection::on_wait`) if not armed, restarted from the input's time by an input that
-//!   produced an event, then, once the media phase began (the server's `Publish` event),
-//!   only media bytes restart it. Input that produces no event does not restart it. When it
-//!   passes, [`Disconnect::Timeout`] `"read"`.
+//! - `read_idle`: was `Timeouts::read_idle` of `crate::io::Driver`: armed while the host
+//!   waits for the peer (from the connection and after every input); cleared by any event,
+//!   then, once the media phase began (the server's `Publish` event), only by media bytes.
+//!   When it passes, [`Disconnect::Timeout`] `"read"`.
 //!
 //! A `Duration::ZERO` turns a timer off: it never fires.
 //!
@@ -55,8 +54,8 @@
 //!
 //! The end is one event, `Disconnected(Disconnect)`, the last event of the connection, and
 //! then [`Action::Close`] once the host has read the events. After the end no input is taken as
-//! new work: [`Connection::on_data`] is ignored, before and after [`Action::Close`] is taken.
-//! [`Connection::on_closed`] says the host closed the connection itself:
+//! new work: [`Connection::on_data`] is `Ok` and ignored until `Action::Close` is taken, and
+//! `Err` after that. [`Connection::on_closed`] says the host closed the connection itself:
 //! nothing is sent or closed afterwards, and the events still wait to be read.
 
 use alloc::boxed::Box;
@@ -171,10 +170,9 @@ pub struct Timings {
     /// The handshake must finish inside this, or the connection ends with [`Disconnect::Timeout`]
     /// `"handshake"`. Was `Timeouts::handshake` of `crate::io::Driver`.
     pub handshake: Duration,
-    /// The longest wait without a finished batch: input that produces no event does not restart
-    /// it, once media has started only media bytes do. A wait that starts with no deadline armed
-    /// arms it at that time. When it passes, the connection ends with [`Disconnect::Timeout`]
-    /// `"read"`. Was `Timeouts::read_idle` of the async adapter.
+    /// The peer must send something inside this or the connection ends with
+    /// [`Disconnect::Timeout`] `"read"`; once media has started only media bytes count. Was
+    /// `Timeouts::read_idle` of `crate::io::Driver`.
     pub read_idle: Duration,
 }
 
@@ -411,17 +409,15 @@ impl<E> Outbox<E> {
     }
 }
 
-/// The timers of one connection, as the async adapter's `Clock` kept them.
+/// The timers of one connection, as `crate::io::Driver` keeps them.
 #[derive(Debug)]
 struct Timers {
     timings: Timings,
     /// Armed at the connection until the handshake is over (`Session::handshake_done`).
     handshake_due: Option<Instant>,
-    /// Time without a finished batch: armed at the connection and at a wait that starts
-    /// unarmed (`on_wait`); cleared by an input that produced an event, then once the media
-    /// phase began by media bytes only.
+    /// Armed while the host waits for the peer (from the connection and after every input).
     idle_due: Option<Instant>,
-    /// Set once the media phase began: from then on only media bytes restart `idle_due`.
+    /// Set once the media phase began: from then on only media bytes arm `idle_due` again.
     media_phase: bool,
     /// The media byte count at the last look.
     media_mark: u64,
@@ -479,34 +475,34 @@ impl Timers {
         self.idle_due = arm(now, self.timings.read_idle);
     }
 
-    /// A wait for the peer starts at `now` if no idle deadline is armed: the adapter's
-    /// `idle_deadline.get_or_insert_with(|| now + read_idle)` before a read.
+    /// A wait for the peer starts at `now` if no idle deadline is armed, as
+    /// `idle_deadline.get_or_insert_with(|| now + read_idle)` does before a read in `io.rs`.
     fn wait(&mut self, now: Instant) {
         if self.idle_due.is_none() && !self.timings.read_idle.is_zero() {
             self.idle_due = now.checked_add(self.timings.read_idle);
         }
     }
 
-    /// Events came out of one piece of input: `opened` clears the handshake bound; an input
-    /// that produced an event before the media phase clears the read wait (the next wait arms
-    /// it from its own time), input that produced none leaves it running; once the media phase
-    /// began, only media bytes clear it.
-    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool, media: u64) {
+    /// Events came out of the session, as `Driver::next_events` takes them: `handshake_done`
+    /// clears the handshake deadline; any event before the media phase clears the read wait;
+    /// the server's `Publish` begins the media phase.
+    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool) {
         if opened {
             self.handshake_due = None;
         }
-        let media_grew = media > self.media_mark;
-        self.media_mark = media;
-        let restart = if self.media_phase {
-            media_grew
-        } else {
-            !events.is_empty()
-        };
-        let entering_media = !self.media_phase && starts_media;
-        self.media_phase |= starts_media;
-        if restart || entering_media {
+        if !events.is_empty() && !self.media_phase {
             self.idle_due = None;
         }
+        self.media_phase |= starts_media;
+    }
+
+    /// Media arrived (`media` is the session's media byte count): once the media phase began,
+    /// only media bytes clear the idle deadline.
+    fn media_came(&mut self, media: u64) {
+        if self.media_phase && media > self.media_mark {
+            self.idle_due = None;
+        }
+        self.media_mark = media;
     }
 }
 
@@ -586,11 +582,8 @@ impl Session for ClientSession {
         matches!(event, SessionClientEvent::Closed)
     }
 
-    fn starts_media(event: &SessionClientEvent) -> bool {
-        matches!(
-            event,
-            SessionClientEvent::Publishing | SessionClientEvent::Playing { .. }
-        )
+    fn starts_media(_event: &SessionClientEvent) -> bool {
+        false
     }
 
     fn media_bytes(&self) -> u64 {
@@ -694,8 +687,7 @@ impl<S: Session> Engine<S> {
         }
     }
 
-    /// The connection is up at `now`: the timers start, and the wait for the peer's first
-    /// input counts from here.
+    /// The connection is up at `now`: the timers start.
     fn connected(&mut self, now: Instant) {
         self.outbox.set_open();
         self.timers.connected(now);
@@ -707,10 +699,26 @@ impl<S: Session> Engine<S> {
         self.outbox.push_send(bytes);
     }
 
-    fn data(&mut self, data: &[u8], _now: Instant) {
-        if self.outbox.phase() != Phase::Open {
-            return;
+    fn queued(&self) -> usize {
+        self.outbox.queued
+    }
+
+    fn data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        match self.outbox.phase() {
+            Phase::Closed | Phase::Idle => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Ended { close: true } => return Ok(()),
+            Phase::Ended { close: false } => {
+                return Err(EngineError::NotAllowed {
+                    what: "on_data needs an open connection",
+                });
+            }
+            Phase::Open => {}
         }
+        self.timers.idle_due = None;
         let media_before = self.session.media_bytes();
         match self.session.handle_data(data) {
             Ok((out, events)) => {
@@ -719,27 +727,23 @@ impl<S: Session> Engine<S> {
                 let starts_media = events.iter().any(S::starts_media);
                 let eof = events.iter().any(S::is_eof);
                 let converted: Vec<S::EngineEvent> = events.into_iter().map(S::wrap).collect();
-                self.timers.events_came(
-                    &converted,
-                    opened,
-                    starts_media,
-                    self.session.media_bytes().max(media_before),
-                );
+                self.timers.events_came(&converted, opened, starts_media);
                 for event in converted {
                     self.outbox.push_event(event);
                 }
+                self.timers
+                    .media_came(self.session.media_bytes().max(media_before));
                 if eof {
                     self.end(Disconnect::Closed);
                 }
+                self.timers.wait(now);
+                Ok(())
             }
             Err(error) => {
                 self.end_from_error(error);
+                Ok(())
             }
         }
-    }
-
-    fn queued(&self) -> usize {
-        self.outbox.queued
     }
 
     fn closed(&mut self) {
@@ -773,12 +777,6 @@ impl<S: Session> Engine<S> {
     fn deadline(&mut self, now: Instant) {
         let reason = |what: &'static str| S::disconnected(Disconnect::Timeout { what });
         self.timers.on_deadline(now, &mut self.outbox, reason);
-    }
-
-    fn on_wait(&mut self, now: Instant) {
-        if self.outbox.phase().is_open() {
-            self.timers.wait(now);
-        }
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -860,12 +858,6 @@ impl Client {
     #[must_use]
     pub fn session(&self) -> &ClientSession {
         &self.engine.session
-    }
-
-    /// The session this engine owns, for a query of the server's capabilities and the
-    /// message encoders that do not queue through the engine (`encode_*` of the async adapter).
-    pub fn session_mut(&mut self) -> &mut ClientSession {
-        &mut self.engine.session
     }
 
     /// Be a playing client instead of a publishing one. Only before
@@ -971,24 +963,6 @@ impl Client {
         Ok(())
     }
 
-    /// Queue already-framed bytes as they are (an `encode_*` output, or a message of
-    /// [`crate::flv::publish_open`]), on an open connection.
-    ///
-    /// # Errors
-    /// [`EngineError::NotAllowed`] when the connection is not open or has ended,
-    /// [`EngineError::QueueFull`] over [`Bounds::max_queued_bytes`].
-    pub fn write_frame(&mut self, bytes: Vec<u8>, now: Instant) -> Result<(), EngineError> {
-        if !self.engine.phase().is_open() {
-            return Err(EngineError::NotAllowed {
-                what: "write_frame needs an open connection",
-            });
-        }
-        fits(self.engine.queued(), bytes.len(), self.engine.bounds)?;
-        self.engine.push_send(bytes);
-        let _ = now;
-        Ok(())
-    }
-
     /// Queue one message of a [`crate::flv::publish_open`] plan. Only once publishing.
     ///
     /// # Errors
@@ -1067,10 +1041,11 @@ impl Client {
 
 impl Connection for Client {
     type Event = ClientEvent;
+    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) {
-        self.engine.data(data, now);
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        self.engine.data(data, now)
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1092,14 +1067,6 @@ impl Connection for Client {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
-    }
-
-    fn queued(&self) -> usize {
-        self.engine.queued()
-    }
-
-    fn on_wait(&mut self, now: Instant) {
-        self.engine.on_wait(now);
     }
 }
 
@@ -1184,10 +1151,11 @@ impl Server {
 
 impl Connection for Server {
     type Event = ServerEvent;
+    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) {
-        self.engine.data(data, now);
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
+        self.engine.data(data, now)
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1209,13 +1177,5 @@ impl Connection for Server {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
-    }
-
-    fn queued(&self) -> usize {
-        self.engine.queued()
-    }
-
-    fn on_wait(&mut self, now: Instant) {
-        self.engine.on_wait(now);
     }
 }
