@@ -1847,6 +1847,148 @@ mod program_registry_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A source with three programmes, one of which starts late and one of
+    /// which disappears and returns with other tracks: each programme's
+    /// archive plays back the samples its programme sent, in sequence order,
+    /// and the returning programme's archive carries the init bytes it
+    /// returned with.
+    #[tokio::test]
+    async fn three_programmes_one_late_one_returning_with_other_tracks_play_back_as_recorded() {
+        let tmp = dvr_test_dir("mpts-three");
+        let route = mpts_route(&tmp, "tri", Some(SERVICE_A));
+        let services = [SERVICE_A, SERVICE_B, SERVICE_C];
+        let program = |service: u16| {
+            ProgramId::new(
+                u32::try_from(
+                    services
+                        .iter()
+                        .position(|s| *s == service)
+                        .expect("service"),
+                )
+                .expect("ordinal"),
+            )
+        };
+        // A and C start; B starts late.
+        route.publish_new_service(program(SERVICE_A), SERVICE_A);
+        route.set_init(program(SERVICE_A), vec![0xA0; 4]);
+        route.publish_new_service(program(SERVICE_C), SERVICE_C);
+        route.set_init(program(SERVICE_C), vec![0xC0; 4]);
+        for seq in 1..=2 {
+            add_service_segment(&route, &services, SERVICE_A, seq);
+            add_service_segment(&route, &services, SERVICE_C, seq);
+        }
+        route.drain_dvr().await;
+
+        // B appears, at sequence 3.
+        route.publish_new_service(program(SERVICE_B), SERVICE_B);
+        route.set_init(program(SERVICE_B), vec![0xB0; 4]);
+        for seq in 3..=4 {
+            add_service_segment(&route, &services, SERVICE_A, seq);
+            add_service_segment(&route, &services, SERVICE_B, seq);
+            add_service_segment(&route, &services, SERVICE_C, seq);
+        }
+        route.drain_dvr().await;
+
+        // C disappears while A and B go on.
+        for seq in 5..=6 {
+            add_service_segment(&route, &services, SERVICE_A, seq);
+            add_service_segment(&route, &services, SERVICE_B, seq);
+        }
+        route.drain_dvr().await;
+
+        // C returns with other tracks: a new init, new track specs, numbered
+        // on from 7.
+        route.set_init(program(SERVICE_C), vec![0xC1; 4]);
+        route.set_track_specs(program(SERVICE_C), vec![video_spec(TrackId::new(2))]);
+        for seq in 7..=8 {
+            add_service_segment(&route, &services, SERVICE_A, seq);
+            add_service_segment(&route, &services, SERVICE_B, seq);
+            add_service_segment(&route, &services, SERVICE_C, seq);
+        }
+        route.drain_dvr().await;
+
+        // Play each archive back: every segment the archive lists reads its
+        // programme's bytes, in the order that programme sent them.
+        let played = |name: &str| -> (Vec<(u32, u8)>, Option<Bytes>, Option<Bytes>) {
+            let archive = dvr_runtime::fs::FsArchive::open(
+                &tmp,
+                &crate::dvr::archive_name(name).expect("archive name"),
+                dvr_runtime::ArchiveContainer::Fmp4,
+                crate::dvr::DvrConfig::default().cache_limits(),
+            );
+            let scan = archive.scan().expect("scan");
+            assert!(scan.conflicts.is_empty(), "{name}: {:?}", scan.conflicts);
+            let first_init = archive
+                .period_init(dvr_runtime::PeriodNum::new(0))
+                .expect("first init");
+            let last = scan
+                .segments
+                .iter()
+                .map(|s| s.period)
+                .max()
+                .expect("a period");
+            let last_init = archive.period_init(last).expect("last init");
+            let bytes = scan
+                .segments
+                .iter()
+                .map(|s| {
+                    let data = archive.read(s).expect("read");
+                    assert!(data.iter().all(|b| *b == data[0]), "{name}: mixed bytes");
+                    (s.seq.value(), data[0])
+                })
+                .collect();
+            (bytes, first_init, last_init)
+        };
+        let (a, _, _) = played("tri");
+        let (b, _, _) = played("tri@1538");
+        let (c, c_first, c_last) = played("tri@1539");
+        assert_eq!(
+            a,
+            [
+                (1, 0x01),
+                (2, 0x01),
+                (3, 0x01),
+                (4, 0x01),
+                (5, 0x01),
+                (6, 0x01),
+                (7, 0x01),
+                (8, 0x01)
+            ],
+            "A's archive holds its own samples"
+        );
+        assert_eq!(
+            b,
+            [
+                (3, 0x02),
+                (4, 0x02),
+                (5, 0x02),
+                (6, 0x02),
+                (7, 0x02),
+                (8, 0x02)
+            ],
+            "B's archive starts at the sample B first sent"
+        );
+        assert_eq!(
+            c,
+            [
+                (1, 0x03),
+                (2, 0x03),
+                (3, 0x03),
+                (4, 0x03),
+                (7, 0x03),
+                (8, 0x03)
+            ],
+            "C's archive skips the sequences C was away for and resumes at its return"
+        );
+        assert_eq!(c_first, Some(Bytes::from_static(&[0xC0; 4])));
+        assert_eq!(
+            c_last,
+            Some(Bytes::from_static(&[0xC1; 4])),
+            "the returning programme's archive carries the init it returned with"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// #3950: with `dvb_service_id` set, the default program tracks it and
     /// every other program tracks its own service's EIT present event: TF1,
     /// LCP and LCI of a genuine DVB-T capture, program ids 0, 1 and 2.
