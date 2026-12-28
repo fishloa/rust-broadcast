@@ -2,6 +2,7 @@
 //! (`ts/m6-single.ts`, followed by generated PAT/PMT sections so a section event exists per
 //! packet): cancel safety at every await; a slow consumer; UDP loss, duplication and
 //! reordering at 1 % and 10 %; a source that ends mid-packet; two streams at once.
+#![cfg(feature = "udp")]
 
 use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
