@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::Timescale;
 use container_probe::segment;
 use jiff::{SignedDuration, Timestamp as WallTimestamp};
 use transmux::TrackSpec;
@@ -58,6 +59,61 @@ enum Candidate {
     Wait(i128),
     Idle,
     Unaddressable(&'static str),
+}
+
+/// The media end of the last list of a Representation accepted, in
+/// `@timescale` ticks of that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Tail {
+    pub(super) end: u64,
+    pub(super) timescale: Timescale,
+    period_start_us: i128,
+    number: u64,
+    /// The list states numbers that go on with the media: its first is not 1. Without
+    /// `@startNumber` every list counts from 1 and its numbers say nothing.
+    numbered: bool,
+}
+
+impl Tail {
+    /// Media end of the last segment listed in `plan`.
+    pub(super) fn of(plan: &SegmentPlan) -> Option<Self> {
+        let last = plan.len()?.checked_sub(1)?;
+        let seg = plan.get(last).ok().flatten()?;
+        let first = plan.get(0).ok().flatten()?;
+        Some(Self {
+            end: seg.time_ticks.saturating_add(seg.duration_ticks),
+            timescale: seg.timescale,
+            period_start_us: plan.period_start_micros(),
+            number: seg.number,
+            numbered: first.number > 1,
+        })
+    }
+
+    /// Whether the numbers tell a restart from an old copy of the MPD: they go on although the
+    /// media went back. In a copy they go back as well.
+    pub(super) fn numbers_go_on(&self, plan: &SegmentPlan) -> bool {
+        Self::of(plan)
+            .is_some_and(|other| self.numbered && other.numbered && other.number > self.number)
+    }
+
+    /// Whether `plan` ends before this tail by more than `tolerance`, in
+    /// microseconds.
+    pub(super) fn lies_before(&self, plan: &SegmentPlan, tolerance: i128) -> bool {
+        let Some(other) = Self::of(plan) else {
+            return false;
+        };
+        if other.timescale != self.timescale || other.period_start_us != self.period_start_us {
+            return false;
+        }
+        let end = i128::from(self.end);
+        let then = i128::from(other.end);
+        let ticks = then.saturating_sub(end);
+        if ticks >= 0 || other.number < self.number {
+            return false;
+        }
+        let behind = crate::timing::availability::ticks_to_micros(-ticks, self.timescale);
+        behind > tolerance
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,6 +184,8 @@ struct RepState {
     positioned: bool,
     /// The segment before `next_issue`; a new MPD's plan is entered after it.
     last: Option<Place>,
+    /// End of the media timeline of the last list accepted for this Representation.
+    tail: Option<Tail>,
     /// [`ResourceId::Segment`]'s number of the last segment requested.
     last_number: Option<u64>,
     demux: Option<SegmentStage>,
@@ -1580,10 +1638,10 @@ impl DashClient {
         self.rep_loc.clear();
         self.prev = None;
         self.inits.clear();
+        self.reach_afresh();
         if let Some(live) = self.live.as_mut() {
             live.early.clear();
             live.missing_seen.clear();
-            live.reach = live::Reach::default();
             live.astray = None;
         }
     }
@@ -2460,6 +2518,7 @@ impl DashClient {
             released: false,
             positioned: false,
             last: None,
+            tail: None,
             last_number: None,
             demux: None,
         };

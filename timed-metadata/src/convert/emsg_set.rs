@@ -73,14 +73,42 @@ pub fn event_emsg(
     duration: Option<MediaDuration>,
     used_ids: &mut Vec<u32>,
 ) -> crate::Result<Vec<u8>> {
-    let config = EmsgConfig::new(
+    event_emsg_at(
+        raw,
+        declared,
+        presentation_time.ticks_90khz(),
         event_timescale(),
-        PresentationTime::Absolute(presentation_time.ticks_90khz()),
-        duration.map(|d| {
-            u32::try_from(d.ticks_90khz()).unwrap_or(crate::convert::MAX_KNOWN_EVENT_DURATION)
-        }),
+        duration.map(MediaDuration::ticks_90khz),
+        used_ids,
+    )
+}
+
+/// The `emsg` box for one event at `presentation_time` ticks of `timescale`
+/// on the timeline of the track carrying the box, whose raw payload is `raw`
+/// and whose declared id is `declared`.
+///
+/// `timescale` is the timescale of the track carrying the box (ANSI/SCTE
+/// 214-1:2024 §7.7.3(3), `private/specs-verified/scte/dash/scte-214-1-2024.md`);
+/// `presentation_time` is the event's media presentation time on that track's
+/// timeline (ISO/IEC 23009-1 §5.10.3.3.4). `duration` is the event's declared
+/// length in the same timescale, if any; an over-long one saturates below
+/// `u32::MAX` (the "not known" value, 214-1 2024 §7.7.3(4)) rather than
+/// wrapping. The `value` field is empty, as a SCTE-35 splice payload names
+/// its own type.
+pub fn event_emsg_at(
+    raw: &[u8],
+    declared: Option<u32>,
+    presentation_time: u64,
+    timescale: Timescale,
+    duration: Option<u64>,
+    used_ids: &mut Vec<u32>,
+) -> crate::Result<Vec<u8>> {
+    let config = EmsgConfig::new(
+        timescale,
+        PresentationTime::Absolute(presentation_time),
+        duration.map(|d| u32::try_from(d).unwrap_or(crate::convert::MAX_KNOWN_EVENT_DURATION)),
         alloc::string::String::new(),
-        unique_id(declared, presentation_time.ticks_90khz(), used_ids),
+        unique_id(declared, presentation_time, used_ids),
     );
     scte35_to_emsg(raw, &config)
 }
@@ -176,6 +204,24 @@ mod tests {
         assert_eq!(parsed.event_duration, 45_000);
         assert_eq!(parsed.id, 2002);
         assert_eq!(parsed.message_data, raw.as_slice());
+    }
+
+    #[test]
+    fn an_event_emsg_takes_the_carrying_tracks_timescale() {
+        let raw = test_fixtures::read("scte35/splice-insert-2002.bin");
+        let mut used = Vec::new();
+        let timescale = Timescale::try_new(1_000).expect("non-zero timescale");
+        let bytes = event_emsg_at(&raw, Some(2002), 1_500, timescale, Some(500), &mut used)
+            .expect("emsg serialized");
+        let parsed = isobmff::emsg::EmsgBox::parse(&bytes).expect("parses back");
+        assert_eq!(
+            parsed.version(),
+            isobmff::emsg::EmsgVersion::RepresentationRelative
+        );
+        assert_eq!(parsed.timescale, Some(timescale));
+        assert_eq!(parsed.presentation_time, PresentationTime::Absolute(1_500));
+        assert_eq!(parsed.event_duration, 500);
+        assert_eq!(parsed.id, 2002);
     }
 
     #[test]

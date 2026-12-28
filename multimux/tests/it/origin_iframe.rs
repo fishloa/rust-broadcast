@@ -640,6 +640,8 @@ async fn iframe_scte35_emsg_shift() {
     );
     let program = media_plane::ProgramId::new(0);
     let trunk = store.publish_new_program(program);
+    let writer = trunk.writer().expect("writer");
+    writer.set_tracks(vec![video_track_spec()]);
 
     // Note segment boundaries up front on a short-lived segment writer.
     let seg_writer = trunk.segment_writer().expect("seg writer");
@@ -688,7 +690,6 @@ async fn iframe_scte35_emsg_shift() {
     }
 
     // publish scte35 event at start of segment 1
-    let writer = trunk.writer().expect("writer");
     let splice_bytes = test_fixtures::read("scte35/splice-insert-2002.bin");
     let mut timeline = Timeline::default();
     let ev = timeline.push_scte35(&splice_bytes).unwrap();
