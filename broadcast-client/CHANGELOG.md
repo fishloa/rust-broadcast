@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Breaking
 
+- `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.
 - `TsHttpConfig::damage_policy` and `TsHttpConfig::with_damage_policy` are removed (#5170). In 0.10.3 that field was the policy of the reports of the TS demuxer in the TS-over-HTTP, UDP, RTP and SRT sources, of RTSP junk and of RTMP, while `Config::damage_policy` governed the other sources; `Config::damage_policy` now governs every report of every source. Replace `config.ts_http = config.ts_http.with_damage_policy(p)` with `config = config.with_damage_policy(p)`, and `config.ts_http.damage_policy = p` with `config.damage_policy = p`. A policy left on `TsHttpConfig` no longer exists to be read, so a caller that set only that one and not `Config::damage_policy` gets the default policy on those sources.
 ### Added
 
