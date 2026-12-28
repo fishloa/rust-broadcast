@@ -491,3 +491,291 @@ async fn two_drivers_that_write_much_each_read_while_they_write() {
     assert_eq!(got_a, SIZE, "each peer got the other's bytes");
     assert_eq!(got_b, SIZE, "each peer got the other's bytes");
 }
+
+/// A sink that records what it was fed in `Event::Got(bytes)` and never sends: the bytes the
+/// peer sends are only counted, so what the driver holds is the driver's own.
+struct Sink {
+    events: VecDeque<Event>,
+    got: usize,
+    to_send: Option<Vec<u8>>,
+}
+
+impl Sink {
+    fn new() -> Self {
+        Self {
+            events: VecDeque::new(),
+            got: 0,
+            to_send: None,
+        }
+    }
+}
+
+impl Connection for Sink {
+    type Event = Event;
+    type Bytes = Vec<u8>;
+
+    fn on_data(&mut self, data: &[u8], _now: Instant) {
+        self.got += data.len();
+        self.events.push_back(Event::Line(vec![data.len() as u8]));
+    }
+
+    fn on_closed(&mut self, _now: Instant) {
+        self.events
+            .push_back(Event::Disconnected("connection ended"));
+    }
+
+    fn on_deadline(&mut self, _now: Instant) {}
+
+    fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
+        self.to_send.take().map(Action::Send)
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+
+    fn queued(&self) -> usize {
+        self.to_send.as_ref().map_or(0, Vec::len)
+    }
+}
+
+/// A peer that sends 50 MB while the host takes 1 KB/s of ours: the events come out between the
+/// reads and what the driver holds stays bounded.
+#[tokio::test(start_paused = true)]
+async fn events_come_out_while_a_peer_sends_much_and_takes_little() {
+    const TOTAL: usize = 50 << 20;
+    const STEP: usize = 1024;
+    const TO_SEND: usize = 4 << 20;
+    let (peer, client_io) = tokio::io::duplex(64 << 10);
+    let mut engine = Sink::new();
+    engine.to_send = Some(vec![b'o'; TO_SEND]);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(30)));
+    let (mut rd, mut wr) = tokio::io::split(peer);
+    let sender = tokio::spawn(async move {
+        let chunk = vec![b'x'; STEP];
+        let mut sent = 0usize;
+        while sent < TOTAL {
+            wr.write_all(&chunk).await.unwrap();
+            sent += STEP;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    let taker = tokio::spawn(async move {
+        let mut got = 0usize;
+        let mut one = [0u8; STEP];
+        while got < TO_SEND {
+            let n = rd.read(&mut one).await.unwrap();
+            assert!(n > 0, "the peer stopped taking");
+            got += n;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    let mut events = 0usize;
+    let mut events_during_the_write = 0usize;
+    let mut steps = 0usize;
+    let mut peak_held = 0usize;
+    while driver.engine().got < TOTAL {
+        let step = driver.step().await;
+        ok(step);
+        steps += 1;
+        let was_writing = driver.queued() > 0;
+        while let Some(event) = driver.engine_mut().next_event() {
+            if let Event::Line(_) = event {
+                events += 1;
+                if was_writing {
+                    events_during_the_write += 1;
+                }
+            }
+        }
+        peak_held = peak_held.max(driver.queued());
+        assert!(steps < 2_000_000, "the transfer did not finish");
+    }
+    assert!(
+        events_during_the_write > 1_000,
+        "the events came out while our write was still going: {events_during_the_write} of {events} in {steps} steps"
+    );
+    assert_eq!(
+        driver.engine().got,
+        TOTAL,
+        "every byte read was fed, none held"
+    );
+    assert!(
+        peak_held <= TO_SEND,
+        "the driver holds no more than what it was given: {peak_held}"
+    );
+    drop(driver);
+    let _ = sender.await;
+    let _ = taker.await;
+}
+
+/// An engine that sends one message slowly and has a deadline every second throughout.
+struct Slow {
+    to_send: Vec<u8>,
+    sent: usize,
+    input: Vec<u8>,
+    ticks: usize,
+    pause: bool,
+    paused: bool,
+    due: OutDeadlines,
+    events: VecDeque<Event>,
+}
+
+struct OutDeadlines {
+    every: Duration,
+    next: Option<Instant>,
+}
+
+impl Slow {
+    fn new(size: usize, now: Instant) -> Self {
+        Self {
+            to_send: vec![b'w'; size],
+            sent: 0,
+            input: Vec::new(),
+            ticks: 0,
+            pause: false,
+            paused: false,
+            due: OutDeadlines {
+                every: Duration::from_secs(1),
+                next: now.checked_add(Duration::from_secs(1)),
+            },
+            events: VecDeque::new(),
+        }
+    }
+}
+
+impl Connection for Slow {
+    type Event = Event;
+    type Bytes = Vec<u8>;
+
+    fn on_data(&mut self, data: &[u8], _now: Instant) {
+        self.input.extend_from_slice(data);
+    }
+
+    fn on_closed(&mut self, _now: Instant) {
+        self.events
+            .push_back(Event::Disconnected("connection ended"));
+    }
+
+    fn on_deadline(&mut self, now: Instant) {
+        self.ticks += 1;
+        self.due.next = now.checked_add(self.due.every);
+        self.events.push_back(Event::Line(b"tick".to_vec()));
+    }
+
+    fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
+        if self.pause != self.paused {
+            self.paused = self.pause;
+            return Some(if self.paused {
+                Action::PauseRead
+            } else {
+                Action::ResumeRead
+            });
+        }
+        if self.sent < self.to_send.len() {
+            let chunk: Vec<u8> = self.to_send[self.sent..].to_vec();
+            self.sent = self.to_send.len();
+            return Some(Action::Send(chunk));
+        }
+        None
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.due.next
+    }
+
+    fn queued(&self) -> usize {
+        0
+    }
+}
+
+/// A keep-alive leaves on time during a write of a minute: the deadline is served while the
+/// write is still going out.
+#[tokio::test(start_paused = true)]
+async fn a_keepalive_leaves_on_time_during_a_write_of_a_minute() {
+    const BYTES: usize = 60;
+    let (mut peer, client_io) = tokio::io::duplex(4);
+    let engine = Slow::new(BYTES, Instant::ZERO);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(10)));
+    let reader = tokio::spawn(async move {
+        let mut got = Vec::new();
+        let mut one = [0u8; 1];
+        while got.len() < BYTES {
+            peer.read_exact(&mut one).await.unwrap();
+            got.extend_from_slice(&one);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        got
+    });
+    let mut ticks_while_writing = 0usize;
+    let mut steps = 0usize;
+    ok(driver.step().await);
+    while driver.queued() > 0 {
+        ok(driver.step().await);
+        steps += 1;
+        while let Some(Event::Line(line)) = driver.engine_mut().next_event() {
+            if line == b"tick" {
+                ticks_while_writing += 1;
+            }
+        }
+        assert!(steps < 100_000, "the write did not finish");
+    }
+    let got = reader.await.unwrap();
+    assert_eq!(got.len(), BYTES);
+    assert!(
+        ticks_while_writing >= BYTES - 6,
+        "the deadline was served during the write: {ticks_while_writing} ticks"
+    );
+}
+
+/// A PauseRead taken in the middle of a write is obeyed: what the peer sends meanwhile stays
+/// unread until ResumeRead.
+#[tokio::test(start_paused = true)]
+async fn a_pause_read_in_the_middle_of_a_write_is_obeyed() {
+    let (mut peer, client_io) = tokio::io::duplex(1024);
+    let engine = Slow::new(64, Instant::ZERO);
+    let mut driver = Driver::new(client_io, engine, config(Duration::from_secs(10)));
+    // Let the write start and block on the small pipe: the first bytes have gone out.
+    peer.write_all(b"abc").await.unwrap();
+    ok(driver.step().await);
+    // The engine's input so far (4 bytes or so of the write's echo... ) : now pause reading.
+    let before = driver.engine().input.len();
+    assert!(before > 0, "the driver read before pausing");
+    driver.engine_mut().pause = true;
+    assert_eq!(ok(driver.step().await), Step::Progress, "PauseRead");
+    assert!(driver.engine().paused);
+    peer.write_all(b"def").await.unwrap();
+    let write_part = tokio::time::timeout(Duration::from_millis(100), async {
+        loop {
+            ok(driver.step().await);
+            if driver.queued() == 0 {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(
+        write_part.is_ok(),
+        "the write goes on while reading is paused"
+    );
+    assert_eq!(
+        driver.engine().input.len(),
+        before,
+        "nothing was read while paused"
+    );
+    driver.engine_mut().pause = false;
+    ok(driver.step().await);
+    ok(driver.step().await);
+    ok(driver.step().await);
+    assert!(
+        driver.engine().input.len() > before,
+        "reading resumed after ResumeRead"
+    );
+}
