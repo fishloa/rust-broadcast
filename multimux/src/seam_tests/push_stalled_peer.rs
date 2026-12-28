@@ -44,14 +44,9 @@ const SHORT_STALL: Duration = Duration::from_secs(5);
 const WATCH: Duration = Duration::from_secs(60);
 /// How often the endless-stall tests sample the live bytes while they watch.
 const SAMPLE_EVERY: Duration = Duration::from_secs(10);
-/// The read timeout a peer's sockets apply (`SO_RCVTIMEO`): with it, a peer
-/// sees the push stop being read as a read that times out while the push
-/// still has bytes to deliver, long before the push's write bound.
-const PEER_READ_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long after the peer stopped reading the push must have reconnected:
-/// twice the push's write bound (`PUSH_FLUSH_TIMEOUT`), a guard against a
-/// hanging run, wide enough for the bytes the kernel still takes before the
-/// push's write blocks (a few megabytes on Linux, at the source's rate).
+/// How long after the peer stopped reading the push must have reconnected: its
+/// write bound (`PUSH_FLUSH_TIMEOUT`, 10 s) after the kernel's buffers are full,
+/// about 22 s on an idle Linux machine.
 const STALL_TO_RECONNECT: Duration = Duration::from_secs(120);
 /// How often a test's wait loop looks at its condition.
 const POLL: Duration = Duration::from_millis(20);
@@ -116,8 +111,6 @@ struct PeerSeen {
     media_bytes_after_resume: AtomicU64,
     media_bytes: AtomicU64,
     resumed: AtomicBool,
-    /// Wakes a writer task that waits for the peer to read again.
-    event: tokio::sync::Notify,
 }
 
 impl PeerSeen {
@@ -128,7 +121,6 @@ impl PeerSeen {
             media_bytes_after_resume: AtomicU64::new(0),
             media_bytes: AtomicU64::new(0),
             resumed: AtomicBool::new(false),
-            event: tokio::sync::Notify::new(),
         })
     }
 
@@ -139,7 +131,6 @@ impl PeerSeen {
     fn start_reading(&self) {
         self.resumed.store(true, Ordering::SeqCst);
         self.reading.store(true, Ordering::SeqCst);
-        self.event.notify_one();
     }
 
     fn count_media(&self, bytes: usize) {
@@ -199,10 +190,7 @@ async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>)
         for event in events {
             match event {
                 ServerEvent::Publish { .. } => published = true,
-                ServerEvent::Media { flv } => {
-                    seen.count_media(flv.len());
-                    let _ = (flv, published);
-                }
+                ServerEvent::Media { flv } => seen.count_media(flv.len()),
                 _ => {}
             }
         }
@@ -296,8 +284,7 @@ async fn serve_rtsp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>)
     }
 }
 
-/// A loopback listener whose sockets carry `PEER_READ_TIMEOUT` as
-/// `SO_RCVTIMEO`.
+/// A loopback listener whose connections have a small receive window.
 fn peer_listener() -> TcpListener {
     use socket2::{Domain, Protocol, Socket, Type};
     let sock = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("socket");
@@ -310,8 +297,6 @@ fn peer_listener() -> TcpListener {
     sock.set_recv_buffer_size(PEER_RECV_BUFFER)
         .expect("recv buffer");
     sock.listen(16).expect("listen");
-    sock.set_read_timeout(Some(PEER_READ_TIMEOUT))
-        .expect("read timeout");
     sock.set_nonblocking(true).expect("nonblocking");
     TcpListener::from_std(sock.into()).expect("tokio listener")
 }
