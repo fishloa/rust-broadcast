@@ -56,6 +56,7 @@ struct Sequences {
     back: i64,
     mode: Mode,
     lag: Option<i64>,
+    answers: usize,
     pool: Pool,
     served: Served,
 }
@@ -159,7 +160,11 @@ impl Origin for Sequences {
         let at_us = at_utc_us - AST_US;
         let complete = at_us / SEGMENT_US;
         if req.url == MPD_URL {
-            let behind = self.lag.unwrap_or(0);
+            let behind = match self.lag {
+                Some(lag) => [0, lag, lag][self.answers % 3],
+                None => 0,
+            };
+            self.answers += 1;
             return Outcome::Resp(HttpResp::ok(self.mpd(complete, behind).into_bytes()));
         }
         let mut parts = req.url.rsplit('/');
@@ -198,6 +203,7 @@ fn run_at(mode: Mode, window: i64, back: i64, lag: Option<i64>, offset_us: i64) 
         back,
         mode,
         lag,
+        answers: 0,
         pool: Pool::load(),
         served: Served::default(),
     };
@@ -288,9 +294,9 @@ fn a_step_back_between_two_mpds_plays_every_mode_in_order() {
 #[test]
 fn an_old_edge_copy_is_not_followed() {
     for mode in MODES {
-        for window in [8, 30] {
+        for window in [8, 30, 200] {
             let label = format!("{mode:?}, window {window}");
-            let (sim, served) = run(mode, window, 0, Some(3));
+            let (sim, served) = run(mode, window, 0, Some(70));
             let played = served.borrow().clone();
             for audio in [false, true] {
                 let got: Vec<(i64, i64)> = played
@@ -310,7 +316,9 @@ fn an_old_edge_copy_is_not_followed() {
             assert_eq!(
                 sim.count(|o| matches!(o, Output::Discontinuity)),
                 0,
-                "{label}: a copy was followed"
+                "{label}: a copy was followed: played {:?} errors {:?}",
+                served.borrow().len(),
+                sim.errors
             );
         }
     }
