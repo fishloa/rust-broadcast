@@ -119,10 +119,16 @@ impl Entry {
         self.unannounced = false;
     }
 
-    /// The answer to a keep-alive of a run, sent at about `sent_at`.
-    pub(super) fn answered_silent(&mut self, success: bool, sent_at: Instant, run_ended: bool) {
+    /// The answer to a keep-alive of a run, sent at about `sent_at` (`None` for one that was
+    /// never taken to write).
+    pub(super) fn answered_silent(
+        &mut self,
+        success: bool,
+        sent_at: Option<Instant>,
+        run_ended: bool,
+    ) {
         if success {
-            self.alive_at = self.alive_at.max(Some(sent_at));
+            self.alive_at = self.alive_at.max(sent_at);
         }
         if !success || run_ended {
             self.silent_at = None;

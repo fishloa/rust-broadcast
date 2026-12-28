@@ -58,9 +58,9 @@ fn server(request: &str) -> Vec<u8> {
 /// Writes what the client wants written, and reads the answers.
 fn exchange(client: &mut Client, now: Instant) -> Result<(), Failure> {
     let mut received = Vec::new();
-    while let Some(action) = client.poll() {
+    while let Some(action) = client.poll(now) {
         match action {
-            Action::Write(bytes) => {
+            Action::Send(bytes) => {
                 let request = String::from_utf8(bytes.into_bytes())?;
                 println!("-> {}", request.lines().next().unwrap_or_default());
                 // The rest are the client's own answers.
@@ -136,7 +136,7 @@ fn main() -> Result<(), Failure> {
     let due = client.next_deadline().ok_or("nothing is due")?;
     println!("next keep-alive after {:?}", due.since_epoch());
     now = due;
-    client.on_deadline(now)?;
+    client.on_deadline(now);
     exchange(&mut client, now)?;
 
     // The server has something to say: the media has ended, and it goes away in 60 seconds. The client

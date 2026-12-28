@@ -57,7 +57,7 @@ fn a_401_is_answered_with_digest_under_the_same_request() {
         assert!(value.starts_with("Digest "), "{value}");
         assert!(value.contains("nc=00000001"), "{value}");
         assert!(value.contains(&format!("uri=\"{SERVER}\"")), "{value}");
-        assert_eq!(host.events(), [], "the caller has nothing to do");
+        assert!(host.events().is_empty(), "the caller has nothing to do");
         host.answer(again.cseq(), 200, "");
         assert!(
             matches!(&host.events()[..], [Event::Response { request: told, .. }]
@@ -114,7 +114,7 @@ fn basic_learnt_over_tls_stays_there() {
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 401, BASIC);
     assert!(host.sent_one().header("Authorization").is_some());
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     describe(&mut host);
     assert_eq!(host.sent_one().header("Authorization"), None);

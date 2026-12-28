@@ -72,6 +72,7 @@ use rtsp_types::headers;
 use rtsp_types::{Message, Response, Version};
 
 use crate::StatusCode;
+use crate::client::RequestBytes;
 use crate::framer::{Framer, Inbound, Side, Step};
 use crate::framing::head_end;
 use crate::inlet::Backlog;
@@ -282,24 +283,11 @@ impl core::fmt::Debug for RouterEvent {
     }
 }
 
-/// What the host does to the connection, in order.
-#[non_exhaustive]
-#[derive(Clone, PartialEq, Eq)]
-pub enum RouterAction {
-    /// Write these bytes, whole.
-    Write(Vec<u8>),
-    /// Close the connection, once what came before is written.
-    Close,
-}
-
-impl core::fmt::Debug for RouterAction {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Write(bytes) => write!(f, "Write({} bytes)", bytes.len()),
-            Self::Close => f.write_str("Close"),
-        }
-    }
-}
+/// What the host does to the connection, in order: [`broadcast_net::connection::Action`] with
+/// [`RequestBytes`] as its bytes, as [`crate::v2::Action`], [`ProbeAction`](crate::v2::ProbeAction)
+/// and [`ServerAction`](crate::v2::ServerAction) do, so one host loop fits them all. `Debug` prints
+/// only their number.
+pub type RouterAction = broadcast_net::connection::Action<crate::RequestBytes>;
 
 /// A call that cannot be made.
 #[non_exhaustive]
@@ -437,7 +425,7 @@ impl Router {
     }
 
     /// The connection ended: a read of zero bytes, or an error.
-    pub fn on_closed(&mut self) {
+    pub fn on_closed(&mut self, _now: Instant) {
         self.mode = Mode::Closed;
         self.deadline = None;
         self.backlog = Backlog::default();
@@ -458,7 +446,7 @@ impl Router {
     }
 
     /// The next thing to do to the connection.
-    pub fn poll(&mut self) -> Option<RouterAction> {
+    pub fn poll(&mut self, _now: Instant) -> Option<RouterAction> {
         self.actions.pop_front()
     }
 
@@ -512,7 +500,8 @@ impl Router {
 
     fn abandon(&mut self, why: Abandon, reply: Option<Vec<u8>>) {
         if let Some(reply) = reply {
-            self.actions.push_back(RouterAction::Write(reply));
+            self.actions
+                .push_back(RouterAction::Send(RequestBytes::new(reply)));
         }
         self.actions.push_back(RouterAction::Close);
         self.events.push_back(RouterEvent::Abandoned(why));
@@ -708,7 +697,8 @@ impl Router {
         let cseq = request.values(CSEQ).last();
         let cseq = cseq.and_then(|value| CSeq::from_digits(value).ok());
         let reply = self.refusal_reply(refusing.version, cseq);
-        self.actions.push_back(RouterAction::Write(reply));
+        self.actions
+            .push_back(RouterAction::Send(RequestBytes::new(reply)));
         self.events.push_back(RouterEvent::Refused {
             major: refusing.version.major(),
             minor: refusing.version.minor(),
@@ -791,6 +781,36 @@ fn write_status(
     match Message::from(response.build(body)).write(&mut bytes) {
         Ok(()) => bytes,
         Err(_) => Vec::new(),
+    }
+}
+
+impl broadcast_net::connection::Connection for Router {
+    type Event = RouterEvent;
+    type Error = RouterError;
+    type Bytes = RequestBytes;
+
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), RouterError> {
+        Router::on_data(self, data, now)
+    }
+
+    fn on_closed(&mut self, now: Instant) {
+        Router::on_closed(self, now);
+    }
+
+    fn on_deadline(&mut self, now: Instant) {
+        Router::on_deadline(self, now);
+    }
+
+    fn poll(&mut self, now: Instant) -> Option<RouterAction> {
+        Router::poll(self, now)
+    }
+
+    fn next_event(&mut self) -> Option<RouterEvent> {
+        Router::next_event(self)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        Router::next_deadline(self)
     }
 }
 
