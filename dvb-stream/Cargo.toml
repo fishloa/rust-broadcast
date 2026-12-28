@@ -34,6 +34,7 @@ bytes        = "1"
 broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
+buffering-runtime = { path = "../buffering-runtime" }
 tokio         = { version = "1", default-features = false, features = ["rt", "macros", "time", "net", "io-util", "fs"] }
 futures-util  = { workspace = true }
 socket2       = { workspace = true }

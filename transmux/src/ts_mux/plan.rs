@@ -390,6 +390,21 @@ impl IdAllocator {
         }
     }
 
+    #[cfg(feature = "hls")]
+    fn knows(&self, track: TrackId) -> bool {
+        self.entries.iter().any(|e| e.track == Some(track))
+    }
+
+    /// `new` goes on under the identifiers of `old`.
+    #[cfg(feature = "hls")]
+    fn rename(&mut self, old: TrackId, new: TrackId) {
+        for entry in &mut self.entries {
+            if entry.track == Some(old) {
+                entry.track = Some(new);
+            }
+        }
+    }
+
     pub(super) fn retire(&mut self, track: TrackId) {
         for entry in &mut self.entries {
             if entry.track == Some(track) {
@@ -815,6 +830,45 @@ pub(crate) struct HlsMuxState {
     pub(crate) declared_components: Vec<DeclaredComponent>,
     pub(crate) pid_reported: Vec<TrackId>,
     pub(crate) pid_damage: VecDeque<Damage>,
+    /// The PIDs given out under [`PidPolicy::Allocate`], so a track keeps its
+    /// own when another one goes.
+    ids: IdAllocator,
+    /// Tracks that are gone and whose PID the next one of their codec takes.
+    retired: Vec<TrackSpec>,
+}
+
+#[cfg(feature = "hls")]
+impl HlsMuxState {
+    pub(crate) fn rename(&mut self, old: TrackId, new: TrackId) {
+        self.ids.rename(old, new);
+    }
+
+    /// The track is no longer in the stream.
+    pub(crate) fn retire(&mut self, spec: TrackSpec) {
+        self.retired.push(spec);
+    }
+
+    /// A track that joins the stream takes the PID of one of its codec that is
+    /// gone, so a source that keeps changing its tracks does not use up the
+    /// PIDs.
+    pub(crate) fn succeed(&mut self, spec: &TrackSpec) {
+        let codec = core::mem::discriminant(&spec.config);
+        let same_id = self
+            .retired
+            .iter()
+            .position(|r| r.track_id == spec.track_id);
+        if self.ids.knows(spec.track_id) && same_id.is_none() {
+            return;
+        }
+        let free = same_id.or_else(|| {
+            let mut retired = self.retired.iter();
+            retired.position(|r| core::mem::discriminant(&r.config) == codec)
+        });
+        if let Some(free) = free {
+            let gone = self.retired.remove(free);
+            self.ids.rename(gone.track_id, spec.track_id);
+        }
+    }
 }
 
 #[cfg(feature = "hls")]
@@ -825,6 +879,8 @@ impl Default for HlsMuxState {
             declared_components: Vec::new(),
             pid_reported: Vec::new(),
             pid_damage: VecDeque::new(),
+            ids: IdAllocator::retaining(),
+            retired: Vec::new(),
         }
     }
 }
@@ -932,8 +988,12 @@ pub(super) fn mux_tracks_timed_with_cc(
     debug_assert_eq!(specs.len(), dts_ticks.len());
 
     // ── 1. Plan the elementary streams (PID + stream_type + framing) ──
-    let mut ids = IdAllocator::new(false, state.pid_policy);
-    let (plans, planned_idx, _) = plan_plans_with(specs, &mut ids)?;
+    let mut preserving = IdAllocator::new(false, state.pid_policy);
+    let ids = match state.pid_policy {
+        PidPolicy::Allocate => &mut state.ids,
+        PidPolicy::Preserve => &mut preserving,
+    };
+    let (plans, planned_idx, _) = plan_plans_with(specs, ids)?;
     if plans.is_empty() {
         if let Some((codec, reason)) = specs.iter().find_map(|s| refused_codec(&s.config)) {
             return Err(Error::UnsupportedTsCodec { codec, reason });
@@ -1148,4 +1208,38 @@ pub(super) fn mux_tracks_timed_with_cc(
 
     debug_assert_eq!(out.len() % TS_PACKET_SIZE, 0);
     Ok((out, pcr_gap_breaks))
+}
+
+#[cfg(all(test, feature = "hls"))]
+mod hls_pid_tests {
+    use super::*;
+
+    fn audio(id: u32) -> TrackSpec {
+        let media = crate::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"));
+        let mut tracks = media.expect("demux").tracks.into_iter();
+        let track = tracks.find(|t| t.spec.config.audio_sample_rate().is_some());
+        let mut spec = track.expect("audio").spec;
+        spec.track_id = TrackId::new(id);
+        spec
+    }
+
+    fn pid(state: &mut HlsMuxState, id: u32) -> Pid {
+        let (plans, ..) = plan_plans_with(&[audio(id)], &mut state.ids).expect("a plan");
+        plans[0].pid
+    }
+
+    /// Of two tracks that went, the one that comes back has its own PID again,
+    /// and a new one takes what is left.
+    #[test]
+    fn a_track_that_comes_back_has_its_own_pid() {
+        let mut state = HlsMuxState::default();
+        let (one, two) = (pid(&mut state, 1), pid(&mut state, 2));
+        assert_ne!(one, two);
+        state.retire(audio(1));
+        state.retire(audio(2));
+        state.succeed(&audio(2));
+        assert_eq!(pid(&mut state, 2), two);
+        state.succeed(&audio(3));
+        assert_eq!(pid(&mut state, 3), one);
+    }
 }

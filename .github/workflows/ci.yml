@@ -527,6 +527,7 @@ jobs:
             ${{ runner.temp }}/gpac-install
           key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}-${{ env.GPAC_SHA }}
       - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt and librist tools, tshark (text2pcap), TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt, mp4fragment)
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update

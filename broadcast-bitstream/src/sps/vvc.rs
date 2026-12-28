@@ -377,42 +377,33 @@ pub fn decode_vvc_sps(sps_bytes: &[u8]) -> Result<VvcSpsInfo> {
 
     let mut r = BitReader::with_unescape(&sps_bytes[VVC_NAL_HEADER_LEN..], "VVC SPS")?;
 
-    // sps_seq_parameter_set_id u(4), sps_video_parameter_set_id u(4)
-    let _ = r.read_bits(U4_BITS, "sps_seq_parameter_set_id")?;
-    let video_parameter_set_id = r.read_bits(U4_BITS, "sps_video_parameter_set_id")? as u8;
-    // sps_max_sublayers_minus1 u(3)
-    let max_sublayers_minus1 = r.read_bits(U3_BITS, "sps_max_sublayers_minus1")? as u8;
-    // sps_chroma_format_idc u(2)
-    let chroma_format_idc = r.read_bits(U2_BITS, "sps_chroma_format_idc")? as u8;
-    // sps_log2_ctu_size_minus5 u(2)
-    let log2_ctu_size_minus5 = r.read_bits(U2_BITS, "sps_log2_ctu_size_minus5")? as u8;
-    // sps_ptl_dpb_hrd_params_present_flag u(1)
-    let ptl_present = r.read_flag("sps_ptl_dpb_hrd_params_present_flag")?;
-
-    let ptl = if ptl_present {
-        Some(decode_vvc_ptl(&mut r, max_sublayers_minus1, true)?)
-    } else {
-        None
-    };
-    let general_profile_idc = ptl.as_ref().map_or(0, |p| p.general_profile_idc);
-    let general_tier_flag = ptl.as_ref().is_some_and(|p| p.general_tier_flag);
-    let general_level_idc = ptl.as_ref().map_or(0, |p| p.general_level_idc);
-    let frame_only = ptl
-        .as_ref()
-        .is_some_and(|p| p.ptl_frame_only_constraint_flag);
-    let multilayer = ptl.as_ref().is_some_and(|p| p.ptl_multilayer_enabled_flag);
-
-    let _ = r.read_flag("sps_gdr_enabled_flag")?;
-    // sps_ref_pic_resampling_enabled_flag u(1)
-    let ref_pic_resampling = r.read_flag("sps_ref_pic_resampling_enabled_flag")?;
-    if ref_pic_resampling {
-        // sps_res_change_in_clvs_allowed_flag u(1)
-        let _ = r.read_flag("sps_res_change_in_clvs_allowed_flag")?;
+    let header = crate::vvc::VvcSpsHeader::parse_reader(&mut r);
+    if !header.is_complete() {
+        return Err(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(
+                r.rbsp().len() + 1,
+                r.rbsp().len(),
+                "VVC SPS header",
+            ),
+        ));
     }
-    // sps_pic_width_max_in_luma_samples ue(v)
-    let width = r.read_ue("sps_pic_width_max_in_luma_samples")?;
-    // sps_pic_height_max_in_luma_samples ue(v)
-    let height = r.read_ue("sps_pic_height_max_in_luma_samples")?;
+    let video_parameter_set_id = header.sps_video_parameter_set_id();
+    let max_sublayers_minus1 = header.sps_max_sublayers_minus1();
+    let chroma_format_idc = header.sps_chroma_format_idc();
+    let log2_ctu_size_minus5 = header.sps_log2_ctu_size_minus5();
+    let ptl_present = header.sps_ptl_dpb_hrd_params_present_flag();
+    let frame_only = header
+        .profile_tier_level()
+        .is_some_and(|p| p.ptl_frame_only_constraint_flag());
+    let multilayer = header
+        .profile_tier_level()
+        .is_some_and(|p| p.ptl_multilayer_enabled_flag());
+    let ptl = header.profile_tier_level().map(build_vvc_ptl);
+    let general_profile_idc = ptl.as_ref().map_or(0, |p| p.general_profile_idc());
+    let general_tier_flag = ptl.as_ref().is_some_and(|p| p.general_tier_flag());
+    let general_level_idc = ptl.as_ref().map_or(0, |p| p.general_level_idc());
+    let width = u64::from(header.sps_pic_width_max_in_luma_samples());
+    let height = u64::from(header.sps_pic_height_max_in_luma_samples());
 
     let mut subpic_info_present = false;
     let mut conf_win = [0u64; VVC_CONFORMANCE_WINDOW_OFFSETS];
@@ -1153,18 +1144,6 @@ fn build_vvc_sps_info(
     }
 }
 
-/// `general_constraints_info()` bit-count of the 79 flags in front of
-/// `gci_num_additional_bits` (H.266 §7.3.3.2: 3 + 4 + 2 + 16 + 2 + 43 + 6 + 2 + 1).
-#[cfg(feature = "vvc")]
-const GCI_FLAG_BLOCK_BITS: usize = 3 + 4 + 2 + 16 + 2 + 43;
-
-/// `gci_num_additional_bits` threshold above which six extra flags follow
-/// (§7.3.3.2).
-#[cfg(feature = "vvc")]
-const GCI_ADDITIONAL_THRESHOLD: u64 = 5;
-/// The six extra constraint flags when the count exceeds five (§7.3.3.2).
-#[cfg(feature = "vvc")]
-const GCI_ADDITIONAL_FLAG_BITS: usize = 6;
 /// `sps_same_qp_table_for_chroma_flag == 0` and `sps_joint_cbcr_enabled_flag
 /// == 0`: two QP tables (H.266 §7.3.2.4).
 #[cfg(feature = "vvc")]
@@ -1178,117 +1157,18 @@ const VVC_RPL_LIST_LOOPS: usize = 2;
 /// `sps_chroma_format_idc` 4:4:4 (H.266 Table 7).
 #[cfg(feature = "vvc")]
 const VVC_CHROMA_FORMAT_444: u8 = 3;
-/// Room for the `gci_num_additional_bits` count and a few reserved bits when
-/// packing the `general_constraints_info()` bytes.
+/// The facts view of a model `profile_tier_level()` record (§7.3.3.1).
 #[cfg(feature = "vvc")]
-const GCI_EXTRA_BITS_CAPACITY: usize = u8::BITS as usize * 2;
-
-/// `general_constraints_info()` (H.266 §7.3.3.2): returns the RBSP bytes from
-/// `gci_present_flag` to the byte alignment, or empty when the flag is 0.
-#[cfg(feature = "vvc")]
-fn read_general_constraints_info(r: &mut BitReader) -> Result<alloc::vec::Vec<u8>> {
-    let present = r.read_flag("gci_present_flag")?;
-    if !present {
-        r.align_to_byte("gci_alignment_zero_bit")?;
-        return Ok(alloc::vec::Vec::new());
+fn build_vvc_ptl(ptl: &crate::vvc::VvcProfileTierLevel) -> VvcPtl {
+    VvcPtl {
+        general_profile_idc: ptl.general_profile_idc(),
+        general_tier_flag: ptl.general_tier_flag(),
+        general_level_idc: ptl.general_level_idc(),
+        ptl_frame_only_constraint_flag: ptl.ptl_frame_only_constraint_flag(),
+        ptl_multilayer_enabled_flag: ptl.ptl_multilayer_enabled_flag(),
+        general_constraint_info: ptl.general_constraint_info(),
+        ptl_sublayer_level_present_flag: ptl.ptl_sublayer_level_present_flag().to_vec(),
+        sublayer_level_idc: ptl.sublayer_level_idc().to_vec(),
+        general_sub_profile_idc: ptl.general_sub_profile_idc().to_vec(),
     }
-    let mut bits = alloc::vec::Vec::with_capacity(GCI_FLAG_BLOCK_BITS + GCI_EXTRA_BITS_CAPACITY);
-    bits.push(true);
-    for _ in 0..GCI_FLAG_BLOCK_BITS {
-        bits.push(r.read_flag("general_constraints_info flag")?);
-    }
-    let additional = r.read_bits(u8::BITS as usize, "gci_num_additional_bits")?;
-    for i in (0..u8::BITS).rev() {
-        bits.push((additional >> i) & 1 != 0);
-    }
-    let used = if additional > GCI_ADDITIONAL_THRESHOLD {
-        for _ in 0..GCI_ADDITIONAL_FLAG_BITS {
-            bits.push(r.read_flag("gci additional constraint flag")?);
-        }
-        GCI_ADDITIONAL_FLAG_BITS as u64
-    } else {
-        0
-    };
-    for _ in 0..(additional - used) {
-        bits.push(r.read_flag("gci_reserved_bit[i]")?);
-    }
-    let bit_pos = r.bit_position();
-    let pad = bit_pos.wrapping_neg() % u8::BITS as usize;
-    for _ in 0..pad {
-        bits.push(r.read_flag("gci_alignment_zero_bit")?);
-    }
-    Ok(pack_bits(&bits))
-}
-
-/// MSB-first bit packer (the slice length is a multiple of 8).
-#[cfg(feature = "vvc")]
-fn pack_bits(bits: &[bool]) -> alloc::vec::Vec<u8> {
-    bits.chunks(u8::BITS as usize)
-        .map(|chunk| {
-            chunk
-                .iter()
-                .fold(0u8, |acc, &bit| (acc << 1) | u8::from(bit))
-        })
-        .collect()
-}
-
-/// Decode `profile_tier_level(profileTierPresentFlag, MaxNumSubLayersMinus1)`
-/// — ITU-T H.266 §7.3.3.1 with `general_constraints_info()` per §7.3.3.2.
-#[cfg(feature = "vvc")]
-fn decode_vvc_ptl(
-    r: &mut BitReader,
-    max_sublayers_minus1: u8,
-    profile_tier_present: bool,
-) -> Result<VvcPtl> {
-    let (general_profile_idc, general_tier_flag) = if profile_tier_present {
-        (
-            r.read_bits(U7_BITS, "general_profile_idc")? as u8,
-            r.read_flag("general_tier_flag")?,
-        )
-    } else {
-        (0, false)
-    };
-    let general_level_idc = r.read_bits(u8::BITS as usize, "general_level_idc")? as u8;
-    let ptl_frame_only_constraint_flag = r.read_flag("ptl_frame_only_constraint_flag")?;
-    let ptl_multilayer_enabled_flag = r.read_flag("ptl_multilayer_enabled_flag")?;
-    let general_constraint_info = if profile_tier_present {
-        read_general_constraints_info(r)?
-    } else {
-        alloc::vec::Vec::new()
-    };
-    // ptl_sublayer_level_present_flag[i] for i = MaxNumSubLayersMinus1-1 .. 0.
-    let mut ptl_sublayer_level_present_flag =
-        alloc::vec::Vec::with_capacity(usize::from(max_sublayers_minus1));
-    for _ in 0..max_sublayers_minus1 {
-        ptl_sublayer_level_present_flag.push(r.read_flag("ptl_sublayer_level_present_flag[i]")?);
-    }
-    if max_sublayers_minus1 > 0 {
-        r.align_to_byte("ptl_reserved_zero_bit")?;
-    }
-    let mut sublayer_level_idc = alloc::vec::Vec::new();
-    for &present in &ptl_sublayer_level_present_flag {
-        if present {
-            sublayer_level_idc.push(r.read_bits(u8::BITS as usize, "sublayer_level_idc[i]")? as u8);
-        }
-    }
-    let mut general_sub_profile_idc = alloc::vec::Vec::new();
-    if profile_tier_present {
-        let num_sub_profiles = r.read_bits(u8::BITS as usize, "ptl_num_sub_profiles")? as usize;
-        general_sub_profile_idc.reserve(num_sub_profiles);
-        for _ in 0..num_sub_profiles {
-            general_sub_profile_idc
-                .push(r.read_bits(u32::BITS as usize, "general_sub_profile_idc[j]")? as u32);
-        }
-    }
-    Ok(VvcPtl {
-        general_profile_idc,
-        general_tier_flag,
-        general_level_idc,
-        ptl_frame_only_constraint_flag,
-        ptl_multilayer_enabled_flag,
-        general_constraint_info,
-        ptl_sublayer_level_present_flag,
-        sublayer_level_idc,
-        general_sub_profile_idc,
-    })
 }

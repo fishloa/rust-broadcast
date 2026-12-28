@@ -48,6 +48,11 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_avc_slice_header_len": {"recipes": (("es", "avc"),), **SMALL_CAP},
     "broadcast_bitstream_hevc_slice_header_len": {"recipes": (("es", "hevc"),), **SMALL_CAP},
     "broadcast_bitstream_dts_core": {"recipes": (("es", "dts"), ("frames", "dts"))},
+    "broadcast_bitstream_dts_hd": {"recipes": (("es", "dts"), ("frames", "dts"))},
+    "broadcast_bitstream_vvc_param_sets": {
+        "recipes": (("nal", "vvc"), ("es", "vvc"), ("mp4_file", "")),
+        **SMALL_CAP,
+    },
     "broadcast_bitstream_eac3": {"recipes": (("es", "eac3"), ("frames", "eac3"))},
     "broadcast_bitstream_frame": {"recipes": ES_AUDIO},
     "broadcast_bitstream_hdr10plus": {"recipes": (("sei_t35", ""),)},

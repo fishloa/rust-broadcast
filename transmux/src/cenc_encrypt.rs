@@ -29,7 +29,7 @@
 //! §7.3.1 / H.265 §7.3.1.2 / H.266 §7.3.1.2) is left clear, and the rest of
 //! the NAL (its payload) is protected, except that under `cenc`, `cens` and `cbcs`
 //! the slice header is left clear too (below). Under `cenc`,
-//! `cens` and `cbcs`, AVC and HEVC non-VCL NAL units (SEI, parameter sets,
+//! `cens` and `cbcs`, AVC, HEVC and VVC non-VCL NAL units (SEI, parameter sets,
 //! delimiters) are left wholly clear instead, their bytes joining the clear run
 //! of the next protected range: verified against Bento4 `mp4encrypt` 1.6.0.0,
 //! GPAC `gpac cecrypt` 26.07 and MPEG's HEVC conformance files (FFmpeg 8.1.2
@@ -102,6 +102,7 @@
 
 use core::fmt;
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
@@ -121,6 +122,7 @@ use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
 use broadcast_bitstream::vp9::{SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState};
+use broadcast_bitstream::vvc::VvcParamSets;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -433,6 +435,7 @@ struct TrackNal {
     avc: Option<AvcParamSets>,
     scratch: Vec<u8>,
     hevc: Option<HevcParamSets>,
+    vvc: Option<Box<VvcParamSets>>,
 }
 
 impl TrackNal {
@@ -469,10 +472,26 @@ impl TrackNal {
             }
             _ => None,
         };
+        let vvc = match config {
+            CodecConfig::Vvc { config, .. } => {
+                let mut sets = VvcParamSets::new();
+                for nal in config
+                    .config
+                    .arrays
+                    .iter()
+                    .flat_map(|array| array.nalus.iter())
+                {
+                    sets.observe_nal(nal);
+                }
+                Some(Box::new(sets))
+            }
+            _ => None,
+        };
         Some(Self {
             codec,
             avc,
             hevc,
+            vvc,
             scratch: Vec::new(),
         })
     }
@@ -484,19 +503,27 @@ impl TrackNal {
         if let Some(sets) = &mut self.hevc {
             sets.observe_nal(nal);
         }
+        if let Some(sets) = &mut self.vvc {
+            sets.observe_nal(nal);
+        }
     }
 
     fn slice_header_len(&mut self, nal: &[u8]) -> Option<usize> {
         let mut window = HEADER_PROBE_BYTES;
         loop {
-            let found = match (&self.avc, &self.hevc) {
-                (Some(sets), _) => sets
-                    .slice_header_len(nal, window, &mut self.scratch)
-                    .map(|len| len.nal_bytes()),
-                (None, Some(sets)) => sets
-                    .slice_header_len(nal, window, &mut self.scratch)
-                    .map(|len| len.nal_bytes()),
-                (None, None) => return None,
+            let found = if let Some(sets) = &mut self.vvc {
+                sets.slice_header_len(nal, window)
+                    .map(|len| len.nal_bytes())
+            } else {
+                match (&self.avc, &self.hevc) {
+                    (Some(sets), _) => sets
+                        .slice_header_len(nal, window, &mut self.scratch)
+                        .map(|len| len.nal_bytes()),
+                    (None, Some(sets)) => sets
+                        .slice_header_len(nal, window, &mut self.scratch)
+                        .map(|len| len.nal_bytes()),
+                    (None, None) => return None,
+                }
             };
             match found {
                 Ok(end) => return Some(end),
@@ -1403,12 +1430,13 @@ fn push_entry(out: &mut Vec<SubSampleEntry>, mut clear: usize, protected: usize)
     Ok(())
 }
 
-/// Whether the subsample map leaves non-VCL NAL units clear: AVC and HEVC under
-/// `cenc`, `cens` and `cbcs`, where GPAC, Bento4 and MPEG's conformance files
-/// agree. `cbc1` (the tools differ) and VVC (no evidence) keep every NAL's
-/// payload protected.
+/// Whether the subsample map leaves non-VCL NAL units clear: AVC, HEVC and
+/// VVC under `cenc`, `cens` and `cbcs`, where GPAC writes them clear (VVC:
+/// `private/specs-verified/de-facto/isobmff/cenc.md` section 3, GPAC 26.07 on
+/// `fixtures/mp4/frag/vvc.frag.mp4` clears the APS unit). `cbc1` (the tools
+/// differ) keeps every NAL's payload protected.
 fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
-    matches!(codec, NalCodec::Avc | NalCodec::Hevc)
+    matches!(codec, NalCodec::Avc | NalCodec::Hevc | NalCodec::Vvc)
         && matches!(
             scheme,
             CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs
@@ -1416,11 +1444,11 @@ fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
 }
 
 /// Whether the clear run of a VCL NAL unit covers its slice header: `cenc`,
-/// `cens` and `cbcs` on AVC and HEVC, whose slice headers a reader here
-/// locates, where Bento4 and GPAC both leave it clear. `cbc1` (the tools
-/// differ) and VVC (no evidence) keep the NAL header only.
+/// `cens` and `cbcs` on AVC, HEVC and VVC, whose slice headers a reader here
+/// locates, where GPAC leaves it clear. `cbc1` (the tools differ) keeps the
+/// NAL header only.
 fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
-    matches!(codec, NalCodec::Avc | NalCodec::Hevc)
+    matches!(codec, NalCodec::Avc | NalCodec::Hevc | NalCodec::Vvc)
         && matches!(
             scheme,
             CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
@@ -42,6 +43,7 @@ fn drive<S>(
     stage: &mut S,
     script: &Script,
     family: Family,
+    holds_track: Option<fn(&S, TrackId) -> bool>,
     after: impl FnOnce(&S, &Script, &BTreeSet<u32>),
 ) where
     S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Error = transmux::Error>,
@@ -53,6 +55,8 @@ fn drive<S>(
     let mut ts_bytes: Vec<u8> = Vec::new();
     let mut broken = vec![false; script.specs.len()];
     let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
+    let mut removed = vec![false; script.specs.len()];
+    let mut returned = false;
     let drain = |stage: &mut dyn FnMut() -> Option<MuxOutput>, out: &mut Vec<MuxOutput>| {
         while let Some(item) = stage() {
             out.push(item);
@@ -69,13 +73,17 @@ fn drive<S>(
                     },
                     Instant::ZERO,
                 );
+                assert!(
+                    !removed[*track] || r.is_err(),
+                    "a sample of a removed track was accepted"
+                );
                 if r.is_ok() {
                     fed.insert(id);
                     if std::mem::take(&mut broken[*track]) {
                         opens_timeline.insert(id);
                     }
                 }
-                r
+                if removed[*track] { Ok(()) } else { r }
             }
             Op::Flush => stage.feed(MuxInput::Flush, Instant::ZERO),
             Op::Discontinuity(track) => stage.feed(
@@ -85,10 +93,14 @@ fn drive<S>(
                 Instant::ZERO,
             ),
             Op::Announce(track) => {
-                let _ = stage.feed(
+                let announced = stage.feed(
                     MuxInput::Track(Box::new(script.specs[*track].clone())),
                     Instant::ZERO,
                 );
+                if std::mem::take(&mut removed[*track]) {
+                    announced.expect("a removed track could not come back");
+                    returned = true;
+                }
                 Ok(())
             }
             Op::StartAt { track, base } => {
@@ -96,17 +108,26 @@ fn drive<S>(
                 Ok(())
             }
             Op::Remove(track) => {
-                assert!(
-                    stage
-                        .feed(
-                            MuxInput::TrackRemoved {
-                                track: script.specs[*track].track_id
-                            },
-                            Instant::ZERO
-                        )
-                        .is_err(),
-                    "a track removal must be refused"
-                );
+                let id = script.specs[*track].track_id;
+                let result = stage.feed(MuxInput::TrackRemoved { track: id }, Instant::ZERO);
+                match holds_track {
+                    None => assert!(result.is_err(), "a track removal must be refused"),
+                    Some(holds_track) => {
+                        assert_eq!(
+                            result.is_ok(),
+                            !removed[*track],
+                            "a removal is taken once for each announcement"
+                        );
+                        removed[*track] = true;
+                        for (index, spec) in script.specs.iter().enumerate() {
+                            assert_eq!(
+                                holds_track(stage, spec.track_id),
+                                !removed[index],
+                                "a removal takes out the track it names and no other"
+                            );
+                        }
+                    }
+                }
                 Ok(())
             }
         };
@@ -296,13 +317,21 @@ fn drive<S>(
         let mut got: Vec<usize> = pes_per_pid.into_values().collect();
         want.sort_unstable();
         got.sort_unstable();
-        assert_eq!(
-            got, want,
-            "the TS segments carry other PES counts per stream than the samples fed per track"
-        );
+        if returned {
+            assert!(
+                got.iter().sum::<usize>() <= want.iter().sum(),
+                "the TS segments carry more PES than samples were fed"
+            );
+        } else {
+            assert_eq!(
+                got, want,
+                "the TS segments carry other PES counts per stream than the samples fed per track"
+            );
+        }
     }
     if family == Family::TsHls && !ts_bytes.is_empty() {
-        ts_roundtrip(&ts_bytes, script);
+        let tracks_change = script.ops.iter().any(|op| matches!(op, Op::Remove(_)));
+        ts_roundtrip(&ts_bytes, script, tracks_change);
     }
     if family == Family::Cmaf || family == Family::Smooth {
         assert_eq!(
@@ -326,7 +355,7 @@ fn count_pes_starts(bytes: &[u8], per_pid: &mut BTreeMap<u16, usize>) {
     }
 }
 
-fn ts_roundtrip(bytes: &[u8], script: &Script) {
+fn ts_roundtrip(bytes: &[u8], script: &Script, tracks_change: bool) {
     let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
         .with_max_pes_unit_bytes(NonZeroUsize::new(1 << 20).expect("nonzero"))
         .with_max_probe_backlog_bytes(256 << 10)
@@ -341,6 +370,7 @@ fn ts_roundtrip(bytes: &[u8], script: &Script) {
     demux.feed(bytes).expect("a segmenter produced invalid TS");
     demux.finish().expect("a segmenter produced incomplete TS");
     let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut fed_on: BTreeMap<TrackId, usize> = BTreeMap::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     let mut read = || {
         while let Some(event) = demux.poll_event() {
@@ -350,11 +380,6 @@ fn ts_roundtrip(bytes: &[u8], script: &Script) {
             else {
                 continue;
             };
-            let track = script
-                .specs
-                .iter()
-                .position(|spec| spec.track_id == track_id)
-                .expect("a TS sample names a track the segmenter never announced");
             let prefix = sample.readable_prefix();
             if prefix.len() < ID_LEN {
                 continue;
@@ -363,6 +388,15 @@ fn ts_roundtrip(bytes: &[u8], script: &Script) {
             assert!(
                 script.sent.contains_key(&id),
                 "an unknown sample in TS: {id}"
+            );
+            let track = script.sent[&id].track;
+            assert!(
+                tracks_change || script.specs.iter().any(|spec| spec.track_id == track_id),
+                "a TS sample names a track the segmenter never announced"
+            );
+            assert!(
+                tracks_change || *fed_on.entry(track_id).or_insert(track) == track,
+                "one TS track carries the samples of two"
             );
             assert!(seen.insert(id), "sample {id} emitted twice through TS");
             assert!(
@@ -483,7 +517,7 @@ fuzz_target!(|data: &[u8]| {
             let Ok(mut stage) = Segmenter::new(specs, movie, target, script.limits) else {
                 return;
             };
-            drive(&mut stage, &script, Family::Cmaf, |_, _, _| {});
+            drive(&mut stage, &script, Family::Cmaf, None, |_, _, _| {});
         }
         1 => {
             let Ok(mut stage) = StreamingTsHlsSegmenter::new(
@@ -491,10 +525,20 @@ fuzz_target!(|data: &[u8]| {
                 core::time::Duration::from_secs(u64::from(u32::from(script.flags & 3) + 1)),
                 TS_WINDOW,
                 script.limits,
-                TS_HLS_TIMINGS) else {
+                TS_HLS_TIMINGS,
+            ) else {
                 return;
             };
-            drive(&mut stage, &script, Family::TsHls, |_, _, _| {});
+            let holds_track = |stage: &StreamingTsHlsSegmenter, id| {
+                stage.tracks().any(|spec| spec.track_id == id)
+            };
+            drive(
+                &mut stage,
+                &script,
+                Family::TsHls,
+                Some(holds_track),
+                |_, _, _| {},
+            );
         }
         2 => {
             let chunk = CHUNK_SAMPLES[usize::from((script.flags >> 2) & 7) % CHUNK_SAMPLES.len()];
@@ -508,24 +552,30 @@ fuzz_target!(|data: &[u8]| {
             ) else {
                 return;
             };
-            drive(&mut stage, &script, Family::LlDash, |stage, script, fed| {
-                for (index, spec) in script.specs.iter().enumerate() {
-                    let samples: Vec<&Sent> = fed
-                        .iter()
-                        .map(|id| &script.sent[id])
-                        .filter(|s| s.track == index)
-                        .collect();
-                    let logged = stage
-                        .segment_log()
-                        .track(spec.track_id)
-                        .map_or(0, |t| t.duration);
-                    assert_eq!(
-                        logged,
-                        segmenter_script::model_ticks(&samples, None),
-                        "the segment log states a span other than the track's clock"
-                    );
-                }
-            });
+            drive(
+                &mut stage,
+                &script,
+                Family::LlDash,
+                None,
+                |stage, script, fed| {
+                    for (index, spec) in script.specs.iter().enumerate() {
+                        let samples: Vec<&Sent> = fed
+                            .iter()
+                            .map(|id| &script.sent[id])
+                            .filter(|s| s.track == index)
+                            .collect();
+                        let logged = stage
+                            .segment_log()
+                            .track(spec.track_id)
+                            .map_or(0, |t| t.duration);
+                        assert_eq!(
+                            logged,
+                            segmenter_script::model_ticks(&samples, None),
+                            "the segment log states a span other than the track's clock"
+                        );
+                    }
+                },
+            );
         }
         _ => {
             let Ok(mut stage) =
@@ -533,7 +583,7 @@ fuzz_target!(|data: &[u8]| {
             else {
                 return;
             };
-            drive(&mut stage, &script, Family::Smooth, |_, _, _| {});
+            drive(&mut stage, &script, Family::Smooth, None, |_, _, _| {});
         }
     }
 });

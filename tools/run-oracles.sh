@@ -168,11 +168,14 @@ suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
   nal_video_evidence schm_tenc_and_senc_fields subtitle_evidence mpegh_evidence uncv_evidence identifier_evidence
 suite broadcast-bitstream -p broadcast-bitstream "${common[@]}" --test config_builders_vs_tools -- "${nocap[@]}"
-# The AV1 header oracle reads FFmpeg's trace_headers log, whose format is the
-# FFmpeg 8.1 one it was written against: run it with the pinned 8.1 build the
-# WHIP suites already resolve.
+# The header oracles (AV1; H.264, H.265 and H.266) read FFmpeg's trace_headers
+# log, whose format is the FFmpeg 8.1 one they were written against, and
+# Ubuntu's FFmpeg does not read H.266: run them with the pinned 8.1 build the
+# WHIP suites already resolve, ffprobe beside it.
 RUST_BROADCAST_FFMPEG="${RUST_BROADCAST_FFMPEG_WHIP}" \
-  suite broadcast-bitstream-av1 -p broadcast-bitstream "${common[@]}" --test av1_trace_oracle -- "${nocap[@]}"
+  RUST_BROADCAST_FFPROBE="$(dirname "${RUST_BROADCAST_FFMPEG_WHIP}")/ffprobe" \
+  suite broadcast-bitstream-headers -p broadcast-bitstream "${common[@]}" --test av1_trace_oracle \
+  --test trace_headers_oracle --test param_set_writer_tools -- "${nocap[@]}"
 suite mpeg-ts -p mpeg-ts "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-fix -p ts-fix "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-remux -p ts-remux "${common[@]}" --tests -- "${nocap[@]}"

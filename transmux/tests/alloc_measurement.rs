@@ -164,11 +164,16 @@ const KEY: [u8; 16] = [
 ///   small id tables) and reads every VCL NAL's header through one scratch
 ///   buffer it owns: about 1.2 KB of one-off allocation, none per NAL unit
 ///   (`encrypt_allocations_do_not_grow_with_the_number_of_slices`).
+/// - 71 / 5_246 / 108 (2026-12-28) — the H.264 facts decoder reads its SPS
+///   through the AvcSequenceParameterSet model (+6 bytes of its small
+///   vectors), and the stage's per-track NAL state gained an 8-byte
+///   `Option<Box<VvcParamSets>>` pointer for VVC (+88 bytes over the map
+///   node's 11 slots).
 ///
 /// Re-measure and update these (with a fresh date) if a legitimate change
 /// moves them; do not widen a tolerance instead.
 const CENC_MEASURED_ALLOCS: usize = 71;
-const CENC_MEASURED_ALLOC_BYTES: usize = 5_152;
+const CENC_MEASURED_ALLOC_BYTES: usize = 5_246;
 const CENC_MEASURED_DEALLOCS: usize = 108;
 // NOTE: the three pinned metrics (allocs/alloc_bytes/deallocs) are asserted
 // with `assert_eq!` below, not a tolerance band. A tolerance multiple (e.g.
@@ -348,8 +353,10 @@ fn encrypt_allocations_do_not_grow_with_the_number_of_slices() {
 ///   history above).
 /// - 71 / 5_272 / 108 (2026-12-03) — the slice-header reader's one-off
 ///   allocations (see the `cenc` history above).
+/// - 71 / 5_366 / 108 (2026-12-28) — the same two moves as the `cenc`
+///   history above (+94 bytes).
 const CBCS_MEASURED_ALLOCS: usize = 71;
-const CBCS_MEASURED_ALLOC_BYTES: usize = 5_272;
+const CBCS_MEASURED_ALLOC_BYTES: usize = 5_366;
 const CBCS_MEASURED_DEALLOCS: usize = 108;
 
 /// Same measurement for `cbcs` (AES-CBC pattern) — a different code path

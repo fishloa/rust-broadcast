@@ -1311,6 +1311,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-net",
+ "buffering-runtime",
  "bytes",
  "dvb-si",
  "dvb-t2mi",
