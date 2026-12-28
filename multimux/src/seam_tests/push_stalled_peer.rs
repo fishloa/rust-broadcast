@@ -1,5 +1,5 @@
 //! A push output whose peer stops reading in mid-stream for a few seconds,
-//! for a minute, or for ever, and one that closes after half a message.
+//! or until the push gives it up, and one that closes after half a message.
 //!
 //! The route is a looping file source with `llhls` beside the push, so the
 //! other output can be watched while the push is stuck. Measured: the live
@@ -41,9 +41,11 @@ const GUARD: Duration = Duration::from_secs(120);
 const SHORT_STALL: Duration = Duration::from_secs(5);
 /// How long the reconnected stall tests watch the live bytes while the peer
 /// stays silent.
-const WATCH: Duration = Duration::from_secs(60);
-/// How often the endless-stall tests sample the live bytes while they watch.
-const SAMPLE_EVERY: Duration = Duration::from_secs(10);
+const WATCH: Duration = Duration::from_secs(20);
+/// How often they sample them.
+const SAMPLE_EVERY: Duration = Duration::from_secs(2);
+/// `ts/h264-aac.ts`: 80.6 KiB in 3.02 s.
+const SOURCE_KB_PER_SEC: usize = 27;
 /// How long after the peer stopped reading the push must have reconnected: its
 /// write bound (`PUSH_FLUSH_TIMEOUT`, 10 s) after the kernel's buffers are full,
 /// about 22 s on an idle Linux machine.
@@ -324,8 +326,31 @@ where
     })
 }
 
-fn live_mb() -> usize {
-    crate::seam_tests::mp4_file_memory::A.live() >> 20
+/// While the peer stays silent the playlist keeps being served, and the mean of
+/// the live bytes in the second half of [`WATCH`] is above that of the first by
+/// less than half of what the source delivers between them: media kept for the
+/// silent peer would be all of it.
+async fn assert_memory_level_while_the_other_output_serves(bind_addr: SocketAddr) {
+    let client = crate::support::http::client();
+    let url = format!("http://{bind_addr}/cam/media.m3u8");
+    let mut samples = Vec::new();
+    for _ in 0..WATCH.as_secs() / SAMPLE_EVERY.as_secs() {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+        samples.push(live_kb());
+        assert!(poll_until_extinf(&client, &url).await.contains("#EXTINF:"));
+    }
+    let (first, second) = samples.split_at(samples.len() / 2);
+    let mean = |half: &[usize]| half.iter().sum::<usize>() / half.len();
+    let delivered = SOURCE_KB_PER_SEC * WATCH.as_secs() as usize / 2;
+    println!("live KB during the stall: {samples:?}");
+    assert!(
+        mean(second) < mean(first) + delivered / 2,
+        "memory grew while the peer was silent: {samples:?} KB"
+    );
+}
+
+fn live_kb() -> usize {
+    crate::seam_tests::mp4_file_memory::A.live() >> 10
 }
 
 /// Wait until `condition()` or `budget`, returning whether it held.
@@ -373,7 +398,7 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await,
         "the push never delivered media"
     );
-    let live_before = live_mb();
+    let live_before = live_kb();
     seen.stop_reading();
     // The other output keeps moving during the stall.
     let playlist_before = poll_until_extinf(&client, &playlist_url).await;
@@ -387,18 +412,18 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         playlist_after, playlist_before,
         "the LL-HLS playlist did not advance during the stall"
     );
-    let live_after_stall = live_mb();
+    let live_after_stall = live_kb();
     seen.start_reading();
     let resumed = wait_for(Duration::from_secs(10), || {
         seen.media_bytes_after_resume.load(Ordering::SeqCst) > 0
     })
     .await;
     println!(
-        "rtmp 5 s stall: connections {}, media before {} KB, after resume {} KB, live {live_before}->{live_after_stall}->{} MB",
+        "rtmp 5 s stall: connections {}, media before {} KB, after resume {} KB, live {live_before}->{live_after_stall}->{} KB",
         seen.connections.load(Ordering::SeqCst),
         seen.media_bytes.load(Ordering::SeqCst) / 1024,
         seen.media_bytes_after_resume.load(Ordering::SeqCst) / 1024,
-        live_mb()
+        live_kb()
     );
     assert!(
         resumed,
@@ -414,7 +439,7 @@ async fn an_rtmp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_resumes() {
+async fn an_rtmp_peer_that_stops_reading_is_reconnected_costs_no_memory_and_gets_media_again() {
     let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
@@ -425,7 +450,6 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    let live_before = live_mb();
     seen.stop_reading();
     let stall_start = Instant::now();
     // The write times out at `PUSH_FLUSH_TIMEOUT` and the push reconnects:
@@ -435,93 +459,23 @@ async fn an_rtmp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
     })
     .await;
     println!(
-        "rtmp 60 s stall: reconnected {reconnected} after {:?}, connections {}",
+        "rtmp stall: reconnected {reconnected} after {:?}, connections {}",
         stall_start.elapsed(),
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(reconnected, "the stalled push never reconnected");
-    let live_mid = live_mb();
-    let client = crate::support::http::client();
-    let playlist = poll_until_extinf(&client, &format!("http://{bind_addr}/cam/media.m3u8")).await;
-    assert!(playlist.contains("#EXTINF:"));
-    // While the peer stays silent the memory must not grow.
-    let started = Instant::now();
-    while started.elapsed() < WATCH {
-        tokio::time::sleep(SAMPLE_EVERY).await;
-    }
-    let live_after = live_mb();
-    println!("rtmp 60 s stall: live {live_before}->{live_mid}->{live_after} MB");
-    assert!(
-        live_after <= live_before.saturating_add(64),
-        "memory grew during the stalled minute: {live_before}->{live_after} MB"
-    );
+    assert_memory_level_while_the_other_output_serves(bind_addr).await;
     seen.start_reading();
     let resumed = wait_for(Duration::from_secs(20), || {
         seen.media_bytes_after_resume.load(Ordering::SeqCst) > 0
     })
     .await;
     println!(
-        "rtmp 60 s stall: media after resume {} KB, connections {}",
+        "rtmp stall: media after resume {} KB, connections {}",
         seen.media_bytes_after_resume.load(Ordering::SeqCst) / 1024,
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(resumed, "the push never came back after the stall");
-    server.abort();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_rtmp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_output_serves() {
-    let listener = peer_listener();
-    let addr = listener.local_addr().expect("addr");
-    let seen = PeerSeen::new();
-    let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtmp_connection);
-    let (bind_addr, bind_listener) = bind_tcp();
-    let server = serve(
-        config(bind_addr, vec![OutputKind::LlHls, rtmp_rtmp_push(addr)]),
-        bind_listener,
-    );
-    assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    let live_before = live_mb();
-    seen.stop_reading();
-    assert!(
-        wait_for(STALL_TO_RECONNECT, || seen
-            .connections
-            .load(Ordering::SeqCst)
-            >= 2)
-        .await,
-        "the stalled push never tried to reconnect: connections {}",
-        seen.connections.load(Ordering::SeqCst)
-    );
-    let client = crate::support::http::client();
-    let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
-    let playlist = poll_until_extinf(&client, &playlist_url).await;
-    assert!(playlist.contains("#EXTINF:"));
-    // The other output serves and the push's live bytes are sampled while
-    // the peer stays silent.
-    let started = Instant::now();
-    let mut samples = Vec::new();
-    while started.elapsed() < WATCH {
-        tokio::time::sleep(SAMPLE_EVERY).await;
-        samples.push(live_mb());
-        let next = poll_until_extinf(&client, &playlist_url).await;
-        assert!(
-            next.contains("#EXTINF:"),
-            "the other output stopped during the endless stall"
-        );
-    }
-    let live_after = live_mb();
-    println!(
-        "rtmp forever stall: connections {}, live {live_before}->{live_after} MB, samples {samples:?}",
-        seen.connections.load(Ordering::SeqCst)
-    );
-    assert!(
-        live_after <= live_before.saturating_add(64),
-        "memory grew over the endless stall: {live_before}->{live_after} MB"
-    );
-    assert!(
-        seen.connections.load(Ordering::SeqCst) >= 2,
-        "the stalled push never tried to reconnect"
-    );
     server.abort();
 }
 
@@ -625,7 +579,7 @@ async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await,
         "the push never delivered media"
     );
-    let live_before = live_mb();
+    let live_before = live_kb();
     seen.stop_reading();
     let client = crate::support::http::client();
     let playlist_before =
@@ -638,18 +592,18 @@ async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
         playlist_after, playlist_before,
         "the LL-HLS playlist did not advance during the stall"
     );
-    let live_mid = live_mb();
+    let live_mid = live_kb();
     seen.start_reading();
     let resumed = wait_for(Duration::from_secs(10), || {
         seen.media_bytes_after_resume.load(Ordering::SeqCst) > 0
     })
     .await;
     println!(
-        "rtsp 5 s stall: connections {}, media before {} KB, after resume {} KB, live {live_before}->{live_mid}->{} MB",
+        "rtsp 5 s stall: connections {}, media before {} KB, after resume {} KB, live {live_before}->{live_mid}->{} KB",
         seen.connections.load(Ordering::SeqCst),
         seen.media_bytes.load(Ordering::SeqCst) / 1024,
         seen.media_bytes_after_resume.load(Ordering::SeqCst) / 1024,
-        live_mb()
+        live_kb()
     );
     assert!(resumed, "media did not resume after the 5 s stall");
     assert_eq!(
@@ -661,7 +615,7 @@ async fn an_rtsp_peer_that_stops_reading_for_five_seconds_keeps_the_connection_a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_resumes() {
+async fn an_rtsp_peer_that_stops_reading_is_reconnected_costs_no_memory_and_gets_media_again() {
     let listener = peer_listener();
     let addr = listener.local_addr().expect("addr");
     let seen = PeerSeen::new();
@@ -672,94 +626,26 @@ async fn an_rtsp_peer_that_stops_reading_for_a_minute_is_reconnected_and_media_r
         bind_listener,
     );
     assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    let live_before = live_mb();
     seen.stop_reading();
     let stall_start = Instant::now();
     let reconnected = wait_for(STALL_TO_RECONNECT, || {
         seen.connections.load(Ordering::SeqCst) >= 2
     })
     .await;
-    println!(
-        "rtsp 60 s stall: reconnected in {:?}",
-        stall_start.elapsed()
-    );
+    println!("rtsp stall: reconnected in {:?}", stall_start.elapsed());
     assert!(reconnected, "the stalled push never reconnected");
-    let live_mid = live_mb();
-    let started = Instant::now();
-    while started.elapsed() < WATCH {
-        tokio::time::sleep(SAMPLE_EVERY).await;
-    }
-    let live_after = live_mb();
-    println!("rtsp 60 s stall: live {live_before}->{live_mid}->{live_after} MB");
-    assert!(
-        live_after <= live_before.saturating_add(64),
-        "memory grew during the stalled minute: {live_before}->{live_after} MB"
-    );
+    assert_memory_level_while_the_other_output_serves(bind_addr).await;
     seen.start_reading();
     let resumed = wait_for(Duration::from_secs(20), || {
         seen.media_bytes_after_resume.load(Ordering::SeqCst) > 0
     })
     .await;
     println!(
-        "rtsp 60 s stall: media after resume {} KB, connections {}",
+        "rtsp stall: media after resume {} KB, connections {}",
         seen.media_bytes_after_resume.load(Ordering::SeqCst) / 1024,
         seen.connections.load(Ordering::SeqCst)
     );
     assert!(resumed, "the push never came back after the stall");
-    server.abort();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_rtsp_peer_that_stops_reading_for_ever_is_bounded_and_the_other_output_serves() {
-    let listener = peer_listener();
-    let addr = listener.local_addr().expect("addr");
-    let seen = PeerSeen::new();
-    let _peer = spawn_peer(listener, Arc::clone(&seen), serve_rtsp_connection);
-    let (bind_addr, bind_listener) = bind_tcp();
-    let server = serve(
-        config(bind_addr, vec![OutputKind::LlHls, rtsp_push(addr)]),
-        bind_listener,
-    );
-    assert!(wait_for(GUARD, || seen.media_bytes.load(Ordering::SeqCst) > 0).await);
-    let live_before = live_mb();
-    seen.stop_reading();
-    assert!(
-        wait_for(STALL_TO_RECONNECT, || seen
-            .connections
-            .load(Ordering::SeqCst)
-            >= 2)
-        .await,
-        "the stalled push never tried to reconnect: connections {}",
-        seen.connections.load(Ordering::SeqCst)
-    );
-    let client = crate::support::http::client();
-    let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
-    let playlist = poll_until_extinf(&client, &playlist_url).await;
-    assert!(playlist.contains("#EXTINF:"));
-    let started = Instant::now();
-    let mut samples = Vec::new();
-    while started.elapsed() < WATCH {
-        tokio::time::sleep(SAMPLE_EVERY).await;
-        samples.push(live_mb());
-        let next = poll_until_extinf(&client, &playlist_url).await;
-        assert!(
-            next.contains("#EXTINF:"),
-            "the other output stopped during the endless stall"
-        );
-    }
-    let live_after = live_mb();
-    println!(
-        "rtsp forever stall: connections {}, live {live_before}->{live_after} MB, samples {samples:?}",
-        seen.connections.load(Ordering::SeqCst)
-    );
-    assert!(
-        live_after <= live_before.saturating_add(64),
-        "memory grew over the endless stall: {live_before}->{live_after} MB"
-    );
-    assert!(
-        seen.connections.load(Ordering::SeqCst) >= 2,
-        "the stalled push never tried to reconnect"
-    );
     server.abort();
 }
 
