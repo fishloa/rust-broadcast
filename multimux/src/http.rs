@@ -840,7 +840,7 @@ mod tests {
     }
 
     /// #3683: a request that awaited and then hit its deadline is a timed-out wait.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_awaited_then_expired_request_is_a_timeout() {
         let warms = Semaphore::new(WARM_PERMITS);
         let egress = Arc::new(GatedEgress {
