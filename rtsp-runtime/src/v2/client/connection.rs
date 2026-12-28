@@ -332,6 +332,35 @@ impl Connection {
             .min()
     }
 
+    /// The request `cseq` was taken for sending at `now`: its answer is due one response time from
+    /// then. A request of a host that does not read is kept as a range of numbers instead of
+    /// pending; the time of the first and last of a run follows the same rule.
+    pub(super) fn mark_sent(
+        &mut self,
+        cseq: CSeq,
+        now: Instant,
+        timeout: Duration,
+    ) -> Option<Instant> {
+        let due = now.checked_add(timeout);
+        if let Some(pending) = self.pending.get_mut(&cseq) {
+            pending.answer_due = due;
+            return due;
+        }
+        let session = self
+            .waiting
+            .values()
+            .find(|(last, _)| *last == cseq)
+            .map(|(_, session)| *session)?;
+        let run = self.silent.get_mut(&session)?;
+        run.answer_due = due;
+        if cseq == run.last {
+            run.last_sent = now;
+        } else {
+            run.first_sent = now;
+        }
+        due
+    }
+
     /// Frees the channels of a session, or of one stream of it.
     pub(super) fn forget_channels(&mut self, session: SessionKey, uri: Option<&Url>) {
         self.channels.retain(|_, owner| {

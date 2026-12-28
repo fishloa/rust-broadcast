@@ -41,6 +41,7 @@ struct Transcript {
 }
 
 fn drain(router: &mut Router, transcript: &mut Transcript) {
+    let now = start();
     while let Some(event) = router.next_event() {
         match event {
             RouterEvent::Rtsp2Bytes(bytes) => transcript.forwarded.extend_from_slice(&bytes),
@@ -50,9 +51,9 @@ fn drain(router: &mut Router, transcript: &mut Transcript) {
             other => transcript.events.push(format!("{other:?}")),
         }
     }
-    while let Some(action) = router.poll() {
+    while let Some(action) = router.poll(now) {
         match action {
-            RouterAction::Write(bytes) => transcript.writes.push(bytes),
+            RouterAction::Send(bytes) => transcript.writes.push(bytes),
             RouterAction::Close => transcript.closed = true,
             _ => panic!("{action:?}"),
         }
@@ -610,7 +611,7 @@ fn silence_ends_the_connection_at_the_callers_timeout_and_a_trickle_buys_nothing
     assert_eq!(transcript.events, ["Abandoned(TimedOut)"]);
     assert!(transcript.closed && transcript.writes.is_empty());
     router.on_deadline(due);
-    assert!(router.poll().is_none() && router.next_event().is_none());
+    assert!(router.poll(Instant::ZERO).is_none() && router.next_event().is_none());
 }
 
 #[test]
@@ -637,7 +638,7 @@ fn a_refusal_gives_a_new_silence_and_an_accepted_request_none() {
 fn a_peer_that_closes_ends_the_router() {
     let mut router = router(BOTH, limits());
     router.on_data(b"OPT", start()).unwrap();
-    router.on_closed();
+    router.on_closed(start());
     assert!(router.is_closed());
     assert_eq!(router.buffered(), 0);
     assert_eq!(router.next_deadline(), None);

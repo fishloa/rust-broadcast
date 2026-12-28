@@ -7,7 +7,8 @@ use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::RtspLimits;
 use rtsp_runtime::v2::{
-    AcceptVersions, ClientConfig, NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeOutcome,
+    AcceptVersions, ClientConfig, NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeEvent,
+    ProbeOutcome,
     Router, RouterAction, RouterConfig, RouterEvent, Rtsp2Limits, Rtsp2Timings, RtspVersion,
     Security,
 };
@@ -72,9 +73,9 @@ fn route(accept: AcceptVersions, piece: usize, data: &[u8]) -> Transcript {
                 other => transcript.events.push(format!("{other:?}")),
             }
         }
-        while let Some(action) = router.poll() {
+        while let Some(action) = router.poll(start) {
             match action {
-                RouterAction::Write(bytes) => transcript.writes.push(bytes),
+                RouterAction::Send(bytes) => transcript.writes.push(bytes),
                 _ => transcript.closed = true,
             }
         }
@@ -112,8 +113,8 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
     let start = Instant::from_millis(1);
     let mut probe = Probe::new(config, SILENCE, start).expect("a probe");
     let mut cseq = String::new();
-    while let Some(action) = probe.poll() {
-        if let ProbeAction::Write(bytes) = action {
+    while let Some(action) = probe.poll(start) {
+        if let ProbeAction::Send(bytes) = action {
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let line = text.lines().find(|line| line.starts_with("CSeq:"));
             cseq = line
@@ -130,13 +131,18 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
         }
     }
     let mut chunks = wire.chunks(piece);
+    let mut outcome = None;
     for bytes in chunks.by_ref() {
-        if probe.on_data(bytes, start).is_err() || probe.has_outcome() {
+        if probe.on_data(bytes, start).is_err() {
+            break;
+        }
+        if let Some(ProbeEvent::Outcome(got)) = probe.next_event() {
+            outcome = Some(*got);
             break;
         }
     }
     let unfed: Vec<u8> = chunks.flatten().copied().collect();
-    let verdict = match probe.take_outcome() {
+    let verdict = match outcome {
         Some(ProbeOutcome::V2 { options, .. }) => Verdict::V2(options.status().code()),
         Some(ProbeOutcome::V1 {
             status,
@@ -151,15 +157,15 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
         Some(_) | None => {
             if let Some(due) = probe.next_deadline() {
                 probe.on_deadline(due);
-                assert!(probe.take_outcome().is_some());
+                assert!(matches!(probe.next_event(), Some(ProbeEvent::Outcome(_))));
             }
             Verdict::Undecided
         }
     };
-    while probe.poll().is_some() {}
+    while probe.poll(start).is_some() {}
     assert!(probe.on_data(data, start).is_err());
-    probe.on_closed();
-    assert!(probe.take_outcome().is_none() && probe.poll().is_none());
+    probe.on_closed(start);
+    assert!(probe.next_event().is_none() && probe.poll(start).is_none());
     verdict
 }
 

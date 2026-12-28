@@ -98,8 +98,11 @@ pub struct Client {
     unwritten_answers: usize,
     /// The most sessions there were since the last time none of them waited.
     answered_sessions: usize,
-    /// Since when the host is to close the connection.
-    closing: Option<Instant>,
+    /// The connection is over: no more input.
+    closed: bool,
+    /// The client gave the connection up or the server did: [`Action::Close`] is still to be polled
+    /// once the events before it are read. Not so when the host said that the connection ended.
+    close_action: bool,
     events: VecDeque<Event>,
     wall_clock: Option<MonoUtc>,
     /// The host reads the connection. When it does not, no answer is late.
@@ -115,6 +118,44 @@ pub struct Client {
 struct Outbound {
     bytes: RequestBytes,
     is_answer: bool,
+    /// The `CSeq` of a request that leaves here, whose answer is due one response time from the
+    /// moment the host takes it ([`poll`](Client::poll)). `None` for an answer of the client and a
+    /// `$` frame.
+    sent: Option<CSeq>,
+}
+
+/// What ended a connection because of the peer, the network, the time or the caller's damage
+/// policy: one reason, told as one [`Event::Disconnected`].
+#[derive(Debug)]
+enum Failure {
+    /// What was received cannot be followed; or a request could not be written or signed.
+    Unreadable(Box<crate::Error>),
+    /// The server exceeded the cap on unwritten answers (RFC 7826 §10.2).
+    Limit(Box<LimitExceeded>),
+    /// The damage policy refused a report.
+    Refused(crate::Error),
+}
+
+impl From<crate::Error> for Failure {
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::Damage(_) => Self::Refused(error),
+            other => Self::Unreadable(Box::new(other)),
+        }
+    }
+}
+
+impl Failure {
+    fn into_reason(self) -> Disconnect {
+        match self {
+            Self::Unreadable(error) => Disconnect::Unreadable(error),
+            Self::Limit(limit) => Disconnect::Limit(limit),
+            Self::Refused(crate::Error::Damage(error)) => {
+                Disconnect::Damage(Box::new(error.into_damage()))
+            }
+            Self::Refused(error) => Disconnect::Unreadable(Box::new(error)),
+        }
+    }
 }
 
 fn skipped(what: &'static str, why: &'static str, severity: Severity) -> Damage {
@@ -122,7 +163,7 @@ fn skipped(what: &'static str, why: &'static str, severity: Severity) -> Damage 
         .with_cause(WireError::InvalidField(InvalidField::new(VALUE, why)))
 }
 
-fn wide(count: usize) -> u64 {
+pub(super) fn wide(count: usize) -> u64 {
     count as u64
 }
 
@@ -163,7 +204,8 @@ impl Client {
             writes: VecDeque::new(),
             unwritten_answers: 0,
             answered_sessions: 0,
-            closing: None,
+            closed: false,
+            close_action: false,
             events: VecDeque::new(),
             wall_clock: None,
             reading: true,
@@ -301,15 +343,23 @@ impl Client {
 
     /// The next thing the host has to do with the connection. [`Action::Close`] waits until
     /// [`next_event`](Self::next_event) has nothing left.
-    pub fn poll(&mut self) -> Option<Action> {
+    ///
+    /// It takes the clock because the time a request leaves here is the time its answer timer
+    /// starts from (RFC 7826 §10.4): the engine counts from the moment the host takes the bytes
+    /// over, as the server does.
+    pub fn poll(&mut self, now: Instant) -> Option<Action> {
         if let Some(write) = self.writes.pop_front() {
             self.unwritten_answers -= usize::from(write.is_answer);
-            return Some(Action::Write(write.bytes));
+            if let (Some(cseq), Some(connection)) = (write.sent, &mut self.connection) {
+                connection.mark_sent(cseq, now, self.config.timings.response_timeout);
+            }
+            return Some(Action::Send(write.bytes));
         }
-        if !self.events.is_empty() {
+        if !self.events.is_empty() || !self.close_action {
             return None;
         }
-        self.closing.take().map(|_| Action::Close)
+        self.close_action = false;
+        Some(Action::Close)
     }
 
     /// The next thing that happened. They pile up until they are read.
@@ -375,12 +425,14 @@ impl Client {
     /// connection, as its ending would ([`Disconnect::Redirected`]); `now` is the time of that.
     ///
     /// # Errors
-    /// [`ClientError::UnknownSession`]; [`ClientError::Connection`] as in
-    /// [`on_closed`](Self::on_closed), the session being forgotten all the same.
+    /// [`ClientError::UnknownSession`]. The session is forgotten all the same; a refusal of the
+    /// damage policy about what the connection leaves behind ends it, told as
+    /// [`Event::Disconnected`].
     pub fn forget(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
         self.entry(session)?;
         self.remove(session);
-        self.close_if_left(now).map_err(ClientError::Connection)
+        self.close_if_left(now);
+        Ok(())
     }
 
     fn remove(&mut self, session: SessionKey) {
@@ -573,6 +625,7 @@ impl Client {
         self.writes.push_back(Outbound {
             bytes: RequestBytes::new(bytes),
             is_answer: false,
+            sent: None,
         });
     }
 
@@ -743,14 +796,17 @@ impl Client {
         }
         let pending = Pending {
             named: written.named,
-            answer_due: now.checked_add(self.config.timings.response_timeout),
             ..pending
         };
         match silent {
             Some(session) => connection.sent_silent(session, written.cseq, &pending, now),
             None => connection.sent(written.cseq, pending),
         }
-        self.push_write(written.bytes);
+        self.writes.push_back(Outbound {
+            bytes: RequestBytes::new(written.bytes),
+            is_answer: false,
+            sent: Some(written.cseq),
+        });
     }
 
     // --- Connections and time -----------------------------------------------
@@ -759,9 +815,11 @@ impl Client {
     /// it, so that the server knows which connection to use (RFC 7826 §10.4).
     ///
     /// # Errors
-    /// [`ClientError::AlreadyConnected`], [`ClientError::TlsRequired`], and what sending a request may
-    /// fail with, in which case the connection stands. [`ClientError::Connection`] when the damage
-    /// policy refuses the report about frames that were not written to the last one; call it again.
+    /// [`ClientError::AlreadyConnected`], and [`ClientError::TlsRequired`] when the
+
+    /// connection has no TLS the server or one of the sessions needs. Nothing else fails here: what
+    /// the server or the last connection left behind that the damage policy refuses is told as an
+    /// [`Event::Disconnected`] of the new connection, which is then already over.
     pub fn on_connected(&mut self, security: Security, now: Instant) -> Result<(), ClientError> {
         if self.connection.is_some() {
             return Err(ClientError::AlreadyConnected);
@@ -771,28 +829,44 @@ impl Client {
         if needs_tls && security != Security::Tls {
             return Err(ClientError::TlsRequired);
         }
-        self.closing = None;
+        self.closed = false;
+        self.close_action = false;
         self.end_redirected(now);
-        self.discard_writes().map_err(ClientError::Connection)?;
+        if let Err(error) = self.discard_writes() {
+            self.give_up(Failure::Refused(error));
+            return Ok(());
+        }
         self.connection = Some(Connection::new(security, &self.config));
-        self.send_keep_alives(now)
+        self.send_keep_alives(now);
+        Ok(())
     }
 
-    /// The connection ended. Every request without an answer is an [`Event::Lost`]; none is sent
-    /// again. A session the server has not named yet begins anew, the others stay.
+    /// The host says that the connection ended: a read of zero bytes, or an error of the transport.
+    /// Every request without an answer is an [`Event::Lost`]; none is sent again. A session the
+    /// server has not named yet begins anew, the others stay. The host is told once, as
+    /// [`Event::Disconnected`] with [`Disconnect::Closed`]: [`Action::Close`] follows.
     ///
     /// Interleaved media belonged to the connection: a SETUP gives the stream a channel on the next.
-    ///
-    /// # Errors
-    /// [`ClientError::Connection`] when the damage policy refuses the report about a message that was
-    /// cut off, junk, or frames of [`send_frame`](Self::send_frame) that were not written.
-    pub fn on_closed(&mut self) -> Result<(), ClientError> {
+    /// What the damage policy refuses about a message that was cut off, junk, or frames of
+    /// [`send_frame`](Self::send_frame) that were not written ends the connection as well, and the
+    /// refusal is the reason in [`Disconnect::Damage`].
+    pub fn on_closed(&mut self, now: Instant) {
+        let _ = now;
+        if self.connection.is_none() {
+            return;
+        }
         let partial = self.holds_partial_message();
-        self.closing = None;
-        self.end_connection()
-            .and_then(|()| self.report_cut_off(partial))
-            .and_then(|()| self.discard_writes())
-            .map_err(ClientError::Connection)
+        let mut refused = self.end_connection().err();
+        if let Some(error) = self.report_cut_off(partial).err() {
+            refused.get_or_insert(error);
+        }
+        if let Some(error) = self.discard_writes().err() {
+            refused.get_or_insert(error);
+        }
+        match refused {
+            Some(error) => self.finish_closed(Failure::Refused(error).into_reason()),
+            None => self.finish_closed(Disconnect::Closed),
+        }
     }
 
     fn holds_partial_message(&self) -> bool {
@@ -828,6 +902,8 @@ impl Client {
         )
     }
 
+    /// Takes the connection out, telling every request that waited as lost. Nothing is refused
+    /// here: junk that was received is reported, and a refusal of the policy is the error.
     fn end_connection(&mut self) -> crate::Result<()> {
         let Some(mut connection) = self.connection.take() else {
             return Ok(());
@@ -847,43 +923,76 @@ impl Client {
         }
         self.keep_schedule(&connection);
         self.sessions.values_mut().for_each(Entry::disconnected);
-        self.report_junk(connection.take_junk())
+        let junk = connection.take_junk();
+        if let Some(error) = self.report_junk(junk).err() {
+            return Err(error);
+        }
+        Ok(())
     }
 
-    fn give_up(&mut self, reason: Disconnect, now: Instant) -> crate::Result<()> {
-        let ended = self.end_connection();
-        self.closing = Some(now);
+    /// The connection is over for `reason`: the events before it are kept, it is the last of the
+    /// connection, and [`Action::Close`] follows once they are read.
+    fn finish(&mut self, reason: Disconnect) {
+        self.closed = true;
+        self.close_action = true;
         self.events.push_back(Event::Disconnected(reason));
-        ended
+    }
+
+    /// The host said that the connection ended: the client is told, and nothing is left to close.
+    fn finish_closed(&mut self, reason: Disconnect) {
+        self.finish(reason);
+        self.close_action = false;
+    }
+
+    /// Ends the connection with `failure` as the reason, unless taking the connection out refuses
+    /// a report itself: that refusal is then the reason (the first one is the one to tell).
+    fn give_up(&mut self, failure: Failure) {
+        let refused = self.end_connection().err();
+        if let Some(error) = refused {
+            if !matches!(failure, Failure::Refused(_)) {
+                self.finish(Failure::Refused(error).into_reason());
+                return;
+            }
+        }
+        self.finish(failure.into_reason());
+    }
+
+    /// Ends the connection for `reason` that is not a failure of the client, telling any refusal
+    /// of the policy about what the connection leaves behind instead.
+    fn close_with(&mut self, reason: Disconnect) {
+        let refused = self.end_connection().err();
+        match refused {
+            Some(error) => self.finish(Failure::Refused(error).into_reason()),
+            None => self.finish(reason),
+        }
     }
 
     /// Does what is due at `now`: gives up a connection on which a request has waited too long for its
     /// answer, ends the sessions a REDIRECT has set a time for, and keeps the others alive.
     ///
-    /// # Errors
-    /// What sending a request may fail with, and [`ClientError::Connection`] as in
-    /// [`on_closed`](Self::on_closed).
-    pub fn on_deadline(&mut self, now: Instant) -> Result<(), ClientError> {
+    /// Nothing is refused: a failure of the connection is an [`Event::Disconnected`], and a request
+    /// the server refused is a [`Event::KeepAliveRefused`] or a damage report.
+    pub fn on_deadline(&mut self, now: Instant) {
         let answer_due = self
             .connection
             .as_ref()
             .and_then(Connection::answer_due)
             .filter(|_| self.reading);
-        let given_up = if answer_due.is_some_and(|due| due <= now) {
+        if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
-            self.give_up(Disconnect::Unresponsive, now)
-                .and_then(|()| self.report_cut_off(partial))
-        } else {
-            Ok(())
-        };
+            let refused = self.end_connection().err();
+            let report = self.report_cut_off(partial).err();
+            match refused.or(report) {
+                Some(error) => self.finish(Failure::Refused(error).into_reason()),
+                None => self.finish(Disconnect::Unresponsive),
+            }
+        }
         self.end_redirected(now);
-        given_up
-            .and(self.close_if_left(now))
-            .map_err(ClientError::Connection)?;
-        self.send_keep_alives(now)
+        self.close_if_left(now);
+        self.send_keep_alives(now);
     }
 
-    fn send_keep_alives(&mut self, now: Instant) -> Result<(), ClientError> {
+    fn send_keep_alives(&mut self, now: Instant) {
         let mut due: Vec<_> = self
             .sessions
             .iter()
@@ -891,7 +1000,6 @@ impl Client {
             .filter(|(at, _)| *at <= now)
             .collect();
         due.sort_unstable();
-        let mut sent = Ok(());
         for (_, session) in due {
             if !self
                 .connection
@@ -900,9 +1008,8 @@ impl Client {
             {
                 break;
             }
-            sent = sent.and(self.send_keep_alive(session, now));
+            let _ = self.send_keep_alive(session, now);
         }
-        sent
     }
 
     fn send_keep_alive(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
@@ -935,20 +1042,19 @@ impl Client {
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
         self.heard |= !data.is_empty();
         let Some(connection) = &mut self.connection else {
-            return match self.closing {
-                Some(_) => Ok(()),
-                None => Err(ClientError::NotConnected),
+            return match self.close_action {
+                true => Ok(()),
+                false => Err(ClientError::NotConnected),
             };
         };
         connection.push(data);
-        self.receive(now).map_err(|error| {
+        if let Err(error) = self.receive(now) {
             if self.connection.is_some() {
                 // The first failure is the one to tell.
-                let _ = self.end_connection();
-                self.closing = Some(now);
+                self.give_up(Failure::from(error));
             }
-            ClientError::Connection(error)
-        })
+        }
+        Ok(())
     }
 
     fn receive(&mut self, now: Instant) -> crate::Result<()> {
@@ -973,7 +1079,10 @@ impl Client {
                 }
                 Some(Inflow::Junk(_)) | None => {}
             }
-            self.close_if_left(now)?;
+            self.close_if_left(now);
+            if self.connection.is_none() {
+                break;
+            }
         }
         Ok(())
     }
@@ -1120,7 +1229,7 @@ impl Client {
                 }
                 self.authorization(&pending)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(crate::Error::from(error)),
         };
         let withheld = match authorization {
             Ok(Some(authorization)) => {
@@ -1212,7 +1321,7 @@ impl Client {
             return Err(error);
         }
         if read.closes {
-            return self.give_up(Disconnect::ServerCloses, now);
+            self.close_with(Disconnect::ServerCloses);
         }
         Ok(())
     }
@@ -1475,7 +1584,6 @@ impl Client {
         if pending.method == Method::SetParameter && not_supported {
             self.keep_alive = KeepAlive::Options;
             if let Some(session) = pending.session {
-                // A failure to send leaves the next one to the timer.
                 let _ = self.send_keep_alive(session, now);
             }
         }
@@ -1509,4 +1617,34 @@ struct Written {
     cseq: CSeq,
     named: Option<SessionToken>,
     bytes: Vec<u8>,
+}
+
+impl broadcast_net::connection::Connection for Client {
+    type Event = Event;
+    type Error = ClientError;
+    type Bytes = RequestBytes;
+
+    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
+        Client::on_data(self, data, now)
+    }
+
+    fn on_closed(&mut self, now: Instant) {
+        Client::on_closed(self, now);
+    }
+
+    fn on_deadline(&mut self, now: Instant) {
+        Client::on_deadline(self, now);
+    }
+
+    fn poll(&mut self, now: Instant) -> Option<Action> {
+        Client::poll(self, now)
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        Client::next_event(self)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        Client::next_deadline(self)
+    }
 }

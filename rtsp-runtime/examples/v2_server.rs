@@ -228,22 +228,16 @@ impl Host {
     }
 
     fn write(&mut self) {
-        while let Some(action) = self.server.poll(self.now()) {
-            let (ServerAction::Write { connection, .. }
-            | ServerAction::Close(connection)
-            | ServerAction::StopReading(connection)
-            | ServerAction::ResumeReading(connection)) = &action
-            else {
+        while let Some((connection, action)) = self.server.poll(self.now()) {
+            let Some(peer) = self.peers.get_mut(&connection) else {
                 continue;
             };
-            let Some(peer) = self.peers.get_mut(connection) else {
-                continue;
-            };
-            match &action {
-                ServerAction::Write { bytes, .. } => peer.unsent.extend_from_slice(bytes),
-                ServerAction::Close(_) => peer.over_at = Some(Clock::now() + LAST_WORDS),
-                ServerAction::StopReading(_) => peer.is_stopped = true,
-                _ => peer.is_stopped = false,
+            match action {
+                ServerAction::Send(bytes) => peer.unsent.extend_from_slice(&bytes),
+                ServerAction::Close => peer.over_at = Some(Clock::now() + LAST_WORDS),
+                ServerAction::PauseRead => peer.is_stopped = true,
+                ServerAction::ResumeRead => peer.is_stopped = false,
+                _ => {}
             }
         }
         let sent = self.peers.iter_mut();

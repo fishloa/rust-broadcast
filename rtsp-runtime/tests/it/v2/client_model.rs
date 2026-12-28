@@ -201,7 +201,8 @@ impl World {
 
     /// Only with every answer read: what the server did for a lost request the client cannot know.
     fn reconnect(&mut self) {
-        self.host.client.on_closed().unwrap();
+        let now = self.host.now;
+        self.host.client.on_closed(now);
         self.server.pipelines.clear();
         self.host.connect(Security::Plain);
         self.serve();
@@ -280,14 +281,14 @@ impl World {
     fn serve_whatever_comes(&mut self) {
         for action in self.host.actions() {
             match action {
-                Action::Write(bytes) => {
+                Action::Send(bytes) => {
                     let answer = self.server.handle(&Sent::read(&bytes), &mut self.random);
                     self.unread.push_back(answer);
                 }
                 Action::Close => {
                     self.unread.clear();
                     self.server.pipelines.clear();
-                    let _ = self.host.client.on_closed();
+                    self.host.client.on_closed(self.host.now);
                     self.host.connect(Security::Plain);
                 }
                 other => panic!("{other:?}"),

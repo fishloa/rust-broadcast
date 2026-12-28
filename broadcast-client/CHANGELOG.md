@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The RTSP 2.0 source follows `v2::Client` onto the engine contract (#5315): a lost connection is one `Event::Disconnected`, `Action::Send` and `poll(now)` replace the client's own action names; behaviour towards the host is unchanged. `v2::Probe`'s outcome is its one event.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ### Fixed

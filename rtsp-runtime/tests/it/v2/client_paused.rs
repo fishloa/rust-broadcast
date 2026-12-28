@@ -41,7 +41,7 @@ fn silent_by_session(host: &mut Host, time: Duration) -> Vec<(u32, String)> {
     while host.now < end {
         let due = host.client.next_deadline().expect("a keep-alive is due");
         host.now = due.max(host.now);
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         cseqs.extend(
             host.sent()
                 .iter()
@@ -60,7 +60,7 @@ fn keep_alives_go_on_at_their_rhythm_for_hours_and_leave_the_room_alone() {
     let expected = (2 * HOUR).as_secs() / HALF.as_secs();
     let count = u64::try_from(cseqs.len()).unwrap();
     assert!(count >= expected - 1 && count <= expected + 1, "{count}");
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 
     let sent = host.client.options(None, &uri(SERVER), host.now);
     assert!(sent.is_ok(), "the room for the host's requests: {sent:?}");
@@ -87,12 +87,12 @@ fn what_waits_in_the_connection_is_matched_in_any_order_and_number() {
     for cseq in order {
         host.answer(cseq, 200, &format!("Session: {ID}"));
     }
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     assert!(host.client.is_connected());
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert_ne!(host.client.next_deadline(), host.now.checked_add(RESPONSE));
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(
         host.client.is_connected(),
         "nobody is late: everything was answered"
@@ -115,7 +115,7 @@ fn the_first_answer_that_says_the_session_is_gone_is_acted_on_and_the_rest_are_t
     for cseq in rest {
         host.answer(*cseq, 454, "");
     }
-    assert_eq!(host.events(), [], "no damage and no more events");
+    assert!(host.events().is_empty(), "no damage and no more events");
     assert!(host.client.is_connected());
 }
 
@@ -144,10 +144,10 @@ fn a_server_that_answers_nothing_after_the_pause_is_given_up_within_one_response
     host.client.set_reading(true, host.now);
     let due = host.now.checked_add(RESPONSE).unwrap();
     host.wait(RESPONSE - Duration::from_millis(1));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
     host.now = due;
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
     let news = host.news();
     assert!(
@@ -190,7 +190,7 @@ fn a_request_of_the_host_waiting_when_reading_stops_is_not_given_up_for_the_paus
     assert!(waits > host.now.checked_add(RESPONSE).unwrap(), "{waits:?}");
     silent_for(&mut host, HOUR);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.client.set_reading(true, host.now);
     host.answer(options.cseq(), 200, "");
     let news = host.news();
@@ -224,11 +224,11 @@ fn two_sessions_kept_alive_while_nobody_reads_are_each_matched_afterwards() {
         host.answer(*cseq, 200, &format!("Session: {id}"));
     }
     let _ = (first, second);
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 }
 
 const OTHER: &str = "ijklmnop";
@@ -309,11 +309,11 @@ fn every_session_is_kept_alive_for_the_whole_pause_and_matched_afterwards() {
     for (cseq, id) in sent.iter().rev() {
         host.answer(*cseq, 200, &format!("Session: {id}"));
     }
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn an_answer_that_comes_twice_does_not_stand_for_one_that_never_comes() {
         "the second answer finds no request"
     );
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected(), "{missing} was never answered");
 }
 
@@ -362,11 +362,10 @@ fn an_interim_answer_to_a_keep_alive_of_the_run_changes_nothing() {
     let cseqs = silent_for(&mut host, HALF * 3);
     host.client.set_reading(true, host.now);
     host.answer(cseqs[0], 100, "");
-    assert_eq!(host.events(), []);
+    assert!(host.events().is_empty());
     host.answer(cseqs[0], 200, &format!("Session: {ID}"));
-    assert_eq!(
-        host.events(),
-        [],
+    assert!(
+        host.events().is_empty(),
         "the final answer still finds its request"
     );
 }
@@ -411,7 +410,7 @@ fn what_a_run_of_a_closed_connection_counted_is_forgotten_with_it() {
     host.client.set_reading(false, host.now);
     silent_for(&mut host, HOUR);
     host.client.set_reading(true, host.now);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.events();
     host.actions();
     host.wait(Duration::from_secs(1));
@@ -427,7 +426,7 @@ fn a_connection_replaced_during_the_pause_is_judged_when_reading_resumes() {
     let (mut host, _) = session();
     host.client.set_reading(false, host.now);
     silent_for(&mut host, HALF * 3);
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.events();
     host.actions();
     host.wait(Duration::from_secs(1));
@@ -439,7 +438,7 @@ fn a_connection_replaced_during_the_pause_is_judged_when_reading_resumes() {
     );
     host.client.set_reading(true, host.now);
     host.wait(RESPONSE);
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected(), "the new server never answered");
 }
 
@@ -456,7 +455,7 @@ fn stopping_and_starting_again_does_not_keep_a_dead_server_from_being_found() {
         host.wait(Duration::from_secs(5));
         host.client.set_reading(true, host.now);
         host.wait(Duration::from_secs(1));
-        host.client.on_deadline(host.now).unwrap();
+        host.client.on_deadline(host.now);
         host.actions();
     }
     assert!(
@@ -478,9 +477,9 @@ fn bytes_that_came_during_the_pause_give_what_still_waits_a_fresh_response_time(
     host.client.set_reading(true, host.now);
     host.events();
     host.wait(RESPONSE - Duration::from_secs(3));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(host.client.is_connected(), "{lost:?} {answered:?}");
     host.wait(Duration::from_secs(3));
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
 }

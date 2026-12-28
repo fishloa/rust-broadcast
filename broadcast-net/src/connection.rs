@@ -194,6 +194,7 @@
 //! assert_eq!(engine.on_data(b"x\n", late), Err(Mistake::Closed));
 //! ```
 
+use alloc::vec::Vec;
 use core::fmt;
 
 use broadcast_core::stage::Instant;
@@ -228,7 +229,7 @@ pub enum Action<B = Vec<u8>> {
     Close,
 }
 
-impl Action {
+impl Action<alloc::vec::Vec<u8>> {
     /// A short label.
     #[must_use]
     pub const fn name(&self) -> &'static str {

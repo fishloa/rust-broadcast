@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use broadcast_auth::Verifier;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    AcceptRanges, Action, Client, ContentModification, ErrorAnswer, Event, Interval, MediaExtent,
-    MediaProperties, MediaRange, PauseAnswer, PlayAnswer, PlayErrorAnswer, PlayRequest, Position,
-    RandomAccess, RangeFormat, RedirectAnswer, Redirection, Retention, Security, SeekStyle,
-    ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionHandle, SessionKey, SessionState,
-    SetupAnswer, Startup, TimeRange, UtcTime,
+    AcceptRanges, Action, Client, ConnectionId, ContentModification, ErrorAnswer, Event, Interval,
+    MediaExtent, MediaProperties, MediaRange, PauseAnswer, PlayAnswer, PlayErrorAnswer,
+    PlayRequest, Position, RandomAccess, RangeFormat, RedirectAnswer, Redirection, Retention,
+    Security, SeekStyle, ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionHandle,
+    SessionKey, SessionState, SetupAnswer, Startup, TimeRange, UtcTime,
 };
 
 use super::bench::{
@@ -1146,7 +1146,7 @@ enum Host {
 #[derive(Debug, PartialEq, Default)]
 struct Seen {
     events: Vec<ServerEvent>,
-    actions: Vec<ServerAction>,
+    actions: Vec<(ConnectionId, ServerAction)>,
 }
 
 const ANSWER: &[u8] = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n";
@@ -1193,11 +1193,8 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let input = pieces.concat();
     let has_answer = input.windows(ANSWER.len()).any(|part| part == ANSWER);
     if host == Host::AtOnce || has_answer {
-        seen.actions.retain(|action| {
-            !matches!(
-                action,
-                ServerAction::StopReading(_) | ServerAction::ResumeReading(_)
-            )
+        seen.actions.retain(|(_, action)| {
+            !matches!(action, ServerAction::PauseRead | ServerAction::ResumeRead)
         });
     }
     seen
@@ -1241,7 +1238,7 @@ fn every_cut_of_the_input_gives_the_same_output() {
         let input = random_input(seed);
         for host in [Host::AtLast, Host::AtOnce] {
             let whole = replay(&[&input], host);
-            let stop = ServerAction::StopReading(conn(1));
+            let stop = (conn(1), ServerAction::PauseRead);
             has_stopped |= whole.actions.contains(&stop);
             let bytes: Vec<_> = input.chunks(1).collect();
             assert_eq!(replay(&bytes, host), whole, "seed {seed}, {host:?}");
@@ -1301,7 +1298,7 @@ impl Pair {
 
     fn disconnect(&mut self) {
         self.is_up = false;
-        self.client.on_closed().unwrap();
+        self.client.on_closed(self.bench.now);
         let now = self.bench.now;
         self.bench
             .server
@@ -1315,9 +1312,10 @@ impl Pair {
 
     /// Moves up to `most` bytes each way.
     pub fn flow(&mut self, most: usize) {
-        while let Some(action) = self.client.poll() {
+        let now = self.bench.now;
+        while let Some(action) = self.client.poll(now) {
             match action {
-                Action::Write(bytes) => self.to_server.extend_from_slice(&bytes),
+                Action::Send(bytes) => self.to_server.extend_from_slice(&bytes),
                 other => panic!("{other:?} {:#?}", self.log),
             }
         }
@@ -1511,7 +1509,7 @@ fn the_client_keeps_a_session_that_plays_without_media() {
                 pair.bench.server.send_rtp(stream, b"media").unwrap();
             }
             pair.bench.wait(Duration::from_secs(1));
-            pair.client.on_deadline(pair.bench.now).unwrap();
+            pair.client.on_deadline(pair.bench.now);
             for _ in 0..3 {
                 pair.flow(usize::MAX);
             }

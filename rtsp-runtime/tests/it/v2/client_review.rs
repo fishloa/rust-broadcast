@@ -6,7 +6,7 @@ use core::time::Duration;
 use broadcast_auth::Credentials;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::v2::{
-    CSeq, ClientError, DescribeRequest, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
+    CSeq, DescribeRequest, Disconnect, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
     SessionKey, SessionState, Startup,
 };
 use url::Url;
@@ -307,7 +307,7 @@ fn an_ended_session_gives_its_channels_back() {
 
 fn wake(host: &mut Host) {
     host.now = host.client.next_deadline().unwrap();
-    host.client.on_deadline(host.now).unwrap();
+    host.client.on_deadline(host.now);
 }
 
 /// §13.8, §13.9: only a request that succeeds has updated the timer.
@@ -323,7 +323,7 @@ fn refused_requests_do_not_put_the_keep_alive_off() {
             .next_deadline()
             .is_some_and(|due| due <= host.now)
         {
-            host.client.on_deadline(host.now).unwrap();
+            host.client.on_deadline(host.now);
             let sent = host.sent_one();
             assert_eq!(sent.method, "SET_PARAMETER");
             host.answer(sent.cseq(), 200, "");
@@ -416,8 +416,9 @@ fn a_keep_alive_that_cannot_be_sent_is_due_again_later() {
     host.connect(Security::Plain);
     host.ready(ID, 1);
     host.now = host.client.next_deadline().unwrap();
-    let failed = host.client.on_deadline(host.now);
-    assert!(matches!(failed, Err(ClientError::NumbersUsedUp("CSeq"))));
+    host.client.on_deadline(host.now);
+    assert!(host.client.is_connected());
+    assert!(host.events().is_empty(), "nothing is refused to the host");
     assert!(host.client.next_deadline().unwrap() > host.now);
 }
 
@@ -430,8 +431,9 @@ fn two_keep_alives_that_cannot_be_sent_are_both_due_again_later() {
     host.ready(ID, 1);
     host.ready("qrstuvwx", 1);
     host.now = host.client.next_deadline().unwrap();
-    let failed = host.client.on_deadline(host.now);
-    assert!(matches!(failed, Err(ClientError::NumbersUsedUp("CSeq"))));
+    host.client.on_deadline(host.now);
+    assert!(host.client.is_connected());
+    assert!(host.events().is_empty(), "nothing is refused to the host");
     assert!(host.client.next_deadline().unwrap() > host.now);
 }
 
@@ -455,7 +457,8 @@ fn a_refused_keep_alive_of_a_forgotten_session_is_no_news() {
     let cseq = host.sent_one().cseq();
     host.client.forget(session, host.now).unwrap();
     host.answer(cseq, 501, "");
-    assert_eq!((host.events(), host.sent()), (vec![], vec![]));
+    assert_eq!(host.sent(), []);
+    assert!(host.events().is_empty());
 }
 
 /// The SETUP answer had no `Session`, and the PLAY answer has the timeout.
@@ -509,7 +512,7 @@ fn a_lost_request_leaves_no_trace_in_the_session() {
     let mut host = Host::connected();
     let session = host.ready(ID, 1);
     play(&mut host, session, &uri(SERVER));
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.connect(Security::Plain);
     host.setup(session, 1);
 }
@@ -641,7 +644,7 @@ fn a_lost_request_is_no_sign_of_life() {
     host.client
         .options(Some(session), &uri(SERVER), host.now)
         .unwrap();
-    host.client.on_closed().unwrap();
+    host.client.on_closed(host.now);
     host.wait(Duration::from_secs(1));
     host.connect(Security::Plain);
     answer_next(&mut host, 500, "");
@@ -653,9 +656,11 @@ fn a_lost_request_is_no_sign_of_life() {
 fn the_oldest_request_decides_when_the_server_is_unresponsive() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent_one();
     let due = host.now.checked_add(Duration::from_secs(10));
     host.wait(Duration::from_secs(3));
     host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent_one();
     assert_eq!(host.client.next_deadline(), due);
 }
 
@@ -663,10 +668,13 @@ fn the_oldest_request_decides_when_the_server_is_unresponsive() {
 fn a_host_that_sees_the_end_itself_has_nothing_to_close() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
-    wake(&mut host);
-    host.client.on_closed().unwrap();
-    host.events();
-    assert_eq!(host.client.poll(), None);
+    host.sent_one();
+    host.client.on_closed(host.now);
+    assert!(matches!(
+        host.events()[..],
+        [Event::Lost { .. }, Event::Disconnected(Disconnect::Closed)],
+    ));
+    assert_eq!(host.client.poll(host.now), None, "nothing to close");
     assert_eq!(host.client.next_deadline(), None);
 }
 
@@ -752,7 +760,7 @@ fn content_base_goes_before_content_location() {
     let both = "Content-Location: rtsp://example.com/b/\nContent-Base: rtsp://example.com/a/";
     let control = |headers| {
         let (answer, reports) = described(headers, 200);
-        assert_eq!(reports, []);
+        assert!(reports.is_empty());
         answer.control_uri(Some("t")).unwrap().to_string()
     };
     assert_eq!(control(both), "rtsp://example.com/a/t");
@@ -777,7 +785,7 @@ fn a_relative_location_is_understood() {
 #[test]
 fn an_error_need_not_say_what_media_there_is() {
     let live = "Media-Properties: No-Seeking, Time-Progressing, Time-Duration=0";
-    assert_eq!(described(live, 404).1, []);
+    assert!(described(live, 404).1.is_empty());
     assert_eq!(
         damage(&described(live, 200).1),
         [(DamageKind::MetadataSkipped, "Media-Range")]

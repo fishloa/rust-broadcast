@@ -132,7 +132,7 @@ impl Run {
                 None
             }
             (1, _) => {
-                let _ = client.on_closed();
+                client.on_closed(now);
                 None
             }
             (2, _) => {
@@ -140,7 +140,7 @@ impl Run {
                 self.now = Instant::from_nanos(
                     due.as_nanos().saturating_add(u64::from(argument) << 24),
                 );
-                let _ = client.on_deadline(self.now);
+                client.on_deadline(self.now);
                 let next = client.next_deadline();
                 assert!(next.is_none_or(|next| next > self.now), "{next:?} left due");
                 None
@@ -229,8 +229,9 @@ impl Run {
 
     fn drain(&mut self) {
         let mut answers = 0;
-        while let Some(action) = self.client.poll() {
-            if let Action::Write(bytes) = &action {
+        let now = self.now;
+        while let Some(action) = self.client.poll(now) {
+            if let Action::Send(bytes) = &action {
                 answers += usize::from(bytes.starts_with(b"RTSP/"));
             }
             self.actions.push(action);
@@ -260,7 +261,7 @@ impl Run {
             }
             self.events.push(event);
         }
-        if let Some(close) = self.client.poll() {
+        if let Some(close) = self.client.poll(now) {
             assert_eq!(close, Action::Close, "a close comes after the events");
             self.actions.push(close);
         }
@@ -275,7 +276,8 @@ impl Run {
     }
 
     fn finish(mut self) -> (Vec<Event>, Vec<Action>) {
-        let _ = self.client.on_closed();
+        let now = self.now;
+        self.client.on_closed(now);
         self.drain();
         assert!(self.open.is_empty(), "no outcome for {:?}", self.open);
         let debug = format!("{:?} {:?}", self.client, self.actions);
