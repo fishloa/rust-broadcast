@@ -94,7 +94,7 @@ impl VvcParamSets {
                     }
                 }
             }
-            11 => {
+            19 => {
                 let pps_id = peek_vvc_ph_pps_id(nal);
                 let found = pps_id.and_then(|id| {
                     let pps = self.pps.get(&id)?;

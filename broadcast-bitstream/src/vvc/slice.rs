@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 /// `nal_unit_type` of a picture header NAL unit (H.266 Table 5).
-const PH_NAL_TYPE: u8 = 11;
+const PH_NAL_TYPE: u8 = 19;
 /// `nal_unit_type` of an IDR_W_RADL slice header NAL unit (H.266 Table 5).
 const IDR_W_RADL: u8 = 7;
 /// `nal_unit_type` of an IDR_N_LP slice header NAL unit.

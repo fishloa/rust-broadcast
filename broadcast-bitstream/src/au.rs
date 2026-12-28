@@ -96,6 +96,8 @@ const VVC_EOB: u8 = 22;
 /// VVC `SUFFIX_SEI_NUT` — ITU-T H.266 Table 5; belongs to the preceding picture.
 /// (`PREFIX_SEI_NUT` 23 is deliberately absent: a prefix SEI starts an AU.)
 const VVC_SUFFIX_SEI: u8 = 24;
+/// VVC `PH_NUT` (picture header) — ITU-T H.266 Table 5.
+const VVC_PH: u8 = 19;
 /// VVC `FD_NUT` (filler data) — ITU-T H.266 Table 5; likewise trailing.
 const VVC_FD: u8 = 25;
 /// Top bit of the first RBSP byte, carrying the first-slice-of-picture flag.
@@ -165,15 +167,25 @@ fn is_suffix(codec: NalCodec, t: u8) -> bool {
 /// (a new picture's first slice) encodes as a single `1` bit, so it is the top
 /// bit of the first RBSP byte. HEVC `first_slice_segment_in_pic_flag` is the
 /// leading `u(1)` of the slice-segment header — likewise the top bit of the
-/// first RBSP byte. VVC uses a different slice-header layout, so its first-slice
-/// flag is not derived here (returns `false`).
-fn first_slice_of_picture(codec: NalCodec, nal_body: &[u8]) -> bool {
+/// first RBSP byte. VVC has no first-slice flag: a VCL NAL is the first VCL
+/// NAL unit of a picture when `sh_picture_header_in_slice_header_flag` is 1
+/// (the leading `u(1)` of the slice header, the top bit of the first RBSP
+/// byte) or when it is the first VCL NAL unit that follows a picture header
+/// NAL unit, ITU-T H.266 §7.4.2.4.4 (`picture_header_since_vcl` says a
+/// `PH_NUT` was seen since the last VCL NAL unit of the stream).
+fn first_slice_of_picture(
+    codec: NalCodec,
+    nal_body: &[u8],
+    picture_header_since_vcl: bool,
+) -> bool {
     let hl = header_len(codec);
     match codec {
         NalCodec::Avc | NalCodec::Hevc => {
             nal_body.get(hl).is_some_and(|b| b & RBSP_TOP_BIT_MASK != 0)
         }
-        NalCodec::Vvc => false,
+        NalCodec::Vvc => {
+            nal_body.get(hl).is_some_and(|b| b & RBSP_TOP_BIT_MASK != 0) || picture_header_since_vcl
+        }
     }
 }
 
@@ -225,6 +237,9 @@ pub struct AccessUnitSplitter {
     au: Vec<u8>,
     /// Whether `au` already contains a VCL NAL.
     au_has_vcl: bool,
+    /// Whether a VVC picture header NAL unit (`PH_NUT`) was seen since the
+    /// last VCL NAL unit of the stream.
+    vvc_picture_header_since_vcl: bool,
     /// Start-code offsets and AU boundaries reused across scans.
     starts: Vec<usize>,
     boundaries: Vec<usize>,
@@ -262,6 +277,7 @@ impl AccessUnitSplitter {
             scanned: 0,
             au: Vec::new(),
             au_has_vcl: false,
+            vvc_picture_header_since_vcl: false,
             starts: Vec::new(),
             boundaries: Vec::new(),
             ready: VecDeque::new(),
@@ -516,7 +532,8 @@ impl AccessUnitSplitter {
         let starts_new_au = if is_aud(self.codec, t) {
             true
         } else if vcl {
-            self.au_has_vcl && first_slice_of_picture(self.codec, body)
+            self.au_has_vcl
+                && first_slice_of_picture(self.codec, body, self.vvc_picture_header_since_vcl)
         } else {
             // A trailing non-VCL NAL (filler, suffix SEI, EOS/EOB) still belongs
             // to the picture whose VCL precedes it (r04-W2); only a genuine
@@ -530,6 +547,9 @@ impl AccessUnitSplitter {
         self.au.extend_from_slice(nal_with_code);
         if vcl {
             self.au_has_vcl = true;
+            self.vvc_picture_header_since_vcl = false;
+        } else if self.codec == NalCodec::Vvc && t == VVC_PH {
+            self.vvc_picture_header_since_vcl = true;
         }
     }
 }
@@ -1098,6 +1118,54 @@ mod tests {
         assert_eq!(concat(&aus), stream);
         assert!(contains_nal_type(&aus[0], NalCodec::Vvc, &[7, 21, 24, 25]));
         assert!(contains_nal_type(&aus[1], NalCodec::Vvc, &[7, 17, 23]));
+    }
+
+    fn vvc_slice_with_inline_picture_header() -> Vec<u8> {
+        // nal_unit_type 7 (IDR_W_RADL) with sh_picture_header_in_slice_header_flag = 1.
+        vec![0x00, 0x00, 0x00, 0x01, 0x00, 7 << 3, 0x80, 0x01]
+    }
+
+    fn vvc_slice_without_inline_picture_header() -> Vec<u8> {
+        // nal_unit_type 2 (TRAIL_R) with sh_picture_header_in_slice_header_flag = 0.
+        vec![0x00, 0x00, 0x00, 0x01, 0x00, 2 << 3, 0x00, 0x01]
+    }
+
+    /// VVC without access unit delimiters (H.266 §7.4.2.4.4): a slice that
+    /// carries its picture header (`sh_picture_header_in_slice_header_flag`
+    /// equal to 1) starts a picture, and a slice after a PH NAL unit stays
+    /// with the picture the picture header opened.
+    #[test]
+    fn vvc_splits_pictures_without_auds() {
+        let stream = concat(&[
+            vvc_slice_with_inline_picture_header(),
+            vvc_slice_with_inline_picture_header(),
+            vvc_slice_without_inline_picture_header(),
+        ]);
+        let aus = split_access_units(NalCodec::Vvc, &stream, &mut Findings::new());
+        assert_eq!(
+            aus.len(),
+            2,
+            "the second picture header ends the first picture"
+        );
+        assert_eq!(concat(&aus), stream);
+        assert_eq!(aus[0].len(), vvc_slice_with_inline_picture_header().len());
+
+        let stream = concat(&[
+            vvc_nal(19), // PH_NUT
+            vvc_slice_without_inline_picture_header(),
+            vvc_slice_without_inline_picture_header(),
+            vvc_nal(19),
+            vvc_slice_without_inline_picture_header(),
+        ]);
+        let aus = split_access_units(NalCodec::Vvc, &stream, &mut Findings::new());
+        let counts: alloc::vec::Vec<usize> = aus.iter().map(|au| au.len()).collect();
+        assert_eq!(
+            aus.len(),
+            2,
+            "a PH NAL unit opens the next picture: {counts:?}"
+        );
+        assert_eq!(concat(&aus), stream);
+        assert!(contains_nal_type(&aus[1], NalCodec::Vvc, &[19, 2]));
     }
 
     /// An AUD after a parameter-set-only AU closes it even though no VCL was
