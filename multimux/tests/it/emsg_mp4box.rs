@@ -283,22 +283,27 @@ async fn served_segment_carries_a_decodable_emsg_with_a_nonzero_pts_origin() {
         "the message_data must decode to the source section"
     );
 
-    // `presentation_time` must be EXACTLY the media time the event was
-    // anchored at — the trunk's 90 kHz clock, which equals the trunk's own
-    // `timescale` (so no rescale). A value merely "at/after the origin" would
-    // pass even if the box carried the segment start rather than the event's
-    // own instant.
+    // `presentation_time` is the event's media presentation time on the
+    // movie timeline of the track carrying the box — the same timeline as
+    // the samples of its segment (ANSI/SCTE 214-1:2024 §7.7.3(3),
+    // `private/specs-verified/scte/dash/scte-214-1-2024.md`; ISO/IEC 23009-1
+    // §5.10.3.3.4): the segment's start on the served timeline plus the
+    // event's distance from the segment's source start. The event is
+    // anchored at the source PTS origin, which is the segment's own source
+    // start, so it sits at the segment's start: 0 on the served timeline,
+    // NOT the source PTS origin (that would fire a player whose Period
+    // starts at 0 at 5 s).
     let pt = match box0.presentation_time {
         isobmff::emsg::PresentationTime::Absolute(t) => t,
         other => panic!("expected an absolute presentation time, got {other:?}"),
     };
     assert_eq!(
-        pt, PTS_ORIGIN as u64,
-        "presentation_time must be exactly the anchored media time"
+        pt, 0,
+        "presentation_time must be the event's time on the served timeline, not the source PTS origin"
     );
     assert_eq!(
         box0.timescale,
         Some(timescale(90_000)),
-        "the emsg timescale must be the trunk's 90 kHz clock"
+        "the emsg timescale is the carrying track's 90 kHz timescale"
     );
 }

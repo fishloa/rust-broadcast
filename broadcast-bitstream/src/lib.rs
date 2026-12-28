@@ -242,11 +242,15 @@ pub mod annexb;
 pub mod au;
 #[cfg(feature = "av1")]
 pub mod av1;
+#[cfg(feature = "h264")]
+pub mod avc_params;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
 pub mod codec_config_ext;
 #[cfg(feature = "dts")]
 pub mod dts_core;
+#[cfg(feature = "dts")]
+pub mod dts_hd;
 mod error;
 pub mod facts;
 pub mod findings;
@@ -265,10 +269,12 @@ pub mod hdr;
 #[cfg(feature = "hevc")]
 pub mod hdr10plus;
 #[cfg(feature = "hevc")]
+pub mod hevc_params;
+#[cfg(feature = "hevc")]
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod hrd;
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 mod id_table;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;
@@ -281,6 +287,8 @@ pub mod mpeg_audio;
 pub mod nal;
 #[cfg(feature = "isobmff")]
 pub mod nalu_ext;
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+mod ps_writer;
 pub mod rbsp;
 pub mod rfc6381;
 #[cfg(feature = "h264")]
@@ -291,6 +299,8 @@ pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
 pub mod vp9;
+#[cfg(feature = "vvc")]
+pub mod vvc;
 
 #[cfg(feature = "aac")]
 pub use aac_asc::{

@@ -261,9 +261,70 @@ async fn a_source_that_ends_mid_packet_ends_cleanly_with_no_partial_event() {
     );
 }
 
-/// Datagrams sent before the stream reads them: Linux gives a socket room for about 90 of this size,
-/// and what does not fit is dropped by the kernel, not by the stream under test.
-const IN_FLIGHT: usize = 16;
+/// A capture with a clock (2 s, 94 PCRs) whose PAT is replaced by a PAT and a PMT every few packets,
+/// each with the next version: sections all along the stream, and each of them again and again.
+fn clocked_capture() -> Vec<u8> {
+    const PACKETS_BETWEEN: usize = 12;
+    const VERSIONS: usize = 16;
+    let capture = std::fs::read(test_fixtures::path("ts/dts/dts-core.ts")).expect("dts-core.ts");
+    let is_pat = |packet: &&[u8]| packet[1] & 0x1f == 0 && packet[2] == 0;
+    let mut data = Vec::new();
+    let packets = capture.chunks_exact(TS_PACKET).filter(|p| !is_pat(p));
+    for (i, packet) in packets.enumerate() {
+        if i % PACKETS_BETWEEN == 0 {
+            let version = u8::try_from(i / PACKETS_BETWEEN % VERSIONS).unwrap();
+            data.extend_from_slice(&test_fixtures::psi::ts_packet(
+                0,
+                &test_fixtures::psi::pat_section(1, version, &[(1, 0x0020)]),
+            ));
+            data.extend_from_slice(&test_fixtures::psi::ts_packet(
+                0x0020,
+                &test_fixtures::psi::pmt_section_empty(1, version, 0x0100),
+            ));
+        }
+        data.extend_from_slice(packet);
+    }
+    data
+}
+
+/// When each datagram of the capture leaves: the PCR pacer that multimux's UDP output uses, on the
+/// programme's own clock.
+struct Pace {
+    pacer: buffering_runtime::pacer::PcrPacer,
+    epoch: tokio::time::Instant,
+    pcr_pid: Option<u16>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        let config =
+            buffering_runtime::pacer::PacerConfig::for_profile(broadcast_core::Profile::Server);
+        Self {
+            pacer: buffering_runtime::pacer::PcrPacer::new(config).expect("the preset is valid"),
+            epoch: tokio::time::Instant::now(),
+            pcr_pid: None,
+        }
+    }
+
+    /// The PCR of `packet`, on the first PID that carries one.
+    fn pcr_of(&mut self, packet: &[u8]) -> Option<broadcast_common::clock33::Clock27> {
+        let ts = mpeg_ts::ts::TsPacket::parse(packet).ok()?;
+        let pcr = ts.adaptation_field()?.ok()?.pcr?.to_clock27().ok()?;
+        let pid = ts.header.pid.value();
+        (*self.pcr_pid.get_or_insert(pid) == pid).then_some(pcr)
+    }
+
+    /// How long to wait before `datagram` may leave.
+    fn wait_for(&mut self, datagram: &[u8]) -> Duration {
+        let now = broadcast_core::stage::Instant::after_epoch(self.epoch.elapsed());
+        let mut due = now;
+        for packet in datagram.chunks_exact(TS_PACKET) {
+            let pcr = self.pcr_of(packet);
+            due = self.pacer.observe(pcr, now).at().unwrap_or(now);
+        }
+        due.saturating_duration_since(now)
+    }
+}
 
 /// Everything `stream` has to say about what has arrived so far.
 async fn drain(stream: &mut UdpSectionStream, wait: Duration) -> Vec<String> {
@@ -279,12 +340,11 @@ async fn drain(stream: &mut UdpSectionStream, wait: Duration) -> Vec<String> {
     got
 }
 
-const BATCH_WAIT: Duration = Duration::from_millis(5);
 const LAST_WAIT: Duration = Duration::from_millis(200);
 
 #[tokio::test]
 async fn two_udp_streams_at_once_do_not_mix() {
-    let data = long_capture();
+    let data = clocked_capture();
     let dgrams = datagrams(&data);
     let rx_a = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -304,13 +364,14 @@ async fn two_udp_streams_at_once_do_not_mix() {
     let mut b = UdpSectionStream::from_socket(rx_b, config());
     let mut got_a = Vec::new();
     let mut got_b = Vec::new();
-    for batch in dgrams.chunks(IN_FLIGHT) {
-        for d in batch {
-            tx_a.send_to(d, addr_a).await.unwrap();
-            tx_b.send_to(d, addr_b).await.unwrap();
-        }
-        got_a.extend(drain(&mut a, BATCH_WAIT).await);
-        got_b.extend(drain(&mut b, BATCH_WAIT).await);
+    let mut pace = Pace::new();
+    for d in &dgrams {
+        let wait = pace.wait_for(d);
+        let (more_a, more_b) = tokio::join!(drain(&mut a, wait), drain(&mut b, wait));
+        got_a.extend(more_a);
+        got_b.extend(more_b);
+        tx_a.send_to(d, addr_a).await.unwrap();
+        tx_b.send_to(d, addr_b).await.unwrap();
     }
     got_a.extend(drain(&mut a, LAST_WAIT).await);
     got_b.extend(drain(&mut b, LAST_WAIT).await);
@@ -340,7 +401,7 @@ fn lcg(state: &mut u64) -> u64 {
 /// framing unit.
 #[tokio::test]
 async fn udp_damage_at_one_and_ten_percent() {
-    let data = long_capture();
+    let data = clocked_capture();
     let undisturbed = collect_all(SectionStream::new(
         Trickle {
             data: data.clone(),
@@ -388,11 +449,11 @@ async fn udp_damage_at_one_and_ten_percent() {
             .unwrap();
         let mut stream = UdpSectionStream::from_socket(rx, config());
         let mut got = BTreeSet::new();
-        for batch in plan.chunks(IN_FLIGHT) {
-            for &i in batch {
-                tx.send_to(&dgrams[i], rx_addr).await.unwrap();
-            }
-            got.extend(drain(&mut stream, BATCH_WAIT).await);
+        let mut pace = Pace::new();
+        for &i in &plan {
+            let wait = pace.wait_for(&dgrams[i]);
+            got.extend(drain(&mut stream, wait).await);
+            tx.send_to(&dgrams[i], rx_addr).await.unwrap();
         }
         got.extend(drain(&mut stream, LAST_WAIT).await);
         let lost: BTreeSet<String> = baseline.difference(&got).cloned().collect();

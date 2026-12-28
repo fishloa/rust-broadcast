@@ -869,14 +869,26 @@ pub(super) fn finalize_probe(
         ConfigProbe::Eac3 => eac3_probe_result(latest, Eac3Accept::ChainVerified),
         ConfigProbe::Dts => {
             let info = DtsCoreFrameInfo::from_es(latest).ok()?;
-            let sample_rate = info.sample_rate();
+            let exss = broadcast_bitstream::dts_hd::parse_extension_substream(latest)
+                .ok()
+                .flatten();
+            let sample_rate = exss
+                .as_ref()
+                .and_then(|e| e.sample_rate())
+                .map_or(info.sample_rate(), |r| info.sample_rate().max(r));
             let timescale = Timescale::try_new(sample_rate).ok()?;
-            let channel_count = info.channels() as u16;
-            let config = info.into_ddts();
+            let channel_count = exss
+                .as_ref()
+                .and_then(|e| e.channels())
+                .unwrap_or(u16::from(info.channels()));
+            let (config, codec_fourcc) = match &exss {
+                Some(exss) => (exss.into_ddts(&info), isobmff::dts::DTSH_FOURCC),
+                None => (info.into_ddts(), isobmff::dts::DTSC_FOURCC),
+            };
             Some((
                 CodecConfig::Dts {
                     config,
-                    codec_fourcc: isobmff::dts::DTSC_FOURCC,
+                    codec_fourcc,
                     channel_count,
                     sample_rate,
                     sample_size: AUDIO_SAMPLE_SIZE_BITS,
