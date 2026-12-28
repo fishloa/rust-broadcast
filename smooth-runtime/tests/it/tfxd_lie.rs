@@ -331,3 +331,43 @@ fn honest_fragments_start_at_their_listed_times_without_repair() {
     assert_eq!(repairs(&host), 0);
     let _ = THIRD_VIDEO;
 }
+
+/// A `tfxd` that differs from the manifest's `c@t` only by rounding (less
+/// than half of one sample's duration: here 100 000 of the 400 000-tick
+/// video sample) is not damage: real encoders round, and the fragment still
+/// starts at the manifest's time.
+#[test]
+fn a_tfxd_rounded_within_half_a_sample_is_not_damage() {
+    let mut rounded = fixture(&format!("av/{SECOND_VIDEO}"));
+    set_tfxd(&mut rounded, 10_100_000);
+
+    let mut host = host_with(SECOND_VIDEO, rounded);
+    host.run_until(|o| o.iter().any(is_ended));
+
+    let video = video_dts(&host);
+    assert_eq!(
+        repairs(&host),
+        0,
+        "a difference below half a sample is rounding, not damage"
+    );
+    assert!(
+        video.contains(&10_000_000),
+        "the fragment still starts at the manifest's c@t"
+    );
+    assert!(video.windows(2).all(|w| w[0] < w[1]));
+}
+
+/// A `tfxd` that differs from the manifest's `c@t` by more than half of one
+/// sample's duration is reported as repaired damage.
+#[test]
+fn a_tfxd_more_than_half_a_sample_off_is_damage() {
+    let mut off = fixture(&format!("av/{SECOND_VIDEO}"));
+    set_tfxd(&mut off, 10_400_000);
+
+    let mut host = host_with(SECOND_VIDEO, off);
+    host.run_until(|o| o.iter().any(is_ended));
+
+    assert_eq!(repairs(&host), 1, "a whole sample off is reported");
+    let video = video_dts(&host);
+    assert!(video.contains(&10_000_000), "manifest c@t still wins");
+}
