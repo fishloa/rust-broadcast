@@ -1462,8 +1462,12 @@ fn client_and_server_play_two_streams_one_by_one_and_in_a_pipeline() {
             run(&mut pair);
             assert_eq!(pair.client.state(session), None);
             assert_eq!(pair.bench.server.sessions().count(), 0);
-            let damage = |event: &&Event| matches!(event, Event::Damage(_));
-            assert_eq!(pair.events.iter().find(damage), None, "nothing is missing");
+            assert!(
+                pair.events
+                    .iter()
+                    .all(|event| !matches!(event, Event::Damage(_))),
+                "nothing is missing"
+            );
         }
     }
 }

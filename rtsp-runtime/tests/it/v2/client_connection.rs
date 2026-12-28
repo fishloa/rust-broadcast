@@ -103,7 +103,7 @@ fn sessions_survive_and_unanswered_requests_are_lost_for_good() {
         3,
         "the lost requests, and the end of the connection"
     );
-    assert_eq!(events[2], Event::Disconnected(Disconnect::Closed));
+    assert!(matches!(events[2], Event::Disconnected(Disconnect::Closed)));
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.client.state(first), Some(SessionState::Ready));
     assert_eq!(host.client.streams(first).len(), 2);
@@ -135,15 +135,18 @@ fn a_session_that_is_gone_is_found_out_by_the_keep_alive() {
     let mut host = Host::connected();
     let session = host.ready(ID, 1);
     host.client.on_closed(host.now);
+    let events = host.events();
+    assert!(
+        matches!(&events[..], [Event::Disconnected(Disconnect::Closed)]),
+        "the end of the old connection is its last event: {events:#?}"
+    );
+    // The session is told on the next connection, which is when the keep-alive finds it gone.
     host.connect(Security::Plain);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 454, "");
     assert!(matches!(
         host.events()[..],
-        [
-            Event::Disconnected(Disconnect::Closed),
-            Event::SessionEnded { session: ended, .. },
-        ] if ended == session
+        [Event::SessionEnded { session: ended, .. }] if ended == session
     ));
 }
 
@@ -206,10 +209,10 @@ fn a_request_without_an_answer_ends_the_connection() {
     let events = host.events();
     assert_eq!(host.actions(), [Action::Close]);
     assert_eq!(lost(&events), [(request, Method::Options)]);
-    assert_eq!(
+    assert!(matches!(
         events.last(),
-        Some(&Event::Disconnected(Disconnect::Unresponsive))
-    );
+        Some(Event::Disconnected(Disconnect::Unresponsive))
+    ));
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.client.state(session), Some(SessionState::Ready));
     host.client.on_closed(host.now);
@@ -253,7 +256,10 @@ fn an_answer_that_closes_ends_the_connection_after_it_is_told() {
     let events = host.events();
     assert!(matches!(&events[0], Event::Response { request, .. } if *request == play));
     assert_eq!(lost(&events[1..]), [(options, Method::Options)]);
-    assert_eq!(events[2], Event::Disconnected(Disconnect::ServerCloses));
+    assert!(matches!(
+        events[2],
+        Event::Disconnected(Disconnect::ServerCloses)
+    ));
     assert_eq!(events.len(), 3, "nothing after the end counts: {events:?}");
     assert_eq!(host.actions(), [Action::Close]);
 }
@@ -297,7 +303,7 @@ fn a_message_cut_off_by_the_end_is_reported() {
         panic!("one report, and the end of the connection: {events:?}");
     };
     assert_eq!(damage.kind(), DamageKind::InputTruncated);
-    assert_eq!(expected, &Disconnect::Closed);
+    assert!(matches!(expected, Disconnect::Closed));
 }
 
 #[test]
@@ -377,5 +383,5 @@ fn a_request_behind_a_keep_alive_is_lost_and_told() {
         2,
         "the lost request, and the end of the connection"
     );
-    assert_eq!(events[1], Event::Disconnected(Disconnect::Closed));
+    assert!(matches!(events[1], Event::Disconnected(Disconnect::Closed)));
 }

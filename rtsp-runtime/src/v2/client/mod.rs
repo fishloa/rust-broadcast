@@ -109,9 +109,7 @@ pub struct Client {
     unwritten_answers: usize,
     /// The most sessions there were since the last time none of them waited.
     answered_sessions: usize,
-    /// The connection is over: no more input.
-    closed: bool,
-    /// The client gave the connection up or the server did: [`Action::Close`] is still to be polled
+    /// The connection is over and the host is to close it: [`Action::Close`] is still to be polled
     /// once the events before it are read. Not so when the host said that the connection ended.
     close_action: bool,
     events: VecDeque<Event>,
@@ -141,14 +139,37 @@ struct Outbound {
 enum Failure {
     /// What was received cannot be followed; or a request could not be written or signed.
     Unreadable(Box<crate::Error>),
-    /// The server exceeded the cap on unwritten answers (RFC 7826 §10.2).
+    /// The server exceeded a limit the caller set (RFC 7826 §10.2, §5.4): the name of the limit is
+    /// in [`LimitExceeded::what`].
     Limit(Box<LimitExceeded>),
     /// The damage policy refused a report.
     Refused(crate::Error),
 }
 
+/// The limit the caller set that the server exceeded, if that is what `error` is: a message, an
+/// inbound backlog or a head over its cap (the framer's and the inlet's limit errors). What cannot
+/// be parsed is none of this.
+fn limit_of(error: &crate::Error) -> Option<LimitExceeded> {
+    use crate::error::MessageParseError;
+    let crate::Error::MessageParse { source, .. } = error else {
+        return None;
+    };
+    let (what, limit, value) = match source {
+        MessageParseError::TooLarge { at_least, limit } => ("message bytes", *limit, *at_least),
+        MessageParseError::Buffered { buffered, limit } => ("inbound bytes", *limit, *buffered),
+        MessageParseError::HeaderUnterminated { at_least, limit } => {
+            ("head bytes", *limit, *at_least)
+        }
+        _ => return None,
+    };
+    Some(LimitExceeded::new(what, wide(limit), wide(value)))
+}
+
 impl From<crate::Error> for Failure {
     fn from(error: crate::Error) -> Self {
+        if let Some(limit) = limit_of(&error) {
+            return Self::Limit(Box::new(limit));
+        }
         match error {
             crate::Error::Damage(_) => Self::Refused(error),
             other => Self::Unreadable(Box::new(other)),
@@ -215,7 +236,6 @@ impl Client {
             writes: VecDeque::new(),
             unwritten_answers: 0,
             answered_sessions: 0,
-            closed: false,
             close_action: false,
             events: VecDeque::new(),
             wall_clock: None,
@@ -433,16 +453,16 @@ impl Client {
     /// tears that down.
     ///
     /// Forgetting the last session of a connection that a REDIRECT has taken effect on closes the
-    /// connection, as its ending would ([`Disconnect::Redirected`]); `now` is the time of that.
+    /// connection, as its ending would ([`Disconnect::Redirected`]).
     ///
     /// # Errors
     /// [`ClientError::UnknownSession`]. The session is forgotten all the same; a refusal of the
     /// damage policy about what the connection leaves behind ends it, told as
     /// [`Event::Disconnected`].
-    pub fn forget(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
+    pub fn forget(&mut self, session: SessionKey, _now: Instant) -> Result<(), ClientError> {
         self.entry(session)?;
         self.remove(session);
-        self.close_if_left(now);
+        self.close_if_left();
         Ok(())
     }
 
@@ -810,7 +830,7 @@ impl Client {
             ..pending
         };
         match silent {
-            Some(session) => connection.sent_silent(session, written.cseq, &pending, now),
+            Some(session) => connection.sent_silent(session, written.cseq, &pending),
             None => connection.sent(written.cseq, pending),
         }
         self.writes.push_back(Outbound {
@@ -839,7 +859,6 @@ impl Client {
         if needs_tls && security != Security::Tls {
             return Err(ClientError::TlsRequired);
         }
-        self.closed = false;
         self.close_action = false;
         self.end_redirected(now);
         if let Err(error) = self.discard_writes() {
@@ -854,15 +873,22 @@ impl Client {
     /// The host says that the connection ended: a read of zero bytes, or an error of the transport.
     /// Every request without an answer is an [`Event::Lost`]; none is sent again. A session the
     /// server has not named yet begins anew, the others stay. The host is told once, as
-    /// [`Event::Disconnected`] with [`Disconnect::Closed`]: [`Action::Close`] follows.
+    /// [`Event::Disconnected`] with [`Disconnect::Closed`], and nothing is left to close: the host
+    /// closed the connection itself, so no [`Action::Close`] follows.
+    ///
+    /// When the client had already given the connection up (it pushed [`Event::Disconnected`] and
+    /// has an [`Action::Close`] still to be polled), this only cancels that `Close`: no second
+    /// event is told.
     ///
     /// Interleaved media belonged to the connection: a SETUP gives the stream a channel on the next.
     /// What the damage policy refuses about a message that was cut off, junk, or frames of
     /// [`send_frame`](Self::send_frame) that were not written ends the connection as well, and the
     /// refusal is the reason in [`Disconnect::Damage`].
-    pub fn on_closed(&mut self, now: Instant) {
-        let _ = now;
+    pub fn on_closed(&mut self, _now: Instant) {
         if self.connection.is_none() {
+            // The client has ended the connection already (it gave up, or its writer ended): the
+            // host is cancelling the Close that followed, and nothing more is told.
+            self.close_action = false;
             return;
         }
         let partial = self.holds_partial_message();
@@ -873,10 +899,11 @@ impl Client {
         if let Some(error) = self.discard_writes().err() {
             refused.get_or_insert(error);
         }
-        match refused {
-            Some(error) => self.finish_closed(Failure::Refused(error).into_reason()),
-            None => self.finish_closed(Disconnect::Closed),
-        }
+        let reason = match refused {
+            Some(error) => Failure::Refused(error).into_reason(),
+            None => Disconnect::Closed,
+        };
+        self.end_as(reason, false);
     }
 
     fn holds_partial_message(&self) -> bool {
@@ -934,47 +961,40 @@ impl Client {
         self.keep_schedule(&connection);
         self.sessions.values_mut().for_each(Entry::disconnected);
         let junk = connection.take_junk();
-        if let Some(error) = self.report_junk(junk).err() {
-            return Err(error);
-        }
-        Ok(())
+        self.report_junk(junk)
     }
 
-    /// The connection is over for `reason`: the events before it are kept, it is the last of the
-    /// connection, and [`Action::Close`] follows once they are read.
-    fn finish(&mut self, reason: Disconnect) {
-        self.closed = true;
-        self.close_action = true;
+    /// The connection is over for `reason`: [`Event::Disconnected`] is the last event of the
+    /// connection, and [`Action::Close`] follows once the events before it are read when the
+    /// client or the server ended the connection (`close`). When the host said that the connection
+    /// ended (`!close`), nothing is left to close.
+    fn end_as(&mut self, reason: Disconnect, close: bool) {
+        self.close_action = close;
         self.events.push_back(Event::Disconnected(reason));
-    }
-
-    /// The host said that the connection ended: the client is told, and nothing is left to close.
-    fn finish_closed(&mut self, reason: Disconnect) {
-        self.finish(reason);
-        self.close_action = false;
     }
 
     /// Ends the connection with `failure` as the reason, unless taking the connection out refuses
     /// a report itself: that refusal is then the reason (the first one is the one to tell).
     fn give_up(&mut self, failure: Failure) {
         let refused = self.end_connection().err();
-        if let Some(error) = refused
-            && !matches!(failure, Failure::Refused(_))
-        {
-            self.finish(Failure::Refused(error).into_reason());
-            return;
-        }
-        self.finish(failure.into_reason());
+        let reason = match refused {
+            Some(error) if !matches!(failure, Failure::Refused(_)) => {
+                Failure::Refused(error).into_reason()
+            }
+            _ => failure.into_reason(),
+        };
+        self.end_as(reason, true);
     }
 
     /// Ends the connection for `reason` that is not a failure of the client, telling any refusal
     /// of the policy about what the connection leaves behind instead.
     fn close_with(&mut self, reason: Disconnect) {
         let refused = self.end_connection().err();
-        match refused {
-            Some(error) => self.finish(Failure::Refused(error).into_reason()),
-            None => self.finish(reason),
-        }
+        let reason = match refused {
+            Some(error) => Failure::Refused(error).into_reason(),
+            None => reason,
+        };
+        self.end_as(reason, true);
     }
 
     /// Does what is due at `now`: gives up a connection on which a request has waited too long for its
@@ -988,17 +1008,23 @@ impl Client {
             .as_ref()
             .and_then(Connection::answer_due)
             .filter(|_| self.reading);
-        if answer_due.is_some_and(|due| due <= now) {
+        let gave_up = if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
             let refused = self.end_connection().err();
             let report = self.report_cut_off(partial).err();
-            match refused.or(report) {
-                Some(error) => self.finish(Failure::Refused(error).into_reason()),
-                None => self.finish(Disconnect::Unresponsive),
-            }
-        }
+            Some(match refused.or(report) {
+                Some(error) => Failure::from(error).into_reason(),
+                None => Disconnect::Unresponsive,
+            })
+        } else {
+            None
+        };
         self.end_redirected(now);
-        self.close_if_left(now);
+        if let Some(reason) = gave_up {
+            self.end_as(reason, true);
+            return;
+        }
+        self.close_if_left();
         self.send_keep_alives(now);
     }
 
@@ -1018,8 +1044,23 @@ impl Client {
             {
                 break;
             }
-            let _ = self.send_keep_alive(session, now);
+            if let Err(error) = self.send_keep_alive(session, now) {
+                self.tell_keep_alive_not_sent(session, error);
+            }
         }
+    }
+
+    /// The client could not send the request that keeps a session alive: the host is told, once
+    /// for each failed attempt (docs/ENGINES.md rule 2: what goes wrong inside `on_deadline` or
+    /// `on_connected` is an event).
+    fn tell_keep_alive_not_sent(&mut self, session: SessionKey, error: ClientError) {
+        if matches!(error, ClientError::UnknownSession(_)) {
+            return;
+        }
+        self.events.push_back(Event::KeepAliveNotSent {
+            session,
+            error: Box::new(error),
+        });
     }
 
     fn send_keep_alive(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
@@ -1089,7 +1130,7 @@ impl Client {
                 }
                 Some(Inflow::Junk(_)) | None => {}
             }
-            self.close_if_left(now);
+            self.close_if_left();
             if self.connection.is_none() {
                 break;
             }
@@ -1593,8 +1634,10 @@ impl Client {
             );
         if pending.method == Method::SetParameter && not_supported {
             self.keep_alive = KeepAlive::Options;
-            if let Some(session) = pending.session {
-                let _ = self.send_keep_alive(session, now);
+            if let Some(session) = pending.session
+                && let Err(error) = self.send_keep_alive(session, now)
+            {
+                self.tell_keep_alive_not_sent(session, error);
             }
         }
     }

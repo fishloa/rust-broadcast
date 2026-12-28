@@ -1,7 +1,5 @@
 //! `v2::Client` fed what a broken or hostile server may send.
 
-use rtsp_runtime::Error;
-use rtsp_runtime::error::MessageParseError;
 use rtsp_runtime::v2::{
     Action, Client, ClientConfig, Disconnect, Event, PlayRequest, Rtsp2Timings, Security,
     SessionState, Startup,
@@ -191,23 +189,19 @@ fn failure(wire: &[u8]) -> (Host, Vec<Event>) {
     (host, events)
 }
 
-fn reason(events: Vec<Event>) -> Error {
-    reason_and_before(events).0
-}
-
-/// The error of the last event, `Disconnected(Unreadable)`, and the events before it.
-fn reason_and_before(mut events: Vec<Event>) -> (Error, Vec<Event>) {
-    let Some(Event::Disconnected(Disconnect::Unreadable(error))) = events.pop() else {
-        panic!("an unreadable connection is the last event: {events:?}");
-    };
-    (*error, events)
-}
-
 #[test]
 fn received_bytes_are_bounded_by_the_caller() {
+    let limit_of = |events: Vec<Event>| match events.last() {
+        Some(Event::Disconnected(Disconnect::Limit(limit))) => {
+            (limit.what, limit.limit, limit.value)
+        }
+        other => panic!("a head over the caller's limit is Disconnect::Limit: {other:?}"),
+    };
     let (_, events) = failure(&[b"RTSP/2.0 200 OK\r\nX: ".as_slice(), &[b'a'; MAX_HEAD]].concat());
-    let error = reason(events);
-    assert!(is_head_cap(&error), "{error}");
+    let (what, limit, value) = limit_of(events);
+    assert_eq!(what, "head bytes");
+    assert_eq!(limit, u64::try_from(MAX_HEAD).unwrap());
+    assert!(value > limit, "{value}");
 
     let endless = format!(
         "RTSP/2.0 200 OK\r\nCSeq: 0\r\nContent-Length: {}\r\n\r\n",
@@ -216,31 +210,39 @@ fn received_bytes_are_bounded_by_the_caller() {
     let mut wire = endless.into_bytes();
     wire.resize(MAX_INBOUND + 1, b'x');
     let (mut host, events) = failure(&wire);
-    let (error, earlier) = reason_and_before(events);
-    assert!(
-        matches!(error, Error::MessageParse { source: MessageParseError::Buffered { limit, .. }, .. } if limit == MAX_INBOUND),
-        "a buffered-inbound limit"
-    );
     // The four requests are lost, and the client can go on with a new connection.
-    assert!(
-        earlier
-            .iter()
-            .all(|event| matches!(event, Event::Lost { .. }))
-    );
-    assert_eq!(earlier.len(), 4);
+    let mut earlier = 0;
+    let mut last = None;
+    for event in events {
+        match event {
+            Event::Lost { .. } if last.is_none() => earlier += 1,
+            Event::Disconnected(Disconnect::Limit(limit)) => last = Some(limit),
+            other => panic!("{other:?}"),
+        }
+    }
+    let Some(limit) = last else {
+        panic!("a backlog over the caller's limit is Disconnect::Limit");
+    };
+    assert_eq!(limit.what, "inbound bytes");
+    assert_eq!(limit.limit, u64::try_from(MAX_INBOUND).unwrap());
+    assert!(limit.value > limit.limit, "{}", limit.value);
+    assert_eq!(earlier, 4);
     host.connect(Security::Plain);
 
     let (_, events) = failure(&[0; MAX_HEAD + 1]);
-    let error = reason(events);
-    assert!(is_head_cap(&error), "{error}");
-}
+    let (what, limit, _) = limit_of(events);
+    assert_eq!(what, "head bytes");
+    assert_eq!(limit, u64::try_from(MAX_HEAD).unwrap());
 
-fn is_head_cap(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::MessageParse { source: MessageParseError::HeaderUnterminated { limit, .. }, .. }
-            if *limit == MAX_HEAD
-    )
+    // What cannot be parsed is Unreadable, not a limit.
+    let (_, events) = failure(b"RTSP/9.9 OK\r\n\r\n");
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::Disconnected(Disconnect::Unreadable(_)))
+        ),
+        "a message that cannot be parsed is not a limit"
+    );
 }
 
 #[test]

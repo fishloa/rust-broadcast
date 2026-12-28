@@ -677,7 +677,12 @@ fn a_request_in_any_place_among_pipelined_answers_disturbs_neither() {
             assert_eq!(reply.header("CSeq"), Some(cseq.to_string().as_str()));
         }
         assert_eq!(host.client.state(session), Some(SessionState::Play));
-        (host.events(), host.client.next_deadline())
+        let events: Vec<String> = host
+            .events()
+            .iter()
+            .map(|event| format!("{event:?}"))
+            .collect();
+        (events, host.client.next_deadline())
     };
     let quiet = run(&[], 0);
     // The server counts for itself (§18.20), so its numbers may be those of the client.

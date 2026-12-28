@@ -72,6 +72,7 @@ use rtsp_types::headers;
 use rtsp_types::{Message, Response, Version};
 
 use crate::StatusCode;
+use crate::client::RequestBytes;
 use crate::framer::{Framer, Inbound, Side, Step};
 use crate::framing::head_end;
 use crate::inlet::Backlog;
@@ -282,9 +283,11 @@ impl core::fmt::Debug for RouterEvent {
     }
 }
 
-/// What the host does to the connection, in order: [`broadcast_net::connection::Action`]. Bytes of
-/// an RTSP 1.0 request are not a secret of the engine and are owned by the host.
-pub type RouterAction = broadcast_net::connection::Action<Vec<u8>>;
+/// What the host does to the connection, in order: [`broadcast_net::connection::Action`] with
+/// [`RequestBytes`] as its bytes, as [`crate::v2::Action`], [`ProbeAction`](crate::v2::ProbeAction)
+/// and [`ServerAction`](crate::v2::ServerAction) do, so one host loop fits them all. `Debug` prints
+/// only their number.
+pub type RouterAction = broadcast_net::connection::Action<crate::RequestBytes>;
 
 /// A call that cannot be made.
 #[non_exhaustive]
@@ -497,7 +500,8 @@ impl Router {
 
     fn abandon(&mut self, why: Abandon, reply: Option<Vec<u8>>) {
         if let Some(reply) = reply {
-            self.actions.push_back(RouterAction::Send(reply));
+            self.actions
+                .push_back(RouterAction::Send(RequestBytes::new(reply)));
         }
         self.actions.push_back(RouterAction::Close);
         self.events.push_back(RouterEvent::Abandoned(why));
@@ -693,7 +697,8 @@ impl Router {
         let cseq = request.values(CSEQ).last();
         let cseq = cseq.and_then(|value| CSeq::from_digits(value).ok());
         let reply = self.refusal_reply(refusing.version, cseq);
-        self.actions.push_back(RouterAction::Send(reply));
+        self.actions
+            .push_back(RouterAction::Send(RequestBytes::new(reply)));
         self.events.push_back(RouterEvent::Refused {
             major: refusing.version.major(),
             minor: refusing.version.minor(),
@@ -782,7 +787,7 @@ fn write_status(
 impl broadcast_net::connection::Connection for Router {
     type Event = RouterEvent;
     type Error = RouterError;
-    type Bytes = Vec<u8>;
+    type Bytes = RequestBytes;
 
     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), RouterError> {
         Router::on_data(self, data, now)

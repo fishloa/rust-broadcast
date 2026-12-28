@@ -8,7 +8,6 @@
 //! `PauseRead`/`ResumeRead`, writes with a timeout and closes in an orderly way after `Close`.
 
 use core::time::Duration;
-use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,21 +27,39 @@ fn now(epoch: TokioInstant) -> Instant {
     Instant::after_epoch(epoch.elapsed())
 }
 
-/// How the driver learns that the test is over.
+/// How the driver learns that the test is over: the test has seen enough (`stop`), or the host
+/// ends the connection (`end`: the driver tells the engine with `on_closed`, delivers the events
+/// that follow and stops).
 #[derive(Clone)]
-pub(crate) struct Done(Arc<AtomicBool>);
+pub(crate) struct Done {
+    stopped: Arc<AtomicBool>,
+    ending: Arc<AtomicBool>,
+}
 
 impl Done {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(AtomicBool::new(false)))
+        Self {
+            stopped: Arc::new(AtomicBool::new(false)),
+            ending: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub(crate) fn stop(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+
+    /// The host says the connection ended: the engine is told, and what it reports after is
+    /// delivered (the end of the connection as its last event).
+    pub(crate) fn end(&self) {
+        self.ending.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn is_done(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_ending(&self) -> bool {
+        self.ending.load(Ordering::Relaxed)
     }
 }
 
@@ -52,12 +69,17 @@ pub(crate) struct Log {
     pub(crate) written: usize,
     pub(crate) paused: bool,
     pub(crate) closed: bool,
+    /// The peer ended the connection, or the read failed: `on_closed` was called.
+    pub(crate) ended: bool,
 }
 
-/// Drives `engine` over `stream` until `done`, feeding bytes with `on_data`, calling
-/// `on_deadline` at `next_deadline`, honouring `PauseRead`/`ResumeRead`, writing every `Send`
-/// with a timeout, and closing after `Close`. `tick` is called each turn with the clock so the
-/// test can issue engine-specific commands; `on_event` sees every event in order.
+/// Drives `engine` over `stream` until the connection has ended (the end of input, a read error, or
+/// the engine's `Close`): feeding bytes with `on_data`, calling `on_closed` when the peer ended the
+/// connection or the read failed, calling `on_deadline` at `next_deadline`, honouring
+/// `PauseRead`/`ResumeRead`, writing every `Send` with a timeout, and closing after `Close`.
+/// `tick` is called each turn with the clock so the test can issue engine-specific commands;
+/// `on_event` sees every event in order. What events the engine had left are delivered after
+/// `on_closed`, and the driver returns `Ok` (with `log.ended`), not an error.
 pub(crate) async fn drive<C: Connection>(
     engine: &mut C,
     stream: &mut TcpStream,
@@ -70,13 +92,22 @@ pub(crate) async fn drive<C: Connection>(
     let mut log = Log::default();
     let mut buffer = vec![0u8; 64 << 10];
     let mut reading = true;
-    let mut eof = false;
     loop {
         assert!(start.elapsed() < HANG_GUARD, "the driver is stuck");
-        if done.is_done() || log.closed {
+        if done.is_done() || log.closed || log.ended {
             return Ok(log);
         }
         let at = now(epoch);
+        if done.is_ending() {
+            // The host ends the connection: the engine is told, and what it reports after (the
+            // end of the connection as its last event) is delivered.
+            log.ended = true;
+            engine.on_closed(at);
+            while let Some(event) = engine.next_event() {
+                on_event(event);
+            }
+            return Ok(log);
+        }
         tick(engine, at);
         while let Some(action) = engine.poll(at) {
             match action {
@@ -104,7 +135,7 @@ pub(crate) async fn drive<C: Connection>(
         while let Some(event) = engine.next_event() {
             on_event(event);
         }
-        if log.closed {
+        if log.closed || log.ended {
             return Ok(log);
         }
         let at = now(epoch);
@@ -114,24 +145,30 @@ pub(crate) async fn drive<C: Connection>(
         });
         let tick_at = TokioInstant::now() + TICK;
         let wake = deadline.map_or(tick_at, |deadline| deadline.min(tick_at));
-        if reading && !eof {
-            tokio::select! {
-                read = tokio::time::timeout_at(wake, stream.read(&mut buffer)) => {
-                    match read {
-                        Err(_elapsed) => {}
-                        Ok(Ok(0)) => {
-                            eof = true;
-                            engine.on_closed(now(epoch));
-                        }
-                        Ok(Ok(count)) => {
-                            engine.on_data(&buffer[..count], now(epoch))
-                                .map_err(|_| std::io::Error::other("the engine refused its input"))?;
-                        }
-                        Ok(Err(error)) if error.kind() == ErrorKind::WouldBlock => {}
-                        Ok(Err(error)) => return Err(error),
+        if reading {
+            let step = tokio::select! {
+                read = tokio::time::timeout_at(wake, stream.read(&mut buffer)) => Some(read),
+                () = tokio::time::sleep_until(wake) => None,
+            };
+            match step {
+                None => {}
+                Some(Err(_elapsed)) => {}
+                Some(Ok(Ok(0))) | Some(Ok(Err(_))) => {
+                    // The connection ended: a read of zero bytes (the peer closed it), or a read
+                    // error (the transport failed). The engine is told, what events it had left
+                    // are delivered, and the driver stops.
+                    log.ended = true;
+                    engine.on_closed(now(epoch));
+                    while let Some(event) = engine.next_event() {
+                        on_event(event);
                     }
+                    return Ok(log);
                 }
-                () = tokio::time::sleep_until(wake) => {}
+                Some(Ok(Ok(count))) => {
+                    engine
+                        .on_data(&buffer[..count], now(epoch))
+                        .map_err(|_| std::io::Error::other("the engine refused its input"))?;
+                }
             }
         } else {
             tokio::time::sleep_until(wake).await;
@@ -386,6 +423,10 @@ mod tests {
         media: usize,
         answers: Vec<(RequestId, Method, StatusCode)>,
         ended: Option<&'static str>,
+        /// The last event seen was `Disconnected`.
+        last_is_disconnected: bool,
+        /// How many `Disconnected` events were seen.
+        disconnections: usize,
     }
 
     fn step(client: &mut Client, flow: &mut Flow, url: &Url, aggregate: &Url, now: Instant) {
@@ -431,6 +472,7 @@ mod tests {
     }
 
     fn observe(event: Event, flow: &mut Flow) {
+        flow.last_is_disconnected = matches!(&event, Event::Disconnected(_));
         match event {
             Event::Response {
                 request,
@@ -463,7 +505,10 @@ mod tests {
                 }
             }
             Event::Media { .. } => flow.media += 1,
-            Event::Disconnected(reason) => flow.ended = Some(reason.name()),
+            Event::Disconnected(reason) => {
+                flow.ended = Some(reason.name());
+                flow.disconnections += 1;
+            }
             _ => {}
         }
     }
@@ -508,7 +553,7 @@ mod tests {
                     let mut flow = watching.borrow_mut();
                     observe(event, &mut flow);
                     if flow.media >= 5 {
-                        stop.stop();
+                        stop.end();
                     }
                 },
             ),
@@ -517,6 +562,7 @@ mod tests {
         .expect("the driver finishes in time")
         .expect("the socket");
         assert!(log.written > 0);
+        assert!(log.ended);
         let flow = flow.borrow();
         assert!(
             flow.setup_done,
@@ -525,7 +571,12 @@ mod tests {
         );
         assert!(flow.play_sent, "the PLAY was sent");
         assert!(flow.media >= 5, "{} media frames", flow.media);
-        assert_eq!(flow.ended, None, "the connection lives while it plays");
+        assert_eq!(flow.disconnections, 1, "one Disconnected");
+        assert!(
+            flow.last_is_disconnected,
+            "the end of the connection is the last event"
+        );
+        assert_eq!(flow.ended, Some("connection closed"));
         server_done.store(true, Ordering::Relaxed);
         done.stop();
         server.join().unwrap();
@@ -563,7 +614,7 @@ mod tests {
                     let mut flow = watching.borrow_mut();
                     observe(event, &mut flow);
                     if flow.media >= 5 {
-                        stop.stop();
+                        stop.end();
                     }
                 },
             ),
@@ -572,6 +623,7 @@ mod tests {
         .expect("the driver finishes in time")
         .expect("the socket");
         assert!(log.written > 0);
+        assert!(log.ended);
         let flow = flow.borrow();
         assert!(
             flow.setup_done,
@@ -579,6 +631,11 @@ mod tests {
             flow.answers
         );
         assert!(flow.media >= 5, "{} media frames", flow.media);
+        assert_eq!(flow.disconnections, 1, "one Disconnected");
+        assert!(
+            flow.last_is_disconnected,
+            "the end of the connection is the last event"
+        );
         done.stop();
     }
 
@@ -611,7 +668,8 @@ mod tests {
 
     /// RTMP's `ClientSession` and `ServerSession`, through the thin adapters over their
     /// `handle_data`, both driven by the same generic driver: the client publishes the real H.264
-    /// and AAC of the fixture, and the server receives them.
+    /// and AAC of the fixture, the server receives them, the host ends the connection, and each
+    /// side's last event is its `Disconnected`.
     #[tokio::test]
     async fn the_driver_publishes_rtmp_from_a_client_to_a_server() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -630,43 +688,52 @@ mod tests {
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Headend);
         server_config = server_config.with_expected_stream_key(Some("tone".to_owned()));
 
-        let server_done = Done::new();
-        let server_stop = server_done.clone();
         let server_task = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut engine = rtmp::RtmpServer::new(server_config);
             let mut received: Vec<Vec<u8>> = Vec::new();
             let mut published = false;
+            let mut last_disconnected = false;
+            let mut disconnections = 0;
             let log = drive(
                 &mut engine,
                 &mut stream,
-                &server_stop,
+                &Done::new(),
                 |_, _| {},
-                |event| match event {
-                    rtmp::Event::Session(rtmp_runtime::server::ServerEvent::Publish { .. }) => {
-                        published = true;
+                |event| {
+                    last_disconnected = matches!(event, rtmp::Event::Disconnected(_));
+                    if let rtmp::Event::Disconnected(reason) = &event {
+                        assert!(!reason.is_empty());
+                        disconnections += 1;
                     }
-                    rtmp::Event::Session(rtmp_runtime::server::ServerEvent::Media { flv }) => {
-                        received.push(flv);
+                    match event {
+                        rtmp::Event::Session(rtmp_runtime::server::ServerEvent::Publish {
+                            ..
+                        }) => {
+                            published = true;
+                        }
+                        rtmp::Event::Session(rtmp_runtime::server::ServerEvent::Media { flv }) => {
+                            received.push(flv);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 },
             )
             .await
             .unwrap();
-            (published, received, log.written)
+            (published, received, log, last_disconnected, disconnections)
         });
 
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         let mut engine = rtmp::RtmpClient::new(client_config);
         let done = Done::new();
-        let stop = done.clone();
+        let ending = done.clone();
         let published = Rc::new(RefCell::new(false));
         let watching = Rc::clone(&published);
-        let sent = Rc::new(RefCell::new(0_usize));
-        let pushing = Rc::clone(&sent);
         let tags = Rc::new(tags);
         let feeding = Rc::clone(&tags);
+        let mut last_disconnected = false;
+        let mut disconnections = 0;
         let log = drive(
             &mut engine,
             &mut stream,
@@ -675,7 +742,8 @@ mod tests {
                 let mut published = watching.borrow_mut();
                 if !*published && engine.is_publishing() {
                     // Connect, releaseStream, FCPublish, createStream and publish are done:
-                    // push the fixture's tags in order.
+                    // push the fixture's tags in order, then close the publish and ask the host
+                    // to end the connection.
                     for (video, timestamp, body) in feeding.iter() {
                         if *video {
                             engine.send_video(*timestamp, body);
@@ -683,20 +751,17 @@ mod tests {
                             engine.send_audio(*timestamp, body);
                         }
                     }
-                    *pushing.borrow_mut() = feeding.len();
                     engine.close_publish();
                     *published = true;
+                    ending.end();
                 }
             },
-            |event| match event {
-                rtmp::Event::Session(rtmp_runtime::client::ClientEvent::Publishing) => {
-                    stop.stop();
-                }
-                rtmp::Event::Disconnected(reason) => {
+            |event| {
+                last_disconnected = matches!(event, rtmp::Event::Disconnected(_));
+                if let rtmp::Event::Disconnected(reason) = &event {
                     assert!(!reason.is_empty());
-                    stop.stop();
+                    disconnections += 1;
                 }
-                _ => {}
             },
         )
         .await;
@@ -705,14 +770,27 @@ mod tests {
             Err(error) => panic!("{error}"),
         };
         assert!(log.written > 0);
-        server_done.stop();
-        let (published, received, written) =
+        assert!(log.ended, "the host ended the connection");
+        assert_eq!(disconnections, 1, "one Disconnected for the client");
+        assert!(
+            last_disconnected,
+            "the client's last event is its Disconnected"
+        );
+        // The client's end closes the connection: the server sees the end of input.
+        drop(stream);
+        let (published, received, server_log, last_disconnected, disconnections) =
             tokio::time::timeout(Duration::from_secs(10), server_task)
                 .await
                 .expect("the server finishes")
                 .unwrap();
         assert!(published, "the server saw the publish");
         assert!(!received.is_empty(), "the server received media");
-        assert!(written > 0);
+        assert!(server_log.written > 0);
+        assert!(server_log.ended, "the server saw the end of input");
+        assert_eq!(disconnections, 1, "one Disconnected for the server");
+        assert!(
+            last_disconnected,
+            "the server's last event is its Disconnected"
+        );
     }
 }

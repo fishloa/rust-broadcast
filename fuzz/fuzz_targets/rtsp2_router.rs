@@ -75,7 +75,7 @@ fn route(accept: AcceptVersions, piece: usize, data: &[u8]) -> Transcript {
         }
         while let Some(action) = router.poll(start) {
             match action {
-                RouterAction::Send(bytes) => transcript.writes.push(bytes),
+                RouterAction::Send(bytes) => transcript.writes.push(bytes.into_bytes()),
                 _ => transcript.closed = true,
             }
         }

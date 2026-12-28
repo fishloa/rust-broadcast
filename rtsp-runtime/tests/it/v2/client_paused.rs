@@ -483,3 +483,119 @@ fn bytes_that_came_during_the_pause_give_what_still_waits_a_fresh_response_time(
     host.client.on_deadline(host.now);
     assert!(!host.client.is_connected());
 }
+
+/// A run whose members are taken to write all at once (the same reading of the clock): each is
+/// found, though it is not the last of the run, and the session's life counts from that time,
+/// not from the time the keep-alive was made.
+#[test]
+fn a_run_polled_all_at_once_counts_from_that_one_time() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let due1 = host.client.next_deadline().unwrap();
+    host.now = due1;
+    host.client.on_deadline(host.now);
+    let due2 = host.client.next_deadline().unwrap();
+    host.now = due2;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(1));
+    let taken = host.now;
+    let cseqs: Vec<u32> = host.sent().iter().map(|sent| sent.cseq()).collect();
+    assert_eq!(cseqs.len(), 2, "two keep-alives wait to be written");
+    host.client.set_reading(true, host.now);
+    host.events();
+    // The last one fails, which ends nothing; the first one succeeds: the session lives from
+    // when the first was taken to write.
+    host.answer(cseqs[1], 500, "");
+    host.answer(cseqs[0], 200, &format!("Session: {ID}"));
+    let due = host.client.next_deadline().unwrap();
+    assert!(
+        due >= taken.checked_add(HALF).unwrap(),
+        "{due:?} must not be before {:?}",
+        taken.checked_add(HALF).unwrap()
+    );
+    let _ = (due1, due2);
+}
+
+/// Two keep-alives of one run taken to write at different times: each counts from when it was
+/// taken, and the session's life is that of the first one taken, answered.
+#[test]
+fn a_run_polled_one_by_one_counts_from_when_each_was_taken() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let due1 = host.client.next_deadline().unwrap();
+    host.now = due1;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(6));
+    let taken1 = host.now;
+    let first = host.client.poll(taken1).expect("the first keep-alive");
+    let due2 = host.client.next_deadline().unwrap();
+    assert_eq!(due2, due1.checked_add(HALF).unwrap());
+    host.now = due2;
+    host.client.on_deadline(host.now);
+    host.wait(Duration::from_secs(2));
+    let taken2 = host.now;
+    let second = host.client.poll(taken2).expect("the second keep-alive");
+    let cseq = |action: &rtsp_runtime::v2::Action| match action {
+        rtsp_runtime::v2::Action::Send(bytes) => {
+            let sent = super::host::Sent::read(bytes);
+            sent.cseq()
+        }
+        other => panic!("{other:?}"),
+    };
+    let (first, second) = (cseq(&first), cseq(&second));
+    host.client.set_reading(true, host.now);
+    host.events();
+    host.answer(second, 500, "");
+    host.answer(first, 200, &format!("Session: {ID}"));
+    let due = host.client.next_deadline().unwrap();
+    assert_eq!(
+        due,
+        taken1.checked_add(HALF).unwrap(),
+        "the session lives from when the first keep-alive was taken to write"
+    );
+    let _ = taken2;
+}
+
+/// A request the host made but never polled never left: it has no answer timer, so reading
+/// stopping and starting again does not start one and the server is not called unresponsive
+/// for it.
+#[test]
+fn a_request_that_was_never_polled_gets_no_answer_timer_from_the_pause() {
+    let (mut host, _) = session();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let before = host.client.next_deadline();
+    assert!(
+        before.is_none_or(|due| due > host.now.checked_add(RESPONSE).unwrap()),
+        "no answer timer yet: {before:?}"
+    );
+    host.client.set_reading(false, host.now);
+    host.client.set_reading(true, host.now);
+    assert_eq!(
+        host.client.next_deadline(),
+        before,
+        "no timer for a request that never left"
+    );
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now);
+    assert!(host.client.is_connected(), "not called unresponsive");
+    let events = host.events();
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, Event::Disconnected(_))),
+        "{events:#?}"
+    );
+    // Still there to be taken to write, and only then its timer starts: one response time
+    // after the poll the server is unresponsive for it.
+    host.sent_one();
+    let due = host.now.checked_add(RESPONSE).unwrap();
+    host.now = due;
+    host.client.on_deadline(due);
+    assert!(!host.client.is_connected());
+    assert!(matches!(
+        host.events().last(),
+        Some(Event::Disconnected(
+            rtsp_runtime::v2::Disconnect::Unresponsive
+        ))
+    ));
+}

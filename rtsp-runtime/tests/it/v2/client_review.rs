@@ -6,8 +6,8 @@ use core::time::Duration;
 use broadcast_auth::Credentials;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::v2::{
-    CSeq, DescribeRequest, Disconnect, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
-    SessionKey, SessionState, Startup,
+    CSeq, ClientError, DescribeRequest, Disconnect, Event, ParameterRequest, PlayRequest, Security,
+    SessionEnd, SessionKey, SessionState, Startup,
 };
 use url::Url;
 
@@ -418,7 +418,16 @@ fn a_keep_alive_that_cannot_be_sent_is_due_again_later() {
     host.now = host.client.next_deadline().unwrap();
     host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert!(host.events().is_empty(), "nothing is refused to the host");
+    let events = host.events();
+    assert!(
+        matches!(
+            &events[..],
+            [Event::KeepAliveNotSent { error, .. }]
+                if matches!(&**error, ClientError::NumbersUsedUp("CSeq"))
+        ),
+        "the host is told the keep-alive could not be sent: {events:#?}"
+    );
+    assert_eq!(events.len(), 1, "once per failed attempt");
     assert!(host.client.next_deadline().unwrap() > host.now);
 }
 
@@ -433,7 +442,16 @@ fn two_keep_alives_that_cannot_be_sent_are_both_due_again_later() {
     host.now = host.client.next_deadline().unwrap();
     host.client.on_deadline(host.now);
     assert!(host.client.is_connected());
-    assert!(host.events().is_empty(), "nothing is refused to the host");
+    let events = host.events();
+    assert_eq!(events.len(), 2, "one event for each failed attempt");
+    assert!(
+        events.iter().all(|event| matches!(
+            event,
+            Event::KeepAliveNotSent { error, .. }
+                if matches!(&**error, ClientError::NumbersUsedUp("CSeq"))
+        )),
+        "both sessions are told: {events:#?}"
+    );
     assert!(host.client.next_deadline().unwrap() > host.now);
 }
 
@@ -664,8 +682,43 @@ fn the_oldest_request_decides_when_the_server_is_unresponsive() {
     assert_eq!(host.client.next_deadline(), due);
 }
 
+/// The client gave the connection up first (the request was never answered and the deadline
+/// passed, so a Close is pending) and THEN the host says the connection ended: no Close may
+/// follow, and the end is told once, when the client gave the connection up.
 #[test]
 fn a_host_that_sees_the_end_itself_has_nothing_to_close() {
+    let mut host = Host::connected();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent_one();
+    wake(&mut host);
+    host.client.on_closed(host.now);
+    let events = host.events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::Disconnected(_)))
+            .count(),
+        1,
+        "no second Disconnected: {events:#?}"
+    );
+    assert!(matches!(
+        events
+            .iter()
+            .find(|event| matches!(event, Event::Disconnected(_))),
+        Some(Event::Disconnected(Disconnect::Unresponsive))
+    ));
+    assert_eq!(
+        host.client.poll(host.now),
+        None,
+        "the host closed it: nothing to close"
+    );
+    assert_eq!(host.client.next_deadline(), None);
+}
+
+/// The host says that the connection ended while it is still up: the client says so once, as
+/// [`Disconnect::Closed`], after the requests it had lost.
+#[test]
+fn the_closed_reason_is_told_once_and_lost_requests_before_it() {
     let mut host = Host::connected();
     host.client.options(None, &uri(SERVER), host.now).unwrap();
     host.sent_one();

@@ -18,7 +18,10 @@ fn one_last(events: &[Event], reason: &Disconnect) {
     let Some(Event::Disconnected(told)) = events.last() else {
         panic!("the last event is the end of the connection: {events:#?}");
     };
-    assert_eq!(told, reason, "{events:#?}");
+    assert!(
+        core::mem::discriminant(told) == core::mem::discriminant(reason),
+        "{told:?} is not {reason:?}: {events:#?}"
+    );
 }
 
 /// A host that looks only at events: it ignores every `Result` of an input and asks only for

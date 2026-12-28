@@ -53,7 +53,7 @@ fn drain(router: &mut Router, transcript: &mut Transcript) {
     }
     while let Some(action) = router.poll(now) {
         match action {
-            RouterAction::Send(bytes) => transcript.writes.push(bytes),
+            RouterAction::Send(bytes) => transcript.writes.push(bytes.into_bytes()),
             RouterAction::Close => transcript.closed = true,
             _ => panic!("{action:?}"),
         }

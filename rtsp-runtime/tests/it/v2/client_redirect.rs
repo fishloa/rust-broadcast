@@ -61,7 +61,8 @@ fn ended(events: &[Event], reason: SessionEnd, location: Option<&str>) -> Vec<Se
 }
 
 fn is_close(event: &Event, why: Disconnect) -> bool {
-    matches!(event, Event::Disconnected(told) if *told == why)
+    matches!(event, Event::Disconnected(told)
+        if core::mem::discriminant(told) == core::mem::discriminant(&why))
 }
 
 /// Another session on the same connection, with streams from `first` on.
@@ -699,15 +700,20 @@ fn a_redirect_and_an_unanswered_request_due_at_once() {
     assert_eq!(host.client.next_deadline(), Some(due));
     reach(&mut host, due);
     let events = host.events();
+    // Everything about the connection and its sessions first, the end of the connection last
+    // (docs/ENGINES.md rule 4, #5315).
     assert!(matches!(
         &events[..],
         [
             Event::Lost { .. },
+            Event::SessionEnded { .. },
             Event::Disconnected(Disconnect::Unresponsive),
-            _
         ]
     ));
-    assert_eq!(ended(&events[2..], SessionEnd::Redirected, None), [session]);
+    assert_eq!(
+        ended(&events[1..2], SessionEnd::Redirected, None),
+        [session]
+    );
     assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.written(), [Written::Close], "nobody to tell");
 }

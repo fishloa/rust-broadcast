@@ -162,7 +162,7 @@ impl Client {
                 refused.get_or_insert(error);
             }
         }
-        self.perform(work, now);
+        self.perform(work);
         if let Some(error) = refused {
             return Err(error);
         }
@@ -350,7 +350,7 @@ impl Client {
         Ok(())
     }
 
-    fn perform(&mut self, work: Work, now: Instant) {
+    fn perform(&mut self, work: Work) {
         match work {
             Work::Nothing => {}
             Work::Notify(session, notification) => self.events.push_back(Event::Notified {
@@ -365,7 +365,7 @@ impl Client {
                     redirect: Box::new(redirect),
                 });
                 let at = match due {
-                    RedirectDue::Immediately => return self.redirect_now(scope, location, now),
+                    RedirectDue::Immediately => return self.redirect_now(scope, location),
                     RedirectDue::At(at) => Some(at),
                     RedirectDue::Never => None,
                 };
@@ -400,8 +400,7 @@ impl Client {
     // --- Redirections -------------------------------------------------------
 
     /// The server takes its 200 for the end of the sessions, so there is nothing to tear down.
-    fn redirect_now(&mut self, scope: Scope, location: Option<Location>, now: Instant) {
-        let _ = now;
+    fn redirect_now(&mut self, scope: Scope, location: Option<Location>) {
         self.end_all(scope, SessionEnd::Redirected, location);
         if matches!(scope, Scope::Connection) {
             self.close_with(Disconnect::Redirected);
@@ -492,8 +491,7 @@ impl Client {
 
     /// Closes a connection that a redirection has left without a session and without a request, as
     /// RFC 7826 §13.10 wants it.
-    pub(super) fn close_if_left(&mut self, now: Instant) {
-        let _ = now;
+    pub(super) fn close_if_left(&mut self) {
         let is_left = self
             .connection
             .as_ref()

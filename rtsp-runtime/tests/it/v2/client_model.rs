@@ -124,6 +124,8 @@ struct World {
     keys: Vec<SessionKey>,
     names: BTreeMap<SessionKey, String>,
     log: Vec<String>,
+    /// The last event read was `Disconnected` and no `on_connected` came since.
+    ended: bool,
 }
 
 impl World {
@@ -136,7 +138,48 @@ impl World {
             keys: Vec::new(),
             names: BTreeMap::new(),
             log: Vec::new(),
+            ended: false,
         }
+    }
+
+    /// Every event read since the last call. After `Event::Disconnected` nothing more comes until
+    /// `on_connected` (docs/ENGINES.md rule 4, #5315): `Disconnected` is the last event of its
+    /// connection. A session that ended is forgotten.
+    fn drain(&mut self) -> Vec<Event> {
+        let events = self.host.events();
+        if self.ended {
+            for event in &events {
+                assert!(
+                    matches!(event, Event::SessionEnded { .. }),
+                    "an event came after Disconnected and before on_connected: {events:#?}\n{:#?}",
+                    self.log
+                );
+            }
+        }
+        let ended = events
+            .iter()
+            .position(|event| matches!(event, Event::Disconnected(_)));
+        if let Some(at) = ended {
+            assert_eq!(
+                at,
+                events.len() - 1,
+                "Disconnected is the last event of its connection: {events:#?}"
+            );
+            self.ended = true;
+        }
+        for event in &events {
+            if let Event::SessionEnded { session, .. } = event {
+                self.keys.retain(|key| key != session);
+            }
+        }
+        events
+    }
+
+    /// `on_connected` for a new connection: the host has seen the end of the old one first.
+    fn connect(&mut self) {
+        self.drain();
+        self.ended = false;
+        self.host.connect(Security::Plain);
     }
 
     fn session(&mut self) -> SessionKey {
@@ -204,18 +247,14 @@ impl World {
         let now = self.host.now;
         self.host.client.on_closed(now);
         self.server.pipelines.clear();
-        self.host.connect(Security::Plain);
+        self.connect();
         self.serve();
         self.log.push("reconnected".to_owned());
         self.read_answers(true);
     }
 
     fn check(&mut self) {
-        for event in self.host.events() {
-            if let Event::SessionEnded { session, .. } = event {
-                self.keys.retain(|key| *key != session);
-            }
-        }
+        self.drain();
         for key in &self.keys {
             if let Some(id) = self.host.client.session_id(*key) {
                 self.names.insert(*key, id.to_string());
@@ -289,12 +328,12 @@ impl World {
                     self.unread.clear();
                     self.server.pipelines.clear();
                     self.host.client.on_closed(self.host.now);
-                    self.host.connect(Security::Plain);
+                    self.connect();
                 }
                 other => panic!("{other:?}"),
             }
         }
-        self.host.events();
+        self.drain();
     }
 
     fn assert_settled(&self, what: &str) {

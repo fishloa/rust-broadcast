@@ -112,8 +112,10 @@ pub(super) struct Run {
     named: Option<SessionToken>,
     last: CSeq,
     outstanding: usize,
-    first_sent: Instant,
-    last_sent: Instant,
+    /// When the first member of the run was taken to write; `None` until it is polled.
+    first_sent: Option<Instant>,
+    /// When the last member of the run was taken to write; `None` until it is polled.
+    last_sent: Option<Instant>,
     answer_due: Option<Instant>,
     reacted: bool,
 }
@@ -121,7 +123,8 @@ pub(super) struct Run {
 /// What an answer to one keep-alive of a [`Run`] stands for.
 pub(super) struct RunAnswer {
     pub(super) pending: Pending,
-    pub(super) sent_at: Instant,
+    /// When the member of the run was taken to write; `None` for one that was never polled.
+    pub(super) sent_at: Option<Instant>,
     pub(super) run_ended: bool,
 }
 
@@ -171,13 +174,7 @@ impl Connection {
         self.pending.insert(cseq, pending);
     }
 
-    pub(super) fn sent_silent(
-        &mut self,
-        session: SessionKey,
-        cseq: CSeq,
-        pending: &Pending,
-        now: Instant,
-    ) {
+    pub(super) fn sent_silent(&mut self, session: SessionKey, cseq: CSeq, pending: &Pending) {
         self.next_cseq = cseq.next();
         let joins = self
             .waiting
@@ -192,7 +189,6 @@ impl Connection {
         match self.silent.get_mut(&session) {
             Some(run) => {
                 run.last = cseq;
-                run.last_sent = now;
                 run.outstanding = run.outstanding.saturating_add(1);
             }
             None => {
@@ -202,8 +198,8 @@ impl Connection {
                     named: pending.named.clone(),
                     last: cseq,
                     outstanding: 1,
-                    first_sent: now,
-                    last_sent: now,
+                    first_sent: None,
+                    last_sent: None,
                     answer_due: None,
                     reacted: false,
                 };
@@ -266,12 +262,15 @@ impl Connection {
         })
     }
 
-    /// Every request and keep-alive that waits has until `fresh` for its answer, or, when the host
-    /// has read nothing since it last did, the time it had, which waited for `paused_for`.
+    /// Every request and keep-alive that was taken to write ([`mark_sent`](Self::mark_sent)) has
+    /// until `fresh` for its answer, or, when the host has read nothing since it last did, the
+    /// time it had, which waited for `paused_for`. A request that was not taken yet has no timer:
+    /// only a request that left has one.
     pub(super) fn rearm(&mut self, fresh: Option<Instant>, paused_for: Option<Duration>) {
         let moved = |due: Option<Instant>| match (due, paused_for) {
+            (None, _) => None,
             (Some(due), Some(paused)) => due.checked_add(paused),
-            _ => fresh,
+            (Some(_), None) => fresh,
         };
         for pending in self.pending.values_mut() {
             pending.answer_due = moved(pending.answer_due);
@@ -334,7 +333,10 @@ impl Connection {
 
     /// The request `cseq` was taken for sending at `now`: its answer is due one response time from
     /// then. A request of a host that does not read is kept as a range of numbers instead of
-    /// pending; the time of the first and last of a run follows the same rule.
+    /// pending: the run is found through [`waiting_for`](Self::waiting_for), its oldest member
+    /// taken to write decides the due time of the run, and its first and last members taken to
+    /// write are the times an answer to them is counted by, whether they are polled one by one
+    /// or all with the same reading of the clock.
     pub(super) fn mark_sent(
         &mut self,
         cseq: CSeq,
@@ -346,18 +348,18 @@ impl Connection {
             pending.answer_due = due;
             return due;
         }
-        let session = self
-            .waiting
-            .values()
-            .find(|(last, _)| *last == cseq)
-            .map(|(_, session)| *session)?;
+        let (first, last, session) = self.waiting_for(cseq)?;
         let run = self.silent.get_mut(&session)?;
-        run.answer_due = due;
-        if cseq == run.last {
-            run.last_sent = now;
-        } else {
-            run.first_sent = now;
+        if cseq == first {
+            run.first_sent = Some(now);
         }
+        if cseq == last {
+            run.last_sent = Some(now);
+        }
+        run.answer_due = match (run.answer_due, due) {
+            (Some(old), Some(new)) => Some(old.min(new)),
+            (old, new) => old.or(new),
+        };
         due
     }
 
@@ -366,5 +368,107 @@ impl Connection {
         self.channels.retain(|_, owner| {
             owner.session != session || uri.is_some_and(|uri| *uri != *owner.uri)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::v2::{Rtsp2Limits, Rtsp2Timings};
+    use broadcast_core::Profile;
+
+    const TIMEOUT: Duration = Duration::from_millis(700);
+    const SESSION: SessionKey = SessionKey(0);
+
+    fn connection() -> Connection {
+        let url = Url::parse("rtsp://example.com/movie/").unwrap();
+        let limits = Rtsp2Limits::for_profile(Profile::Device);
+        let config = ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826()).unwrap();
+        Connection::new(Security::Plain, &config)
+    }
+
+    fn at(millis: u64) -> Instant {
+        Instant::from_millis(millis)
+    }
+
+    fn keep_alive() -> Pending {
+        let uri = Arc::new(Url::parse("rtsp://example.com/movie/").unwrap());
+        Pending::own(Purpose::KeepAlive, Method::SetParameter, uri, Some(SESSION))
+    }
+
+    fn cseq(number: u32) -> CSeq {
+        CSeq::new(number).unwrap()
+    }
+
+    /// A run whose members are taken to write one by one: its oldest member decides when the run
+    /// is due, and the times of its first and last members are the times they were taken to write.
+    #[test]
+    fn the_oldest_member_of_a_run_decides_when_the_run_is_due() {
+        let mut connection = connection();
+        let (first, second) = (cseq(7), cseq(8));
+        connection.sent_silent(SESSION, first, &keep_alive());
+        assert_eq!(
+            connection.mark_sent(first, at(1_000), TIMEOUT),
+            Some(at(1_700))
+        );
+        connection.sent_silent(SESSION, second, &keep_alive());
+        assert_eq!(
+            connection.mark_sent(second, at(2_000), TIMEOUT),
+            Some(at(2_700))
+        );
+        assert_eq!(
+            connection.answer_due(),
+            Some(at(1_700)),
+            "the oldest keep-alive of the run decides"
+        );
+        let run = connection.silent.get(&SESSION).unwrap();
+        assert_eq!(
+            (run.first_sent, run.last_sent),
+            (Some(at(1_000)), Some(at(2_000)))
+        );
+        assert_eq!(
+            connection.answer_silent(first, false).unwrap().sent_at,
+            Some(at(1_000))
+        );
+        assert_eq!(
+            connection.answer_silent(second, false).unwrap().sent_at,
+            Some(at(2_000))
+        );
+    }
+
+    /// A run whose members are taken to write all with the same reading of the clock: each is
+    /// found, though a member in the middle of the run is neither its first nor its last.
+    #[test]
+    fn every_member_of_a_run_is_found_when_they_are_taken_together() {
+        let mut connection = connection();
+        let numbers: Vec<_> = (7..=9).map(cseq).collect();
+        for number in &numbers {
+            connection.sent_silent(SESSION, *number, &keep_alive());
+        }
+        for number in &numbers {
+            assert_eq!(
+                connection.mark_sent(*number, at(3_000), TIMEOUT),
+                Some(at(3_700))
+            );
+        }
+        let run = connection.silent.get(&SESSION).unwrap();
+        assert_eq!(
+            (run.first_sent, run.last_sent),
+            (Some(at(3_000)), Some(at(3_000)))
+        );
+        assert_eq!(connection.answer_due(), Some(at(3_700)));
+        let middle = connection.answer_silent(numbers[1], false).unwrap();
+        assert_eq!(middle.sent_at, Some(at(3_000)));
+    }
+
+    /// A member never taken to write has no time and starts no timer.
+    #[test]
+    fn a_member_that_was_not_taken_to_write_has_no_time() {
+        let mut connection = connection();
+        let number = cseq(7);
+        connection.sent_silent(SESSION, number, &keep_alive());
+        assert_eq!(connection.answer_due(), None);
+        let answer = connection.answer_silent(number, false).unwrap();
+        assert_eq!(answer.sent_at, None);
     }
 }

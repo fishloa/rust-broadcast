@@ -61,7 +61,7 @@ pub type Action = broadcast_net::connection::Action<RequestBytes>;
 
 /// Something that happened.
 #[non_exhaustive]
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Event {
     /// The final answer to a request, whatever its status.
     #[non_exhaustive]
@@ -120,6 +120,16 @@ pub enum Event {
         session: SessionKey,
         /// The status.
         status: StatusCode,
+    },
+    /// The client could not send the request that keeps a session alive, so the session may time
+    /// out. Told once for each attempt that failed.
+    #[non_exhaustive]
+    KeepAliveNotSent {
+        /// The session.
+        session: SessionKey,
+        /// What refused the request: the numbers of the connection are used up, or it cannot be
+        /// written. Not a mistake of the server.
+        error: Box<ClientError>,
     },
     /// The server wants credentials and the client has some, but does not send them. The 401 follows
     /// as [`Event::Response`].
@@ -242,9 +252,6 @@ impl Withheld {
 broadcast_core::impl_spec_display!(Withheld);
 
 /// Why a connection ended.
-///
-/// Two reasons are equal when they are the same variant and, for those that carry a value, their
-/// values print alike (`Debug`): an error or a report is equal to another of the same text.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Disconnect {
@@ -257,15 +264,16 @@ pub enum Disconnect {
     /// The server redirected the connection, or every session on it, and no request waits for an
     /// answer any more (RFC 7826 §13.10).
     Redirected,
-    /// What the server sent cannot be followed: a message the codec refuses, a head or a backlog
-    /// over the caller's limit, or a received stream that cannot be read any more.
+    /// What the server sent cannot be parsed or followed: a message the codec refuses, or a
+    /// received stream that cannot be read any more. A head, a message or a backlog over the
+    /// caller's limit is [`Disconnect::Limit`], not this.
     Unreadable(Box<crate::Error>),
     /// The caller's damage policy refused a report. The connection ends and the report is here.
     Damage(Box<broadcast_core::damage::Damage>),
-    /// The server exceeded a limit the caller set (RFC 7826 §10.2): it sent more requests than
-    /// [`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session)
-    /// while the answers were not polled, and the connection would need more room than the
-    /// caller allows.
+    /// The server exceeded a limit the caller set: a head, a message or an inbound backlog over
+    /// its cap, or more requests than the caller lets wait unanswered
+    /// ([`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session),
+    /// RFC 7826 §10.2). The name of the limit is in [`LimitExceeded::what`](broadcast_core::error::LimitExceeded::what).
     Limit(Box<broadcast_core::error::LimitExceeded>),
     /// The host said that the connection ended (a read of zero bytes, a reset):
     /// [`Client::on_closed`](super::Client::on_closed).
@@ -290,13 +298,6 @@ impl Disconnect {
 }
 
 broadcast_core::impl_spec_display!(Disconnect);
-
-impl PartialEq for Disconnect {
-    fn eq(&self, other: &Self) -> bool {
-        core::mem::discriminant(self) == core::mem::discriminant(other)
-            && format!("{self:?}") == format!("{other:?}")
-    }
-}
 
 /// What a call to the client was refused for: a mistake of the caller. What the server, the
 /// network or the time does is never an error here: it is an [`Event`].

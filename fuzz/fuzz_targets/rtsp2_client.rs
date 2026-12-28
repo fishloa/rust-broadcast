@@ -41,6 +41,9 @@ struct Run {
     /// What one connection still takes, so that no frame or message is over `MAX_INBOUND`. One that is
     /// fits when it comes in one piece and not otherwise.
     room: Option<usize>,
+    /// The last event read was `Disconnected` and `on_connected` was not called since: no event may
+    /// come (docs/ENGINES.md rule 4, #5315).
+    ended: bool,
 }
 
 fn urls() -> &'static [Url; 4] {
@@ -115,6 +118,7 @@ impl Run {
             actions: Vec::new(),
             piece,
             room: (flags & OVER_THE_LIMIT == 0).then_some(MAX_INBOUND),
+            ended: false,
         }
     }
 
@@ -128,6 +132,7 @@ impl Run {
                 let security = [Security::Plain, Security::Tls][usize::from(argument & 1)];
                 if client.on_connected(security, now).is_ok() {
                     self.room = self.room.map(|_| MAX_INBOUND);
+                    self.ended = false;
                 }
                 None
             }
@@ -238,6 +243,17 @@ impl Run {
         }
         assert!(answers <= MAX_ANSWERS, "{answers} answers waited");
         while let Some(event) = self.client.next_event() {
+            assert!(
+                !self.ended || matches!(event, Event::SessionEnded { .. }),
+                "an event came after Disconnected, before on_connected: {event:?}"
+            );
+            if matches!(event, Event::Disconnected(_)) {
+                assert!(
+                    self.client.next_event().is_none(),
+                    "Disconnected is the last event"
+                );
+                self.ended = true;
+            }
             if let Event::Response { answer, .. } = &event {
                 let limits = ParameterLimits::for_profile(Profile::Embedded);
                 if let Some(Ok(parameters)) = answer.parameters(&limits) {
