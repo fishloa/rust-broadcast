@@ -35,7 +35,6 @@ const SECOND_TONE_HZ: f64 = 1500.0;
 const PITCH_TOLERANCE_HZ: f64 = 50.0;
 /// Two of the three seconds played, at 25 frames and 40 kbit/s.
 const ENOUGH_FRAMES: u32 = 25;
-const ENOUGH_AUDIO_BYTES: u64 = 10_000;
 /// Where `check_dash_av.mjs` appends one JSON line as each player's result is
 /// in, so a failing player is reported beside the others that did run.
 const RESULTS_ENV: &str = "DASH_AV_RESULTS";
@@ -192,8 +191,10 @@ fn decoded(case: &Case, choice: Option<usize>, played: &Played) -> Result<(), St
         return Err(format!("{} video frames", played.video_frames));
     }
     if case.audio_tracks > 0 {
-        if played.audio_bytes < ENOUGH_AUDIO_BYTES {
-            return Err(format!("{} audio bytes", played.audio_bytes));
+        // The browser counts from zero again when the player jumps to the live edge; the measured
+        // second below is what shows the sound.
+        if played.audio_bytes == 0 {
+            return Err("no audio decoded".to_string());
         }
         if played.level <= AUDIBLE {
             return Err(format!("level {} is silence", played.level));
