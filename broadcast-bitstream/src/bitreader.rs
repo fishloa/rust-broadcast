@@ -180,7 +180,7 @@ impl BitReader {
 
     /// Rewind to an earlier bit position of this RBSP (a reader that took a
     /// speculative walk and gives the bits back).
-    #[cfg(feature = "h264")]
+    #[cfg(any(feature = "h264", feature = "dts"))]
     pub(crate) fn seek(&mut self, bit_pos: usize) {
         self.bit_pos = bit_pos.min(self.data.as_slice().len() * u8::BITS as usize);
     }
