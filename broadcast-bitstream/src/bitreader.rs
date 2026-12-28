@@ -178,6 +178,89 @@ impl BitReader {
         self.bit_pos
     }
 
+    /// Rewind to an earlier bit position of this RBSP (a reader that took a
+    /// speculative walk and gives the bits back).
+    #[cfg(any(feature = "h264", feature = "dts"))]
+    pub(crate) fn seek(&mut self, bit_pos: usize) {
+        self.bit_pos = bit_pos.min(self.data.as_slice().len() * u8::BITS as usize);
+    }
+
+    /// `more_rbsp_data()` (ITU-T H.264 §7.2, H.265 §7.2, H.266 §7.2): more
+    /// data follows when a bit equal to 1 lies after the current position
+    /// other than the last one of the RBSP (the `rbsp_stop_one_bit`).
+    #[must_use]
+    pub fn more_rbsp_data(&self) -> bool {
+        let bits = self.data.as_slice();
+        // `rbsp_stop_one_bit` is the last bit equal to 1 of the RBSP (it is
+        // followed only by zero bits up to the end): more data follows when a
+        // 1 bit lies after the current position other than that last one.
+        let last_one = bits
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, &b)| {
+                (b != 0).then(|| {
+                    i * (u8::BITS as usize) + (u8::BITS as usize - 1 - b.trailing_zeros() as usize)
+                })
+            })
+            .unwrap_or(0);
+        last_one > self.bit_pos
+    }
+
+    /// The RBSP bytes the reader holds (after emulation-prevention removal).
+    #[must_use]
+    pub fn rbsp(&self) -> &[u8] {
+        self.data.as_slice()
+    }
+
+    /// The declared `rbsp_trailing_bits()` from the current position: the
+    /// remaining bits must be `1` followed only by zero bits up to the end of
+    /// the current byte, and only whole zero bytes (trailing zero bytes some
+    /// encoders pad a NAL unit with) may follow. Returns the number of those
+    /// trailing zero bytes. Returns [`Error::InvalidValue`] when anything
+    /// else follows (`rbsp_stop_one_bit` 0, a non-zero alignment bit, or a
+    /// non-zero byte after the alignment).
+    pub fn expect_trailing_bits(&mut self, what: &'static str) -> Result<usize> {
+        let end = self.data.as_slice().len() * u8::BITS as usize;
+        if self.bit_pos >= end || !self.read_flag(what)? {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                self.bit_pos as u64,
+                "rbsp_stop_one_bit must be 1",
+            )));
+        }
+        while !self.bit_pos.is_multiple_of(u8::BITS as usize) {
+            if self.bit_pos >= end {
+                return Ok(0);
+            }
+            if self.read_flag(what)? {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    self.bit_pos as u64,
+                    "rbsp_alignment_zero_bit must be 0",
+                )));
+            }
+        }
+        let data = self.data.as_slice();
+        let mut zeros = 0usize;
+        for (index, &byte) in data
+            .iter()
+            .enumerate()
+            .skip(self.bit_pos / u8::BITS as usize)
+        {
+            if byte != 0 {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    (index * u8::BITS as usize) as u64,
+                    "bits follow the rbsp_trailing_bits()",
+                )));
+            }
+            zeros += 1;
+        }
+        self.bit_pos = end;
+        Ok(zeros)
+    }
+
     fn has_bits(&self, n: usize) -> bool {
         self.bit_pos + n <= self.data.as_slice().len() * u8::BITS as usize
     }

@@ -2459,3 +2459,50 @@ fn private_vp9_superframes_decrypt_with_all_three_tools() {
         }
     }
 }
+
+/// The VVC subsample map this encryptor writes under `cbcs` (the slice header
+/// and the non-VCL NAL units clear, no alignment) is GPAC 26.07's map for the
+/// same clip, sample for sample: GPAC run now over `mp4/frag/vvc.frag.mp4`
+/// (its remux moves the SPS and PPS of sample 0 out of the sample, 4 + 68 +
+/// 4 + 11 bytes fewer in that sample's clear run).
+#[test]
+fn our_vvc_subsample_map_is_gpacs_map_byte_for_byte() {
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !gp {
+        return;
+    }
+    let clear_bytes = test_fixtures::read("mp4/frag/vvc.frag.mp4");
+    let clear = media_from_mp4(clear_bytes.as_slice(), CollectMode::Seekable).expect("demux");
+    let ours = subsample_lists(&encrypted_with_ours(&clear, CencScheme::Cbcs));
+    let dir = test_fixtures::process::scratch_dir("vvc_subsample_live");
+    let drm = dir.join("drm.xml");
+    std::fs::write(&drm, gpac_drm(CencScheme::Cbcs, true)).expect("drm");
+    let output = dir.join("gp-vvc.mp4");
+    run_tool(
+        Command::new(tool("gpac"))
+            .arg("-i")
+            .arg(test_fixtures::path("mp4/frag/vvc.frag.mp4"))
+            .arg(format!("cecrypt:cfile={}", drm.display()))
+            .arg("-o")
+            .arg(format!("{}:frag:cdur=0.5", output.display())),
+        "gpac cecrypt",
+    );
+    let bytes = std::fs::read(&output).expect("read");
+    let theirs_media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+    let theirs = subsample_lists(&theirs_media);
+    assert_eq!(ours.len(), theirs.len(), "sample count");
+    const SPS_PPS_CLEAR: usize = 4 + 68 + 4 + 11;
+    for (index, (mine, tool_map)) in ours.iter().zip(&theirs).enumerate() {
+        if index == 0 {
+            assert_eq!(mine.len(), tool_map.len(), "sample 0 entries");
+            assert_eq!(mine[0].1, tool_map[0].1, "sample 0 protected");
+            assert_eq!(
+                usize::from(mine[0].0),
+                usize::from(tool_map[0].0) + SPS_PPS_CLEAR,
+                "sample 0 clear"
+            );
+        } else {
+            assert_eq!(mine, tool_map, "sample {index}");
+        }
+    }
+}

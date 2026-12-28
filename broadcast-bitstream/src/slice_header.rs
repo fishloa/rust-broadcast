@@ -37,10 +37,12 @@ const PPS_ID_MAX: u64 = 255;
 const SPS_ID_MAX: u64 = 31;
 /// Largest `num_slice_groups_minus1` (§7.4.2.2).
 const NUM_SLICE_GROUPS_MINUS1_MAX: u64 = 7;
-/// Bits of `weighted_bipred_idc` (§7.3.2.2).
-const WEIGHTED_BIPRED_IDC_BITS: usize = 2;
 /// Entries of `delta_pic_order_cnt[]` (§7.4.1.2.4).
 const DELTA_PIC_ORDER_CNT_LEN: usize = 2;
+/// First `slice_group_map_type` with a change rate (§7.3.2.2).
+const SLICE_GROUP_CHANGING_MIN: u32 = 3;
+/// Last `slice_group_map_type` with a change rate (§7.3.2.2).
+const SLICE_GROUP_CHANGING_MAX: u32 = 5;
 /// Largest `slice_type` (Table 7-6).
 const SLICE_TYPE_MAX: u64 = 9;
 
@@ -183,91 +185,47 @@ impl AvcSlicePps {
 
 /// Decode the slice-header-relevant prefix of a PPS NAL unit (1-byte NAL
 /// header included), walking the slice-group syntax to reach
-/// `redundant_pic_cnt_present_flag` (§7.3.2.2).
+/// `redundant_pic_cnt_present_flag` (§7.3.2.2). The PPS is read by
+/// [`crate::avc_params::AvcPictureParameterSet`], the model the writer
+/// serializes.
 pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
-    let body = pps_nal.get(1..).unwrap_or(&[]);
-    let mut r = BitReader::with_unescape(body, "H.264 PPS")?;
-    let pps_id = r.read_ue("pic_parameter_set_id")?;
-    let sps_id = r.read_ue("seq_parameter_set_id")?;
-    if pps_id > PPS_ID_MAX || sps_id > SPS_ID_MAX {
+    let model = crate::avc_params::AvcPictureParameterSet::parse_without_sps(pps_nal)?;
+    if u64::from(model.pic_parameter_set_id) > PPS_ID_MAX
+        || u64::from(model.seq_parameter_set_id) > SPS_ID_MAX
+    {
         return Err(Error::InvalidValue(InvalidValue::new(
             "pic_parameter_set_id/seq_parameter_set_id",
-            pps_id.max(sps_id),
+            u64::from(model.pic_parameter_set_id.max(model.seq_parameter_set_id)),
             "out of range (H.264 §7.4.2.2: 0..=255 / 0..=31)",
         )));
     }
-    let entropy_coding_mode = r.read_flag("entropy_coding_mode_flag")?;
-    let bottom_field_pic_order_in_frame_present =
-        r.read_flag("bottom_field_pic_order_in_frame_present_flag")?;
-    let num_slice_groups_minus1 = r.read_ue("num_slice_groups_minus1")?;
-    if num_slice_groups_minus1 > NUM_SLICE_GROUPS_MINUS1_MAX {
+    if u64::from(model.num_slice_groups_minus1) > NUM_SLICE_GROUPS_MINUS1_MAX {
         return Err(Error::InvalidValue(InvalidValue::new(
             "num_slice_groups_minus1",
-            num_slice_groups_minus1,
+            u64::from(model.num_slice_groups_minus1),
             "out of range 0..=7 (H.264 §7.4.2.2)",
         )));
     }
-    let mut slice_group_map_type = 0u64;
-    let mut slice_group_change_rate = 1u64;
-    if num_slice_groups_minus1 > 0 {
-        let map_type = r.read_ue("slice_group_map_type")?;
-        slice_group_map_type = map_type;
-        match map_type {
-            0 => {
-                for _ in 0..=num_slice_groups_minus1 {
-                    r.read_ue("run_length_minus1")?;
-                }
-            }
-            2 => {
-                for _ in 0..num_slice_groups_minus1 {
-                    r.read_ue("top_left")?;
-                    r.read_ue("bottom_right")?;
-                }
-            }
-            3..=5 => {
-                r.read_flag("slice_group_change_direction_flag")?;
-                slice_group_change_rate = r
-                    .read_ue("slice_group_change_rate_minus1")?
-                    .saturating_add(1);
-            }
-            6 => {
-                let n = r.read_ue("pic_size_in_map_units_minus1")?;
-                // Ceil(Log2(num_slice_groups_minus1 + 1)) bits per id (§7.4.2.2).
-                let bits = (num_slice_groups_minus1 + 1)
-                    .next_power_of_two()
-                    .trailing_zeros();
-                for _ in 0..=n {
-                    r.read_bits(bits as usize, "slice_group_id")?;
-                }
-            }
-            _ => {}
+    let slice_group_change_rate = match model.slice_group_map_type {
+        Some(SLICE_GROUP_CHANGING_MIN..=SLICE_GROUP_CHANGING_MAX) => {
+            u64::from(model.slice_group_change_rate_minus1).saturating_add(1)
         }
-    }
-    let num_ref_idx_l0_default_active_minus1 = r.read_ue("num_ref_idx_l0_default_active_minus1")?;
-    let num_ref_idx_l1_default_active_minus1 = r.read_ue("num_ref_idx_l1_default_active_minus1")?;
-    let weighted_pred = r.read_flag("weighted_pred_flag")?;
-    let weighted_bipred_idc = r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")? as u8;
-    r.read_se("pic_init_qp_minus26")?;
-    r.read_se("pic_init_qs_minus26")?;
-    r.read_se("chroma_qp_index_offset")?;
-    let deblocking_filter_control_present =
-        r.read_flag("deblocking_filter_control_present_flag")?;
-    r.read_flag("constrained_intra_pred_flag")?;
-    let redundant_pic_cnt_present = r.read_flag("redundant_pic_cnt_present_flag")?;
+        _ => 1,
+    };
     Ok(AvcSlicePps {
-        pps_id: pps_id as u8,
-        sps_id: sps_id as u8,
-        entropy_coding_mode,
-        bottom_field_pic_order_in_frame_present,
-        redundant_pic_cnt_present,
-        num_slice_groups_minus1: num_slice_groups_minus1 as u8,
-        slice_group_map_type,
+        pps_id: model.pic_parameter_set_id as u8,
+        sps_id: model.seq_parameter_set_id as u8,
+        entropy_coding_mode: model.entropy_coding_mode_flag,
+        bottom_field_pic_order_in_frame_present: model.bottom_field_pic_order_in_frame_present_flag,
+        redundant_pic_cnt_present: model.redundant_pic_cnt_present_flag,
+        num_slice_groups_minus1: model.num_slice_groups_minus1 as u8,
+        slice_group_map_type: model.slice_group_map_type.map_or(0, u64::from),
         slice_group_change_rate,
-        num_ref_idx_l0_default_active_minus1,
-        num_ref_idx_l1_default_active_minus1,
-        weighted_pred,
-        weighted_bipred_idc,
-        deblocking_filter_control_present,
+        num_ref_idx_l0_default_active_minus1: u64::from(model.num_ref_idx_l0_default_active_minus1),
+        num_ref_idx_l1_default_active_minus1: u64::from(model.num_ref_idx_l1_default_active_minus1),
+        weighted_pred: model.weighted_pred_flag,
+        weighted_bipred_idc: model.weighted_bipred_idc,
+        deblocking_filter_control_present: model.deblocking_filter_control_present_flag,
     })
 }
 

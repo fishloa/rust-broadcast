@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Added
+
+- H.266 models with byte-exact writers: `vvc::VvcSequenceParameterSet`, `vvc::VvcPps`, `vvc::VvcVideoParameterSet` (ITU-T H.266 §7.3.2.3 to §7.3.2.5, every syntax element, including picture headers and slice headers through `vvc::VvcSliceHeader`), and the slice-header length `vvc::vvc_slice_header_len` / `vvc::VvcParamSets` (the tile and slice derivations of §6.5.1, `NumEntryPoints` of equation 141). Verified against GPAC 26.07's cbcs clear runs: the CENC slice header of every sample of `mp4/frag/vvc.frag.mp4` is the one GPAC writes (#5283).
+- H.264 and H.265 parameter-set models with byte-exact writers: `avc_params::{AvcSequenceParameterSet, AvcPictureParameterSet}` (SPS with scaling lists and full VUI, PPS with its 8x8 and scaling-list extension) and `hevc_params::{HevcVideoParameterSet, HevcSequenceParameterSet, HevcPictureParameterSet}` (SPS with `st_ref_pic_set`, `scaling_list_data` and full VUI, PPS with tiles and range extension). Every parameter set of the corpus round-trips byte-identically; the H.264 SPS and PPS facts decoders read the same model (#5283).
+- `dts_hd`: ETSI TS 102 114 §7.5.2 and §7.5.3, the DTS-HD extension substream header and audio asset descriptors (`DtsHdExtensionSubstream`, `DtsHdAsset`): channel count, sample rate, bit depth, lossless flag, frame duration, stream construction (Table E-2), and `into_ddts` (`isobmff`) for the `ddts` box (#5283).
+- The access-unit splitter cuts H.266 byte streams without access unit delimiters into pictures (H.266 §7.4.2.4.4): a slice carrying its picture header and a slice after a `PH_NUT` open a new picture (#5283).
+- `BitReader::more_rbsp_data`, `BitReader::expect_trailing_bits` and `BitReader::rbsp`.
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
@@ -14,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `vvc::VvcPictureHeader` read the picture-header tail (`ph_qp_delta`, `ph_joint_cbcr_sign_flag`, the PH SAO and deblocking fields, ITU-T H.266 §7.3.2.8) only inside `if (ph_inter_slice_allowed_flag)`: it now reads them for every picture, as the syntax places them after that block. Found by ffmpeg `trace_headers`: the slice header length of `RA_BodeMuseum_pase_unused_1280x720_qp37.mp4` was 8 bits short.
+- `dts_hd::DtsHdExtensionSubstream::parse` read the next audio asset descriptor straight after the fields of the previous one; a descriptor is navigated by its `nuAssetDescriptFsize` (ETSI TS 102 114 §7.5.3.2), which skips the reserved bits and `ZeroPadForFsize` before the next one.
 - `h262::SequenceHeaderGeometry::frame_rate` applies the `frame_rate_extension_n` and `frame_rate_extension_d` of the `sequence_extension()` (ITU-T H.262 §6.2.2.3, §6.3.3, `frame_rate_value * (n + 1) / (d + 1)`); it returned the Table 6-4 rate alone, wrong for a stream that uses the extension. New accessor `frame_rate_extension()` (#5283).
 - `Ac4Toc::parse` misread four kinds of table of contents, or refused them: `presentation_config` 1 and 4, which have one `ac4_sgi_specifier()` more than `n_substream_groups` counts; the 8 and 9 bit `channel_mode` codes of 7.x.4, 9.x.4 and 22.2; substream groups that several presentations share, or whose indices have a gap (there are as many groups as the largest `group_index` plus one); and `oamd_common_data()` with additional data. A `variable_bits` count no longer reserves memory before its elements are read. `Ac4DsiV1::from_toc` is unchanged for a TOC that was read correctly, the real stream's among them.
 - The AC-4 table of contents parser refuses a `variable_bits` value above 31 bits. A forged extension near 2^64 overflowed when the base value was added: a panic with overflow checks, a wrong small value without them. Found by the `broadcast_bitstream_ac4_toc` fuzz target.
