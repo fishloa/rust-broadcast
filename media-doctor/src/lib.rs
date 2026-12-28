@@ -189,8 +189,8 @@ pub use hls_validator::check_hls_playlist;
 pub use mp4_stream::check_mp4_file;
 pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
 pub use track_fact::{
-    ContentLightLevelFact, DialogueLevelFact, FieldOrderFact, Hdr10Fact, HlgFact, HrdFact,
-    MasteringDisplayFact, ProfileLevelFact, TimeCodeFact, TrackFact, TrackFactValue,
+    ContentLightLevelFact, DialogueLevelFact, DtsHdFact, FieldOrderFact, Hdr10Fact, HlgFact,
+    HrdFact, MasteringDisplayFact, ProfileLevelFact, TimeCodeFact, TrackFact, TrackFactValue,
 };
 pub use watch::{ConformanceSample, PidFlag, WatchLimits, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]

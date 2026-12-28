@@ -63,6 +63,9 @@ pub enum TrackFactValue {
     DialogueLevel(DialogueLevelFact),
     /// The bit rate and buffer size of an HRD (`video-hrd`).
     Hrd(HrdFact),
+    /// The DTS sampling rate, sample depth, stream construction and whether
+    /// the asset is lossless (`dts-hd`).
+    DtsHd(DtsHdFact),
 }
 
 impl Eq for TrackFactValue {}
@@ -204,6 +207,26 @@ pub struct DialogueLevelFact {
     pub dialogue_level_db: i8,
     /// The `dialnorm` code as written.
     pub dialnorm: u8,
+}
+
+/// `dts-hd`: the DTS Specific box's sampling rate, sample depth, stream
+/// construction and lossless extension.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub struct DtsHdFact {
+    /// `dtsc`, `dtsh`, `dtsl` or `dtse`.
+    pub codec: String,
+    /// `DTSSamplingFrequency` in Hz.
+    pub sampling_frequency_hz: u32,
+    /// `pcmSampleDepth` in bits.
+    pub pcm_sample_depth: u8,
+    /// `StreamConstruction` (ETSI TS 102 114 Table E-2).
+    pub stream_construction: u8,
+    /// Whether the lossless extension (XLL) is present (stream construction
+    /// 14, 15, 16, 17 or 21 of Table E-2).
+    pub lossless: bool,
 }
 
 /// `video-hrd`: one HRD's bit rate and buffer size.

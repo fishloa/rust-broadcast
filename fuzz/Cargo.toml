@@ -954,6 +954,16 @@ doc  = false
 [[bin]]
 name = "broadcast_bitstream_dts_core"
 path = "fuzz_targets/broadcast_bitstream_dts_core.rs"
+
+[[bin]]
+name = "broadcast_bitstream_dts_hd"
+path = "fuzz_targets/broadcast_bitstream_dts_hd.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_vvc_param_sets"
+path = "fuzz_targets/broadcast_bitstream_vvc_param_sets.rs"
 test = false
 doc  = false
 

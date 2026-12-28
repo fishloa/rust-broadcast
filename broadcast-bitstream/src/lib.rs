@@ -247,6 +247,8 @@ pub mod bitreader;
 pub mod codec_config_ext;
 #[cfg(feature = "dts")]
 pub mod dts_core;
+#[cfg(feature = "dts")]
+pub mod dts_hd;
 mod error;
 pub mod facts;
 pub mod findings;
