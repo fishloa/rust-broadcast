@@ -101,8 +101,8 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary, TrackPar
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::segment_cut::SegmentCutPolicy;
 use crate::segmenter::{
-    MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
-    stating_track,
+    MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, is_anchor_capable,
+    no_sync_sample_error, stating_track,
 };
 use crate::ts_mux::{
     HlsMuxState, PCR_GAP_DAMAGE, PidPolicy, TsContinuity, mux_tracks_at_continuing,
@@ -126,6 +126,11 @@ pub enum UpdateTrackOutcome {
 /// Default `#EXT-X-VERSION` for a classic (TS-segment) media playlist. Version 3
 /// is the floor for floating-point `#EXTINF` durations (RFC 8216 §7).
 const DEFAULT_HLS_VERSION: u8 = 3;
+
+/// Targets that the segment holding the end of a video track may last while it
+/// waits for the first random-access point of the video announced after it:
+/// its own, and one more in which a group of pictures of that length starts.
+const AWAITED_VIDEO_TARGETS: u64 = 2;
 
 // ── Shared segment-cutting arithmetic ──────────────────────────────────────
 //
@@ -234,6 +239,8 @@ struct WindowEntry {
 /// [`CATCH_UP_MAX_SECS`] of further anchor media.
 #[derive(Debug, Clone, Copy)]
 struct DeferredCut {
+    /// The anchor of the segment that closes: another track may lead since.
+    anchor: usize,
     /// Anchor samples (from the front of `pending`) that close the segment.
     anchor_split: usize,
     /// Anchor ticks those samples span: the segment's `EXTINF`.
@@ -244,6 +251,9 @@ struct DeferredCut {
     /// The boundary is a break in the timeline: the next segment opens a new
     /// one.
     breaks: bool,
+    /// The track that leads from the next segment on, whose first sample is
+    /// the boundary.
+    opens: Option<usize>,
 }
 
 /// The two times a [`StreamingTsHlsSegmenter`] is given: the caller owns both
@@ -261,9 +271,27 @@ pub struct TsHlsTimings {
     pub catch_up_hold: Duration,
 }
 
+/// Added before the cut to whole ticks: `core` has no `f64::round`.
+const TICK_ROUNDING: f64 = 0.5;
+
 struct StreamTrackState {
     /// A sample has been pushed: the decode clock is running.
     started: bool,
+    /// The source removed the track: the open segment takes the rest of its
+    /// media, the one after it no longer carries the track.
+    gone: bool,
+    /// Announced while the open segment still holds a track that is gone: the
+    /// next segment is the first to carry this one.
+    waits: bool,
+    /// A video track with no random-access point yet since it was announced;
+    /// what comes before that cannot be decoded and is dropped.
+    needs_rap: bool,
+    /// The next sample is placed by its source time, beside the other tracks,
+    /// and not where this track's own media ended.
+    joins: bool,
+    /// Where the track's media on the timeline that the source is on starts
+    /// and ends, in seconds of the source's clock.
+    source: Option<(f64, f64)>,
     spec: TrackSpec,
     /// Samples buffered so far that have not yet been flushed into a
     /// segment, in decode order.
@@ -279,6 +307,69 @@ struct StreamTrackState {
     /// forever on a `duration: Some(0)` stream, so every segment would be
     /// muxed at the same base DTS.
     flush_clock: MediaClock,
+}
+
+impl StreamTrackState {
+    fn new(spec: TrackSpec) -> Self {
+        Self {
+            started: false,
+            gone: false,
+            waits: false,
+            needs_rap: false,
+            joins: false,
+            source: None,
+            spec,
+            pending: PendingBuf::new(),
+            base_decode: 0,
+            flush_clock: MediaClock::new(),
+        }
+    }
+
+    fn secs(&self, ticks: u64) -> f64 {
+        ticks as f64 / f64::from(self.spec.timescale.get())
+    }
+
+    fn ticks(&self, secs: f64) -> u64 {
+        (secs * f64::from(self.spec.timescale.get()) + TICK_ROUNDING) as u64
+    }
+
+    /// How many buffered samples start before `at_secs`, and the ticks they
+    /// span.
+    fn before(&self, at_secs: f64, origin_secs: f64) -> (usize, u64) {
+        let mut acc = self.base_decode;
+        let mut clock = MediaClock::resumed_at(self.flush_clock.last_dts());
+        for (index, sample) in self.pending.iter().enumerate() {
+            if placement_secs(sample, acc, self.spec.timescale, origin_secs) >= at_secs {
+                return (index, acc - self.base_decode);
+            }
+            acc += clock.tick(sample);
+        }
+        (self.pending.len(), acc - self.base_decode)
+    }
+
+    fn pending_ticks(&self) -> u64 {
+        let mut clock = MediaClock::resumed_at(self.flush_clock.last_dts());
+        self.pending.iter().map(|s| clock.tick(s)).sum()
+    }
+
+    /// Where the buffered media ends, in seconds on the segmentation timeline.
+    fn end_secs(&self) -> f64 {
+        self.secs(self.base_decode.saturating_add(self.pending_ticks()))
+    }
+
+    fn is_closing_video(&self) -> bool {
+        self.gone && !self.pending.is_empty() && self.spec.config.is_video()
+    }
+
+    fn is_media(&self) -> bool {
+        self.spec.config.is_video() || self.spec.config.is_audio()
+    }
+}
+
+/// A sample's decode time in seconds on the source's timeline.
+fn source_secs(sample: &Sample, timescale: Timescale) -> Option<f64> {
+    let dts = sample.timing.and_then(|t| t.dts())?;
+    Some(dts as f64 / f64::from(timescale.get()))
 }
 
 /// A stateful classic-HLS segmenter for live and whole-input segments,
@@ -369,6 +460,9 @@ pub struct StreamingTsHlsSegmenter {
     /// A segment boundary the anchor reached while an audio track had not yet
     /// delivered the media up to it; see [`DeferredCut`].
     deferred_cut: Option<DeferredCut>,
+    /// How much earlier than its anchor the open segment starts: the media of
+    /// the other tracks since a change, before the new anchor's first sample.
+    led_by_secs: f64,
     /// Anchor-progress clock: advances `anchor_pending_dur` from each anchor
     /// sample's `duration`, or from its `dts` delta when `duration` is absent
     /// or zero (see [`MediaClock`]).
@@ -446,6 +540,15 @@ pub struct StreamingTsHlsSegmenter {
     ready: VecDeque<MuxOutput>,
 }
 
+/// Whether `new` can go on where `old` ended without a change in what a
+/// segment says about the stream.
+fn is_same_stream(old: &TrackSpec, new: &TrackSpec, policy: PidPolicy) -> bool {
+    old.config == new.config
+        && old.timescale == new.timescale
+        && old.es_info_descriptors == new.es_info_descriptors
+        && (policy != PidPolicy::Preserve || old.source_pid == new.source_pid)
+}
+
 fn audio_discontinuity_trigger(old: &CodecConfig, new: &CodecConfig) -> bool {
     if core::mem::discriminant(old) != core::mem::discriminant(new) {
         return false;
@@ -484,12 +587,13 @@ impl StreamingTsHlsSegmenter {
         let track = self
             .tracks
             .iter_mut()
-            .find(|t| t.spec.track_id == track_id)
+            .find(|t| t.spec.track_id == track_id && !t.gone)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
         if track.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
         track.base_decode = base;
+        track.joins = false;
         Ok(())
     }
 
@@ -553,16 +657,7 @@ impl StreamingTsHlsSegmenter {
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
         let target_ticks = target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
-        let tracks = tracks
-            .into_iter()
-            .map(|spec| StreamTrackState {
-                started: false,
-                spec,
-                pending: PendingBuf::new(),
-                base_decode: 0,
-                flush_clock: MediaClock::new(),
-            })
-            .collect();
+        let tracks = tracks.into_iter().map(StreamTrackState::new).collect();
 
         Ok(Self {
             pending_limits,
@@ -575,6 +670,7 @@ impl StreamingTsHlsSegmenter {
             target_ticks,
             anchor_pending_dur: 0,
             deferred_cut: None,
+            led_by_secs: 0.0,
             anchor_clock: MediaClock::new(),
             origin_secs: None,
             pending_discontinuity: false,
@@ -727,8 +823,8 @@ impl StreamingTsHlsSegmenter {
         self.dropped_leading_aus
     }
 
-    fn anchor_nal_codec(&self) -> Option<NalCodec> {
-        match self.tracks[self.anchor].spec.config {
+    fn nal_codec(&self, track: usize) -> Option<NalCodec> {
+        match self.tracks[track].spec.config {
             CodecConfig::Avc { .. } => Some(NalCodec::Avc),
             CodecConfig::Hevc { .. } => Some(NalCodec::Hevc),
             CodecConfig::Vvc { .. } => Some(NalCodec::Vvc),
@@ -736,8 +832,8 @@ impl StreamingTsHlsSegmenter {
         }
     }
 
-    fn opens_segment(&self, sample: &Sample) -> bool {
-        match (self.cut_policy, self.anchor_nal_codec()) {
+    fn opens_segment(&self, track: usize, sample: &Sample) -> bool {
+        match (self.cut_policy, self.nal_codec(track)) {
             (SegmentCutPolicy::IdrOnly, Some(codec)) if !self.idr_fallback_active => {
                 sample.opens_idr(codec, NAL_LENGTH_SIZE)
             }
@@ -769,25 +865,37 @@ impl StreamingTsHlsSegmenter {
     /// [`ready`](Self::ready) rather than returning it.
     fn push_inner(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
         sample.require_no_key_group(track_id, "the TS HLS segmenter")?;
-        let idx = self
+        let mut idx = self
             .tracks
             .iter()
-            .position(|t| t.spec.track_id == track_id)
+            .position(|t| t.spec.track_id == track_id && !t.gone)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if self.tracks[idx].needs_rap {
+            if !self.opens_segment(idx, &sample) {
+                if self.cut_policy == SegmentCutPolicy::IdrOnly {
+                    self.count_dropped(idx, &sample);
+                }
+                self.note_source(idx, &sample);
+                return Ok(());
+            }
+            self.tracks[idx].needs_rap = false;
+        }
+        let leads = self.leads_from(idx, &sample);
+        if !leads && !self.join_beside(idx, &sample) {
+            return Ok(());
+        }
         self.tracks[idx].started = true;
+        if leads {
+            self.hand_over(track_id, &sample)?;
+            idx = self.anchor;
+        }
 
         if self.awaiting_idr {
             if idx != self.anchor {
                 return Ok(());
             }
-            if !self.opens_segment(&sample) {
-                self.dropped_leading_aus += 1;
-                let timescale = self.tracks[self.anchor].spec.timescale;
-                if let Some(wait) = self.idr_wait.as_mut()
-                    && wait.observe_dropped(&sample, timescale)
-                {
-                    self.idr_fallback_active = true;
-                }
+            if !self.opens_segment(idx, &sample) {
+                self.count_dropped(idx, &sample);
                 return Ok(());
             }
             self.awaiting_idr = false;
@@ -799,22 +907,24 @@ impl StreamingTsHlsSegmenter {
                 self.pending_discontinuity = self.total_segments > 0;
                 self.discontinuity_at_resync = false;
             }
+            idx = self.anchor;
         }
 
         let target_ticks = if self.break_at_rap {
             0
         } else {
-            self.target_ticks
+            self.closing_ticks()
         };
         if idx == self.anchor
             && is_cut_point(
                 !self.tracks[self.anchor].pending.is_empty(),
-                self.opens_segment(&sample),
+                self.opens_segment(idx, &sample),
                 self.anchor_pending_dur,
                 target_ticks,
             )
         {
             self.cut_or_defer()?;
+            idx = self.anchor;
         }
 
         if self.tracks[idx]
@@ -837,8 +947,262 @@ impl StreamingTsHlsSegmenter {
             }
             self.anchor_pending_dur += self.anchor_clock.tick(&sample);
         }
+        self.note_source(idx, &sample);
         self.tracks[idx].pending.push(sample);
         self.try_complete_deferred()
+    }
+
+    fn count_dropped(&mut self, idx: usize, sample: &Sample) {
+        self.dropped_leading_aus += 1;
+        let timescale = self.tracks[idx].spec.timescale;
+        if let Some(wait) = self.idr_wait.as_mut()
+            && wait.observe_dropped(sample, timescale)
+        {
+            self.idr_fallback_active = true;
+        }
+    }
+
+    /// The anchor media after which the open segment closes. One that holds
+    /// the end of a video track goes on past the target for the first
+    /// random-access point of the video announced after it, so the change is
+    /// one boundary; it waits for at most a target more, less what the anchor
+    /// may be ahead of the video. Players refuse a playlist with a segment of
+    /// more than twice its target duration.
+    fn closing_ticks(&self) -> u64 {
+        let awaits = self.tracks.iter().any(|t| t.needs_rap);
+        if awaits && self.tracks.iter().any(StreamTrackState::is_closing_video) {
+            let ahead = self.timings.catch_up_hold.as_secs_f64();
+            self.target_ticks
+                .saturating_mul(AWAITED_VIDEO_TARGETS)
+                .saturating_sub(self.tracks[self.anchor].ticks(ahead))
+                .max(self.target_ticks)
+        } else {
+            self.target_ticks
+        }
+    }
+
+    /// Whether the track takes over as the anchor with this sample: a video
+    /// track where none leads, or any track where the anchor is gone.
+    fn leads_from(&self, idx: usize, sample: &Sample) -> bool {
+        let (track, anchor) = (&self.tracks[idx], &self.tracks[self.anchor]);
+        idx != self.anchor
+            && is_anchor_capable(&track.spec.config)
+            && (anchor.gone || (track.spec.config.is_video() && !anchor.spec.config.is_video()))
+            && self.opens_segment(idx, sample)
+    }
+
+    /// Since when the track is on the timeline of `at`, a time on the source's
+    /// clock.
+    fn since(&self, idx: usize, at: f64) -> f64 {
+        let hold = self.timings.catch_up_hold.as_secs_f64();
+        match self.tracks[idx].source {
+            Some((since, end)) if (at - end).abs() <= hold => since,
+            _ => at,
+        }
+    }
+
+    /// The other track whose end is nearest to `at` in the source, and how much
+    /// later `at` is. Only a track on the same timeline counts: one whose media
+    /// meets that of this track, however late one of the two is delivered. A
+    /// track is not late but on another timeline when it starts before the end
+    /// of the one it replaces: that time was played already.
+    fn beside(&self, idx: usize, at: f64) -> Option<(usize, f64)> {
+        let hold = self.timings.catch_up_hold.as_secs_f64();
+        let gap = self.target.as_secs_f64().max(hold);
+        let is_video = |t: &StreamTrackState| t.spec.config.is_video();
+        let own_since = self.since(idx, at);
+        let own_kind = is_video(&self.tracks[idx]);
+        let replaced = self.tracks.iter().enumerate();
+        let left = replaced
+            .filter(|(other, t)| (t.gone && is_video(t) == own_kind) || *other == idx)
+            .filter_map(|(_, t)| t.source.map(|(_, end)| end - hold))
+            .filter(|left| at < *left)
+            .fold(f64::INFINITY, f64::min);
+        let others = self.tracks.iter().enumerate();
+        others
+            .filter(|(other, t)| *other != idx && t.started && t.is_media())
+            .filter_map(|(other, t)| {
+                let (since, end) = t.source?;
+                let meets = own_since <= end + gap && at >= since - hold && end < left;
+                meets.then_some((other, at - end))
+            })
+            .min_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+    }
+
+    /// Take note of where the source's clock has the track. One that joins is on
+    /// the timeline of the others for as long as they are.
+    fn note_source(&mut self, idx: usize, sample: &Sample) {
+        let Some(at) = source_secs(sample, self.tracks[idx].spec.timescale) else {
+            return;
+        };
+        let mut since = self.since(idx, at);
+        if self.tracks[idx].joins
+            && let Some((other, _)) = self.beside(idx, at)
+            && let Some((others_since, _)) = self.tracks[other].source
+        {
+            since = since.min(others_since);
+        }
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        let track = &mut self.tracks[idx];
+        track.source = Some((since, at + track.secs(u64::from(lasts))));
+    }
+
+    /// Where a track that joins the others starts: as far from them as in the
+    /// source, or where they end when it is on another timeline.
+    fn joining_secs(&self, idx: usize, sample: &Sample) -> f64 {
+        let track = &self.tracks[idx];
+        if !track.joins {
+            return track.end_secs();
+        }
+        let at = source_secs(sample, track.spec.timescale);
+        let start = match at.and_then(|at| self.beside(idx, at)) {
+            Some((other, apart)) => (self.tracks[other].end_secs() + apart).max(0.0),
+            None => {
+                let playing = self.tracks.iter().filter(|t| t.started && t.is_media());
+                playing
+                    .map(StreamTrackState::end_secs)
+                    .fold(track.end_secs(), f64::max)
+            }
+        };
+        track.secs(track.ticks(start))
+    }
+
+    /// The source's clock breaks: what the tracks have played is no longer on
+    /// the timeline of what comes, so a time among it is not late.
+    pub fn leave_timeline(&mut self) {
+        for track in &mut self.tracks {
+            track.source = None;
+        }
+    }
+
+    /// Place the first sample of a track that joins. `false` for one that
+    /// repeats time for which the track it replaces already gave media.
+    fn join_beside(&mut self, idx: usize, sample: &Sample) -> bool {
+        if !self.tracks[idx].joins {
+            return true;
+        }
+        let at = self.joining_secs(idx, sample);
+        self.note_source(idx, sample);
+        let track = &mut self.tracks[idx];
+        let (at, end) = (track.ticks(at), track.ticks(track.end_secs()));
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        if track.started && lasts > 0 && at.saturating_add(u64::from(lasts)) <= end {
+            return false;
+        }
+        track.joins = false;
+        let gap = at.saturating_sub(end);
+        let last = track.pending.len().checked_sub(1);
+        if !last.is_some_and(|last| track.pending.lengthen(last, gap)) {
+            track.base_decode = track.base_decode.saturating_add(gap);
+        }
+        true
+    }
+
+    /// Close the open segment where the track delivers `sample`, and let it
+    /// lead from there on.
+    fn hand_over(&mut self, track_id: TrackId, sample: &Sample) -> Result<()> {
+        self.complete_deferred()?;
+        let known = |t: &StreamTrackState| t.spec.track_id == track_id && !t.gone;
+        let idx = self
+            .tracks
+            .iter()
+            .position(known)
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        let at = self.joining_secs(idx, sample);
+        let closing = self.anchor;
+        let opened = self.tracks[closing].secs(self.tracks[closing].base_decode);
+        let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
+        let fresh = self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
+        let anchor = &self.tracks[closing];
+        let held = if anchor.gone {
+            anchor.pending_ticks()
+        } else {
+            0
+        };
+        let closed_anchor_dur = anchor
+            .ticks(at)
+            .saturating_sub(anchor.base_decode)
+            .max(held);
+
+        self.lead(idx);
+        self.anchor_pending_dur = 0;
+        if let Some(source) = source_secs(sample, self.tracks[idx].spec.timescale) {
+            self.origin_secs = Some(source - at);
+        }
+        let origin_secs = self.origin_secs.unwrap_or(0.0);
+        let ends_here = |t: &StreamTrackState| t.gone || t.before(at, origin_secs).0 > 0;
+        let closes = !fresh && self.tracks.iter().any(|t| holds(t) && ends_here(t));
+        self.awaiting_idr = false;
+        self.discontinuity_at_resync = false;
+        self.break_at_rap = false;
+        if closes {
+            self.deferred_cut = Some(DeferredCut {
+                anchor: closing,
+                anchor_split: self.tracks[closing].pending.len(),
+                closed_anchor_dur,
+                next_start_secs: at,
+                breaks: true,
+                opens: Some(idx),
+            });
+        }
+        self.join_beside(idx, sample);
+        if closes {
+            return self.try_complete_deferred();
+        }
+        if fresh {
+            self.led_by_secs = (at - opened).max(0.0);
+        }
+        self.pending_discontinuity = self.total_segments > 0;
+        self.settle_tracks(Some(idx));
+        Ok(())
+    }
+
+    fn lead(&mut self, idx: usize) {
+        self.anchor = idx;
+        let track = &self.tracks[idx];
+        self.anchor_clock = MediaClock::resumed_at(
+            track
+                .pending
+                .last()
+                .and_then(|s| s.timing.and_then(|t| t.dts()))
+                .or(track.flush_clock.last_dts()),
+        );
+        self.target_ticks = target_ticks_for(self.target, track.spec.timescale.get());
+    }
+
+    fn drop_track(&mut self, index: usize) -> StreamTrackState {
+        let shift = |at: &mut usize| *at -= usize::from(index < *at);
+        shift(&mut self.anchor);
+        if let Some(cut) = self.deferred_cut.as_mut() {
+            shift(&mut cut.anchor);
+            cut.opens.iter_mut().for_each(shift);
+        }
+        self.tracks.remove(index)
+    }
+
+    /// At a segment boundary: let go of the tracks that are gone, and take in
+    /// the ones that waited; `opens` leads the segment that starts here.
+    /// Returns whether the segment carries other tracks than the last one.
+    fn settle_tracks(&mut self, opens: Option<usize>) -> bool {
+        let mut changed = false;
+        for (index, track) in self.tracks.iter_mut().enumerate() {
+            if track.waits && (!track.needs_rap || opens == Some(index)) {
+                track.waits = false;
+                changed = true;
+            }
+        }
+        let live = self.tracks.iter().any(|t| !t.gone);
+        for index in (0..self.tracks.len()).rev() {
+            if live && self.tracks[index].gone && index != self.anchor {
+                let gone = self.drop_track(index);
+                self.hls_state.retire(gone.spec);
+                changed = true;
+            }
+        }
+        for track in self.tracks.iter().filter(|t| !t.waits) {
+            self.hls_state.succeed(&track.spec);
+        }
+        changed
     }
 
     /// Say that the track has no media for `ticks` of its timescale after the
@@ -851,15 +1215,15 @@ impl StreamingTsHlsSegmenter {
     /// segmenter's tracks, or a failure to close the open segment, which a gap
     /// longer than a sample duration can state needs.
     pub fn leave_gap(&mut self, track_id: TrackId, ticks: u64) -> Result<()> {
-        let idx = self
-            .tracks
-            .iter()
-            .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        let live = |t: &StreamTrackState| t.spec.track_id == track_id && !t.gone;
+        let unannounced = Error::UnannouncedTrack { track: track_id };
+        let idx = self.tracks.iter().position(live);
+        let mut idx = idx.ok_or(unannounced.clone())?;
         let last = self.tracks[idx].pending.len().checked_sub(1);
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
                 self.flush_inner()?;
+                idx = self.tracks.iter().position(live).ok_or(unannounced)?;
             }
             let t = &mut self.tracks[idx];
             t.base_decode = t.base_decode.saturating_add(ticks);
@@ -875,20 +1239,28 @@ impl StreamingTsHlsSegmenter {
     fn cut_or_defer(&mut self) -> Result<()> {
         let breaks = core::mem::take(&mut self.break_at_rap);
         self.complete_deferred()?;
-        self.break_at_rap = breaks;
         let anchor = self.anchor;
+        if self.tracks[anchor].pending.is_empty() {
+            self.pending_discontinuity |= breaks;
+            return Ok(());
+        }
+        self.break_at_rap = breaks;
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let next_start_ticks = self.tracks[anchor].base_decode + self.anchor_pending_dur;
         let next_start_secs = next_start_ticks as f64 / anchor_scale as f64;
-        if !self.audio_lags(next_start_secs) {
-            return self.cut_segment(false);
-        }
-        self.deferred_cut = Some(DeferredCut {
+        let cut = DeferredCut {
+            anchor,
             anchor_split: self.tracks[anchor].pending.len(),
             closed_anchor_dur: self.anchor_pending_dur,
             next_start_secs,
-            breaks: core::mem::take(&mut self.break_at_rap),
-        });
+            breaks: self.break_at_rap,
+            opens: None,
+        };
+        if !self.audio_lags(&cut) {
+            return self.cut_segment(false);
+        }
+        self.break_at_rap = false;
+        self.deferred_cut = Some(cut);
         self.anchor_pending_dur = 0;
         Ok(())
     }
@@ -912,33 +1284,27 @@ impl StreamingTsHlsSegmenter {
             .saturating_mul(u128::from(scale))
             / u128::from(broadcast_core::units::NANOS_PER_SEC);
         let waited_out = u128::from(self.anchor_pending_dur) >= hold_ticks;
-        if waited_out || !self.audio_lags(cut.next_start_secs) {
+        if waited_out || !self.audio_lags(&cut) {
             self.complete_deferred()?;
         }
         Ok(())
     }
 
     /// Whether some audio track that has delivered media holds none at or
-    /// past `next_start_secs`, so cutting there would close its segment short.
-    fn audio_lags(&self, next_start_secs: f64) -> bool {
+    /// past the boundary, so cutting there would close its segment short.
+    fn audio_lags(&self, cut: &DeferredCut) -> bool {
         let origin_secs = self.origin_secs.unwrap_or(0.0);
         self.tracks.iter().enumerate().any(|(i, t)| {
-            if i == self.anchor
+            let closes_itself = i == cut.anchor && cut.opens.is_none();
+            if closes_itself
+                || t.gone
+                || t.waits
                 || t.spec.config.audio_sample_rate().is_none()
                 || (t.base_decode == 0 && t.pending.is_empty())
             {
                 return false;
             }
-            let scale = t.spec.timescale;
-            let mut acc = t.base_decode;
-            let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-            for s in &*t.pending {
-                if placement_secs(s, acc, scale, origin_secs) >= next_start_secs {
-                    return false;
-                }
-                acc += clock.tick(s);
-            }
-            true
+            t.before(cut.next_start_secs, origin_secs).0 == t.pending.len()
         })
     }
 
@@ -947,8 +1313,17 @@ impl StreamingTsHlsSegmenter {
     /// keeps its live form.
     fn flush_inner(&mut self) -> Result<()> {
         self.complete_deferred()?;
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
-            self.cut_segment(true)?;
+        while self.tracks.iter().any(|t| !t.pending.is_empty()) {
+            if self
+                .tracks
+                .iter()
+                .any(|t| !t.waits && !t.pending.is_empty())
+            {
+                self.cut_segment(true)?;
+            } else {
+                let changed = self.settle_tracks(None);
+                self.pending_discontinuity |= changed && self.total_segments > 0;
+            }
         }
         Ok(())
     }
@@ -960,11 +1335,7 @@ impl StreamingTsHlsSegmenter {
     /// [`Self::playlist`] appends `#EXT-X-ENDLIST`.
     fn finish_inner(&mut self) -> Result<()> {
         self.finished = true;
-        self.complete_deferred()?;
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
-            self.cut_segment(true)?;
-        }
-        Ok(())
+        self.flush_inner()
     }
 
     /// Mark the *next* segment cut as a media-timeline discontinuity
@@ -1010,24 +1381,18 @@ impl StreamingTsHlsSegmenter {
     ///
     /// # Anchor recomputation
     ///
-    /// The anchor (the keyframe-cut-boundary track, normally "first video,
-    /// else first track" — `choose_anchor`) was chosen from whatever track
-    /// set existed at construction time and is deliberately **not**
-    /// reconsidered on every `add_track`, or a video track added on segment
-    /// 50 could retroactively invalidate the cut boundaries of the 49
-    /// segments already emitted. The one case this method *does* recompute
-    /// the anchor is: nothing has been cut yet (`total_segments == 0`), no
-    /// track has any sample buffered yet (every `pending` is empty — so no
-    /// cut/anchor decision has been made even provisionally), the current
-    /// anchor is not already a video track (`CodecConfig::is_video`, internal), and
-    /// the newly-added track *is* video. That exactly recovers the
-    /// construction-time rule ("first video, else first track") for the case
-    /// this issue targets: the segmenter had to be built audio-first because
-    /// video hadn't resolved (or vice versa), so by the time
-    /// `add_track(video)` runs, nothing has cut yet, hence it's safe. Every
-    /// other case (anchor already video, new track isn't video, or anything
-    /// has already been buffered/cut) keeps the existing anchor unchanged
-    /// and simply adds the track for muxing.
+    /// The anchor (the track whose access points cut the segments, normally
+    /// "first video, else first track": `choose_anchor`) stays the one it is
+    /// while it is a video track. Without a video track the new one takes over
+    /// when it is video: at once while nothing is cut or buffered, else with
+    /// its first random-access point, which closes the open segment. What the
+    /// new track delivers before that point is dropped, and until then the
+    /// segments are cut on the anchor there is.
+    ///
+    /// # Where the track starts
+    ///
+    /// A track that joins others that already play starts as far from them as
+    /// in the source.
     ///
     /// # PMT version and discontinuity
     ///
@@ -1042,10 +1407,23 @@ impl StreamingTsHlsSegmenter {
     /// [`Error::DuplicateTrack`] if `spec.track_id` collides with an existing
     /// track.
     pub fn add_track(&mut self, spec: TrackSpec) -> Result<()> {
-        if self.tracks.iter().any(|t| t.spec.track_id == spec.track_id) {
+        let known = |t: &StreamTrackState| t.spec.track_id == spec.track_id;
+        if self.tracks.iter().any(|t| known(t) && !t.gone) {
             return Err(Error::DuplicateTrack {
                 track: spec.track_id,
             });
+        }
+        let codec = |spec: &TrackSpec| core::mem::discriminant(&spec.config);
+        let is_back = |t: &StreamTrackState| known(t) && codec(&t.spec) == codec(&spec);
+        if let Some(back) = self.tracks.iter().position(is_back) {
+            return self.bring_back(back, spec);
+        }
+        let policy = self.hls_state.pid_policy;
+        let takes_over = |t: &StreamTrackState| t.gone && is_same_stream(&t.spec, &spec, policy);
+        if let Some(gone) = self.tracks.iter().position(takes_over)
+            && !spec.config.is_video()
+        {
+            return self.bring_back(gone, spec);
         }
 
         let nothing_cut_or_buffered =
@@ -1054,19 +1432,25 @@ impl StreamingTsHlsSegmenter {
         let new_is_video = spec.config.is_video();
 
         let new_index = self.tracks.len();
-        self.tracks.push(StreamTrackState {
-            started: false,
-            spec,
-            pending: PendingBuf::new(),
-            base_decode: 0,
-            flush_clock: MediaClock::new(),
-        });
+        let anchor_gone = self.tracks[self.anchor].gone;
+        let changes = self.tracks.iter().any(|t| t.gone);
+        let mut track = StreamTrackState::new(spec);
+        track.joins = self.tracks.iter().any(|t| t.started);
+        track.needs_rap = track.joins && new_is_video && (anchor_gone || !current_anchor_is_video);
+        track.waits = track.needs_rap || (track.joins && changes);
+        let waits = track.waits;
+        self.tracks.push(track);
 
-        if self.total_segments > 0 {
+        if !waits {
+            self.hls_state.succeed(&self.tracks[new_index].spec);
+        }
+        if waits && !new_is_video {
+            self.break_at_next_segment();
+        } else if !waits && self.total_segments > 0 {
             self.mark_open_segment();
         }
 
-        if nothing_cut_or_buffered && new_is_video && !current_anchor_is_video {
+        if nothing_cut_or_buffered && new_is_video && !current_anchor_is_video && !waits {
             self.anchor = new_index;
             self.target_ticks =
                 target_ticks_for(self.target, self.tracks[self.anchor].spec.timescale.get());
@@ -1075,13 +1459,102 @@ impl StreamingTsHlsSegmenter {
         Ok(())
     }
 
+    /// The tracks the source has, in announcement order.
+    pub fn tracks(&self) -> impl Iterator<Item = &TrackSpec> {
+        self.tracks.iter().filter(|t| !t.gone).map(|t| &t.spec)
+    }
+
+    /// Whether a video track that joined has yet to deliver the random-access
+    /// point it starts with.
+    pub fn awaits_video(&self) -> bool {
+        self.tracks.iter().any(|t| t.needs_rap)
+    }
+
+    /// The source no longer has the track: what it delivered goes out with the
+    /// open segment, and the next segment, marked discontinuous, no longer
+    /// carries it.
+    ///
+    /// When the track is the anchor, segments go on without it: on the audio,
+    /// until a video track announced with [`Self::add_track`] delivers its
+    /// first random-access point. That point closes the open segment and
+    /// opens the next one, so that a replaced video track is one
+    /// discontinuity.
+    ///
+    /// # Errors
+    /// [`Error::UnannouncedTrack`] when the segmenter has no such track.
+    pub fn remove_track(&mut self, track_id: TrackId) -> Result<()> {
+        let index = self
+            .tracks
+            .iter()
+            .position(|t| t.spec.track_id == track_id && !t.gone)
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if self.tracks[index].waits && index != self.anchor {
+            self.drop_track(index);
+            return Ok(());
+        }
+        self.tracks[index].gone = true;
+        self.tracks[index].needs_rap = false;
+        if index != self.anchor {
+            return Ok(());
+        }
+        let stays = |t: &StreamTrackState| {
+            !t.gone && !t.waits && t.started && is_anchor_capable(&t.spec.config)
+        };
+        let next = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| stays(t) && !t.spec.config.is_video())
+            .min_by_key(|(index, t)| (MediaPreference::of(&t.spec.config), *index));
+        if let Some((next, track)) = next {
+            self.anchor_pending_dur = if self.deferred_cut.is_some() {
+                0
+            } else {
+                track.pending_ticks()
+            };
+            self.lead(next);
+        }
+        Ok(())
+    }
+
+    /// A track that is gone goes on as `spec`: the same one again, or one that
+    /// carries the same stream under another id.
+    fn bring_back(&mut self, index: usize, spec: TrackSpec) -> Result<()> {
+        let track = &mut self.tracks[index];
+        track.gone = false;
+        track.joins = track.started;
+        track.needs_rap = track.started && spec.config.is_video();
+        let replaced = core::mem::replace(&mut track.spec.track_id, spec.track_id);
+        if replaced != spec.track_id {
+            self.hls_state.rename(replaced, spec.track_id);
+        }
+        let started = track.started;
+        let video_changes = |t: &StreamTrackState| t.needs_rap || t.is_closing_video();
+        if started && !self.tracks.iter().any(video_changes) {
+            self.break_at_next_segment();
+        }
+        self.update_track(spec).map(|_| ())
+    }
+
+    /// Close the open segment at the anchor's next random-access point and
+    /// mark the one after it.
+    fn break_at_next_segment(&mut self) {
+        if !self.tracks[self.anchor].pending.is_empty() {
+            self.break_at_rap = true;
+        } else if self.total_segments > 0 {
+            self.pending_discontinuity = true;
+        }
+    }
+
     /// Update an existing track's spec mid-stream (issue #1425; RFC 8216
     /// section 4.3.4.3, Apple HLS Authoring Spec 2.11 / 8.14).
     ///
     /// Arms a discontinuity only when audio `sample_rate`, `channel_count` or
     /// the AAC AudioSpecificConfig bytes change, or the video `timescale` or
     /// `display` changes. SPS or bitrate-only changes do not. The stored spec
-    /// is always refreshed.
+    /// is always refreshed. Another codec is another track under the same id:
+    /// the open segment takes the rest of the old one, and the next carries the
+    /// new one ([`Self::remove_track`], [`Self::add_track`]).
     ///
     /// An unknown `track_id` returns [`UpdateTrackOutcome::Unknown`]; use
     /// [`Self::add_track`] for a new track.
@@ -1089,12 +1562,18 @@ impl StreamingTsHlsSegmenter {
         let Some(idx) = self
             .tracks
             .iter()
-            .position(|t| t.spec.track_id == spec.track_id)
+            .position(|t| t.spec.track_id == spec.track_id && !t.gone)
         else {
             return Ok(UpdateTrackOutcome::Unknown);
         };
 
         let old = &self.tracks[idx].spec;
+        let codec = |spec: &TrackSpec| core::mem::discriminant(&spec.config);
+        if self.tracks[idx].started && codec(old) != codec(&spec) {
+            self.remove_track(spec.track_id)?;
+            self.add_track(spec)?;
+            return Ok(UpdateTrackOutcome::Changed);
+        }
 
         let discontinuity = old.timescale != spec.timescale
             || old.display != spec.display
@@ -1180,14 +1659,18 @@ impl StreamingTsHlsSegmenter {
 
     fn cut_segment_with(&mut self, final_cut: bool, deferred: Option<DeferredCut>) -> Result<()> {
         let closed_anchor_dur = deferred.map_or(self.anchor_pending_dur, |d| d.closed_anchor_dur);
-        let anchor = self.anchor;
+        let anchor = deferred.map_or(self.anchor, |d| d.anchor);
+        let opens = deferred.and_then(|d| d.opens);
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let origin_secs = self.origin_secs.unwrap_or(0.0);
         // The new segment's start time = this track's cumulative decode time
         // so far (already-flushed ticks + the pending anchor buffer) — the
         // The segment's start time: cumulative decode ticks so far.
         let next_start_ticks = self.tracks[anchor].base_decode + closed_anchor_dur;
-        let next_start_secs = next_start_ticks as f64 / anchor_scale as f64;
+        let next_start_secs = match deferred {
+            Some(cut) if opens.is_some() => cut.next_start_secs,
+            _ => next_start_ticks as f64 / anchor_scale as f64,
+        };
 
         // Per-track split point: everything pending for the anchor (and for
         // every track on the final cut); time-partitioned for non-anchor
@@ -1197,39 +1680,25 @@ impl StreamingTsHlsSegmenter {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                if final_cut {
+                if t.waits {
+                    return 0;
+                }
+                if final_cut || t.gone {
                     return t.pending.len();
                 }
-                if i == anchor {
+                if i == anchor && opens.is_none() {
                     return deferred.map_or(t.pending.len(), |d| d.anchor_split);
                 }
-                let scale = t.spec.timescale;
-                let mut acc = t.base_decode;
-                // `MediaClock`/`placement_secs` place a given sample —
-                // including a timestamped, duration-less section sample — by
-                // its own decode time.
-                let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-                for (j, s) in t.pending.iter().enumerate() {
-                    let start_secs = placement_secs(s, acc, scale, origin_secs);
-                    if start_secs >= next_start_secs {
-                        return j;
-                    }
-                    acc += clock.tick(s);
-                }
-                t.pending.len()
+                t.before(next_start_secs, origin_secs).0
             })
             .collect();
 
         // The mux reads each track's spec for PID/stream_type planning; the
         // samples are passed separately as borrowed slices below.
-        let mux_specs: Vec<TrackSpec> = self.tracks.iter().map(|t| t.spec.clone()).collect();
-        let sample_slices: Vec<&[Sample]> = self
-            .tracks
-            .iter()
-            .zip(&split_at)
-            .map(|(t, &n)| &t.pending[..n])
-            .collect();
-        let base_dts: Vec<u64> = self.tracks.iter().map(|t| t.base_decode).collect();
+        let carried = || self.tracks.iter().zip(&split_at).filter(|(t, _)| !t.waits);
+        let mux_specs: Vec<TrackSpec> = carried().map(|(t, _)| t.spec.clone()).collect();
+        let sample_slices: Vec<&[Sample]> = carried().map(|(t, &n)| &t.pending[..n]).collect();
+        let base_dts: Vec<u64> = carried().map(|(t, _)| t.base_decode).collect();
         let (bytes, breaks) = mux_tracks_at_continuing(
             &mux_specs,
             &sample_slices,
@@ -1281,14 +1750,17 @@ impl StreamingTsHlsSegmenter {
         }
         if deferred.is_none() {
             self.anchor_pending_dur = 0;
+        } else if self.anchor != anchor {
+            self.anchor_pending_dur = self.tracks[self.anchor].pending_ticks();
         }
 
+        let led_by_ticks = self.tracks[anchor].ticks(core::mem::take(&mut self.led_by_secs));
         let spans: Vec<(MediaPreference, u64)> = self
             .tracks
             .iter()
             .map(|t| {
                 let span = if t.spec.track_id == self.tracks[anchor].spec.track_id {
-                    closed_anchor_dur
+                    closed_anchor_dur + led_by_ticks
                 } else {
                     parts
                         .iter()
@@ -1339,6 +1811,7 @@ impl StreamingTsHlsSegmenter {
             independent: true,
             discontinuous,
         };
+        self.pending_discontinuity |= self.settle_tracks(opens);
         self.ready
             .push_back(MuxOutput::Segment(Box::new(SegmentOut {
                 bytes: bytes.into(),
@@ -1367,15 +1840,16 @@ impl Stage for StreamingTsHlsSegmenter {
         match input {
             MuxInput::Track(spec) => {
                 let spec = *spec;
-                if self.tracks.iter().any(|t| t.spec.track_id == spec.track_id) {
+                if self.tracks().any(|t| t.track_id == spec.track_id) {
                     self.update_track(spec).map(|_| ())
                 } else {
                     self.add_track(spec)
                 }
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
+            MuxInput::TrackRemoved { track } => self.remove_track(track),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
             MuxInput::Discontinuity { track } => {
+                self.leave_timeline();
                 if core::mem::take(&mut self.marked_midway) {
                     self.pending_discontinuity = false;
                 }

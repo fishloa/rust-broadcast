@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StreamingTsHlsSegmenter` states for the segment that ends a removed video track at least the media that is in it, also when the new track is placed before the end of the old one (#5265).
+- `StreamingTsHlsSegmenter` closes no segment without a sample any more: when a sample is refused right after a break, when video joins at the first audio held, or at a flush before a new track has joined (#5265).
+- `StreamingTsHlsSegmenter` goes on when its video track is replaced (#5265). It kept the removed track as the one that cuts, so no further segment came. The old video and the audio up to the first random-access point of the new video close one segment and the next is marked discontinuous; the audio leads while there is no video. A track that is gone leaves the PMT, its PID goes to the next track of its codec, and the other PIDs and all continuity counters go on.
+- An audio track that `StreamingTsHlsSegmenter` was given with `add_track` while others play starts beside them. It started at the beginning of the timeline, as far behind the video as the stream had run (#5265).
+- `StreamingTsHlsSegmenter` takes another codec under the same track id for another track (#5265): the open segment closes with the old codec, and the next one, marked discontinuous, has the new one. The open segment's PMT named the new codec over the old media, and the audio was up to a second out of step from then on.
 - Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
 - The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
 - The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
@@ -35,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `StreamingTsHlsSegmenter::remove_track`, `tracks`, `awaits_video` and `leave_timeline`; its stage takes `MuxInput::TrackRemoved` instead of refusing it (#5265).
 - `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later; `LlHlsSegmenter::follower_offset`: how far a rendition that follows another segmenter is served from its place; `StreamingTsHlsSegmenter::open_sequence`: the number of the segment being filled (#5260).
 - AV1 HDR10 static metadata and HDR10+ presence travel through the same places as H.265's: the `mdcv` / `clli` metadata OBUs of the `av1C` `configOBUs` and of the first sample fill `TrackSpec::hdr` and the `mdcv` / `clli` boxes of an `av01` sample entry (MP4 demux and the init-segment writer), `hdr10plus` is read from the first sample's metadata OBUs, the AV1 sequence header's `color_config()` fills the track's display colour (so HLS `VIDEO-RANGE` is derived as for H.265), and DASH / HLS announce HDR10+ (`SMPTE2094-40` / `cdm4`) for an AV1 track as for an HEVC one. A `mdcv` written from AV1 puts the primaries in the `mdcv` order of green, blue, red (AV1 is red, green, blue) (#5283).
 - The `transmux` command encrypts: `--encrypt cenc|cbcs` with the one key of `--key`, `--key-file` or `--key-env`, through `CencEncryptStage`, to CMAF, HLS, LL-HLS and DASH; any other output is refused with a typed error before anything is written, and an unreadable key source names the source, never the key. `--decrypt` takes keys from the same three sources. The IV is drawn from the operating system (`getrandom`, behind `cli`) (#5277).

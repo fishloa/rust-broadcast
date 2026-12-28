@@ -8,6 +8,7 @@ mod dashif_ingest_quiet;
 mod docs_claims;
 mod dovi_route;
 mod emsg_mp4box;
+mod emsg_timeline;
 #[cfg(all(feature = "whip", feature = "whep", test))]
 mod error_variants;
 mod example_configs;
