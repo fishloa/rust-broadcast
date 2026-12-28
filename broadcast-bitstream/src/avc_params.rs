@@ -58,6 +58,8 @@ const COLOUR_PRIMARIES_BITS: usize = 8;
 const CONSTRAINT_SET_FLAGS_BITS: usize = 8;
 const CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const CPB_SIZE_SCALE_BITS: usize = 4;
+/// Largest `cpb_cnt_minus1` of `hrd_parameters()` (ITU-T H.264 §E.2.2: 0..=31).
+const HRD_CPB_CNT_MINUS1_MAX: u32 = 31;
 const DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const LEVEL_IDC_BITS: usize = 8;
@@ -383,11 +385,10 @@ impl AvcSequenceParameterSet {
                         out.vui = Some(vui);
                         out.vui_complete = true;
                     }
-                    Err(Error::BufferTooShort(_)) => {
+                    Err(_) => {
                         r.seek(start);
                         out.vui = Some(AvcVui::parse_reader_tolerant(r));
                     }
-                    Err(other) => return Err(other),
                 }
             } else {
                 out.vui = Some(AvcVui::parse_reader(r)?);
@@ -628,8 +629,16 @@ fn write_scaling_list(w: &mut RbspWriter, list: &AvcScalingList, size: usize) ->
 
 impl AvcHrd {
     fn parse_reader(r: &mut BitReader) -> Result<Self> {
+        let cpb_cnt_minus1 = read_ue_u32(r, "cpb_cnt_minus1")?;
+        if cpb_cnt_minus1 > HRD_CPB_CNT_MINUS1_MAX {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "cpb_cnt_minus1",
+                u64::from(cpb_cnt_minus1),
+                "out of range 0..=31 (H.264 §E.2.2)",
+            )));
+        }
         let mut out = Self {
-            cpb_cnt_minus1: read_ue_u32(r, "cpb_cnt_minus1")?,
+            cpb_cnt_minus1,
             bit_rate_scale: r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8,
             cpb_size_scale: r.read_bits(CPB_SIZE_SCALE_BITS, "cpb_size_scale")? as u8,
             ..Self::default()
@@ -734,77 +743,188 @@ impl AvcVui {
             }
             Ok(())
         };
-        next(r)?;
-        out.aspect_ratio_info_present_flag = r.read_flag("aspect_ratio_info_present_flag")?;
-        if out.aspect_ratio_info_present_flag {
-            out.aspect_ratio_idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
-            if out.aspect_ratio_idc == EXTENDED_SAR_IDC {
-                out.sar_width = r.read_bits(SAR_WIDTH_BITS, "sar_width")? as u16;
-                out.sar_height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
-            }
-        }
-        next(r)?;
-        out.overscan_info_present_flag = r.read_flag("overscan_info_present_flag")?;
-        if out.overscan_info_present_flag {
-            out.overscan_appropriate_flag = r.read_flag("overscan_appropriate_flag")?;
-        }
-        next(r)?;
-        out.video_signal_type_present_flag = r.read_flag("video_signal_type_present_flag")?;
-        if out.video_signal_type_present_flag {
-            out.video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-            out.video_full_range_flag = r.read_flag("video_full_range_flag")?;
-            out.colour_description_present_flag = r.read_flag("colour_description_present_flag")?;
-            if out.colour_description_present_flag {
-                out.colour_primaries =
-                    r.read_bits(COLOUR_PRIMARIES_BITS, "colour_primaries")? as u8;
-                out.transfer_characteristics =
-                    r.read_bits(TRANSFER_CHARACTERISTICS_BITS, "transfer_characteristics")? as u8;
-                out.matrix_coefficients =
-                    r.read_bits(MATRIX_COEFFICIENTS_BITS, "matrix_coefficients")? as u8;
-            }
-        }
-        next(r)?;
-        out.chroma_loc_info_present_flag = r.read_flag("chroma_loc_info_present_flag")?;
-        if out.chroma_loc_info_present_flag {
-            out.chroma_sample_loc_type_top_field =
-                read_ue_u32(r, "chroma_sample_loc_type_top_field")?;
-            out.chroma_sample_loc_type_bottom_field =
-                read_ue_u32(r, "chroma_sample_loc_type_bottom_field")?;
-        }
-        next(r)?;
-        out.timing_info_present_flag = r.read_flag("timing_info_present_flag")?;
-        if out.timing_info_present_flag {
-            out.num_units_in_tick =
-                r.read_bits(NUM_UNITS_IN_TICK_BITS, "num_units_in_tick")? as u32;
-            out.time_scale = r.read_bits(TIME_SCALE_BITS, "time_scale")? as u32;
-            out.fixed_frame_rate_flag = r.read_flag("fixed_frame_rate_flag")?;
-        }
-        next(r)?;
-        if r.read_flag("nal_hrd_parameters_present_flag")? {
-            out.nal_hrd_parameters = Some(AvcHrd::parse_reader(r)?);
-        }
-        next(r)?;
-        if r.read_flag("vcl_hrd_parameters_present_flag")? {
-            out.vcl_hrd_parameters = Some(AvcHrd::parse_reader(r)?);
-        }
-        if out.nal_hrd_parameters.is_some() || out.vcl_hrd_parameters.is_some() {
+        let aspect = (|| -> Result<bool> {
             next(r)?;
-            out.low_delay_hrd_flag = r.read_flag("low_delay_hrd_flag")?;
+            let flag = r.read_flag("aspect_ratio_info_present_flag")?;
+            let mut idc = 0u8;
+            let mut width = 0u16;
+            let mut height = 0u16;
+            if flag {
+                idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
+                if idc == EXTENDED_SAR_IDC {
+                    width = r.read_bits(SAR_WIDTH_BITS, "sar_width")? as u16;
+                    height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
+                }
+            }
+            out.aspect_ratio_info_present_flag = flag;
+            out.aspect_ratio_idc = idc;
+            out.sar_width = width;
+            out.sar_height = height;
+            Ok(true)
+        })();
+        if aspect.is_err() && tolerant {
+            return Ok(());
         }
-        next(r)?;
-        out.pic_struct_present_flag = r.read_flag("pic_struct_present_flag")?;
-        next(r)?;
-        out.bitstream_restriction_flag = r.read_flag("bitstream_restriction_flag")?;
-        if out.bitstream_restriction_flag {
-            out.motion_vectors_over_pic_boundaries_flag =
-                r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
-            out.max_bytes_per_pic_denom = read_ue_u32(r, "max_bytes_per_pic_denom")?;
-            out.max_bits_per_mb_denom = read_ue_u32(r, "max_bits_per_mb_denom")?;
-            out.log2_max_mv_length_horizontal = read_ue_u32(r, "log2_max_mv_length_horizontal")?;
-            out.log2_max_mv_length_vertical = read_ue_u32(r, "log2_max_mv_length_vertical")?;
-            out.max_num_reorder_frames = read_ue_u32(r, "max_num_reorder_frames")?;
-            out.max_dec_frame_buffering = read_ue_u32(r, "max_dec_frame_buffering")?;
+        aspect?;
+        let overscan = (|| -> Result<()> {
+            next(r)?;
+            let flag = r.read_flag("overscan_info_present_flag")?;
+            let value = if flag {
+                r.read_flag("overscan_appropriate_flag")?
+            } else {
+                false
+            };
+            out.overscan_info_present_flag = flag;
+            out.overscan_appropriate_flag = value;
+            Ok(())
+        })();
+        if overscan.is_err() && tolerant {
+            return Ok(());
         }
+        overscan?;
+        let video_signal = (|| -> Result<()> {
+            next(r)?;
+            let flag = r.read_flag("video_signal_type_present_flag")?;
+            let mut video_format = 0u8;
+            let mut full_range = false;
+            let mut colour_flag = false;
+            let mut primaries = 0u8;
+            let mut transfer = 0u8;
+            let mut matrix = 0u8;
+            if flag {
+                video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
+                full_range = r.read_flag("video_full_range_flag")?;
+                colour_flag = r.read_flag("colour_description_present_flag")?;
+                if colour_flag {
+                    primaries = r.read_bits(COLOUR_PRIMARIES_BITS, "colour_primaries")? as u8;
+                    transfer = r
+                        .read_bits(TRANSFER_CHARACTERISTICS_BITS, "transfer_characteristics")?
+                        as u8;
+                    matrix = r.read_bits(MATRIX_COEFFICIENTS_BITS, "matrix_coefficients")? as u8;
+                }
+            }
+            out.video_signal_type_present_flag = flag;
+            out.video_format = video_format;
+            out.video_full_range_flag = full_range;
+            out.colour_description_present_flag = colour_flag;
+            out.colour_primaries = primaries;
+            out.transfer_characteristics = transfer;
+            out.matrix_coefficients = matrix;
+            Ok(())
+        })();
+        if video_signal.is_err() && tolerant {
+            return Ok(());
+        }
+        video_signal?;
+        let chroma_loc = (|| -> Result<()> {
+            next(r)?;
+            let flag = r.read_flag("chroma_loc_info_present_flag")?;
+            let mut top = 0u32;
+            let mut bottom = 0u32;
+            if flag {
+                top = read_ue_u32(r, "chroma_sample_loc_type_top_field")?;
+                bottom = read_ue_u32(r, "chroma_sample_loc_type_bottom_field")?;
+            }
+            out.chroma_loc_info_present_flag = flag;
+            out.chroma_sample_loc_type_top_field = top;
+            out.chroma_sample_loc_type_bottom_field = bottom;
+            Ok(())
+        })();
+        if chroma_loc.is_err() && tolerant {
+            return Ok(());
+        }
+        chroma_loc?;
+        let timing = (|| -> Result<()> {
+            next(r)?;
+            let flag = r.read_flag("timing_info_present_flag")?;
+            let mut num_units = 0u32;
+            let mut time_scale = 0u32;
+            let mut fixed = false;
+            if flag {
+                num_units = r.read_bits(NUM_UNITS_IN_TICK_BITS, "num_units_in_tick")? as u32;
+                time_scale = r.read_bits(TIME_SCALE_BITS, "time_scale")? as u32;
+                fixed = r.read_flag("fixed_frame_rate_flag")?;
+            }
+            out.timing_info_present_flag = flag;
+            out.num_units_in_tick = num_units;
+            out.time_scale = time_scale;
+            out.fixed_frame_rate_flag = fixed;
+            Ok(())
+        })();
+        if timing.is_err() && tolerant {
+            return Ok(());
+        }
+        timing?;
+        let hrd = (|| -> Result<()> {
+            next(r)?;
+            let nal = if r.read_flag("nal_hrd_parameters_present_flag")? {
+                Some(AvcHrd::parse_reader(r)?)
+            } else {
+                None
+            };
+            next(r)?;
+            let vcl = if r.read_flag("vcl_hrd_parameters_present_flag")? {
+                Some(AvcHrd::parse_reader(r)?)
+            } else {
+                None
+            };
+            let low_delay = if nal.is_some() || vcl.is_some() {
+                next(r)?;
+                r.read_flag("low_delay_hrd_flag")?
+            } else {
+                false
+            };
+            out.nal_hrd_parameters = nal;
+            out.vcl_hrd_parameters = vcl;
+            out.low_delay_hrd_flag = low_delay;
+            Ok(())
+        })();
+        if hrd.is_err() && tolerant {
+            return Ok(());
+        }
+        hrd?;
+        let pic_struct = (|| -> Result<()> {
+            next(r)?;
+            out.pic_struct_present_flag = r.read_flag("pic_struct_present_flag")?;
+            Ok(())
+        })();
+        if pic_struct.is_err() && tolerant {
+            return Ok(());
+        }
+        pic_struct?;
+        let restriction = (|| -> Result<()> {
+            next(r)?;
+            let flag = r.read_flag("bitstream_restriction_flag")?;
+            let mut mv_over = false;
+            let mut max_bytes = 0u32;
+            let mut max_bits = 0u32;
+            let mut mv_h = 0u32;
+            let mut mv_v = 0u32;
+            let mut reorder = 0u32;
+            let mut buffering = 0u32;
+            if flag {
+                mv_over = r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
+                max_bytes = read_ue_u32(r, "max_bytes_per_pic_denom")?;
+                max_bits = read_ue_u32(r, "max_bits_per_mb_denom")?;
+                mv_h = read_ue_u32(r, "log2_max_mv_length_horizontal")?;
+                mv_v = read_ue_u32(r, "log2_max_mv_length_vertical")?;
+                reorder = read_ue_u32(r, "max_num_reorder_frames")?;
+                buffering = read_ue_u32(r, "max_dec_frame_buffering")?;
+            }
+            out.bitstream_restriction_flag = flag;
+            out.motion_vectors_over_pic_boundaries_flag = mv_over;
+            out.max_bytes_per_pic_denom = max_bytes;
+            out.max_bits_per_mb_denom = max_bits;
+            out.log2_max_mv_length_horizontal = mv_h;
+            out.log2_max_mv_length_vertical = mv_v;
+            out.max_num_reorder_frames = reorder;
+            out.max_dec_frame_buffering = buffering;
+            Ok(())
+        })();
+        if restriction.is_err() && tolerant {
+            return Ok(());
+        }
+        restriction?;
         Ok(())
     }
 
