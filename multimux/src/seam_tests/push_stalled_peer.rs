@@ -151,10 +151,6 @@ impl PeerSeen {
     }
 }
 
-/// One peer connection's write side: the protocol side puts handshake
-/// replies, and the media the push sends, into `out` in order; the peer's
-/// output task is the only writer of the socket.
-
 /// Writes one peer connection's protocol replies in order, the socket's only
 /// writer: the reader task sends replies here instead of writing itself.
 async fn write_peer_output(
@@ -169,15 +165,13 @@ async fn write_peer_output(
 }
 
 /// Serves one RTMP peer: the real `RtmpSession` answers the handshake and
-/// spells out the protocol messages; [`write_peer_output`] is the socket's
-/// only writer. While the peer reads, every media message (`Video`/`Audio`)
-/// goes to the output channel whole. While the peer does not read, the
-/// reader leaves the socket alone (the push's bytes fill the kernel's
-/// buffers, its writes block, and its write bound `PUSH_FLUSH_TIMEOUT` ends
-/// the connection) and the socket's bytes go to a `ChunkAssembler` that keeps
-/// the chunk-stream state a pause would otherwise lose; when the peer reads
-/// again, whatever the assembler completed goes out in order, ahead of new
-/// media.
+/// spells out the protocol messages, its replies written by
+/// [`write_peer_output`], the socket's only writer. While the peer reads,
+/// every message received is parsed and counted. While the peer does not
+/// read, the reader leaves the socket alone (the push's bytes fill the
+/// kernel's buffers, its writes block, and its write bound `PUSH_FLUSH_TIMEOUT`
+/// ends the connection); the session keeps its chunk-stream state, so the
+/// bytes read after the resume continue where the pause left off.
 async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
     let (mut reader, writer) = tokio::io::split(sock);
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
