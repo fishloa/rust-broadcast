@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `Trunk::segment`: one closed segment by its sequence number, as the bounded segment log holds it — its bytes and its `timeline_position` — or `None` once it has rolled off the log (#5314).
+- `ProgramSegmenter` reports each segment's start on the source's 90 kHz clock as its earliest presentation time, the lowest PTS among the leading track's samples (previously the anchor's PTS plus the decode time elapsed, which for reordered pictures is not a picture's presentation time); with B-frames the served event time and the segment attribution were a composition offset off (#5314).
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
 - `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
