@@ -204,6 +204,7 @@ fn a_disconnected_connection_tells_once_and_closes_last() {
     let mut client = client();
     client.on_connected(now).unwrap();
     client.on_closed(now);
+    assert!(client.poll(now).is_none(), "Close waits for the event to be read");
     let mut out = Vec::new();
     let mut events = Vec::new();
     let closed = drain(&mut client, now, &mut out, &mut events);
