@@ -35,9 +35,6 @@ test-alloc = { path = "../test-alloc" }
 # core takes plain tick counts, never SCTE-35/emsg wire types.
 scte35-splice = { path = "../scte35-splice", version = "9.2.0",   default-features = false }
 isobmff       = { path = "../isobmff",       version = "0.2.2", default-features = false }
-# Cue emission for the model test: the cue lists a live origin hands this crate are
-# produced by `playout-runtime`; test-only, the core still depends on neither.
-playout-runtime = { path = "../playout-runtime", version = "0.10.0" }
 
 [features]
 default = ["std"]
