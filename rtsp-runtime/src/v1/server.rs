@@ -174,7 +174,8 @@ impl Server {
                 Step::Need => return true,
                 Step::Blank(len) => {
                     self.backlog.advance(len);
-                    len
+                    self.offset = self.offset.saturating_add(len as u64);
+                    continue;
                 }
                 Step::Junk { len } => {
                     let range = ByteRange::new(self.offset, len as u64);
@@ -183,7 +184,8 @@ impl Server {
                             .with_byte_range(range),
                     )));
                     self.backlog.advance(len);
-                    len
+                    self.offset = self.offset.saturating_add(len as u64);
+                    continue;
                 }
                 Step::Media {
                     frame,

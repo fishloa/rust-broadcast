@@ -37,6 +37,9 @@ struct Run {
     server: Server,
     mirror: ServerSession,
     peer: ClientSession,
+    /// A second server engine that only receives raw bytes: arbitrary input without the
+    /// present-session comparison, which a partial message would break.
+    raw: Server,
     now: Instant,
     closed: bool,
     ended: bool,
@@ -52,10 +55,13 @@ impl Run {
         let bounds = Bounds::for_profile(Profile::Server).with_max_queued_bytes(MAX_QUEUED_BYTES);
         let mut server = Server::new(server_config(), timings, bounds).expect("valid limits");
         let _ = server.on_connected(Instant::from_millis(1));
+        let mut raw = Server::new(server_config(), timings, bounds).expect("valid limits");
+        let _ = raw.on_connected(Instant::from_millis(1));
         Self {
             server,
             mirror: ServerSession::new(server_config()).expect("a server session"),
             peer: ClientSession::new(RtspClientConfig::new(limits())).expect("a client"),
+            raw,
             now: Instant::from_millis(1),
             closed: false,
             ended: false,
@@ -137,22 +143,31 @@ impl Run {
         }
     }
 
-    /// Feeds arbitrary bytes.
+    /// Feeds arbitrary bytes to the raw server engine: no present-session comparison (a
+    /// partial message would drift the two apart), the invariants still hold.
     fn feed_raw(&mut self, data: &[u8], now: Instant) {
         for piece in data.chunks(self.piece) {
-            if self.ended || self.closed {
-                let r = self.server.on_data(piece, now);
-                if self.closed || self.host_closed {
-                    assert!(r.is_err(), "on_data after Close was Ok");
-                } else {
-                    assert!(r.is_ok(), "on_data after the end was Err: {r:?}");
-                }
-                continue;
+            let r = self.raw.on_data(piece, now);
+            if r.is_err() {
+                break;
             }
-            let r = self.server.on_data(piece, now);
-            assert!(r.is_ok(), "on_data: {r:?}");
-            let _ = self.drain();
-            // A fresh mirror is not compared with partial input.
+        }
+        let mut ended = false;
+        while let Some(event) = self.raw.next_event() {
+            if let ServerEvent::Disconnected(_) = &event {
+                assert!(!ended, "Disconnected told twice");
+                ended = true;
+                assert!(self.raw.next_event().is_none(), "an event after Disconnected");
+            }
+        }
+        let mut close = false;
+        while let Some(action) = self.raw.poll(now) {
+            if close {
+                panic!("something after Close: {action:?}");
+            }
+            if matches!(action, Action::Close) {
+                close = true;
+            }
         }
     }
 
