@@ -4066,6 +4066,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-hls",
  "isobmff",
+ "playout-runtime",
  "scte35-splice",
  "serde",
  "test-alloc",
