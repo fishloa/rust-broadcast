@@ -828,3 +828,121 @@ fn another_codec_under_the_same_id_is_one_discontinuity() {
         assert!((audio - video).abs() <= 60, "{audio} {video}");
     }
 }
+
+/// The case that the fuzz target `transmux_segmenters` met: a removal is taken once, ends the
+/// track, and leaves the other one alone. All that came before it is in the output.
+#[test]
+fn a_removed_track_is_gone_until_it_is_announced_again() {
+    let (video, audio) = main_sources();
+    for (gone, stays) in [(&video, &audio), (&audio, &video)] {
+        let specs = vec![video.spec.clone(), audio.spec.clone()];
+        let mut seg = segmenter(specs, SegmentCutPolicy::AnyRap);
+        let mut played = video.play(0, 5_000);
+        played.extend(audio.play(0, 5_000));
+        let count = |events: &[Event], id: TrackId| {
+            let of_track = |e: &&Event| matches!(e, Event::Sample(_, track, _) if *track == id);
+            events.iter().filter(of_track).count()
+        };
+        let fed = [&video, &audio].map(|s| count(&played, s.spec.track_id));
+        let mut out = run(&mut seg, played);
+
+        let id = gone.spec.track_id;
+        let removal = || MuxInput::TrackRemoved { track: id };
+        Stage::feed(&mut seg, removal(), Instant::ZERO).expect("a removal");
+        let held: Vec<_> = seg.tracks().map(|t| t.track_id).collect();
+        assert_eq!(held, [stays.spec.track_id]);
+        let unannounced = |result: transmux::Result<()>| matches!(result, Err(transmux::Error::UnannouncedTrack { track, .. }) if track == id);
+        assert!(unannounced(Stage::feed(&mut seg, removal(), Instant::ZERO)));
+        let sample = gone.samples[0].clone();
+        let late = MuxInput::Sample { track: id, sample };
+        assert!(unannounced(Stage::feed(&mut seg, late, Instant::ZERO)));
+
+        finish(&mut seg);
+        out.extend(drain(&mut seg));
+        let got = [true, false].map(|video| all(&out, video).len());
+        assert_eq!(got, fed);
+
+        let mut seg = segmenter(vec![gone.spec.clone()], SegmentCutPolicy::AnyRap);
+        Stage::feed(&mut seg, removal(), Instant::ZERO).expect("a removal");
+        let back = MuxInput::Track(Box::new(gone.spec.clone()));
+        Stage::feed(&mut seg, back, Instant::ZERO).expect("the track again");
+        feed(&mut seg, id, gone.samples[0].clone());
+    }
+}
+
+/// Found by the fuzz target `transmux_segmenters`: video that starts with the first audio held, or
+/// before it, closed a segment without a sample.
+#[test]
+fn video_that_joins_at_the_first_audio_closes_no_empty_segment() {
+    let (video, audio) = main_sources();
+    for from in [0, 500] {
+        let mut events = vec![Event::Remove(-3, VIDEO)];
+        events.extend(audio.play(from, 6_000));
+        events.push(Event::Add(from + 30, Box::new(video.spec.clone())));
+        events.extend(late(video.play(0, 6_000), from + 40));
+        let specs = vec![video.spec.clone(), audio.spec.clone()];
+        let out = segment(specs, SegmentCutPolicy::AnyRap, events);
+        assert!(out.iter().all(|s| !s.tracks.is_empty()), "{from}");
+        let fed = |s: &Source, from| s.play(from, 6_000).len();
+        assert_eq!(all(&out, true).len(), fed(&video, 0), "{from}");
+        assert_eq!(all(&out, false).len(), fed(&audio, from), "{from}");
+    }
+}
+
+/// Found by the fuzz target `transmux_segmenters`: when only a track that has not joined yet holds
+/// samples at the end, there was a segment without a sample before its own.
+#[test]
+fn a_track_that_has_not_joined_at_the_end_is_in_one_marked_segment() {
+    let (video, audio) = main_sources();
+    let new = renamed(&audio, NEW_AUDIO);
+    let specs = vec![video.spec.clone(), audio.spec.clone()];
+    let mut seg = segmenter(specs, SegmentCutPolicy::AnyRap);
+    let mut events = video.play(0, 1_000);
+    events.extend(audio.play(0, 1_000));
+    let mut out = run(&mut seg, events);
+    Stage::feed(&mut seg, MuxInput::Flush, Instant::ZERO).expect("a flush");
+    let mut events = vec![
+        Event::Remove(1_000, VIDEO),
+        Event::Add(1_000, Box::new(new.spec.clone())),
+    ];
+    events.extend(new.play(1_000, 2_000));
+    out.extend(run(&mut seg, events));
+    finish(&mut seg);
+    out.extend(drain(&mut seg));
+    let samples = |s: &SegmentOut| s.tracks.iter().map(|t| t.samples).sum::<u32>();
+    assert!(out.iter().all(|s| samples(s) > 0));
+    assert_eq!(marks(&out), [out.len() - 1]);
+    let fed = audio.play(0, 1_000).len() + new.play(1_000, 2_000).len();
+    assert_eq!(all(&out, false).len(), fed);
+}
+
+/// Found by the fuzz target `transmux_segmenters`: after a break whose first sample is refused, the
+/// next break closed a segment without a sample.
+#[test]
+fn a_break_after_a_refused_sample_closes_no_empty_segment() {
+    let (_, audio) = main_sources();
+    let second = renamed(&audio, NEW_AUDIO);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio.spec.clone(), second.spec.clone()],
+        Duration::from_secs(2),
+        usize::MAX,
+        test_harness::collect::pending_limits_with_samples(1),
+        test_harness::limits::ts_hls_timings().with_catch_up_hold(Duration::from_secs(1)),
+    )
+    .expect("segmenter");
+    let mut give = |input| Stage::feed(&mut seg, input, Instant::ZERO).is_ok();
+    let sample = |source: &Source, index: usize| MuxInput::Sample {
+        track: source.spec.track_id,
+        sample: source.samples[index].clone(),
+    };
+    assert!(give(sample(&audio, 0)) && give(sample(&second, 0)));
+    for (index, taken) in [(1, false), (2, true)] {
+        let track = Some(audio.spec.track_id);
+        assert!(give(MuxInput::Discontinuity { track }));
+        assert_eq!(give(sample(&audio, index)), taken, "{index}");
+    }
+    finish(&mut seg);
+    let out = drain(&mut seg);
+    assert!(out.iter().all(|s| !s.tracks.is_empty()));
+    assert_eq!(marks(&out), [1]);
+}

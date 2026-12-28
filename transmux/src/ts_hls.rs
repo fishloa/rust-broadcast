@@ -1111,7 +1111,6 @@ impl StreamingTsHlsSegmenter {
         let opened = self.tracks[closing].secs(self.tracks[closing].base_decode);
         let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
         let fresh = self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
-        let closes = !fresh && self.tracks.iter().any(holds);
         let anchor = &self.tracks[closing];
         let closed_anchor_dur = anchor.ticks(at).saturating_sub(anchor.base_decode);
 
@@ -1120,6 +1119,9 @@ impl StreamingTsHlsSegmenter {
         if let Some(source) = source_secs(sample, self.tracks[idx].spec.timescale) {
             self.origin_secs = Some(source - at);
         }
+        let origin_secs = self.origin_secs.unwrap_or(0.0);
+        let ends_here = |t: &StreamTrackState| t.gone || t.before(at, origin_secs).0 > 0;
+        let closes = !fresh && self.tracks.iter().any(|t| holds(t) && ends_here(t));
         self.awaiting_idr = false;
         self.discontinuity_at_resync = false;
         self.break_at_rap = false;
@@ -1227,8 +1229,12 @@ impl StreamingTsHlsSegmenter {
     fn cut_or_defer(&mut self) -> Result<()> {
         let breaks = core::mem::take(&mut self.break_at_rap);
         self.complete_deferred()?;
-        self.break_at_rap = breaks;
         let anchor = self.anchor;
+        if self.tracks[anchor].pending.is_empty() {
+            self.pending_discontinuity |= breaks;
+            return Ok(());
+        }
+        self.break_at_rap = breaks;
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let next_start_ticks = self.tracks[anchor].base_decode + self.anchor_pending_dur;
         let next_start_secs = next_start_ticks as f64 / anchor_scale as f64;
@@ -1298,7 +1304,16 @@ impl StreamingTsHlsSegmenter {
     fn flush_inner(&mut self) -> Result<()> {
         self.complete_deferred()?;
         while self.tracks.iter().any(|t| !t.pending.is_empty()) {
-            self.cut_segment(true)?;
+            if self
+                .tracks
+                .iter()
+                .any(|t| !t.waits && !t.pending.is_empty())
+            {
+                self.cut_segment(true)?;
+            } else {
+                let changed = self.settle_tracks(None);
+                self.pending_discontinuity |= changed && self.total_segments > 0;
+            }
         }
         Ok(())
     }
@@ -1310,11 +1325,7 @@ impl StreamingTsHlsSegmenter {
     /// [`Self::playlist`] appends `#EXT-X-ENDLIST`.
     fn finish_inner(&mut self) -> Result<()> {
         self.finished = true;
-        self.complete_deferred()?;
-        while self.tracks.iter().any(|t| !t.pending.is_empty()) {
-            self.cut_segment(true)?;
-        }
-        Ok(())
+        self.flush_inner()
     }
 
     /// Mark the *next* segment cut as a media-timeline discontinuity
