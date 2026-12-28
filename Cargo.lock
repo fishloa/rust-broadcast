@@ -2832,7 +2832,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "playout-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "ssai-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

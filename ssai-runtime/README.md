@@ -15,7 +15,7 @@ real boundaries, and per-session HLS Interstitial playlist rendering. The
 
 ```toml
 [dependencies]
-ssai-runtime = "0.10"
+ssai-runtime = "0.11"
 ```
 
 ## What it does / what it does not

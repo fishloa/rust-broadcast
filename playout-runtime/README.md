@@ -15,7 +15,7 @@ The [crate-root guide](https://docs.rs/playout-runtime) has the quickstart, the
 
 ```toml
 [dependencies]
-playout-runtime = "0.10"
+playout-runtime = "0.11"
 ```
 
 ## What it does / what it does not
