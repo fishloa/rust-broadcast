@@ -451,13 +451,26 @@ where
         }
     }
 
-    /// The error of a send on a connection that ended: the engine's reason when it has one,
-    /// else an `UnexpectedEof` (the peer closed).
-    fn send_ended_error(&mut self) -> Error {
-        self.ended
-            .take()
-            .and_then(disconnect_error)
-            .unwrap_or_else(|| {
+    /// The error of a send on a connection that ended, from the reason it ended for. The reason
+    /// stays in `ended` for a read to report.
+    fn send_ended_error(&self) -> Error {
+        match self.ended.as_ref() {
+            Some(crate::v1::Disconnect::Timeout { what }) => Error::Timeout { what },
+            Some(crate::v1::Disconnect::SessionTimeout) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the server's RTSP session timed out",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Protocol(_)) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the connection ended on a protocol error",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Closed | crate::v1::Disconnect::Damage(_)) | None => {
                 io_err(
                     IoContext::Socket,
                     std::io::Error::new(
@@ -465,7 +478,8 @@ where
                         "peer closed connection",
                     ),
                 )
-            })
+            }
+        }
     }
 
     /// The error a request with no answer on a connection that closed is: the peer closed
