@@ -277,3 +277,24 @@ pub enum Output {
     /// `url`, create a second client via `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url, ..))`.
     Master(MasterSelection),
 }
+
+impl MasterSelection {
+    /// The variant that plays ([`Self::chosen`]), or `None` when the master declared none.
+    #[must_use]
+    pub fn chosen_variant(&self) -> Option<&VariantInfo> {
+        self.variants.get(self.chosen)
+    }
+
+    /// The audio renditions of the `AUDIO` group the chosen variant names, in playlist order: the
+    /// candidates an audio choice picks from.
+    #[must_use]
+    pub fn audio_candidates(&self) -> Vec<&RenditionInfo> {
+        let Some(group) = self.chosen_variant().and_then(|v| v.audio_group.as_deref()) else {
+            return Vec::new();
+        };
+        self.renditions
+            .iter()
+            .filter(|r| r.media_type == MediaType::Audio && r.group_id == group)
+            .collect()
+    }
+}

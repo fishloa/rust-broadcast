@@ -1096,11 +1096,22 @@ fn a_stale_digest_401_after_an_authenticated_request_is_replayed_once() {
     for _ in 0..6 {
         h.step();
     }
+    assert!(
+        has_event(&h, |e| matches!(e, Event::AuthRejected { .. })),
+        "a request that carried credentials and was refused again waits for new ones"
+    );
+    h.session
+        .set_credentials(Credentials::new("u", "p"), ts(h.now))
+        .unwrap();
+    h.collect();
+    for _ in 0..6 {
+        h.step();
+    }
     let sent: Vec<_> = h.requests_to(manifest_url());
     assert_eq!(
         sent.len(),
         4,
-        "the rejected challenge replayed, then the stale one replayed once"
+        "the rejected challenge, then the stale one replayed once"
     );
     assert!(sent[3].authorization().is_some());
 }
