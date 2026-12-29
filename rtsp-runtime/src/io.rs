@@ -451,6 +451,37 @@ where
         }
     }
 
+    /// The error of a send on a connection that ended, from the reason it ended for. The reason
+    /// stays in `ended` for a read to report.
+    fn send_ended_error(&self) -> Error {
+        match self.ended.as_ref() {
+            Some(crate::v1::Disconnect::Timeout { what }) => Error::Timeout { what },
+            Some(crate::v1::Disconnect::SessionTimeout) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the server's RTSP session timed out",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Protocol(_)) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the connection ended on a protocol error",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Closed | crate::v1::Disconnect::Damage(_)) | None => {
+                io_err(
+                    IoContext::Socket,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed connection",
+                    ),
+                )
+            }
+        }
+    }
+
     /// The error a request with no answer on a connection that closed is: the peer closed
     /// before answering (or the engine's own reason).
     fn no_answer_error(&mut self) -> Error {
@@ -696,7 +727,7 @@ where
         self.poll_keepalive().await?;
         self.drain_inbound().await?;
         if self.ended.is_some() {
-            return Ok(());
+            return Err(self.send_ended_error());
         }
         self.driver
             .engine_mut()

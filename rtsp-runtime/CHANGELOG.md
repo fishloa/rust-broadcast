@@ -35,6 +35,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `AsyncRtspClient::teardown` ends the connection gracefully: after the answer it shuts the write side and reads what the server still sends and throws it away until the server closes, within `Timeouts::write` (#5315).
 
+- `AsyncRtspClient::send_interleaved` on a connection that ended is an error (the engine's reason, else `UnexpectedEof`), not a quiet `Ok(())`: a pusher kept sending into a connection that was gone and never reconnected (#5315).
+
 ### Changed
 
 - The `tokio` adapter (`io::AsyncRtspClient`, `io::AsyncRtspServer`) now drives `v1::Client` / `v1::Server` through `broadcast_net::driver::Driver`; its own socket loop is gone. The public methods, results (`ClientEvent`, `ServerEvent`), errors (`Io`, `Timeout`, `MessageParse`, `SessionNotFound`, ...) and bounds (`Timeouts`) are unchanged. The adapter runs the engines with its real `Timeouts` as `v1::Timings`: `idle` is `read_idle` (time without a complete message or frame while the peer owes one), `handshake` the server's handshake; the engines' session timeout is switched off in the adapter, the client's keep-alive runs from the session's timeout. `Driver::flush` writes without reading where the old adapter did not read. An exchange waits for its response even when interleaved media is already queued for `recv_interleaved` (the next request of a pusher with the peer's media unread). `v1::Client` gained `from_session` and `session_mut`; `v1::ClientEvent::Response` carries the `CSeq`, and `ClientEvent::KeepAliveRefused` tells a refused keep-alive answer; the trait's `Connection` lost `type Error` and gained `queued`. `Error` implements `UnwindSafe`/`RefUnwindSafe` again, so `AsyncRtspServer` keeps them (#5315).
