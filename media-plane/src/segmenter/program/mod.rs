@@ -1135,9 +1135,6 @@ struct Rebase {
     start_ns: u64,
     /// The programme's time that this is, in microseconds, once known.
     zero_us: Option<i128>,
-    /// That time is the first sample of the track the segments are timed by,
-    /// and not where the programme was before: what is before it is not served.
-    from_first: bool,
     placed: BTreeSet<TrackId>,
     /// The first samples of a transport-stream programme, kept until every
     /// track has shown where it starts: sound from before the first picture
@@ -1153,7 +1150,6 @@ impl Rebase {
         Self {
             start_ns,
             zero_us: None,
-            from_first: false,
             placed: BTreeSet::new(),
             starting: Vec::new(),
             built: None,
@@ -1349,7 +1345,15 @@ impl ProgramSegmenter {
         now: stage::Instant,
     ) {
         if generation > self.track_generation {
-            self.release_stepped();
+            // A transport-stream segmenter takes a track that joins as it is: a sample that
+            // waits to learn whether its step is a gap goes on waiting, so that the track
+            // which joins is put beside where its track then is.
+            let stays = |id: TrackId| tracks.iter().any(|t| t.track_id == id);
+            let waits_on = matches!(self.seg, AnySegmenter::Ts(_))
+                && self.stepped.iter().all(|w| stays(w.track_id));
+            if !waits_on {
+                self.release_stepped();
+            }
             let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
             let previous_moves = self.timescale_moves.clone();
             match self.apply_track_change(trunk, events, siblings, generation, now) {
@@ -2143,7 +2147,6 @@ impl ProgramSegmenter {
             let beside = firsts.filter(|at| (0..=clock::WINDOW_US).contains(&(timed_us - at)));
             let earliest = beside.min().filter(|_| picture_first);
             self.rebase.zero_us = Some(earliest.unwrap_or(timed_us));
-            self.rebase.from_first = true;
         }
         for waiting in held {
             self.segment_started(waiting);
@@ -2237,10 +2240,7 @@ impl ProgramSegmenter {
                 }
                 reached
             }
-            (None, None) if clocked && times => {
-                self.rebase.from_first = true;
-                at_us
-            }
+            (None, None) if clocked && times => at_us,
             _ => return follows || !clocked,
         };
         self.rebase.zero_us = Some(zero_us);
@@ -2248,7 +2248,7 @@ impl ProgramSegmenter {
             return true;
         }
         let since_us = at_us.saturating_sub(zero_us);
-        if since_us < 0 && clocked && self.rebase.from_first {
+        if since_us < 0 && clocked {
             return false;
         }
         self.rebase.placed.insert(track_id);
