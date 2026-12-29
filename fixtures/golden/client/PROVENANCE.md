@@ -64,8 +64,9 @@ shared handling, except for differences that are improvements, each listed in it
 
 ### Differences after the shared handling (#5338, #5343)
 
-The Smooth sections change where Smooth gains what HLS and DASH had (#5343): a body over the caller's
-limit is refused at its head or as soon as the limit is passed (`BodyTooLarge` once, `max_manifest_bytes`
-and `max_fragment_bytes`), a response that was refused reports its reason (429/503 with a body), a stalled
-body resumes with `Range`, and a request nobody waits for is closed. Those sections are regenerated in a
-commit of their own, one difference at a time.
+The DASH sections are unchanged. The Smooth sections change where Smooth gains what HLS and DASH had
+(#5343), in a commit of their own: a refused answer now reports `Event::ServerRefused` with its status
+and wait as HLS and DASH do (two lines added, for the 429 and the 503 of the Smooth sections); a body over
+the caller's limit is refused at its head or as soon as the limit is passed (`BodyTooLarge` once, with
+`manifest.max_bytes` or `max_fragment_bytes`), a stalled body resumes with `Range`, and a 401 after a
+request that carried credentials waits for new ones as in HLS and DASH (tests/it/smooth_pull.rs).

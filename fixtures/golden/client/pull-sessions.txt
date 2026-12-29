@@ -5295,6 +5295,7 @@
 @0 http ConnId(1) GET http://origin.test/Manifest headers=["accept-encoding"] auth=[]
 @0 event Status(Establishing)
 @0 close ConnId(1)
+@0 event ServerRefused { status: 429, retry_after: Some(5s), reason: None }
 @0 event error fatal=false kind=smooth_manifest detail=e8c6173b3186c014
 @0 event damage kind=MetadataSkipped severity=Degraded what="Smooth manifest"
 @5000000 http ConnId(2) GET http://origin.test/Manifest headers=["accept-encoding"] auth=[]
@@ -5523,6 +5524,7 @@
 @0 http ConnId(3) GET http://origin.test/QualityLevels(98429)/Fragments(audio=0) headers=["accept-encoding"] auth=[]
 @0 event variants chosen=0 count=1 renditions=[]
 @0 close ConnId(2)
+@0 event ServerRefused { status: 503, retry_after: Some(5s), reason: None }
 @0 http ConnId(4) GET http://origin.test/QualityLevels(98429)/Fragments(audio=10214580) headers=["accept-encoding"] auth=[]
 @0 http ConnId(5) GET http://origin.test/QualityLevels(98429)/Fragments(audio=20199161) headers=["accept-encoding"] auth=[]
 @5000000 http ConnId(6) GET http://origin.test/QualityLevels(64528)/Fragments(video=0) headers=["accept-encoding"] auth=[]
