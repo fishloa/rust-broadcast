@@ -29,165 +29,53 @@ const COMPONENT_TYPE_SERVICE_TYPE_SHIFT: u8 = 3;
 const COMPONENT_TYPE_SERVICE_TYPE_MASK: u8 = 0x07;
 const COMPONENT_TYPE_CHANNELS_MASK: u8 = 0x07;
 
-/// AC-3 / Enhanced AC-3 service type — EN 300 468 Annex D Table D.4.
-///
-/// 3-bit field `[5:3]` of the component_type byte. Values 0–7 are assigned
-/// by the spec; the `Unknown` variant carries any value outside that range
-/// (should not occur for a 3-bit field but preserves the raw value for
-/// round-trip).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum Ac3ServiceType {
-    /// Complete Main (CM) — valid when `full_service` is set.
-    CompleteMain,
-    /// Music and Effects (ME) — valid when `full_service` is not set.
-    MusicAndEffects,
-    /// Visually Impaired (VI).
-    VisuallyImpaired,
-    /// Hearing Impaired (HI).
-    HearingImpaired,
-    /// Dialogue (D).
-    Dialogue,
-    /// Commentary (C).
-    Commentary,
-    /// Emergency (E).
-    Emergency,
-    /// Voice Over (VO).
-    VoiceOver,
-    /// Unknown/reserved service type value.
-    Unknown(u8),
-}
-
-impl Ac3ServiceType {
-    /// Construct from the raw 3-bit value.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::CompleteMain,
-            1 => Self::MusicAndEffects,
-            2 => Self::VisuallyImpaired,
-            3 => Self::HearingImpaired,
-            4 => Self::Dialogue,
-            5 => Self::Commentary,
-            6 => Self::Emergency,
-            7 => Self::VoiceOver,
-            _ => Self::Unknown(v),
-        }
-    }
-
-    /// Return the raw 3-bit value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::CompleteMain => 0,
-            Self::MusicAndEffects => 1,
-            Self::VisuallyImpaired => 2,
-            Self::HearingImpaired => 3,
-            Self::Dialogue => 4,
-            Self::Commentary => 5,
-            Self::Emergency => 6,
-            Self::VoiceOver => 7,
-            Self::Unknown(v) => v,
-        }
-    }
-
-    /// Returns a human-readable name.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::CompleteMain => "Complete Main (CM)",
-            Self::MusicAndEffects => "Music and Effects (ME)",
-            Self::VisuallyImpaired => "Visually Impaired (VI)",
-            Self::HearingImpaired => "Hearing Impaired (HI)",
-            Self::Dialogue => "Dialogue (D)",
-            Self::Commentary => "Commentary (C)",
-            Self::Emergency => "Emergency (E)",
-            Self::VoiceOver => "Voice Over (VO)",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_common::spec_enum! {
+    /// AC-3 / Enhanced AC-3 service type — EN 300 468 Annex D Table D.4.
+    ///
+    /// 3-bit field `[5:3]` of the component_type byte. Values 0–7 are assigned
+    /// by the spec; the `Unknown` variant carries any value outside that range
+    /// (should not occur for a 3-bit field but preserves the raw value for
+    /// round-trip).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum Ac3ServiceType: u8, name(self) {
+        /// Complete Main (CM) — valid when `full_service` is set.
+        0 => CompleteMain "Complete Main (CM)",
+        /// Music and Effects (ME) — valid when `full_service` is not set.
+        1 => MusicAndEffects "Music and Effects (ME)",
+        2 => VisuallyImpaired "Visually Impaired (VI)",
+        3 => HearingImpaired "Hearing Impaired (HI)",
+        4 => Dialogue "Dialogue (D)",
+        5 => Commentary "Commentary (C)",
+        6 => Emergency "Emergency (E)",
+        7 => VoiceOver "Voice Over (VO)",
+        _ => Unknown "unknown",
     }
 }
-broadcast_core::impl_spec_display!(Ac3ServiceType, Unknown);
 
-/// AC-3 / Enhanced AC-3 channel mode — EN 300 468 Annex D Table D.5.
-///
-/// 3-bit field `[2:0]` of the component_type byte. Values 0–6 are assigned
-/// by the spec; value 7 is reserved for future use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum Ac3ChannelMode {
-    /// Mono.
-    Mono,
-    /// 1+1 Mode (dual mono).
-    OnePlusOne,
-    /// 2 channel (stereo).
-    Stereo,
-    /// 2 channel Surround encoded (Dolby surround).
-    SurroundEncodedStereo,
-    /// Multichannel audio (> 2 channels).
-    Multichannel,
-    /// Multichannel audio (> 5.1 channels).
-    MultichannelAbove51,
-    /// Multiple programmes in independent substreams.
-    MultipleSubstreams,
-    /// Reserved for future use (code 7).
-    Reserved,
-    /// Unknown value outside the 3-bit domain.
-    Unknown(u8),
-}
-
-impl Ac3ChannelMode {
-    /// Construct from the raw 3-bit value.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Mono,
-            1 => Self::OnePlusOne,
-            2 => Self::Stereo,
-            3 => Self::SurroundEncodedStereo,
-            4 => Self::Multichannel,
-            5 => Self::MultichannelAbove51,
-            6 => Self::MultipleSubstreams,
-            7 => Self::Reserved,
-            _ => Self::Unknown(v),
-        }
-    }
-
-    /// Return the raw 3-bit value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Mono => 0,
-            Self::OnePlusOne => 1,
-            Self::Stereo => 2,
-            Self::SurroundEncodedStereo => 3,
-            Self::Multichannel => 4,
-            Self::MultichannelAbove51 => 5,
-            Self::MultipleSubstreams => 6,
-            Self::Reserved => 7,
-            Self::Unknown(v) => v,
-        }
-    }
-
-    /// Returns a human-readable name.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mono => "Mono",
-            Self::OnePlusOne => "1+1 Mode",
-            Self::Stereo => "2 channel (stereo)",
-            Self::SurroundEncodedStereo => "2 channel Surround encoded (Dolby surround)",
-            Self::Multichannel => "Multichannel audio (> 2 channels)",
-            Self::MultichannelAbove51 => "Multichannel audio (> 5.1 channels)",
-            Self::MultipleSubstreams => "Multiple programmes in independent substreams",
-            Self::Reserved => "reserved",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_common::spec_enum! {
+    /// AC-3 / Enhanced AC-3 channel mode — EN 300 468 Annex D Table D.5.
+    ///
+    /// 3-bit field `[2:0]` of the component_type byte. Values 0–6 are assigned
+    /// by the spec; value 7 is reserved for future use.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum Ac3ChannelMode: u8, name(self) {
+        0 => Mono "Mono",
+        /// 1+1 Mode (dual mono).
+        1 => OnePlusOne "1+1 Mode",
+        2 => Stereo "2 channel (stereo)",
+        3 => SurroundEncodedStereo "2 channel Surround encoded (Dolby surround)",
+        4 => Multichannel "Multichannel audio (> 2 channels)",
+        5 => MultichannelAbove51 "Multichannel audio (> 5.1 channels)",
+        6 => MultipleSubstreams "Multiple programmes in independent substreams",
+        /// Reserved for future use (code 7).
+        7 => Reserved "reserved",
+        _ => Unknown "unknown",
     }
 }
-broadcast_core::impl_spec_display!(Ac3ChannelMode, Unknown);
 
 /// Decoded AC-3 component_type — ETSI EN 300 468 Annex D Table D.1.
 ///

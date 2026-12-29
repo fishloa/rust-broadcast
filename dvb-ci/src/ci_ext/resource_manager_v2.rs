@@ -103,49 +103,19 @@ pub struct ModuleIdSend {
     pub reserved: ReservedZero<MODULE_ID_RESERVED_BITS>,
 }
 
-/// `command` values for `module_id_command()` (Table 7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ModuleIdCommandKind {
-    /// `0x01` — host accepts the Module ID; module continues to Profile.
-    Acknowledgement,
-    /// `0x02` — `module_id` carries a new ID to set.
-    SetModuleId,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl ModuleIdCommandKind {
-    /// Decode a `command` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Acknowledgement,
-            0x02 => Self::SetModuleId,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Acknowledgement => 0x01,
-            Self::SetModuleId => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Acknowledgement => "Acknowledgement",
-            Self::SetModuleId => "Set_ModuleID",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `command` values for `module_id_command()` (Table 7).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ModuleIdCommandKind: u8 {
+        /// host accepts the Module ID; module continues to Profile.
+        0x01 => Acknowledgement "Acknowledgement",
+        /// `module_id` carries a new ID to set.
+        0x02 => SetModuleId "Set_ModuleID",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ModuleIdCommandKind, Reserved);
 
 /// `module_id_command()` — host acknowledges or sets the Module ID (Table 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

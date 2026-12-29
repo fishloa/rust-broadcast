@@ -22,115 +22,41 @@ use broadcast_core::len::need_in;
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
-/// `display_control_cmd` values (Table 34, p. 37).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DisplayControlCmd {
-    /// `01` — enter the MMI mode indicated by the MMI_mode byte.
-    SetMmiMode,
-    /// `02` — request the display character-table list.
-    GetDisplayCharacterTableList,
-    /// `03` — request the input character-table list.
-    GetInputCharacterTableList,
-    /// `04` — request the overlay-graphics profile.
-    GetOverlayGraphicsCharacteristics,
-    /// `05` — request the full-screen-graphics profile.
-    GetFullScreenGraphicsCharacteristics,
-    /// Any other value (reserved).
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `display_control_cmd` values (Table 34, p. 37).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DisplayControlCmd: u8 {
+        /// enter the MMI mode indicated by the MMI_mode byte.
+        0x01 => SetMmiMode "set_mmi_mode",
+        /// request the display character-table list.
+        0x02 => GetDisplayCharacterTableList "get_display_character_table_list",
+        /// request the input character-table list.
+        0x03 => GetInputCharacterTableList "get_input_character_table_list",
+        /// request the overlay-graphics profile.
+        0x04 => GetOverlayGraphicsCharacteristics "get_overlay_graphics_characteristics",
+        /// request the full-screen-graphics profile.
+        0x05 => GetFullScreenGraphicsCharacteristics "get_full-screen_graphics_characteristics",
+        _ => Reserved,
+    }
 }
 
-impl DisplayControlCmd {
-    /// Decode a `display_control_cmd` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::SetMmiMode,
-            0x02 => Self::GetDisplayCharacterTableList,
-            0x03 => Self::GetInputCharacterTableList,
-            0x04 => Self::GetOverlayGraphicsCharacteristics,
-            0x05 => Self::GetFullScreenGraphicsCharacteristics,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::SetMmiMode => 0x01,
-            Self::GetDisplayCharacterTableList => 0x02,
-            Self::GetInputCharacterTableList => 0x03,
-            Self::GetOverlayGraphicsCharacteristics => 0x04,
-            Self::GetFullScreenGraphicsCharacteristics => 0x05,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SetMmiMode => "set_mmi_mode",
-            Self::GetDisplayCharacterTableList => "get_display_character_table_list",
-            Self::GetInputCharacterTableList => "get_input_character_table_list",
-            Self::GetOverlayGraphicsCharacteristics => "get_overlay_graphics_characteristics",
-            Self::GetFullScreenGraphicsCharacteristics => {
-                "get_full-screen_graphics_characteristics"
-            }
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `mmi_mode` values (Table 34, p. 37).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum MmiMode: u8 {
+        /// open a high-level MMI session.
+        0x01 => HighLevel "high_level",
+        /// open a low-level overlay-graphics session.
+        0x02 => LowLevelOverlayGraphics "low_level_overlay_graphics",
+        /// open a low-level full-screen-graphics session.
+        0x03 => LowLevelFullScreenGraphics "low_level_full_screen_graphics",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(DisplayControlCmd, Reserved);
-
-/// `mmi_mode` values (Table 34, p. 37).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum MmiMode {
-    /// `01` — open a high-level MMI session.
-    HighLevel,
-    /// `02` — open a low-level overlay-graphics session.
-    LowLevelOverlayGraphics,
-    /// `03` — open a low-level full-screen-graphics session.
-    LowLevelFullScreenGraphics,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl MmiMode {
-    /// Decode an `mmi_mode` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::HighLevel,
-            0x02 => Self::LowLevelOverlayGraphics,
-            0x03 => Self::LowLevelFullScreenGraphics,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::HighLevel => 0x01,
-            Self::LowLevelOverlayGraphics => 0x02,
-            Self::LowLevelFullScreenGraphics => 0x03,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::HighLevel => "high_level",
-            Self::LowLevelOverlayGraphics => "low_level_overlay_graphics",
-            Self::LowLevelFullScreenGraphics => "low_level_full_screen_graphics",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(MmiMode, Reserved);
 
 /// `display_control()` object (Table 34).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,81 +129,31 @@ impl ApduDef<'_> for DisplayControl {
     const NAME: &'static str = "DISPLAY_CONTROL";
 }
 
-/// `display_reply_id` values (Table 35, p. 38).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DisplayReplyId {
-    /// `01` — acknowledge of the selected MMI mode.
-    MmiModeAck,
-    /// `02` — list of display character tables.
-    ListDisplayCharacterTables,
-    /// `03` — list of input character tables.
-    ListInputCharacterTables,
-    /// `04` — overlay-graphics characteristics.
-    ListGraphicOverlayCharacteristics,
-    /// `05` — full-screen-graphics characteristics.
-    ListFullScreenGraphicCharacteristics,
-    /// `F0` — unknown display_control_cmd.
-    UnknownDisplayControlCmd,
-    /// `F1` — unknown mmi_mode.
-    UnknownMmiMode,
-    /// `F2` — unknown character table.
-    UnknownCharacterTable,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl DisplayReplyId {
-    /// Decode a `display_reply_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::MmiModeAck,
-            0x02 => Self::ListDisplayCharacterTables,
-            0x03 => Self::ListInputCharacterTables,
-            0x04 => Self::ListGraphicOverlayCharacteristics,
-            0x05 => Self::ListFullScreenGraphicCharacteristics,
-            0xF0 => Self::UnknownDisplayControlCmd,
-            0xF1 => Self::UnknownMmiMode,
-            0xF2 => Self::UnknownCharacterTable,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::MmiModeAck => 0x01,
-            Self::ListDisplayCharacterTables => 0x02,
-            Self::ListInputCharacterTables => 0x03,
-            Self::ListGraphicOverlayCharacteristics => 0x04,
-            Self::ListFullScreenGraphicCharacteristics => 0x05,
-            Self::UnknownDisplayControlCmd => 0xF0,
-            Self::UnknownMmiMode => 0xF1,
-            Self::UnknownCharacterTable => 0xF2,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::MmiModeAck => "mmi_mode_ack",
-            Self::ListDisplayCharacterTables => "list_display_character_tables",
-            Self::ListInputCharacterTables => "list_input_character_tables",
-            Self::ListGraphicOverlayCharacteristics => "list_graphic_overlay_characteristics",
-            Self::ListFullScreenGraphicCharacteristics => {
-                "list_full_screen_graphic_characteristics"
-            }
-            Self::UnknownDisplayControlCmd => "unknown display_control_cmd",
-            Self::UnknownMmiMode => "unknown_mmi_mode",
-            Self::UnknownCharacterTable => "unknown_character_table",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `display_reply_id` values (Table 35, p. 38).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DisplayReplyId: u8 {
+        /// acknowledge of the selected MMI mode.
+        0x01 => MmiModeAck "mmi_mode_ack",
+        /// list of display character tables.
+        0x02 => ListDisplayCharacterTables "list_display_character_tables",
+        /// list of input character tables.
+        0x03 => ListInputCharacterTables "list_input_character_tables",
+        /// overlay-graphics characteristics.
+        0x04 => ListGraphicOverlayCharacteristics "list_graphic_overlay_characteristics",
+        /// full-screen-graphics characteristics.
+        0x05 => ListFullScreenGraphicCharacteristics "list_full_screen_graphic_characteristics",
+        /// `F0` — unknown display_control_cmd.
+        0xF0 => UnknownDisplayControlCmd "unknown display_control_cmd",
+        /// `F1` — unknown mmi_mode.
+        0xF1 => UnknownMmiMode "unknown_mmi_mode",
+        /// `F2` — unknown character table.
+        0xF2 => UnknownCharacterTable "unknown_character_table",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(DisplayReplyId, Reserved);
 
 /// One pixel-depth entry in a graphics-characteristics display reply (Table 35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -614,62 +490,27 @@ impl ApduDef<'_> for DisplayReply {
     const NAME: &'static str = "DISPLAY_REPLY";
 }
 
-/// `keypad_control_cmd` values (Table 36, p. 41).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum KeypadControlCmd {
-    /// `01` — intercept all keypresses.
-    InterceptAllKeypresses,
-    /// `02` — ignore all keypresses.
-    IgnoreAllKeypresses,
-    /// `03` — intercept the listed keypresses.
-    InterceptSelectedKeypress,
-    /// `04` — ignore the listed keypresses.
-    IgnoreSelectedKeypress,
-    /// `05` — reject one keypress.
-    RejectKeypress,
-    /// Any other value (reserved).
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `keypad_control_cmd` values (Table 36, p. 41).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum KeypadControlCmd: u8 {
+        /// intercept all keypresses.
+        0x01 => InterceptAllKeypresses "intercept_all_keypresses",
+        /// ignore all keypresses.
+        0x02 => IgnoreAllKeypresses "ignore_all_keypresses",
+        /// intercept the listed keypresses.
+        0x03 => InterceptSelectedKeypress "intercept_selected_keypress",
+        /// ignore the listed keypresses.
+        0x04 => IgnoreSelectedKeypress "ignore_selected_keypress",
+        /// reject one keypress.
+        0x05 => RejectKeypress "reject_keypress",
+        _ => Reserved,
+    }
 }
 
 impl KeypadControlCmd {
-    /// Decode a `keypad_control_cmd` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::InterceptAllKeypresses,
-            0x02 => Self::IgnoreAllKeypresses,
-            0x03 => Self::InterceptSelectedKeypress,
-            0x04 => Self::IgnoreSelectedKeypress,
-            0x05 => Self::RejectKeypress,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::InterceptAllKeypresses => 0x01,
-            Self::IgnoreAllKeypresses => 0x02,
-            Self::InterceptSelectedKeypress => 0x03,
-            Self::IgnoreSelectedKeypress => 0x04,
-            Self::RejectKeypress => 0x05,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::InterceptAllKeypresses => "intercept_all_keypresses",
-            Self::IgnoreAllKeypresses => "ignore_all_keypresses",
-            Self::InterceptSelectedKeypress => "intercept_selected_keypress",
-            Self::IgnoreSelectedKeypress => "ignore_selected_keypress",
-            Self::RejectKeypress => "reject_keypress",
-            Self::Reserved(_) => "reserved",
-        }
-    }
     /// `true` for the commands that carry a `key_code` list/value.
     fn carries_key_codes(self) -> bool {
         matches!(
@@ -678,7 +519,6 @@ impl KeypadControlCmd {
         )
     }
 }
-broadcast_core::impl_spec_display!(KeypadControlCmd, Reserved);
 
 /// `keypad_control()` object (Table 36).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -872,89 +712,25 @@ impl<'a> ApduDef<'a> for SubtitleSegment<'a> {
     const NAME: &'static str = "SUBTITLE_SEGMENT";
 }
 
-/// `display_message_id` values (Table 39, p. 42).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DisplayMessageId {
-    /// `00` — Display OK.
-    DisplayOk,
-    /// `01` — Display Error.
-    DisplayError,
-    /// `02` — Display out of memory.
-    DisplayOutOfMemory,
-    /// `03` — DVB Subtitling syntax error.
-    DvbSubtitlingSyntaxError,
-    /// `04` — Undefined region referenced.
-    UndefinedRegionReferenced,
-    /// `05` — Undefined CLUT referenced.
-    UndefinedClutReferenced,
-    /// `06` — Undefined object referenced.
-    UndefinedObjectReferenced,
-    /// `07` — Object incompatible with region.
-    ObjectIncompatibleWithRegion,
-    /// `08` — Unknown character referenced.
-    UnknownCharacterReferenced,
-    /// `09` — Display characteristics changed.
-    DisplayCharacteristicsChanged,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl DisplayMessageId {
-    /// Decode a `display_message_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::DisplayOk,
-            0x01 => Self::DisplayError,
-            0x02 => Self::DisplayOutOfMemory,
-            0x03 => Self::DvbSubtitlingSyntaxError,
-            0x04 => Self::UndefinedRegionReferenced,
-            0x05 => Self::UndefinedClutReferenced,
-            0x06 => Self::UndefinedObjectReferenced,
-            0x07 => Self::ObjectIncompatibleWithRegion,
-            0x08 => Self::UnknownCharacterReferenced,
-            0x09 => Self::DisplayCharacteristicsChanged,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DisplayOk => 0x00,
-            Self::DisplayError => 0x01,
-            Self::DisplayOutOfMemory => 0x02,
-            Self::DvbSubtitlingSyntaxError => 0x03,
-            Self::UndefinedRegionReferenced => 0x04,
-            Self::UndefinedClutReferenced => 0x05,
-            Self::UndefinedObjectReferenced => 0x06,
-            Self::ObjectIncompatibleWithRegion => 0x07,
-            Self::UnknownCharacterReferenced => 0x08,
-            Self::DisplayCharacteristicsChanged => 0x09,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::DisplayOk => "Display OK",
-            Self::DisplayError => "Display Error",
-            Self::DisplayOutOfMemory => "Display out of memory",
-            Self::DvbSubtitlingSyntaxError => "DVB Subtitling syntax error",
-            Self::UndefinedRegionReferenced => "Undefined region referenced",
-            Self::UndefinedClutReferenced => "Undefined CLUT referenced",
-            Self::UndefinedObjectReferenced => "Undefined object referenced",
-            Self::ObjectIncompatibleWithRegion => "Object incompatible with region",
-            Self::UnknownCharacterReferenced => "Unknown character referenced",
-            Self::DisplayCharacteristicsChanged => "Display characteristics changed",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `display_message_id` values (Table 39, p. 42).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DisplayMessageId: u8 {
+        0x00 => DisplayOk "Display OK",
+        0x01 => DisplayError "Display Error",
+        0x02 => DisplayOutOfMemory "Display out of memory",
+        0x03 => DvbSubtitlingSyntaxError "DVB Subtitling syntax error",
+        0x04 => UndefinedRegionReferenced "Undefined region referenced",
+        0x05 => UndefinedClutReferenced "Undefined CLUT referenced",
+        0x06 => UndefinedObjectReferenced "Undefined object referenced",
+        0x07 => ObjectIncompatibleWithRegion "Object incompatible with region",
+        0x08 => UnknownCharacterReferenced "Unknown character referenced",
+        0x09 => DisplayCharacteristicsChanged "Display characteristics changed",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(DisplayMessageId, Reserved);
 
 /// `display_message()` object (Table 39).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1321,54 +1097,19 @@ impl ApduDef<'_> for FlushDownload {
     const NAME: &'static str = "FLUSH_DOWNLOAD";
 }
 
-/// `download_reply_id` values (Table 45, p. 45).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DownloadReplyId {
-    /// `00` — Download OK.
-    DownloadOk,
-    /// `01` — Not an object data segment (`object_id` should be `0xFFFF`).
-    NotAnObjectDataSegment,
-    /// `02` — Memory exhausted.
-    MemoryExhausted,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl DownloadReplyId {
-    /// Decode a `download_reply_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::DownloadOk,
-            0x01 => Self::NotAnObjectDataSegment,
-            0x02 => Self::MemoryExhausted,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DownloadOk => 0x00,
-            Self::NotAnObjectDataSegment => 0x01,
-            Self::MemoryExhausted => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::DownloadOk => "Download OK",
-            Self::NotAnObjectDataSegment => "Not an object data segment",
-            Self::MemoryExhausted => "Memory exhausted",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `download_reply_id` values (Table 45, p. 45).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DownloadReplyId: u8 {
+        0x00 => DownloadOk "Download OK",
+        /// Not an object data segment (`object_id` should be `0xFFFF`).
+        0x01 => NotAnObjectDataSegment "Not an object data segment",
+        0x02 => MemoryExhausted "Memory exhausted",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(DownloadReplyId, Reserved);
 
 /// `download_reply()` object (Table 45): object_id + download_reply_id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -60,56 +60,23 @@ const POSITION_FLAG_MASK: u8 = 0x01;
 /// Shift of `coordinate_system`.
 const COORDINATE_SYSTEM_SHIFT: u32 = 2;
 
-/// Icon transport mode — ETSI EN 300 468 §6.4.8 Table 146
-/// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/146-icon-transport-mode-coding.md`).
-///
-/// 2-bit field. Selects where the icon data is carried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum IconTransportMode {
-    /// `0` — the icon is delivered in the `icon_data_byte` sequence of bytes.
-    InlineData,
-    /// `1` — the location of the icon file is identified by the URL conveyed in
-    /// the `url_char` sequence of bytes.
-    Url,
-    /// `2`–`3` — reserved for future use.
-    Reserved(u8),
-}
-
-impl IconTransportMode {
-    #[must_use]
-    /// Creates a value from a 2-bit wire nibble (upper bits masked off),
-    /// preserving every possible value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v & TRANSPORT_MODE_VALUE_MASK {
-            0 => Self::InlineData,
-            1 => Self::Url,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the 2-bit wire nibble for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::InlineData => 0,
-            Self::Url => 1,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns the spec token for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::InlineData => "inline data",
-            Self::Url => "URL",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Icon transport mode — ETSI EN 300 468 §6.4.8 Table 146
+    /// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/146-icon-transport-mode-coding.md`).
+    ///
+    /// 2-bit field. Selects where the icon data is carried.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum IconTransportMode: u8 & TRANSPORT_MODE_VALUE_MASK, name(self) {
+        /// the icon is delivered in the `icon_data_byte` sequence of bytes.
+        0 => InlineData "inline data",
+        /// the location of the icon file is identified by the URL conveyed in
+        /// the `url_char` sequence of bytes.
+        1 => Url "URL",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(IconTransportMode, Reserved);
 
 impl<'a> ExtensionBodyDef<'a> for ImageIcon<'a> {
     const TAG_EXTENSION: u8 = 0x00;

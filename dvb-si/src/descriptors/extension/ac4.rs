@@ -48,56 +48,18 @@ fn ser_display<S: serde::Serializer>(
     s.collect_str(e)
 }
 
-/// AC-4 channel mode — ETSI EN 300 468 Table D.12.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum Ac4ChannelMode {
-    /// Mono content.
-    Mono,
-    /// Stereo content.
-    Stereo,
-    /// Multichannel content.
-    Multichannel,
-    /// Reserved for future use.
-    Reserved(u8),
-}
-
-impl Ac4ChannelMode {
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Ac4ChannelMode::Mono,
-            1 => Ac4ChannelMode::Stereo,
-            2 => Ac4ChannelMode::Multichannel,
-            other => Ac4ChannelMode::Reserved(other),
-        }
-    }
-
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Ac4ChannelMode::Mono => 0,
-            Ac4ChannelMode::Stereo => 1,
-            Ac4ChannelMode::Multichannel => 2,
-            Ac4ChannelMode::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec name per Table D.12.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Ac4ChannelMode::Mono => "Mono content",
-            Ac4ChannelMode::Stereo => "Stereo content",
-            Ac4ChannelMode::Multichannel => "Multichannel content",
-            Ac4ChannelMode::Reserved(_) => "reserved for future use",
-        }
+broadcast_common::spec_enum! {
+    /// AC-4 channel mode — ETSI EN 300 468 Table D.12.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum Ac4ChannelMode: u8, name(self) {
+        0 => Mono "Mono content",
+        1 => Stereo "Stereo content",
+        2 => Multichannel "Multichannel content",
+        _ => Reserved "reserved for future use",
     }
 }
-broadcast_core::impl_spec_display!(Ac4ChannelMode, Reserved);
 
 /// Spec default of both `reserved_zero_future_use` fields of the AC-4
 /// descriptor: EN 300 468 V1.15.1 (`reserved_future_use` + NOTE "all bits 0")

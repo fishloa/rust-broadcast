@@ -25,150 +25,45 @@ const C2_OFDM_DURATION_SHIFT: u32 = 3;
 /// Mask of `guard_interval`.
 const C2_GUARD_INTERVAL_MASK: u8 = 0x07;
 
-/// C2 system tuning frequency type — ETSI EN 300 468 Table 116.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum C2TuningFrequencyType {
-    /// 0b00 — Data Slice tuning frequency.
-    DataSliceTuningFrequency,
-    /// 0b01 — C2 system centre frequency.
-    C2SystemCentreFrequency,
-    /// 0b10 — Initial tuning position for a (dependent) Static Data Slice.
-    InitialTuningPositionStaticDataSlice,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl C2TuningFrequencyType {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => C2TuningFrequencyType::DataSliceTuningFrequency,
-            1 => C2TuningFrequencyType::C2SystemCentreFrequency,
-            2 => C2TuningFrequencyType::InitialTuningPositionStaticDataSlice,
-            other => C2TuningFrequencyType::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            C2TuningFrequencyType::DataSliceTuningFrequency => 0,
-            C2TuningFrequencyType::C2SystemCentreFrequency => 1,
-            C2TuningFrequencyType::InitialTuningPositionStaticDataSlice => 2,
-            C2TuningFrequencyType::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per Table 116.
-    pub fn name(self) -> &'static str {
-        match self {
-            C2TuningFrequencyType::DataSliceTuningFrequency => "Data Slice tuning frequency",
-            C2TuningFrequencyType::C2SystemCentreFrequency => "C2 system centre frequency",
-            C2TuningFrequencyType::InitialTuningPositionStaticDataSlice => {
-                "initial tuning position for a Static Data Slice"
-            }
-            C2TuningFrequencyType::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// C2 system tuning frequency type — ETSI EN 300 468 Table 116.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum C2TuningFrequencyType: u8, name(self) {
+        0b00 => DataSliceTuningFrequency "Data Slice tuning frequency",
+        0b01 => C2SystemCentreFrequency "C2 system centre frequency",
+        /// Initial tuning position for a (dependent) Static Data Slice.
+        0b10 => InitialTuningPositionStaticDataSlice "initial tuning position for a Static Data Slice",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(C2TuningFrequencyType, Reserved);
 
-/// Active OFDM symbol duration — ETSI EN 300 468 Table 117.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ActiveOfdmSymbolDuration {
-    /// 448 µs (4k FFT mode for 8 MHz CATV systems).
-    Us448,
-    /// 597.33 µs (4k FFT mode for 6 MHz CATV systems).
-    Us597_33,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ActiveOfdmSymbolDuration {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => ActiveOfdmSymbolDuration::Us448,
-            1 => ActiveOfdmSymbolDuration::Us597_33,
-            other => ActiveOfdmSymbolDuration::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            ActiveOfdmSymbolDuration::Us448 => 0,
-            ActiveOfdmSymbolDuration::Us597_33 => 1,
-            ActiveOfdmSymbolDuration::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            ActiveOfdmSymbolDuration::Us448 => "448 µs (4k FFT, 8 MHz)",
-            ActiveOfdmSymbolDuration::Us597_33 => "597.33 µs (4k FFT, 6 MHz)",
-            ActiveOfdmSymbolDuration::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Active OFDM symbol duration — ETSI EN 300 468 Table 117.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ActiveOfdmSymbolDuration: u8, name(self) {
+        /// 448 µs (4k FFT mode for 8 MHz CATV systems).
+        0 => Us448 "448 µs (4k FFT, 8 MHz)",
+        /// 597.33 µs (4k FFT mode for 6 MHz CATV systems).
+        1 => Us597_33 "597.33 µs (4k FFT, 6 MHz)",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ActiveOfdmSymbolDuration, Reserved);
 
-/// C2 guard interval — ETSI EN 300 468 Table 118.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum C2GuardInterval {
-    /// 1/128.
-    G1_128,
-    /// 1/64.
-    G1_64,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl C2GuardInterval {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => C2GuardInterval::G1_128,
-            1 => C2GuardInterval::G1_64,
-            other => C2GuardInterval::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            C2GuardInterval::G1_128 => 0,
-            C2GuardInterval::G1_64 => 1,
-            C2GuardInterval::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            C2GuardInterval::G1_128 => "1/128",
-            C2GuardInterval::G1_64 => "1/64",
-            C2GuardInterval::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// C2 guard interval — ETSI EN 300 468 Table 118.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum C2GuardInterval: u8, name(self) {
+        0 => G1_128 "1/128",
+        1 => G1_64 "1/64",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(C2GuardInterval, Reserved);
 
 /// C2_delivery_system body (Table 115) — fully typed, fixed 7 bytes with no
 /// reserved bits in any edition (audit §6.1 class E). Bytes after the 7 defined
