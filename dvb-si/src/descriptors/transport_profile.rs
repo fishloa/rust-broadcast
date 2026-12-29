@@ -13,60 +13,19 @@ use alloc::vec::Vec;
 /// Descriptor tag of `Transport_profile_descriptor` (Table 2-45: 55).
 pub const TAG: u8 = 0x37;
 
-/// `transport_profile` (Table 2-112).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TransportProfile {
-    /// 0x00 — unspecified.
-    Unspecified,
-    /// 0x01 — complete profile.
-    Complete,
-    /// 0x02 — adaptive profile.
-    Adaptive,
-    /// 0x03..=0x0E — reserved (value carried).
-    Reserved(u8),
-    /// 0x0F..=0xFF — user private (value carried).
-    UserPrivate(u8),
-}
-
-impl TransportProfile {
-    /// Decode the 8-bit field (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Unspecified,
-            0x01 => Self::Complete,
-            0x02 => Self::Adaptive,
-            0x03..=0x0E => Self::Reserved(v),
-            other => Self::UserPrivate(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Unspecified => 0x00,
-            Self::Complete => 0x01,
-            Self::Adaptive => 0x02,
-            Self::Reserved(v) | Self::UserPrivate(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-112).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::Complete => "complete profile",
-            Self::Adaptive => "adaptive profile",
-            Self::Reserved(_) => "reserved",
-            Self::UserPrivate(_) => "user_private",
-        }
+broadcast_core::spec_enum! {
+    /// `transport_profile` (Table 2-112).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TransportProfile: u8 {
+        0x00 => Unspecified "unspecified",
+        0x01 => Complete "complete profile",
+        0x02 => Adaptive "adaptive profile",
+        0x03..=0x0E => Reserved "reserved",
+        _ => UserPrivate "user_private",
     }
 }
-broadcast_core::impl_spec_display!(TransportProfile, Reserved, UserPrivate);
 
 /// `Transport_profile_descriptor()` — Table 2-111.
 #[derive(Debug, Clone, PartialEq, Eq)]
