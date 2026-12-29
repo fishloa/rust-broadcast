@@ -101,7 +101,7 @@ pub struct ModuleIdSend {
     pub reserved: ReservedZero<MODULE_ID_RESERVED_BITS>,
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `command` values for `module_id_command()` (Table 7).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

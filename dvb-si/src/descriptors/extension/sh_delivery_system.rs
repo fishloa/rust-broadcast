@@ -12,7 +12,7 @@ impl ExtensionBodyDef<'_> for ShDeliverySystem {
 //  SH-specific enums (Tables 120, 123-132)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Diversity mode — ETSI EN 300 468 Table 120.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -31,7 +31,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Polarization for SH — ETSI EN 300 468 Table 123.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -45,7 +45,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Roll-off factor for SH — ETSI EN 300 468 Table 124.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -58,7 +58,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Modulation mode for TDM — ETSI EN 300 468 Table 125.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -71,7 +71,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Code rate for SH — ETSI EN 300 468 Table 126 (4 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -93,7 +93,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Bandwidth for OFDM — ETSI EN 300 468 Table 128 (3 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -108,7 +108,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Constellation and hierarchy — ETSI EN 300 468 Table 130 (3 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -126,7 +126,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Guard interval for OFDM — ETSI EN 300 468 Table 131 (2 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -140,7 +140,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Transmission mode for OFDM — ETSI EN 300 468 Table 132 (2 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

@@ -3,89 +3,28 @@ use super::*;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 
-/// Change type — ETSI EN 300 468 §6.4.10 Table 151
-/// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/151-change-type-coding.md`).
-///
-/// 4-bit field. Classifies the nature of the network change event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ChangeType {
-    /// `0` — message only.
-    MessageOnly,
-    /// `1` — minor - default.
-    MinorDefault,
-    /// `2` — minor - multiplex removed.
-    MinorMultiplexRemoved,
-    /// `3` — minor - service changed.
-    MinorServiceChanged,
-    /// `4`–`7` — reserved for future use for other minor changes.
-    MinorReserved(u8),
-    /// `8` — major - default.
-    MajorDefault,
-    /// `9` — major - multiplex frequency changed.
-    MajorFrequencyChanged,
-    /// `10` — major - multiplex coverage changed.
-    MajorCoverageChanged,
-    /// `11` — major - multiplex added.
-    MajorMultiplexAdded,
-    /// `12`–`15` — reserved for future use for other major changes.
-    MajorReserved(u8),
-}
-
-impl ChangeType {
-    #[must_use]
-    /// Creates a value from a 4-bit wire nibble (upper bits masked off),
-    /// preserving every possible value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v & CHANGE_TYPE_MASK {
-            0 => Self::MessageOnly,
-            1 => Self::MinorDefault,
-            2 => Self::MinorMultiplexRemoved,
-            3 => Self::MinorServiceChanged,
-            v @ MINOR_RESERVED_START..=MINOR_RESERVED_END => Self::MinorReserved(v),
-            8 => Self::MajorDefault,
-            9 => Self::MajorFrequencyChanged,
-            10 => Self::MajorCoverageChanged,
-            11 => Self::MajorMultiplexAdded,
-            v => Self::MajorReserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the 4-bit wire nibble for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::MessageOnly => 0,
-            Self::MinorDefault => 1,
-            Self::MinorMultiplexRemoved => 2,
-            Self::MinorServiceChanged => 3,
-            Self::MinorReserved(v) | Self::MajorReserved(v) => v,
-            Self::MajorDefault => 8,
-            Self::MajorFrequencyChanged => 9,
-            Self::MajorCoverageChanged => 10,
-            Self::MajorMultiplexAdded => 11,
-        }
-    }
-
-    #[must_use]
-    /// Returns the spec token for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::MessageOnly => "message only",
-            Self::MinorDefault => "minor - default",
-            Self::MinorMultiplexRemoved => "minor - multiplex removed",
-            Self::MinorServiceChanged => "minor - service changed",
-            Self::MinorReserved(_) => "reserved (minor)",
-            Self::MajorDefault => "major - default",
-            Self::MajorFrequencyChanged => "major - multiplex frequency changed",
-            Self::MajorCoverageChanged => "major - multiplex coverage changed",
-            Self::MajorMultiplexAdded => "major - multiplex added",
-            Self::MajorReserved(_) => "reserved (major)",
-        }
+broadcast_core::spec_enum! {
+    /// Change type — ETSI EN 300 468 §6.4.10 Table 151
+    /// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/151-change-type-coding.md`).
+    ///
+    /// 4-bit field. Classifies the nature of the network change event.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ChangeType: u8 & CHANGE_TYPE_MASK, name(self) {
+        0 => MessageOnly "message only",
+        1 => MinorDefault "minor - default",
+        2 => MinorMultiplexRemoved "minor - multiplex removed",
+        3 => MinorServiceChanged "minor - service changed",
+        /// reserved for future use for other minor changes.
+        4..=7 => MinorReserved "reserved (minor)",
+        8 => MajorDefault "major - default",
+        9 => MajorFrequencyChanged "major - multiplex frequency changed",
+        10 => MajorCoverageChanged "major - multiplex coverage changed",
+        11 => MajorMultiplexAdded "major - multiplex added",
+        _ => MajorReserved "reserved (major)",
     }
 }
-broadcast_core::impl_spec_display!(ChangeType, MinorReserved, MajorReserved);
 
 const CELL_HEADER_LEN: usize = 2; // cell_id(16)
 const LOOP_LENGTH_LEN: usize = 1; // loop_length(8)
@@ -95,10 +34,6 @@ const INVARIANT_TS_LEN: usize = 4; // tsid(16)+onid(16)
 const CELL_ID_LEN: usize = core::mem::size_of::<u16>();
 /// Width of `change_type`.
 const CHANGE_TYPE_MASK: u8 = 0x0F;
-/// First reserved minor `change_type`.
-const MINOR_RESERVED_START: u8 = 4;
-/// Last reserved minor `change_type`.
-const MINOR_RESERVED_END: u8 = 7;
 /// Width of `start_time_of_change` in bytes.
 const START_TIME_LEN: usize = 5;
 /// Offset of `start_time_of_change` in a change entry.

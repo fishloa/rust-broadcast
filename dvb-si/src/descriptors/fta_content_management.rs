@@ -37,7 +37,7 @@ const DO_NOT_APPLY_REVOCATION_MASK: u8 = 0b0000_0001;
 /// Max value of the 2-bit control_remote_access_over_internet field.
 pub const CONTROL_REMOTE_ACCESS_MAX: u8 = 0b11;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Control remote access over internet — ETSI EN 300 468 Table 58.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

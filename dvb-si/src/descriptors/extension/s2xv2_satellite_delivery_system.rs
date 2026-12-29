@@ -157,7 +157,7 @@ const PILOTS_MASK: u8 = 0x1F;
 /// Mask of `postamble_pli`.
 const POSTAMBLE_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// S2Xv2 mode — ETSI EN 300 468 Table 144c.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

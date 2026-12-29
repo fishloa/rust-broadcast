@@ -20,7 +20,7 @@ const PROVIDER_NAME_LENGTH_OFFSET: usize = 1;
 /// Offset of `service_provider_name_char`s in the body.
 const PROVIDER_NAME_START: usize = 2;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Service type — ETSI EN 300 468 Table 89.
     ///
     /// # Examples

@@ -1,6 +1,6 @@
 //! Ordering tripwire (story O1, issue #1237): the big registry tables must
 //! stay in ascending wire-value order, and every table that mirrors another
-//! (enum variants, `from_*`/`to_*` arms, `name()` arms, `declare_*!` lists)
+//! (`spec_enum!` rows, `declare_*!` lists)
 //! must keep the same order. Inserting a new entry "next to the related one"
 //! instead of at its numeric position (the `StreamType` 0xD2..0xD5 AVS rows
 //! that landed before 0x81/0x86/0x87, the `ExtensionTag` DTS rows after 0x13)
@@ -11,11 +11,9 @@
 //!
 //! - `dvb-si/src/descriptor_tag.rs`, `table_id.rs`, `descriptors/extension/mod.rs`:
 //!   enum discriminants strictly ascending.
-//! - `dvb-si/src/tables/pmt.rs` `StreamType`: `from_u8` and `to_u8` arms ascending,
-//!   enum variants / `to_u8` / `name()` arms in the same order, `/// 0xNN` doc rows ascending.
-//! - `dvb-si/src/descriptors/service.rs` `ServiceType` (the `spec_enum!` rows),
-//!   `linkage.rs` `LinkageType`:
-//!   `from_u8`/`to_u8` arms ascending.
+//! - `dvb-si/src/tables/pmt.rs` `StreamType`, `dvb-si/src/descriptors/service.rs`
+//!   `ServiceType`, `linkage.rs` `LinkageType` (the `spec_enum!` rows, a range
+//!   row by its start): rows ascending.
 //! - `declare_descriptors!` (`descriptors/any.rs`), `declare_extension_bodies!`
 //!   (`extension/mod.rs`), `declare_tables!` (`tables/any.rs`, by range start) and
 //!   `declare_payloads!` (`dvb-t2mi/src/payload/any.rs`): entries ascending.
@@ -158,79 +156,6 @@ fn enum_discriminants(root: &Path, rel: &str, name: &str) {
     strictly_ascending(&format!("{rel} enum {name} discriminants"), &vals);
 }
 
-/// Arms of `fn <func>` inside the `impl_marker` block: `0xNN[..=0xMM] =>`
-/// (decode) or `Self::X => 0xNN` (encode), in source order. Catch-all arms
-/// (`_`, bare identifiers) carry no literal and are skipped.
-fn fn_arms(root: &Path, rel: &str, impl_marker: &str, func: &str) -> Vec<(usize, u64)> {
-    let src = read(root, rel);
-    let at = src
-        .find(impl_marker)
-        .unwrap_or_else(|| panic!("{rel}: {impl_marker}"));
-    let imp = &src[at..];
-    let body = braced(imp, &format!("fn {func}("));
-    let mut out = Vec::new();
-    for (i, l) in body.lines().enumerate() {
-        let t = l.trim();
-        if let Some((v, rest)) = leading_lit(t) {
-            // decode arm: `0x00 =>`, `0x36..=0x7E =>`, or `0x01 | 0x02 =>`
-            let rest = rest.trim_start();
-            if rest.starts_with("=>") || rest.starts_with("..") || rest.starts_with('|') {
-                out.push((i + 1, v));
-            }
-        } else if t.starts_with("Self::")
-            && let Some((_, rhs)) = t.split_once("=>")
-            && let Some((v, tail)) = leading_lit(rhs)
-            && tail.trim_start().starts_with(',')
-        {
-            out.push((i + 1, v));
-        }
-    }
-    out
-}
-
-fn arms_ascending(root: &Path, rel: &str, impl_marker: &str, func: &str) {
-    let v = fn_arms(root, rel, impl_marker, func);
-    strictly_ascending(&format!("{rel} {impl_marker}::{func} arms"), &v);
-}
-
-/// Identifiers `Self::X` starting arms inside `fn <func>`, in order.
-fn arm_idents(src: &str, impl_marker: &str, func: &str) -> Vec<String> {
-    let at = src.find(impl_marker).expect(impl_marker);
-    let body = braced(&src[at..], &format!("fn {func}("));
-    body.lines()
-        .filter_map(|l| {
-            let t = l.trim();
-            let rest = t.strip_prefix("Self::")?;
-            if !t.contains("=>") {
-                return None;
-            }
-            let id: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            Some(id)
-        })
-        .collect()
-}
-
-fn enum_variant_idents(src: &str, name: &str) -> Vec<String> {
-    let body = enum_body(src, name);
-    let mut depth = 0i32;
-    let mut out = Vec::new();
-    for l in body.lines() {
-        let t = l.trim();
-        if depth == 0 && t.starts_with(|c: char| c.is_ascii_uppercase()) {
-            let id: String = t
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            out.push(id);
-        }
-        depth += l.matches(['(', '{']).count() as i32 - l.matches([')', '}']).count() as i32;
-    }
-    out
-}
-
 /// `const NAME: uN = <lit>;` between the first line containing `start` and the
 /// last line containing `end`.
 fn consts_ascending(root: &Path, rel: &str, start: &str, end: &str) {
@@ -308,7 +233,7 @@ fn lit_at_start(t: &str) -> Option<u64> {
     rest.trim_start().starts_with('`').then_some(v)
 }
 
-/// The `code => Variant "label"` rows of `pub enum <name>` when it is declared
+/// The `code => Variant "label"` and `lo..=hi => Variant "label"` rows of `pub enum <name>` when it is declared
 /// by `spec_enum!` (`pub enum Name: u8 { .. }`): the one table
 /// every conversion is generated from. `None` for any other declaration.
 fn spec_enum_rows(src: &str, name: &str) -> Option<Vec<(usize, u64)>> {
@@ -324,7 +249,8 @@ fn spec_enum_rows(src: &str, name: &str) -> Option<Vec<(usize, u64)>> {
             .enumerate()
             .filter_map(|(i, l)| {
                 let (v, rest) = leading_lit(l)?;
-                rest.trim_start().starts_with("=>").then_some((i + 1, v))
+                let rest = rest.trim_start();
+                (rest.starts_with("=>") || rest.starts_with("..=")).then_some((i + 1, v))
             })
             .collect(),
     )
@@ -374,36 +300,13 @@ fn discriminant_enums_ascending() {
 }
 
 #[test]
-fn stream_type_tables_ascending_and_mirrored() {
+fn stream_type_table_ascending() {
     let Some(r) = root() else {
         eprintln!("ordering_guard: sibling crates not present; skipped");
         return;
     };
     let f = "dvb-si/src/tables/pmt.rs";
-    arms_ascending(&r, f, "impl StreamType", "from_u8");
-    arms_ascending(&r, f, "impl StreamType", "to_u8");
-    enum_doc_rows(&r, f, "StreamType");
-    mirrored(&r, f, "StreamType");
-}
-
-/// The enum, its `to_u8` and its `name()` list the variants in the same order.
-fn mirrored(root: &Path, rel: &str, name: &str) {
-    let src = read(root, rel);
-    let variants = enum_variant_idents(&src, name);
-    let marker = format!("impl {name}");
-    for func in ["to_u8", "name"] {
-        let arms = arm_idents(&src, &marker, func);
-        let mut idx = 0usize;
-        for a in &arms {
-            let pos = variants[idx..]
-                .iter()
-                .position(|v| v == a)
-                .unwrap_or_else(|| {
-                    panic!("{rel}: `{name}::{func}` arm Self::{a} out of enum order")
-                });
-            idx += pos + 1;
-        }
-    }
+    spec_enum_rows_ascending(&r, f, "StreamType");
 }
 
 #[test]
@@ -413,14 +316,7 @@ fn registry_enums_arms_ascending() {
         return;
     };
     spec_enum_rows_ascending(&r, "dvb-si/src/descriptors/service.rs", "ServiceType");
-    for func in ["from_u8", "to_u8"] {
-        arms_ascending(
-            &r,
-            "dvb-si/src/descriptors/linkage.rs",
-            "impl LinkageType",
-            func,
-        );
-    }
+    spec_enum_rows_ascending(&r, "dvb-si/src/descriptors/linkage.rs", "LinkageType");
 }
 
 #[test]

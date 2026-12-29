@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `spec_enum!`: declares a spec enum from the table of the standard, one row per code with its label (`pub enum X: u8 & MASK { 1 => Name "label", _ => Reserved }`). It generates the enum, the lossless `const fn` `from_u8` / `to_u8`, `name()` and `Display` (through `impl_spec_display!`); a code listed twice fails the build. `core_api_pin` re-blessed for this addition only.
+
 ### Changed
 
 - `bits::BitReader::read_bits` reads a byte at a time instead of a bit at a time; the values, positions and errors are unchanged (#5220).

@@ -47,7 +47,7 @@ const APP_DESC_LEN_END: usize = 9;
 const MIN_SECTION_LEN: usize =
     MIN_HEADER_LEN + EXTENSION_HEADER_LEN + COMMON_DESC_LEN_BYTES + APP_LOOP_LEN_BYTES + CRC_LEN;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Application control code — ETSI TS 102 809 §5.2.4.1 Table 3.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -75,7 +75,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Application type — ETSI TS 102 809 §5.2.4.2 Tables 2-3 (application_type).
     ///
     /// 15-bit field identifying the application environment.

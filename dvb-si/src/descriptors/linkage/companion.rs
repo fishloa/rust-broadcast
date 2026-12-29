@@ -38,7 +38,7 @@ const BOOTSTRAP_TYPE_MASK: u8 = 0x80;
 /// Width of the `reserved_zero_future_use` after `BootstrapType`.
 pub const BOOTSTRAP_RESERVED_BITS: u32 = 7;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `table_type` of a scan linkage: which table on the linked transport stream
     /// holds the detailed signalling (TS 102 006 Table 3 for `linkage_type` 0x0A,
     /// EN 301 192 Table 11 for 0x0C; the two are identical).

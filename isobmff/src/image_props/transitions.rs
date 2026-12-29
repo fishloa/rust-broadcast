@@ -61,83 +61,32 @@ pub const STPE: [u8; BOX_TYPE_SIZE] = *b"stpe";
 /// Four-CC of the Suggested Time Display Duration property (6.5.35).
 pub const SSLD: [u8; BOX_TYPE_SIZE] = *b"ssld";
 
-/// The wipe transition direction (6.5.30.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum WipeDirection {
-    /// `0`: from the left.
-    #[default]
-    FromLeft,
-    /// `1`: from the right.
-    FromRight,
-    /// `2`: from the top.
-    FromTop,
-    /// `3`: from the bottom.
-    FromBottom,
-    /// `4`: from the left top.
-    FromLeftTop,
-    /// `5`: from the right top.
-    FromRightTop,
-    /// `6`: from the left bottom.
-    FromLeftBottom,
-    /// `7`: from the right bottom.
-    FromRightBottom,
-    /// A reserved value.
-    Reserved(u8),
-}
-
-impl WipeDirection {
-    /// The wire value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::FromLeft => 0,
-            Self::FromRight => 1,
-            Self::FromTop => 2,
-            Self::FromBottom => 3,
-            Self::FromLeftTop => 4,
-            Self::FromRightTop => 5,
-            Self::FromLeftBottom => 6,
-            Self::FromRightBottom => 7,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The direction a wire value names.
-    #[must_use]
-    pub const fn from_value(value: u8) -> Self {
-        match value {
-            0 => Self::FromLeft,
-            1 => Self::FromRight,
-            2 => Self::FromTop,
-            3 => Self::FromBottom,
-            4 => Self::FromLeftTop,
-            5 => Self::FromRightTop,
-            6 => Self::FromLeftBottom,
-            7 => Self::FromRightBottom,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::FromLeft => "from-left",
-            Self::FromRight => "from-right",
-            Self::FromTop => "from-top",
-            Self::FromBottom => "from-bottom",
-            Self::FromLeftTop => "from-left-top",
-            Self::FromRightTop => "from-right-top",
-            Self::FromLeftBottom => "from-left-bottom",
-            Self::FromRightBottom => "from-right-bottom",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// The wipe transition direction (6.5.30.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum WipeDirection: u8 = pub from_value / pub value, name(self) {
+        /// from the left.
+        #[default]
+        0 => FromLeft "from-left",
+        /// from the right.
+        1 => FromRight "from-right",
+        /// from the top.
+        2 => FromTop "from-top",
+        /// from the bottom.
+        3 => FromBottom "from-bottom",
+        /// from the left top.
+        4 => FromLeftTop "from-left-top",
+        /// from the right top.
+        5 => FromRightTop "from-right-top",
+        /// from the left bottom.
+        6 => FromLeftBottom "from-left-bottom",
+        /// from the right bottom.
+        7 => FromRightBottom "from-right-bottom",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(WipeDirection, Reserved);
 
 /// Wipe Transition Effect property (`wipe`) — ISO/IEC 23008-12:2025 6.5.30.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -227,58 +176,19 @@ impl ZoomDirection {
 
 broadcast_core::impl_spec_display!(ZoomDirection);
 
-/// The zoom transition shape (6.5.31.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ZoomShape {
-    /// `0`: rectangular.
-    #[default]
-    Rectangular,
-    /// `1`: circle.
-    Circle,
-    /// `2`: star.
-    Star,
-    /// A reserved value.
-    Reserved(u8),
-}
-
-impl ZoomShape {
-    /// The wire value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::Rectangular => 0,
-            Self::Circle => 1,
-            Self::Star => 2,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The shape a wire value names.
-    #[must_use]
-    pub const fn from_value(value: u8) -> Self {
-        match value {
-            0 => Self::Rectangular,
-            1 => Self::Circle,
-            2 => Self::Star,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Rectangular => "rectangular",
-            Self::Circle => "circle",
-            Self::Star => "star",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// The zoom transition shape (6.5.31.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ZoomShape: u8 = pub from_value / pub value, name(self) {
+        #[default]
+        0 => Rectangular "rectangular",
+        1 => Circle "circle",
+        2 => Star "star",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(ZoomShape, Reserved);
 
 /// Zoom Transition Effect property (`zoom`) — ISO/IEC 23008-12:2025 6.5.31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -348,58 +258,21 @@ impl Serialize for ZoomTransitionEffectProperty {
     }
 }
 
-/// The fade transition direction (6.5.32.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum FadeDirection {
-    /// `0`: through white.
-    #[default]
-    ThroughWhite,
-    /// `1`: through black.
-    ThroughBlack,
-    /// `2`: dissolve.
-    Dissolve,
-    /// A reserved value.
-    Reserved(u8),
-}
-
-impl FadeDirection {
-    /// The wire value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::ThroughWhite => 0,
-            Self::ThroughBlack => 1,
-            Self::Dissolve => 2,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The direction a wire value names.
-    #[must_use]
-    pub const fn from_value(value: u8) -> Self {
-        match value {
-            0 => Self::ThroughWhite,
-            1 => Self::ThroughBlack,
-            2 => Self::Dissolve,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::ThroughWhite => "through-white",
-            Self::ThroughBlack => "through-black",
-            Self::Dissolve => "dissolve",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// The fade transition direction (6.5.32.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum FadeDirection: u8 = pub from_value / pub value, name(self) {
+        /// through white.
+        #[default]
+        0 => ThroughWhite "through-white",
+        /// through black.
+        1 => ThroughBlack "through-black",
+        2 => Dissolve "dissolve",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(FadeDirection, Reserved);
 
 /// Fade Transition Effect property (`fade`) — ISO/IEC 23008-12:2025 6.5.32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -449,63 +322,24 @@ impl Serialize for FadeTransitionEffectProperty {
     }
 }
 
-/// The split transition direction (6.5.33.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SplitDirection {
-    /// `0`: vertical in.
-    #[default]
-    VerticalIn,
-    /// `1`: vertical out.
-    VerticalOut,
-    /// `2`: horizontal in.
-    HorizontalIn,
-    /// `3`: horizontal out.
-    HorizontalOut,
-    /// A reserved value.
-    Reserved(u8),
-}
-
-impl SplitDirection {
-    /// The wire value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::VerticalIn => 0,
-            Self::VerticalOut => 1,
-            Self::HorizontalIn => 2,
-            Self::HorizontalOut => 3,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The direction a wire value names.
-    #[must_use]
-    pub const fn from_value(value: u8) -> Self {
-        match value {
-            0 => Self::VerticalIn,
-            1 => Self::VerticalOut,
-            2 => Self::HorizontalIn,
-            3 => Self::HorizontalOut,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::VerticalIn => "vertical-in",
-            Self::VerticalOut => "vertical-out",
-            Self::HorizontalIn => "horizontal-in",
-            Self::HorizontalOut => "horizontal-out",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// The split transition direction (6.5.33.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SplitDirection: u8 = pub from_value / pub value, name(self) {
+        /// vertical in.
+        #[default]
+        0 => VerticalIn "vertical-in",
+        /// vertical out.
+        1 => VerticalOut "vertical-out",
+        /// horizontal in.
+        2 => HorizontalIn "horizontal-in",
+        /// horizontal out.
+        3 => HorizontalOut "horizontal-out",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(SplitDirection, Reserved);
 
 /// Split Transition Effect property (`splt`) — ISO/IEC 23008-12:2025 6.5.33.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

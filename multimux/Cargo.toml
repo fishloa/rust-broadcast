@@ -36,7 +36,9 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.11.1" }
 broadcast-dash    = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-smooth  = { path = "../broadcast-smooth", version = "0.5.1" }
 smooth-runtime    = { path = "../smooth-runtime", version = "0.6.2", features = ["server"] }
-rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.1", features = ["tokio"] }
+# `tls` always: `tls_provider::crypto_provider` is the one rustls crypto provider, which the
+# `reqwest` pulls use too.
+rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.1", features = ["tokio", "tls"] }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
 # `rtmp_runtime::io::AsyncRtmpServer`/`RtmpConnection`, the real-socket
 # adapter over the sans-IO `ServerSession`.
@@ -227,7 +229,7 @@ motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
 default     = ["cli", "tls", "whip", "whep"]
 # The `multimux` program: command line, logging subscriber.
 cli         = ["dep:clap", "dep:tracing-subscriber"]
-tls         = ["rtsp-runtime/tls"]
+tls         = []
 # WHIP (RFC 9725) push input (issue #740): accepts an inbound WHIP publisher
 # over HTTP + ICE/DTLS-SRTP, via `webrtc_runtime::media::MediaTransport`.
 #

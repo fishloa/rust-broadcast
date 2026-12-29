@@ -210,7 +210,7 @@ impl<'a> ApduDef<'a> for Enq<'a> {
     const NAME: &'static str = "ENQ";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `answ_id` values (Table 48, p. 48).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

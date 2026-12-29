@@ -28,7 +28,7 @@
 
 ### Changed
 
-- Code tables are declared once with `broadcast_common::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 
 ## [17.4.0] - 2026-12-19
 ### Added

@@ -23,7 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Code tables are declared once with `broadcast_common::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 - The `tokio` adapter (`io::AsyncRtmpClient`, `io::RtmpConnection`, `io::AsyncRtmpServer`) now drives `engine::Client` / `engine::Server` through `broadcast_net::driver::Driver`; its own socket loop is gone. When the driver fails after the engine gave events (a write error while the peer hung up with an answer in flight), the events are handed out first and the error on the next call. `AsyncRtmpClient` and `RtmpConnection` keep `UnwindSafe`/`RefUnwindSafe`: the pending error is kept as its kind and message. The public methods, errors (`TimedOut`, `InvalidData`, `ServerStatus`) and bounds (`Timeouts`) are unchanged. `engine::Client::write_frame` and `session_mut` added for the adapter. The adapter runs the engines with its real `Timeouts` as `engine::Timings` (`handshake`, `read_idle`); the read-idle rule is the engine's: time without a finished batch, once media runs only media, and input that finishes no batch does not restart it (#5315).
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - The package description says that the client plays as well as publishes.

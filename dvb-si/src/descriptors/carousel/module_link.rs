@@ -18,7 +18,7 @@ const BODY_LEN: usize = 3;
 /// Offset of `moduleId` in the descriptor body.
 const MODULE_ID_OFFSET: usize = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `position` of a module / group description in its chain
     /// (EN 301 192 §10.2.5 / §10.2.9).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

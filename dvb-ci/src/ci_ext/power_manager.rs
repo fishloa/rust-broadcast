@@ -71,7 +71,7 @@ impl ActivationState {
 }
 broadcast_core::impl_spec_display!(ActivationState, Reserved);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `reply_code` — the module's response to a state-change request (Table 55).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

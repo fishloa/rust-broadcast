@@ -17,7 +17,7 @@ impl<'a> ExtensionBodyDef<'a> for S2XSatelliteDeliverySystem<'a> {
 //  S2X-specific enums (Tables 141-144)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// S2X mode — ETSI EN 300 468 Table 142.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -31,7 +31,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// TS/GS S2X mode — ETSI EN 300 468 Table 143.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

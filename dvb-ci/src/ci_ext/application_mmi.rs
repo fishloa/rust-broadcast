@@ -35,58 +35,23 @@ pub mod tag {
     pub const APP_ABORT_ACK: ApduTag = ApduTag::from_bytes(0x9F, 0x80, 0x05);
 }
 
-/// `AckCode` — response to a `RequestStart` (Table 64).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AckCode {
-    /// `0x01` — OK: the execution environment will load and run the initial object.
-    Ok,
-    /// `0x02` — Wrong API: application domain not supported.
-    WrongApi,
-    /// `0x03` — API busy: domain supported but not currently available.
-    ApiBusy,
-    /// `0x80`-`0xFF` — Domain-specific API busy.
-    DomainSpecificApiBusy(u8),
-    /// `0x00` and `0x04`-`0x7F` — reserved for future use.
-    Reserved(u8),
-}
-
-impl AckCode {
-    /// Decode an `AckCode` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Ok,
-            0x02 => Self::WrongApi,
-            0x03 => Self::ApiBusy,
-            0x80..=0xFF => Self::DomainSpecificApiBusy(v),
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x01,
-            Self::WrongApi => 0x02,
-            Self::ApiBusy => 0x03,
-            Self::DomainSpecificApiBusy(v) | Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "OK",
-            Self::WrongApi => "Wrong API",
-            Self::ApiBusy => "API busy",
-            Self::DomainSpecificApiBusy(_) => "Domain specific API busy",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `AckCode` — response to a `RequestStart` (Table 64).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AckCode: u8 {
+        /// OK: the execution environment will load and run the initial object.
+        0x01 => Ok "OK",
+        /// Wrong API: application domain not supported.
+        0x02 => WrongApi "Wrong API",
+        /// API busy: domain supported but not currently available.
+        0x03 => ApiBusy "API busy",
+        /// Domain-specific API busy.
+        0x80..=0xFF => DomainSpecificApiBusy "Domain specific API busy",
+        _ => Reserved "reserved" ("`0x00` and `0x04`-`0x7F` — reserved for future use."),
     }
 }
-broadcast_core::impl_spec_display!(AckCode, DomainSpecificApiBusy, Reserved);
 
 /// `RequestStart()` (Table 62): app → host.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

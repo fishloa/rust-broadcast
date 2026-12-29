@@ -101,60 +101,22 @@ impl CridAuthorityPolicy {
 }
 broadcast_core::impl_spec_display!(CridAuthorityPolicy);
 
-/// Context ID type — ETSI TS 102 323 §5.2.2 Table 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ContextIdType {
-    /// 0x00 — context_id is a value of bouquet_id.
-    BouquetId,
-    /// 0x01 — context_id is a value of original_network_id.
-    OriginalNetworkId,
-    /// 0x02 — context_id is a value of network_id.
-    NetworkId,
-    /// 0x03..=0x7F — DVB reserved.
-    DvbReserved(u8),
-    /// 0x80..=0xFF — User defined.
-    UserDefined(u8),
-}
-
-impl ContextIdType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::BouquetId,
-            0x01 => Self::OriginalNetworkId,
-            0x02 => Self::NetworkId,
-            v @ 0x03..0x80 => Self::DvbReserved(v),
-            _ => Self::UserDefined(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::BouquetId => 0x00,
-            Self::OriginalNetworkId => 0x01,
-            Self::NetworkId => 0x02,
-            Self::DvbReserved(v) | Self::UserDefined(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::BouquetId => "Bouquet ID",
-            Self::OriginalNetworkId => "Original Network ID",
-            Self::NetworkId => "Network ID",
-            Self::DvbReserved(_) => "DVB Reserved",
-            Self::UserDefined(_) => "User Defined",
-        }
+broadcast_core::spec_enum! {
+    /// Context ID type — ETSI TS 102 323 §5.2.2 Table 2.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ContextIdType: u8, name(self) {
+        /// context_id is a value of bouquet_id.
+        0x00 => BouquetId "Bouquet ID",
+        /// context_id is a value of original_network_id.
+        0x01 => OriginalNetworkId "Original Network ID",
+        /// context_id is a value of network_id.
+        0x02 => NetworkId "Network ID",
+        0x03..=0x7F => DvbReserved "DVB Reserved",
+        _ => UserDefined "User Defined",
     }
 }
-broadcast_core::impl_spec_display!(ContextIdType, DvbReserved, UserDefined);
 
 /// A CRID authority entry within a resolution provider (Table 1, §5.2.2).
 #[derive(Debug, Clone, PartialEq, Eq)]

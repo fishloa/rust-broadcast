@@ -60,7 +60,7 @@ const LENGTH_OUTPUTS_HIGH_MASK: usize = 0x0F;
 /// Mask of one byte of `length_outputs`.
 const LENGTH_OUTPUTS_LOW_MASK: usize = 0xFF;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `StatusItem` (Table 36) — the host status item a query refers to.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

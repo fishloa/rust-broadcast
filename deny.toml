@@ -46,7 +46,6 @@ skip = [
     { crate = "sha2@0.10.9", reason = "http-auth 0.1.10 is on sha2 0.10; it must move to 0.11" },
     { crate = "syn@2.0.119", reason = "asn1-rs-derive 0.6.0 and asn1-rs-impl 0.2.0 (rtc-dtls 0.21.5), synstructure 0.13.2, munge_macro 0.4.7, zerocopy-derive 0.8.66, tracing-attributes 0.1.32, jni-macros 0.22.5 and jni-sys-macros 0.4.1 are on syn 2; they must move to syn 3" },
     { crate = "synstructure@0.13.2", reason = "asn1-rs-derive 0.6.0 (asn1-rs 0.7.2 via rtc-dtls 0.21.5) is on synstructure 0.13; it must move to 0.14" },
-    { crate = "tower-http@0.6.11", reason = "reqwest 0.13.5 is on tower-http 0.6; it must move to 0.7" },
     { crate = "windows-link@0.100.0", reason = "jni 0.22.5 (rustls-platform-verifier 0.7.1) is on windows-link 0.100; it must move to 0.101" },
     { crate = "windows-link@0.2.1", reason = "windows-sys 0.61.2 (socket2 0.6.7, rustls-platform-verifier 0.7.1, mio, errno) is on windows-link 0.2; it must move to 0.101" },
     { crate = "windows-sys@0.52.0", reason = "ring 0.17.14 is on windows-sys 0.52; ring must move to 0.61" },

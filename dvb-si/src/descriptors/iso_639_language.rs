@@ -11,92 +11,25 @@ use broadcast_core::{Parse, Serialize};
 pub const TAG: u8 = 0x0A;
 const HEADER_LEN: usize = 2;
 const ENTRY_LEN: usize = 4;
-/// Audio type — ISO/IEC 13818-1 §2.6.18 Table 2-63.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AudioType {
-    /// 0x00 — undefined.
-    Undefined,
-    /// 0x01 — clean effects.
-    CleanEffects,
-    /// 0x02 — hearing impaired.
-    HearingImpaired,
-    /// 0x03 — visual impaired commentary.
-    VisualImpairedCommentary,
-    /// 0x04–0x7F — user private.
-    UserPrivate(u8),
-    /// 0x80 — primary.
-    Primary,
-    /// 0x81 — native.
-    Native,
-    /// 0x82 — emergency.
-    Emergency,
-    /// 0x83 — primary commentary.
-    PrimaryCommentary,
-    /// 0x84 — alternate commentary.
-    AlternateCommentary,
-    /// 0x85–0xFF — reserved.
-    Reserved(u8),
-}
-
-impl AudioType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Undefined,
-            0x01 => Self::CleanEffects,
-            0x02 => Self::HearingImpaired,
-            0x03 => Self::VisualImpairedCommentary,
-            0x04..=0x7F => Self::UserPrivate(v),
-            0x80 => Self::Primary,
-            0x81 => Self::Native,
-            0x82 => Self::Emergency,
-            0x83 => Self::PrimaryCommentary,
-            0x84 => Self::AlternateCommentary,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Undefined => 0x00,
-            Self::CleanEffects => 0x01,
-            Self::HearingImpaired => 0x02,
-            Self::VisualImpairedCommentary => 0x03,
-            Self::UserPrivate(v) => v,
-            Self::Primary => 0x80,
-            Self::Native => 0x81,
-            Self::Emergency => 0x82,
-            Self::PrimaryCommentary => 0x83,
-            Self::AlternateCommentary => 0x84,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Undefined => "undefined",
-            Self::CleanEffects => "clean effects",
-            Self::HearingImpaired => "hearing impaired",
-            Self::VisualImpairedCommentary => "visual impaired commentary",
-            Self::UserPrivate(_) => "user private",
-            Self::Primary => "primary",
-            Self::Native => "native",
-            Self::Emergency => "emergency",
-            Self::PrimaryCommentary => "primary commentary",
-            Self::AlternateCommentary => "alternate commentary",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// Audio type — ISO/IEC 13818-1 §2.6.18 Table 2-63.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AudioType: u8, name(self) {
+        0x00 => Undefined "undefined",
+        0x01 => CleanEffects "clean effects",
+        0x02 => HearingImpaired "hearing impaired",
+        0x03 => VisualImpairedCommentary "visual impaired commentary",
+        0x04..=0x7F => UserPrivate "user private",
+        0x80 => Primary "primary",
+        0x81 => Native "native",
+        0x82 => Emergency "emergency",
+        0x83 => PrimaryCommentary "primary commentary",
+        0x84 => AlternateCommentary "alternate commentary",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AudioType, UserPrivate, Reserved);
 
 /// One (language code, audio type) pair.
 #[derive(Debug, Clone, PartialEq, Eq)]

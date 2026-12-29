@@ -76,75 +76,36 @@ pub const AAC_PACKET_DATA_OFFSET: usize = AAC_PACKET_TYPE_AT + 1;
 
 // ── VideoTagHeader (§E.4.3) ─────────────────────────────────────────────
 
-/// FLV video `FrameType` (§E.4.3, Table E.4).
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum FrameType {
-    /// 1: a keyframe (for AVC, a seekable frame).
-    Keyframe,
-    /// 2: an inter frame (for AVC, a non-seekable frame).
-    Inter,
-    /// 3: a disposable inter frame (H.263 only).
-    DisposableInter,
-    /// 4: a generated keyframe (reserved for server use only).
-    GeneratedKeyframe,
-    /// 5: video info / command frame.
-    VideoInfo,
-    /// 6, 7: reserved by the specification.
-    Reserved(u8),
-    /// 0, 8–15: outside the table, carried as written.
-    Unknown(u8),
+broadcast_core::spec_enum! {
+    /// FLV video `FrameType` (§E.4.3, Table E.4).
+    #[non_exhaustive]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum FrameType: u8 = pub from_code / pub to_code {
+        /// a keyframe (for AVC, a seekable frame).
+        1 => Keyframe "keyframe",
+        /// an inter frame (for AVC, a non-seekable frame).
+        2 => Inter "inter frame",
+        /// a disposable inter frame (H.263 only).
+        3 => DisposableInter "disposable inter frame",
+        /// a generated keyframe (reserved for server use only).
+        4 => GeneratedKeyframe "generated keyframe",
+        /// video info / command frame.
+        5 => VideoInfo "video info/command frame",
+        /// 6, 7: reserved by the specification.
+        6..=7 => Reserved "reserved",
+        _ => Unknown "unknown" ("0, 8–15: outside the table, carried as written."),
+    }
 }
 
 impl FrameType {
-    /// The code this frame type carries in the `VideoTagHeader` nibble.
-    pub fn to_code(self) -> u8 {
-        match self {
-            Self::Keyframe => 1,
-            Self::Inter => 2,
-            Self::DisposableInter => 3,
-            Self::GeneratedKeyframe => 4,
-            Self::VideoInfo => 5,
-            Self::Reserved(code) | Self::Unknown(code) => code,
-        }
-    }
-
-    /// The frame type a wire nibble names.
-    pub fn from_code(code: u8) -> Self {
-        match code {
-            1 => Self::Keyframe,
-            2 => Self::Inter,
-            3 => Self::DisposableInter,
-            4 => Self::GeneratedKeyframe,
-            5 => Self::VideoInfo,
-            6 | 7 => Self::Reserved(code),
-            other => Self::Unknown(other),
-        }
-    }
-
     /// Whether this frame type is a keyframe (a seekable one) and so marks its
     /// sample as a sync point.
     #[must_use]
     pub fn is_keyframe(self) -> bool {
         matches!(self, Self::Keyframe | Self::GeneratedKeyframe)
     }
-
-    /// The specification token for the tabled values (Table E.4).
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Keyframe => "keyframe",
-            Self::Inter => "inter frame",
-            Self::DisposableInter => "disposable inter frame",
-            Self::GeneratedKeyframe => "generated keyframe",
-            Self::VideoInfo => "video info/command frame",
-            Self::Reserved(_) => "reserved",
-            Self::Unknown(_) => "unknown",
-        }
-    }
 }
-
-broadcast_core::impl_spec_display!(FrameType, Reserved, Unknown);
 
 /// FLV video `CodecID` (§E.4.3, Table E.5).
 #[non_exhaustive]
@@ -219,7 +180,7 @@ impl CodecId {
 
 broadcast_core::impl_spec_display!(CodecId, Reserved, Unknown);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `AVCPacketType` of an AVC `AVCVIDEOPACKET` (§E.4.3.2).
     #[non_exhaustive]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -663,7 +624,7 @@ impl SoundType {
 
 broadcast_core::impl_spec_display!(SoundType);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `AACPacketType` of an AAC `AACAUDIODATA` (§E.4.2.2).
     #[non_exhaustive]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

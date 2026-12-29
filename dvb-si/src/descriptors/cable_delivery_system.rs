@@ -119,7 +119,7 @@ impl Modulation {
 }
 broadcast_core::impl_spec_display!(Modulation, Reserved);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// FEC inner convolutional code rate — ETSI EN 300 468 Table 36.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

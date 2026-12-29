@@ -69,7 +69,7 @@ pub const RESERVED_TAIL_BITS: u32 = 8;
 const RESERVED2_ONES: ReservedOnes<RESERVED_BITS> = ReservedOnes::<RESERVED_BITS>::FILL;
 const RESERVED8_ONES: ReservedOnes<RESERVED_TAIL_BITS> = ReservedOnes::<RESERVED_TAIL_BITS>::FILL;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `frame_rate_code` (4 bits, GY/T 420 Table 7 / T/AI 109.6 Table 10).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

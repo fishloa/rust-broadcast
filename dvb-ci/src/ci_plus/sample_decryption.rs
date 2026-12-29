@@ -471,7 +471,7 @@ impl Serialize for SdStart<'_> {
 
 // --- sd_start_reply (Table 35) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `transmission_status` values (Table 36).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -487,7 +487,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `drm_status` values (Table 37).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

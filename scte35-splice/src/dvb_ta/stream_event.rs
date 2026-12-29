@@ -46,7 +46,7 @@ pub const EVENT_TYPE_REFERENCE: u8 = 1;
 /// `timeline_type` value selecting a TEMI timeline; gates the two `temi_*` bytes.
 pub const TIMELINE_TYPE_TEMI: u8 = 0x2;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `timeline_type` — §6.3.1, Table 4 (4 bits).
     ///
     /// Identifies the timeline that PTS values in the SCTE 35 section reference.

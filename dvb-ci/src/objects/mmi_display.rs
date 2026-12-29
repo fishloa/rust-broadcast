@@ -22,7 +22,7 @@ use broadcast_core::len::need_in;
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `display_control_cmd` values (Table 34, p. 37).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -42,7 +42,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `mmi_mode` values (Table 34, p. 37).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -129,7 +129,7 @@ impl ApduDef<'_> for DisplayControl {
     const NAME: &'static str = "DISPLAY_CONTROL";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `display_reply_id` values (Table 35, p. 38).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -478,7 +478,7 @@ impl ApduDef<'_> for DisplayReply {
     const NAME: &'static str = "DISPLAY_REPLY";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `keypad_control_cmd` values (Table 36, p. 41).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -700,7 +700,7 @@ impl<'a> ApduDef<'a> for SubtitleSegment<'a> {
     const NAME: &'static str = "SUBTITLE_SEGMENT";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `display_message_id` values (Table 39, p. 42).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -1085,7 +1085,7 @@ impl ApduDef<'_> for FlushDownload {
     const NAME: &'static str = "FLUSH_DOWNLOAD";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `download_reply_id` values (Table 45, p. 45).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

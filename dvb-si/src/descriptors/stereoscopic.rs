@@ -104,61 +104,19 @@ impl_h222_descriptor!(
 
 // ───────────────────────── 0x35 ─────────────────────────────────────────────
 
-/// `stereoscopic_service_type` (Table 2-106).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StereoscopicServiceType {
-    /// `000` — unspecified.
-    Unspecified,
-    /// `001` — 2D-only (monoscopic) service.
-    Monoscopic2d,
-    /// `010` — frame-compatible stereoscopic 3D service.
-    FrameCompatible,
-    /// `011` — service-compatible stereoscopic 3D service.
-    ServiceCompatible,
-    /// `100`..`111` — reserved by ITU-T H.222.0 | ISO/IEC 13818-1 (value carried).
-    Reserved(u8),
-}
-
-impl StereoscopicServiceType {
-    /// Decode the 3-bit field (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Unspecified,
-            1 => Self::Monoscopic2d,
-            2 => Self::FrameCompatible,
-            3 => Self::ServiceCompatible,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Unspecified => 0,
-            Self::Monoscopic2d => 1,
-            Self::FrameCompatible => 2,
-            Self::ServiceCompatible => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-106).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::Monoscopic2d => "2D-only (monoscopic) service",
-            Self::FrameCompatible => "frame-compatible stereoscopic 3D service",
-            Self::ServiceCompatible => "service-compatible stereoscopic 3D service",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `stereoscopic_service_type` (Table 2-106).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StereoscopicServiceType: u8 {
+        0 => Unspecified "unspecified",
+        1 => Monoscopic2d "2D-only (monoscopic) service",
+        2 => FrameCompatible "frame-compatible stereoscopic 3D service",
+        3 => ServiceCompatible "service-compatible stereoscopic 3D service",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(StereoscopicServiceType, Reserved);
 
 /// `Stereoscopic_program_info_descriptor()` — Table 2-105.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,75 +176,27 @@ impl_h222_descriptor!(
 
 // ───────────────────────── 0x36 ─────────────────────────────────────────────
 
-/// Upsampling factor (Table 2-108), 4 bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UpsamplingFactor {
-    /// `0000` — forbidden.
-    Forbidden,
-    /// `0001` — unspecified (use the information in the video elementary stream).
-    Unspecified,
-    /// `0010` — coded resolution is the same as the base view.
-    SameAsBaseView,
-    /// `0011` — coded resolution is 3/4 of the base view.
-    ThreeQuarters,
-    /// `0100` — coded resolution is 2/3 of the base view.
-    TwoThirds,
-    /// `0101` — coded resolution is 1/2 of the base view.
-    Half,
-    /// `0110`..`1000` — reserved (value carried).
-    Reserved(u8),
-    /// `1001`..`1111` — user private (value carried).
-    UserPrivate(u8),
-}
-
-impl UpsamplingFactor {
-    /// Decode the 4-bit field (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Forbidden,
-            1 => Self::Unspecified,
-            2 => Self::SameAsBaseView,
-            3 => Self::ThreeQuarters,
-            4 => Self::TwoThirds,
-            5 => Self::Half,
-            6..=8 => Self::Reserved(v),
-            other => Self::UserPrivate(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Forbidden => 0,
-            Self::Unspecified => 1,
-            Self::SameAsBaseView => 2,
-            Self::ThreeQuarters => 3,
-            Self::TwoThirds => 4,
-            Self::Half => 5,
-            Self::Reserved(v) | Self::UserPrivate(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-108).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::Unspecified => "unspecified",
-            Self::SameAsBaseView => "same coded resolution as base view",
-            Self::ThreeQuarters => "3/4 coded resolution of base view",
-            Self::TwoThirds => "2/3 coded resolution of base view",
-            Self::Half => "1/2 coded resolution of base view",
-            Self::Reserved(_) => "reserved",
-            Self::UserPrivate(_) => "user_private",
-        }
+broadcast_core::spec_enum! {
+    /// Upsampling factor (Table 2-108), 4 bits.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UpsamplingFactor: u8 {
+        0 => Forbidden "forbidden",
+        /// unspecified (use the information in the video elementary stream).
+        1 => Unspecified "unspecified",
+        /// coded resolution is the same as the base view.
+        2 => SameAsBaseView "same coded resolution as base view",
+        /// coded resolution is 3/4 of the base view.
+        3 => ThreeQuarters "3/4 coded resolution of base view",
+        /// coded resolution is 2/3 of the base view.
+        4 => TwoThirds "2/3 coded resolution of base view",
+        /// coded resolution is 1/2 of the base view.
+        5 => Half "1/2 coded resolution of base view",
+        6..=8 => Reserved "reserved",
+        _ => UserPrivate "user_private",
     }
 }
-broadcast_core::impl_spec_display!(UpsamplingFactor, Reserved, UserPrivate);
 
 /// The `base_video_flag`-selected part of `Stereoscopic_video_info_descriptor()`.
 #[derive(Debug, Clone, PartialEq, Eq)]

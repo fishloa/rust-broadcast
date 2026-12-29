@@ -25,7 +25,7 @@ pub mod tag {
     pub const ENTER_MENU: ApduTag = ApduTag::from_bytes(0x9F, 0x80, 0x22);
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `application_type` — the v2 value set (TS 101 699 Table 11).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
