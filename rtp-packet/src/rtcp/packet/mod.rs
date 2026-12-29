@@ -91,8 +91,12 @@ pub const PT_BYE: u8 = 203;
 pub const PT_APP: u8 = 204;
 /// Packet type: Transport-layer feedback, RTPFB (RFC 4585 §6.1).
 pub const PT_RTPFB: u8 = 205;
+/// Packet type: Payload-specific feedback, PSFB (RFC 4585 §6.1).
+pub const PT_PSFB: u8 = 206;
 /// RTPFB `FMT` of a Generic NACK (RFC 4585 §6.2.1).
 pub const FMT_GENERIC_NACK: u8 = 1;
+/// PSFB `FMT` of a Picture Loss Indication (RFC 4585 §6.3).
+pub const FMT_PLI: u8 = 1;
 /// Length of a Generic NACK's fixed part: the common header and the two SSRCs.
 const GENERIC_NACK_FIXED_LEN: usize = RTCP_HEADER_LEN + 2 * WORD_LEN;
 /// Length of one Generic NACK feedback control information entry: `PID` and

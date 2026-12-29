@@ -27,7 +27,7 @@ rtp-packet = "0.11"
 | IETF RFC 8285 | One-byte and two-byte header extension elements (§4.2, §4.3), feature `rfc8285` | both | The `appbits` of the two-byte form (the caller sets and reads them in `HeaderExtension::profile_id`); `a=extmap` lines (§5); padding between elements is written back at the end |
 | IETF RFC 3550 | RTCP sender report, receiver report and report block, BYE, APP, compound packets (§6.1, §6.4, §6.6, §6.7) | both | Of the compound packet rules only the first packet is checked, not that a CNAME is there or that only the last packet has padding (§6.1); the profile-specific extension of a report is kept as bytes |
 | IETF RFC 3550 | RTCP source description (SDES): CNAME, NAME, EMAIL, PHONE, LOC, TOOL, NOTE, PRIV (§6.5) | both | The prefix and value of a PRIV item are kept as one text; an SDES packet with text that is not UTF-8 is kept as bytes |
-| IETF RFC 4585 | Generic NACK feedback (§6.2.1, RTPFB format 1) | both | Payload-specific feedback (picture loss, slice loss, reference picture, application layer, §6.3), RFC 5104, RFC 3611 (XR) and REMB are kept as bytes |
+| IETF RFC 4585 | Generic NACK feedback (§6.2.1, RTPFB format 1) and Picture Loss Indication (§6.3.1, PSFB format 1) | both | Other payload-specific feedback (slice loss, reference picture, application layer, §6.3), RFC 5104, RFC 3611 (XR) and REMB are kept as bytes; a padded PLI is read but written back unpadded (§6.3.1.2: length 2) |
 | IETF RFC 5506 | A compound packet that starts with a feedback packet or an unknown packet type is accepted | read | none known (not compared with the text) |
 | IETF RFC 6184 | H.264 single NAL unit, STAP-A and FU-A packets, access unit reassembly, `a=fmtp` line | both | Interleaved mode: STAP-B, MTAP, FU-B and the decoding order number; `a=fmtp` is written only, with `packetization-mode=1`, `profile-level-id` and `sprop-parameter-sets` |
 | IETF RFC 7798 | H.265 single NAL unit, aggregation, fragmentation and PACI packets, access unit reassembly, `a=fmtp` with `sprop-vps/sps/pps`; tested on two real captures (ffmpeg, GPAC) | both | Decoding order numbers (`sprop-max-don-diff` above 0, §4.6), `tx-mode` MRST/MRMT, the TSCI extension (§4.5, kept as bytes); `a=fmtp` is written only, with those three parameters |
@@ -102,7 +102,7 @@ Parse the real Chromium compound (RR + PLI + REMB, 68 bytes), inspect each packe
 # fn main() {
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
-use rtp_packet::rtcp::{CompoundPacket, RtcpPacket};
+use rtp_packet::rtcp::{CompoundPacket, PayloadFeedback, RtcpPacket};
 use std::path::Path;
 
 const ONE_PACKET: Limit = Limit::new("RTCP compound packet file", 1500);
@@ -118,8 +118,15 @@ match &compound.packets[0] {
     }
     other => panic!("expected RR first, got {}", other.name()),
 }
-// PLI and REMB are feedback packets: kept opaque, never dropped.
-assert!(matches!(compound.packets[1], RtcpPacket::Unknown { .. }));
+// The PLI is typed (RFC 4585 §6.3.1); the REMB is kept opaque, never dropped.
+match &compound.packets[1] {
+    RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli)) => {
+        assert_eq!(pli.sender_ssrc.get(), 1);
+        assert_eq!(pli.media_ssrc.get(), 0x407E_522F);
+    }
+    other => panic!("expected the typed PLI, got {}", other.name()),
+}
+assert!(matches!(compound.packets[2], RtcpPacket::PayloadFeedback(PayloadFeedback::Other(_))));
 
 assert_eq!(compound.try_to_bytes().unwrap(), wire);
 # }
@@ -138,7 +145,7 @@ Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse
 - `payload`: `h264` (`stap_a`, `fu_a`, `reassemble`), `h265` (`Payload`, `ap`, `fu`, `reassemble`, `fmtp`), `aac` (`au_headers_section`, `fragments`, `reassemble`), `klv` (`fragments`, `reassemble`), `mp2t` (`Packetiser`, `is_aligned_ts`, `ts_payload`, `SyncCheck`, `rtpmap`); the packet bridge to a container's samples belongs to the adapter (`transmux`).
 - `SourceSelector<T>` / `SourceLimits`: which SSRC a stream follows, with every other source on its own probation (RFC 3550 §8.2, §A.1); it never stalls when the followed source stops, settles on one of two that send at once, and counts each packet it discards. The caller states the bounds, and `SourceLimits` says what each costs: a plain restart is followed after its probation (2 packets) whatever the rest; the `silence` wait (128 packets: 5.1 s at 25 packets a second, 128 s at one a second) applies only when a source that was left comes back, and a flood of SSRCs is bounded by `candidates` and `held_packets` and can keep a real restart out for `silence` packets, no longer.
 - `ReorderBuffer<T>` / `Skipped`: the RTP reorder and gap-skip core; the caller owns every policy (waiting, limits, source adoption).
-- `rtcp::CommonHeader` (the §6.1 header codec) and `rtcp::GenericNack` / `rtcp::NackFci`.
+- `rtcp::CommonHeader` (the §6.1 header codec), `rtcp::GenericNack` / `rtcp::NackFci`, `rtcp::PictureLossIndication` / `rtcp::PayloadFeedback` (§6.3.1).
 - `payload::av3a`: `AatfFrame`, `AatfFrameHeader`, `packetize`, `Av3aDepacketizer` (`new(max_frame_bytes)`: the caller supplies the cap), `Av3aFmtp`, `CodecNnId`.
 
 ## Design notes

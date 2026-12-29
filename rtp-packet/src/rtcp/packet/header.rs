@@ -56,6 +56,8 @@ pub enum RtcpPacketType {
     App,
     /// Transport-layer feedback (PT 205, RFC 4585 §6.1).
     TransportFeedback,
+    /// Payload-specific feedback (PT 206, RFC 4585 §6.1).
+    PayloadFeedback,
     /// A packet type outside the set this crate types.
     Unknown(u8),
 }
@@ -70,6 +72,7 @@ impl RtcpPacketType {
             PT_BYE => RtcpPacketType::Bye,
             PT_APP => RtcpPacketType::App,
             PT_RTPFB => RtcpPacketType::TransportFeedback,
+            PT_PSFB => RtcpPacketType::PayloadFeedback,
             other => RtcpPacketType::Unknown(other),
         }
     }
@@ -83,6 +86,7 @@ impl RtcpPacketType {
             RtcpPacketType::Bye => PT_BYE,
             RtcpPacketType::App => PT_APP,
             RtcpPacketType::TransportFeedback => PT_RTPFB,
+            RtcpPacketType::PayloadFeedback => PT_PSFB,
             RtcpPacketType::Unknown(pt) => *pt,
         }
     }
@@ -96,6 +100,7 @@ impl RtcpPacketType {
             RtcpPacketType::Bye => "BYE",
             RtcpPacketType::App => "APP",
             RtcpPacketType::TransportFeedback => "RTPFB",
+            RtcpPacketType::PayloadFeedback => "PSFB",
             RtcpPacketType::Unknown(_) => "reserved",
         }
     }

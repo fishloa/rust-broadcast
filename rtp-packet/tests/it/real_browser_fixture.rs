@@ -13,7 +13,7 @@
 //! reproducing the same misunderstanding of the spec that caused the bug.
 
 use broadcast_core::{Parse, Serialize};
-use rtp_packet::rtcp::{CompoundPacket, RtcpPacket};
+use rtp_packet::rtcp::{CompoundPacket, PayloadFeedback, RtcpPacket};
 
 static FIXTURE: std::sync::LazyLock<Vec<u8>> =
     std::sync::LazyLock::new(|| test_fixtures::read("rtp/chrome-rr-pli-remb.bin"));
@@ -45,36 +45,29 @@ fn real_chrome_compound_parses_all_three_packets() {
         other => panic!("expected the RR to survive, got {other:?}"),
     }
 
-    // 2) PSFB PLI (RFC 4585 §6.3.1, PT 206 FMT 1) — unrecognized PT, opaque.
+    // 2) PSFB PLI (RFC 4585 §6.3.1, PT 206 FMT 1) — typed: sender SSRC=1,
+    // media source SSRC=0x407E522F, no FCI.
     match &compound.packets[1] {
-        RtcpPacket::Unknown {
-            packet_type,
-            count,
-            payload,
-            ..
-        } => {
-            assert_eq!(*packet_type, 206);
-            assert_eq!(*count, 1);
-            // sender SSRC=1, media source SSRC=0x407E522F, no FCI.
-            assert_eq!(payload, &[0x00, 0x00, 0x00, 0x01, 0x40, 0x7E, 0x52, 0x2F]);
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli)) => {
+            assert_eq!(pli.sender_ssrc.get(), 1);
+            assert_eq!(pli.media_ssrc.get(), 0x407E_522F);
+            assert_eq!(pli.padding, None);
         }
-        other => panic!("expected the PLI as RtcpPacket::Unknown, got {other:?}"),
+        other => panic!("expected the typed PLI, got {other:?}"),
     }
 
     // 3) PSFB REMB (draft-alvestrand-rmcat-remb-03, PT 206 FMT 15) — likewise
-    // opaque; carries the ASCII "REMB" marker inside its payload.
+    // a payload-specific feedback, kept opaque; carries the ASCII "REMB"
+    // marker inside its feedback control information.
     match &compound.packets[2] {
-        RtcpPacket::Unknown {
-            packet_type,
-            count,
-            payload,
-            ..
-        } => {
-            assert_eq!(*packet_type, 206);
-            assert_eq!(*count, 15);
-            assert_eq!(&payload[8..12], b"REMB");
+        RtcpPacket::PayloadFeedback(PayloadFeedback::Other(fb)) => {
+            // sender SSRC=1, media source SSRC=0, then the indicator "REMB".
+            assert_eq!((fb.packet_type, fb.fmt), (206, 15));
+            assert_eq!(fb.sender_ssrc.get(), 1);
+            assert_eq!(fb.media_ssrc.get(), 0);
+            assert_eq!(&fb.fci[0..4], b"REMB");
         }
-        other => panic!("expected the REMB as RtcpPacket::Unknown, got {other:?}"),
+        other => panic!("expected the opaque REMB, got {other:?}"),
     }
 }
 
@@ -102,11 +95,7 @@ fn real_chrome_lone_pli_reduced_size_parses_and_round_trips() {
     assert_eq!(compound.packets.len(), 1);
     assert!(matches!(
         compound.packets[0],
-        RtcpPacket::Unknown {
-            packet_type: 206,
-            count: 1,
-            ..
-        }
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(_))
     ));
     let mut out = vec![0u8; compound.serialized_len()];
     compound.serialize_into(&mut out).unwrap();

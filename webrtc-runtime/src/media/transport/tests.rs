@@ -1392,7 +1392,7 @@ fn decrypted_rtp_preserves_the_header_extension() {
 /// r14-RTCP-C1 (#1071): a browser WHEP viewer's SRTCP is mostly RFC 4585
 /// feedback (here a bare PSFB PLI, RFC 4585 §6.3.1, PT=206 FMT=1, sent
 /// alone as Reduced-Size RTCP per RFC 5506 §4.1) — `rtp_packet::rtcp` now
-/// decodes it as `RtcpPacket::Unknown` inside `MediaEvent::Rtcp`, not
+/// decodes it as `RtcpPacket::PayloadFeedback` inside `MediaEvent::Rtcp`, not
 /// `RtcpUnsupported`, since `CompoundPacket` no longer requires an
 /// unrecognized leading PT to be SR/RR. Still surfaces as an event, not
 /// the `Err` a forged/stray datagram gets (which multimux's WHEP silence
@@ -1427,15 +1427,13 @@ fn authenticated_bare_feedback_srtcp_decodes_as_rtcp_unknown_forged_is_an_error(
         [MediaEvent::Rtcp(compound)] => {
             assert_eq!(compound.packets.len(), 1);
             match &compound.packets[0] {
-                rtp_packet::rtcp::RtcpPacket::Unknown {
-                    packet_type,
-                    payload,
-                    ..
-                } => {
-                    assert_eq!(*packet_type, 206);
-                    assert_eq!(payload, &[0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+                rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+                    rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+                ) => {
+                    assert_eq!(pli.sender_ssrc.get(), 0x1122_3344);
+                    assert_eq!(pli.media_ssrc.get(), 0x5566_7788);
                 }
-                other => panic!("expected RtcpPacket::Unknown, got {other:?}"),
+                other => panic!("expected the typed PictureLossIndication, got {other:?}"),
             }
         }
         other => panic!("expected exactly one MediaEvent::Rtcp, got {other:?}"),
@@ -1448,8 +1446,8 @@ fn authenticated_bare_feedback_srtcp_decodes_as_rtcp_unknown_forged_is_an_error(
 /// `CompoundPacket::parse` on the unrecognized PT and surfaced as
 /// `RtcpUnsupported`, discarding the parsed SR along with it — the caller
 /// never saw the sender's own stats, only proof of life. After the fix,
-/// the SR is delivered intact and the PSFB packet decodes as
-/// `RtcpPacket::Unknown`, both inside one `MediaEvent::Rtcp`.
+/// the SR is delivered intact and the PSFB PLI decodes as
+/// `RtcpPacket::PayloadFeedback`, both inside one `MediaEvent::Rtcp`.
 #[test]
 fn compound_sr_then_unrecognized_feedback_still_delivers_the_sr() {
     #[rustfmt::skip]
@@ -1483,10 +1481,13 @@ fn compound_sr_then_unrecognized_feedback_still_delivers_the_sr() {
         other => panic!("expected the SR to survive, got {other:?}"),
     }
     match &compound.packets[1] {
-        rtp_packet::rtcp::RtcpPacket::Unknown { packet_type, .. } => {
-            assert_eq!(*packet_type, 206);
+        rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+            rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+        ) => {
+            assert_eq!(pli.sender_ssrc.get(), 0x1122_3344);
+            assert_eq!(pli.media_ssrc.get(), 0x5566_7788);
         }
-        other => panic!("expected the PSFB as Unknown, got {other:?}"),
+        other => panic!("expected the PSFB PLI as typed feedback, got {other:?}"),
     }
 }
 

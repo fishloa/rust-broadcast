@@ -586,22 +586,64 @@ fn rejects_bad_version() {
     ));
 }
 
-/// Release audit: an `Unknown` packet with `P=1` and trailing padding octets
-/// must round-trip byte-identical (the parse used to drop the P bit, so the
-/// re-serialization wrote `P=0` and differed).
+/// Release audit: a packet with `P=1` and trailing padding octets must
+/// round-trip byte-identical (the parse used to drop the P bit, so the
+/// re-serialization wrote `P=0` and differed). The bytes are a padded PLI now
+/// that PLI is typed; the padded `Unknown` path keeps its own test below.
 #[test]
-fn unknown_padded_packet_round_trips_byte_identical() {
+fn padded_psfb_pli_round_trips_byte_identical_to_its_padded_input() {
     // V=2, P=1, FMT=1, PT=206 (PSFB), length=2 words: 4 hdr + 8 body.
     let bytes = [
-        0xA1, 0xCE, 0x00, 0x02, // header, P=1
-        0x00, 0x00, 0x00, 0x01, // body
+        0xA1, 0xCE, 0x00, 0x03, // header, P=1
+        0x00, 0x00, 0x00, 0x01, // sender SSRC
+        0x00, 0x00, 0x00, 0x04, // media SSRC
         0x00, 0x00, 0x00, 0x04, // 3 pad zeros + count=4
+    ];
+    let p = RtcpPacket::parse(&bytes).unwrap();
+    // P=1, FMT=1, PT=206 and three words is a padded PLI now that PLI is
+    // typed: the padding is carried separately and the packet is written back
+    // as the three-word PLI (RFC 4585 §6.3.1.2).
+    match &p {
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli)) => {
+            assert_eq!(pli.padding, Some(RtcpPadding::new(4).unwrap()));
+        }
+        other => panic!("expected a padded PLI, got {other:?}"),
+    }
+    assert_eq!(
+        p,
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(
+            PictureLossIndication {
+                sender_ssrc: Ssrc::new(0x0000_0001),
+                media_ssrc: Ssrc::new(0x0000_0004),
+                padding: Some(RtcpPadding::new(4).unwrap()),
+            }
+        ))
+    );
+    let written = p.try_to_bytes().unwrap();
+    assert_eq!(&written[..8], &[0x81, PT_PSFB, 0, 2, 0, 0, 0, 1]);
+    assert_eq!(&written[8..], &[0, 0, 0, 4]);
+    assert_eq!(
+        PictureLossIndication::parse(&written).unwrap(),
+        PictureLossIndication::new(Ssrc::new(1), Ssrc::new(4))
+    );
+}
+
+/// A padded packet of an unmodelled payload type keeps its padding verbatim.
+#[test]
+fn unknown_padded_packet_round_trips_byte_identical() {
+    // V=2, P=1, count=0, PT=207 (XR), length=2 words: 4 hdr + 8 body.
+    let bytes = [
+        0xA0, 207, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04,
     ];
     let p = RtcpPacket::parse(&bytes).unwrap();
     match &p {
         RtcpPacket::Unknown {
-            padding, payload, ..
+            packet_type,
+            padding,
+            payload,
+            ..
         } => {
+            assert_eq!(*packet_type, 207);
             assert!(*padding);
             assert_eq!(payload.len(), 8);
         }
@@ -872,4 +914,159 @@ fn padding_larger_than_body_is_rejected() {
         "a padding count larger than the BYE body must not parse"
     );
     assert!(RtcpPadding::new(0).is_err());
+}
+
+/// RFC 4585 §6.3.1.2: a PLI's length field is 2 and it has no feedback control
+/// information (three 32-bit words: header and the two SSRCs).
+fn pli_wire() -> [u8; 12] {
+    #[rustfmt::skip]
+    let bytes = [
+        0x81, PT_PSFB, 0x00, 0x02,
+        0x11, 0x22, 0x33, 0x44,
+        0x55, 0x66, 0x77, 0x88,
+    ];
+    bytes
+}
+
+#[test]
+fn a_picture_loss_indication_parses_and_serialises_byte_identically() {
+    let wire = pli_wire();
+    let pli = PictureLossIndication::parse(&wire).unwrap();
+    assert_eq!(
+        pli,
+        PictureLossIndication::new(Ssrc::new(0x1122_3344), Ssrc::new(0x5566_7788))
+    );
+    assert_eq!(pli.padding, None);
+    assert_eq!(pli.serialized_len(), wire.len());
+    assert_eq!(pli.try_to_bytes().unwrap(), wire);
+    assert_eq!(PictureLossIndication::parse(&pli.try_to_bytes().unwrap()).unwrap(), pli);
+}
+
+#[test]
+fn a_picture_loss_indication_refuses_other_types_fmts_lengths_and_short_input() {
+    let mut wire = pli_wire();
+    wire[1] = PT_RTPFB;
+    assert!(matches!(
+        PictureLossIndication::parse(&wire),
+        Err(Error::InvalidPacketType { expected: 206, got: 205, .. })
+    ));
+    let mut wire = pli_wire();
+    wire[0] = 0x82;
+    assert!(matches!(
+        PictureLossIndication::parse(&wire),
+        Err(Error::InvalidFmt { expected: 1, got: 2, .. })
+    ));
+    let mut wire = pli_wire().to_vec();
+    wire[3] = 0x03;
+    wire.extend_from_slice(&[0, 0, 0, 0]);
+    assert!(matches!(
+        PictureLossIndication::parse(&wire),
+        Err(Error::InvalidValue(e)) if e.field == "pli_len"
+    ));
+    let mut wire = pli_wire();
+    wire[3] = 0x01;
+    assert!(matches!(
+        PictureLossIndication::parse(&wire),
+        Err(Error::InvalidValue(e)) if e.field == "pli_len"
+    ));
+    let whole = pli_wire();
+    for n in 0..whole.len() {
+        assert!(PictureLossIndication::parse(&whole[..n]).is_err(), "{n} bytes");
+    }
+}
+
+#[test]
+fn a_padded_picture_loss_indication_keeps_its_padding_and_writes_three_words() {
+    // Header plus two SSRCs plus a four-octet padding region, length field 3.
+    #[rustfmt::skip]
+    let wire: [u8; 16] = [
+        0xA1, PT_PSFB, 0x00, 0x03,
+        0x11, 0x22, 0x33, 0x44,
+        0x55, 0x66, 0x77, 0x88,
+        0x00, 0x00, 0x00, 0x04,
+    ];
+    let pli = PictureLossIndication::parse(&wire).unwrap();
+    assert_eq!(pli.padding, Some(RtcpPadding::new(4).unwrap()));
+    assert_eq!(pli.serialized_len(), 12);
+    assert_eq!(pli.try_to_bytes().unwrap(), pli_wire());
+}
+
+#[test]
+fn payload_feedback_parses_the_pli_and_keeps_other_psfb_opaque() {
+    let parsed = PayloadFeedback::parse(&pli_wire()).unwrap();
+    assert_eq!(parsed.name(), "PLI");
+    assert!(matches!(
+        parsed,
+        PayloadFeedback::PictureLossIndication(PictureLossIndication { .. })
+    ));
+    assert_eq!(parsed.try_to_bytes().unwrap(), pli_wire());
+
+    // A REMB-like PSFB, FMT 15, with an opaque body.
+    let mut remb = vec![0x8F, PT_PSFB, 0x00, 0x04];
+    remb.extend_from_slice(&[0, 0, 0, 1, 0x40, 0x7E, 0x52, 0x2F]);
+    remb.extend_from_slice(b"REMB");
+    remb.extend_from_slice(&[0x01, 0x07, 0x96, 0x38]);
+    let other = PayloadFeedback::parse(&remb).unwrap();
+    assert_eq!(other.name(), "PSFB");
+    match &other {
+        PayloadFeedback::Other(fb) => {
+            assert_eq!((fb.fmt, fb.packet_type), (15, 206));
+        }
+        wrong => panic!("expected opaque PSFB, got {wrong:?}"),
+    }
+    assert_eq!(other.try_to_bytes().unwrap(), remb);
+
+    // The transport-layer parser does not take a payload-specific packet.
+    assert!(matches!(
+        TransportFeedback::parse(&pli_wire()),
+        Err(Error::InvalidPacketType { expected: 205, got: 206, .. })
+    ));
+    assert!(matches!(
+        PayloadFeedback::parse(&[0x81, PT_RTPFB, 0, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 1, 0, 0]),
+        Err(Error::InvalidPacketType { expected: 206, got: 205, .. })
+    ));
+}
+
+#[test]
+fn rtcp_packet_dispatches_a_pli_to_payload_feedback() {
+    let packet = RtcpPacket::parse(&pli_wire()).unwrap();
+    assert_eq!(
+        packet.packet_type(),
+        RtcpPacketType::PayloadFeedback
+    );
+    assert_eq!(packet.name(), "PSFB");
+    assert!(matches!(
+        packet,
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(_))
+    ));
+    assert_eq!(packet.try_to_bytes().unwrap(), pli_wire());
+
+    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new()).try_to_bytes().unwrap();
+    let compound_wire = [rr.as_slice(), pli_wire().as_slice()].concat();
+    let compound = CompoundPacket::parse_strict(&compound_wire).unwrap();
+    assert!(matches!(
+        compound.packets[1],
+        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(_))
+    ));
+    assert_eq!(compound.try_to_bytes().unwrap(), compound_wire);
+    assert_eq!(RtcpPacketType::from_pt(PT_PSFB), RtcpPacketType::PayloadFeedback);
+    assert_eq!(RtcpPacketType::PayloadFeedback.pt(), PT_PSFB);
+    assert_eq!(RtcpPacketType::PayloadFeedback.name(), "PSFB");
+}
+
+#[test]
+fn a_malformed_pli_inside_a_compound_stays_opaque_and_reports_damage() {
+    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new()).try_to_bytes().unwrap();
+    let mut bad = pli_wire().to_vec();
+    bad[3] = 0x03;
+    bad.extend_from_slice(&[0, 0, 0, 0]);
+    let wire = [rr.as_slice(), bad.as_slice()].concat();
+    let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
+    assert!(matches!(
+        parsed.compound.packets[1],
+        RtcpPacket::Unknown { packet_type: PT_PSFB, count: 1, .. }
+    ));
+    assert_eq!(parsed.damage.len(), 1);
+    assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
+    assert!(CompoundPacket::parse_strict(&wire).is_err());
 }

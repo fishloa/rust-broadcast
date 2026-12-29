@@ -960,10 +960,10 @@ pub enum MediaEvent {
     /// not surfaced as [`MediaEvent::Rtcp`].
     ///
     /// This is now the **rare** case: the RFC 4585 RTPFB/PSFB feedback
-    /// (NACK, PLI, REMB, transport-cc) or RFC 3611 XR packets a browser
+    /// (NACK, typed PLI, REMB, transport-cc) or RFC 3611 XR packets a browser
     /// receiver sends continuously — including as the *only* packet in a
     /// Reduced-Size RTCP datagram (RFC 5506 §4.1) — decode fine as
-    /// [`MediaEvent::Rtcp`] via `rtp_packet::rtcp::RtcpPacket::Unknown`, so an SR/RR
+    /// [`MediaEvent::Rtcp`] (typed feedback or `rtp_packet::rtcp::RtcpPacket::Unknown`), so an SR/RR
     /// sharing that datagram is no longer discarded along with them (#1071).
     RtcpUnsupported(rtp_packet::rtcp::Error),
     /// An inbound datagram in the RFC 5764 §5.1.2 SRTP/SRTCP band
@@ -2717,8 +2717,9 @@ pub fn certificate_fingerprint(certificate: &Certificate) -> String {
 
 /// The [`MediaEvent`] of an authenticated SRTP or SRTCP plaintext.
 ///
-/// `rtp_packet::rtcp::CompoundPacket` decodes RFC 4585/3611 feedback (and RFC
-/// 5506 Reduced-Size RTCP) via `RtcpPacket::Unknown`, so an RTCP parse failure
+/// `rtp_packet::rtcp::CompoundPacket` decodes RFC 4585/3611 feedback (typed PLI
+/// and NACK, other feedback via `RtcpPacket::Unknown`, and RFC
+/// 5506 Reduced-Size RTCP), so an RTCP parse failure
 /// means the plaintext genuinely isn't a well-formed RTCP compound packet, not
 /// a forged or corrupt datagram — see [`MediaEvent::RtcpUnsupported`].
 fn media_event(is_rtcp: bool, plaintext: &[u8]) -> MediaEvent {

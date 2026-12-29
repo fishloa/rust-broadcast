@@ -721,15 +721,17 @@ impl Peer {
                 .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
             }
             Flood::Pli => {
-                let pli = rtp_packet::rtcp::RtcpPacket::Unknown {
-                    packet_type: 206,
-                    count: 1,
-                    padding: false,
-                    payload: (rng.next() as u32).to_be_bytes().to_vec(),
-                };
-                rtp_packet::rtcp::CompoundPacket::new(vec![pli])
-                    .ok()
-                    .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
+                let pli = rtp_packet::rtcp::PictureLossIndication::new(
+                    rtp_packet::Ssrc::new(rng.next() as u32),
+                    rtp_packet::Ssrc::new(1_000),
+                );
+                rtp_packet::rtcp::CompoundPacket::new(vec![
+                    rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+                        rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+                    ),
+                ])
+                .ok()
+                .and_then(|compound| self.media.encrypt_rtcp(&compound).ok())
             }
             Flood::StunWrongKey => Some(signed(
                 vec![
