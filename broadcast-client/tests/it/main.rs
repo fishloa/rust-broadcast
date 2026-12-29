@@ -63,6 +63,7 @@ mod opening_burst;
 #[cfg(feature = "test-seams")]
 mod playout;
 mod pts_wrap_session;
+mod pull_sessions;
 mod r5_hls_dropped;
 mod r5_hls_join;
 mod r5_ts_http_tracks;
