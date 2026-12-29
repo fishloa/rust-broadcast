@@ -447,6 +447,7 @@ impl RtspSource {
             live.stalled = false;
         }
         live.conn.set_reading(!paused, now);
+        self.refresh_wake();
     }
 
     /// The tracks of the live connection (empty when there is none).
@@ -565,6 +566,7 @@ impl RtspSource {
             if let Some(live) = self.live.as_mut() {
                 live.conn.authenticate(creds, self.challenge.as_deref());
             }
+            self.refresh_wake();
         }
         let Some(live) = self.live.as_mut() else {
             if let Standby::WaitingAuth(_) = self.standby {
@@ -1749,9 +1751,10 @@ impl RtspSource {
             return;
         };
         let conn = live.id;
-        if live.wake.is_some_and(|due| now >= due) {
-            live.conn.on_deadline(now);
+        if !live.wake.is_some_and(|due| now >= due) {
+            return;
         }
+        live.conn.on_deadline(now);
         self.pump(conn, now, None);
     }
 
