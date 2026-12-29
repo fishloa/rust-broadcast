@@ -97,7 +97,7 @@ fn the_engine_bytes_equal_the_present_sessions() {
     present_client.handle_data_strict(&server_out).unwrap();
     assert!(after_response.is_empty());
     let response = events.iter().find_map(|event| match event {
-        ClientEvent::Response(r) => Some((r.request, r.status.code())),
+        ClientEvent::Response(r) => Some((r.id, r.status.code())),
         _ => None,
     });
     assert_eq!(response, Some((id, 200)), "the answer names the request");
@@ -122,7 +122,7 @@ fn the_engine_bytes_equal_the_present_sessions() {
     assert!(matches!(
         events.last(),
         Some(ClientEvent::Response(r))
-            if r.request == setup_id && r.method == rtsp_runtime::Method::Setup && r.status.is_success()
+            if r.id == setup_id && r.method == rtsp_runtime::Method::Setup && r.status.is_success()
     ));
 
     // PLAY
@@ -143,7 +143,7 @@ fn the_engine_bytes_equal_the_present_sessions() {
     assert_eq!(engine_client.state(), SessionState::Playing);
     assert!(events.iter().any(|event| matches!(
         event,
-        ClientEvent::Response(r) if r.request == play_id && r.status.is_success()
+        ClientEvent::Response(r) if r.id == play_id && r.status.is_success()
     )));
 
     // Interleaved media: the server answers a stray frame and both clients see it.
@@ -184,7 +184,7 @@ fn a_client_engine_plays_a_stream_from_a_server_engine() {
     drain(&mut client, now, &mut out, &mut events_client);
     assert!(events_client.iter().any(|event| matches!(
         event,
-        ClientEvent::Response(r) if r.request == id && r.status.is_success()
+        ClientEvent::Response(r) if r.id == id && r.status.is_success()
     )));
     let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
     client.setup(URI, &transport, now).unwrap();
@@ -398,7 +398,7 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
     let answer = answers
         .iter()
         .find_map(|event| match event {
-            ClientEvent::Response(r) => Some((r.request, r.status.code())),
+            ClientEvent::Response(r) => Some((r.id, r.status.code())),
             _ => None,
         })
         .expect("the answer names the request");
@@ -660,7 +660,7 @@ fn a_request_over_the_bound_is_refused_and_leaves_the_session_as_it_was() {
         matches!(
             events.as_slice(),
             [ClientEvent::Response(r)]
-                if r.request == second
+                if r.id == second
         ),
         "{events:?}"
     );

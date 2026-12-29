@@ -342,7 +342,7 @@ impl ClientEvent {
 #[derive(Debug, Clone)]
 pub struct Response {
     /// The request the answer belongs to.
-    pub request: RequestId,
+    pub id: RequestId,
     /// The `CSeq` the request was sent (last) with: a `401` retry keeps the request under a new
     /// `CSeq`.
     pub cseq: u32,

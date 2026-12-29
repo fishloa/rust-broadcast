@@ -96,10 +96,10 @@ async fn wait_response(
     id: rtsp_runtime::v1::RequestId,
 ) -> Vec<(rtsp_runtime::v1::RequestId, u16)> {
     let mut answers = Vec::new();
-    let mut stop = |event: &V1Event| matches!(event, V1Event::Response(r) if r.request == id);
+    let mut stop = |event: &V1Event| matches!(event, V1Event::Response(r) if r.id == id);
     let _ = guarded(drive(client, io, clock, &mut stop, |event| {
         if let V1Event::Response(r) = event {
-            answers.push((r.request, r.status.code()));
+            answers.push((r.id, r.status.code()));
         }
     }))
     .await;

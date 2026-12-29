@@ -658,7 +658,11 @@ async fn teardown_ends_the_connection_at_the_bound_when_the_peer_never_closes() 
         let mut chunk = [0u8; 1024];
         loop {
             let n = match sock.read(&mut chunk).await {
-                Ok(0) | Err(_) => return,
+                Ok(0) | Err(_) => {
+                    let _keep_open = sock;
+                    std::future::pending::<()>().await;
+                    return;
+                }
                 Ok(n) => n,
             };
             buf.extend_from_slice(&chunk[..n]);
@@ -685,10 +689,15 @@ async fn teardown_ends_the_connection_at_the_bound_when_the_peer_never_closes() 
     )
     .await
     .unwrap();
+    let started = std::time::Instant::now();
     let ev = tokio::time::timeout(Duration::from_secs(5), client.teardown(URI))
         .await
         .expect("teardown is bounded")
         .unwrap();
     assert!(matches!(ev, ClientEvent::Response { status, .. } if status == StatusCode::Ok));
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "teardown waited for the peer to close, bounded by the write timeout"
+    );
     server.abort();
 }

@@ -381,7 +381,7 @@ impl Client {
                     let transport = self.session.negotiated_transport().cloned();
                     self.outbox
                         .push_event(ClientEvent::Response(Box::new(Response {
-                            request: id,
+                            id,
                             cseq,
                             method,
                             status,

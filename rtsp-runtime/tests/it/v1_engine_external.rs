@@ -193,10 +193,10 @@ async fn until_answer(
         body: Vec::new(),
     };
     let mut stop =
-        |event: &ClientEvent| matches!(event, ClientEvent::Response(r) if r.request == id);
+        |event: &ClientEvent| matches!(event, ClientEvent::Response(r) if r.id == id);
     let _ = drive(client, io, clock, &mut stop, |event| {
         if let ClientEvent::Response(r) = event
-            && r.request == id
+            && r.id == id
         {
             answer = Answer {
                 code: r.status.code(),
