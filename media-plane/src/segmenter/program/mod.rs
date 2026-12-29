@@ -1083,6 +1083,10 @@ pub struct ProgramSegmenter {
     /// before the bound still yields its first segment.
     pub(crate) idr_hold: VecDeque<(TrackId, Sample)>,
     pub(crate) idr_hold_bytes: usize,
+    /// Sound that came before the picture the start gate opens on and is
+    /// timed after it, with its time in microseconds: a multiplex sends a
+    /// picture ahead of the time it is decoded at.
+    gate_tail: VecDeque<(TrackId, Sample, i128)>,
     /// Separate audio renditions (issue #1428 slice 2b): one follower per
     /// mapped audio track, empty unless the route opts into split audio.
     pub followers: Vec<AudioFollower>,
@@ -1135,6 +1139,10 @@ struct Rebase {
     /// and not where the programme was before: what is before it is not served.
     from_first: bool,
     placed: BTreeSet<TrackId>,
+    /// The first samples of a transport-stream programme, kept until every
+    /// track has shown where it starts: sound from before the first picture
+    /// is served there, before it, as a multiplex carries it.
+    starting: Vec<Waiting>,
     /// The tracks the segmenter had at its first sample. One that comes later
     /// is placed by the segmenter's own rule for a track that joins.
     built: Option<BTreeSet<TrackId>>,
@@ -1147,6 +1155,7 @@ impl Rebase {
             zero_us: None,
             from_first: false,
             placed: BTreeSet::new(),
+            starting: Vec::new(),
             built: None,
         }
     }
@@ -1416,6 +1425,7 @@ impl ProgramSegmenter {
                     self.config.limits.start_gate_max_video_dropped
                 );
             } else if !opens_gate {
+                self.keep_gate_tail(is_video_sample, track_id, &sample);
                 // The TS segmenter drops what comes before the key frame of a
                 // new video itself, and reads the source's clock in it.
                 let passes_on =
@@ -1451,8 +1461,15 @@ impl ProgramSegmenter {
                             );
                             self.start_gate_opened_logged = true;
                             self.idr_hold_bytes = 0;
+                            let opens_at = self
+                                .idr_hold
+                                .front()
+                                .and_then(|(id, held)| self.decoded_at_us(*id, held));
+                            self.gate_tail
+                                .retain(|kept| opens_at.is_some_and(|at| kept.2 >= at));
                             for (held_track, held) in std::mem::take(&mut self.idr_hold) {
                                 self.keep_time(held_track, held);
+                                self.release_gate_tail();
                             }
                         }
                     }
@@ -1461,6 +1478,9 @@ impl ProgramSegmenter {
                 }
                 return passed;
             }
+            let opens_at = self.decoded_at_us(track_id, &sample);
+            self.gate_tail
+                .retain(|kept| opens_at.is_some_and(|at| kept.2 >= at));
             self.start_gate_open = true;
             self.gate_video_only = false;
             self.idr_hold.clear();
@@ -1483,6 +1503,7 @@ impl ProgramSegmenter {
         self.start_gate_dropped = 0;
         self.start_gate_video_dropped = 0;
         self.start_gate_opened_logged = false;
+        self.gate_tail.clear();
         self.gate_video_only = video_only;
         self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
         self.idr_hold.clear();
@@ -1701,6 +1722,7 @@ impl ProgramSegmenter {
             idr_fallback_active: false,
             idr_hold: VecDeque::new(),
             idr_hold_bytes: 0,
+            gate_tail: VecDeque::new(),
             followers,
             subtitle_followers,
             leader_durations: LeaderDurations::new(),
@@ -1876,6 +1898,7 @@ impl ProgramSegmenter {
                     continue;
                 };
                 self.keep_time(track_id, sample);
+                self.release_gate_tail();
                 if self.timeline_reanchor_pending {
                     self.timeline_reanchor_pending = false;
                     events.push(SegmenterEvent::Damage(broadcast_core::damage::Damage::new(
@@ -2034,9 +2057,100 @@ impl ProgramSegmenter {
         for waiting in std::mem::take(&mut self.stepped) {
             self.segment_placed(waiting);
         }
+        self.release_start();
     }
 
     fn segment_placed(&mut self, waiting: Waiting) {
+        let starts = waiting.clocked && waiting.reached.is_none();
+        let waits = matches!(self.seg, AnySegmenter::Ts(_)) && self.rebase.zero_us.is_none();
+        if waits && (starts || !self.rebase.starting.is_empty()) {
+            self.rebase.starting.push(waiting);
+            if self.start_is_known() {
+                self.release_start();
+            }
+            return;
+        }
+        self.segment_started(waiting);
+    }
+
+    fn placed_at_us(&self, waiting: &Waiting) -> Option<i128> {
+        let spec = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == waiting.track_id)?;
+        let dts = waiting.sample.timing.and_then(|t| t.dts())?;
+        let at = dts
+            .saturating_sub(waiting.shift)
+            .saturating_sub(waiting.gap.map_or(0, |gap| gap.ticks));
+        Some(rescale(
+            i128::from(at),
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        ))
+    }
+
+    /// Every track that the clock places has shown its first sample, or the
+    /// one that times the segments has, and one has gone on too far for
+    /// another to be beside it. Until that one comes, no more is kept than a
+    /// source is fetched ahead.
+    fn start_is_known(&mut self) -> bool {
+        let timed = self.timed_by().map(|t| t.track_id);
+        let held = &self.rebase.starting;
+        let of = |id: TrackId| held.iter().filter(move |w| w.track_id == id);
+        let span = |id: TrackId| {
+            let first = of(id).next().and_then(|w| self.placed_at_us(w));
+            let last = of(id).last().and_then(|w| self.placed_at_us(w));
+            first.zip(last).map_or(0, |(first, last)| last - first)
+        };
+        let clocked = self
+            .published_tracks
+            .iter()
+            .filter(|t| t.config.is_video() || t.config.audio_sample_rate().is_some());
+        if clocked.clone().all(|t| of(t.track_id).next().is_some()) {
+            return true;
+        }
+        if timed.is_some_and(|timed| of(timed).next().is_some()) {
+            return clocked.clone().any(|t| span(t.track_id) > clock::APART_US);
+        }
+        let long = clocked.map(|t| t.track_id);
+        let long: Vec<TrackId> = long.filter(|id| span(*id) > clock::WINDOW_US).collect();
+        for id in long {
+            let starting = &mut self.rebase.starting;
+            if let Some(oldest) = starting.iter().position(|w| w.track_id == id) {
+                starting.remove(oldest);
+            }
+        }
+        false
+    }
+
+    /// Start the programme at the first sample of the track that times the
+    /// segments, or before it where sound that came after it is earlier.
+    fn release_start(&mut self) {
+        let held = std::mem::take(&mut self.rebase.starting);
+        let first_of = |id: TrackId| {
+            let first = held.iter().find(|w| w.track_id == id && w.clocked);
+            first.and_then(|w| self.placed_at_us(w))
+        };
+        let timed = self.timed_by().map(|t| t.track_id);
+        if let Some(timed_us) = timed.and_then(first_of) {
+            let picture_first = held.first().map(|w| w.track_id) == timed;
+            let follows = |id: TrackId| self.followers.iter().any(|f| f.source_track_id == id);
+            let firsts = self
+                .published_tracks
+                .iter()
+                .filter_map(|t| first_of(t.track_id).filter(|_| !follows(t.track_id)));
+            let beside = firsts.filter(|at| (0..=clock::WINDOW_US).contains(&(timed_us - at)));
+            let earliest = beside.min().filter(|_| picture_first);
+            self.rebase.zero_us = Some(earliest.unwrap_or(timed_us));
+            self.rebase.from_first = true;
+        }
+        for waiting in held {
+            self.segment_started(waiting);
+        }
+    }
+
+    fn segment_started(&mut self, waiting: Waiting) {
         let Waiting {
             track_id,
             sample,
@@ -2336,6 +2450,54 @@ impl ProgramSegmenter {
         // segmenter's own vocabulary; `pump` turns this into the report a host
         // that counts what viewers missed reads.
         self.timeline_reanchor_pending = true;
+    }
+
+    fn decoded_at_us(&self, track_id: TrackId, sample: &Sample) -> Option<i128> {
+        let spec = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == track_id)?;
+        let dts = sample.timing.and_then(|t| t.dts())?;
+        Some(rescale(
+            i128::from(dts),
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        ))
+    }
+
+    /// A sample the start gate drops: sound is kept while it may be timed
+    /// after the picture the gate opens on, which no picture before that one
+    /// is later than.
+    fn keep_gate_tail(&mut self, is_video: bool, track_id: TrackId, sample: &Sample) {
+        if self.gate_video_only || !self.idr_hold.is_empty() {
+            return;
+        }
+        let Some(at_us) = self.decoded_at_us(track_id, sample) else {
+            return;
+        };
+        if is_video {
+            self.gate_tail.retain(|kept| kept.2 >= at_us);
+            return;
+        }
+        let spec = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == track_id);
+        if spec.is_some_and(|t| t.config.audio_sample_rate().is_some()) {
+            self.gate_tail
+                .retain(|kept| at_us - kept.2 <= clock::WINDOW_US);
+            self.gate_tail.push_back((track_id, sample.clone(), at_us));
+        }
+    }
+
+    fn release_gate_tail(&mut self) {
+        if !self.start_gate_open {
+            return;
+        }
+        for (track_id, sample, _) in std::mem::take(&mut self.gate_tail) {
+            self.keep_time(track_id, sample);
+        }
     }
 
     /// Keep `sample` for the IDR-fallback replay: collection starts at the

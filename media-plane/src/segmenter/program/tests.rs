@@ -133,6 +133,7 @@ pub(crate) mod segmenter_tests {
             idr_fallback_active: false,
             idr_hold: VecDeque::new(),
             idr_hold_bytes: 0,
+            gate_tail: VecDeque::new(),
             followers: Vec::new(),
             subtitle_followers: Vec::new(),
             leader_durations: LeaderDurations::new(),

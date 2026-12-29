@@ -27,10 +27,10 @@ use transmux::pipeline::{Sample, TrackSpec};
 pub(super) const STEP_US: i128 = 100_000;
 /// How much further from the other track than it was lately a track may be and still be beside it:
 /// time stamps that jitter reach as far.
-const APART_US: i128 = 400_000;
+pub(super) const APART_US: i128 = 400_000;
 /// For how long the distances between two tracks are kept, at least: longer than the pieces a
 /// source is fetched in.
-const WINDOW_US: i128 = 10_000_000;
+pub(super) const WINDOW_US: i128 = 10_000_000;
 
 /// Time that a track leaves out before its next sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
