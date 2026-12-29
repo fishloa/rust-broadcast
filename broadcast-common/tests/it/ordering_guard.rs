@@ -13,7 +13,8 @@
 //!   enum discriminants strictly ascending.
 //! - `dvb-si/src/tables/pmt.rs` `StreamType`: `from_u8` and `to_u8` arms ascending,
 //!   enum variants / `to_u8` / `name()` arms in the same order, `/// 0xNN` doc rows ascending.
-//! - `dvb-si/src/descriptors/service.rs` `ServiceType`, `linkage.rs` `LinkageType`:
+//! - `dvb-si/src/descriptors/service.rs` `ServiceType` (the `spec_enum!` rows),
+//!   `linkage.rs` `LinkageType`:
 //!   `from_u8`/`to_u8` arms ascending.
 //! - `declare_descriptors!` (`descriptors/any.rs`), `declare_extension_bodies!`
 //!   (`extension/mod.rs`), `declare_tables!` (`tables/any.rs`, by range start) and
@@ -307,9 +308,44 @@ fn lit_at_start(t: &str) -> Option<u64> {
     rest.trim_start().starts_with('`').then_some(v)
 }
 
-/// `/// 0xNN` doc rows of an enum, ascending (ranges use their start).
+/// The `code => Variant "label"` rows of `pub enum <name>` when it is declared
+/// by `spec_enum!` (`pub enum Name: u8 = from_u8 / to_u8 { .. }`): the one table
+/// every conversion is generated from. `None` for any other declaration.
+fn spec_enum_rows(src: &str, name: &str) -> Option<Vec<(usize, u64)>> {
+    let marker = format!("pub enum {name}:");
+    let at = src.find(&marker)?;
+    let header = src[at + marker.len()..].lines().next()?;
+    if !header.contains(" = ") {
+        return None;
+    }
+    let body = braced_at(src, at, &marker);
+    Some(
+        body.lines()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let (v, rest) = leading_lit(l)?;
+                rest.trim_start().starts_with("=>").then_some((i + 1, v))
+            })
+            .collect(),
+    )
+}
+
+/// The rows of a `spec_enum!` table ascending by code.
+fn spec_enum_rows_ascending(root: &Path, rel: &str, name: &str) {
+    let src = read(root, rel);
+    let rows = spec_enum_rows(&src, name)
+        .unwrap_or_else(|| panic!("{rel}: {name} is not declared by spec_enum!"));
+    strictly_ascending(&format!("{rel} enum {name} rows"), &rows);
+}
+
+/// `/// 0xNN` doc rows of an enum, ascending (ranges use their start); the rows
+/// of the `spec_enum!` table when the enum is declared that way.
 fn enum_doc_rows(root: &Path, rel: &str, name: &str) {
     let src = read(root, rel);
+    if let Some(rows) = spec_enum_rows(&src, name) {
+        strictly_ascending(&format!("{rel} enum {name} rows"), &rows);
+        return;
+    }
     let body = enum_body(&src, name);
     let vals: Vec<_> = body
         .lines()
@@ -376,13 +412,8 @@ fn registry_enums_arms_ascending() {
         eprintln!("ordering_guard: sibling crates not present; skipped");
         return;
     };
+    spec_enum_rows_ascending(&r, "dvb-si/src/descriptors/service.rs", "ServiceType");
     for func in ["from_u8", "to_u8"] {
-        arms_ascending(
-            &r,
-            "dvb-si/src/descriptors/service.rs",
-            "impl ServiceType",
-            func,
-        );
         arms_ascending(
             &r,
             "dvb-si/src/descriptors/linkage.rs",

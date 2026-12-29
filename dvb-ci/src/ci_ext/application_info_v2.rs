@@ -32,16 +32,16 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum ApplicationTypeV2: u8 = pub from_u8 / pub to_u8 {
         /// Conditional Access (inherited from EN 50221 §8.4).
-        01 => ConditionalAccess "Conditional_Access",
+        0b01 => ConditionalAccess "Conditional_Access",
         /// Electronic Programme Guide (inherited from EN 50221 §8.4).
-        02 => ElectronicProgrammeGuide "Electronic_Programme_Guide",
+        0x02 => ElectronicProgrammeGuide "Electronic_Programme_Guide",
         /// Software upgrade.
-        03 => SoftwareUpgrade "Software_upgrade",
+        0x03 => SoftwareUpgrade "Software_upgrade",
         /// Network interface.
-        04 => NetworkInterface "Network_interface",
+        0x04 => NetworkInterface "Network_interface",
         /// Accessibility aids.
-        05 => AccessibilityAids "Accessibility_aids",
-        06 => Unclassified "Unclassified",
+        0x05 => AccessibilityAids "Accessibility_aids",
+        0x06 => Unclassified "Unclassified",
         _ => Reserved,
     }
 }

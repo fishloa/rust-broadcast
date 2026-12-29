@@ -42,7 +42,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum SessionStatus: u8 = pub from_u8 / pub to_u8 {
         /// session opened / closed as required.
-        00 => Ok "ok",
+        0b00 => Ok "ok",
         /// `F0` — resource non-existent (open/create), or session_nb not allocated
         /// (close).
         0xF0 => ResourceNonExistent "resource_non_existent",

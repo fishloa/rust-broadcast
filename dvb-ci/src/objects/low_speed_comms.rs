@@ -23,15 +23,15 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CommsCommandId: u8 = pub from_u8 / pub to_u8 {
         /// establish communication on the comms resource.
-        01 => ConnectOnChannel "Connect_on_Channel",
+        0b01 => ConnectOnChannel "Connect_on_Channel",
         /// terminate the connection.
-        02 => DisconnectOnChannel "Disconnect_on_Channel",
+        0x02 => DisconnectOnChannel "Disconnect_on_Channel",
         /// set buffer size / timeout.
-        03 => SetParams "Set_Params",
+        0x03 => SetParams "Set_Params",
         /// request the current connection status.
-        04 => EnquireStatus "Enquire_Status",
+        0x04 => EnquireStatus "Enquire_Status",
         /// receive-side flow control.
-        05 => GetNextBuffer "Get_Next_Buffer",
+        0x05 => GetNextBuffer "Get_Next_Buffer",
         _ => Reserved,
     }
 }
@@ -43,9 +43,9 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum ConnectionDescriptorType: u8 = pub from_u8 / pub to_u8 {
         /// an SI telephone_descriptor() follows.
-        01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
+        0b01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
         /// a cable-return-channel `channel_id` follows.
-        02 => CableReturnChannelDescriptor "Cable_Return_Channel_Descriptor",
+        0x02 => CableReturnChannelDescriptor "Cable_Return_Channel_Descriptor",
         _ => Reserved,
     }
 }
@@ -377,17 +377,17 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CommsReplyId: u8 = pub from_u8 / pub to_u8 {
         /// Connect acknowledgement.
-        01 => ConnectAck "Connect_Ack",
+        0b01 => ConnectAck "Connect_Ack",
         /// Disconnect acknowledgement.
-        02 => DisconnectAck "Disconnect_Ack",
+        0x02 => DisconnectAck "Disconnect_Ack",
         /// Set Params acknowledgement.
-        03 => SetParamsAck "Set_Params_Ack",
+        0x03 => SetParamsAck "Set_Params_Ack",
         /// Status reply (return_value 0 = Disconnected, 1 = Connected).
-        04 => StatusReply "Status_Reply",
+        0x04 => StatusReply "Status_Reply",
         /// Get Next Buffer acknowledgement.
-        05 => GetNextBufferAck "Get_Next_Buffer_Ack",
+        0x05 => GetNextBufferAck "Get_Next_Buffer_Ack",
         /// Send acknowledgement (return_value = acknowledged phase).
-        06 => SendAck "Send_Ack",
+        0x06 => SendAck "Send_Ack",
         _ => Reserved,
     }
 }

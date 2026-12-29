@@ -29,15 +29,15 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum DisplayControlCmd: u8 = pub from_u8 / pub to_u8 {
         /// enter the MMI mode indicated by the MMI_mode byte.
-        01 => SetMmiMode "set_mmi_mode",
+        0b01 => SetMmiMode "set_mmi_mode",
         /// request the display character-table list.
-        02 => GetDisplayCharacterTableList "get_display_character_table_list",
+        0x02 => GetDisplayCharacterTableList "get_display_character_table_list",
         /// request the input character-table list.
-        03 => GetInputCharacterTableList "get_input_character_table_list",
+        0x03 => GetInputCharacterTableList "get_input_character_table_list",
         /// request the overlay-graphics profile.
-        04 => GetOverlayGraphicsCharacteristics "get_overlay_graphics_characteristics",
+        0x04 => GetOverlayGraphicsCharacteristics "get_overlay_graphics_characteristics",
         /// request the full-screen-graphics profile.
-        05 => GetFullScreenGraphicsCharacteristics "get_full-screen_graphics_characteristics",
+        0x05 => GetFullScreenGraphicsCharacteristics "get_full-screen_graphics_characteristics",
         _ => Reserved,
     }
 }
@@ -49,11 +49,11 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum MmiMode: u8 = pub from_u8 / pub to_u8 {
         /// open a high-level MMI session.
-        01 => HighLevel "high_level",
+        0b01 => HighLevel "high_level",
         /// open a low-level overlay-graphics session.
-        02 => LowLevelOverlayGraphics "low_level_overlay_graphics",
+        0x02 => LowLevelOverlayGraphics "low_level_overlay_graphics",
         /// open a low-level full-screen-graphics session.
-        03 => LowLevelFullScreenGraphics "low_level_full_screen_graphics",
+        0x03 => LowLevelFullScreenGraphics "low_level_full_screen_graphics",
         _ => Reserved,
     }
 }
@@ -136,15 +136,15 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum DisplayReplyId: u8 = pub from_u8 / pub to_u8 {
         /// acknowledge of the selected MMI mode.
-        01 => MmiModeAck "mmi_mode_ack",
+        0b01 => MmiModeAck "mmi_mode_ack",
         /// list of display character tables.
-        02 => ListDisplayCharacterTables "list_display_character_tables",
+        0x02 => ListDisplayCharacterTables "list_display_character_tables",
         /// list of input character tables.
-        03 => ListInputCharacterTables "list_input_character_tables",
+        0x03 => ListInputCharacterTables "list_input_character_tables",
         /// overlay-graphics characteristics.
-        04 => ListGraphicOverlayCharacteristics "list_graphic_overlay_characteristics",
+        0x04 => ListGraphicOverlayCharacteristics "list_graphic_overlay_characteristics",
         /// full-screen-graphics characteristics.
-        05 => ListFullScreenGraphicCharacteristics "list_full_screen_graphic_characteristics",
+        0x05 => ListFullScreenGraphicCharacteristics "list_full_screen_graphic_characteristics",
         /// `F0` — unknown display_control_cmd.
         0xF0 => UnknownDisplayControlCmd "unknown display_control_cmd",
         /// `F1` — unknown mmi_mode.
@@ -497,15 +497,15 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum KeypadControlCmd: u8 = pub from_u8 / pub to_u8 {
         /// intercept all keypresses.
-        01 => InterceptAllKeypresses "intercept_all_keypresses",
+        0b01 => InterceptAllKeypresses "intercept_all_keypresses",
         /// ignore all keypresses.
-        02 => IgnoreAllKeypresses "ignore_all_keypresses",
+        0x02 => IgnoreAllKeypresses "ignore_all_keypresses",
         /// intercept the listed keypresses.
-        03 => InterceptSelectedKeypress "intercept_selected_keypress",
+        0x03 => InterceptSelectedKeypress "intercept_selected_keypress",
         /// ignore the listed keypresses.
-        04 => IgnoreSelectedKeypress "ignore_selected_keypress",
+        0x04 => IgnoreSelectedKeypress "ignore_selected_keypress",
         /// reject one keypress.
-        05 => RejectKeypress "reject_keypress",
+        0x05 => RejectKeypress "reject_keypress",
         _ => Reserved,
     }
 }
@@ -718,16 +718,16 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum DisplayMessageId: u8 = pub from_u8 / pub to_u8 {
-        00 => DisplayOk "Display OK",
-        01 => DisplayError "Display Error",
-        02 => DisplayOutOfMemory "Display out of memory",
-        03 => DvbSubtitlingSyntaxError "DVB Subtitling syntax error",
-        04 => UndefinedRegionReferenced "Undefined region referenced",
-        05 => UndefinedClutReferenced "Undefined CLUT referenced",
-        06 => UndefinedObjectReferenced "Undefined object referenced",
-        07 => ObjectIncompatibleWithRegion "Object incompatible with region",
-        08 => UnknownCharacterReferenced "Unknown character referenced",
-        09 => DisplayCharacteristicsChanged "Display characteristics changed",
+        0b00 => DisplayOk "Display OK",
+        0b01 => DisplayError "Display Error",
+        0x02 => DisplayOutOfMemory "Display out of memory",
+        0x03 => DvbSubtitlingSyntaxError "DVB Subtitling syntax error",
+        0x04 => UndefinedRegionReferenced "Undefined region referenced",
+        0x05 => UndefinedClutReferenced "Undefined CLUT referenced",
+        0x06 => UndefinedObjectReferenced "Undefined object referenced",
+        0x07 => ObjectIncompatibleWithRegion "Object incompatible with region",
+        0x08 => UnknownCharacterReferenced "Unknown character referenced",
+        0x09 => DisplayCharacteristicsChanged "Display characteristics changed",
         _ => Reserved,
     }
 }
@@ -1103,10 +1103,10 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum DownloadReplyId: u8 = pub from_u8 / pub to_u8 {
-        00 => DownloadOk "Download OK",
+        0b00 => DownloadOk "Download OK",
         /// Not an object data segment (`object_id` should be `0xFFFF`).
-        01 => NotAnObjectDataSegment "Not an object data segment",
-        02 => MemoryExhausted "Memory exhausted",
+        0b01 => NotAnObjectDataSegment "Not an object data segment",
+        0x02 => MemoryExhausted "Memory exhausted",
         _ => Reserved,
     }
 }

@@ -25,17 +25,17 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CaPmtListManagement: u8 = pub from_u8 / pub to_u8 {
         /// neither first nor last of the list.
-        00 => More "more",
+        0b00 => More "more",
         /// first of a new list (replaces previous selections).
-        01 => First "first",
+        0b01 => First "first",
         /// last of the list.
-        02 => Last "last",
+        0x02 => Last "last",
         /// the list is a single CA PMT.
-        03 => Only "only",
+        0x03 => Only "only",
         /// a newly selected programme; previous selections retained.
-        04 => Add "add",
+        0x04 => Add "add",
         /// a programme already in the list re-sent (version change).
-        05 => Update "update",
+        0x05 => Update "update",
         _ => Reserved,
     }
 }
@@ -47,13 +47,13 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CaPmtCmdId: u8 = pub from_u8 / pub to_u8 {
         /// application may start descrambling / MMI immediately.
-        01 => OkDescrambling "ok_descrambling",
+        0b01 => OkDescrambling "ok_descrambling",
         /// application may start MMI but not descrambling yet.
-        02 => OkMmi "ok_mmi",
+        0x02 => OkMmi "ok_mmi",
         /// host expects a `ca_pmt_reply`.
-        03 => Query "query",
+        0x03 => Query "query",
         /// host no longer needs this application to descramble.
-        04 => NotSelected "not_selected",
+        0x04 => NotSelected "not_selected",
         _ => Rfu "reserved",
     }
 }

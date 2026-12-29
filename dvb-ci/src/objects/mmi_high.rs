@@ -217,9 +217,9 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum AnswId: u8 = pub from_u8 / pub to_u8 {
         /// the user wishes to abort the dialogue.
-        00 => Cancel "cancel",
+        0b00 => Cancel "cancel",
         /// the object contains the user input.
-        01 => Answer "answer",
+        0b01 => Answer "answer",
         _ => Reserved,
     }
 }
