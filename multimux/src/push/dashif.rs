@@ -120,27 +120,12 @@ pub(crate) async fn run_dashif_push<I>(
             return;
         }
     };
-    let identity = match spec
-        .client_certificate
-        .as_ref()
-        .map(crate::source::client_host::client_identity)
-        .transpose()
-    {
-        Ok(identity) => identity,
-        Err(reason) => {
-            tracing::error!(reason, "dashif push output skipped: client certificate");
-            return;
-        }
-    };
-    let client = match crate::source::client_host::http_client_with(
-        identity,
-        Some(config.timings().connect_timeout),
-    ) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::error!(%error, "dashif push: no HTTP client");
-            return;
-        }
+    let Some(client) = push_client(
+        spec.client_certificate.as_ref(),
+        config.timings().connect_timeout,
+        "dashif push",
+    ) else {
+        return;
     };
     drive_dashif_push(&client, trunk, init, config, reconnect, cancel, damage_log).await;
 }
@@ -286,7 +271,67 @@ async fn perform<F>(
 ) where
     F: Fn() -> broadcast_core::stage::Instant,
 {
-    let body_len = request.body.len() as u64;
+    let outcome = send(client, &request, now()).await;
+    note_outcome(status, &outcome, request.body.len() as u64);
+    match outcome {
+        Ok(answer) => sender.on_response(request.id, &answer.head(), now()),
+        Err(failure) => sender.on_failure(request.id, failure, now()),
+    }
+}
+
+/// The HTTP client of a push: no redirect followed (the engine does), the
+/// configured TLS client certificate presented. Logs and returns `None` when
+/// it cannot be built.
+pub(crate) fn push_client(
+    certificate: Option<&crate::config::ClientCertificateSpec>,
+    connect_timeout: std::time::Duration,
+    what: &str,
+) -> Option<reqwest::Client> {
+    let identity = match certificate
+        .map(crate::source::client_host::client_identity)
+        .transpose()
+    {
+        Ok(identity) => identity,
+        Err(reason) => {
+            tracing::error!(reason, "{what} output skipped: client certificate");
+            return None;
+        }
+    };
+    match crate::source::client_host::http_client_with(identity, Some(connect_timeout)) {
+        Ok(client) => Some(client),
+        Err(error) => {
+            tracing::error!(%error, "{what}: no HTTP client");
+            None
+        }
+    }
+}
+
+/// The parts of a response the engine reads, owned so a task can return it.
+pub(crate) struct Answer {
+    status: http::StatusCode,
+    location: Option<String>,
+    challenge: Option<String>,
+}
+
+impl Answer {
+    pub(crate) fn head(&self) -> ResponseHead<'_> {
+        let mut head = ResponseHead::new(self.status);
+        if let Some(location) = self.location.as_deref() {
+            head = head.with_location(location);
+        }
+        if let Some(challenge) = self.challenge.as_deref() {
+            head = head.with_www_authenticate(challenge);
+        }
+        head
+    }
+}
+
+/// Send `request` at `now`, bounded by its deadline.
+pub(crate) async fn send(
+    client: &reqwest::Client,
+    request: &OutboundRequest,
+    now: broadcast_core::stage::Instant,
+) -> Result<Answer, TransportFailure> {
     let mut builder = client
         .request(request.method.clone(), request.url.clone())
         .header(reqwest::header::USER_AGENT, request.user_agent.as_str())
@@ -298,7 +343,7 @@ async fn perform<F>(
         builder = builder.header(reqwest::header::AUTHORIZATION, authorization);
     }
     if let Some(deadline) = request.deadline {
-        builder = builder.timeout(deadline.saturating_duration_since(now()));
+        builder = builder.timeout(deadline.saturating_duration_since(now));
     }
     match builder.send().await {
         Ok(response) => {
@@ -309,31 +354,29 @@ async fn perform<F>(
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned)
             };
-            let location = header(reqwest::header::LOCATION);
-            let challenge = header(reqwest::header::WWW_AUTHENTICATE);
-            let mut head = ResponseHead::new(response.status());
-            if let Some(location) = location.as_deref() {
-                head = head.with_location(location);
-            }
-            if let Some(challenge) = challenge.as_deref() {
-                head = head.with_www_authenticate(challenge);
-            }
-            if let Some(status) = status {
-                note_response(status, response.status(), body_len);
-            }
-            sender.on_response(request.id, &head, now());
+            Ok(Answer {
+                status: response.status(),
+                location: header(reqwest::header::LOCATION),
+                challenge: header(reqwest::header::WWW_AUTHENTICATE),
+            })
         }
-        Err(error) => {
-            let failure = if error.is_timeout() {
-                TransportFailure::Timeout
-            } else {
-                TransportFailure::Aborted
-            };
-            if let Some(status) = status {
-                status.set_error(transport_failure_text(failure).to_owned());
-                status.set_state(PushState::BackingOff);
-            }
-            sender.on_failure(request.id, failure, now());
+        Err(error) if error.is_timeout() => Err(TransportFailure::Timeout),
+        Err(_) => Err(TransportFailure::Aborted),
+    }
+}
+
+/// What the receiver's answer, or the lack of one, says about the push.
+pub(crate) fn note_outcome(
+    status: Option<&PushOutputStatus>,
+    outcome: &Result<Answer, TransportFailure>,
+    body_len: u64,
+) {
+    let Some(status) = status else { return };
+    match outcome {
+        Ok(answer) => note_response(status, answer.status, body_len),
+        Err(failure) => {
+            status.set_error(transport_failure_text(*failure).to_owned());
+            status.set_state(PushState::BackingOff);
         }
     }
 }

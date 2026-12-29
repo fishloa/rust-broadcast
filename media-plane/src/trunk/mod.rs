@@ -2103,66 +2103,33 @@ impl SegmentWriter {
     /// [`NonMonotonicSequenceNumber`] and [`Self::next_sequence_number`].
     pub fn publish_segment(&self, entry: SegmentEntry) -> Result<(), NonMonotonicSequenceNumber> {
         let mut state = self.trunk.lock_state();
-        if let Some(last) = state.segments.log.entries.back().map(|e| e.sequence_number)
-            && entry.sequence_number <= last
-        {
-            return Err(NonMonotonicSequenceNumber {
-                attempted: entry.sequence_number,
-                last_published: Some(last),
-            });
+        if let Some(error) = state.segments.sequence_error(&entry) {
+            return Err(error);
         }
         let deadline = Instant::now() + self.trunk.config.stall_ingest_max_wait;
         loop {
-            if state.segments.log.entries.len() < state.segments.log.capacity {
-                // Room to push without evicting anything: no pin can be at
-                // risk this round.
+            if !state.segments.is_full() {
                 break;
             }
-            let oldest = state.segments.log.base;
-            // Dry run: would eviction be blocked? No pin is mutated yet, so a
-            // `Terminate` pin is not terminated for an eviction that a
-            // `StallIngest` pin is still holding off.
-            let must_wait = state.segments.pins.values().any(|pin| {
-                !pin.terminated
-                    && pin.consumed <= oldest
-                    && pin.policy == ArchiveOverrun::StallIngest
-            });
-            if !must_wait {
-                // Eviction proceeds: `Terminate`'s side effect is applied for
-                // real (`Gap` needs no action: the owning cursor's own `poll`
+            if !state.segments.eviction_is_held() {
+                // `Gap` needs no action: the owning cursor's own `poll`
                 // reports the loss after the fact, as it does for a
-                // non-pinning cursor's ordinary `Lagged`).
-                for pin in state.segments.pins.values_mut() {
-                    if !pin.terminated
-                        && pin.consumed <= oldest
-                        && pin.policy == ArchiveOverrun::Terminate
-                    {
-                        pin.terminated = true;
-                    }
-                }
+                // non-pinning cursor's ordinary `Lagged`.
+                state
+                    .segments
+                    .terminate_pins_at_risk(&[ArchiveOverrun::Terminate]);
                 break;
             }
             if Instant::now() >= deadline {
-                // The bound elapsed: this `StallIngest` pin's guarantee
-                // cannot be honoured any further. Terminate it — the exact
-                // same signal `ArchiveOverrun::Terminate` already emits —
-                // rather than silently falling through to an ordinary
-                // eviction, which would report this as unremarkable `Gap`
-                // loss and hide that a pinned consumer's stronger guarantee
-                // was just broken. The eviction now proceeds, so the
-                // `Terminate` pins at risk end with it. See
+                // The bound elapsed: the `StallIngest` guarantee cannot be
+                // honoured any further. Terminate it with the signal
+                // `ArchiveOverrun::Terminate` already emits rather than let
+                // the eviction pass as an unremarkable `Gap`. See
                 // `STALL_INGEST_MAX_WAIT`'s doc.
-                for pin in state.segments.pins.values_mut() {
-                    if !pin.terminated
-                        && pin.consumed <= oldest
-                        && matches!(
-                            pin.policy,
-                            ArchiveOverrun::StallIngest | ArchiveOverrun::Terminate
-                        )
-                    {
-                        pin.terminated = true;
-                    }
-                }
+                state.segments.terminate_pins_at_risk(&[
+                    ArchiveOverrun::StallIngest,
+                    ArchiveOverrun::Terminate,
+                ]);
                 break;
             }
             #[cfg(test)]
@@ -2219,21 +2186,12 @@ impl SegmentWriter {
     /// terminated.
     pub fn expire_stalled_pins(&self) -> usize {
         let mut state = self.trunk.lock_state();
-        if state.segments.log.entries.len() < state.segments.log.capacity {
+        if !state.segments.is_full() {
             return 0;
         }
-        let oldest = state.segments.log.base;
-        let mut count = 0;
-        for pin in state.segments.pins.values_mut() {
-            if !pin.terminated
-                && pin.consumed <= oldest
-                && pin.policy == ArchiveOverrun::StallIngest
-            {
-                pin.terminated = true;
-                count += 1;
-            }
-        }
-        count
+        state
+            .segments
+            .terminate_pins_at_risk(&[ArchiveOverrun::StallIngest])
     }
 
     /// Non-blocking alternative to [`Self::publish_segment`] for the one
@@ -2279,38 +2237,16 @@ impl SegmentWriter {
     /// because of that other pin, never actually happened this call.
     pub fn try_publish_segment(&self, entry: SegmentEntry) -> Result<(), TryPublishSegmentError> {
         let mut state = self.trunk.lock_state();
-        if let Some(last) = state.segments.log.entries.back().map(|e| e.sequence_number)
-            && entry.sequence_number <= last
-        {
-            return Err(TryPublishSegmentError::NonMonotonic(
-                NonMonotonicSequenceNumber {
-                    attempted: entry.sequence_number,
-                    last_published: Some(last),
-                },
-            ));
+        if let Some(error) = state.segments.sequence_error(&entry) {
+            return Err(TryPublishSegmentError::NonMonotonic(error));
         }
-        if state.segments.log.entries.len() >= state.segments.log.capacity {
-            let oldest = state.segments.log.base;
-            // Dry run: would eviction be blocked? No pin is mutated yet.
-            let must_wait = state.segments.pins.values().any(|pin| {
-                !pin.terminated
-                    && pin.consumed <= oldest
-                    && pin.policy == ArchiveOverrun::StallIngest
-            });
-            if must_wait {
+        if state.segments.is_full() {
+            if state.segments.eviction_is_held() {
                 return Err(TryPublishSegmentError::WouldStall(entry));
             }
-            // Committed to evicting: now apply `Terminate`'s side effect for
-            // real (`Gap` needs no action either way — see
-            // `Self::publish_segment`'s identical comment).
-            for pin in state.segments.pins.values_mut() {
-                if !pin.terminated
-                    && pin.consumed <= oldest
-                    && pin.policy == ArchiveOverrun::Terminate
-                {
-                    pin.terminated = true;
-                }
-            }
+            state
+                .segments
+                .terminate_pins_at_risk(&[ArchiveOverrun::Terminate]);
         }
         state.segments.log.push(entry);
         self.trunk.bump_generation();

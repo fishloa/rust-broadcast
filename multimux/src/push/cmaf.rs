@@ -14,16 +14,14 @@ use std::time::Duration;
 
 use dash_runtime::ingest::cmaf_sender::{CmafNaming, CmafSenderConfig, CmafSenderEvent};
 use dash_runtime::ingest::cmaf_source::CmafSource;
-use dash_runtime::ingest::interface2::sender::{
-    OutboundRequest, ResponseHead, SenderLimits, SenderTimings, TransportFailure,
-};
+use dash_runtime::ingest::interface2::sender::{SenderLimits, SenderTimings};
 use media_plane::trunk::{SampleCursorItem, Trunk};
 use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::{CmafPushNaming, DashifCmafPushSpec};
 use crate::defaults::{CMAF_PUSH_MAX_FILL, TRUNK_WAKE_CAP};
-use crate::push::dashif::{note_response, transport_failure_text};
+use crate::push::dashif::{note_outcome, push_client, send};
 use crate::push::status::{PushOutputStatus, PushState};
 use crate::push::{RefusalBackoff, RefusalStep};
 
@@ -78,30 +76,12 @@ pub(crate) async fn run_cmaf_push(
             return;
         }
     };
-    let identity = match spec
-        .client_certificate
-        .as_ref()
-        .map(crate::source::client_host::client_identity)
-        .transpose()
-    {
-        Ok(identity) => identity,
-        Err(reason) => {
-            tracing::error!(
-                reason,
-                "dashif cmaf push output skipped: client certificate"
-            );
-            return;
-        }
-    };
-    let client = match crate::source::client_host::http_client_with(
-        identity,
-        Some(config.timings().connect_timeout),
-    ) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::error!(%error, "dashif cmaf push: no HTTP client");
-            return;
-        }
+    let Some(client) = push_client(
+        spec.client_certificate.as_ref(),
+        config.timings().connect_timeout,
+        "dashif cmaf push",
+    ) else {
+        return;
     };
     drive_cmaf_push(
         &client,
@@ -197,10 +177,11 @@ pub(crate) async fn drive_cmaf_push(
             }
         }
         while let Some(request) = source.sender().poll(now()) {
-            let timeout = request
-                .deadline
-                .map(|deadline| deadline.saturating_duration_since(now()));
-            in_flight.spawn(perform(client.clone(), request, timeout));
+            let (client, sent_at) = (client.clone(), now());
+            in_flight.spawn(async move {
+                let outcome = send(&client, &request, sent_at).await;
+                (request.id, outcome, request.body.len() as u64)
+            });
         }
         log_events(&mut source, status);
         let wait = source
@@ -214,27 +195,10 @@ pub(crate) async fn drive_cmaf_push(
             () = tokio::time::sleep(wait) => {}
             Some(done) = in_flight.join_next(), if !in_flight.is_empty() => {
                 if let Ok((id, outcome, body_len)) = done {
+                    note_outcome(status, &outcome, body_len);
                     match outcome {
-                        Ok(head) => {
-                            if let Some(status) = status {
-                                note_response(status, head.status, body_len);
-                            }
-                            let mut response = ResponseHead::new(head.status);
-                            if let Some(location) = head.location.as_deref() {
-                                response = response.with_location(location);
-                            }
-                            if let Some(challenge) = head.challenge.as_deref() {
-                                response = response.with_www_authenticate(challenge);
-                            }
-                            source.sender().on_response(id, &response, now());
-                        }
-                        Err(failure) => {
-                            if let Some(status) = status {
-                                status.set_error(transport_failure_text(failure).to_owned());
-                                status.set_state(PushState::BackingOff);
-                            }
-                            source.sender().on_failure(id, failure, now());
-                        }
+                        Ok(answer) => source.sender().on_response(id, &answer.head(), now()),
+                        Err(failure) => source.sender().on_failure(id, failure, now()),
                     }
                 }
             }
@@ -262,58 +226,6 @@ fn hand(source: &mut CmafSource, item: SampleCursorItem, now: broadcast_core::st
         }
         _ => {}
     }
-}
-
-/// The parts of a response the engine reads.
-struct Answer {
-    status: http::StatusCode,
-    location: Option<String>,
-    challenge: Option<String>,
-}
-
-async fn perform(
-    client: reqwest::Client,
-    request: OutboundRequest,
-    timeout: Option<Duration>,
-) -> (
-    dash_runtime::ingest::interface2::sender::RequestId,
-    Result<Answer, TransportFailure>,
-    u64,
-) {
-    let id = request.id;
-    let body_len = request.body.len() as u64;
-    let mut builder = client
-        .request(request.method.clone(), request.url.clone())
-        .header(reqwest::header::USER_AGENT, request.user_agent.as_str())
-        .body(request.body.clone());
-    if let Some(content_type) = request.content_type {
-        builder = builder.header(reqwest::header::CONTENT_TYPE, content_type);
-    }
-    if let Some(authorization) = request.authorization.as_deref() {
-        builder = builder.header(reqwest::header::AUTHORIZATION, authorization);
-    }
-    if let Some(timeout) = timeout {
-        builder = builder.timeout(timeout);
-    }
-    let outcome = match builder.send().await {
-        Ok(response) => {
-            let header = |name: reqwest::header::HeaderName| {
-                response
-                    .headers()
-                    .get(name)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned)
-            };
-            Ok(Answer {
-                status: response.status(),
-                location: header(reqwest::header::LOCATION),
-                challenge: header(reqwest::header::WWW_AUTHENTICATE),
-            })
-        }
-        Err(error) if error.is_timeout() => Err(TransportFailure::Timeout),
-        Err(_) => Err(TransportFailure::Aborted),
-    };
-    (id, outcome, body_len)
 }
 
 fn log_events(source: &mut CmafSource, status: Option<&PushOutputStatus>) {
