@@ -22,11 +22,13 @@ fail-fast = false
 # browser's own decoder. They are slow by design and heavy on CPU and ports.
 #
 # Under the default 90s cap they FAIL. Measured in isolation, with nothing
-# else running: whip_ingest 37s, whep_egress 157s. So these are genuinely
-# long tests, not fast tests starved by contention — browser startup plus
-# several seconds of real media through two peer connections is simply what
-# it costs. `cargo test` passes them because it applies no timeout at all;
-# the failure only appears under the gate CI actually runs.
+# else running (after the WHIP keyframe request, #5332): whip_ingest 12.5s,
+# whep_egress 8.7s, whep_browser_flood 14.8s. Before that fix whep_egress
+# could wait out Chrome's 3000-frame keyframe interval (157s). dash.js and
+# Shaka runs still take up to ~120s. So these are genuinely long tests, not
+# fast tests starved by contention. `cargo test` passes them because it
+# applies no timeout at all; the failure only appears under the gate CI
+# actually runs.
 #
 # They are given their own single-threaded group and a longer cap rather than
 # being marked `#[ignore]`: an ignored browser test is one nobody runs, which
@@ -40,12 +42,12 @@ mediamtx = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'test(/real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)'
 test-group = 'browser'
-slow-timeout = { period = "60s", terminate-after = 5 }
+slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = 'test(/real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)'
 test-group = 'browser'
-slow-timeout = { period = "60s", terminate-after = 5 }
+slow-timeout = { period = "60s", terminate-after = 3 }
 
 # These tests talk to an external libsrt peer that keeps running while our
 # process is descheduled, so a stall fails them legitimately; serialising

@@ -322,10 +322,12 @@ try {
             noFrame = true;
             break;
           }
+          let keyFrames = 0;
           const senderStats = await statsWithin(publishPc, 1000);
           senderStats.forEach((report) => {
             if (report.type === 'outbound-rtp' && report.kind === 'video') {
               bytesSent = report.bytesSent ?? bytesSent;
+              keyFrames = report.keyFramesEncoded ?? 0;
             }
           });
           const statsStart = Date.now();
@@ -362,6 +364,7 @@ try {
               framesDropped,
               packetsLost,
               videoCurrentTime: videoEl.currentTime,
+              keyFramesEncoded: keyFrames,
             });
           }
           await new Promise((r) => setTimeout(r, 100));
