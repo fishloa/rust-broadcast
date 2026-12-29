@@ -148,6 +148,8 @@ pub struct AudioFollower {
     next_timeline_ns: u64,
     first_discontinuous: bool,
     breaks: BTreeSet<u32>,
+    /// Segments that the leader cut without its own media, not yet closed here.
+    led: BTreeSet<u32>,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -238,6 +240,7 @@ impl AudioFollower {
             next_timeline_ns: 0,
             first_discontinuous: false,
             breaks: BTreeSet::new(),
+            led: BTreeSet::new(),
             target_duration,
             part_target,
             leader_part_target: None,
@@ -356,6 +359,13 @@ impl AudioFollower {
     /// matching discontinuities in every rendition).
     pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
         self.breaks.insert(seq);
+    }
+
+    /// The leader cut the segments `led` without its own media: the
+    /// rendition's segments of those numbers last as long as the leader's,
+    /// whatever audio they hold.
+    pub(crate) fn note_led(&mut self, led: &[u32]) {
+        self.led.extend(led);
     }
 
     /// Feeds one source audio sample. Samples before the shared origin are
@@ -494,7 +504,10 @@ impl AudioFollower {
                     self.queue_part(part);
                 }
             }
-            self.queue_segment(bytes, segment_seq, duration);
+            let led = self.led.contains(&segment_seq);
+            self.led = self.led.split_off(&segment_seq.saturating_add(1));
+            let stated = leaders.get(&segment_seq).copied().filter(|_| led);
+            self.queue_segment(bytes, segment_seq, stated.unwrap_or(duration));
             self.next_seq = segment_seq.saturating_add(1);
         }
         for part in parts {
@@ -927,6 +940,53 @@ mod follower_tests {
             entries[1..]
                 .iter()
                 .all(|(_, _, duration)| *duration == Duration::from_secs(1))
+        );
+    }
+
+    /// The durations of the segments 5, 6 and 7 of a follower whose audio
+    /// starts half way through segment 6, which the leader cut without its
+    /// own media when `led`.
+    fn durations_with_audio_from_the_middle_of_segment_6(led: bool) -> Vec<(u32, Duration)> {
+        let (trunk, mut follower) = follower();
+        follower.timescale = ts_90k();
+        let leaders: LeaderDurations = (5..=7u32)
+            .map(|seq| (seq, Duration::from_secs(2)))
+            .collect();
+        let mut cursor = trunk.subscribe_segments();
+        if led {
+            follower.note_led(&[5, 6]);
+        }
+        follower.on_part_cuts(vec![cut(5, 0), cut(6, 180_000)], &leaders);
+        for at in (270_000..540_000).step_by(3_000) {
+            follower.push(frame(at), &leaders);
+        }
+        follower.on_part_cuts(vec![cut(7, 360_000)], &leaders);
+        follower.finish(&leaders);
+        let mut entries = Vec::new();
+        while let Some(item) = cursor.poll() {
+            if let crate::trunk::SegmentCursorItem::Segment(entry) = item {
+                entries.push((entry.sequence_number.value(), entry.duration));
+            }
+        }
+        entries
+    }
+
+    #[test]
+    fn a_segment_the_leader_led_lasts_as_long_as_the_leaders() {
+        let two = Duration::from_secs(2);
+        assert_eq!(
+            durations_with_audio_from_the_middle_of_segment_6(true),
+            vec![(5, two), (6, two), (7, two)],
+            "the audio playlist states the leader's time up to every number"
+        );
+    }
+
+    #[test]
+    fn a_segment_the_leader_did_not_lead_states_its_own_media() {
+        let two = Duration::from_secs(2);
+        assert_eq!(
+            durations_with_audio_from_the_middle_of_segment_6(false),
+            vec![(5, two), (6, Duration::from_secs(1)), (7, two)],
         );
     }
 

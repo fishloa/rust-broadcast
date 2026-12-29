@@ -531,6 +531,8 @@ pub struct LlHlsSegmenter {
     record_part_cuts: bool,
     /// Part boundaries handed out as parts close (leader mode), not yet taken.
     ready_part_cuts: VecDeque<PartCutReady>,
+    /// Segments that hold a part cut without the anchor, not yet taken.
+    led_cut_segments: Vec<u32>,
     /// Plan for the segment currently being built (its start time and parts).
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
@@ -677,6 +679,7 @@ impl LlHlsSegmenter {
             ready_cuts: VecDeque::new(),
             record_part_cuts: false,
             ready_part_cuts: VecDeque::new(),
+            led_cut_segments: Vec::new(),
             current_plan: None,
             incremental: false,
             inc_next_part: 0,
@@ -1687,6 +1690,14 @@ impl LlHlsSegmenter {
     /// number, the part index and the part's first-sample decode time.
     pub fn take_ready_part_cuts(&mut self) -> Vec<PartCutReady> {
         self.ready_part_cuts.drain(..).collect()
+    }
+
+    /// Remove and return the numbers of the segments that hold a part cut
+    /// without the anchor ([`Self::lead_without_anchor`]) among the boundaries
+    /// handed out since the last call: a follower states the leader's
+    /// duration for them, whatever media it has there.
+    pub fn take_led_cut_segments(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.led_cut_segments)
     }
 
     /// Remove and return every part finished since the last call, in order.
@@ -2832,6 +2843,9 @@ impl LlHlsSegmenter {
                 .push(PartCut::new(part_index, cut_start.0, Some(cut_start.1)));
         }
         if self.record_part_cuts {
+            if self.led_segment && self.led_cut_segments.last() != Some(&self.current_segment) {
+                self.led_cut_segments.push(self.current_segment);
+            }
             self.ready_part_cuts.push_back(PartCutReady {
                 msn: MediaSequence::new(u64::from(self.current_segment)),
                 part_index,
