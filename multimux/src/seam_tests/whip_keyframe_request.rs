@@ -34,15 +34,9 @@ async fn send_sample(
     timestamp: u32,
     seq: &mut u16,
 ) {
-    let packets = transmux::packetise_video_sample(
-        spec,
-        sample,
-        1200,
-        96,
-        SSRC,
-        sample.flags.is_sync,
-    )
-    .expect("packetise");
+    let packets =
+        transmux::packetise_video_sample(spec, sample, 1200, 96, SSRC, sample.flags.is_sync)
+            .expect("packetise");
     for packet in packets {
         let mut header = packet.header.to_vec();
         header[2..4].copy_from_slice(&seq.to_be_bytes());
@@ -160,7 +154,9 @@ async fn a_pli_is_never_sent_when_the_offer_did_not_offer_it() {
     let mut peer = Peer::connect(addr, "/whip").await;
     peer.send_packet(0, 0, SSRC, &NON_IDR_SLICE).await;
     pump(&mut peer, Duration::from_secs(2)).await;
-    assert!(peer.pli_media_ssrcs().is_empty(), "no PLI without negotiation");
+    assert!(
+        peer.pli_media_ssrcs().is_empty(),
+        "no PLI without negotiation"
+    );
     token.cancel();
 }
-

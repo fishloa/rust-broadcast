@@ -2598,10 +2598,7 @@ impl MediaTransport {
     /// As [`Self::encrypt_rtcp`]: a write context exists and the compound's
     /// sender SSRC is past [`MediaTransportBounds::max_ssrcs`], or `rtc-srtp`
     /// rejects the packet.
-    pub fn queue_rtcp(
-        &mut self,
-        packet: &rtp_packet::rtcp::CompoundPacket,
-    ) -> Result<bool, Error> {
+    pub fn queue_rtcp(&mut self, packet: &rtp_packet::rtcp::CompoundPacket) -> Result<bool, Error> {
         if self.srtp_write.is_none() || self.selected_pair_addr.is_none() {
             return Ok(false);
         }

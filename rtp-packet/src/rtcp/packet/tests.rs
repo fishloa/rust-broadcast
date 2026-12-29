@@ -939,7 +939,10 @@ fn a_picture_loss_indication_parses_and_serialises_byte_identically() {
     assert_eq!(pli.padding, None);
     assert_eq!(pli.serialized_len(), wire.len());
     assert_eq!(pli.try_to_bytes().unwrap(), wire);
-    assert_eq!(PictureLossIndication::parse(&pli.try_to_bytes().unwrap()).unwrap(), pli);
+    assert_eq!(
+        PictureLossIndication::parse(&pli.try_to_bytes().unwrap()).unwrap(),
+        pli
+    );
 }
 
 #[test]
@@ -948,13 +951,21 @@ fn a_picture_loss_indication_refuses_other_types_fmts_lengths_and_short_input() 
     wire[1] = PT_RTPFB;
     assert!(matches!(
         PictureLossIndication::parse(&wire),
-        Err(Error::InvalidPacketType { expected: 206, got: 205, .. })
+        Err(Error::InvalidPacketType {
+            expected: 206,
+            got: 205,
+            ..
+        })
     ));
     let mut wire = pli_wire();
     wire[0] = 0x82;
     assert!(matches!(
         PictureLossIndication::parse(&wire),
-        Err(Error::InvalidFmt { expected: 1, got: 2, .. })
+        Err(Error::InvalidFmt {
+            expected: 1,
+            got: 2,
+            ..
+        })
     ));
     let mut wire = pli_wire().to_vec();
     wire[3] = 0x03;
@@ -971,7 +982,10 @@ fn a_picture_loss_indication_refuses_other_types_fmts_lengths_and_short_input() 
     ));
     let whole = pli_wire();
     for n in 0..whole.len() {
-        assert!(PictureLossIndication::parse(&whole[..n]).is_err(), "{n} bytes");
+        assert!(
+            PictureLossIndication::parse(&whole[..n]).is_err(),
+            "{n} bytes"
+        );
     }
 }
 
@@ -1019,21 +1033,26 @@ fn payload_feedback_parses_the_pli_and_keeps_other_psfb_opaque() {
     // The transport-layer parser does not take a payload-specific packet.
     assert!(matches!(
         TransportFeedback::parse(&pli_wire()),
-        Err(Error::InvalidPacketType { expected: 205, got: 206, .. })
+        Err(Error::InvalidPacketType {
+            expected: 205,
+            got: 206,
+            ..
+        })
     ));
     assert!(matches!(
         PayloadFeedback::parse(&[0x81, PT_RTPFB, 0, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 1, 0, 0]),
-        Err(Error::InvalidPacketType { expected: 206, got: 205, .. })
+        Err(Error::InvalidPacketType {
+            expected: 206,
+            got: 205,
+            ..
+        })
     ));
 }
 
 #[test]
 fn rtcp_packet_dispatches_a_pli_to_payload_feedback() {
     let packet = RtcpPacket::parse(&pli_wire()).unwrap();
-    assert_eq!(
-        packet.packet_type(),
-        RtcpPacketType::PayloadFeedback
-    );
+    assert_eq!(packet.packet_type(), RtcpPacketType::PayloadFeedback);
     assert_eq!(packet.name(), "PSFB");
     assert!(matches!(
         packet,
@@ -1041,7 +1060,9 @@ fn rtcp_packet_dispatches_a_pli_to_payload_feedback() {
     ));
     assert_eq!(packet.try_to_bytes().unwrap(), pli_wire());
 
-    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new()).try_to_bytes().unwrap();
+    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new())
+        .try_to_bytes()
+        .unwrap();
     let compound_wire = [rr.as_slice(), pli_wire().as_slice()].concat();
     let compound = CompoundPacket::parse_strict(&compound_wire).unwrap();
     assert!(matches!(
@@ -1049,14 +1070,19 @@ fn rtcp_packet_dispatches_a_pli_to_payload_feedback() {
         RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(_))
     ));
     assert_eq!(compound.try_to_bytes().unwrap(), compound_wire);
-    assert_eq!(RtcpPacketType::from_pt(PT_PSFB), RtcpPacketType::PayloadFeedback);
+    assert_eq!(
+        RtcpPacketType::from_pt(PT_PSFB),
+        RtcpPacketType::PayloadFeedback
+    );
     assert_eq!(RtcpPacketType::PayloadFeedback.pt(), PT_PSFB);
     assert_eq!(RtcpPacketType::PayloadFeedback.name(), "PSFB");
 }
 
 #[test]
 fn a_malformed_pli_inside_a_compound_stays_opaque_and_reports_damage() {
-    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new()).try_to_bytes().unwrap();
+    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new())
+        .try_to_bytes()
+        .unwrap();
     let mut bad = pli_wire().to_vec();
     bad[3] = 0x03;
     bad.extend_from_slice(&[0, 0, 0, 0]);
@@ -1064,7 +1090,11 @@ fn a_malformed_pli_inside_a_compound_stays_opaque_and_reports_damage() {
     let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
     assert!(matches!(
         parsed.compound.packets[1],
-        RtcpPacket::Unknown { packet_type: PT_PSFB, count: 1, .. }
+        RtcpPacket::Unknown {
+            packet_type: PT_PSFB,
+            count: 1,
+            ..
+        }
     ));
     assert_eq!(parsed.damage.len(), 1);
     assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);

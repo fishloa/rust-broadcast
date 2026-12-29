@@ -54,22 +54,22 @@ pub mod whep_sdp_golden;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whep_session_resource;
-#[path = "seam_tests/whip_keyframe_request.rs"]
-#[doc = "Test-only module."]
-#[cfg(all(test, feature = "whip", feature = "whep"))]
-pub mod whip_keyframe_request;
 #[path = "seam_tests/whip_http.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whip_http;
-#[path = "seam_tests/whip_session_resource.rs"]
+#[path = "seam_tests/whip_keyframe_request.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub mod whip_session_resource;
+pub mod whip_keyframe_request;
 #[path = "seam_tests/whip_rtcp_fb.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whip_rtcp_fb;
+#[path = "seam_tests/whip_session_resource.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod whip_session_resource;
 #[path = "seam_tests/whip_whep_sdp.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]

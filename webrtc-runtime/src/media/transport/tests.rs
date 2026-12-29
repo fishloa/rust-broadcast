@@ -3434,9 +3434,7 @@ fn a_nomination_during_the_handshake_moves_the_handshake() {
 /// the handshake or a selected pair nothing is queued.
 #[test]
 fn queue_rtcp_writes_a_pli_for_the_selected_peer_after_the_handshake() {
-    use rtp_packet::rtcp::{
-        CompoundPacket, PayloadFeedback, PictureLossIndication, RtcpPacket,
-    };
+    use rtp_packet::rtcp::{CompoundPacket, PayloadFeedback, PictureLossIndication, RtcpPacket};
     let compound = CompoundPacket::new(vec![RtcpPacket::PayloadFeedback(
         PayloadFeedback::PictureLossIndication(PictureLossIndication::new(
             rtp_packet::Ssrc::new(0x0BAD_CAFE),
@@ -3445,14 +3443,13 @@ fn queue_rtcp_writes_a_pli_for_the_selected_peer_after_the_handshake() {
     )])
     .expect("compound");
 
-    let mut bare = MediaTransport::new(
-        test_config(SetupRole::Passive),
-        test_now(),
-        test_bounds(),
-    )
-    .unwrap();
+    let mut bare =
+        MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).unwrap();
     assert_eq!(bare.queue_rtcp(&compound).unwrap(), false);
-    assert!(bare.poll_transmit().is_none(), "nothing queued, nothing sent");
+    assert!(
+        bare.poll_transmit().is_none(),
+        "nothing queued, nothing sent"
+    );
 
     let (mut mt, peer) = transport_with_completed_handshake(SetupRole::Passive);
     assert_eq!(mt.queue_rtcp(&compound).unwrap(), true);

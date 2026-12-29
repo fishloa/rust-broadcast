@@ -1269,10 +1269,7 @@ impl Listener for WhipListener {
     fn poll_accept(&mut self) -> Result<Option<WhipIngestSession>> {
         let mut rx = self.accept_rx.lock();
         match rx.try_recv() {
-            Ok(admitted) => Ok(Some(WhipIngestSession::new(
-                admitted,
-                self.keyframe_policy,
-            ))),
+            Ok(admitted) => Ok(Some(WhipIngestSession::new(admitted, self.keyframe_policy))),
             Err(mpsc::error::TryRecvError::Empty) => Ok(None),
             Err(mpsc::error::TryRecvError::Disconnected) => Err(MultimuxError::Connect {
                 reason: "whip: accept-pump task ended (listen socket failure)".into(),
@@ -1339,7 +1336,12 @@ struct KeyframeRequests {
 }
 
 impl KeyframeRequests {
-    fn record(&self, event: rtp_packet::KeyframeEvent, now: stage::Instant, policy: &KeyframePolicy) {
+    fn record(
+        &self,
+        event: rtp_packet::KeyframeEvent,
+        now: stage::Instant,
+        policy: &KeyframePolicy,
+    ) {
         let mut guard = self.requester.lock();
         let requester = guard.get_or_insert_with(|| {
             rtp_packet::KeyframeRequester::new(

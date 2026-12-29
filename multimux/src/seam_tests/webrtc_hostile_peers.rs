@@ -168,11 +168,7 @@ impl Peer {
 
     /// A peer whose offer also carries `a=rtcp-fb` lines: `rtcp_fb` is written
     /// into the `m=video` section (e.g. `a=rtcp-fb:96 nack pli\r\n`).
-    pub(crate) async fn connect_with_rtcp_fb(
-        addr: SocketAddr,
-        path: &str,
-        rtcp_fb: &str,
-    ) -> Peer {
+    pub(crate) async fn connect_with_rtcp_fb(addr: SocketAddr, path: &str, rtcp_fb: &str) -> Peer {
         Self::connect_naming_rtcp_fb(addr, path, &[], rtcp_fb).await
     }
 
@@ -317,8 +313,7 @@ impl Peer {
     pub(crate) async fn send_rtp_header(&mut self, header: &[u8], payload: &[u8]) {
         let mut wire = header.to_vec();
         wire.extend_from_slice(payload);
-        if let Ok(parsed) =
-            <rtp_packet::RtpPacket<'_> as broadcast_core::Parse>::parse(&wire)
+        if let Ok(parsed) = <rtp_packet::RtpPacket<'_> as broadcast_core::Parse>::parse(&wire)
             && let Ok(sealed) = self.media.encrypt_rtp(&parsed)
         {
             let _ = self.socket.send_to(&sealed, self.server).await;

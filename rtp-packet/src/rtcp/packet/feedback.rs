@@ -197,9 +197,8 @@ impl OtherFeedback {
                 ),
             ));
         }
-        let len = GENERIC_NACK_FIXED_LEN
-            + fci.len()
-            + padding.as_ref().map_or(0, |p| p.octets().len());
+        let len =
+            GENERIC_NACK_FIXED_LEN + fci.len() + padding.as_ref().map_or(0, |p| p.octets().len());
         if !len.is_multiple_of(WORD_LEN) {
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(

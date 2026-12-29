@@ -328,10 +328,7 @@ impl KeyframeRequester {
         entry.last_request = Some(now);
         entry.answered = false;
         entry.loss = false;
-        Some(KeyframeRequest {
-            media_ssrc,
-            reason,
-        })
+        Some(KeyframeRequest { media_ssrc, reason })
     }
 }
 
@@ -419,7 +416,10 @@ mod tests {
         assert_eq!(request.reason, RequestReason::Loss);
         let (event, now) = picture(false, 300);
         assert!(r.on_event(event, now).is_none(), "within the spacing");
-        assert!(r.on_event(KeyframeEvent::Loss { media_ssrc: SSRC }, at(900)).is_none());
+        assert!(
+            r.on_event(KeyframeEvent::Loss { media_ssrc: SSRC }, at(900))
+                .is_none()
+        );
     }
 
     #[test]
@@ -438,7 +438,10 @@ mod tests {
                 asked += 1;
             }
         }
-        assert!(asked <= 11, "at most one per second and one extra at start: {asked}");
+        assert!(
+            asked <= 11,
+            "at most one per second and one extra at start: {asked}"
+        );
         assert!(asked >= 10, "{asked}");
     }
 
@@ -446,13 +449,19 @@ mod tests {
     fn an_unanswered_request_repeats_at_the_spacing_until_a_keyframe() {
         let mut r = KeyframeRequester::new(policy());
         let (event, now) = picture(false, 0);
-        assert_eq!(r.on_event(event, now).unwrap().reason, RequestReason::NoKeyframeYet);
+        assert_eq!(
+            r.on_event(event, now).unwrap().reason,
+            RequestReason::NoKeyframeYet
+        );
         assert!(r.on_timer(at(999)).next().is_none());
         let repeats: Vec<_> = r.on_timer(at(1000)).collect();
         assert_eq!(repeats.len(), 1);
         assert_eq!(repeats[0].reason, RequestReason::Unanswered);
         let (event, now) = picture(false, 1100);
-        assert!(r.on_event(event, now).is_none(), "a picture does not reset the spacing");
+        assert!(
+            r.on_event(event, now).is_none(),
+            "a picture does not reset the spacing"
+        );
         let repeats: Vec<_> = r.on_timer(at(2000)).collect();
         assert_eq!(repeats.len(), 1);
         assert_eq!(repeats[0].reason, RequestReason::Unanswered);
@@ -466,9 +475,8 @@ mod tests {
 
     #[test]
     fn no_repeat_when_the_policy_does_not_repeat() {
-        let mut r = KeyframeRequester::new(
-            RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)),
-        );
+        let mut r =
+            KeyframeRequester::new(RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)));
         let (event, now) = picture(false, 0);
         let request = r.on_event(event, now).unwrap();
         assert_eq!(request.reason, RequestReason::NoKeyframeYet);
@@ -481,9 +489,8 @@ mod tests {
 
     #[test]
     fn no_keyframe_for_the_segment_target_asks_even_after_a_keyed_stretch() {
-        let mut r = KeyframeRequester::new(
-            RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)),
-        );
+        let mut r =
+            KeyframeRequester::new(RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)));
         let (event, now) = picture(true, 100);
         r.on_event(event, now);
         for ms in (200..=1800).step_by(200) {
@@ -509,7 +516,9 @@ mod tests {
         assert_eq!(r.next_deadline(), Some(at(2100)));
         let (event, now) = picture(false, 200);
         assert!(r.on_event(event, now).is_none());
-        let loss = r.on_event(KeyframeEvent::Loss { media_ssrc: SSRC }, at(300)).unwrap();
+        let loss = r
+            .on_event(KeyframeEvent::Loss { media_ssrc: SSRC }, at(300))
+            .unwrap();
         assert_eq!(loss.reason, RequestReason::Loss);
         assert_eq!(r.next_deadline(), Some(at(1300)));
         let mut hits = 0;
@@ -549,10 +558,16 @@ mod tests {
     #[test]
     fn a_track_known_first_asks_at_its_first_picture() {
         let mut r = KeyframeRequester::new(policy());
-        assert!(r.on_event(KeyframeEvent::TrackKnown { media_ssrc: SSRC }, at(0)).is_none());
+        assert!(
+            r.on_event(KeyframeEvent::TrackKnown { media_ssrc: SSRC }, at(0))
+                .is_none()
+        );
         assert_eq!(r.media_ssrcs().collect::<Vec<_>>(), [SSRC]);
         let (event, now) = picture(false, 50);
-        assert_eq!(r.on_event(event, now).unwrap().reason, RequestReason::NoKeyframeYet);
+        assert_eq!(
+            r.on_event(event, now).unwrap().reason,
+            RequestReason::NoKeyframeYet
+        );
         let _ = MS;
     }
 }

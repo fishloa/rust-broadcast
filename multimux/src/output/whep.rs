@@ -1496,10 +1496,9 @@ async fn run_whep_session_with_silence_timeout(
                         if !started && !sample.flags.is_sync {
                             continue;
                         }
-                        started |= send_sample(
-                            &socket, &mut media, peer, &mut viewer, &session, &sample,
-                        )
-                        .await;
+                        started |=
+                            send_sample(&socket, &mut media, peer, &mut viewer, &session, &sample)
+                                .await;
                     }
                     SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
                         // A viewer that fell behind the live edge restarts on the

@@ -637,7 +637,9 @@ async fn measure_keyframe_interval() {
     let first = samples.first().expect("a sample");
     let last = samples.last().expect("a sample");
     let seconds = (last.at - first.at) as f64 / 1000.0;
-    let keyframes = last.key_frames_encoded.saturating_sub(first.key_frames_encoded);
+    let keyframes = last
+        .key_frames_encoded
+        .saturating_sub(first.key_frames_encoded);
     let interval = if keyframes > 0 {
         seconds / keyframes as f64
     } else {

@@ -196,7 +196,10 @@ fn offer_allows_pli_only_for_nack_pli_on_the_payload_type_or_wildcard() {
     assert!(!offer_allows_pli(&media, 96), "another payload type");
 
     media.add_attribute_with_value("rtcp-fb", "96 NACK PLI");
-    assert!(!offer_allows_pli(&media, 96), "the tokens are case sensitive");
+    assert!(
+        !offer_allows_pli(&media, 96),
+        "the tokens are case sensitive"
+    );
 
     media.add_attribute_with_value("rtcp-fb", "96 nack pli");
     assert!(offer_allows_pli(&media, 96));

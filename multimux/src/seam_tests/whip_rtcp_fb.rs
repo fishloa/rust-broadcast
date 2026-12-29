@@ -37,7 +37,9 @@ fn answer_with(extra: &str) -> String {
 }
 
 fn rtcp_fb_lines(sdp: &str) -> Vec<&str> {
-    sdp.lines().filter(|l| l.starts_with("a=rtcp-fb:")).collect()
+    sdp.lines()
+        .filter(|l| l.starts_with("a=rtcp-fb:"))
+        .collect()
 }
 
 #[test]
