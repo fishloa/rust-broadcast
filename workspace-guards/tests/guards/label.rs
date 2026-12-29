@@ -152,7 +152,12 @@ fn pub_enums(src: &str) -> BTreeSet<String> {
 /// has no `:` after its name.
 fn declared_by_spec_enum(src: &str, name: &str) -> bool {
     let header = format!("pub enum {name}:");
-    src.lines().any(|l| l.trim_start().starts_with(&header))
+    src.lines().any(|l| {
+        l.trim_start().strip_prefix(&header).is_some_and(|rest| {
+            let after_repr = rest.trim_start().trim_start_matches(|c: char| c.is_alphanumeric());
+            after_repr.trim_start().starts_with('=')
+        })
+    })
 }
 
 fn labelled(matcher: Matcher, src: &str, name: &str) -> bool {
