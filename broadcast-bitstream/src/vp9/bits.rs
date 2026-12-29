@@ -1,22 +1,5 @@
 use super::*;
 
-pub(super) fn read_flag(reader: &mut BitReader<'_>, what: &'static str) -> Result<bool> {
-    reader
-        .read_bool(what)
-        .map_err(BitError::into_error::<Error>)
-}
-
-pub(super) fn read_field(
-    reader: &mut BitReader<'_>,
-    width: u32,
-    what: &'static str,
-) -> Result<u32> {
-    let value = reader
-        .read_bits(width, what)
-        .map_err(BitError::into_error::<Error>)?;
-    u32::try_from(value).map_err(|_| Error::from(InvalidValue::new(what, value, "a 32-bit field")))
-}
-
 pub(super) fn read_byte(reader: &mut BitReader<'_>, what: &'static str) -> Result<u8> {
     read_field(reader, BITS_PER_BYTE as u32, what).map(|value| value as u8)
 }

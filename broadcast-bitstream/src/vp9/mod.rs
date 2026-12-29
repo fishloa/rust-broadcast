@@ -70,9 +70,10 @@ mod bits;
 pub mod superframe;
 mod uncompressed_header;
 
-use broadcast_core::bits::{BitError, BitReader};
+use broadcast_core::bits::BitReader;
 use broadcast_core::error::{InvalidValue, OutputBufferTooSmall};
 
+use crate::bit_fields::{read_field, read_flag};
 use crate::error::{Error, Result};
 
 /// Caller-supplied bounds for reading one VP9 frame: [`for_profile`](Self::for_profile)

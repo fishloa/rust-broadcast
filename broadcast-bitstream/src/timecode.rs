@@ -263,6 +263,46 @@ fn small_field(value: u64) -> Result<u8> {
     })
 }
 
+/// `seconds`, `minutes` and `hours` of a clock timestamp: all three with
+/// `full_timestamp_flag`, else each behind its flag, the next one inside the
+/// previous (H.264 §D.1.3, H.265 `time_code()`).
+fn read_time_of_day(
+    r: &mut BitReader,
+    full_timestamp: bool,
+) -> Result<(Option<u8>, Option<u8>, Option<u8>)> {
+    let (mut seconds, mut minutes, mut hours) = (None, None, None);
+    if full_timestamp {
+        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")? as u8);
+        minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")? as u8);
+        hours = Some(r.read_bits(HOURS_BITS, "hours_value")? as u8);
+    } else if r.read_flag("seconds_flag")? {
+        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")? as u8);
+        if r.read_flag("minutes_flag")? {
+            minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")? as u8);
+            if r.read_flag("hours_flag")? {
+                hours = Some(r.read_bits(HOURS_BITS, "hours_value")? as u8);
+            }
+        }
+    }
+    Ok((seconds, minutes, hours))
+}
+
+/// `time_offset`, an `i(v)` of `width` bits; none when the width is 0.
+fn read_time_offset(r: &mut BitReader, width: usize, what: &'static str) -> Result<Option<i32>> {
+    if width == 0 {
+        return Ok(None);
+    }
+    let raw = r.read_bits(width, what)?;
+    let sign_bit = 1u64 << (width - 1);
+    let value = i64::try_from(raw).unwrap_or(0);
+    let signed = if raw & sign_bit != 0 {
+        value - i64::try_from(sign_bit << 1).unwrap_or(0)
+    } else {
+        value
+    };
+    Ok(i32::try_from(signed).ok())
+}
+
 fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
     let units_field_based = r.read_flag("units_field_based_flag")?;
     let counting_type = r.read_bits(COUNTING_TYPE_BITS, "counting_type")?;
@@ -270,35 +310,9 @@ fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
     let discontinuity = r.read_flag("discontinuity_flag")?;
     let cnt_dropped = r.read_flag("cnt_dropped_flag")?;
     let n_frames = r.read_bits(N_FRAMES_BITS, "n_frames")?;
-    let (mut seconds, mut minutes, mut hours) = (None, None, None);
-    if full_timestamp {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")?);
-        minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")?);
-        hours = Some(r.read_bits(HOURS_BITS, "hours_value")?);
-    } else if r.read_flag("seconds_flag")? {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")?);
-        if r.read_flag("minutes_flag")? {
-            minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")?);
-            if r.read_flag("hours_flag")? {
-                hours = Some(r.read_bits(HOURS_BITS, "hours_value")?);
-            }
-        }
-    }
+    let (seconds, minutes, hours) = read_time_of_day(r, full_timestamp)?;
     let time_offset_length = r.read_bits(TIME_OFFSET_LENGTH_BITS, "time_offset_length")?;
-    let time_offset = if time_offset_length > 0 {
-        let width = usize::try_from(time_offset_length).unwrap_or(0);
-        let raw = r.read_bits(width, "time_offset_value")?;
-        let sign_bit = 1u64 << (width - 1);
-        let value = i64::try_from(raw).unwrap_or(0);
-        let signed = if raw & sign_bit != 0 {
-            value - i64::try_from(sign_bit << 1).unwrap_or(0)
-        } else {
-            value
-        };
-        i32::try_from(signed).ok()
-    } else {
-        None
-    };
+    let time_offset = read_time_offset(r, time_offset_length as usize, "time_offset_value")?;
     Ok(ClockTimestamp {
         ct_type: CtType::NotStated,
         units_field_based,
@@ -307,9 +321,9 @@ fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
         discontinuity,
         cnt_dropped,
         n_frames: u16::try_from(n_frames).unwrap_or(u16::MAX),
-        seconds: seconds.and_then(|v| u8::try_from(v).ok()),
-        minutes: minutes.and_then(|v| u8::try_from(v).ok()),
-        hours: hours.and_then(|v| u8::try_from(v).ok()),
+        seconds,
+        minutes,
+        hours,
         time_offset,
     })
 }
@@ -442,34 +456,8 @@ fn read_avc_clock_timestamp(r: &mut BitReader, time_offset_length: u8) -> Result
     let discontinuity = r.read_flag("discontinuity_flag")?;
     let cnt_dropped = r.read_flag("cnt_dropped_flag")?;
     let n_frames = r.read_bits(AVC_N_FRAMES_BITS, "n_frames")?;
-    let (mut seconds, mut minutes, mut hours) = (None, None, None);
-    if full_timestamp {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")?);
-        minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")?);
-        hours = Some(r.read_bits(HOURS_BITS, "hours_value")?);
-    } else if r.read_flag("seconds_flag")? {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")?);
-        if r.read_flag("minutes_flag")? {
-            minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")?);
-            if r.read_flag("hours_flag")? {
-                hours = Some(r.read_bits(HOURS_BITS, "hours_value")?);
-            }
-        }
-    }
-    let time_offset = if time_offset_length > 0 {
-        let width = usize::from(time_offset_length);
-        let raw = r.read_bits(width, "time_offset")?;
-        let sign_bit = 1u64 << (width - 1);
-        let value = i64::try_from(raw).unwrap_or(0);
-        let signed = if raw & sign_bit != 0 {
-            value - i64::try_from(sign_bit << 1).unwrap_or(0)
-        } else {
-            value
-        };
-        i32::try_from(signed).ok()
-    } else {
-        None
-    };
+    let (seconds, minutes, hours) = read_time_of_day(r, full_timestamp)?;
+    let time_offset = read_time_offset(r, usize::from(time_offset_length), "time_offset")?;
     Ok(ClockTimestamp {
         ct_type,
         units_field_based,
@@ -478,9 +466,9 @@ fn read_avc_clock_timestamp(r: &mut BitReader, time_offset_length: u8) -> Result
         discontinuity,
         cnt_dropped,
         n_frames: u16::try_from(n_frames).unwrap_or(u16::MAX),
-        seconds: seconds.and_then(|v| u8::try_from(v).ok()),
-        minutes: minutes.and_then(|v| u8::try_from(v).ok()),
-        hours: hours.and_then(|v| u8::try_from(v).ok()),
+        seconds,
+        minutes,
+        hours,
         time_offset,
     })
 }

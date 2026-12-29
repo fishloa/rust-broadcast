@@ -66,11 +66,6 @@ pub const AC3_SAMPLES_PER_SYNCFRAME: u32 = AC3_BLOCKS_PER_SYNCFRAME * SAMPLES_PE
 /// tells the two framings apart.
 const AC3_MAX_BSID: u8 = 8;
 
-/// Generator of the AC-3 CRC words: x^16 + x^15 + x^2 + 1 (ETSI TS 102 366
-/// §6.10.1), the low 16 bits of which are `0x8005`.
-const AC3_CRC_POLY: u16 = 0x8005;
-/// The top bit of the 16-bit CRC register, shifted out each step.
-const CRC16_TOP_BIT: u16 = 0x8000;
 /// Bytes of the `0x0B77` syncword, excluded from the CRC.
 const AC3_SYNCWORD_BYTES: usize = 2;
 
@@ -173,24 +168,7 @@ const BLKMIXCFGINFO_BITS: usize = 5;
 /// Width of the `extpgm*scle` values.
 const EXT_PGM_SCALE_BITS: usize = 4;
 
-/// CRC-16 of `bytes` with the AC-3 generator, register initialised to zero, no
-/// reflection, no final XOR. Run over a whole syncframe **after** the 16-bit
-/// syncword, the stored `crc2` (§4.4.5.2: "applies to the entire syncframe")
-/// drives it to zero, so `== 0` means the frame is intact.
-pub fn ac3_crc16(bytes: &[u8]) -> u16 {
-    let mut crc = 0u16;
-    for &b in bytes {
-        crc ^= u16::from(b) << u8::BITS;
-        for _ in 0..8 {
-            crc = if crc & CRC16_TOP_BIT != 0 {
-                (crc << 1) ^ AC3_CRC_POLY
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
-}
+pub use crate::crc::ac3_crc16;
 
 /// Whether a whole AC-3 or E-AC-3 syncframe's `crc2` checks out: the CRC
 /// after the 16-bit syncword drives the register to zero. One rule covers both
