@@ -161,6 +161,9 @@ pub mod offer;
 pub mod sdp;
 pub mod session;
 mod session_common;
+#[cfg(feature = "tokio")]
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+pub mod session_driver;
 pub mod whep;
 pub mod whip;
 

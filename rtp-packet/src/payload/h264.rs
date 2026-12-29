@@ -79,6 +79,46 @@ pub fn fmtp(payload_type: u8, profile_level_id: &str, sprop_parameter_sets: &str
     )
 }
 
+/// [`fmtp`] with no space after each `;`: the compact spelling, the same three
+/// parameters in the same order (what a WHEP answer carries).
+#[must_use]
+pub fn fmtp_compact(
+    payload_type: u8,
+    profile_level_id: &str,
+    sprop_parameter_sets: &str,
+) -> String {
+    fmtp(payload_type, profile_level_id, sprop_parameter_sets).replace("; ", ";")
+}
+
+/// The `profile-level-id` of an H.264 stream's parameter sets (RFC 6184 §8.1):
+/// the six hex digits of `profile_idc`, the profile-constraint flags and
+/// `level_idc` (the `avcC` record's first three configuration bytes).
+#[must_use]
+pub fn profile_level_id(
+    profile_indication: u8,
+    profile_compatibility: u8,
+    level_indication: u8,
+) -> String {
+    format!("{profile_indication:02X}{profile_compatibility:02X}{level_indication:02X}")
+}
+
+/// The `sprop-parameter-sets` value of an H.264 stream (RFC 6184 §8.1):
+/// the SPS NAL units' base64, then the PPS NAL units', comma-separated.
+#[must_use]
+pub fn sprop_parameter_sets<'a>(
+    sps: impl IntoIterator<Item = &'a [u8]>,
+    pps: impl IntoIterator<Item = &'a [u8]>,
+) -> String {
+    let mut out = String::new();
+    for nal in sps.into_iter().chain(pps) {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&broadcast_common::base64::base64_encode(nal));
+    }
+    out
+}
+
 /// The payload of a STAP-A packet aggregating `nals` (RFC 6184 §5.7.1).
 ///
 /// The aggregate's NAL header carries `F` set if any NAL's is, the highest

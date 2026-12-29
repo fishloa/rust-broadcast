@@ -417,3 +417,86 @@ async fn a_fatal_transport_timer_error_ends_the_whip_session() {
 
     token.cancel();
 }
+
+/// A stray datagram that fails handling before the handshake is skipped, not
+/// fatal — for a WHIP publisher and a WHEP viewer alike. The session keeps
+/// its slot until the establish bound reaps it (the old WHEP loop ended a
+/// session on the first such datagram before the handshake; WHIP always
+/// skipped it).
+#[tokio::test]
+async fn a_stray_datagram_before_the_handshake_does_not_end_the_session() {
+    const ESTABLISH: Duration = Duration::from_millis(300);
+    // WHIP: a publisher whose media socket gets garbage before any handshake.
+    let (addr, shared, token) = crate::source::whip::serve_for_test_with_signalling(
+        crate::config::SignallingLimits::for_profile(broadcast_core::Profile::Server)
+            .with_establish_timeout(ESTABLISH),
+    )
+    .await;
+    let resp = post_offer(addr).await;
+    assert!(resp.starts_with("HTTP/1.1 201"), "{resp}");
+    let server = parse_answer(&resp);
+    let stray = std::net::UdpSocket::bind("127.0.0.1:0").expect("stray socket");
+    // A DTLS-looking record from an address ICE never selected: the transport
+    // refuses it, and the session must stay live until the establish bound.
+    stray
+        .send_to(
+            &[0x16, 0xFE, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            server.media_addr,
+        )
+        .expect("send stray");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        shared.active_sessions(),
+        1,
+        "a stray datagram before the handshake must not end the WHIP session"
+    );
+    // The establish bound reaps the session that never hands over.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while shared.active_sessions() != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the establish bound must reap a session that never handshakes"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    token.cancel();
+
+    // WHEP: a viewer whose shared media socket gets garbage before any
+    // handshake keeps its slot.
+    let h = crate::output::whep::serve_whep_run_probed_for_test(1).await;
+    let created = crate::test_support::raw_http::http(
+        h.addr,
+        "POST",
+        "/whep",
+        &[("Content-Type", "application/sdp")],
+        crate::output::whep::WHEP_TEST_OFFER,
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let server = parse_answer(&created.body);
+    stray
+        .send_to(
+            &[0x16, 0xFE, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            server.media_addr,
+        )
+        .expect("send stray");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while h
+        .probes
+        .active_sessions
+        .load(std::sync::atomic::Ordering::SeqCst)
+        != 1
+    {
+        assert!(tokio::time::Instant::now() < deadline, "viewer admitted");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        h.probes
+            .active_sessions
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a stray datagram before the handshake must not end the WHEP session"
+    );
+    h.cancel.cancel();
+}

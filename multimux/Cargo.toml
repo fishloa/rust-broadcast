@@ -240,7 +240,7 @@ tls         = ["rtsp-runtime/tls"]
 # excluded from the `--all-features` lanes and covered by a dedicated CI job.
 # The workspace MSRV is now 1.95.0 (issue #949), so that gap is gone and the
 # feature is opt-in purely on dependency weight.
-whip        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
+whip        = ["dep:webrtc-runtime", "webrtc-runtime/media", "webrtc-runtime/tokio"]
 # WHEP (draft-ietf-wish-whep) egress (issue #743): accepts a viewer's HTTP
 # `POST` + SDP offer, negotiates ICE/DTLS-SRTP, and pushes the route's
 # `Trunk` samples out as SRTP RTP — the mirror image of `whip` (see
@@ -250,7 +250,7 @@ whip        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
 # pattern elsewhere (`InputSpec::Whip` vs. a hypothetical output-side
 # equivalent). Both enable `webrtc-runtime/media`, so both pull the same
 # ICE/DTLS-SRTP dependency tree described on `whip` above.
-whep        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
+whep        = ["dep:webrtc-runtime", "webrtc-runtime/media", "webrtc-runtime/tokio"]
 
 [[bin]]
 name              = "multimux"

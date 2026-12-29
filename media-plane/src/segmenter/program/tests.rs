@@ -133,6 +133,7 @@ pub(crate) mod segmenter_tests {
             idr_fallback_active: false,
             idr_hold: VecDeque::new(),
             idr_hold_bytes: 0,
+            gate_tail: VecDeque::new(),
             followers: Vec::new(),
             subtitle_followers: Vec::new(),
             leader_durations: LeaderDurations::new(),
@@ -147,7 +148,9 @@ pub(crate) mod segmenter_tests {
             without_media: Default::default(),
             anchor_moves: Default::default(),
             segment_earliest_pts: Default::default(),
-            gaps: Some(crate::segmenter::program::track_gaps::TrackGaps::default()),
+            clock: Default::default(),
+            rebase: Rebase::at(0),
+            stepped: std::collections::VecDeque::new(),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };
         ps.timeline.on_tracks(&ps.published_tracks);

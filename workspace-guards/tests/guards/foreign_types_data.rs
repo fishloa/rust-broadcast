@@ -119,7 +119,10 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
         type_allow: &[],
-        facade: &[],
+        facade: &[(
+            "transmux",
+            "`push::rtsp::RTCP_SENDER_REPORT_INTERVAL` re-exports the shared RTP-over-TS sender's report interval (its owner is `transmux::rtp`), as the public path it was before the sender moved there",
+        )],
     },
     plain!("scte35-splice"),
     Crate {
