@@ -12,7 +12,7 @@ const URI_LINKAGE_HEADER_LEN: usize = 2;
 /// Width of `min_polling_interval`.
 const POLLING_INTERVAL_LEN: usize = core::mem::size_of::<u16>();
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// URI linkage type — coded according to ETSI TS 101 162 registry, non-exhaustive.
     ///
     /// Names are best-effort from the TS 101 162 registry; new values may be

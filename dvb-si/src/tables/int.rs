@@ -20,7 +20,7 @@ pub const TABLE_ID: u8 = 0x4C;
 // constant of `0x0000` used to sit here, which is the real PAT PID, so a
 // caller filtering on it would pick up PAT traffic (audit r02-W15/O12).
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Action type coding — ETSI EN 301 192 §8.4.4.1 Table 14.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

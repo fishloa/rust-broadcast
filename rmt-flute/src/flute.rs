@@ -130,59 +130,23 @@ impl broadcast_core::Serialize for ExtFdt {
     }
 }
 
-/// Content-encoding algorithm of an FDT Instance payload (RFC 6726 §3.4.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CencAlgorithm {
-    /// 0 — null (no content encoding).
-    Null,
-    /// 1 — ZLIB (RFC 1950).
-    Zlib,
-    /// 2 — DEFLATE (RFC 1951).
-    Deflate,
-    /// 3 — GZIP (RFC 1952).
-    Gzip,
-    /// Any other (unassigned) value.
-    Other(u8),
-}
-
-impl CencAlgorithm {
-    /// Decode a CENC algorithm byte.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => CencAlgorithm::Null,
-            1 => CencAlgorithm::Zlib,
-            2 => CencAlgorithm::Deflate,
-            3 => CencAlgorithm::Gzip,
-            other => CencAlgorithm::Other(other),
-        }
-    }
-
-    /// The wire byte for this algorithm.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            CencAlgorithm::Null => 0,
-            CencAlgorithm::Zlib => 1,
-            CencAlgorithm::Deflate => 2,
-            CencAlgorithm::Gzip => 3,
-            CencAlgorithm::Other(v) => v,
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            CencAlgorithm::Null => "null",
-            CencAlgorithm::Zlib => "ZLIB",
-            CencAlgorithm::Deflate => "DEFLATE",
-            CencAlgorithm::Gzip => "GZIP",
-            CencAlgorithm::Other(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// Content-encoding algorithm of an FDT Instance payload (RFC 6726 §3.4.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CencAlgorithm: u8 {
+        /// null (no content encoding).
+        0 => Null "null",
+        /// ZLIB (RFC 1950).
+        1 => Zlib "ZLIB",
+        /// DEFLATE (RFC 1951).
+        2 => Deflate "DEFLATE",
+        /// GZIP (RFC 1952).
+        3 => Gzip "GZIP",
+        _ => Other "reserved",
     }
 }
-
-broadcast_core::impl_spec_display!(CencAlgorithm, Other);
 
 /// EXT_CENC — FDT Instance Content Encoding Header (RFC 6726 §3.4.3, HET = 193,
 /// fixed-length).

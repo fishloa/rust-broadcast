@@ -22,7 +22,7 @@ const TELETEXT_TYPE_MASK: u8 = 0x1F;
 /// Mask of the 3-bit `magazine_number`.
 const MAGAZINE_NUMBER_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Teletext type — ETSI EN 300 468 Table 102.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

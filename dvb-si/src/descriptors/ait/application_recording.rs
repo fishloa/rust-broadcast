@@ -47,7 +47,7 @@ pub const RESERVED_DEFAULT: ReservedOnes<RESERVED_BITS> = ReservedOnes::<RESERVE
 pub const LABEL_RESERVED_DEFAULT: ReservedOnes<LABEL_RESERVED_BITS> =
     ReservedOnes::<LABEL_RESERVED_BITS>::FILL;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `storage_properties` (TS 102 809 §5.3.5.4 Table 22): importance of storing
     /// a labelled part of the application.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

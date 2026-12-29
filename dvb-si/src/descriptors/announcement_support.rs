@@ -64,7 +64,7 @@ pub const ANNOUNCEMENT_TYPE_MAX: u8 = 0x0F;
 /// Max value of the 3-bit reference_type field.
 pub const REFERENCE_TYPE_MAX: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Announcement type — ETSI EN 300 468 Table 19.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -82,7 +82,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Reference type — ETSI EN 300 468 Table 20.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

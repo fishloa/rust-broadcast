@@ -143,97 +143,27 @@ impl LibraryDependencyIdc {
 }
 broadcast_core::impl_spec_display!(LibraryDependencyIdc);
 
-/// `frame_rate_code` (4 bits) of the AVS2/AVS3 specifications (GY/T 420-2025
-/// Table 7 / Table 4: the frame rate the code stands for).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AvsFrameRateCode {
-    /// `0b0000` — forbidden.
-    Forbidden,
-    /// `0b0001` — 23.976 Hz.
-    Fps23_976,
-    /// `0b0010` — 24 Hz.
-    Fps24,
-    /// `0b0011` — 25 Hz.
-    Fps25,
-    /// `0b0100` — 29.97 Hz.
-    Fps29_97,
-    /// `0b0101` — 30 Hz.
-    Fps30,
-    /// `0b0110` — 50 Hz.
-    Fps50,
-    /// `0b0111` — 59.94 Hz.
-    Fps59_94,
-    /// `0b1000` — 60 Hz.
-    Fps60,
-    /// `0b1001` — 100 Hz.
-    Fps100,
-    /// `0b1010` — 120 Hz.
-    Fps120,
-    /// `0b1011..=0b1111` — reserved; carries the value.
-    Reserved(u8),
-}
-
-impl AvsFrameRateCode {
-    /// Decode from the 4-bit wire value (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v & 0x0F {
-            0 => Self::Forbidden,
-            1 => Self::Fps23_976,
-            2 => Self::Fps24,
-            3 => Self::Fps25,
-            4 => Self::Fps29_97,
-            5 => Self::Fps30,
-            6 => Self::Fps50,
-            7 => Self::Fps59_94,
-            8 => Self::Fps60,
-            9 => Self::Fps100,
-            10 => Self::Fps120,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The 4-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Forbidden => 0,
-            Self::Fps23_976 => 1,
-            Self::Fps24 => 2,
-            Self::Fps25 => 3,
-            Self::Fps29_97 => 4,
-            Self::Fps30 => 5,
-            Self::Fps50 => 6,
-            Self::Fps59_94 => 7,
-            Self::Fps60 => 8,
-            Self::Fps100 => 9,
-            Self::Fps120 => 10,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (frame rate in Hz).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::Fps23_976 => "23.976 Hz",
-            Self::Fps24 => "24 Hz",
-            Self::Fps25 => "25 Hz",
-            Self::Fps29_97 => "29.97 Hz",
-            Self::Fps30 => "30 Hz",
-            Self::Fps50 => "50 Hz",
-            Self::Fps59_94 => "59.94 Hz",
-            Self::Fps60 => "60 Hz",
-            Self::Fps100 => "100 Hz",
-            Self::Fps120 => "120 Hz",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `frame_rate_code` (4 bits) of the AVS2/AVS3 specifications (GY/T 420-2025
+    /// Table 7 / Table 4: the frame rate the code stands for).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AvsFrameRateCode: u8 & FRAME_RATE_CODE_MASK {
+        0 => Forbidden "forbidden",
+        1 => Fps23_976 "23.976 Hz",
+        2 => Fps24 "24 Hz",
+        3 => Fps25 "25 Hz",
+        4 => Fps29_97 "29.97 Hz",
+        5 => Fps30 "30 Hz",
+        6 => Fps50 "50 Hz",
+        7 => Fps59_94 "59.94 Hz",
+        8 => Fps60 "60 Hz",
+        9 => Fps100 "100 Hz",
+        10 => Fps120 "120 Hz",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AvsFrameRateCode, Reserved);
 
 /// `Avs3DecoderConfigurationRecord` — the body of the `av3c` box (A.3.2.2).
 ///

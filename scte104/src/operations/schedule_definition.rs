@@ -27,62 +27,22 @@ const AVAILS_EXPECTED_OFFSET: usize = 15;
 // unique_program_id(2) + auto_return(1) + break_duration(2) +
 // avail_num(1) + avails_expected(1)
 
-/// `splice_schedule_command` values — §9.7.2, Table 9-20.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SpliceScheduleCommand {
-    /// Reserved.
-    Reserved,
-    /// splice_insert — away from network.
-    SpliceInsert,
-    /// splice_return — back to network.
-    SpliceReturn,
-    /// splice_cancel — cancel a scheduled event.
-    SpliceCancel,
-    /// Unknown value.
-    Unknown(u8),
-}
-
-impl SpliceScheduleCommand {
-    /// Parse from a wire byte.
-    #[must_use]
-    pub fn from_byte(b: u8) -> Self {
-        match b {
-            0 => Self::Reserved,
-            1 => Self::SpliceInsert,
-            3 => Self::SpliceReturn,
-            5 => Self::SpliceCancel,
-            _ => Self::Unknown(b),
-        }
-    }
-
-    /// Wire byte.
-    #[must_use]
-    pub fn to_byte(self) -> u8 {
-        match self {
-            Self::Reserved => 0,
-            Self::SpliceInsert => 1,
-            Self::SpliceReturn => 3,
-            Self::SpliceCancel => 5,
-            Self::Unknown(b) => b,
-        }
-    }
-
-    /// Label per the project's `name()` convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::SpliceInsert => "splice insert",
-            Self::SpliceReturn => "splice return",
-            Self::SpliceCancel => "splice cancel",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_core::spec_enum! {
+    /// `splice_schedule_command` values — §9.7.2, Table 9-20.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SpliceScheduleCommand: u8 = pub from_byte / pub to_byte {
+        0 => Reserved "reserved",
+        /// splice_insert — away from network.
+        1 => SpliceInsert "splice insert",
+        /// splice_return — back to network.
+        3 => SpliceReturn "splice return",
+        /// splice_cancel — cancel a scheduled event.
+        5 => SpliceCancel "splice cancel",
+        _ => Unknown "unknown",
     }
 }
-
-broadcast_core::impl_spec_display!(SpliceScheduleCommand, Unknown);
 
 /// schedule_definition_data() — §9.7.2, Table 9-19.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

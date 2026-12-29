@@ -45,7 +45,7 @@ const VERSION_MASK: u32 = 0x7FFF_FFFF;
 pub const RESERVED_FLAGS_DEFAULT: ReservedOnes<RESERVED_FLAGS_BITS> =
     ReservedOnes::<RESERVED_FLAGS_BITS>::FILL;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `storage_property` (TS 102 809 §5.2.11.2 Table 15).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

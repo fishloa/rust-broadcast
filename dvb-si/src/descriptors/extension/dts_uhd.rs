@@ -107,7 +107,7 @@ impl FrameDurationCode {
 }
 broadcast_core::impl_spec_display!(FrameDurationCode);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `MaxPayloadCode` — Table G.17.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

@@ -25,7 +25,7 @@ type Result<T> = core::result::Result<T, RtmpError>;
 
 // ── Message type ids (§6 / §7.1) ────────────────────────────────────────
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// RTMP message type id (§6, RTMP Message Types §7.1; the `Message Type ID`
     /// field of the chunk message header, §5.3.1). Ids `1..=6` are
     /// Chunk-Stream-layer protocol control (§5.4); the rest are streaming-layer

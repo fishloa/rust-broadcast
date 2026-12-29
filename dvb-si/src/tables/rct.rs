@@ -178,7 +178,7 @@ const EARLY_START_WINDOW_MASK: u8 = 0x07;
 /// `late_end_window(5)` mask inside the locator window byte: bits `[4:0]`.
 const LATE_END_WINDOW_MASK: u8 = 0x1F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Link type — ETSI TS 102 323 §10.4.3 Table 111.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -196,60 +196,19 @@ broadcast_common::spec_enum! {
     }
 }
 
-/// How-related classification scheme ID — ETSI TS 102 323 §10.4.3 Table 112.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum HowRelated {
-    /// 0x00 — HowRelatedCS:2004.
-    Cs2004,
-    /// 0x01 — HowRelatedCS:2005.
-    Cs2005,
-    /// 0x02 — HowRelatedCS:2007.
-    Cs2007,
-    /// 0x03..=0x2F — DVB reserved.
-    DvbReserved(u8),
-    /// 0x30..=0x3F — User private.
-    UserPrivate(u8),
-}
-
-impl HowRelated {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Cs2004,
-            0x01 => Self::Cs2005,
-            0x02 => Self::Cs2007,
-            v @ 0x03..0x30 => Self::DvbReserved(v),
-            _ => Self::UserPrivate(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Cs2004 => 0x00,
-            Self::Cs2005 => 0x01,
-            Self::Cs2007 => 0x02,
-            Self::DvbReserved(v) | Self::UserPrivate(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cs2004 => "HowRelatedCS:2004",
-            Self::Cs2005 => "HowRelatedCS:2005",
-            Self::Cs2007 => "HowRelatedCS:2007",
-            Self::DvbReserved(_) => "DVB Reserved",
-            Self::UserPrivate(_) => "User Private",
-        }
+broadcast_core::spec_enum! {
+    /// How-related classification scheme ID — ETSI TS 102 323 §10.4.3 Table 112.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum HowRelated: u8, name(self) {
+        0x00 => Cs2004 "HowRelatedCS:2004",
+        0x01 => Cs2005 "HowRelatedCS:2005",
+        0x02 => Cs2007 "HowRelatedCS:2007",
+        0x03..=0x2F => DvbReserved "DVB Reserved",
+        _ => UserPrivate "User Private",
     }
 }
-broadcast_core::impl_spec_display!(HowRelated, DvbReserved, UserPrivate);
 
 /// A promotional text item within a link_info entry (Table 110, §10.4.3).
 #[derive(Debug, Clone, PartialEq, Eq)]

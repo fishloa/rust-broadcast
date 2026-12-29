@@ -25,7 +25,7 @@ const C2_OFDM_DURATION_SHIFT: u32 = 3;
 /// Mask of `guard_interval`.
 const C2_GUARD_INTERVAL_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// C2 system tuning frequency type — ETSI EN 300 468 Table 116.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -39,7 +39,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Active OFDM symbol duration — ETSI EN 300 468 Table 117.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -53,7 +53,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// C2 guard interval — ETSI EN 300 468 Table 118.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

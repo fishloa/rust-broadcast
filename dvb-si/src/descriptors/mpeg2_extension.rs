@@ -49,7 +49,7 @@ pub const TAG: u8 = 0x3F;
 const HEADER_LEN: usize = 2;
 const EXTENSION_TAG_LEN: usize = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `extension_descriptor_tag` values (Table 2-110).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

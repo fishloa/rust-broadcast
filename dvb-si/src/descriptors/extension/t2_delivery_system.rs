@@ -56,7 +56,7 @@ pub const T2_RESERVED_FUTURE_USE_DEFAULT: u8 = 0b11;
 //  T2-specific enums (Tables 134-137)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// SISO/MISO mode — ETSI EN 300 468 Table 134.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -70,7 +70,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Bandwidth — ETSI EN 300 468 Table 135.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -86,7 +86,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Guard interval — ETSI EN 300 468 Table 136.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -103,7 +103,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Transmission mode — ETSI EN 300 468 Table 137.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

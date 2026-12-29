@@ -26,55 +26,19 @@ pub const TABLE_ID: u8 = 0x4B;
 // constant of `0x0000` used to sit here, which is the real PAT PID, so a
 // caller filtering on it would pick up PAT traffic (audit r02-W15/O12).
 
-/// Action type coding — ETSI TS 102 006 §9.4.2 Table 12.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UntActionType {
-    /// 0x00 — reserved.
-    Reserved,
-    /// 0x01 — System Software Update.
-    SystemSoftwareUpdate,
-    /// 0x02..=0x7F — DVB reserved for future use.
-    DvbReserved(u8),
-    /// 0x80..=0xFF — user defined.
-    UserDefined(u8),
-}
-
-impl UntActionType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Reserved,
-            0x01 => Self::SystemSoftwareUpdate,
-            v @ 0x02..0x80 => Self::DvbReserved(v),
-            _ => Self::UserDefined(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0x00,
-            Self::SystemSoftwareUpdate => 0x01,
-            Self::DvbReserved(v) | Self::UserDefined(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "Reserved",
-            Self::SystemSoftwareUpdate => "System Software Update",
-            Self::DvbReserved(_) => "DVB Reserved",
-            Self::UserDefined(_) => "User Defined",
-        }
+broadcast_core::spec_enum! {
+    /// Action type coding — ETSI TS 102 006 §9.4.2 Table 12.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UntActionType: u8, name(self) {
+        0x00 => Reserved "Reserved",
+        0x01 => SystemSoftwareUpdate "System Software Update",
+        /// DVB reserved for future use.
+        0x02..=0x7F => DvbReserved "DVB Reserved",
+        _ => UserDefined "User Defined",
     }
 }
-broadcast_core::impl_spec_display!(UntActionType, DvbReserved, UserDefined);
 
 const HEADER_LEN: usize = 3;
 const FIXED_BODY_LEN: usize = 9;

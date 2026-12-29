@@ -263,83 +263,31 @@ impl Serialize for DisparityAdjustmentProperty {
     }
 }
 
-/// A stereo aggressor type (Amd 1 6.5.43.3 Table 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StereoAggressorType {
-    /// `0`: unspecified.
-    #[default]
-    Unspecified,
-    /// `1`: lens occlusion.
-    LensOcclusion,
-    /// `2`: image condition mismatch.
-    ImageConditionMismatch,
-    /// `3`: stereo window violation.
-    StereoWindowViolation,
-    /// `4`: object too close.
-    ObjectTooClose,
-    /// `5`: stereo calibration error.
-    StereoCalibrationError,
-    /// `6`: temporal alignment mismatch.
-    TemporalAlignmentMismatch,
-    /// `7`: poor image quality in one or both views.
-    PoorImageQuality,
-    /// A reserved value.
-    Reserved(u8),
-}
-
-impl StereoAggressorType {
-    /// The wire value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::Unspecified => 0,
-            Self::LensOcclusion => 1,
-            Self::ImageConditionMismatch => 2,
-            Self::StereoWindowViolation => 3,
-            Self::ObjectTooClose => 4,
-            Self::StereoCalibrationError => 5,
-            Self::TemporalAlignmentMismatch => 6,
-            Self::PoorImageQuality => 7,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The type a wire value names.
-    #[must_use]
-    pub const fn from_value(value: u8) -> Self {
-        match value {
-            0 => Self::Unspecified,
-            1 => Self::LensOcclusion,
-            2 => Self::ImageConditionMismatch,
-            3 => Self::StereoWindowViolation,
-            4 => Self::ObjectTooClose,
-            5 => Self::StereoCalibrationError,
-            6 => Self::TemporalAlignmentMismatch,
-            7 => Self::PoorImageQuality,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::LensOcclusion => "lens-occlusion",
-            Self::ImageConditionMismatch => "image-condition-mismatch",
-            Self::StereoWindowViolation => "stereo-window-violation",
-            Self::ObjectTooClose => "object-too-close",
-            Self::StereoCalibrationError => "stereo-calibration-error",
-            Self::TemporalAlignmentMismatch => "temporal-alignment-mismatch",
-            Self::PoorImageQuality => "poor-image-quality",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// A stereo aggressor type (Amd 1 6.5.43.3 Table 1).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StereoAggressorType: u8 = pub from_value / pub value, name(self) {
+        #[default]
+        0 => Unspecified "unspecified",
+        /// lens occlusion.
+        1 => LensOcclusion "lens-occlusion",
+        /// image condition mismatch.
+        2 => ImageConditionMismatch "image-condition-mismatch",
+        /// stereo window violation.
+        3 => StereoWindowViolation "stereo-window-violation",
+        /// object too close.
+        4 => ObjectTooClose "object-too-close",
+        /// stereo calibration error.
+        5 => StereoCalibrationError "stereo-calibration-error",
+        /// temporal alignment mismatch.
+        6 => TemporalAlignmentMismatch "temporal-alignment-mismatch",
+        /// poor image quality in one or both views.
+        7 => PoorImageQuality "poor-image-quality",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(StereoAggressorType, Reserved);
 
 /// One aggressor of a [`StereoAggressorsProperty`] (Amd 1 6.5.43.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

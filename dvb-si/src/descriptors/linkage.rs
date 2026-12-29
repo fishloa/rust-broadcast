@@ -119,124 +119,33 @@ const SERVICE_ID_OFFSET: usize = ORIGINAL_NETWORK_ID_OFFSET + U16_LEN;
 /// Offset of `linkage_type` in the fixed fields.
 const LINKAGE_TYPE_OFFSET: usize = SERVICE_ID_OFFSET + U16_LEN;
 
-/// Linkage type — ETSI EN 300 468 Table 60.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum LinkageType {
-    /// 0x01 — information service.
-    InformationService,
-    /// 0x02 — EPG service.
-    EpgService,
-    /// 0x03 — CA replacement service.
-    CaReplacementService,
-    /// 0x04 — TS containing complete network/bouquet SI.
-    TsContainingCompleteSi,
-    /// 0x05 — service replacement service.
-    ServiceReplacementService,
-    /// 0x06 — data broadcast service.
-    DataBroadcastService,
-    /// 0x07 — RCS map.
-    RcsMap,
-    /// 0x08 — mobile hand-over.
-    MobileHandOver,
-    /// 0x09 — SSU service.
-    SsuService,
-    /// 0x0A — TS containing SSU BAT or NIT.
-    TsContainingSsuBatOrNit,
-    /// 0x0B — IP/MAC notification service.
-    IpMacNotificationService,
-    /// 0x0C — TS containing INT BAT or NIT.
-    TsContainingIntBatOrNit,
-    /// 0x0D — event linkage.
-    EventLinkage,
-    /// 0x0E..=0x1F — extended event linkage.
-    ExtendedEventLinkage(u8),
-    /// 0x20 — downloadable font info linkage.
-    DownloadableFontInfoLinkage,
-    /// 0x21 — Native IP bootstrap MPE stream.
-    NativeIpBootstrapMpeStream,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl LinkageType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::InformationService,
-            0x02 => Self::EpgService,
-            0x03 => Self::CaReplacementService,
-            0x04 => Self::TsContainingCompleteSi,
-            0x05 => Self::ServiceReplacementService,
-            0x06 => Self::DataBroadcastService,
-            0x07 => Self::RcsMap,
-            0x08 => Self::MobileHandOver,
-            0x09 => Self::SsuService,
-            0x0A => Self::TsContainingSsuBatOrNit,
-            0x0B => Self::IpMacNotificationService,
-            0x0C => Self::TsContainingIntBatOrNit,
-            0x0D => Self::EventLinkage,
-            0x0E..=0x1F => Self::ExtendedEventLinkage(v),
-            0x20 => Self::DownloadableFontInfoLinkage,
-            0x21 => Self::NativeIpBootstrapMpeStream,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::InformationService => 0x01,
-            Self::EpgService => 0x02,
-            Self::CaReplacementService => 0x03,
-            Self::TsContainingCompleteSi => 0x04,
-            Self::ServiceReplacementService => 0x05,
-            Self::DataBroadcastService => 0x06,
-            Self::RcsMap => 0x07,
-            Self::MobileHandOver => 0x08,
-            Self::SsuService => 0x09,
-            Self::TsContainingSsuBatOrNit => 0x0A,
-            Self::IpMacNotificationService => 0x0B,
-            Self::TsContainingIntBatOrNit => 0x0C,
-            Self::EventLinkage => 0x0D,
-            Self::ExtendedEventLinkage(v) => v,
-            Self::DownloadableFontInfoLinkage => 0x20,
-            Self::NativeIpBootstrapMpeStream => 0x21,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::InformationService => "information service",
-            Self::EpgService => "EPG service",
-            Self::CaReplacementService => "CA replacement service",
-            Self::TsContainingCompleteSi => "TS containing complete network/bouquet SI",
-            Self::ServiceReplacementService => "service replacement service",
-            Self::DataBroadcastService => "data broadcast service",
-            Self::RcsMap => "RCS map",
-            Self::MobileHandOver => "mobile hand-over",
-            Self::SsuService => "SSU service",
-            Self::TsContainingSsuBatOrNit => "TS containing SSU BAT or NIT",
-            Self::IpMacNotificationService => "IP/MAC notification service",
-            Self::TsContainingIntBatOrNit => "TS containing INT BAT or NIT",
-            Self::EventLinkage => "event linkage",
-            Self::ExtendedEventLinkage(_) => "extended event linkage",
-            Self::DownloadableFontInfoLinkage => "downloadable font info linkage",
-            Self::NativeIpBootstrapMpeStream => "Native IP bootstrap MPE stream",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// Linkage type — ETSI EN 300 468 Table 60.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum LinkageType: u8, name(self) {
+        0x01 => InformationService "information service",
+        0x02 => EpgService "EPG service",
+        0x03 => CaReplacementService "CA replacement service",
+        0x04 => TsContainingCompleteSi "TS containing complete network/bouquet SI",
+        0x05 => ServiceReplacementService "service replacement service",
+        0x06 => DataBroadcastService "data broadcast service",
+        0x07 => RcsMap "RCS map",
+        0x08 => MobileHandOver "mobile hand-over",
+        0x09 => SsuService "SSU service",
+        0x0A => TsContainingSsuBatOrNit "TS containing SSU BAT or NIT",
+        0x0B => IpMacNotificationService "IP/MAC notification service",
+        0x0C => TsContainingIntBatOrNit "TS containing INT BAT or NIT",
+        0x0D => EventLinkage "event linkage",
+        0x0E..=0x1F => ExtendedEventLinkage "extended event linkage",
+        0x20 => DownloadableFontInfoLinkage "downloadable font info linkage",
+        0x21 => NativeIpBootstrapMpeStream "Native IP bootstrap MPE stream",
+        _ => Reserved "reserved" ("Reserved/unallocated wire value, preserved verbatim for round-trip."),
     }
 }
-broadcast_core::impl_spec_display!(LinkageType, ExtendedEventLinkage, Reserved);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Hand-over type — ETSI EN 300 468 Table 62.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -249,7 +158,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Link type — ETSI EN 300 468 Table 66.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -268,7 +177,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Target id type — ETSI EN 300 468 Table 67.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

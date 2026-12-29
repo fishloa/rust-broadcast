@@ -41,7 +41,7 @@ pub const AUTH_EXTENSION_LAST: u16 = 0x00FF;
 /// `table_id_extension` (`trust_message_id`) of the certificate collection message (§9.3.4 Table 41).
 pub const CERTIFICATE_COLLECTION_EXTENSION: u16 = 0x0100;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Reference type coding — ETSI TS 102 809 §9.4.3 Table 45.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
