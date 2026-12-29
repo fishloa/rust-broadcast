@@ -31,9 +31,6 @@ use super::CRC_LEN;
 pub const AIT_RESERVED_BITS: u32 = 4;
 const APP_HEADER_LEN: usize = 9;
 
-/// Width of the `reserved` length fields and application_type.
-const APPLICATION_TYPE_BITS: u32 = 15;
-
 /// Byte offsets in the AIT section header.
 const AIT_FLAGS_OFFSET: usize = 3;
 const APPLICATION_TYPE_LO_OFFSET: usize = 4;
@@ -387,7 +384,7 @@ impl Serialize for AitSection<'_> {
         // (r02-W20).
         let app_type_raw = broadcast_core::len::fit_bits(
             self.application_type.to_u16() as u64,
-            APPLICATION_TYPE_BITS,
+            15,
             "application_type",
         )?;
         buf[0] = TABLE_ID;

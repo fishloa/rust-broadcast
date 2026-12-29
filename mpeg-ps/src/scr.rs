@@ -40,8 +40,6 @@ const BASE_HI_MASK: u8 = 0x07;
 const BASE_HI_MID_MASK: u8 = 0x03;
 const BASE_MID_LO_MASK: u8 = 0x1F;
 const BASE_LO_LO_MASK: u8 = 0x1F;
-/// Mask of one whole field byte.
-const BYTE_MASK: u64 = 0xFF;
 /// Masks of the extension groups as they sit in their field bytes.
 const EXT_HI_MASK: u8 = 0x03;
 const EXT_LO_MASK: u64 = 0x7F;
@@ -237,13 +235,13 @@ fn write_scr_field(scr: Scr) -> [u8; SCR_FIELD_LEN] {
         | MARKER_BIT // marker_bit at bit2
         | ((base >> BASE_SHIFT_HI_MID) & u64::from(BASE_HI_MID_MASK)) as u8; // base[29:28] in bits [1:0]
 
-    let b1 = ((base >> BASE_SHIFT_MID_MID) & BYTE_MASK) as u8; // base[27:20]
+    let b1 = ((base >> BASE_SHIFT_MID_MID) & 0xFF) as u8; // base[27:20]
 
     let b2 = (((base >> BASE_SHIFT_MID_LO) & u64::from(BASE_MID_LO_MASK)) as u8) << BASE_GROUP_SHIFT // base[19:15] in bits [7:3]
         | MARKER_BIT // marker_bit at bit2
         | ((base >> BASE_SHIFT_LO_HI) & u64::from(BASE_HI_MID_MASK)) as u8; // base[14:13] in bits [1:0]
 
-    let b3 = ((base >> BASE_SHIFT_LO_MID) & BYTE_MASK) as u8; // base[12:5]
+    let b3 = ((base >> BASE_SHIFT_LO_MID) & 0xFF) as u8; // base[12:5]
 
     let b4 = ((base & u64::from(BASE_LO_LO_MASK)) as u8) << BASE_GROUP_SHIFT // base[4:0] in bits [7:3]
         | MARKER_BIT // marker_bit at bit2

@@ -25,11 +25,6 @@ use broadcast_core::len::fit_bits;
 
 use crate::error::{Error, Result};
 
-/// Bit width of a [`crate::FecPayloadId128`] Source Block Number (`u32`).
-const SOURCE_BLOCK_NUMBER_BITS: u32 = 32;
-/// Bit width of a [`crate::FecPayloadId128`] Source Block Length (`u16`).
-const SOURCE_BLOCK_LENGTH_BITS: u32 = 16;
-
 /// The source-block structure of a transport object, per RFC 5052 §9.1's
 /// Block Partitioning Algorithm.
 ///
@@ -135,16 +130,10 @@ impl SourceBlockPartition {
                 u64::from(u32::MAX),
             ))
         };
-        if fit_bits(num_blocks, SOURCE_BLOCK_NUMBER_BITS, "Source Block Number").is_err() {
+        if fit_bits(num_blocks, 32, "Source Block Number").is_err() {
             return Err(blocks_overflow());
         }
-        if fit_bits(
-            larger_block_len,
-            SOURCE_BLOCK_LENGTH_BITS,
-            "Source Block Length",
-        )
-        .is_err()
-        {
+        if fit_bits(larger_block_len, 16, "Source Block Length").is_err() {
             return Err(Error::FieldOverflow(FieldOverflow::new(
                 "Source Block Length",
                 larger_block_len,

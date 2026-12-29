@@ -274,10 +274,6 @@ const SLICE_DISTANCE_LOW_MASK: u8 = 0x03;
 const SLICE_DISTANCE_LOW_SHIFT: u32 = 6;
 /// Mask of a 6-bit field.
 const INTERLEAVER_FIELD_MASK: u8 = 0x3F;
-/// Mask of a 4-bit field.
-const NIBBLE_MASK: u8 = 0x0F;
-/// Shift of a 4-bit field.
-const NIBBLE_SHIFT: u32 = 4;
 /// Width of the two modulation data bytes.
 const MODULATION_DATA_LEN: usize = 2;
 /// Shift of the high code-rate bits in the first modulation byte.
@@ -650,8 +646,7 @@ impl Serialize for ShDeliverySystem {
                     symbol_rate,
                     reserved_future_use,
                 } => {
-                    let cr =
-                        broadcast_core::len::fit_mask(code_rate.to_u8(), NIBBLE_MASK, "code_rate")?;
+                    let cr = broadcast_core::len::fit_mask(code_rate.to_u8(), 0x0F, "code_rate")?;
                     buf[p] = (broadcast_core::len::fit_mask(
                         polarization.to_u8(),
                         POLARIZATION_VALUE_MASK,
@@ -689,8 +684,7 @@ impl Serialize for ShDeliverySystem {
                     transmission_mode,
                     common_frequency,
                 } => {
-                    let cr =
-                        broadcast_core::len::fit_mask(code_rate.to_u8(), NIBBLE_MASK, "code_rate")?;
+                    let cr = broadcast_core::len::fit_mask(code_rate.to_u8(), 0x0F, "code_rate")?;
                     buf[p] = (broadcast_core::len::fit_mask(
                         bandwidth.to_u8(),
                         BANDWIDTH_VALUE_MASK,
@@ -749,7 +743,7 @@ impl Serialize for ShDeliverySystem {
                         "non_late_increments",
                     )?;
                     buf[p] = (cm << COMMON_MULTIPLIER_SHIFT) | (lt >> LATE_TAPS_LOW_SHIFT);
-                    buf[p + 1] = ((lt & NIBBLE_MASK) << NIBBLE_SHIFT) | (ns >> SLICES_HIGH_SHIFT);
+                    buf[p + 1] = ((lt & 0x0F) << 4) | (ns >> SLICES_HIGH_SHIFT);
                     buf[p + INTERLEAVER_B2_OFFSET] = ((ns & CODE_RATE_LOW_MASK)
                         << SLICES_LOW_SHIFT)
                         | (sd >> SLICE_DISTANCE_HIGH_SHIFT);

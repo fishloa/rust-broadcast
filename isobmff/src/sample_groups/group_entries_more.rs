@@ -43,8 +43,6 @@ const EIGHTH_I32_OFFSET: usize = I32_LEN * 7;
 const CASG_FIELDS: usize = 8;
 const CASG_ENTRY_LEN: usize = CASG_FIELDS * I32_LEN;
 
-const DRAP_TYPE_BITS: u32 = 3;
-const DRAP_RESERVED_BITS: u32 = 29;
 const DRAP_ENTRY_LEN: usize = 4;
 
 const PASR_ENTRY_LEN: usize = U32_LEN + U32_LEN;
@@ -288,10 +286,10 @@ impl VisualDrapEntry {
         exact(body, DRAP_ENTRY_LEN, "drap")?;
         let mut bits = BitReader::new(body);
         let drap_type = bits
-            .read_bits(DRAP_TYPE_BITS, "drap DRAP_type")
+            .read_bits(3, "drap DRAP_type")
             .map_err(bit_err("drap DRAP_type"))?;
         let reserved = bits
-            .read_bits(DRAP_RESERVED_BITS, "drap reserved")
+            .read_bits(29, "drap reserved")
             .map_err(bit_err("drap reserved"))?;
         Ok(Self {
             drap_type: u8::try_from(drap_type).map_err(|_| Error::InvalidInput("drap"))?,
@@ -303,14 +301,10 @@ impl VisualDrapEntry {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, DRAP_ENTRY_LEN, "VisualDrapEntry")?;
         let mut bits = BitWriter::new(&mut buf[..DRAP_ENTRY_LEN]);
-        bits.write_bits(u64::from(self.drap_type), DRAP_TYPE_BITS, "drap DRAP_type")
+        bits.write_bits(u64::from(self.drap_type), 3, "drap DRAP_type")
             .map_err(bit_err("drap DRAP_type"))?;
-        bits.write_bits(
-            u64::from(self.reserved),
-            DRAP_RESERVED_BITS,
-            "drap reserved",
-        )
-        .map_err(bit_err("drap reserved"))?;
+        bits.write_bits(u64::from(self.reserved), 29, "drap reserved")
+            .map_err(bit_err("drap reserved"))?;
         Ok(DRAP_ENTRY_LEN)
     }
 }

@@ -24,8 +24,6 @@ const HEADER_LEN: usize = 2;
 const BYTE_LEN: usize = 1;
 /// Bytes of one slot: `m4MuxChannel` and `numberOfBytes`.
 const SLOT_LEN: usize = 2;
-/// Mask of the 4-bit `MuxCode` and `version`.
-const NIBBLE_MASK: u8 = 0x0F;
 const MUX_CODE_SHIFT: u8 = 4;
 /// Mask of the 5-bit `slotCount`.
 const SLOT_COUNT_MASK: u8 = 0x1F;
@@ -140,7 +138,7 @@ impl<'a> MuxCodeTableEntry<'a> {
         }
         Ok(Self {
             mux_code: head >> MUX_CODE_SHIFT,
-            version: head & NIBBLE_MASK,
+            version: head & 0x0F,
             substructures,
             trailing: entry.rest(),
         })
@@ -162,8 +160,8 @@ impl Serialize for MuxCodeTableEntry<'_> {
             "MuxCodeTableEntry length",
         )?;
         w.u8(
-            (fit_mask(self.mux_code, NIBBLE_MASK, "MuxCode")? << MUX_CODE_SHIFT)
-                | fit_mask(self.version, NIBBLE_MASK, "version")?,
+            (fit_mask(self.mux_code, 0x0F, "MuxCode")? << MUX_CODE_SHIFT)
+                | fit_mask(self.version, 0x0F, "version")?,
             "MuxCode",
         )?;
         w.u8(

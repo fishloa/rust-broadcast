@@ -28,9 +28,6 @@ const SEQ_SIZE_FIELD_BYTES: usize = 3;
 /// boundary at four bits (§6.2.2.1).
 const NIBBLE_BITS: u32 = u8::BITS / 2;
 
-/// Mask selecting the low nibble of a `sequence_header()` size byte.
-const NIBBLE_MASK: u8 = 0x0F;
-
 /// Index of the third, all-`vertical_size_value` byte of the size fields.
 const SEQ_SIZE_LOW_BYTE_INDEX: usize = 2;
 
@@ -82,8 +79,7 @@ impl Mpeg2SeqHeader {
         // horizontal_size_value = b[0] << 4 | b[1] >> 4 (12 bits)
         // vertical_size_value   = (b[1] & 0x0F) << 8 | b[2] (12 bits)
         let width = ((b[0] as u16) << NIBBLE_BITS) | ((b[1] as u16) >> NIBBLE_BITS);
-        let height =
-            (((b[1] & NIBBLE_MASK) as u16) << u8::BITS) | b[SEQ_SIZE_LOW_BYTE_INDEX] as u16;
+        let height = (((b[1] & 0x0F) as u16) << u8::BITS) | b[SEQ_SIZE_LOW_BYTE_INDEX] as u16;
         check_size_value("horizontal_size_value", u64::from(width))?;
         check_size_value("vertical_size_value", u64::from(height))?;
         Ok(Self { width, height })

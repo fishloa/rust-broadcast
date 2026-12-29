@@ -139,7 +139,7 @@ impl Bandwidth {
             Bandwidth::Mhz8 => SUBSEC_DENOM_8MHZ,
             Bandwidth::Mhz10 => SUBSEC_DENOM_10MHZ,
         };
-        (NANOS_PER_MICRO, denom as u32)
+        (1_000, denom as u32)
     }
 
     /// Return the number of subsecond ticks per second for this bandwidth.
@@ -158,8 +158,6 @@ impl Bandwidth {
     }
 }
 
-/// Nanoseconds in one microsecond — `Tsub` numerator (`Tsub = 1/D µs`).
-const NANOS_PER_MICRO: u32 = 1_000;
 /// `Tsub` ticks in one second — `D × TICKS_PER_SECOND`.
 const TICKS_PER_SECOND: u64 = MICROS_PER_SEC;
 /// Nanoseconds in one second.

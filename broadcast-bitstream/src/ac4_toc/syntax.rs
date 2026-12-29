@@ -13,12 +13,6 @@ use crate::error::Result;
 const BITSTREAM_VERSION: Extended = Extended::new(2, 2);
 /// `sequence_counter` (§6.2.1.1).
 const SEQUENCE_COUNTER_BITS: u32 = 10;
-/// `wait_frames` and the `br_code` that follows when it is > 0.
-const WAIT_FRAMES_BITS: u32 = 3;
-const BR_CODE_BITS: u32 = 2;
-/// `fs_index`, `frame_rate_index`.
-const FS_INDEX_BITS: u32 = 1;
-const FRAME_RATE_INDEX_BITS: u32 = 4;
 /// `payload_base_minus1`: 5 bits, extended by `variable_bits(3)`.
 const PAYLOAD_BASE_MINUS1: Extended = Extended::new(5, 3);
 /// `n_presentations = variable_bits(2) + 2` (§6.2.1.1).
@@ -84,9 +78,9 @@ impl Ac4TocHeader {
         )?;
         let sequence_counter = c.u16(SEQUENCE_COUNTER_BITS, "sequence_counter")?;
         let (wait_frames, br_code) = if c.flag("b_wait_frames")? {
-            let wf = c.u8(WAIT_FRAMES_BITS, "wait_frames")?;
+            let wf = c.u8(3, "wait_frames")?;
             let br = if wf > 0 {
-                Some(c.u8(BR_CODE_BITS, "br_code")?)
+                Some(c.u8(2, "br_code")?)
             } else {
                 None
             };
@@ -94,8 +88,8 @@ impl Ac4TocHeader {
         } else {
             (None, None)
         };
-        let fs_index = c.u8(FS_INDEX_BITS, "fs_index")?;
-        let frame_rate_index = c.u8(FRAME_RATE_INDEX_BITS, "frame_rate_index")?;
+        let fs_index = c.u8(1, "fs_index")?;
+        let frame_rate_index = c.u8(4, "frame_rate_index")?;
         let b_iframe_global = c.flag("b_iframe_global")?;
         let b_single_presentation = c.flag("b_single_presentation")?;
         let n_presentations = if b_single_presentation {
@@ -159,7 +153,7 @@ impl Ac4TocHeader {
         )?;
         w.flag(self.wait_frames.is_some(), "b_wait_frames")?;
         if let Some(wait_frames) = self.wait_frames {
-            w.bits(u64::from(wait_frames), WAIT_FRAMES_BITS, "wait_frames")?;
+            w.bits(u64::from(wait_frames), 3, "wait_frames")?;
         }
         ensure(
             self.br_code.is_some() == self.wait_frames.is_some_and(|n| n > 0),
@@ -167,14 +161,10 @@ impl Ac4TocHeader {
             "br_code is present exactly when wait_frames is above 0",
         )?;
         if let Some(br_code) = self.br_code {
-            w.bits(u64::from(br_code), BR_CODE_BITS, "br_code")?;
+            w.bits(u64::from(br_code), 2, "br_code")?;
         }
-        w.bits(u64::from(self.fs_index), FS_INDEX_BITS, "fs_index")?;
-        w.bits(
-            u64::from(self.frame_rate_index),
-            FRAME_RATE_INDEX_BITS,
-            "frame_rate_index",
-        )?;
+        w.bits(u64::from(self.fs_index), 1, "fs_index")?;
+        w.bits(u64::from(self.frame_rate_index), 4, "frame_rate_index")?;
         w.flag(self.b_iframe_global, "b_iframe_global")?;
         w.flag(self.b_single_presentation, "b_single_presentation")?;
         if self.b_single_presentation {
@@ -381,8 +371,6 @@ const CONTENT_CLASSIFIER_BITS: u32 = 3;
 /// `n_language_tag_bytes` width (Table 10) and its largest value.
 const LANGUAGE_TAG_BYTES_BITS: u32 = 6;
 const LANGUAGE_TAG_LONGEST: usize = 63;
-/// `language_tag_chunk` width of the serialised form (`b_start_tag` is 1 bit).
-const LANGUAGE_TAG_CHUNK_BITS: u32 = 16;
 
 /// `content_type()` (ETSI TS 103 190-1 §4.2.3.7, Table 10): `content_classifier`
 /// and the optional language tag.
@@ -451,7 +439,7 @@ impl Ac4ContentType {
         } else if c.flag("b_serialized_language_tag")? {
             Some(LanguageTagForm::Chunk {
                 b_start_tag: c.flag("b_start_tag")?,
-                chunk: c.u16(LANGUAGE_TAG_CHUNK_BITS, "language_tag_chunk")?,
+                chunk: c.u16(16, "language_tag_chunk")?,
             })
         } else {
             let n = c.u8(LANGUAGE_TAG_BYTES_BITS, "n_language_tag_bytes")?;
@@ -484,11 +472,7 @@ impl Ac4ContentType {
             Some(LanguageTagForm::Chunk { b_start_tag, chunk }) => {
                 w.flag(true, "b_serialized_language_tag")?;
                 w.flag(b_start_tag, "b_start_tag")?;
-                w.bits(
-                    u64::from(chunk),
-                    LANGUAGE_TAG_CHUNK_BITS,
-                    "language_tag_chunk",
-                )
+                w.bits(u64::from(chunk), 16, "language_tag_chunk")
             }
             Some(LanguageTagForm::Whole(bytes)) => {
                 let bytes = bytes.as_slice();

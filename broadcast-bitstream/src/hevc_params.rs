@@ -45,43 +45,7 @@ const POC_LSB_MINUS4_OFFSET: u32 = 4;
 /// `bit_depth_luma_minus8` / `bit_depth_chroma_minus8` offset to the bit depth.
 const BIT_DEPTH_OFFSET: u8 = 8;
 
-// Field widths of the syntax elements, as their descriptors state.
-const AU_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const BIT_RATE_SCALE_BITS: usize = 4;
-const CPB_SIZE_DU_SCALE_BITS: usize = 4;
-const CPB_SIZE_SCALE_BITS: usize = 4;
-const DPB_OUTPUT_DELAY_DU_LENGTH_MINUS1_BITS: usize = 5;
-const DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const DU_CPB_REMOVAL_DELAY_INCREMENT_LENGTH_MINUS1_BITS: usize = 5;
-const GENERAL_CONSTRAINT_INDICATOR_FLAGS_BITS: usize = 48;
-const GENERAL_LEVEL_IDC_BITS: usize = 8;
-const GENERAL_PROFILE_COMPATIBILITY_FLAGS_BITS: usize = 32;
-const GENERAL_PROFILE_IDC_BITS: usize = 5;
-const GENERAL_PROFILE_SPACE_BITS: usize = 2;
-const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const NUM_EXTRA_SLICE_HEADER_BITS_BITS: usize = 3;
-const PCM_SAMPLE_BIT_DEPTH_CHROMA_MINUS1_BITS: usize = 4;
-const PCM_SAMPLE_BIT_DEPTH_LUMA_MINUS1_BITS: usize = 4;
-const PPS_EXTENSION_4BITS_BITS: usize = 4;
 const RESERVED_SUBLAYER_BITS: usize = 2;
-const SPS_EXTENSION_4BITS_BITS: usize = 4;
-const SPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
-const SPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
-const SUB_LAYER_CONSTRAINT_INDICATOR_FLAGS_BITS: usize = 48;
-const SUB_LAYER_LEVEL_IDC_BITS: usize = 8;
-const SUB_LAYER_PROFILE_COMPATIBILITY_FLAGS_BITS: usize = 32;
-const SUB_LAYER_PROFILE_IDC_BITS: usize = 5;
-const SUB_LAYER_PROFILE_SPACE_BITS: usize = 2;
-const TICK_DIVISOR_MINUS2_BITS: usize = 8;
-const VPS_MAX_LAYERS_MINUS1_BITS: usize = 6;
-const VPS_MAX_LAYER_ID_BITS: usize = 6;
-const VPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
-const VPS_NUM_UNITS_IN_TICK_BITS: usize = 32;
-const VPS_RESERVED_0XFFFF_16BITS_BITS: usize = 16;
-const VPS_TIME_SCALE_BITS: usize = 32;
-const VPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
-const VUI_NUM_UNITS_IN_TICK_BITS: usize = 32;
-const VUI_TIME_SCALE_BITS: usize = 32;
 
 /// Byte width of an H.265 NAL header (§7.3.1.2).
 const NAL_HEADER_LEN: usize = 2;
@@ -157,21 +121,15 @@ impl HevcProfileTierLevel {
     ) -> Result<Self> {
         let mut out = Self::default();
         if profile_present_flag {
-            out.general_profile_space =
-                r.read_bits(GENERAL_PROFILE_SPACE_BITS, "general_profile_space")? as u8;
+            out.general_profile_space = r.read_bits(2, "general_profile_space")? as u8;
             out.general_tier_flag = r.read_flag("general_tier_flag")?;
-            out.general_profile_idc =
-                r.read_bits(GENERAL_PROFILE_IDC_BITS, "general_profile_idc")? as u8;
+            out.general_profile_idc = r.read_bits(5, "general_profile_idc")? as u8;
         }
-        out.general_profile_compatibility_flags = r.read_bits(
-            GENERAL_PROFILE_COMPATIBILITY_FLAGS_BITS,
-            "general_profile_compatibility_flags",
-        )? as u32;
-        out.general_constraint_indicator_flags = r.read_bits(
-            GENERAL_CONSTRAINT_INDICATOR_FLAGS_BITS,
-            "general_constraint_indicator_flags",
-        )?;
-        out.general_level_idc = r.read_bits(GENERAL_LEVEL_IDC_BITS, "general_level_idc")? as u8;
+        out.general_profile_compatibility_flags =
+            r.read_bits(32, "general_profile_compatibility_flags")? as u32;
+        out.general_constraint_indicator_flags =
+            r.read_bits(48, "general_constraint_indicator_flags")?;
+        out.general_level_idc = r.read_bits(8, "general_level_idc")? as u8;
         for _ in 0..max_sub_layers_minus1 {
             out.sub_layer_profile_present_flag
                 .push(r.read_flag("sub_layer_profile_present_flag")?);
@@ -185,26 +143,20 @@ impl HevcProfileTierLevel {
         }
         for i in 0..usize::from(max_sub_layers_minus1) {
             if out.sub_layer_profile_present_flag[i] {
-                out.sub_layer_profile_space.push(
-                    r.read_bits(SUB_LAYER_PROFILE_SPACE_BITS, "sub_layer_profile_space")? as u8,
-                );
+                out.sub_layer_profile_space
+                    .push(r.read_bits(2, "sub_layer_profile_space")? as u8);
                 out.sub_layer_tier_flag
                     .push(r.read_flag("sub_layer_tier_flag")?);
                 out.sub_layer_profile_idc
-                    .push(r.read_bits(SUB_LAYER_PROFILE_IDC_BITS, "sub_layer_profile_idc")? as u8);
-                out.sub_layer_profile_compatibility_flags.push(r.read_bits(
-                    SUB_LAYER_PROFILE_COMPATIBILITY_FLAGS_BITS,
-                    "sub_layer_profile_compatibility_flags",
-                )? as u32);
-                out.sub_layer_constraint_indicator_flags.push(r.read_bits(
-                    SUB_LAYER_CONSTRAINT_INDICATOR_FLAGS_BITS,
-                    "sub_layer_constraint_indicator_flags",
-                )?);
+                    .push(r.read_bits(5, "sub_layer_profile_idc")? as u8);
+                out.sub_layer_profile_compatibility_flags
+                    .push(r.read_bits(32, "sub_layer_profile_compatibility_flags")? as u32);
+                out.sub_layer_constraint_indicator_flags
+                    .push(r.read_bits(48, "sub_layer_constraint_indicator_flags")?);
             }
             if out.sub_layer_level_present_flag[i] {
-                out.sub_layer_level_idc.push(Some(
-                    r.read_bits(SUB_LAYER_LEVEL_IDC_BITS, "sub_layer_level_idc")? as u8,
-                ));
+                out.sub_layer_level_idc
+                    .push(Some(r.read_bits(8, "sub_layer_level_idc")? as u8));
             } else {
                 out.sub_layer_level_idc.push(None);
             }
@@ -221,31 +173,27 @@ impl HevcProfileTierLevel {
         if profile_present_flag {
             w.bits(
                 u64::from(self.general_profile_space),
-                GENERAL_PROFILE_SPACE_BITS as u32,
+                2,
                 "general_profile_space",
             )?;
             w.flag(self.general_tier_flag, "general_tier_flag")?;
             w.bits(
                 u64::from(self.general_profile_idc),
-                GENERAL_PROFILE_IDC_BITS as u32,
+                5,
                 "general_profile_idc",
             )?;
         }
         w.bits(
             u64::from(self.general_profile_compatibility_flags),
-            GENERAL_PROFILE_COMPATIBILITY_FLAGS_BITS as u32,
+            32,
             "general_profile_compatibility_flags",
         )?;
         w.bits(
             self.general_constraint_indicator_flags,
-            GENERAL_CONSTRAINT_INDICATOR_FLAGS_BITS as u32,
+            48,
             "general_constraint_indicator_flags",
         )?;
-        w.bits(
-            u64::from(self.general_level_idc),
-            GENERAL_LEVEL_IDC_BITS as u32,
-            "general_level_idc",
-        )?;
+        w.bits(u64::from(self.general_level_idc), 8, "general_level_idc")?;
         if self.sub_layer_profile_present_flag.len() != usize::from(max_sub_layers_minus1)
             || self.sub_layer_level_present_flag.len() != usize::from(max_sub_layers_minus1)
         {
@@ -275,33 +223,29 @@ impl HevcProfileTierLevel {
             if self.sub_layer_profile_present_flag[i] {
                 w.bits(
                     u64::from(self.sub_layer_profile_space[prof]),
-                    SUB_LAYER_PROFILE_SPACE_BITS as u32,
+                    2,
                     "sub_layer_profile_space",
                 )?;
                 w.flag(self.sub_layer_tier_flag[prof], "sub_layer_tier_flag")?;
                 w.bits(
                     u64::from(self.sub_layer_profile_idc[prof]),
-                    SUB_LAYER_PROFILE_IDC_BITS as u32,
+                    5,
                     "sub_layer_profile_idc",
                 )?;
                 w.bits(
                     u64::from(self.sub_layer_profile_compatibility_flags[prof]),
-                    SUB_LAYER_PROFILE_COMPATIBILITY_FLAGS_BITS as u32,
+                    32,
                     "sub_layer_profile_compatibility_flags",
                 )?;
                 w.bits(
                     self.sub_layer_constraint_indicator_flags[prof],
-                    SUB_LAYER_CONSTRAINT_INDICATOR_FLAGS_BITS as u32,
+                    48,
                     "sub_layer_constraint_indicator_flags",
                 )?;
                 prof += 1;
             }
             if let Some(level) = self.sub_layer_level_idc.get(i).copied().flatten() {
-                w.bits(
-                    u64::from(level),
-                    SUB_LAYER_LEVEL_IDC_BITS as u32,
-                    "sub_layer_level_idc",
-                )?;
+                w.bits(u64::from(level), 8, "sub_layer_level_idc")?;
             } else if self.sub_layer_level_present_flag[i] {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "sub_layer_level_idc",
@@ -682,9 +626,8 @@ impl HevcVuiTimingInfo {
         if !r.read_flag("vui_timing_info_present_flag")? {
             return Ok(None);
         }
-        let num_units_in_tick =
-            r.read_bits(VUI_NUM_UNITS_IN_TICK_BITS, "vui_num_units_in_tick")? as u32;
-        let time_scale = r.read_bits(VUI_TIME_SCALE_BITS, "vui_time_scale")? as u32;
+        let num_units_in_tick = r.read_bits(32, "vui_num_units_in_tick")? as u32;
+        let time_scale = r.read_bits(32, "vui_time_scale")? as u32;
         let num_ticks_poc_diff_one_minus1 = if r.read_flag("vui_poc_proportional_to_timing_flag")? {
             Some(r.read_ue_u32("vui_num_ticks_poc_diff_one_minus1")?)
         } else {
@@ -710,14 +653,10 @@ impl HevcVuiTimingInfo {
         };
         w.bits(
             u64::from(timing.num_units_in_tick),
-            VUI_NUM_UNITS_IN_TICK_BITS as u32,
+            32,
             "vui_num_units_in_tick",
         )?;
-        w.bits(
-            u64::from(timing.time_scale),
-            VUI_TIME_SCALE_BITS as u32,
-            "vui_time_scale",
-        )?;
+        w.bits(u64::from(timing.time_scale), 32, "vui_time_scale")?;
         w.flag(
             timing.num_ticks_poc_diff_one_minus1.is_some(),
             "vui_poc_proportional_to_timing_flag",
@@ -853,7 +792,7 @@ impl HevcHrd {
                     w.byte(self.tick_divisor_minus2, "tick_divisor_minus2")?;
                     w.bits(
                         u64::from(self.du_cpb_removal_delay_increment_length_minus1),
-                        DU_CPB_REMOVAL_DELAY_INCREMENT_LENGTH_MINUS1_BITS as u32,
+                        5,
                         "du_cpb_removal_delay_increment_length_minus1",
                     )?;
                     w.flag(
@@ -862,40 +801,28 @@ impl HevcHrd {
                     )?;
                     w.bits(
                         u64::from(self.dpb_output_delay_du_length_minus1),
-                        DPB_OUTPUT_DELAY_DU_LENGTH_MINUS1_BITS as u32,
+                        5,
                         "dpb_output_delay_du_length_minus1",
                     )?;
                 }
-                w.bits(
-                    u64::from(self.bit_rate_scale),
-                    BIT_RATE_SCALE_BITS as u32,
-                    "bit_rate_scale",
-                )?;
-                w.bits(
-                    u64::from(self.cpb_size_scale),
-                    CPB_SIZE_SCALE_BITS as u32,
-                    "cpb_size_scale",
-                )?;
+                w.bits(u64::from(self.bit_rate_scale), 4, "bit_rate_scale")?;
+                w.bits(u64::from(self.cpb_size_scale), 4, "cpb_size_scale")?;
                 if self.sub_pic_hrd_params_present_flag {
-                    w.bits(
-                        u64::from(self.cpb_size_du_scale),
-                        CPB_SIZE_DU_SCALE_BITS as u32,
-                        "cpb_size_du_scale",
-                    )?;
+                    w.bits(u64::from(self.cpb_size_du_scale), 4, "cpb_size_du_scale")?;
                 }
                 w.bits(
                     u64::from(self.initial_cpb_removal_delay_length_minus1),
-                    INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS as u32,
+                    5,
                     "initial_cpb_removal_delay_length_minus1",
                 )?;
                 w.bits(
                     u64::from(self.au_cpb_removal_delay_length_minus1),
-                    AU_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS as u32,
+                    5,
                     "au_cpb_removal_delay_length_minus1",
                 )?;
                 w.bits(
                     u64::from(self.dpb_output_delay_length_minus1),
-                    DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS as u32,
+                    5,
                     "dpb_output_delay_length_minus1",
                 )?;
             }
@@ -1051,23 +978,13 @@ impl HevcVideoParameterSet {
 
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            vps_video_parameter_set_id: r.read_bits(
-                VPS_VIDEO_PARAMETER_SET_ID_BITS,
-                "vps_video_parameter_set_id",
-            )? as u8,
+            vps_video_parameter_set_id: r.read_bits(4, "vps_video_parameter_set_id")? as u8,
             vps_base_layer_internal_flag: r.read_flag("vps_base_layer_internal_flag")?,
             vps_base_layer_available_flag: r.read_flag("vps_base_layer_available_flag")?,
-            vps_max_layers_minus1: r
-                .read_bits(VPS_MAX_LAYERS_MINUS1_BITS, "vps_max_layers_minus1")?
-                as u8,
-            vps_max_sub_layers_minus1: r
-                .read_bits(VPS_MAX_SUB_LAYERS_MINUS1_BITS, "vps_max_sub_layers_minus1")?
-                as u8,
+            vps_max_layers_minus1: r.read_bits(6, "vps_max_layers_minus1")? as u8,
+            vps_max_sub_layers_minus1: r.read_bits(3, "vps_max_sub_layers_minus1")? as u8,
             vps_temporal_id_nesting_flag: r.read_flag("vps_temporal_id_nesting_flag")?,
-            vps_reserved_0xffff_16bits: r.read_bits(
-                VPS_RESERVED_0XFFFF_16BITS_BITS,
-                "vps_reserved_0xffff_16bits",
-            )? as u16,
+            vps_reserved_0xffff_16bits: r.read_bits(16, "vps_reserved_0xffff_16bits")? as u16,
             ..Self::default()
         };
         out.profile_tier_level =
@@ -1087,7 +1004,7 @@ impl HevcVideoParameterSet {
             out.vps_max_latency_increase_plus1
                 .push(r.read_ue_u32("vps_max_latency_increase_plus1")?);
         }
-        out.vps_max_layer_id = r.read_bits(VPS_MAX_LAYER_ID_BITS, "vps_max_layer_id")? as u8;
+        out.vps_max_layer_id = r.read_bits(6, "vps_max_layer_id")? as u8;
         out.vps_num_layer_sets_minus1 = r.read_ue_u32("vps_num_layer_sets_minus1")?;
         if out.vps_num_layer_sets_minus1 > u32::from(u16::MAX) {
             return Err(Error::InvalidValue(InvalidValue::new(
@@ -1105,9 +1022,8 @@ impl HevcVideoParameterSet {
         }
         out.vps_timing_info_present_flag = r.read_flag("vps_timing_info_present_flag")?;
         if out.vps_timing_info_present_flag {
-            out.vps_num_units_in_tick =
-                r.read_bits(VPS_NUM_UNITS_IN_TICK_BITS, "vps_num_units_in_tick")? as u32;
-            out.vps_time_scale = r.read_bits(VPS_TIME_SCALE_BITS, "vps_time_scale")? as u32;
+            out.vps_num_units_in_tick = r.read_bits(32, "vps_num_units_in_tick")? as u32;
+            out.vps_time_scale = r.read_bits(32, "vps_time_scale")? as u32;
             out.vps_poc_proportional_to_timing_flag =
                 r.read_flag("vps_poc_proportional_to_timing_flag")?;
             if out.vps_poc_proportional_to_timing_flag {
@@ -1152,7 +1068,7 @@ impl HevcVideoParameterSet {
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.bits(
             u64::from(self.vps_video_parameter_set_id),
-            VPS_VIDEO_PARAMETER_SET_ID_BITS as u32,
+            4,
             "vps_video_parameter_set_id",
         )?;
         w.flag(
@@ -1165,12 +1081,12 @@ impl HevcVideoParameterSet {
         )?;
         w.bits(
             u64::from(self.vps_max_layers_minus1),
-            VPS_MAX_LAYERS_MINUS1_BITS as u32,
+            6,
             "vps_max_layers_minus1",
         )?;
         w.bits(
             u64::from(self.vps_max_sub_layers_minus1),
-            VPS_MAX_SUB_LAYERS_MINUS1_BITS as u32,
+            3,
             "vps_max_sub_layers_minus1",
         )?;
         w.flag(
@@ -1179,7 +1095,7 @@ impl HevcVideoParameterSet {
         )?;
         w.bits(
             u64::from(self.vps_reserved_0xffff_16bits),
-            VPS_RESERVED_0XFFFF_16BITS_BITS as u32,
+            16,
             "vps_reserved_0xffff_16bits",
         )?;
         self.profile_tier_level
@@ -1218,11 +1134,7 @@ impl HevcVideoParameterSet {
                 "vps_max_latency_increase_plus1",
             )?;
         }
-        w.bits(
-            u64::from(self.vps_max_layer_id),
-            VPS_MAX_LAYER_ID_BITS as u32,
-            "vps_max_layer_id",
-        )?;
+        w.bits(u64::from(self.vps_max_layer_id), 6, "vps_max_layer_id")?;
         w.ue(
             u64::from(self.vps_num_layer_sets_minus1),
             "vps_num_layer_sets_minus1",
@@ -1253,14 +1165,10 @@ impl HevcVideoParameterSet {
         if self.vps_timing_info_present_flag {
             w.bits(
                 u64::from(self.vps_num_units_in_tick),
-                VPS_NUM_UNITS_IN_TICK_BITS as u32,
+                32,
                 "vps_num_units_in_tick",
             )?;
-            w.bits(
-                u64::from(self.vps_time_scale),
-                VPS_TIME_SCALE_BITS as u32,
-                "vps_time_scale",
-            )?;
+            w.bits(u64::from(self.vps_time_scale), 32, "vps_time_scale")?;
             w.flag(
                 self.vps_poc_proportional_to_timing_flag,
                 "vps_poc_proportional_to_timing_flag",
@@ -1330,37 +1238,25 @@ impl HevcHrd {
                 out.sub_pic_hrd_params_present_flag =
                     r.read_flag("sub_pic_hrd_params_present_flag")?;
                 if out.sub_pic_hrd_params_present_flag {
-                    out.tick_divisor_minus2 =
-                        r.read_bits(TICK_DIVISOR_MINUS2_BITS, "tick_divisor_minus2")? as u8;
-                    out.du_cpb_removal_delay_increment_length_minus1 = r.read_bits(
-                        DU_CPB_REMOVAL_DELAY_INCREMENT_LENGTH_MINUS1_BITS,
-                        "du_cpb_removal_delay_increment_length_minus1",
-                    )? as u8;
+                    out.tick_divisor_minus2 = r.read_bits(8, "tick_divisor_minus2")? as u8;
+                    out.du_cpb_removal_delay_increment_length_minus1 =
+                        r.read_bits(5, "du_cpb_removal_delay_increment_length_minus1")? as u8;
                     out.sub_pic_cpb_params_in_pic_timing_sei_flag =
                         r.read_flag("sub_pic_cpb_params_in_pic_timing_sei_flag")?;
-                    out.dpb_output_delay_du_length_minus1 = r.read_bits(
-                        DPB_OUTPUT_DELAY_DU_LENGTH_MINUS1_BITS,
-                        "dpb_output_delay_du_length_minus1",
-                    )? as u8;
+                    out.dpb_output_delay_du_length_minus1 =
+                        r.read_bits(5, "dpb_output_delay_du_length_minus1")? as u8;
                 }
-                out.bit_rate_scale = r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8;
-                out.cpb_size_scale = r.read_bits(CPB_SIZE_SCALE_BITS, "cpb_size_scale")? as u8;
+                out.bit_rate_scale = r.read_bits(4, "bit_rate_scale")? as u8;
+                out.cpb_size_scale = r.read_bits(4, "cpb_size_scale")? as u8;
                 if out.sub_pic_hrd_params_present_flag {
-                    out.cpb_size_du_scale =
-                        r.read_bits(CPB_SIZE_DU_SCALE_BITS, "cpb_size_du_scale")? as u8;
+                    out.cpb_size_du_scale = r.read_bits(4, "cpb_size_du_scale")? as u8;
                 }
-                out.initial_cpb_removal_delay_length_minus1 = r.read_bits(
-                    INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-                    "initial_cpb_removal_delay_length_minus1",
-                )? as u8;
-                out.au_cpb_removal_delay_length_minus1 = r.read_bits(
-                    AU_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-                    "au_cpb_removal_delay_length_minus1",
-                )? as u8;
-                out.dpb_output_delay_length_minus1 = r.read_bits(
-                    DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS,
-                    "dpb_output_delay_length_minus1",
-                )? as u8;
+                out.initial_cpb_removal_delay_length_minus1 =
+                    r.read_bits(5, "initial_cpb_removal_delay_length_minus1")? as u8;
+                out.au_cpb_removal_delay_length_minus1 =
+                    r.read_bits(5, "au_cpb_removal_delay_length_minus1")? as u8;
+                out.dpb_output_delay_length_minus1 =
+                    r.read_bits(5, "dpb_output_delay_length_minus1")? as u8;
             }
         }
         for _ in 0..=max_sub_layers_minus1 {
@@ -1644,13 +1540,8 @@ impl HevcSequenceParameterSet {
 
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            sps_video_parameter_set_id: r.read_bits(
-                SPS_VIDEO_PARAMETER_SET_ID_BITS,
-                "sps_video_parameter_set_id",
-            )? as u8,
-            sps_max_sub_layers_minus1: r
-                .read_bits(SPS_MAX_SUB_LAYERS_MINUS1_BITS, "sps_max_sub_layers_minus1")?
-                as u8,
+            sps_video_parameter_set_id: r.read_bits(4, "sps_video_parameter_set_id")? as u8,
+            sps_max_sub_layers_minus1: r.read_bits(3, "sps_max_sub_layers_minus1")? as u8,
             sps_temporal_id_nesting_flag: r.read_flag("sps_temporal_id_nesting_flag")?,
             ..Self::default()
         };
@@ -1714,14 +1605,10 @@ impl HevcSequenceParameterSet {
             r.read_flag("sample_adaptive_offset_enabled_flag")?;
         out.pcm_enabled_flag = r.read_flag("pcm_enabled_flag")?;
         if out.pcm_enabled_flag {
-            out.pcm_sample_bit_depth_luma_minus1 = r.read_bits(
-                PCM_SAMPLE_BIT_DEPTH_LUMA_MINUS1_BITS,
-                "pcm_sample_bit_depth_luma_minus1",
-            )? as u8;
-            out.pcm_sample_bit_depth_chroma_minus1 = r.read_bits(
-                PCM_SAMPLE_BIT_DEPTH_CHROMA_MINUS1_BITS,
-                "pcm_sample_bit_depth_chroma_minus1",
-            )? as u8;
+            out.pcm_sample_bit_depth_luma_minus1 =
+                r.read_bits(4, "pcm_sample_bit_depth_luma_minus1")? as u8;
+            out.pcm_sample_bit_depth_chroma_minus1 =
+                r.read_bits(4, "pcm_sample_bit_depth_chroma_minus1")? as u8;
             out.log2_min_pcm_luma_coding_block_size_minus3 =
                 r.read_ue_u32("log2_min_pcm_luma_coding_block_size_minus3")?;
             out.log2_diff_max_min_pcm_luma_coding_block_size =
@@ -1786,8 +1673,7 @@ impl HevcSequenceParameterSet {
             out.sps_multilayer_extension_flag = r.read_flag("sps_multilayer_extension_flag")?;
             out.sps_3d_extension_flag = r.read_flag("sps_3d_extension_flag")?;
             out.sps_scc_extension_flag = r.read_flag("sps_scc_extension_flag")?;
-            out.sps_extension_4bits =
-                r.read_bits(SPS_EXTENSION_4BITS_BITS, "sps_extension_4bits")? as u8;
+            out.sps_extension_4bits = r.read_bits(4, "sps_extension_4bits")? as u8;
         }
         if out.sps_range_extension_flag {
             out.sps_range_extension = Some(HevcSpsRangeExtension::parse_reader(r)?);
@@ -1820,12 +1706,12 @@ impl HevcSequenceParameterSet {
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.bits(
             u64::from(self.sps_video_parameter_set_id),
-            SPS_VIDEO_PARAMETER_SET_ID_BITS as u32,
+            4,
             "sps_video_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.sps_max_sub_layers_minus1),
-            SPS_MAX_SUB_LAYERS_MINUS1_BITS as u32,
+            3,
             "sps_max_sub_layers_minus1",
         )?;
         w.flag(
@@ -1962,12 +1848,12 @@ impl HevcSequenceParameterSet {
         if self.pcm_enabled_flag {
             w.bits(
                 u64::from(self.pcm_sample_bit_depth_luma_minus1),
-                PCM_SAMPLE_BIT_DEPTH_LUMA_MINUS1_BITS as u32,
+                4,
                 "pcm_sample_bit_depth_luma_minus1",
             )?;
             w.bits(
                 u64::from(self.pcm_sample_bit_depth_chroma_minus1),
-                PCM_SAMPLE_BIT_DEPTH_CHROMA_MINUS1_BITS as u32,
+                4,
                 "pcm_sample_bit_depth_chroma_minus1",
             )?;
             w.ue(
@@ -2057,7 +1943,7 @@ impl HevcSequenceParameterSet {
             w.flag(self.sps_scc_extension_flag, "sps_scc_extension_flag")?;
             w.bits(
                 u64::from(self.sps_extension_4bits),
-                SPS_EXTENSION_4BITS_BITS as u32,
+                4,
                 "sps_extension_4bits",
             )?;
         }
@@ -2242,10 +2128,7 @@ impl HevcPictureParameterSet {
             dependent_slice_segments_enabled_flag: r
                 .read_flag("dependent_slice_segments_enabled_flag")?,
             output_flag_present_flag: r.read_flag("output_flag_present_flag")?,
-            num_extra_slice_header_bits: r.read_bits(
-                NUM_EXTRA_SLICE_HEADER_BITS_BITS,
-                "num_extra_slice_header_bits",
-            )? as u8,
+            num_extra_slice_header_bits: r.read_bits(3, "num_extra_slice_header_bits")? as u8,
             sign_data_hiding_enabled_flag: r.read_flag("sign_data_hiding_enabled_flag")?,
             cabac_init_present_flag: r.read_flag("cabac_init_present_flag")?,
             num_ref_idx_l0_default_active_minus1: r
@@ -2316,8 +2199,7 @@ impl HevcPictureParameterSet {
             out.pps_multilayer_extension_flag = r.read_flag("pps_multilayer_extension_flag")?;
             out.pps_3d_extension_flag = r.read_flag("pps_3d_extension_flag")?;
             out.pps_scc_extension_flag = r.read_flag("pps_scc_extension_flag")?;
-            out.pps_extension_4bits =
-                r.read_bits(PPS_EXTENSION_4BITS_BITS, "pps_extension_4bits")? as u8;
+            out.pps_extension_4bits = r.read_bits(4, "pps_extension_4bits")? as u8;
         }
         if out.pps_range_extension_flag {
             out.pps_range_extension = Some(HevcPpsRangeExtension::parse_reader(
@@ -2366,7 +2248,7 @@ impl HevcPictureParameterSet {
         w.flag(self.output_flag_present_flag, "output_flag_present_flag")?;
         w.bits(
             u64::from(self.num_extra_slice_header_bits),
-            NUM_EXTRA_SLICE_HEADER_BITS_BITS as u32,
+            3,
             "num_extra_slice_header_bits",
         )?;
         w.flag(
@@ -2507,7 +2389,7 @@ impl HevcPictureParameterSet {
             w.flag(self.pps_scc_extension_flag, "pps_scc_extension_flag")?;
             w.bits(
                 u64::from(self.pps_extension_4bits),
-                PPS_EXTENSION_4BITS_BITS as u32,
+                4,
                 "pps_extension_4bits",
             )?;
         }

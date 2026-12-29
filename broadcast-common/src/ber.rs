@@ -29,8 +29,6 @@ pub(crate) const BER_MAX_LONG_FORM_BYTES: usize = BER_MAX_TOKEN_LEN - 1;
 
 /// Width of the short-form token: the single length byte.
 const BER_SHORT_FORM_LEN: usize = 1;
-/// Bits per octet, and octets in a `u64`.
-const OCTET_BITS: u32 = 8;
 const U64_BYTES: usize = core::mem::size_of::<u64>();
 
 /// The short-form length byte for `len`: the caller has already checked
@@ -81,7 +79,7 @@ pub fn decode_ber_length(bytes: &[u8]) -> Result<(u64, usize)> {
 
     let mut value: u64 = 0;
     for &b in &bytes[BER_SHORT_FORM_LEN..BER_SHORT_FORM_LEN + following] {
-        value = (value << OCTET_BITS) | u64::from(b);
+        value = (value << 8) | u64::from(b);
     }
     Ok((value, BER_SHORT_FORM_LEN + following))
 }
@@ -94,8 +92,8 @@ pub fn ber_length_size(len: u64) -> usize {
     if len <= BER_SHORT_FORM_MAX {
         1
     } else {
-        let bytes_needed = usize::try_from((u64::BITS - len.leading_zeros()).div_ceil(OCTET_BITS))
-            .unwrap_or(usize::MAX);
+        let bytes_needed =
+            usize::try_from((u64::BITS - len.leading_zeros()).div_ceil(8)).unwrap_or(usize::MAX);
         BER_SHORT_FORM_LEN + bytes_needed
     }
 }
@@ -161,9 +159,7 @@ pub fn encode_ber_length_as(len: u64, width: BerLength, buf: &mut [u8]) -> Resul
                 buf[0] = fit_short_form(len)?;
             } else {
                 let following = size - BER_SHORT_FORM_LEN;
-                if following < BER_MAX_LONG_FORM_BYTES
-                    && len >= (1u64 << (following * OCTET_BITS as usize))
-                {
+                if following < BER_MAX_LONG_FORM_BYTES && len >= (1u64 << (following * 8)) {
                     return Err(KlvError::FixedBerLengthTooSmall {
                         len,
                         width: n.get(),

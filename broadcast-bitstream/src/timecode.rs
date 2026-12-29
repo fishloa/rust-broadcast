@@ -34,14 +34,6 @@ use broadcast_core::error::InvalidValue;
 /// `payloadType` of the time code SEI message (H.265 §D.2.1).
 pub const SEI_PAYLOAD_TIME_CODE: u32 = 136;
 
-const NUM_CLOCK_TS_BITS: usize = 2;
-const COUNTING_TYPE_BITS: usize = 5;
-const N_FRAMES_BITS: usize = 9;
-const SECONDS_BITS: usize = 6;
-const MINUTES_BITS: usize = 6;
-const HOURS_BITS: usize = 5;
-const TIME_OFFSET_LENGTH_BITS: usize = 5;
-
 const COUNTING_NONE_NO_OFFSET: u8 = 0;
 const COUNTING_NONE: u8 = 1;
 const COUNTING_DROP_SINGLE_COUNT: u8 = 2;
@@ -241,7 +233,7 @@ impl TimeCodeSei {
     /// Parse one `time_code()` payload (already unescaped).
     pub fn parse(payload: &[u8]) -> Result<Self> {
         let mut r = BitReader::from_rbsp(payload, "time_code SEI")?;
-        let num_clock_ts = r.read_bits(NUM_CLOCK_TS_BITS, "num_clock_ts")?;
+        let num_clock_ts = r.read_bits(2, "num_clock_ts")?;
         let mut clock_timestamps = Vec::new();
         for _ in 0..num_clock_ts {
             if !r.read_flag("clock_timestamp_flag")? {
@@ -272,15 +264,15 @@ fn read_time_of_day(
 ) -> Result<(Option<u8>, Option<u8>, Option<u8>)> {
     let (mut seconds, mut minutes, mut hours) = (None, None, None);
     if full_timestamp {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")? as u8);
-        minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")? as u8);
-        hours = Some(r.read_bits(HOURS_BITS, "hours_value")? as u8);
+        seconds = Some(r.read_bits(6, "seconds_value")? as u8);
+        minutes = Some(r.read_bits(6, "minutes_value")? as u8);
+        hours = Some(r.read_bits(5, "hours_value")? as u8);
     } else if r.read_flag("seconds_flag")? {
-        seconds = Some(r.read_bits(SECONDS_BITS, "seconds_value")? as u8);
+        seconds = Some(r.read_bits(6, "seconds_value")? as u8);
         if r.read_flag("minutes_flag")? {
-            minutes = Some(r.read_bits(MINUTES_BITS, "minutes_value")? as u8);
+            minutes = Some(r.read_bits(6, "minutes_value")? as u8);
             if r.read_flag("hours_flag")? {
-                hours = Some(r.read_bits(HOURS_BITS, "hours_value")? as u8);
+                hours = Some(r.read_bits(5, "hours_value")? as u8);
             }
         }
     }
@@ -305,13 +297,13 @@ fn read_time_offset(r: &mut BitReader, width: usize, what: &'static str) -> Resu
 
 fn read_clock_timestamp(r: &mut BitReader) -> Result<ClockTimestamp> {
     let units_field_based = r.read_flag("units_field_based_flag")?;
-    let counting_type = r.read_bits(COUNTING_TYPE_BITS, "counting_type")?;
+    let counting_type = r.read_bits(5, "counting_type")?;
     let full_timestamp = r.read_flag("full_timestamp_flag")?;
     let discontinuity = r.read_flag("discontinuity_flag")?;
     let cnt_dropped = r.read_flag("cnt_dropped_flag")?;
-    let n_frames = r.read_bits(N_FRAMES_BITS, "n_frames")?;
+    let n_frames = r.read_bits(9, "n_frames")?;
     let (seconds, minutes, hours) = read_time_of_day(r, full_timestamp)?;
-    let time_offset_length = r.read_bits(TIME_OFFSET_LENGTH_BITS, "time_offset_length")?;
+    let time_offset_length = r.read_bits(5, "time_offset_length")?;
     let time_offset = read_time_offset(r, time_offset_length as usize, "time_offset_value")?;
     Ok(ClockTimestamp {
         ct_type: CtType::NotStated,
@@ -451,7 +443,7 @@ fn read_avc_clock_timestamp(r: &mut BitReader, time_offset_length: u8) -> Result
         .map(CtType::from_wire)
         .unwrap_or(CtType::Reserved);
     let units_field_based = r.read_flag("nuit_field_based_flag")?;
-    let counting_type = r.read_bits(COUNTING_TYPE_BITS, "counting_type")?;
+    let counting_type = r.read_bits(5, "counting_type")?;
     let full_timestamp = r.read_flag("full_timestamp_flag")?;
     let discontinuity = r.read_flag("discontinuity_flag")?;
     let cnt_dropped = r.read_flag("cnt_dropped_flag")?;

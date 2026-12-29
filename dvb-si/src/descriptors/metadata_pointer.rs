@@ -47,8 +47,6 @@ const PROGRAM_NUMBER_PRESENT_MAX_CARRIAGE: u8 = 2;
 const TRANSPORT_STREAM_LOCATION_CARRIAGE: u8 = 1;
 /// Wire width of `transport_stream_location` plus `transport_stream_id`.
 const TRANSPORT_STREAM_LOCATION_LEN: usize = 2 * size_of::<u16>();
-/// Shift of the high byte of `metadata_application_format`.
-const HIGH_BYTE_SHIFT: u32 = 8;
 
 /// Metadata Pointer Descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,7 +305,7 @@ impl Serialize for MetadataPointerDescriptor<'_> {
         need_out(buf, len, "MetadataPointerDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
 
-        buf[HEADER_LEN] = (self.metadata_application_format >> HIGH_BYTE_SHIFT) as u8;
+        buf[HEADER_LEN] = (self.metadata_application_format >> 8) as u8;
         buf[HEADER_LEN + 1] = self.metadata_application_format as u8;
         let mut pos = HEADER_LEN + METADATA_APPLICATION_FORMAT_LEN;
 

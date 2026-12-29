@@ -15,11 +15,10 @@ use transmux::mux_stage::MuxInput;
 
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const PART_TARGETS_MS: [u64; 5] = [1, 100, 200, 334, 500];
-const NANOS_PER_SEC: u128 = 1_000_000_000;
 
 fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
     let ts = u128::from(timescale);
-    ((u128::from(ticks) * NANOS_PER_SEC + ts / 2) / ts).min(u128::from(u64::MAX))
+    ((u128::from(ticks) * 1_000_000_000 + ts / 2) / ts).min(u128::from(u64::MAX))
 }
 
 /// The longest span one sample of `track` adds among `ids`, measured as

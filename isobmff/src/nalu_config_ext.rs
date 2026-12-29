@@ -65,8 +65,6 @@ const U8_LEN: usize = 1;
 const FLAGS_BITS: u32 = u8::BITS * 3;
 const U16_LEN: usize = core::mem::size_of::<u16>();
 const U32_LEN: usize = core::mem::size_of::<u32>();
-/// `profile_level_idc` is a 24-bit field.
-const PROFILE_LEVEL_BITS: u32 = 24;
 const PROFILE_LEVEL_LEN: usize = 3;
 /// One `qlif` layer: `pr_layer`, `profile_level_idc`, two rates.
 const QLIF_LAYER_LEN: usize = U8_LEN + PROFILE_LEVEL_LEN + U32_LEN + U32_LEN;
@@ -272,11 +270,7 @@ impl PriorityLayer {
         max_bitrate: u32,
         avg_bitrate: u32,
     ) -> Result<Self> {
-        broadcast_core::len::fit_bits(
-            u64::from(profile_level_idc),
-            PROFILE_LEVEL_BITS,
-            "qlif profile_level_idc",
-        )?;
+        broadcast_core::len::fit_bits(u64::from(profile_level_idc), 24, "qlif profile_level_idc")?;
         Ok(Self {
             pr_layer,
             profile_level_idc,
@@ -383,7 +377,7 @@ impl SvcPriorityLayerInfoBox {
             at = put(out, at, &[layer.pr_layer])?;
             broadcast_core::len::fit_bits(
                 u64::from(layer.profile_level_idc),
-                PROFILE_LEVEL_BITS,
+                24,
                 "qlif profile_level_idc",
             )?;
             at = put(out, at, &layer.profile_level_idc.to_be_bytes()[U8_LEN..])?;

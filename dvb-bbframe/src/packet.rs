@@ -74,8 +74,6 @@ pub const TS_SYNC_BYTE: u8 = 0x47;
 /// it continues the carried-over partial packet (EN 302 755 Table 2).
 pub const SYNCD_NO_UP_START: u16 = 0xFFFF;
 
-const BITS_PER_BYTE: u16 = u8::BITS as u16;
-
 /// Derive the Normal-Mode per-UP stride (bytes) from a parsed BBHEADER, for
 /// Transport Stream input — EN 302 755 §5.1.8 ("Normal Mode, GFPS and TS").
 ///
@@ -94,10 +92,10 @@ const BITS_PER_BYTE: u16 = u8::BITS as u16;
 #[must_use]
 pub fn nm_stride_bytes(hdr: &Bbheader) -> Option<usize> {
     let upl = hdr.upl;
-    if upl == 0 || !upl.is_multiple_of(BITS_PER_BYTE) {
+    if upl == 0 || !upl.is_multiple_of(8) {
         return None;
     }
-    let stride = (upl / BITS_PER_BYTE) as usize;
+    let stride = (upl / 8) as usize;
     let extra = stride.checked_sub(NM_UP_SIZE)?;
     let dnp_len = usize::from(hdr.matype.npd);
     let issy_len = extra.checked_sub(dnp_len)?;
@@ -449,9 +447,9 @@ impl CarryOverExtractor {
         let syncd_bytes = if all_continuation {
             0
         } else {
-            (hdr.syncd / BITS_PER_BYTE) as usize
+            (hdr.syncd / 8) as usize
         };
-        let dfl_bytes = (hdr.dfl / BITS_PER_BYTE) as usize;
+        let dfl_bytes = (hdr.dfl / 8) as usize;
         let data = &data_field[..dfl_bytes.min(data_field.len())];
 
         let mut i = syncd_bytes;
@@ -561,9 +559,9 @@ impl CarryOverExtractor {
         let syncd_bytes = if all_continuation {
             0
         } else {
-            (hdr.syncd / BITS_PER_BYTE) as usize
+            (hdr.syncd / 8) as usize
         };
-        let dfl_bytes = (hdr.dfl / BITS_PER_BYTE) as usize;
+        let dfl_bytes = (hdr.dfl / 8) as usize;
         let data = &data_field[..dfl_bytes.min(data_field.len())];
 
         let mut i = syncd_bytes;

@@ -13,14 +13,9 @@
 /// [`decimal_to_bcd`] `u64` carrier.
 pub const MAX_NIBBLES: u8 = 16;
 
-/// Bits per BCD nibble and BCD digits per packed byte.
-const NIBBLE_BITS: u32 = 4;
 const DIGITS_PER_BYTE: u8 = 2;
-/// Mask of one BCD nibble.
-const NIBBLE_MASK: u64 = 0x0F;
 /// Largest valid BCD digit and the decimal radix it is encoded against.
 const MAX_DIGIT: u64 = 9;
-const DECIMAL_RADIX: u64 = 10;
 
 /// Decode a packed-BCD byte (two nibbles) to `0..=99`.
 ///
@@ -50,11 +45,11 @@ pub fn bcd_to_decimal(raw: u64, nibbles: u8) -> Option<u64> {
     }
     let mut acc = 0u64;
     for i in (0..nibbles).rev() {
-        let digit = (raw >> (u32::from(i) * NIBBLE_BITS)) & NIBBLE_MASK;
+        let digit = (raw >> (u32::from(i) * 4)) & 0x0F;
         if digit > MAX_DIGIT {
             return None;
         }
-        acc = acc * DECIMAL_RADIX + digit;
+        acc = acc * 10 + digit;
     }
     Some(acc)
 }
@@ -71,9 +66,9 @@ pub fn decimal_to_bcd(value: u64, nibbles: u8) -> Option<u64> {
     let mut packed = 0u64;
     let mut remaining = value;
     for i in 0..nibbles {
-        let digit = remaining % DECIMAL_RADIX;
-        packed |= digit << (u32::from(i) * NIBBLE_BITS);
-        remaining /= DECIMAL_RADIX;
+        let digit = remaining % 10;
+        packed |= digit << (u32::from(i) * 4);
+        remaining /= 10;
     }
     if remaining != 0 {
         // value had more digits than `nibbles` could hold.

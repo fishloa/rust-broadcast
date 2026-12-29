@@ -24,8 +24,6 @@ use broadcast_core::{Parse, Serialize};
 pub const MODULE_ID_RESERVED_BITS: u32 = 2;
 /// Shift selecting the reserved bits in front of `module_id`.
 const MODULE_ID_RESERVED_SHIFT: u32 = 6;
-/// Bit width of `module_id`.
-const MODULE_ID_BITS: u32 = 6;
 /// Mask of `module_id`.
 const MODULE_ID_FIELD_MASK: u8 = 0x3F;
 /// Offset of `module_id` in a `module_id_send()` body.
@@ -247,11 +245,7 @@ impl Serialize for ModuleIdSend {
         objects::apdu_len(MODULE_ID_SEND_BODY, self.length_form)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        objects::fit_bits(
-            u64::from(self.module_id),
-            MODULE_ID_BITS,
-            "module_id_send module_id",
-        )?;
+        objects::fit_bits(u64::from(self.module_id), 6, "module_id_send module_id")?;
         let pos = objects::write_apdu_header(
             tag::MODULE_ID_SEND,
             MODULE_ID_SEND_BODY,
@@ -292,11 +286,7 @@ impl Serialize for ModuleIdCommand {
         objects::apdu_len(MODULE_ID_COMMAND_BODY, self.length_form)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        objects::fit_bits(
-            u64::from(self.module_id),
-            MODULE_ID_BITS,
-            "module_id_command module_id",
-        )?;
+        objects::fit_bits(u64::from(self.module_id), 6, "module_id_command module_id")?;
         let pos = objects::write_apdu_header(
             tag::MODULE_ID_COMMAND,
             MODULE_ID_COMMAND_BODY,

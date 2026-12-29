@@ -74,10 +74,6 @@ const STREAM_ENTRY_PREFIX_MASK: u8 = 0xC0;
 
 /// Bit widths of the fixed header fields (Table 2-40).
 const RATE_BOUND_BITS: u32 = 22;
-const AUDIO_BOUND_BITS: u32 = 6;
-const VIDEO_BOUND_BITS: u32 = 5;
-const STREAM_ID_EXTENSION_BITS: u32 = 7;
-const BUFFER_SIZE_BOUND_BITS: u32 = 13;
 
 /// Bit shifts of the 22-bit `rate_bound` and the flags packed beside it.
 const RATE_BOUND_HI_SHIFT: u32 = 15;
@@ -360,7 +356,7 @@ impl SystemHeader {
                     }
                     broadcast_core::len::fit_bits(
                         u64::from(ext),
-                        STREAM_ID_EXTENSION_BITS,
+                        7,
                         "system_header.stream_id_extension",
                     )?;
                 }
@@ -377,7 +373,7 @@ impl SystemHeader {
             }
             broadcast_core::len::fit_bits(
                 u64::from(b.buffer_size_bound),
-                BUFFER_SIZE_BOUND_BITS,
+                13,
                 "system_header.P-STD_buffer_size_bound",
             )?;
         }
@@ -426,12 +422,12 @@ impl Serialize for SystemHeader {
         )? as u32;
         let audio_bound = broadcast_core::len::fit_bits(
             u64::from(self.audio_bound),
-            AUDIO_BOUND_BITS,
+            6,
             "system_header.audio_bound",
         )? as u8;
         let video_bound = broadcast_core::len::fit_bits(
             u64::from(self.video_bound),
-            VIDEO_BOUND_BITS,
+            5,
             "system_header.video_bound",
         )? as u8;
         let reserved_bits = broadcast_core::len::fit_mask(

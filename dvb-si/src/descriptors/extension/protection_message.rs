@@ -10,8 +10,6 @@ impl<'a> ExtensionBodyDef<'a> for ProtectionMessage<'a> {
 
 /// Width of the `reserved` field (4 bits).
 pub const PROTECTION_MESSAGE_RESERVED_BITS: u32 = 4;
-/// Width of the `component_count` field (4 bits).
-const COMPONENT_COUNT_BITS: u32 = 4;
 /// Mask of the right-aligned `component_count` field.
 const COMPONENT_COUNT_MASK: u8 = 0x0F;
 /// Spec default of the 4-bit `reserved` field: all ones (ETSI TS 102 809
@@ -93,11 +91,9 @@ impl Serialize for ProtectionMessage<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "ProtectionMessage")?;
-        let component_count = broadcast_core::len::fit_bits(
-            self.component_tags.len() as u64,
-            COMPONENT_COUNT_BITS,
-            "component_count",
-        )? as u8;
+        let component_count =
+            broadcast_core::len::fit_bits(self.component_tags.len() as u64, 4, "component_count")?
+                as u8;
         buf[0] =
             ((self.reserved.get() as u8) << PROTECTION_MESSAGE_RESERVED_BITS) | component_count;
         let tags_end = 1 + self.component_tags.len();

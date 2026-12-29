@@ -219,24 +219,14 @@ const NUM_PIXEL_DEPTHS_OFFSET: usize = 8;
 const ASPECT_RATIO_SHIFT: u32 = 4;
 /// Mask of `aspect_ratio_information`.
 const ASPECT_RATIO_MASK: u8 = 0x0F;
-/// Bit width of `aspect_ratio_information`.
-const ASPECT_RATIO_BITS: u32 = 4;
 /// Shift placing `graphics_relation_to_video`.
 const GRAPHICS_RELATION_SHIFT: u32 = 1;
 /// Mask of `graphics_relation_to_video`.
 const GRAPHICS_RELATION_MASK: u8 = 0x07;
-/// Bit width of `graphics_relation_to_video`.
-const GRAPHICS_RELATION_BITS: u32 = 3;
 /// Mask of `multiple_depths`.
 const MULTIPLE_DEPTHS_MASK: u8 = 0x01;
-/// Mask of a nibble.
-const NIBBLE_MASK: u8 = 0x0F;
-/// Shift placing/selecting a nibble-packed field.
-const NIBBLE_SHIFT: u32 = 4;
 /// Mask of the 12-bit `display_bytes`.
 const DISPLAY_BYTES_MASK: u16 = 0x0FFF;
-/// Bit width of `display_bytes`.
-const DISPLAY_BYTES_BITS: u32 = 12;
 /// Bit width of `number_pixel_depths`.
 const NUM_PIXEL_DEPTHS_BITS: u32 = 4;
 /// Shift placing `display_depth` at the top of its byte.
@@ -311,15 +301,14 @@ impl DisplayReply {
         let multiple_depths = (b[GFX_FLAGS_OFFSET] & MULTIPLE_DEPTHS_MASK) != 0;
         // display_bytes(12) | composition_buffer_bytes(8) | object_cache_bytes(8)
         // | number_pixel_depths(4), packed across b[5..9].
-        let display_bytes = ((u16::from(b[DISPLAY_BYTES_OFFSET]) << NIBBLE_SHIFT)
-            | u16::from(b[COMPOSITION_BUFFER_OFFSET] >> NIBBLE_SHIFT))
+        let display_bytes = ((u16::from(b[DISPLAY_BYTES_OFFSET]) << 4)
+            | u16::from(b[COMPOSITION_BUFFER_OFFSET] >> 4))
             & DISPLAY_BYTES_MASK;
-        let composition_buffer_bytes = ((b[COMPOSITION_BUFFER_OFFSET] & NIBBLE_MASK)
-            << NIBBLE_SHIFT)
-            | (b[OBJECT_CACHE_OFFSET] >> NIBBLE_SHIFT);
-        let object_cache_bytes = ((b[OBJECT_CACHE_OFFSET] & NIBBLE_MASK) << NIBBLE_SHIFT)
-            | (b[NUM_PIXEL_DEPTHS_OFFSET] >> NIBBLE_SHIFT);
-        let number_pixel_depths = (b[NUM_PIXEL_DEPTHS_OFFSET] & NIBBLE_MASK) as usize;
+        let composition_buffer_bytes =
+            ((b[COMPOSITION_BUFFER_OFFSET] & 0x0F) << 4) | (b[OBJECT_CACHE_OFFSET] >> 4);
+        let object_cache_bytes =
+            ((b[OBJECT_CACHE_OFFSET] & 0x0F) << 4) | (b[NUM_PIXEL_DEPTHS_OFFSET] >> 4);
+        let number_pixel_depths = (b[NUM_PIXEL_DEPTHS_OFFSET] & 0x0F) as usize;
         let mut depths = Vec::with_capacity(number_pixel_depths);
         let mut pos = GFX_FIXED;
         for _ in 0..number_pixel_depths {
@@ -349,17 +338,17 @@ impl DisplayReply {
     fn write_graphics(g: &GraphicsCharacteristics, buf: &mut [u8]) -> Result<usize> {
         super::fit_bits(
             u64::from(g.aspect_ratio_information),
-            ASPECT_RATIO_BITS,
+            4,
             "display_reply aspect_ratio_information",
         )?;
         super::fit_bits(
             u64::from(g.graphics_relation_to_video),
-            GRAPHICS_RELATION_BITS,
+            3,
             "display_reply graphics_relation_to_video",
         )?;
         super::fit_bits(
             u64::from(g.display_bytes),
-            DISPLAY_BYTES_BITS,
+            12,
             "display_reply display_bytes",
         )?;
         let n = super::fit_bits(
@@ -387,13 +376,12 @@ impl DisplayReply {
         buf[GFX_FLAGS_OFFSET] = (g.aspect_ratio_information << ASPECT_RATIO_SHIFT)
             | (g.graphics_relation_to_video << GRAPHICS_RELATION_SHIFT)
             | u8::from(g.multiple_depths);
-        buf[DISPLAY_BYTES_OFFSET] = (g.display_bytes >> NIBBLE_SHIFT) as u8;
-        buf[COMPOSITION_BUFFER_OFFSET] = (((g.display_bytes & u16::from(NIBBLE_MASK)) as u8)
-            << NIBBLE_SHIFT)
-            | (g.composition_buffer_bytes >> NIBBLE_SHIFT);
-        buf[OBJECT_CACHE_OFFSET] = ((g.composition_buffer_bytes & NIBBLE_MASK) << NIBBLE_SHIFT)
-            | (g.object_cache_bytes >> NIBBLE_SHIFT);
-        buf[NUM_PIXEL_DEPTHS_OFFSET] = ((g.object_cache_bytes & NIBBLE_MASK) << NIBBLE_SHIFT) | n;
+        buf[DISPLAY_BYTES_OFFSET] = (g.display_bytes >> 4) as u8;
+        buf[COMPOSITION_BUFFER_OFFSET] =
+            (((g.display_bytes & 0x0F) as u8) << 4) | (g.composition_buffer_bytes >> 4);
+        buf[OBJECT_CACHE_OFFSET] =
+            ((g.composition_buffer_bytes & 0x0F) << 4) | (g.object_cache_bytes >> 4);
+        buf[NUM_PIXEL_DEPTHS_OFFSET] = ((g.object_cache_bytes & 0x0F) << 4) | n;
         let mut pos = GFX_FIXED;
         for d in &g.depths {
             buf[pos] = (d.display_depth << DISPLAY_DEPTH_SHIFT)

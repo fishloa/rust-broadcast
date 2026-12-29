@@ -93,8 +93,6 @@ const PERIOD_ID: &str = "0";
 const MANIFEST_NAME: &str = "manifest.mpd";
 /// §6.2 items 2 and 9: the keyword naming a track when no manifest does.
 const STREAMS_KEYWORD: &str = "Streams";
-/// Bits in a byte, for the measured `@bandwidth`.
-const BITS_PER_BYTE: u64 = 8;
 
 /// How objects are named under the publishing point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,7 +536,7 @@ fn measured_bandwidth(bytes: usize, duration: Duration) -> Option<u64> {
     if nanos == 0 {
         return None;
     }
-    let bits = (bytes as u128).saturating_mul(u128::from(BITS_PER_BYTE));
+    let bits = (bytes as u128).saturating_mul(8);
     u64::try_from(bits.saturating_mul(Duration::from_secs(1).as_nanos()) / nanos).ok()
 }
 

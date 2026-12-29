@@ -57,9 +57,6 @@ const OFF_PLATFORM_DESC_LEN: usize = 12;
 
 const OFF_PLATFORM_ID_LAST: usize = OFF_PLATFORM_ID + 2;
 
-/// Width and shifts of the 24-bit platform_id.
-const PLATFORM_ID_BITS: u32 = 24;
-
 /// A target/operational descriptor-loop pair in the INT body loop
 /// (Tables 17/18, §8.4.4.1).
 ///
@@ -278,11 +275,7 @@ impl Serialize for IntSection<'_> {
 
         // 24-bit field: the top byte of a wider value used to be dropped
         // silently (audit r03-W3 class).
-        broadcast_core::len::fit_bits(
-            u64::from(self.platform_id),
-            PLATFORM_ID_BITS,
-            "platform_id",
-        )?;
+        broadcast_core::len::fit_bits(u64::from(self.platform_id), 24, "platform_id")?;
         buf[0] = TABLE_ID;
         buf[1] = self.bits.b1()?;
         super::write_section_length(buf, len - OUTER_HEADER_LEN)?;

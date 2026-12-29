@@ -90,8 +90,6 @@ pub const DISPARITY_ADJUSTMENT_LIMIT: i32 = 10_000;
 const WORD_LEN: usize = 4;
 /// Offset of the FullBox flags after the version byte.
 const FLAGS_OFFSET: usize = 1;
-/// Bits of the `stri` reserved field.
-const STRI_RESERVED_BITS: u32 = 4;
 /// Bytes of the `stri` flag byte.
 const STRI_FLAGS_LEN: usize = 1;
 /// Bytes of the `hero` indicator.
@@ -330,11 +328,8 @@ impl<'a> Parse<'a> for StereoViewInformationBox {
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         need_in(body, fixed, "stri flag byte")?;
         let mut bits = BitReader::new(&body[FULLBOX_EXTRA_SIZE..fixed]);
-        let reserved = u8::try_from(
-            bits.read_bits(STRI_RESERVED_BITS, "reserved")
-                .map_err(stri_bits)?,
-        )
-        .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
+        let reserved = u8::try_from(bits.read_bits(4, "reserved").map_err(stri_bits)?)
+            .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
         Ok(Self {
             version,
             flags,
@@ -361,7 +356,7 @@ impl Serialize for StereoViewInformationBox {
         write_full_box_fields(buf, self.version, self.flags, "stri.flags")?;
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         let mut bits = BitWriter::new(&mut buf[FULLBOX_EXTRA_SIZE..fixed]);
-        bits.write_bits(u64::from(self.reserved), STRI_RESERVED_BITS, "reserved")
+        bits.write_bits(u64::from(self.reserved), 4, "reserved")
             .map_err(stri_bits)?;
         bits.write_bool(self.eye_views_reversed, "eye_views_reversed")
             .map_err(stri_bits)?;

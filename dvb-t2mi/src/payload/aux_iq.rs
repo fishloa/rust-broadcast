@@ -20,8 +20,6 @@ const AUX_ID_BYTE_OFFSET: usize = 1;
 const AUX_RFU_BYTE_OFFSET: usize = 2;
 /// Shift placing `aux_id` at the top of its byte.
 const AUX_ID_SHIFT: u32 = 4;
-/// Mask of a nibble.
-const NIBBLE_MASK: u8 = 0x0F;
 /// Shift placing the reserved nibble above its second byte.
 const AUX_RFU_HIGH_SHIFT: u32 = 8;
 
@@ -51,7 +49,7 @@ impl<'a> Parse<'a> for AuxIqPayload<'a> {
         need_in(bytes, AUX_IQ_HEADER_LEN, "AuxIqPayload header")?;
 
         let frame_idx = bytes[0];
-        let aux_id = (bytes[AUX_ID_BYTE_OFFSET] >> AUX_ID_SHIFT) & NIBBLE_MASK;
+        let aux_id = (bytes[AUX_ID_BYTE_OFFSET] >> AUX_ID_SHIFT) & 0x0F;
 
         if !(AUX_ID_MIN..=AUX_ID_MAX).contains(&aux_id) {
             return Err(crate::Error::InvalidValue(
@@ -64,7 +62,7 @@ impl<'a> Parse<'a> for AuxIqPayload<'a> {
         }
 
         // rfu: byte 1 [3:0] + byte 2 [7:0] = 12 bits
-        let rfu = ((bytes[AUX_ID_BYTE_OFFSET] & NIBBLE_MASK) as u16) << AUX_RFU_HIGH_SHIFT
+        let rfu = ((bytes[AUX_ID_BYTE_OFFSET] & 0x0F) as u16) << AUX_RFU_HIGH_SHIFT
             | (bytes[AUX_RFU_BYTE_OFFSET] as u16);
         if rfu != 0 {
             return Err(crate::Error::ReservedBits(
@@ -110,7 +108,7 @@ impl Serialize for AuxIqPayload<'_> {
         }
 
         buf[0] = self.frame_idx;
-        buf[AUX_ID_BYTE_OFFSET] = (self.aux_id & NIBBLE_MASK) << AUX_ID_SHIFT;
+        buf[AUX_ID_BYTE_OFFSET] = (self.aux_id & 0x0F) << AUX_ID_SHIFT;
         buf[AUX_RFU_BYTE_OFFSET] = 0; // rfu = 0
         buf[AUX_IQ_HEADER_LEN..AUX_IQ_HEADER_LEN + self.aux_stream_data.len()]
             .copy_from_slice(self.aux_stream_data);

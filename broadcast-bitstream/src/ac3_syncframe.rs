@@ -80,30 +80,12 @@ const EAC3_SYNCFRAME_MIN_LEN: usize = 6;
 const AC3_SYNCWORD_BITS: usize = 16;
 /// Width of `crc1`.
 const AC3_CRC_BITS: usize = 16;
-/// Width of `fscod`.
-const FSCOD_BITS: usize = 2;
 /// `fscod` code selecting the E-AC-3 half-rate sample-rate table.
 const EAC3_FSCOD_REDUCED_RATE: u8 = 3;
-/// Width of `frmsizecod`.
-const FRMSIZECOD_BITS: usize = 6;
-/// Width of `bsid`.
-const BSID_BITS: usize = 5;
-/// Width of `strmtyp`.
-const STRMTYP_BITS: usize = 2;
-/// Width of `substreamid`.
-const SUBSTREAMID_BITS: usize = 3;
-/// Width of `frmsiz`.
-const FRMSIZ_BITS: usize = 11;
-/// Width of `sr_code2`.
-const SR_CODE2_BITS: usize = 2;
 /// Blocks per syncframe when `fscod` selects half-rate mode.
 const EAC3_REDUCED_RATE_BLOCKS_PER_SYNCFRAME: u8 = 6;
-/// Width of `numblkscod`.
-const NUMBLKSCOD_BITS: usize = 2;
 /// Width of `bsmod`.
 const BSMOD_BITS: usize = 3;
-/// Width of `acmod`.
-const ACMOD_BITS: usize = 3;
 /// `acmod` bit whose set value marks a centre channel, gating `cmixlev`.
 const ACMOD_CENTRE_BIT: u8 = 0x1;
 /// `acmod` bit marking a surround channel.
@@ -112,12 +94,6 @@ const ACMOD_SURROUND_BIT: u8 = 0x4;
 const ACMOD_2_0: u8 = 0x2;
 /// `acmod` code for 1+1 dual mono.
 const ACMOD_DUAL_MONO: u8 = 0x0;
-/// Width of `cmixlev`.
-const CMIXLEV_BITS: usize = 2;
-/// Width of `surmixlev`.
-const SURMIXLEV_BITS: usize = 2;
-/// Width of `dsurmod`.
-const DSURMOD_BITS: usize = 2;
 /// Width of `num_ind_sub`.
 #[cfg(feature = "isobmff")]
 const NUM_IND_SUB_BITS: usize = 3;
@@ -137,34 +113,10 @@ const MIXLEVEL_ROOMTYP_BITS: usize = 7;
 const DIALNORM_BITS: usize = 5;
 /// Width of `compr`.
 const COMPR_BITS: usize = 8;
-/// Width of `dmixmod`.
-const DMIXMOD_BITS: usize = 2;
 /// Width of the `*mixlev` fields.
 const MIX_LEVEL_BITS: usize = 3;
-/// Width of `lfemixlevcod`.
-const LFEMIXLEVCOD_BITS: usize = 5;
-/// Width of the programme-scale fields.
-const PGMSCL_BITS: usize = 6;
-/// Width of `mixdef`.
-const MIXDEF_BITS: usize = 2;
-/// Width of `mixdata`.
-const MIXDATA_BITS: usize = 12;
-/// Width of `mixdeflen`.
-const MIXDEFLEN_BITS: usize = 5;
 /// Offset added to `mixdeflen` in the `mixdata` bit length.
 const MIXDEFLEN_BASE: usize = 2;
-/// Width of the `spchdat` fields.
-const SPCHDAT_BITS: usize = 5;
-/// Width of `spchan1att`.
-const SPCHAN1ATT_BITS: usize = 2;
-/// Width of `spchan2att`.
-const SPCHAN2ATT_BITS: usize = 3;
-/// Width of `panmean`.
-const PANMEAN_BITS: usize = 8;
-/// Width of `paninfo`.
-const PANINFO_BITS: usize = 6;
-/// Width of `blkmixcfginfo`.
-const BLKMIXCFGINFO_BITS: usize = 5;
 /// Width of the `extpgm*scle` values.
 const EXT_PGM_SCALE_BITS: usize = 4;
 
@@ -382,24 +334,23 @@ impl Ac3SyncframeInfo {
         // crc1: 16 bits (skip)
         bit_pos += AC3_CRC_BITS;
         // fscod: 2 bits
-        let fscod = read_bits(es, &mut bit_pos, FSCOD_BITS, "fscod")? as u8;
+        let fscod = read_bits(es, &mut bit_pos, 2, "fscod")? as u8;
         // frmsizecod: 6 bits
-        let frmsizecod = read_bits(es, &mut bit_pos, FRMSIZECOD_BITS, "frmsizecod")? as u8;
-        let bsid = read_bits(es, &mut bit_pos, BSID_BITS, "bsid")? as u8;
+        let frmsizecod = read_bits(es, &mut bit_pos, 6, "frmsizecod")? as u8;
+        let bsid = read_bits(es, &mut bit_pos, 5, "bsid")? as u8;
         // bsmod: 3 bits
         let bsmod = read_bits(es, &mut bit_pos, BSMOD_BITS, "bsmod")? as u8;
         // acmod: 3 bits
-        let acmod = read_bits(es, &mut bit_pos, ACMOD_BITS, "acmod")? as u8;
+        let acmod = read_bits(es, &mut bit_pos, 3, "acmod")? as u8;
         let mut levels = Ac3Levels::default();
         if (acmod & ACMOD_CENTRE_BIT) != 0 && acmod != ACMOD_CENTRE_BIT {
-            levels.cmixlev = Some(read_bits(es, &mut bit_pos, CMIXLEV_BITS, "cmixlev")? as u8);
+            levels.cmixlev = Some(read_bits(es, &mut bit_pos, 2, "cmixlev")? as u8);
         }
         if (acmod & ACMOD_SURROUND_BIT) != 0 {
-            levels.surmixlev =
-                Some(read_bits(es, &mut bit_pos, SURMIXLEV_BITS, "surmixlev")? as u8);
+            levels.surmixlev = Some(read_bits(es, &mut bit_pos, 2, "surmixlev")? as u8);
         }
         if acmod == ACMOD_2_0 {
-            levels.dsurmod = Some(read_bits(es, &mut bit_pos, DSURMOD_BITS, "dsurmod")? as u8);
+            levels.dsurmod = Some(read_bits(es, &mut bit_pos, 2, "dsurmod")? as u8);
         }
         // lfeon: 1 bit
         let lfeon = read_bits(es, &mut bit_pos, 1, "lfeon")? != 0;
@@ -744,17 +695,17 @@ impl Ec3SyncframeInfo {
         // syncword: 16 bits
         bit_pos += AC3_SYNCWORD_BITS;
         // strmtyp: 2 bits
-        let strmtyp = read_bits(es, &mut bit_pos, STRMTYP_BITS, "strmtyp")? as u8;
+        let strmtyp = read_bits(es, &mut bit_pos, 2, "strmtyp")? as u8;
         // substreamid: 3 bits
-        let substreamid = read_bits(es, &mut bit_pos, SUBSTREAMID_BITS, "substreamid")? as u8;
+        let substreamid = read_bits(es, &mut bit_pos, 3, "substreamid")? as u8;
         // frmsiz: 11 bits
-        let frmsiz = read_bits(es, &mut bit_pos, FRMSIZ_BITS, "frmsiz")? as u16;
+        let frmsiz = read_bits(es, &mut bit_pos, 11, "frmsiz")? as u16;
         // fscod: 2 bits
-        let fscod = read_bits(es, &mut bit_pos, FSCOD_BITS, "fscod")? as u8;
+        let fscod = read_bits(es, &mut bit_pos, 2, "fscod")? as u8;
 
         let (sample_rate, sample_rate_khz, numblks) = if fscod == EAC3_FSCOD_REDUCED_RATE {
             // sr_code2: 2 bits (half-rate mode)
-            let sr_code2 = read_bits(es, &mut bit_pos, SR_CODE2_BITS, "sr_code2")? as u8;
+            let sr_code2 = read_bits(es, &mut bit_pos, 2, "sr_code2")? as u8;
             // numblkscod not present; default 6 blocks
             let sr = eac3_half_sample_rate(sr_code2);
             (
@@ -764,17 +715,17 @@ impl Ec3SyncframeInfo {
             )
         } else {
             // numblkscod: 2 bits
-            let numblkscod = read_bits(es, &mut bit_pos, NUMBLKSCOD_BITS, "numblkscod")? as u8;
+            let numblkscod = read_bits(es, &mut bit_pos, 2, "numblkscod")? as u8;
             let nb = eac3_num_blocks(numblkscod);
             let sr = ac3_sample_rate(fscod);
             (sr, ac3_sample_rate_khz(fscod), nb)
         };
         // acmod: 3 bits
-        let acmod = read_bits(es, &mut bit_pos, ACMOD_BITS, "acmod")? as u8;
+        let acmod = read_bits(es, &mut bit_pos, 3, "acmod")? as u8;
         // lfeon: 1 bit
         let lfeon = read_bits(es, &mut bit_pos, 1, "lfeon")? != 0;
         // bsid: 5 bits
-        let bsid = read_bits(es, &mut bit_pos, BSID_BITS, "bsid")? as u8;
+        let bsid = read_bits(es, &mut bit_pos, 5, "bsid")? as u8;
         // The rest of `bsi()` (§E.1.2.2): skip to the fields that feed dec3 —
         // a dependent substream's custom channel map (`chanmap`, E.1.3.1.7/.8)
         // and the informational-metadata `bsmod` (E.1.3.1.x).
@@ -1234,7 +1185,7 @@ fn parse_eac3_bsi_tail(
     let mixmdate = read_bits(es, bit_pos, 1, "mixmdate")? != 0;
     if mixmdate {
         if acmod > ACMOD_2_0 {
-            let dmixmod = read_bits(es, bit_pos, DMIXMOD_BITS, "dmixmod")? as u8;
+            let dmixmod = read_bits(es, bit_pos, 2, "dmixmod")? as u8;
             levels.downmix.mode = Some(DownmixMode::from_wire(dmixmod));
         }
         if (acmod & ACMOD_CENTRE_BIT) != 0 && acmod > ACMOD_2_0 {
@@ -1252,7 +1203,7 @@ fn parse_eac3_bsi_tail(
         if lfeon {
             let lfemixlevcode = read_bits(es, bit_pos, 1, "lfemixlevcode")? != 0;
             if lfemixlevcode {
-                let _lfemixlevcod = read_bits(es, bit_pos, LFEMIXLEVCOD_BITS, "lfemixlevcod")?;
+                let _lfemixlevcod = read_bits(es, bit_pos, 5, "lfemixlevcod")?;
             }
         }
         // §E.1.2.2 gates this block on `strmtyp == 0x0` specifically, not on
@@ -1262,19 +1213,19 @@ fn parse_eac3_bsi_tail(
         if strmtyp == EAC3_STRMTYP_INDEPENDENT {
             let pgmscle = read_bits(es, bit_pos, 1, "pgmscle")? != 0;
             if pgmscle {
-                let _pgmscl = read_bits(es, bit_pos, PGMSCL_BITS, "pgmscl")?;
+                let _pgmscl = read_bits(es, bit_pos, 6, "pgmscl")?;
             }
             if acmod == ACMOD_DUAL_MONO {
                 let pgmscl2e = read_bits(es, bit_pos, 1, "pgmscl2e")? != 0;
                 if pgmscl2e {
-                    let _pgmscl2 = read_bits(es, bit_pos, PGMSCL_BITS, "pgmscl2")?;
+                    let _pgmscl2 = read_bits(es, bit_pos, 6, "pgmscl2")?;
                 }
             }
             let extpgmscle = read_bits(es, bit_pos, 1, "extpgmscle")? != 0;
             if extpgmscle {
-                let _extpgmscl = read_bits(es, bit_pos, PGMSCL_BITS, "extpgmscl")?;
+                let _extpgmscl = read_bits(es, bit_pos, 6, "extpgmscl")?;
             }
-            let mixdef = read_bits(es, bit_pos, MIXDEF_BITS, "mixdef")? as u8;
+            let mixdef = read_bits(es, bit_pos, 2, "mixdef")? as u8;
             match mixdef {
                 0x1 => {
                     let _premixcmpsel = read_bits(es, bit_pos, 1, "premixcmpsel")?;
@@ -1282,27 +1233,25 @@ fn parse_eac3_bsi_tail(
                     let _premixcmpscl = read_bits(es, bit_pos, MIX_LEVEL_BITS, "premixcmpscl")?;
                 }
                 0x2 => {
-                    let _mixdata = read_bits(es, bit_pos, MIXDATA_BITS, "mixdata")?;
+                    let _mixdata = read_bits(es, bit_pos, 12, "mixdata")?;
                 }
                 0x3 => {
-                    let mixdeflen = read_bits(es, bit_pos, MIXDEFLEN_BITS, "mixdeflen")? as usize;
+                    let mixdeflen = read_bits(es, bit_pos, 5, "mixdeflen")? as usize;
                     let mixdata2e = read_bits(es, bit_pos, 1, "mixdata2e")? != 0;
                     if mixdata2e {
                         skip_eac3_mixdata2(es, bit_pos)?;
                     }
                     let mixdata3e = read_bits(es, bit_pos, 1, "mixdata3e")? != 0;
                     if mixdata3e {
-                        let _spchdat = read_bits(es, bit_pos, SPCHDAT_BITS, "spchdat")?;
+                        let _spchdat = read_bits(es, bit_pos, 5, "spchdat")?;
                         let addspchdate = read_bits(es, bit_pos, 1, "addspchdate")? != 0;
                         if addspchdate {
-                            let _spchdat1 = read_bits(es, bit_pos, SPCHDAT_BITS, "spchdat1")?;
-                            let _spchan1att =
-                                read_bits(es, bit_pos, SPCHAN1ATT_BITS, "spchan1att")?;
+                            let _spchdat1 = read_bits(es, bit_pos, 5, "spchdat1")?;
+                            let _spchan1att = read_bits(es, bit_pos, 2, "spchan1att")?;
                             let addspchdat1e = read_bits(es, bit_pos, 1, "addspchdat1e")? != 0;
                             if addspchdat1e {
-                                let _spchdat2 = read_bits(es, bit_pos, SPCHDAT_BITS, "spchdat2")?;
-                                let _spchan2att =
-                                    read_bits(es, bit_pos, SPCHAN2ATT_BITS, "spchan2att")?;
+                                let _spchdat2 = read_bits(es, bit_pos, 5, "spchdat2")?;
+                                let _spchan2att = read_bits(es, bit_pos, 3, "spchan2att")?;
                             }
                         }
                     }
@@ -1326,14 +1275,14 @@ fn parse_eac3_bsi_tail(
             if acmod < ACMOD_2_0 {
                 let paninfoe = read_bits(es, bit_pos, 1, "paninfoe")? != 0;
                 if paninfoe {
-                    let _panmean = read_bits(es, bit_pos, PANMEAN_BITS, "panmean")?;
-                    let _paninfo = read_bits(es, bit_pos, PANINFO_BITS, "paninfo")?;
+                    let _panmean = read_bits(es, bit_pos, 8, "panmean")?;
+                    let _paninfo = read_bits(es, bit_pos, 6, "paninfo")?;
                 }
                 if acmod == ACMOD_DUAL_MONO {
                     let paninfo2e = read_bits(es, bit_pos, 1, "paninfo2e")? != 0;
                     if paninfo2e {
-                        let _panmean2 = read_bits(es, bit_pos, PANMEAN_BITS, "panmean2")?;
-                        let _paninfo2 = read_bits(es, bit_pos, PANINFO_BITS, "paninfo2")?;
+                        let _panmean2 = read_bits(es, bit_pos, 8, "panmean2")?;
+                        let _paninfo2 = read_bits(es, bit_pos, 6, "paninfo2")?;
                     }
                 }
             }
@@ -1341,14 +1290,12 @@ fn parse_eac3_bsi_tail(
             if frmmixcfginfoe {
                 if numblks == 1 {
                     // `numblkscod == 0x0` → a single 5-bit `blkmixcfginfo[0]`.
-                    let _blkmixcfginfo =
-                        read_bits(es, bit_pos, BLKMIXCFGINFO_BITS, "blkmixcfginfo")?;
+                    let _blkmixcfginfo = read_bits(es, bit_pos, 5, "blkmixcfginfo")?;
                 } else {
                     for _ in 0..numblks {
                         let blkmixcfginfoe = read_bits(es, bit_pos, 1, "blkmixcfginfoe")? != 0;
                         if blkmixcfginfoe {
-                            let _blkmixcfginfo =
-                                read_bits(es, bit_pos, BLKMIXCFGINFO_BITS, "blkmixcfginfo")?;
+                            let _blkmixcfginfo = read_bits(es, bit_pos, 5, "blkmixcfginfo")?;
                         }
                     }
                 }
@@ -1364,7 +1311,7 @@ fn parse_eac3_bsi_tail(
     };
     if infomdate && acmod == ACMOD_2_0 {
         let mut dsurmod_pos = *bit_pos + COPYRIGHTB_ORIGBS_BITS;
-        levels.dsurmod = read_bits(es, &mut dsurmod_pos, DSURMOD_BITS, "dsurmod")
+        levels.dsurmod = read_bits(es, &mut dsurmod_pos, 2, "dsurmod")
             .ok()
             .map(|v| v as u8);
     }
@@ -1419,7 +1366,7 @@ fn read_alternate_downmix(
     acmod: u8,
     downmix: &mut Downmix,
 ) -> Result<()> {
-    let dmixmod = read_bits(es, bit_pos, DMIXMOD_BITS, "dmixmod")? as u8;
+    let dmixmod = read_bits(es, bit_pos, 2, "dmixmod")? as u8;
     let ltrtcmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtcmixlev")? as u8;
     let ltrtsurmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "ltrtsurmixlev")? as u8;
     let lorocmixlev = read_bits(es, bit_pos, MIX_LEVEL_BITS, "lorocmixlev")? as u8;

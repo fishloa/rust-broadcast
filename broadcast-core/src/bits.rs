@@ -29,10 +29,8 @@ use alloc::vec::Vec;
 
 use crate::error::{BufferTooShort, FieldOverflow, InvalidValue, OutputBufferTooSmall, WireError};
 
-/// Bits in one byte: the unit every `BufferTooShort` count is expressed in.
-const BITS_PER_BYTE: usize = 8;
 /// Index of the most-significant bit within a byte (MSB-first order).
-const BYTE_MSB_INDEX: usize = BITS_PER_BYTE - 1;
+const BYTE_MSB_INDEX: usize = 8 - 1;
 /// The `what` of a bit-position failure ([`BitReader::starting_at`],
 /// [`BitWriter::starting_at`]).
 const START_POSITION: &str = "bit start position";
@@ -115,7 +113,7 @@ const fn shortfall_bytes(needed_bits: usize, remaining_bits: usize) -> (usize, u
     } else {
         (remaining_bits, needed_bits)
     };
-    (more.div_ceil(BITS_PER_BYTE), less / BITS_PER_BYTE)
+    (more.div_ceil(8), less / 8)
 }
 
 /// A read of `needed_bits` with `remaining_bits` left.
@@ -151,7 +149,7 @@ const fn too_many_bits(what: &'static str, requested: u32) -> BitError {
 /// names the absolute size a read would fit in rather than the shortfall.
 #[must_use]
 pub const fn bytes_needed(bit_pos: usize, n: usize) -> usize {
-    bit_pos.saturating_add(n).div_ceil(BITS_PER_BYTE)
+    bit_pos.saturating_add(n).div_ceil(8)
 }
 
 /// Reads fields MSB-first from a borrowed byte slice.
@@ -182,7 +180,7 @@ impl<'a> BitReader<'a> {
     /// Total bits in the backing buffer.
     #[must_use]
     pub fn total_bits(&self) -> usize {
-        self.data.len() * BITS_PER_BYTE
+        self.data.len() * 8
     }
 
     /// Bits already consumed.
@@ -200,7 +198,7 @@ impl<'a> BitReader<'a> {
     /// `true` if the cursor sits on a byte boundary.
     #[must_use]
     pub fn is_byte_aligned(&self) -> bool {
-        self.bit_pos.is_multiple_of(BITS_PER_BYTE)
+        self.bit_pos.is_multiple_of(8)
     }
 
     /// Read `n` bits (`0..=64`) MSB-first into the low bits of a `u64`.
@@ -225,10 +223,10 @@ impl<'a> BitReader<'a> {
         let mut value: u64 = 0;
         let mut left = need;
         while left > 0 {
-            let byte = self.data[self.bit_pos / BITS_PER_BYTE];
-            let available = BITS_PER_BYTE - (self.bit_pos % BITS_PER_BYTE);
+            let byte = self.data[self.bit_pos / 8];
+            let available = 8 - (self.bit_pos % 8);
             let take = left.min(available);
-            let bits = (byte >> (available - take)) & (u8::MAX >> (BITS_PER_BYTE - take));
+            let bits = (byte >> (available - take)) & (u8::MAX >> (8 - take));
             value = (value << take) | u64::from(bits);
             self.bit_pos += take;
             left -= take;
@@ -262,9 +260,9 @@ impl<'a> BitReader<'a> {
 
     /// Advance to the next byte boundary (no-op if already aligned).
     pub fn align_to_byte(&mut self) {
-        let rem = self.bit_pos % BITS_PER_BYTE;
+        let rem = self.bit_pos % 8;
         if rem != 0 {
-            self.bit_pos += BITS_PER_BYTE - rem;
+            self.bit_pos += 8 - rem;
         }
     }
 }
@@ -290,7 +288,7 @@ impl<'a> BitWriter<'a> {
     /// # Errors
     /// [`BitError::OutputBufferTooSmall`] if `bit_pos` is past the end of `data`.
     pub fn starting_at(data: &'a mut [u8], bit_pos: usize) -> Result<Self, BitError> {
-        let capacity = data.len() * BITS_PER_BYTE;
+        let capacity = data.len() * 8;
         if bit_pos > capacity {
             return Err(BitError::OutputBufferTooSmall(write_short(
                 START_POSITION,
@@ -304,7 +302,7 @@ impl<'a> BitWriter<'a> {
     /// Total bits the backing buffer can hold.
     #[must_use]
     pub fn capacity_bits(&self) -> usize {
-        self.data.len() * BITS_PER_BYTE
+        self.data.len() * 8
     }
 
     /// Bits written so far.
@@ -316,7 +314,7 @@ impl<'a> BitWriter<'a> {
     /// `true` if the cursor sits on a byte boundary.
     #[must_use]
     pub fn is_byte_aligned(&self) -> bool {
-        self.bit_pos.is_multiple_of(BITS_PER_BYTE)
+        self.bit_pos.is_multiple_of(8)
     }
 
     /// Write the low `n` bits (`0..=64`) of `value`, MSB-first.
@@ -351,8 +349,8 @@ impl<'a> BitWriter<'a> {
         }
         for i in (0..n).rev() {
             let bit = ((value >> i) & 1) as u8;
-            let byte_idx = self.bit_pos / BITS_PER_BYTE;
-            let bit_index = BYTE_MSB_INDEX - (self.bit_pos % BITS_PER_BYTE);
+            let byte_idx = self.bit_pos / 8;
+            let bit_index = BYTE_MSB_INDEX - (self.bit_pos % 8);
             if bit == 1 {
                 self.data[byte_idx] |= 1 << bit_index;
             } else {
@@ -395,9 +393,9 @@ impl<'a> BitWriter<'a> {
     /// # Errors
     /// [`BitError::OutputBufferTooSmall`] if the buffer cannot hold the padding.
     pub fn align_to_byte(&mut self) -> Result<(), BitError> {
-        let rem = self.bit_pos % BITS_PER_BYTE;
+        let rem = self.bit_pos % 8;
         if rem != 0 {
-            self.write_bits(0, (BITS_PER_BYTE - rem) as u32, ALIGN_PADDING)?;
+            self.write_bits(0, (8 - rem) as u32, ALIGN_PADDING)?;
         }
         Ok(())
     }
@@ -431,7 +429,7 @@ impl BitBuf {
     /// `true` if the cursor sits on a byte boundary.
     #[must_use]
     pub fn is_byte_aligned(&self) -> bool {
-        self.bit_len.is_multiple_of(BITS_PER_BYTE)
+        self.bit_len.is_multiple_of(8)
     }
 
     /// Append the low `n` bits (`0..=64`) of `value`, MSB-first.
@@ -443,7 +441,7 @@ impl BitBuf {
         if n > MAX_FIELD_BITS {
             return Err(too_many_bits(what, n));
         }
-        let grown = (self.bit_len + n as usize).div_ceil(BITS_PER_BYTE);
+        let grown = (self.bit_len + n as usize).div_ceil(8);
         let previous = self.data.len();
         self.data.resize(grown, 0);
         let written = BitWriter::starting_at(&mut self.data, self.bit_len)
@@ -469,7 +467,7 @@ impl BitBuf {
         E: From<FieldOverflow> + From<OutputBufferTooSmall>,
     {
         let value = crate::len::fit_bits(value, n, field)?;
-        let grown = (self.bit_len + n as usize).div_ceil(BITS_PER_BYTE);
+        let grown = (self.bit_len + n as usize).div_ceil(8);
         let previous = self.data.len();
         self.data.resize(grown, 0);
         let mut writer = BitWriter {
@@ -494,7 +492,7 @@ impl BitBuf {
 
     /// Pad with zero bits up to the next byte boundary (no-op if aligned).
     pub fn align_to_byte(&mut self) {
-        self.bit_len = self.data.len() * BITS_PER_BYTE;
+        self.bit_len = self.data.len() * 8;
     }
 
     /// Append whole bytes at a byte boundary.
@@ -506,12 +504,12 @@ impl BitBuf {
         if !self.is_byte_aligned() {
             return Err(BitError::InvalidValue(InvalidValue::new(
                 what,
-                (BITS_PER_BYTE - self.bit_len % BITS_PER_BYTE) as u64,
+                (8 - self.bit_len % 8) as u64,
                 "whole bytes written off a byte boundary",
             )));
         }
         self.data.extend_from_slice(bytes);
-        self.bit_len += bytes.len() * BITS_PER_BYTE;
+        self.bit_len += bytes.len() * 8;
         Ok(())
     }
 

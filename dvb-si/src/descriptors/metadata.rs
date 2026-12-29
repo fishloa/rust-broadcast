@@ -35,8 +35,6 @@ const DECODER_CONFIG_FLAGS_RAW_MASK: u8 = 0xE0;
 const DECODER_CONFIG_FLAGS_MASK: u8 = 0x07;
 /// Shift of `decoder_config_flags` in the flags byte.
 const DECODER_CONFIG_FLAGS_SHIFT: u8 = 5;
-/// Shift of the high byte of `metadata_application_format`.
-const HIGH_BYTE_SHIFT: u32 = 8;
 /// Default of the 4-bit `reserved` tail of the flags byte (H.222.0 Table
 /// 2-89): clause 2.1 "reserved" = `1` (all editions 2006-08/2023, audit §5; no
 /// fixture carries the descriptor).
@@ -400,7 +398,7 @@ impl Serialize for MetadataDescriptor<'_> {
         need_out(buf, len, "MetadataDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
 
-        buf[HEADER_LEN] = (self.metadata_application_format >> HIGH_BYTE_SHIFT) as u8;
+        buf[HEADER_LEN] = (self.metadata_application_format >> 8) as u8;
         buf[HEADER_LEN + 1] = self.metadata_application_format as u8;
         let mut pos = HEADER_LEN + METADATA_APPLICATION_FORMAT_LEN;
 

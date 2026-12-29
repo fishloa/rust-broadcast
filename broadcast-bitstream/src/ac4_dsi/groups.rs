@@ -11,16 +11,6 @@ use alloc::vec::Vec;
 
 /// Widths of §E.11.1.
 const FLAG_BITS: u32 = 1;
-const N_SUBSTREAMS_BITS: u32 = 8;
-const DSI_SF_MULTIPLIER_BITS: u32 = 2;
-const BITRATE_INDICATOR_BITS: u32 = 5;
-const RESERVED_BITS: u32 = 6;
-/// Byte width of a `language_tag_bytes` entry / `language_tag_bytes` byte.
-const LANGUAGE_TAG_BYTE_BITS: u32 = 8;
-const CHANNEL_GROUP_BITS: u32 = 18;
-const N_DMX_BITS: u32 = 4;
-const N_UMX_BITS: u32 = 6;
-const CONTENT_CLASSIFIER_BITS: u32 = 3;
 const LANGUAGE_TAG_BYTES_BITS: u32 = 6;
 /// `n_language_tag_bytes` is a 6-bit field: at most `(1 << 6) - 1` bytes.
 const LANGUAGE_TAG_RANGE_BASE: usize = 1;
@@ -116,7 +106,7 @@ impl Ac4SubstreamGroupDsi {
         let b_substreams_present = r.flag("b_substreams_present")?;
         let b_hsf_ext = r.flag("b_hsf_ext")?;
         let b_channel_coded = r.flag("b_channel_coded")?;
-        let n_substreams = r.u8(N_SUBSTREAMS_BITS, "n_substreams")?;
+        let n_substreams = r.u8(8, "n_substreams")?;
         let mut substreams = Vec::with_capacity(usize::from(n_substreams));
         for _ in 0..n_substreams {
             substreams.push(Ac4SubstreamDsi::parse(r, b_channel_coded)?);
@@ -134,11 +124,7 @@ impl Ac4SubstreamGroupDsi {
         w.write_bool(self.b_substreams_present, "b_substreams_present")?;
         w.write_bool(self.b_hsf_ext, "b_hsf_ext")?;
         w.write_bool(self.b_channel_coded, "b_channel_coded")?;
-        w.write_bits(
-            u64::from(self.n_substreams),
-            N_SUBSTREAMS_BITS,
-            "n_substreams",
-        )?;
+        w.write_bits(u64::from(self.n_substreams), 8, "n_substreams")?;
         for s in &self.substreams {
             s.write(w, self.b_channel_coded)?;
         }
@@ -178,16 +164,15 @@ impl Ac4SubstreamDsi {
     }
 
     fn parse(r: &mut Reader<'_>, b_channel_coded: bool) -> Result<Self> {
-        let sf_multiplier =
-            Ac4DsiSfMultiplier::from_raw(r.u8(DSI_SF_MULTIPLIER_BITS, "dsi_sf_multiplier")?);
+        let sf_multiplier = Ac4DsiSfMultiplier::from_raw(r.u8(2, "dsi_sf_multiplier")?);
         let bitrate_indicator = if r.flag("b_substream_bitrate_indicator")? {
-            Some(r.u8(BITRATE_INDICATOR_BITS, "substream_bitrate_indicator")?)
+            Some(r.u8(5, "substream_bitrate_indicator")?)
         } else {
             None
         };
         let (channel, objects) = if b_channel_coded {
-            let _reserved = r.bits(RESERVED_BITS, "reserved_zero")?;
-            let channel_groups_raw = r.bits(CHANNEL_GROUP_BITS, "dsi_substream_channel_groups")?;
+            let _reserved = r.bits(6, "reserved_zero")?;
+            let channel_groups_raw = r.bits(18, "dsi_substream_channel_groups")?;
             let channel_groups = u32::try_from(channel_groups_raw)
                 .map_err(|_| super::overflow("dsi_substream_channel_groups", channel_groups_raw))?;
             (Some(Ac4SubstreamChannelDsi { channel_groups }), None)
@@ -198,9 +183,9 @@ impl Ac4SubstreamDsi {
                 let n_dmx = if b_static_dmx {
                     None
                 } else {
-                    Some(r.u8(N_DMX_BITS, "n_dmx_objects_minus1")?)
+                    Some(r.u8(4, "n_dmx_objects_minus1")?)
                 };
-                let n_umx = Some(r.u8(N_UMX_BITS, "n_umx_objects_minus1")?);
+                let n_umx = Some(r.u8(6, "n_umx_objects_minus1")?);
                 (Some(b_static_dmx), n_dmx, n_umx)
             } else {
                 (None, None, None)
@@ -233,19 +218,11 @@ impl Ac4SubstreamDsi {
     }
 
     fn write(&self, w: &mut Writer, b_channel_coded: bool) -> Result<()> {
-        w.write_bits(
-            u64::from(self.sf_multiplier.raw()),
-            DSI_SF_MULTIPLIER_BITS,
-            "dsi_sf_multiplier",
-        )?;
+        w.write_bits(u64::from(self.sf_multiplier.raw()), 2, "dsi_sf_multiplier")?;
         match self.bitrate_indicator {
             Some(v) => {
                 w.write_bool(true, "b_substream_bitrate_indicator")?;
-                w.write_bits(
-                    u64::from(v),
-                    BITRATE_INDICATOR_BITS,
-                    "substream_bitrate_indicator",
-                )?;
+                w.write_bits(u64::from(v), 5, "substream_bitrate_indicator")?;
             }
             None => w.write_bool(false, "b_substream_bitrate_indicator")?,
         }
@@ -253,10 +230,10 @@ impl Ac4SubstreamDsi {
             let channel = self.channel.as_ref().ok_or(Error::InvalidInput(
                 "ac4_substream_group_dsi: b_channel_coded set without channel fields",
             ))?;
-            w.write_bits(0, RESERVED_BITS, "reserved_zero")?;
+            w.write_bits(0, 6, "reserved_zero")?;
             w.write_bits(
                 u64::from(channel.channel_groups),
-                CHANNEL_GROUP_BITS,
+                18,
                 "dsi_substream_channel_groups",
             )?;
         } else {
@@ -273,12 +250,12 @@ impl Ac4SubstreamDsi {
                     let n = objects.n_dmx_objects_minus1.ok_or(Error::InvalidInput(
                         "substream DSI: missing n_dmx_objects_minus1",
                     ))?;
-                    w.write_bits(u64::from(n), N_DMX_BITS, "n_dmx_objects_minus1")?;
+                    w.write_bits(u64::from(n), 4, "n_dmx_objects_minus1")?;
                 }
                 let n = objects.n_umx_objects_minus1.ok_or(Error::InvalidInput(
                     "substream DSI: missing n_umx_objects_minus1",
                 ))?;
-                w.write_bits(u64::from(n), N_UMX_BITS, "n_umx_objects_minus1")?;
+                w.write_bits(u64::from(n), 6, "n_umx_objects_minus1")?;
             }
             w.write_bool(objects.b_bed_objects, "b_substream_contains_bed_objects")?;
             w.write_bool(
@@ -365,12 +342,12 @@ fn parse_content_type(r: &mut Reader<'_>) -> Result<Option<Ac4SubstreamContentTy
     if !r.flag("b_content_type")? {
         return Ok(None);
     }
-    let content_classifier = r.u8(CONTENT_CLASSIFIER_BITS, "content_classifier")?;
+    let content_classifier = r.u8(3, "content_classifier")?;
     let mut language_tag = Vec::new();
     if r.flag("b_language_indicator")? {
         let n = usize::from(r.u8(LANGUAGE_TAG_BYTES_BITS, "n_language_tag_bytes")?);
         for _ in 0..n {
-            language_tag.push(r.u8(LANGUAGE_TAG_BYTE_BITS, "language_tag_bytes")?);
+            language_tag.push(r.u8(8, "language_tag_bytes")?);
         }
     }
     Ok(Some(Ac4SubstreamContentTypeDsi {
@@ -386,7 +363,7 @@ fn write_content_type(w: &mut Writer, section: Option<&Ac4SubstreamContentTypeDs
     w.write_bool(true, "b_content_type")?;
     w.write_bits(
         u64::from(section.content_classifier),
-        CONTENT_CLASSIFIER_BITS,
+        3,
         "content_classifier",
     )?;
     if section.language_tag.is_empty() {
@@ -406,7 +383,7 @@ fn write_content_type(w: &mut Writer, section: Option<&Ac4SubstreamContentTypeDs
         "n_language_tag_bytes",
     )?;
     for &b in &section.language_tag {
-        w.write_bits(u64::from(b), LANGUAGE_TAG_BYTE_BITS, "language_tag_bytes")?;
+        w.write_bits(u64::from(b), 8, "language_tag_bytes")?;
     }
     Ok(())
 }

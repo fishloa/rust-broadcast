@@ -86,8 +86,6 @@ const FRAME_RATE_CODES: usize = 8;
 /// `frame_rate_code` is `u(4)` (§6.2.2.1).
 const FRAME_RATE_CODE_BITS: usize = 4;
 
-/// The 12-bit base size (`horizontal_size_value` / `vertical_size_value`).
-const SIZE_VALUE_BITS: usize = 12;
 /// `chroma_format` 1: 4:2:0 (Table 6-5).
 const CHROMA_FORMAT_420: u8 = 1;
 /// `chroma_format` 2: 4:2:2 (Table 6-5).
@@ -132,14 +130,8 @@ const FRAME_RATE_EXTENSION_D_BITS: usize = 5;
 /// The 2-bit size extension (`horizontal_size_extension` /
 /// `vertical_size_extension`) shifts the base by this many bits.
 const SIZE_EXTENSION_SHIFT: u32 = 12;
-/// The size extension value is `u(2)`.
-const SIZE_EXTENSION_BITS: usize = 2;
-/// `aspect_ratio_information` is `u(4)`.
-const ASPECT_BITS: usize = 4;
 /// `extension_start_code_identifier` is `u(4)`.
 const EXTENSION_ID_BITS: usize = 4;
-/// `video_format` is `u(3)`.
-const VIDEO_FORMAT_BITS: usize = 3;
 /// `display_horizontal_size` / `display_vertical_size` are `u(14)`.
 const DISPLAY_SIZE_BITS: usize = 14;
 /// `chroma_format` is `u(2)` (§6.3.3).
@@ -517,11 +509,11 @@ fn section_body(data: &[u8], start: usize) -> &[u8] {
 /// Parse a `sequence_header()` body (the bytes after `0x000001B3`).
 fn parse_sequence_header_body(body: &[u8]) -> Result<(u32, u32, u8, u8)> {
     let mut r = BitReader::from_rbsp(body, "MPEG-2 sequence_header")?;
-    let width = r.read_bits(SIZE_VALUE_BITS, "horizontal_size_value")?;
-    let height = r.read_bits(SIZE_VALUE_BITS, "vertical_size_value")?;
+    let width = r.read_bits(12, "horizontal_size_value")?;
+    let height = r.read_bits(12, "vertical_size_value")?;
     check_size_value("horizontal_size_value", width)?;
     check_size_value("vertical_size_value", height)?;
-    let aspect = r.read_bits(ASPECT_BITS, "aspect_ratio_information")?;
+    let aspect = r.read_bits(4, "aspect_ratio_information")?;
     let frame_rate = r.read_bits(FRAME_RATE_CODE_BITS, "frame_rate_code")?;
     Ok((
         u32::try_from(width).unwrap_or(u32::MAX),
@@ -558,8 +550,8 @@ fn parse_sequence_extension_body(body: &[u8]) -> Result<SequenceExtensionBody> {
     let profile_and_level_indication = r.read_bits(BYTE_BITS, "profile_and_level_indication")?;
     let progressive_sequence = r.read_flag("progressive_sequence")?;
     let chroma_format = r.read_bits(CHROMA_FORMAT_BITS, "chroma_format")?;
-    let hx = r.read_bits(SIZE_EXTENSION_BITS, "horizontal_size_extension")?;
-    let vx = r.read_bits(SIZE_EXTENSION_BITS, "vertical_size_extension")?;
+    let hx = r.read_bits(2, "horizontal_size_extension")?;
+    let vx = r.read_bits(2, "vertical_size_extension")?;
     let frame_rate_extension = (|| -> Result<(u8, u8)> {
         let _ = r.read_bits(BIT_RATE_EXTENSION_BITS, "bit_rate_extension")?;
         let _ = r.read_flag("marker_bit")?;
@@ -588,7 +580,7 @@ fn parse_sequence_display_extension_body(body: &[u8]) -> Result<SequenceDisplayE
         u8::try_from(id).unwrap_or(u8::MAX),
         SEQUENCE_DISPLAY_EXTENSION_ID
     );
-    let video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")?;
+    let video_format = r.read_bits(3, "video_format")?;
     let colour = r.read_flag("colour_description")?;
     let colour_description = if colour {
         let p = r.read_bits(BYTE_BITS, "colour_primaries")?;
@@ -800,8 +792,6 @@ const PICTURE_CODING_TYPE_BITS: usize = 3;
 const VBV_DELAY_BITS: usize = 16;
 /// `f_code[s][t]`, four of them, each `u(4)` (§6.2.3.1).
 const F_CODE_COUNT: usize = 4;
-/// One `f_code` is `u(4)`.
-const F_CODE_BITS: usize = 4;
 /// `intra_dc_precision` is `u(2)` (§6.2.3.1).
 const INTRA_DC_PRECISION_BITS: usize = 2;
 /// `picture_structure` is `u(2)` (§6.2.3.1).
@@ -1045,7 +1035,7 @@ fn parse_picture_coding_extension_body(body: &[u8]) -> Result<PictureCodingExten
     let mut r = BitReader::from_rbsp(body, "MPEG-2 picture_coding_extension")?;
     let _ = r.read_bits(EXTENSION_ID_BITS, "extension_start_code_identifier")?;
     for _ in 0..F_CODE_COUNT {
-        let _ = r.read_bits(F_CODE_BITS, "f_code")?;
+        let _ = r.read_bits(4, "f_code")?;
     }
     let _ = r.read_bits(INTRA_DC_PRECISION_BITS, "intra_dc_precision")?;
     let picture_structure = r.read_bits(PICTURE_STRUCTURE_BITS, "picture_structure")?;

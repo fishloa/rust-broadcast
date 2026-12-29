@@ -54,11 +54,6 @@ const PROGRAM_UUID_BYTES: usize = 16;
 const PRES_BYTES_ESCAPE: u8 = 255;
 /// Field widths of `ac4_dsi_v1()` (§E.6.1 syntax).
 const DSI_VERSION_BITS: u32 = 3;
-const BITSTREAM_VERSION_BITS: u32 = 7;
-const FS_INDEX_BITS: u32 = 1;
-const FRAME_RATE_INDEX_BITS: u32 = 4;
-const N_PRESENTATIONS_BITS: u32 = 9;
-const SHORT_PROGRAM_ID_BITS: u32 = 16;
 const PROGRAM_UUID_BYTE_BITS: u32 = 8;
 
 /// The `ac4_dsi_v1()` record (ETSI TS 103 190-2 V1.3.1 §E.6.1) — the body of
@@ -106,14 +101,14 @@ impl Ac4DsiV1 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes);
         let ac4_dsi_version = r.u8(DSI_VERSION_BITS, "ac4_dsi_version")?;
-        let bitstream_version = r.u8(BITSTREAM_VERSION_BITS, "bitstream_version")?;
-        let fs_index = r.u8(FS_INDEX_BITS, "fs_index")?;
-        let frame_rate_index = r.u8(FRAME_RATE_INDEX_BITS, "frame_rate_index")?;
-        let n_presentations_raw = r.bits(N_PRESENTATIONS_BITS, "n_presentations")?;
+        let bitstream_version = r.u8(7, "bitstream_version")?;
+        let fs_index = r.u8(1, "fs_index")?;
+        let frame_rate_index = r.u8(4, "frame_rate_index")?;
+        let n_presentations_raw = r.bits(9, "n_presentations")?;
         let n_presentations = u16::try_from(n_presentations_raw)
             .map_err(|_| overflow("n_presentations", n_presentations_raw))?;
         let program_id = if bitstream_version > 1 && r.flag("b_program_id")? {
-            let short_program_id = r.u16(SHORT_PROGRAM_ID_BITS, "short_program_id")?;
+            let short_program_id = r.u16(16, "short_program_id")?;
             let uuid = if r.flag("b_uuid")? {
                 Some(r.uuid("program_uuid")?)
             } else {
@@ -152,30 +147,14 @@ impl Ac4DsiV1 {
             DSI_VERSION_BITS,
             "ac4_dsi_version",
         )?;
-        w.write_bits(
-            u64::from(self.bitstream_version),
-            BITSTREAM_VERSION_BITS,
-            "bitstream_version",
-        )?;
-        w.write_bits(u64::from(self.fs_index), FS_INDEX_BITS, "fs_index")?;
-        w.write_bits(
-            u64::from(self.frame_rate_index),
-            FRAME_RATE_INDEX_BITS,
-            "frame_rate_index",
-        )?;
-        w.write_bits(
-            u64::from(self.n_presentations),
-            N_PRESENTATIONS_BITS,
-            "n_presentations",
-        )?;
+        w.write_bits(u64::from(self.bitstream_version), 7, "bitstream_version")?;
+        w.write_bits(u64::from(self.fs_index), 1, "fs_index")?;
+        w.write_bits(u64::from(self.frame_rate_index), 4, "frame_rate_index")?;
+        w.write_bits(u64::from(self.n_presentations), 9, "n_presentations")?;
         if self.bitstream_version > 1 {
             if let Some((short_program_id, uuid)) = &self.program_id {
                 w.write_bool(true, "b_program_id")?;
-                w.write_bits(
-                    u64::from(*short_program_id),
-                    SHORT_PROGRAM_ID_BITS,
-                    "short_program_id",
-                )?;
+                w.write_bits(u64::from(*short_program_id), 16, "short_program_id")?;
                 match uuid {
                     Some(uuid) => {
                         w.write_bool(true, "b_uuid")?;

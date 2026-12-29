@@ -45,8 +45,6 @@ const VIEW_ORDER_MIN_HI_MASK: u8 = 0x0F;
 const VIEW_ORDER_MAX_HI_MASK: u8 = 0x03;
 /// Mask of the low `view_order_index_min` bits in the continuation byte.
 const VIEW_ORDER_MIN_LO_MASK: u8 = 0x3F;
-/// Wire width of `view_order_index_min` / `view_order_index_max`.
-const VIEW_ORDER_INDEX_BITS: u32 = 10;
 /// Shift of the high `view_order_index_min` bits.
 const VIEW_ORDER_MIN_HI_SHIFT: u16 = 6;
 /// Shift of the low `view_order_index_min` bits.
@@ -67,8 +65,6 @@ const TEMPORAL_ID_START_SHIFT: u8 = 5;
 const TEMPORAL_ID_END_SHIFT: u8 = 2;
 /// Mask of a 3-bit `temporal_id`.
 const TEMPORAL_ID_MASK: u8 = 0x07;
-/// Wire width of a `temporal_id` (3 bits).
-const TEMPORAL_ID_BITS: u32 = 3;
 /// `no_sei_nal_unit_present` bit of the temporal/flags byte.
 const NO_SEI_MASK: u8 = 0x02;
 /// `no_prefix_nal_unit_present` bit of the temporal/flags byte.
@@ -213,24 +209,16 @@ impl Serialize for MvcExtensionDescriptor {
         // class).
         let vmin = broadcast_core::len::fit_bits(
             u64::from(self.view_order_index_min),
-            VIEW_ORDER_INDEX_BITS,
+            10,
             "view_order_index_min",
         )? as u16;
         let vmax = broadcast_core::len::fit_bits(
             u64::from(self.view_order_index_max),
-            VIEW_ORDER_INDEX_BITS,
+            10,
             "view_order_index_max",
         )? as u16;
-        broadcast_core::len::fit_bits(
-            u64::from(self.temporal_id_start),
-            TEMPORAL_ID_BITS,
-            "temporal_id_start",
-        )?;
-        broadcast_core::len::fit_bits(
-            u64::from(self.temporal_id_end),
-            TEMPORAL_ID_BITS,
-            "temporal_id_end",
-        )?;
+        broadcast_core::len::fit_bits(u64::from(self.temporal_id_start), 3, "temporal_id_start")?;
+        broadcast_core::len::fit_bits(u64::from(self.temporal_id_end), 3, "temporal_id_end")?;
         buf[HEADER_LEN + VIEW_FLAGS_OFFSET] = ((self.view_association_not_present as u8)
             << VIEW_ASSOCIATION_SHIFT)
             | ((self.base_view_is_left_eyeview as u8) << BASE_VIEW_LEFT_EYE_SHIFT)

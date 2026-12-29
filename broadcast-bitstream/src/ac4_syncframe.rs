@@ -213,9 +213,6 @@ pub fn build_syncframe(raw: &[u8]) -> Result<Vec<u8>> {
 /// `ac4_dsi_version`, `bitstream_version`, `fs_index` and `frame_rate_index`
 /// are the first 15 bits of `ac4_dsi()` — Table E.4.
 const DSI_VERSION_BITS: usize = 3;
-const DSI_BITSTREAM_VERSION_BITS: usize = 7;
-const DSI_FS_INDEX_BITS: usize = 1;
-const DSI_FRAME_RATE_INDEX_BITS: usize = 4;
 /// `fs_index` meaning a 44.1 kHz base sampling frequency (clause 4.3.3.2.5).
 const FS_INDEX_44100: u8 = 0;
 /// `frame_rate_index` 13: the native 2 048-sample frame — Table E.1.
@@ -247,15 +244,9 @@ impl Ac4FrameTiming {
     pub fn from_dsi(dsi: &[u8]) -> Result<Self> {
         let mut pos = 0usize;
         let _ = read_bits(dsi, &mut pos, DSI_VERSION_BITS, "ac4_dsi_version")?;
-        let bitstream_version = read_bits(
-            dsi,
-            &mut pos,
-            DSI_BITSTREAM_VERSION_BITS,
-            "bitstream_version",
-        )? as u8;
-        let fs_index = read_bits(dsi, &mut pos, DSI_FS_INDEX_BITS, "fs_index")? as u8;
-        let frame_rate_index =
-            read_bits(dsi, &mut pos, DSI_FRAME_RATE_INDEX_BITS, "frame_rate_index")? as u8;
+        let bitstream_version = read_bits(dsi, &mut pos, 7, "bitstream_version")? as u8;
+        let fs_index = read_bits(dsi, &mut pos, 1, "fs_index")? as u8;
+        let frame_rate_index = read_bits(dsi, &mut pos, 4, "frame_rate_index")? as u8;
         let (timescale, sample_delta) = timing_row(fs_index, frame_rate_index).ok_or(
             Error::InvalidValue(InvalidValue::new(
                 "frame_rate_index",

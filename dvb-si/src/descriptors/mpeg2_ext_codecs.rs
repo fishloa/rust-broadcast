@@ -23,8 +23,6 @@ pub const MEDIA_SERVICE_RESERVED_BITS: u32 = 1;
 pub const LCEVC_RESERVED_BITS: u32 = 3;
 /// Width of the zero-filled padding field in `LCEVC_video_descriptor`.
 pub const RESERVED_PADDING_BITS: u32 = PAIR_BITS as u32;
-/// Width of a 4-bit field.
-const NIBBLE_BITS: usize = 4;
 /// Width of a 2-bit field.
 pub const PAIR_BITS: usize = 2;
 /// Width of a 3-bit field.
@@ -101,8 +99,8 @@ impl LcevcVideo {
         let mut r = BitReader::new(body, "LcevcVideo");
         Ok(Self {
             lcevc_stream_tag: r.u8(BITS_PER_BYTE)?,
-            profile_idc: r.u8(NIBBLE_BITS)?,
-            level_idc: r.u8(NIBBLE_BITS)?,
+            profile_idc: r.u8(4)?,
+            level_idc: r.u8(4)?,
             sublevel_idc: r.u8(PAIR_BITS)?,
             processed_planes_type_flag: r.flag()?,
             picture_type_bit_flag: r.flag()?,
@@ -110,7 +108,7 @@ impl LcevcVideo {
             reserved: ReservedOnes::from_bits(u64::from(r.u8(TRIPLE_BITS)?)),
             hdr_wcg_idc: HdrWcgIdc::from_u8(r.u8(PAIR_BITS)?),
             reserved_zero_2bit: ReservedZero::from_bits(u64::from(r.u8(PAIR_BITS)?)),
-            video_properties_tag: r.u8(NIBBLE_BITS)?,
+            video_properties_tag: r.u8(4)?,
             trailing: r.rest()?.to_vec(),
         })
     }
@@ -122,8 +120,8 @@ impl LcevcVideo {
             BITS_PER_BYTE,
             "lcevc_stream_tag",
         )?;
-        w.put(u64::from(self.profile_idc), NIBBLE_BITS, "profile_idc")?;
-        w.put(u64::from(self.level_idc), NIBBLE_BITS, "level_idc")?;
+        w.put(u64::from(self.profile_idc), 4, "profile_idc")?;
+        w.put(u64::from(self.level_idc), 4, "level_idc")?;
         w.put(u64::from(self.sublevel_idc), PAIR_BITS, "sublevel_idc")?;
         w.flag(
             self.processed_planes_type_flag,
@@ -144,7 +142,7 @@ impl LcevcVideo {
         )?;
         w.put(
             u64::from(self.video_properties_tag),
-            NIBBLE_BITS,
+            4,
             "video_properties_tag",
         )?;
         w.bytes(&self.trailing)?;

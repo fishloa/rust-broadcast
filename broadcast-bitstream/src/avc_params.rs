@@ -52,20 +52,6 @@ const SCALING_MODULUS: i64 = 256;
 /// Largest `num_ref_frames_in_pic_order_cnt_cycle` (§7.4.2.1).
 const POC_CYCLE_MAX: u32 = 255;
 
-// Field widths of the syntax elements, as their descriptors state.
-const BIT_RATE_SCALE_BITS: usize = 4;
-const CONSTRAINT_SET_FLAGS_BITS: usize = 8;
-const CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const CPB_SIZE_SCALE_BITS: usize = 4;
-const DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const LEVEL_IDC_BITS: usize = 8;
-const NUM_UNITS_IN_TICK_BITS: usize = 32;
-const PROFILE_IDC_BITS: usize = 8;
-const TIME_OFFSET_LENGTH_BITS: usize = 5;
-const TIME_SCALE_BITS: usize = 32;
-const WEIGHTED_BIPRED_IDC_BITS: usize = 2;
-
 /// NAL unit type of an SPS (H.264 Table 7-1).
 const SPS_NAL_TYPE: u8 = 7;
 /// NAL unit type of a PPS (H.264 Table 7-1).
@@ -253,10 +239,9 @@ impl AvcSequenceParameterSet {
     }
 
     fn parse_reader_into(r: &mut BitReader, out: &mut Self, tolerant: bool) -> Result<()> {
-        out.profile_idc = r.read_bits(PROFILE_IDC_BITS, "profile_idc")? as u8;
-        out.constraint_flags =
-            r.read_bits(CONSTRAINT_SET_FLAGS_BITS, "constraint_set_flags")? as u8;
-        out.level_idc = r.read_bits(LEVEL_IDC_BITS, "level_idc")? as u8;
+        out.profile_idc = r.read_bits(8, "profile_idc")? as u8;
+        out.constraint_flags = r.read_bits(8, "constraint_set_flags")? as u8;
+        out.level_idc = r.read_bits(8, "level_idc")? as u8;
         out.seq_parameter_set_id = r.read_ue_u32("seq_parameter_set_id")?;
         out.high_profile = HIGH_PROFILES.contains(&out.profile_idc);
         if out.high_profile {
@@ -609,8 +594,8 @@ impl AvcHrd {
         let cpb_cnt_minus1 = r.read_cpb_cnt_minus1("cpb_cnt_minus1")?;
         let mut out = Self {
             cpb_cnt_minus1,
-            bit_rate_scale: r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8,
-            cpb_size_scale: r.read_bits(CPB_SIZE_SCALE_BITS, "cpb_size_scale")? as u8,
+            bit_rate_scale: r.read_bits(4, "bit_rate_scale")? as u8,
+            cpb_size_scale: r.read_bits(4, "cpb_size_scale")? as u8,
             ..Self::default()
         };
         for _ in 0..=out.cpb_cnt_minus1 {
@@ -620,34 +605,20 @@ impl AvcHrd {
                 cbr_flag: r.read_flag("cbr_flag")?,
             });
         }
-        out.initial_cpb_removal_delay_length_minus1 = r.read_bits(
-            INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-            "initial_cpb_removal_delay_length_minus1",
-        )? as u8;
-        out.cpb_removal_delay_length_minus1 = r.read_bits(
-            CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-            "cpb_removal_delay_length_minus1",
-        )? as u8;
-        out.dpb_output_delay_length_minus1 = r.read_bits(
-            DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS,
-            "dpb_output_delay_length_minus1",
-        )? as u8;
-        out.time_offset_length = r.read_bits(TIME_OFFSET_LENGTH_BITS, "time_offset_length")? as u8;
+        out.initial_cpb_removal_delay_length_minus1 =
+            r.read_bits(5, "initial_cpb_removal_delay_length_minus1")? as u8;
+        out.cpb_removal_delay_length_minus1 =
+            r.read_bits(5, "cpb_removal_delay_length_minus1")? as u8;
+        out.dpb_output_delay_length_minus1 =
+            r.read_bits(5, "dpb_output_delay_length_minus1")? as u8;
+        out.time_offset_length = r.read_bits(5, "time_offset_length")? as u8;
         Ok(out)
     }
 
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.ue(u64::from(self.cpb_cnt_minus1), "cpb_cnt_minus1")?;
-        w.bits(
-            u64::from(self.bit_rate_scale),
-            BIT_RATE_SCALE_BITS as u32,
-            "bit_rate_scale",
-        )?;
-        w.bits(
-            u64::from(self.cpb_size_scale),
-            CPB_SIZE_SCALE_BITS as u32,
-            "cpb_size_scale",
-        )?;
+        w.bits(u64::from(self.bit_rate_scale), 4, "bit_rate_scale")?;
+        w.bits(u64::from(self.cpb_size_scale), 4, "cpb_size_scale")?;
         if self.entries.len() != self.cpb_cnt_minus1 as usize + 1 {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "cpb_cnt_minus1",
@@ -668,24 +639,20 @@ impl AvcHrd {
         }
         w.bits(
             u64::from(self.initial_cpb_removal_delay_length_minus1),
-            INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS as u32,
+            5,
             "initial_cpb_removal_delay_length_minus1",
         )?;
         w.bits(
             u64::from(self.cpb_removal_delay_length_minus1),
-            CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS as u32,
+            5,
             "cpb_removal_delay_length_minus1",
         )?;
         w.bits(
             u64::from(self.dpb_output_delay_length_minus1),
-            DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS as u32,
+            5,
             "dpb_output_delay_length_minus1",
         )?;
-        w.bits(
-            u64::from(self.time_offset_length),
-            TIME_OFFSET_LENGTH_BITS as u32,
-            "time_offset_length",
-        )?;
+        w.bits(u64::from(self.time_offset_length), 5, "time_offset_length")?;
         Ok(())
     }
 }
@@ -756,8 +723,8 @@ impl AvcVui {
             let mut time_scale = 0u32;
             let mut fixed = false;
             if flag {
-                num_units = r.read_bits(NUM_UNITS_IN_TICK_BITS, "num_units_in_tick")? as u32;
-                time_scale = r.read_bits(TIME_SCALE_BITS, "time_scale")? as u32;
+                num_units = r.read_bits(32, "num_units_in_tick")? as u32;
+                time_scale = r.read_bits(32, "time_scale")? as u32;
                 fixed = r.read_flag("fixed_frame_rate_flag")?;
             }
             out.timing_info_present_flag = flag;
@@ -847,16 +814,8 @@ impl AvcVui {
         self.picture.write(w)?;
         w.flag(self.timing_info_present_flag, "timing_info_present_flag")?;
         if self.timing_info_present_flag {
-            w.bits(
-                u64::from(self.num_units_in_tick),
-                NUM_UNITS_IN_TICK_BITS as u32,
-                "num_units_in_tick",
-            )?;
-            w.bits(
-                u64::from(self.time_scale),
-                TIME_SCALE_BITS as u32,
-                "time_scale",
-            )?;
+            w.bits(u64::from(self.num_units_in_tick), 32, "num_units_in_tick")?;
+            w.bits(u64::from(self.time_scale), 32, "time_scale")?;
             w.flag(self.fixed_frame_rate_flag, "fixed_frame_rate_flag")?;
         }
         w.flag(
@@ -1045,8 +1004,7 @@ impl AvcPictureParameterSet {
         out.num_ref_idx_l1_default_active_minus1 =
             r.read_ue_u32("num_ref_idx_l1_default_active_minus1")?;
         out.weighted_pred_flag = r.read_flag("weighted_pred_flag")?;
-        out.weighted_bipred_idc =
-            r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")? as u8;
+        out.weighted_bipred_idc = r.read_bits(2, "weighted_bipred_idc")? as u8;
         out.pic_init_qp_minus26 = r.read_se("pic_init_qp_minus26")?;
         out.pic_init_qs_minus26 = r.read_se("pic_init_qs_minus26")?;
         out.chroma_qp_index_offset = r.read_se("chroma_qp_index_offset")?;
@@ -1184,7 +1142,7 @@ impl AvcPictureParameterSet {
         w.flag(self.weighted_pred_flag, "weighted_pred_flag")?;
         w.bits(
             u64::from(self.weighted_bipred_idc),
-            WEIGHTED_BIPRED_IDC_BITS as u32,
+            2,
             "weighted_bipred_idc",
         )?;
         w.se(self.pic_init_qp_minus26, "pic_init_qp_minus26")?;

@@ -19,9 +19,6 @@ use crate::error::{Error, Result};
 use broadcast_core::len::need_in;
 use broadcast_core::wire::Reader;
 
-/// Bits in one kilobit: converts a stated kbit/s bitrate to bits per second.
-const BITS_PER_KILOBIT: u32 = 1000;
-
 /// The 11-bit `syncword` (all ones) that opens an MPEG audio frame header
 /// (ISO/IEC 11172-3 §2.4.2.3).
 pub const MPEG_AUDIO_SYNCWORD: u16 = 0x07FF;
@@ -215,7 +212,7 @@ impl MpegAudioFrameHeader {
                 "MPEG audio frame header: free-format or forbidden bitrate_index",
             ));
         }
-        let bitrate = bitrate_kbps as usize * BITS_PER_KILOBIT as usize;
+        let bitrate = bitrate_kbps as usize * 1000;
 
         let channels: u16 = if mode == MODE_SINGLE_CHANNEL {
             1

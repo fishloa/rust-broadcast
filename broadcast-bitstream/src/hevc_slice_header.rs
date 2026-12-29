@@ -40,8 +40,6 @@ const SLICE_TYPE_MAX: u64 = 2;
 const PPS_ID_MAX: u64 = 63;
 /// Largest `pps_seq_parameter_set_id` (ITU-T H.265 §7.4.3.3).
 const SPS_ID_MAX: u64 = 15;
-const NUM_EXTRA_SLICE_HEADER_BITS: usize = 3;
-const COLOUR_PLANE_ID_BITS: usize = 2;
 /// Largest `num_ref_idx_lX_active_minus1` (ITU-T H.265 §7.4.7.1).
 const NUM_REF_IDX_MINUS1_MAX: u64 = 14;
 /// Largest `num_long_term_pics`, bounded by the SPS candidate count (ITU-T H.265 §7.4.7.1).
@@ -130,8 +128,7 @@ pub fn decode_hevc_slice_pps(pps_nal: &[u8]) -> Result<HevcSlicePps> {
     }
     let dependent_slice_segments_enabled = r.read_flag("dependent_slice_segments_enabled_flag")?;
     let output_flag_present = r.read_flag("output_flag_present_flag")?;
-    let num_extra_slice_header_bits =
-        r.read_bits(NUM_EXTRA_SLICE_HEADER_BITS, "num_extra_slice_header_bits")? as u8;
+    let num_extra_slice_header_bits = r.read_bits(3, "num_extra_slice_header_bits")? as u8;
     r.read_flag("sign_data_hiding_enabled_flag")?;
     let cabac_init_present = r.read_flag("cabac_init_present_flag")?;
     let l0 = r.read_ue("num_ref_idx_l0_default_active_minus1")?;
@@ -390,7 +387,7 @@ fn independent_part(
         r.read_flag("pic_output_flag")?;
     }
     if sps.separate_colour_plane() {
-        r.read_bits(COLOUR_PLANE_ID_BITS, "colour_plane_id")?;
+        r.read_bits(2, "colour_plane_id")?;
     }
     let mut pic_total_curr = 0usize;
     let mut temporal_mvp = false;

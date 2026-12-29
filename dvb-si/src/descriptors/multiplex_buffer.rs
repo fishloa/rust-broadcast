@@ -9,9 +9,6 @@ use broadcast_core::{Parse, Serialize};
 
 /// Descriptor tag for MultiplexBuffer_descriptor.
 pub const TAG: u8 = 0x23;
-/// `MB_buffer_size` / `TB_leak_rate` are 24-bit uimsbf.
-const MB_BUFFER_BITS: u32 = 24;
-const TB_LEAK_BITS: u32 = 24;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: u8 = 6;
 /// Wire width of one 24-bit field.
@@ -71,16 +68,9 @@ impl Serialize for MultiplexBufferDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "MultiplexBufferDescriptor")?;
-        let mb = broadcast_core::len::fit_bits(
-            u64::from(self.mb_buffer_size),
-            MB_BUFFER_BITS,
-            "MB_buffer_size",
-        )?;
-        let tb = broadcast_core::len::fit_bits(
-            u64::from(self.tb_leak_rate),
-            TB_LEAK_BITS,
-            "TB_leak_rate",
-        )?;
+        let mb =
+            broadcast_core::len::fit_bits(u64::from(self.mb_buffer_size), 24, "MB_buffer_size")?;
+        let tb = broadcast_core::len::fit_bits(u64::from(self.tb_leak_rate), 24, "TB_leak_rate")?;
         buf[0] = TAG;
         buf[1] = BODY_LEN;
         buf[HEADER_LEN..HEADER_LEN + FIELD_LEN].copy_from_slice(&(mb as u32).to_be_bytes()[1..]);

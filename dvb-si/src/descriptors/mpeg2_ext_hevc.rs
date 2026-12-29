@@ -65,8 +65,6 @@ const DWORD_BITS: usize = u32::BITS as usize;
 const RESERVED_BEFORE_LAYERS_READ_BITS: usize = RESERVED_BEFORE_LAYERS_BITS as usize;
 /// Width of a `reserved(4)` run in reader terms.
 const RESERVED_AFTER_FRAME_RATE_IDC_READ_BITS: usize = RESERVED_AFTER_FRAME_RATE_IDC_BITS as usize;
-/// Width of `general_profile_space` (2 bits).
-const PROFILE_SPACE_BITS: usize = 2;
 /// Width of `general_profile_idc` (5 bits).
 const GENERAL_PROFILE_IDC_BITS: usize = 5;
 /// Width of the narrow 6-bit count/reference fields.
@@ -177,7 +175,7 @@ impl ProfileTierLevelInfo {
     fn write(&self, w: &mut BitWriter) -> Result<()> {
         w.put(
             u64::from(self.general_profile_space),
-            PROFILE_SPACE_BITS,
+            2,
             "general_profile_space",
         )?;
         w.flag(self.general_tier_flag, "general_tier_flag")?;

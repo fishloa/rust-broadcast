@@ -10,12 +10,8 @@ use super::bit::{Cursor, Extended, Sink, ensure, inconsistent};
 use crate::error::Result;
 use alloc::vec::Vec;
 
-/// `master_screen_size_ratio_code`.
-const SCREEN_SIZE_RATIO_BITS: u32 = 5;
 /// `add_data_bytes_minus1`: 1 bit, extended by `variable_bits(2)`.
 const ADD_DATA_BYTES_MINUS1: Extended = Extended::new(1, 2);
-/// `trim()`: `warp_mode`, `reserved` and `global_trim_mode`.
-const TRIM_MODE_BITS: u32 = 2;
 /// The `global_trim_mode` that carries a configuration per layout, and how
 /// many there are (`NUM_TRIM_CONFIGS`, §6.3.9.10.4).
 const GLOBAL_TRIM_MODE_CUSTOM: u8 = 0b10;
@@ -24,9 +20,6 @@ const NUM_TRIM_CONFIGS: usize = 9;
 const TRIM_BITS: u32 = 4;
 /// Every downmix gain and mix gain code but `lfe_mixgain`.
 const GAIN_BITS: u32 = 3;
-const LFE_MIXGAIN_BITS: u32 = 5;
-const PREFERRED_DMX_METHOD_BITS: u32 = 2;
-const HP_OPERATION_MODE_BITS: u32 = 3;
 /// The `hp_operation_mode` values with `b_head_track_disable_all`: near, far.
 const HP_MODES_WITH_HEAD_TRACK: [u8; 2] = [0b001, 0b010];
 
@@ -85,7 +78,7 @@ impl Ac4OamdCommonData {
         let master_screen_size_ratio_code = if c.flag("b_default_screen_size_ratio")? {
             None
         } else {
-            Some(c.u8(SCREEN_SIZE_RATIO_BITS, "master_screen_size_ratio_code")?)
+            Some(c.u8(5, "master_screen_size_ratio_code")?)
         };
         Ok(Self {
             master_screen_size_ratio_code,
@@ -100,11 +93,7 @@ impl Ac4OamdCommonData {
             "b_default_screen_size_ratio",
         )?;
         if let Some(code) = self.master_screen_size_ratio_code {
-            w.bits(
-                u64::from(code),
-                SCREEN_SIZE_RATIO_BITS,
-                "master_screen_size_ratio_code",
-            )?;
+            w.bits(u64::from(code), 5, "master_screen_size_ratio_code")?;
         }
         w.flag(
             self.b_bed_object_chan_distribute,
@@ -258,9 +247,9 @@ pub struct Ac4Trim {
 
 impl Ac4Trim {
     fn parse(c: &mut Cursor<'_>) -> Result<Self> {
-        let warp_mode = c.u8(TRIM_MODE_BITS, "warp_mode")?;
-        let reserved = c.u8(TRIM_MODE_BITS, "trim reserved")?;
-        let global_trim_mode = c.u8(TRIM_MODE_BITS, "global_trim_mode")?;
+        let warp_mode = c.u8(2, "warp_mode")?;
+        let reserved = c.u8(2, "trim reserved")?;
+        let global_trim_mode = c.u8(2, "global_trim_mode")?;
         let mut configs = Vec::new();
         if global_trim_mode == GLOBAL_TRIM_MODE_CUSTOM {
             for _ in 0..NUM_TRIM_CONFIGS {
@@ -276,13 +265,9 @@ impl Ac4Trim {
     }
 
     fn write(&self, w: &mut Sink) -> Result<()> {
-        w.bits(u64::from(self.warp_mode), TRIM_MODE_BITS, "warp_mode")?;
-        w.bits(u64::from(self.reserved), TRIM_MODE_BITS, "trim reserved")?;
-        w.bits(
-            u64::from(self.global_trim_mode),
-            TRIM_MODE_BITS,
-            "global_trim_mode",
-        )?;
+        w.bits(u64::from(self.warp_mode), 2, "warp_mode")?;
+        w.bits(u64::from(self.reserved), 2, "trim reserved")?;
+        w.bits(u64::from(self.global_trim_mode), 2, "global_trim_mode")?;
         let expected = if self.global_trim_mode == GLOBAL_TRIM_MODE_CUSTOM {
             NUM_TRIM_CONFIGS
         } else {
@@ -507,10 +492,8 @@ impl Ac4StereoDownmix {
             loro_surround_mixgain,
             ltrt_centre_mixgain: ltrt.map(|(centre, _)| centre),
             ltrt_surround_mixgain: ltrt.map(|(_, surround)| surround),
-            lfe_mixgain: optional(c, "b_lfe_mixinfo", |c| {
-                c.u8(LFE_MIXGAIN_BITS, "lfe_mixgain")
-            })?,
-            preferred_dmx_method: c.u8(PREFERRED_DMX_METHOD_BITS, "preferred_dmx_method")?,
+            lfe_mixgain: optional(c, "b_lfe_mixinfo", |c| c.u8(5, "lfe_mixgain"))?,
+            preferred_dmx_method: c.u8(2, "preferred_dmx_method")?,
         })
     }
 
@@ -538,11 +521,11 @@ impl Ac4StereoDownmix {
             w.bits(u64::from(gain), GAIN_BITS, "ltrt_mixgain")?;
         }
         write_optional(w, "b_lfe_mixinfo", self.lfe_mixgain.as_ref(), |gain, w| {
-            w.bits(u64::from(*gain), LFE_MIXGAIN_BITS, "lfe_mixgain")
+            w.bits(u64::from(*gain), 5, "lfe_mixgain")
         })?;
         w.bits(
             u64::from(self.preferred_dmx_method),
-            PREFERRED_DMX_METHOD_BITS,
+            2,
             "preferred_dmx_method",
         )
     }
@@ -736,7 +719,7 @@ toc_getters!(Ac4HeadphoneInfo {
 
 impl Ac4HeadphoneInfo {
     fn parse(c: &mut Cursor<'_>) -> Result<Self> {
-        let hp_operation_mode = c.u8(HP_OPERATION_MODE_BITS, "hp_operation_mode")?;
+        let hp_operation_mode = c.u8(3, "hp_operation_mode")?;
         let b_head_track_disable_all = if HP_MODES_WITH_HEAD_TRACK.contains(&hp_operation_mode) {
             Some(c.flag("b_head_track_disable_all")?)
         } else {
@@ -749,11 +732,7 @@ impl Ac4HeadphoneInfo {
     }
 
     fn write(&self, w: &mut Sink) -> Result<()> {
-        w.bits(
-            u64::from(self.hp_operation_mode),
-            HP_OPERATION_MODE_BITS,
-            "hp_operation_mode",
-        )?;
+        w.bits(u64::from(self.hp_operation_mode), 3, "hp_operation_mode")?;
         ensure(
             self.b_head_track_disable_all.is_some()
                 == HP_MODES_WITH_HEAD_TRACK.contains(&self.hp_operation_mode),

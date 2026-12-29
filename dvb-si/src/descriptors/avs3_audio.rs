@@ -62,13 +62,10 @@ pub const DESCRIPTOR_RESERVED_BITS: u32 = 6;
 const ALL_ONES_4: ReservedOnes<BODY_RESERVED_BITS> = ReservedOnes::<BODY_RESERVED_BITS>::FILL;
 const ALL_ONES_6: ReservedOnes<DESCRIPTOR_RESERVED_BITS> =
     ReservedOnes::<DESCRIPTOR_RESERVED_BITS>::FILL;
-/// Mask of the low nibble of a packed byte.
-const NIBBLE_MASK: u8 = 0x0F;
 /// Shift of `anc_data_index` in its byte.
 const ANC_DATA_INDEX_SHIFT: u32 = 7;
 /// Mask of `coding_profile` in its byte.
 const CODING_PROFILE_MASK: u8 = 0x07;
-const CODING_PROFILE_BITS: u32 = 3;
 /// Shift of `bitstream_type` in its byte.
 const BITSTREAM_TYPE_SHIFT: u32 = 7;
 /// Mask of `channel_number_index` in its byte.
@@ -77,9 +74,6 @@ const CHANNEL_NUMBER_INDEX_MASK: u8 = 0x7F;
 const CONTENT_INDEX_BITS: u32 = 7;
 /// Shift of `nn_type` in its byte.
 const NN_TYPE_SHIFT: u32 = 5;
-const NN_TYPE_BITS: u32 = 3;
-/// Width of `sampling_frequency`, bits.
-const SAMPLING_FREQUENCY_BITS: u32 = 24;
 /// Shift of `resolution` in its byte.
 const RESOLUTION_SHIFT: u32 = 6;
 const RESOLUTION_BITS: u32 = 2;
@@ -299,7 +293,7 @@ impl<'a> Parse<'a> for Avs3AudioDescriptor {
         let mut c = Cursor { body, pos: 0 };
         let b0 = c.u8()?;
         let audio_codec_id = b0 >> NIBBLE;
-        let sampling_frequency_index = b0 & NIBBLE_MASK;
+        let sampling_frequency_index = b0 & 0x0F;
         let parsed = match audio_codec_id {
             0 => {
                 let b1 = c.u8()?;
@@ -309,7 +303,7 @@ impl<'a> Parse<'a> for Avs3AudioDescriptor {
                 Avs3AudioBody::Codec0(Avs3AudioCodec0 {
                     anc_data_index: bit(b1, ANC_DATA_INDEX_SHIFT),
                     coding_profile: (b1 >> NIBBLE) & CODING_PROFILE_MASK,
-                    bitrate_index: b1 & NIBBLE_MASK,
+                    bitrate_index: b1 & 0x0F,
                     bitstream_type: bit(b2, BITSTREAM_TYPE_SHIFT),
                     channel_number_index: b2 & CHANNEL_NUMBER_INDEX_MASK,
                     raw_frame_length: u16::from_be_bytes([hi, lo]),
@@ -337,7 +331,7 @@ impl<'a> Parse<'a> for Avs3AudioDescriptor {
             }
             2 => {
                 let b1 = c.u8()?;
-                let content_type = b1 & NIBBLE_MASK;
+                let content_type = b1 & 0x0F;
                 let content = match content_type {
                     0 => {
                         let v = c.u8()?;
@@ -486,11 +480,7 @@ impl Avs3AudioDescriptor {
         out.push((id << NIBBLE) | sfi);
         match &self.body {
             Avs3AudioBody::Codec0(b) => {
-                let prof = fit_bits(
-                    u64::from(b.coding_profile),
-                    CODING_PROFILE_BITS,
-                    "coding_profile",
-                )? as u8;
+                let prof = fit_bits(u64::from(b.coding_profile), 3, "coding_profile")? as u8;
                 let rate = fit_bits(u64::from(b.bitrate_index), NIBBLE, "bitrate_index")? as u8;
                 out.push(
                     (u8::from(b.anc_data_index) << ANC_DATA_INDEX_SHIFT) | (prof << NIBBLE) | rate,
@@ -507,9 +497,7 @@ impl Avs3AudioDescriptor {
                 let explicit = sfi == SAMPLING_FREQUENCY_INDEX_EXPLICIT;
                 match (explicit, b.sampling_frequency) {
                     (true, Some(f)) => {
-                        let f =
-                            fit_bits(u64::from(f), SAMPLING_FREQUENCY_BITS, "sampling_frequency")?
-                                as u32;
+                        let f = fit_bits(u64::from(f), 24, "sampling_frequency")? as u32;
                         out.extend_from_slice(&f.to_be_bytes()[1..]);
                     }
                     (false, None) => {}
@@ -520,11 +508,7 @@ impl Avs3AudioDescriptor {
                         });
                     }
                 }
-                let prof = fit_bits(
-                    u64::from(b.coding_profile),
-                    CODING_PROFILE_BITS,
-                    "coding_profile",
-                )? as u8;
+                let prof = fit_bits(u64::from(b.coding_profile), 3, "coding_profile")? as u8;
                 let res = b.reserved.get() as u8;
                 out.push(
                     (u8::from(b.anc_data_index) << ANC_DATA_INDEX_SHIFT) | (prof << NIBBLE) | res,
@@ -532,7 +516,7 @@ impl Avs3AudioDescriptor {
                 out.push(b.channel_number);
             }
             Avs3AudioBody::Codec2(b) => {
-                let nn = fit_bits(u64::from(b.nn_type), NN_TYPE_BITS, "nn_type")? as u8;
+                let nn = fit_bits(u64::from(b.nn_type), 3, "nn_type")? as u8;
                 let res = b.reserved.get() as u8;
                 let ct =
                     fit_bits(u64::from(b.content.content_type()), NIBBLE, "content_type")? as u8;
