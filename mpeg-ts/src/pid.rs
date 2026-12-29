@@ -107,9 +107,6 @@ pub enum ParsePidError {
     OutOfRange(#[from] PidOutOfRange),
 }
 
-/// Radix of a `0x`-prefixed PID.
-const HEX_RADIX: u32 = 16;
-
 impl core::str::FromStr for Pid {
     type Err = ParsePidError;
 
@@ -117,7 +114,7 @@ impl core::str::FromStr for Pid {
     /// 13-bit range.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let value = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-            Some(hex) => u16::from_str_radix(hex, HEX_RADIX)?,
+            Some(hex) => u16::from_str_radix(hex, 16)?,
             None => s.parse::<u16>()?,
         };
         Ok(Self::try_new(value)?)
