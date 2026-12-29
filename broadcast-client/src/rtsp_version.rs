@@ -116,14 +116,17 @@ pub struct Rtsp2Settings {
 }
 
 impl Rtsp2Settings {
-    /// Settings from the caller's two groups; the probe's bound is the preset's, which
-    /// [`Self::with_probe_timeout`] replaces.
+    /// Settings from the caller's groups and the probe's bound.
     #[must_use]
-    pub const fn new(limits: Rtsp2Limits, timings: Rtsp2Timings) -> Self {
+    pub const fn new(
+        limits: Rtsp2Limits,
+        timings: Rtsp2Timings,
+        probe_timeout: core::time::Duration,
+    ) -> Self {
         Self {
             limits,
             timings,
-            probe_timeout: PROBE_TIMEOUT,
+            probe_timeout,
         }
     }
 
