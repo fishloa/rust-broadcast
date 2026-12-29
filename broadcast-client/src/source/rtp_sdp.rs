@@ -32,11 +32,9 @@ type Declared = transmux::ServedSection;
 struct Sections {
     fed: Vec<Declared>,
     skipped: Vec<transmux::SkippedSection>,
-    skipped_more: usize,
+    skipped_more: Option<Damage>,
 }
 
-const SKIPPED_NOT_ITEMISED: &str =
-    "SDP media sections this source does not feed, not reported one by one";
 /// Reported once per track until its parameter sets arrive: what it drops meanwhile.
 const WAITING_FOR_PARAMETER_SETS: &str =
     "video access units dropped until the parameter sets a decoder needs arrive";
@@ -48,8 +46,8 @@ pub(crate) struct SdpRtp {
     limits: RtpStreamLimits,
     by_section: BTreeMap<(u16, u8), TrackId>,
     skipped: Vec<transmux::SkippedSection>,
-    /// Skipped sections past `max_tracks`, reported as one count.
-    skipped_more: usize,
+    /// Sections skipped past `max_tracks`, reported as one count.
+    skipped_more: Option<Damage>,
     /// Video tracks whose parameter sets have not arrived.
     without_config: BTreeSet<TrackId>,
     /// Tracks whose waiting for parameter sets has been reported since the last reset.
@@ -71,10 +69,9 @@ fn declared(
     let invalid = Error::InvalidConfig(crate::error::ConfigField::UdpSdp);
     let session = rtsp_runtime::sdp::SdpDescription::parse_limited(sdp, max_sdp_bytes)
         .map_err(|_| invalid.clone())?;
-    let Some(&default_port) = ports.first() else {
+    if ports.is_empty() {
         return Err(invalid);
-    };
-    let _ = default_port;
+    }
     let sections = media_sections(&session.medias, ports, max_tracks);
     let mut seen = BTreeSet::new();
     for section in &sections.served {
@@ -87,10 +84,11 @@ fn declared(
             .unsupported_mode
             .map_or(invalid, Error::UnsupportedRtpMode));
     }
+    let skipped_more = sections.skipped_more_damage();
     Ok(Sections {
         fed: sections.served,
         skipped: sections.skipped,
-        skipped_more: sections.skipped_more,
+        skipped_more,
     })
 }
 
@@ -205,15 +203,8 @@ impl SdpRtp {
             for section in &self.skipped {
                 self.events.push(Event::Damage(section.damage()));
             }
-            if self.skipped_more > 0 {
-                self.events.push(Event::Damage(
-                    Damage::new(
-                        DamageKind::TrackDropped,
-                        Severity::Degraded,
-                        SKIPPED_NOT_ITEMISED,
-                    )
-                    .with_count(u64::try_from(self.skipped_more).unwrap_or(u64::MAX)),
-                ));
+            if let Some(damage) = self.skipped_more.take() {
+                self.events.push(Event::Damage(damage));
             }
         }
     }

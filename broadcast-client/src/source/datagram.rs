@@ -10,7 +10,7 @@ use core::net::{IpAddr, SocketAddr};
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
 use rtp_packet::payload::mp2t::{self, SyncCheck};
-use rtp_packet::{Ingest as RtpIngest, IngestDamage, IngestLimits, RtpPacket};
+use rtp_packet::{Ingest as RtpIngest, PushOut, RtpPacket};
 
 use url::{Host, Url};
 
@@ -30,26 +30,15 @@ pub(crate) struct Ingest {
     reset_damage: Vec<broadcast_core::damage::Damage>,
 }
 
-#[derive(Default)]
-pub(crate) struct Released {
-    /// Payloads from before the discontinuity, if there is one.
-    pub tail: Vec<Vec<u8>>,
-    pub payloads: Vec<Vec<u8>>,
-    pub discontinuity: bool,
-    /// What the transport gave up on: a run of packets the reorder buffer
-    /// skipped, a datagram that is not TS, a packet the delivery engine
-    /// dropped; the one `Damage` report per run.
-    pub damage: Vec<broadcast_core::damage::Damage>,
-}
-
 impl Ingest {
-    pub(crate) fn new(rtp: bool, config: &UdpConfig) -> Self {
-        let limits = IngestLimits::with_reorder(
-            config.reorder_packets,
-            config.reorder_bytes,
-            config.reorder_wait,
-            config.source,
-        );
+    pub(crate) fn new(rtp: bool, config: &UdpConfig, profile: broadcast_core::Profile) -> Self {
+        let limits = crate::bounds::UdpReorderLimits {
+            reorder_packets: config.reorder_packets,
+            reorder_bytes: config.reorder_bytes,
+            reorder_wait: config.reorder_wait,
+            source: config.source,
+        }
+        .into_limits(profile);
         Self {
             is_rtp: rtp,
             rtp: RtpIngest::new(limits),
@@ -75,9 +64,7 @@ impl Ingest {
 
     pub(crate) fn reset(&mut self) {
         let out = self.rtp.reset();
-        let mut released = Released::default();
-        self.released(out, &mut released);
-        self.reset_damage = released.damage;
+        self.reset_damage = out.damage;
     }
 
     #[cfg(test)]
@@ -85,22 +72,22 @@ impl Ingest {
         core::mem::take(&mut self.reset_damage)
     }
 
-    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> Released {
+    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> rtp_packet::PushOut {
         self.datagrams = self.datagrams.saturating_add(1);
         if !self.is_rtp {
-            let mut out = Released::default();
+            let mut out = rtp_packet::PushOut::default();
             self.push_ts(datagram, &mut out);
             return out;
         }
         let Ok(packet) = RtpPacket::parse(datagram) else {
             self.malformed = self.malformed.saturating_add(1);
-            return Released::default();
+            return rtp_packet::PushOut::default();
         };
         if packet.payload_type != mp2t::PAYLOAD_TYPE
             || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every)
         {
             self.malformed = self.malformed.saturating_add(1);
-            return Released::default();
+            return rtp_packet::PushOut::default();
         }
         let out = self.rtp.push(
             packet.sequence_number.get(),
@@ -108,16 +95,15 @@ impl Ingest {
             packet.payload,
             now,
         );
-        let mut released = Released::default();
-        self.released(out, &mut released);
+        let mut released = out;
+        self.released(&mut released);
         released
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> Released {
-        let out = self.rtp.poll(now);
-        let mut released = Released::default();
-        self.released(out, &mut released);
-        released
+    pub(crate) fn poll(&mut self, now: Instant) -> rtp_packet::PushOut {
+        let mut out = self.rtp.poll(now);
+        self.released(&mut out);
+        out
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -144,7 +130,7 @@ impl Ingest {
         0
     }
 
-    fn push_ts(&mut self, datagram: &[u8], out: &mut Released) {
+    fn push_ts(&mut self, datagram: &[u8], out: &mut rtp_packet::PushOut) {
         if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
             out.payloads.push(datagram.to_vec());
             return;
@@ -166,15 +152,9 @@ impl Ingest {
         }
     }
 
-    fn released(&mut self, out: rtp_packet::PushOut, released: &mut Released) {
-        released.tail = out.tail;
-        released.payloads = out.payloads;
-        released.discontinuity = out.discontinuity;
+    fn released(&mut self, out: &mut rtp_packet::PushOut) {
         if !self.reset_damage.is_empty() {
-            released.damage.splice(0..0, self.reset_damage.drain(..));
-        }
-        for run in out.damage {
-            released.damage.push(IngestDamage::of(run));
+            out.damage.splice(0..0, self.reset_damage.drain(..));
         }
     }
 }
@@ -215,6 +195,7 @@ impl Datagram {
         rtp_limits: transmux::RtpStreamLimits,
         max_sdp_tracks: usize,
         max_sdp_bytes: usize,
+        profile: broadcast_core::Profile,
     ) -> Result<Self, Error> {
         let scheme = if rtp { "rtp" } else { "udp" };
         let ip = match url.host() {
@@ -264,7 +245,7 @@ impl Datagram {
                 &[port],
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
-            None => Kind::Udp(Box::new(Ingest::new(rtp, config))),
+            None => Kind::Udp(Box::new(Ingest::new(rtp, config, profile))),
         };
         Ok(Self {
             address: Address::Bind(SocketAddr::new(ip, port)),
@@ -330,7 +311,7 @@ impl Datagram {
         Ok(())
     }
 
-    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) -> Released {
+    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) -> PushOut {
         match &mut self.kind {
             Kind::Udp(i) => i.push(bytes, now),
             Kind::Sdp(s) => {
@@ -339,7 +320,7 @@ impl Datagram {
                     Address::Connect { port, .. } => *port,
                 };
                 s.push(port, bytes);
-                Released::default()
+                PushOut::default()
             }
             Kind::Srt(s) => {
                 s.on_datagram(bytes, now);
@@ -348,10 +329,10 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> Released {
+    pub(crate) fn poll(&mut self, now: Instant) -> PushOut {
         match &mut self.kind {
             Kind::Udp(i) => i.poll(now),
-            Kind::Sdp(_) => Released::default(),
+            Kind::Sdp(_) => PushOut::default(),
             Kind::Srt(s) => {
                 s.poll(now);
                 self.collect()
@@ -359,19 +340,17 @@ impl Datagram {
         }
     }
 
-    fn collect(&mut self) -> Released {
+    fn collect(&mut self) -> PushOut {
         let Kind::Srt(s) = &mut self.kind else {
-            return Released::default();
+            return PushOut::default();
         };
         let out = s.take_out();
         self.sends.extend(out.sends);
         self.notices.extend(out.notices);
-        Released {
-            tail: Vec::new(),
-            payloads: out.payloads,
-            discontinuity: false,
-            damage: out.damage,
-        }
+        let mut released = PushOut::default();
+        released.payloads = out.payloads;
+        released.damage = out.damage;
+        released
     }
 
     pub(crate) fn take_effects(&mut self) -> Effects {
@@ -474,12 +453,12 @@ mod tests {
             reorder_packets: window,
             ..crate::test_support::udp_config()
         };
-        Ingest::new(true, &config)
+        Ingest::new(true, &config, broadcast_core::Profile::Headend)
     }
 
-    fn push_run(ingest: &mut Ingest, first: u16, count: u16, ssrc: u32) -> Released {
+    fn push_run(ingest: &mut Ingest, first: u16, count: u16, ssrc: u32) -> PushOut {
         let body = payload();
-        let mut last = Released::default();
+        let mut last = PushOut::default();
         for i in 0..count {
             last = ingest.push(&rtp(first.wrapping_add(i), ssrc, &body), at(0));
         }
@@ -569,7 +548,7 @@ mod tests {
         let mut ingest = ingest(8);
         let mut played = Played::default();
         let mut waiting = 0;
-        let take = |released: Released, played: &mut Played| {
+        let take = |released: PushOut, played: &mut Played| {
             for damage in &released.damage {
                 if damage.what() == "RTP packets of a source that is not followed" {
                     played.discarded += damage.location().ordinal().unwrap();
@@ -593,10 +572,8 @@ mod tests {
         }
         take(ingest.poll(at(u64::MAX / 2)), &mut played);
         ingest.reset();
-        let reset = Released {
-            damage: ingest.take_reset_damage(),
-            ..Released::default()
-        };
+        let mut reset = PushOut::default();
+        reset.damage = ingest.take_reset_damage();
         take(reset, &mut played);
         played.stats = ingest.stats();
         played

@@ -437,34 +437,6 @@ const TS_HTTP_READ_AHEAD_SERVER: ReadAhead = ReadAhead::Unlimited;
 /// Headend: no pacing: a headend relays as fast as its upstream delivers.
 const TS_HTTP_READ_AHEAD_HEADEND: ReadAhead = ReadAhead::Unlimited;
 
-/// Embedded: 32 packets held for reordering on a LAN. Provisional until measured (#4834): a UDP/RTP reorder session would exercise it.
-const UDP_REORDER_PACKETS_EMBEDDED: usize = 32;
-/// Device: 64 packets held for reordering.
-const UDP_REORDER_PACKETS_DEVICE: usize = 64;
-/// Server: 128, about 190 ms of a 10 Mbit/s stream, the value the origin always used.
-const UDP_REORDER_PACKETS_SERVER: usize = 128;
-/// Headend: 256 packets held for reordering.
-const UDP_REORDER_PACKETS_HEADEND: usize = 256;
-/// Embedded: 1 MiB held for reordering. Provisional until measured (#4834): a UDP/RTP reorder session would exercise it.
-const UDP_REORDER_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: 2 MiB held for reordering.
-const UDP_REORDER_BYTES_DEVICE: usize = 2 << 20;
-/// Server: 4 MiB, the value the origin always used.
-const UDP_REORDER_BYTES_SERVER: usize = 4 << 20;
-/// Headend: 16 MiB held for reordering.
-const UDP_REORDER_BYTES_HEADEND: usize = 16 << 20;
-/// Embedded: 50 ms for a missing packet. No run-time cost: a timing or retry count.
-const UDP_REORDER_WAIT_EMBEDDED: Duration = Duration::from_millis(50);
-/// Device: 80 ms for a missing packet.
-const UDP_REORDER_WAIT_DEVICE: Duration = Duration::from_millis(80);
-/// Server: 100 ms, the value the origin always used.
-const UDP_REORDER_WAIT_SERVER: Duration = Duration::from_millis(100);
-/// Headend: 100 ms for a missing packet.
-const UDP_REORDER_WAIT_HEADEND: Duration = Duration::from_millis(100);
-/// Every profile: [`crate::udp::SSRC_PROBATION`].
-const UDP_SOURCE_PROBATION: core::num::NonZeroU8 =
-    core::num::NonZeroU8::MIN.saturating_add(crate::udp::SSRC_PROBATION - 1);
-
 /// Embedded: 5 s to reach an SRT listener. No run-time cost: a timing or retry count.
 const SRT_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s to reach an SRT listener.
@@ -1398,31 +1370,11 @@ impl TsHttpBounds {
 }
 
 impl UdpReorderLimits {
-    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    /// The [`Profile`] preset: the shared RTP reception preset of
+    /// [`rtp_packet::IngestLimits::for_profile`], converted in one place.
     #[must_use]
     pub const fn for_profile(profile: Profile) -> Self {
-        Self {
-            reorder_packets: profile.select(
-                UDP_REORDER_PACKETS_EMBEDDED,
-                UDP_REORDER_PACKETS_DEVICE,
-                UDP_REORDER_PACKETS_SERVER,
-                UDP_REORDER_PACKETS_HEADEND,
-            ),
-            reorder_bytes: profile.select(
-                UDP_REORDER_BYTES_EMBEDDED,
-                UDP_REORDER_BYTES_DEVICE,
-                UDP_REORDER_BYTES_SERVER,
-                UDP_REORDER_BYTES_HEADEND,
-            ),
-            reorder_wait: profile.select(
-                UDP_REORDER_WAIT_EMBEDDED,
-                UDP_REORDER_WAIT_DEVICE,
-                UDP_REORDER_WAIT_SERVER,
-                UDP_REORDER_WAIT_HEADEND,
-            ),
-            source: rtp_packet::SourceLimits::for_profile(profile)
-                .with_probation(UDP_SOURCE_PROBATION),
-        }
+        Self::from_limits(rtp_packet::IngestLimits::for_profile(profile))
     }
 
     /// Replace [`Self::reorder_packets`].

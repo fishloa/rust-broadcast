@@ -7,8 +7,8 @@
 //! `private/specs-verified/rtp/rtp-packet/rtp-header.md`). Every packet kept
 //! is its payload bytes alone: what payload a packet carries, and whether it
 //! is acceptable at all, is the caller's filter. The caller passes its own
-//! `now`, states every bound in [`IngestLimits`] and reports the
-//! [`IngestDamage`] runs as its own damage vocabulary.
+//! `now`, states every bound in [`IngestLimits`] and reports what was dropped as
+//! [`Damage`].
 
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -33,13 +33,34 @@ struct Waiting {
     payload: Vec<u8>,
 }
 
-/// Every profile: packets the reorder buffer holds, the reorder depth of the RTP
-/// depacketiser's own presets.
-const INGEST_REORDER_PACKETS: usize = 16;
-/// Every profile: bytes the reorder buffer holds, a 64 KiB datagram window.
-const INGEST_REORDER_BYTES: usize = 1 << 16;
-/// Every profile: longest a held packet waits, two packet intervals at 1000 packets per second.
-const INGEST_REORDER_WAIT: Duration = Duration::from_millis(2);
+/// Embedded: 32 packets held for reordering on a LAN.
+const INGEST_REORDER_PACKETS_EMBEDDED: usize = 32;
+/// Device: 64 packets held for reordering.
+const INGEST_REORDER_PACKETS_DEVICE: usize = 64;
+/// Server: 128, about 190 ms of a 10 Mbit/s stream, the value the origin always used.
+const INGEST_REORDER_PACKETS_SERVER: usize = 128;
+/// Headend: 256 packets held for reordering.
+const INGEST_REORDER_PACKETS_HEADEND: usize = 256;
+/// Embedded: 1 MiB held for reordering.
+const INGEST_REORDER_BYTES_EMBEDDED: usize = 1 << 20;
+/// Device: 2 MiB held for reordering.
+const INGEST_REORDER_BYTES_DEVICE: usize = 2 << 20;
+/// Server: 4 MiB, the value the origin always used.
+const INGEST_REORDER_BYTES_SERVER: usize = 4 << 20;
+/// Headend: 16 MiB held for reordering.
+const INGEST_REORDER_BYTES_HEADEND: usize = 16 << 20;
+/// Embedded: 50 ms for a missing packet. No run-time cost: a timing or retry count.
+const INGEST_REORDER_WAIT_EMBEDDED: Duration = Duration::from_millis(50);
+/// Device: 80 ms for a missing packet.
+const INGEST_REORDER_WAIT_DEVICE: Duration = Duration::from_millis(80);
+/// Server: 100 ms, the value the origin always used.
+const INGEST_REORDER_WAIT_SERVER: Duration = Duration::from_millis(100);
+/// Headend: 100 ms for a missing packet.
+const INGEST_REORDER_WAIT_HEADEND: Duration = Duration::from_millis(100);
+/// Every profile: the SSRC probation the UDP/RTP source has always used (RFC 3550 §A.1's
+/// `MIN_SEQUENTIAL` plus one, [`crate::source::SourceLimits::probation`] default is 2).
+const INGEST_SOURCE_PROBATION: core::num::NonZeroU8 =
+    core::num::NonZeroU8::MIN.saturating_add(3 - 1);
 
 /// A packet of another source held while that source is on probation.
 type Held = (u16, Vec<u8>);
@@ -63,33 +84,31 @@ pub struct IngestLimits {
 }
 
 impl IngestLimits {
-    /// The caller's bounds: reorder packets, reorder bytes, reorder wait and source rule.
-    #[must_use]
-    pub const fn with_reorder(
-        reorder_packets: usize,
-        reorder_bytes: usize,
-        reorder_wait: Duration,
-        source: SourceLimits,
-    ) -> Self {
-        Self {
-            reorder_packets,
-            reorder_bytes,
-            reorder_wait,
-            source,
-        }
-    }
-
-    /// The [`broadcast_core::Profile`] preset: the source rule of
-    /// [`SourceLimits::for_profile`] and, for every profile, the reorder depth of the RTP
-    /// depacketiser's preset, a 64 KiB packet window and a reorder wait equal to two packet
-    /// intervals at 1000 packets per second; replace any field with its `with_*` setter.
+    /// The [`broadcast_core::Profile`] preset: the per-profile reorder bounds the
+    /// UDP/RTP source has always used (packets, bytes and wait) and the source rule
+    /// of [`SourceLimits::for_profile`]; replace any field with its `with_*` setter.
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            reorder_packets: INGEST_REORDER_PACKETS,
-            reorder_bytes: INGEST_REORDER_BYTES,
-            reorder_wait: INGEST_REORDER_WAIT,
-            source: SourceLimits::for_profile(profile),
+            reorder_packets: profile.select(
+                INGEST_REORDER_PACKETS_EMBEDDED,
+                INGEST_REORDER_PACKETS_DEVICE,
+                INGEST_REORDER_PACKETS_SERVER,
+                INGEST_REORDER_PACKETS_HEADEND,
+            ),
+            reorder_bytes: profile.select(
+                INGEST_REORDER_BYTES_EMBEDDED,
+                INGEST_REORDER_BYTES_DEVICE,
+                INGEST_REORDER_BYTES_SERVER,
+                INGEST_REORDER_BYTES_HEADEND,
+            ),
+            reorder_wait: profile.select(
+                INGEST_REORDER_WAIT_EMBEDDED,
+                INGEST_REORDER_WAIT_DEVICE,
+                INGEST_REORDER_WAIT_SERVER,
+                INGEST_REORDER_WAIT_HEADEND,
+            ),
+            source: SourceLimits::for_profile(profile).with_probation(INGEST_SOURCE_PROBATION),
         }
     }
 
@@ -122,70 +141,39 @@ impl IngestLimits {
     }
 }
 
-/// What reception dropped, in the crate's damage vocabulary: no track, no
-/// location and no time base of a chosen media type.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IngestDamage {
-    /// Packets of a source that is not followed were discarded; `ordinal` is
-    /// the count (the `Discarded` report of every source that is not followed).
-    SourceNotFollowed,
-    /// The reorder buffer skipped a run of sequence numbers; `ordinal` is the
-    /// first sequence number (as the extended count) and `span` the range in
-    /// packet ticks.
-    SkippedRun,
-    /// The socket was replaced with packets still held for reordering.
-    HeldOnReset,
+/// The report for a skipped run of sequence numbers: `ordinal` is the first
+/// sequence number (as the extended count) and the media time its packet-tick span.
+fn skipped_run_damage(skipped: &crate::reorder::Skipped) -> Damage {
+    let start = i64::try_from(skipped.from_ext).unwrap_or(i64::MAX);
+    let end = i64::try_from(skipped.to_ext).unwrap_or(i64::MAX);
+    Damage::new(
+        DamageKind::MediaUnitDropped,
+        Severity::Degraded,
+        "RTP packet run (reorder buffer skipped)",
+    )
+    .with_ordinal(skipped.from_ext)
+    .with_media_time(MediaTimeRange::new(RTP_TIMESCALE, start, end))
 }
 
-impl IngestDamage {
-    /// Spec label of the run.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            IngestDamage::SourceNotFollowed => "source-not-followed",
-            IngestDamage::SkippedRun => "skipped-run",
-            IngestDamage::HeldOnReset => "held-on-reset",
-        }
-    }
-
-    /// The report for a run of this kind, in the workspace damage vocabulary:
-    /// `ordinal` is the packet count of a discarded source, the held count at
-    /// a reset, or the first sequence number (extended count) of a skipped
-    /// run, whose packet-tick span goes into the media time.
-    #[must_use]
-    pub fn report(self, ordinal: u64, span: Option<(u64, u64)>) -> Damage {
-        let what = match self {
-            IngestDamage::SourceNotFollowed => "RTP packets of a source that is not followed",
-            IngestDamage::SkippedRun => "RTP packet run (reorder buffer skipped)",
-            IngestDamage::HeldOnReset => {
-                "RTP packets held for reordering when the socket was replaced"
-            }
-        };
-        let severity = match self {
-            IngestDamage::SourceNotFollowed => Severity::Informational,
-            IngestDamage::SkippedRun | IngestDamage::HeldOnReset => Severity::Degraded,
-        };
-        let damage =
-            Damage::new(DamageKind::MediaUnitDropped, severity, what).with_ordinal(ordinal);
-        match span {
-            Some((from, to)) => {
-                let start = i64::try_from(from).unwrap_or(i64::MAX);
-                let end = i64::try_from(to).unwrap_or(i64::MAX);
-                damage.with_media_time(MediaTimeRange::new(RTP_TIMESCALE, start, end))
-            }
-            None => damage,
-        }
-    }
-
-    /// The report [`IngestRun`] stands for.
-    #[must_use]
-    pub fn of(run: IngestRun) -> Damage {
-        Self::report(run.kind, run.ordinal, run.span)
-    }
+/// The report for packets of a source that is not followed.
+fn source_discarded_damage(packets: u32) -> Damage {
+    Damage::new(
+        DamageKind::MediaUnitDropped,
+        Severity::Informational,
+        "RTP packets of a source that is not followed",
+    )
+    .with_ordinal(u64::from(packets))
 }
 
-broadcast_core::impl_spec_display!(IngestDamage);
+/// The report for packets still held for reordering when the socket was replaced.
+fn held_on_reset_damage(held: usize) -> Damage {
+    Damage::new(
+        DamageKind::MediaUnitDropped,
+        Severity::Degraded,
+        "RTP packets held for reordering when the socket was replaced",
+    )
+    .with_ordinal(u64::try_from(held).unwrap_or(u64::MAX))
+}
 
 /// The counters of reception.
 #[non_exhaustive]
@@ -210,23 +198,7 @@ pub struct IngestStats {
     pub resyncs: u64,
 }
 
-/// What one call released: the payloads to deliver, in order.
-#[derive(Debug, Default)]
-#[non_exhaustive]
-pub struct Released {
-    /// Payloads from before a discontinuity, if the call had one.
-    pub tail: Vec<Vec<u8>>,
-    /// Payloads released in order.
-    pub payloads: Vec<Vec<u8>>,
-    /// The sequence space restarted: a new source, a restart or a jump beyond
-    /// the window.
-    pub discontinuity: bool,
-    /// Things this call gave up on, as reports.
-    pub damage: Vec<Damage>,
-}
-
-/// One call's released payloads and what it gave up on, before the caller
-/// maps [`IngestDamage`] into its own reports.
+/// One call's released payloads and the damage reports of what it gave up on.
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct PushOut {
@@ -236,21 +208,8 @@ pub struct PushOut {
     pub payloads: Vec<Vec<u8>>,
     /// The sequence space restarted.
     pub discontinuity: bool,
-    /// Runs given up on, with their ordinal and span.
-    pub damage: Vec<IngestRun>,
-}
-
-/// One report: what kind of run, its ordinal, and the packet-tick span of a
-/// skipped run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct IngestRun {
-    /// What kind of run.
-    pub kind: IngestDamage,
-    /// First sequence number (extended count) or count of packets.
-    pub ordinal: u64,
-    /// `(from, to)` in packet ticks, for a skipped run.
-    pub span: Option<(u64, u64)>,
+    /// Damage reports of what the call gave up on.
+    pub damage: Vec<Damage>,
 }
 
 /// RTP reception: sender choice, sequence validity, the reorder buffer bounded
@@ -264,7 +223,7 @@ pub struct Ingest {
     stats: IngestStats,
     discontinuity: bool,
     tail: Vec<Vec<u8>>,
-    damage: Vec<IngestRun>,
+    damage: Vec<Damage>,
 }
 
 impl Ingest {
@@ -296,11 +255,8 @@ impl Ingest {
         let held = self.source.reset();
         self.report_discarded(held);
         if self.buffer.held_len() != 0 {
-            self.damage.push(IngestRun {
-                kind: IngestDamage::HeldOnReset,
-                ordinal: u64::try_from(self.buffer.held_len()).unwrap_or(u64::MAX),
-                span: None,
-            });
+            self.damage
+                .push(held_on_reset_damage(self.buffer.held_len()));
         }
         self.buffer.clear_held();
         self.held_bytes = 0;
@@ -411,11 +367,7 @@ impl Ingest {
 
     fn report_discarded(&mut self, discarded: Vec<Discarded>) {
         for source in discarded {
-            self.damage.push(IngestRun {
-                kind: IngestDamage::SourceNotFollowed,
-                ordinal: u64::from(source.packets),
-                span: None,
-            });
+            self.damage.push(source_discarded_damage(source.packets));
         }
     }
 
@@ -501,11 +453,7 @@ impl Ingest {
         let gap = skipped.lost();
         self.stats.lost = self.stats.lost.saturating_add(gap);
         if gap > 0 {
-            self.damage.push(IngestRun {
-                kind: IngestDamage::SkippedRun,
-                ordinal: skipped.from_ext,
-                span: Some((skipped.from_ext, skipped.to_ext)),
-            });
+            self.damage.push(skipped_run_damage(&skipped));
         }
     }
 
@@ -541,14 +489,15 @@ mod tests {
     }
 
     fn limits(window: usize) -> IngestLimits {
-        IngestLimits::with_reorder(
-            window,
-            window * 188,
-            Duration::from_millis(50),
-            SourceLimits::for_profile(broadcast_core::Profile::Headend)
-                .with_probation(core::num::NonZeroU8::new(3).expect("non-zero"))
-                .with_silence(NonZeroU32::new(24).expect("non-zero")),
-        )
+        IngestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_reorder_packets(window)
+            .with_reorder_bytes(window * 188)
+            .with_reorder_wait(Duration::from_millis(50))
+            .with_source(
+                SourceLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_probation(core::num::NonZeroU8::new(3).expect("non-zero"))
+                    .with_silence(NonZeroU32::new(24).expect("non-zero")),
+            )
     }
 
     fn numbered(ssrc: u32, number: u16) -> Vec<u8> {
@@ -719,9 +668,9 @@ mod tests {
             let mut waiting = 0usize;
             let mut longest_wait = 0usize;
             let take = |out: PushOut, delivered: &mut Vec<(u32, u16)>, discarded: &mut u64| {
-                for run in &out.damage {
-                    if run.kind == IngestDamage::SourceNotFollowed {
-                        *discarded += run.ordinal;
+                for damage in &out.damage {
+                    if damage.what() == "RTP packets of a source that is not followed" {
+                        *discarded += damage.location().ordinal().unwrap_or(0);
                     }
                 }
                 let before = delivered.len();
@@ -758,6 +707,34 @@ mod tests {
                 longest_wait <= 2 * (24 + 8),
                 "seed {seed}: nothing for {longest_wait} packets"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_preset_tests {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn the_profile_preset_keeps_the_values_each_profile_always_had() {
+        let cases = [
+            (Profile::Embedded, 32, 1_048_576, Duration::from_millis(50)),
+            (Profile::Device, 64, 2_097_152, Duration::from_millis(80)),
+            (Profile::Server, 128, 4_194_304, Duration::from_millis(100)),
+            (
+                Profile::Headend,
+                256,
+                16_777_216,
+                Duration::from_millis(100),
+            ),
+        ];
+        for (profile, packets, bytes, wait) in cases {
+            let limits = IngestLimits::for_profile(profile);
+            assert_eq!(limits.reorder_packets, packets, "{profile:?}");
+            assert_eq!(limits.reorder_bytes, bytes, "{profile:?}");
+            assert_eq!(limits.reorder_wait, wait, "{profile:?}");
+            assert_eq!(limits.source.probation.get(), 3, "{profile:?}");
         }
     }
 }

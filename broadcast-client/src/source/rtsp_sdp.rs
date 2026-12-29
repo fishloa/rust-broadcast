@@ -1,6 +1,6 @@
 //! DESCRIBE SDP to per-track init (RFC 4566 media sections, RFC 6184 / RFC 7798 / RFC 3640 fmtp).
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use broadcast_common::sdp::SdpMedia;
@@ -11,7 +11,8 @@ use rtsp_runtime::sdp::SdpDescription;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::{
-    SdpTrack, UnsupportedRtpMode, sdp_track, skipped_media_description, unsupported_rtp_mode,
+    SdpTrack, UnsupportedRtpMode, first_encoding_name, is_played_encoding, sdp_track,
+    unsupported_rtp_mode,
 };
 use url::Url;
 
@@ -201,7 +202,10 @@ struct Candidate {
 }
 
 fn skipped_media(media_index: usize, media: &SdpMedia) -> SkippedMedia {
-    let (codec, codec_unsupported) = skipped_media_description(media);
+    let codec = first_encoding_name(media).map(str::to_string);
+    let codec_unsupported = codec
+        .as_deref()
+        .is_some_and(|name| !is_played_encoding(media.media_type.as_str(), name));
     SkippedMedia {
         media_index,
         codec,

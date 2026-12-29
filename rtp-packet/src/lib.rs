@@ -154,7 +154,7 @@ pub use header::{
     RTP_VERSION, RtpPacket,
 };
 pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
-pub use ingest::{Ingest, IngestDamage, IngestLimits, IngestRun, IngestStats, PushOut};
+pub use ingest::{Ingest, IngestLimits, IngestStats, PushOut};
 pub use keyframe_request::{
     KeyframeEvent, KeyframeRequest, KeyframeRequester, RequestPolicy, RequestReason,
 };
