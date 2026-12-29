@@ -19,7 +19,6 @@ pub mod still_image;
 pub mod ts_timeline;
 pub mod values;
 
-#[cfg(test)]
 extern crate self as test_harness;
 
 #[cfg(doctest)]
