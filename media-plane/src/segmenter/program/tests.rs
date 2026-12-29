@@ -149,7 +149,7 @@ pub(crate) mod segmenter_tests {
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
             rebase: None,
-            stepped: std::collections::BTreeMap::new(),
+            stepped: std::collections::VecDeque::new(),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };
         ps.timeline.on_tracks(&ps.published_tracks);

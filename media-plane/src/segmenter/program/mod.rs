@@ -1051,10 +1051,9 @@ pub struct ProgramSegmenter {
     /// Set when the segmenter was built anew: each track then starts as far
     /// from the others as the programme's timeline has it.
     rebase: Option<Rebase>,
-    /// Per track, the sample whose times stepped, kept until the track's next
-    /// one says where it goes: with what to take from its times, and where the
-    /// programme was before it.
-    stepped: BTreeMap<TrackId, (Sample, i64, Option<i128>)>,
+    /// The samples behind one whose times stepped, in the order they came:
+    /// that one waits for the next of its track, which says where it goes.
+    stepped: VecDeque<Waiting>,
     /// Wall-clock origin for delivery times passed to the detector.
     pub(crate) ingest_origin: stage::Instant,
     /// Start-gate (Apple authoring 7.4 MUST: segments start on a sync/IDR
@@ -1111,6 +1110,19 @@ pub struct ProgramSegmenter {
 }
 
 /// Where a segmenter built anew starts on the programme's timeline.
+/// A sample on its way to the segmenter.
+struct Waiting {
+    track_id: TrackId,
+    sample: Sample,
+    /// What to take from its times.
+    shift: i64,
+    gap: Option<clock::Gap>,
+    /// Where the programme was before it.
+    reached: Option<i128>,
+    /// Its times stepped, and its track has had no sample since.
+    stepped: bool,
+}
+
 struct Rebase {
     /// The decode time the segmenter starts at.
     start_ns: u64,
@@ -1681,7 +1693,7 @@ impl ProgramSegmenter {
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: None,
-            stepped: BTreeMap::new(),
+            stepped: VecDeque::new(),
             ingest_origin: now,
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -1935,45 +1947,77 @@ impl ProgramSegmenter {
 
     /// Segment `sample` where the programme's clock puts it ([`clock`]). A
     /// sample whose times stepped waits for the next one of its track, which
-    /// says whether time is left out before it.
+    /// says whether time is left out before it; what comes meanwhile waits
+    /// behind it.
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let reached = self.clock.frontier_us();
-        let Some(placed) = self.clock.before(track_id, &sample) else {
-            let shift = self.shift_with_lead(track_id);
-            self.segment_placed(track_id, sample, shift, None, reached);
-            return;
+        let placed = self.clock.before(track_id, &sample);
+        let mut waiting = Waiting {
+            track_id,
+            sample,
+            shift: placed.map_or_else(|| self.shift_with_lead(track_id), |placed| placed.shift),
+            gap: placed.and_then(|placed| placed.gap),
+            reached,
+            stepped: placed.is_some_and(|placed| placed.stepped),
         };
-        if let Some((kept, own, before)) = self.stepped.remove(&track_id) {
-            let shift = placed.gap.map_or(own, |_| placed.shift);
-            self.segment_placed(track_id, kept, shift, placed.gap, before);
-        } else if placed.gap.is_some() {
-            self.segment_placed(track_id, sample, placed.shift, placed.gap, reached);
-            return;
+        let own = |w: &&mut Waiting| w.track_id == track_id && w.stepped;
+        if let Some(stepped) = self.stepped.iter_mut().find(own) {
+            stepped.stepped = false;
+            if let Some(gap) = waiting.gap.take() {
+                stepped.shift = waiting.shift;
+                stepped.gap = Some(gap);
+            }
         }
-        if placed.stepped {
-            self.stepped
-                .insert(track_id, (sample, placed.shift, reached));
-        } else {
-            self.segment_placed(track_id, sample, placed.shift, None, reached);
+        if !waiting.stepped && self.went_on_without(&waiting) {
+            for stepped in &mut self.stepped {
+                stepped.stepped = false;
+            }
+        }
+        self.stepped.push_back(waiting);
+        while self.stepped.front().is_some_and(|first| !first.stepped) {
+            if let Some(next) = self.stepped.pop_front() {
+                self.segment_placed(next);
+            }
         }
     }
 
-    /// Segment the samples that wait for the next one of their track, where
-    /// their tracks ended: no next one comes before what follows.
+    /// The track of `sample` has gone on for longer than a sample lasts while
+    /// another one waits for its next: that one has none.
+    fn went_on_without(&self, sample: &Waiting) -> bool {
+        let dts = |w: &Waiting| w.sample.timing.and_then(|t| t.dts());
+        let behind = |w: &&Waiting| w.track_id == sample.track_id;
+        let first = self.stepped.iter().find(behind).and_then(dts);
+        let spec = self.published_tracks.iter();
+        let scale = spec
+            .filter(|t| t.track_id == sample.track_id)
+            .map(|t| t.timescale)
+            .next();
+        match (first, dts(sample), scale) {
+            (Some(first), Some(now), Some(scale)) => {
+                let went = i128::from(now.saturating_sub(first));
+                rescale(went, scale, Timescale::MICROS, Rounding::Nearest) > clock::STEP_US
+            }
+            _ => false,
+        }
+    }
+
+    /// Segment the samples that wait, where their tracks ended: no next one
+    /// comes before what follows.
     fn release_stepped(&mut self) {
-        for (track_id, (sample, shift, reached)) in std::mem::take(&mut self.stepped) {
-            self.segment_placed(track_id, sample, shift, None, reached);
+        for waiting in std::mem::take(&mut self.stepped) {
+            self.segment_placed(waiting);
         }
     }
 
-    fn segment_placed(
-        &mut self,
-        track_id: TrackId,
-        sample: Sample,
-        shift: i64,
-        gap: Option<clock::Gap>,
-        reached: Option<i128>,
-    ) {
+    fn segment_placed(&mut self, waiting: Waiting) {
+        let Waiting {
+            track_id,
+            sample,
+            shift,
+            gap,
+            reached,
+            ..
+        } = waiting;
         self.place_rebuilt(track_id, &sample, shift, gap, reached);
         if let Some(gap) = gap
             && let Err(e) = self.leave_gap(track_id, gap)

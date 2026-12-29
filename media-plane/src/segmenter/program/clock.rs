@@ -24,7 +24,7 @@ use transmux::pipeline::{Sample, TrackSpec};
 
 /// A larger distance between where a sample ends and the next one starts is a step; a smaller one is
 /// jitter or the rounding of a container's times.
-const STEP_US: i128 = 100_000;
+pub(super) const STEP_US: i128 = 100_000;
 /// How much further from the other track than it was lately a track may be and still be beside it:
 /// time stamps that jitter reach as far.
 const APART_US: i128 = 400_000;
