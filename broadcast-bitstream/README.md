@@ -68,7 +68,7 @@ The module-by-module list is in [docs/MODULES.md](https://github.com/fishloa/rus
 ## What it does not do
 
 - It never decodes or encodes samples.
-- Most parsers have no serializer. This version is facts-only for those, a recorded exception to the workspace round-trip rule (see [docs/FACTS-ONLY.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md)). These can be written: `AudioSpecificConfig`, ADTS headers, AC-4 sync frames, tables of contents and `dac4` records, HDR10 and HDR10+ SEI messages, AV1 OBU headers, the VP9 superframe index.
+- Most parsers have no serializer. Those readers only take facts out of the stream, so they need no serializer (the rule is in `docs/CRATE-ACCEPTANCE.md`). These can be written: `AudioSpecificConfig`, ADTS headers, AC-4 sync frames, tables of contents and `dac4` records, HDR10 and HDR10+ SEI messages, AV1 OBU headers, the VP9 superframe index.
 - It does not read containers. Box syntax is `isobmff`; transport streams are `mpeg-ts`.
 
 ## Standards
