@@ -933,7 +933,10 @@ impl LlHlsSegmenter {
             .tracks
             .get(self.anchor)
             .is_some_and(|t| t.spec.track_id == track_id);
-        let lasts = sample.timing.and_then(|t| t.duration()).map_or(0, u64::from);
+        let lasts = sample
+            .timing
+            .and_then(|t| t.duration())
+            .map_or(0, u64::from);
         if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
             self.push(track_id, sample)?;
             return Ok(0);
@@ -3526,8 +3529,16 @@ mod discontinuity_tests {
             *longest <= Duration::from_millis(500),
             "a part states {longest:?}: {parts:?}"
         );
-        assert_eq!(stated, Duration::from_secs(9), "the segments state all of it");
-        assert_eq!(parts.iter().sum::<Duration>(), stated, "and so do the parts");
+        assert_eq!(
+            stated,
+            Duration::from_secs(9),
+            "the segments state all of it"
+        );
+        assert_eq!(
+            parts.iter().sum::<Duration>(),
+            stated,
+            "and so do the parts"
+        );
     }
 
     #[test]
@@ -3537,9 +3548,13 @@ mod discontinuity_tests {
         let first = seg.push_held(video, lasting(0, 3000, true)).expect("push");
         assert_eq!(first, 0, "before the part target is settled");
         let mut seg = settled_two_tracks(4000);
-        let fits = seg.push_held(video, lasting(4000, 500, true)).expect("push");
+        let fits = seg
+            .push_held(video, lasting(4000, 500, true))
+            .expect("push");
         assert_eq!(fits, 0, "a sample that fits a part");
-        let other = seg.push_held(sound, lasting(4000, 3000, true)).expect("push");
+        let other = seg
+            .push_held(sound, lasting(4000, 3000, true))
+            .expect("push");
         assert_eq!(other, 0, "a track the parts are not cut by");
     }
 

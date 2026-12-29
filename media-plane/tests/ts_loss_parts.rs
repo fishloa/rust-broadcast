@@ -249,8 +249,13 @@ fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
             }
         }
         if segmenter.is_none() && video.is_some() {
-            segmenter =
-                ProgramSegmenter::try_new_with_siblings(&main, config(live, part_target), &siblings, now).0;
+            segmenter = ProgramSegmenter::try_new_with_siblings(
+                &main,
+                config(live, part_target),
+                &siblings,
+                now,
+            )
+            .0;
         }
         if let Some(segmenter) = &mut segmenter {
             segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);

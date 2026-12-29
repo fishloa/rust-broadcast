@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: time that `lead_until_anchor` reaches and for which no track has media is stated by the segment alone; the next part stated it and could last longer than the part target. A sample of the anchor that arrives for time that parts cut without it already stated no longer ends their segment (#5310).
 - LL-HLS: while the video has no media, parts are cut without it. `LlHlsSegmenter::lead_without_anchor` (the programme has media up to a time and the video has none there) and `lead_until_anchor` (the video has media again, or starts later than the other tracks) cut parts of the part target on a grid from the video's last media, each holding what the other tracks have for it, in segments that end at the target; a segmenter with the video alone hands out the cuts and closes segments without bytes. Video that arrives for time the parts already stated rides in the next part and adds no duration. The segment that opens where the video comes back ends at its first key frame. `led_ticks` says how much the parts state beyond the video's media. Before, the time of a video gap was added to one part and one segment: a part of several seconds against PART-TARGET, an EXTINF above TARGETDURATION, and no part at all until the video came back (#5267). When the video is back, a last part shorter than the part target that would be a segment of its own stays in the segment before it. `LlHlsSegmenter::take_led_cut_segments` names the segments that hold such a part.
 - CENC: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and the non-VCL NAL units clear, as GPAC 26.07 writes them (was the NAL header only); the subsample map equals GPAC's on `mp4/frag/vvc.frag.mp4` (#5283).
 
 ### Added
+
+- `LlHlsSegmenter::push_held`: push a sample that may last longer than a part, a picture that is held while the other tracks go on. A sample of the track that cuts the parts that lasts longer than the part target in force is written with its whole duration and counted as one tick; the call returns the rest, which the caller states as time without that track's media (`lead_until_anchor`, `leave_gap`) before the track's next sample, so that the parts of that time state the part target and hold what the other tracks have. `flush` does so itself for a last sample (#5310).
 
 - `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
 

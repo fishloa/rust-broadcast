@@ -1201,6 +1201,8 @@ struct Waiting {
     stepped: bool,
     /// The clock places its track.
     clocked: bool,
+    /// It starts a new timeline of the track that leads.
+    jump: bool,
 }
 
 /// Where the segmenter starts on the programme's timeline, and which of its
@@ -2131,6 +2133,7 @@ impl ProgramSegmenter {
             reached,
             stepped: placed.is_some_and(|placed| placed.stepped),
             clocked: placed.is_some(),
+            jump,
         };
         let own = |w: &&mut Waiting| w.track_id == track_id && w.stepped;
         if let Some(stepped) = self.stepped.iter_mut().find(own) {
@@ -2342,14 +2345,22 @@ impl ProgramSegmenter {
 
     /// The sample before `waiting` in its track was held beyond a part
     /// ([`Self::held_over`]): the time it went on lasting is time without the
-    /// track's media before this one, as after a loss.
+    /// track's media before this one, as after a loss. Before a sample that
+    /// starts a new timeline, found or reported, it is no time of the programme's: the sample
+    /// held lasts as the source has it.
     fn after_held(&mut self, waiting: &mut Waiting) {
-        let Some((_, held)) = self
+        let Some((track_id, held)) = self
             .held_over
             .take_if(|(track_id, _)| *track_id == waiting.track_id)
         else {
             return;
         };
+        if waiting.jump || self.reported_break {
+            if let Err(e) = self.seg.leave_gap(track_id, held) {
+                tracing::warn!(error = %e, %track_id, "segmenter refused a sample's duration");
+            }
+            return;
+        }
         let held = i64::try_from(held).unwrap_or(i64::MAX);
         let ticks = match self.timescale_moves.get(&waiting.track_id) {
             Some(&(from, to)) => rescale_i64(held, to, from, Rounding::Nearest),
