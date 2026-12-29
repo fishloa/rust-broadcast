@@ -211,8 +211,8 @@ pub mod lang;
 pub mod modular;
 pub mod parity;
 pub mod sdp;
-pub mod time;
 mod spec_enum;
+pub mod time;
 mod wire_enum;
 #[cfg(feature = "xml")]
 pub mod xml;
