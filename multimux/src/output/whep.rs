@@ -573,10 +573,10 @@ fn whep_router_with_cap(
         // Inside the auth layer: an auth scheme sees the real peer or none,
         // never the default this injects for the handlers' extractor.
         .layer(axum::middleware::from_fn(ensure_connect_info))
-        .layer(axum::middleware::from_fn(move |req, next| {
-            let auth = output_auth.clone();
-            async move { whep_auth_middleware(auth, req, next).await }
-        }))
+        .layer(axum::middleware::from_fn_with_state(
+            output_auth,
+            crate::origin::output_auth_gate,
+        ))
         .layer(axum::middleware::from_fn(crate::webrtc_session::add_cors))
         // ONE shared concurrency pool across every route on this listener —
         // `GlobalConcurrencyLimitLayer` owns the `Arc<Semaphore>` and every
@@ -617,23 +617,6 @@ pub(crate) fn render_whep_answer_for_test(
 ) -> Option<String> {
     let parsed = parse_whep_offer(offer).ok()?;
     render_whep_answer(&parsed, &params).ok()
-}
-
-/// The WHEP output-auth middleware: delegates to
-/// `origin::check_output_auth` (the same decision `output_auth_gate` makes),
-/// so the two share one implementation.
-async fn whep_auth_middleware(
-    verifier: Option<Arc<Verifier>>,
-    req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let Some(verifier) = verifier else {
-        return next.run(req).await;
-    };
-    match crate::origin::check_output_auth(&verifier, &req) {
-        None => next.run(req).await,
-        Some(resp) => resp,
-    }
 }
 
 /// `OPTIONS /whep`: 204; `crate::webrtc_session::add_cors` supplies the `Access-Control-*`.

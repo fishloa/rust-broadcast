@@ -470,7 +470,7 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
         // endpoints (`/metrics`/`/healthz`/`/readyz`, merged in below,
         // outside this per-stream loop) — see this module's docs.
         stream_router = stream_router.layer(middleware::from_fn_with_state(
-            state.clone(),
+            state.output_auth.clone(),
             output_auth_gate,
         ));
         // gzip layer (inner) runs first and may add `Vary: Accept-Encoding`;
@@ -491,7 +491,7 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz));
     let metrics = Router::new().route("/metrics", get(metrics_handler)).layer(
-        middleware::from_fn_with_state(state.clone(), output_auth_gate),
+        middleware::from_fn_with_state(state.output_auth.clone(), output_auth_gate),
     );
     let root = ops.merge(metrics).with_state(state.clone());
 
@@ -1202,7 +1202,7 @@ where
 
 /// Middleware gating every route in the router it wraps (see [`router`], the
 /// only caller — applied to the per-stream nests, never the root ops
-/// endpoints) behind `state.output_auth` (issue #663 "shared output auth"):
+/// endpoints) behind the app state's `output_auth` (issue #663 "shared output auth"):
 /// a no-op pass-through when it is `None`.
 ///
 /// `OPTIONS` (CORS preflight) requests always bypass the check: a browser's
@@ -1213,6 +1213,34 @@ where
 /// authenticated request at all. [`resource::cors_preflight`]/each `Output`'s
 /// own `OPTIONS` handler still runs, so the preflight's CORS response is
 /// unaffected.
+pub(crate) async fn output_auth_gate(
+    State(verifier): State<Option<Arc<Verifier>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let refusal = verifier
+        .as_deref()
+        .and_then(|verifier| check_output_auth(verifier, &req));
+    match refusal {
+        None => next.run(req).await,
+        Some(resp) => resp,
+    }
+}
+
+/// The output-auth decision: `None` when `req` is authorized or is an
+/// `OPTIONS` preflight (which never carries the request's credentials),
+/// otherwise the refusal. Used by [`output_auth_gate`] and the DASH-IF
+/// handlers.
+pub(crate) fn check_output_auth(verifier: &Verifier, req: &Request) -> Option<Response> {
+    if req.method() == Method::OPTIONS {
+        return None;
+    }
+    verify_request(verifier, req)
+}
+
+/// `None` when `verifier` accepts `req`, otherwise the `400` or `401` (with
+/// its challenge) to answer with. Shared by the output gate and the admin
+/// gate.
 ///
 /// Builds a [`broadcast_auth::RequestContext`] carrying every request header
 /// (not just `Authorization`) plus the transport peer address (from
@@ -1223,29 +1251,7 @@ where
 /// `X-Forwarded-For` the same way Basic/Digest/Bearer read `Authorization` —
 /// all through the one [`Verifier::verify`] call, keeping every scheme's
 /// logic inside `broadcast-auth` rather than duplicated here.
-pub(crate) async fn output_auth_gate(
-    State(state): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let Some(verifier) = &state.output_auth else {
-        return next.run(req).await;
-    };
-    match check_output_auth(verifier, &req) {
-        None => next.run(req).await,
-        Some(resp) => resp,
-    }
-}
-
-/// The shared output-auth decision: `None` when `req` is authorized,
-/// `Some(401)` (with the challenge) when it is not, and `None` for an
-/// `OPTIONS` preflight (which never carries the request's credentials). Used
-/// by [`output_auth_gate`] and by `crate::output::whep`'s own router, so the
-/// two share one implementation (SP2.4).
-pub(crate) fn check_output_auth(verifier: &Verifier, req: &Request) -> Option<Response> {
-    if req.method() == Method::OPTIONS {
-        return None;
-    }
+pub(crate) fn verify_request(verifier: &Verifier, req: &Request) -> Option<Response> {
     let method = req.method().as_str().to_string();
     // Use the pre-`nest`-rewrite URI (`OriginalUri`, e.g. `/cam1/master.m3u8`)
     // for the Digest `uri` check, not `req.uri()` (which — inside a nested

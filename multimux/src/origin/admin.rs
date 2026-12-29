@@ -90,11 +90,11 @@ use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, Path as AxumPath, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use broadcast_auth::{AuthResult, Verifier};
+use broadcast_auth::Verifier;
 use tokio::sync::watch;
 use tower::Service;
 
@@ -1371,38 +1371,9 @@ async fn admin_auth_gate(
     req: Request,
     next: Next,
 ) -> Response {
-    let method = req.method().as_str().to_string();
-    let uri = req
-        .uri()
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| req.uri().path().to_string());
-    let headers: Vec<(&str, &str)> = req
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.to_str().unwrap_or_default()))
-        .collect();
-    let peer_addr = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0);
-    let mut ctx = broadcast_auth::RequestContext::new(&method, &uri).with_headers(&headers);
-    if let Some(peer_addr) = peer_addr {
-        ctx = ctx.with_peer_addr(peer_addr);
-    }
-    match verifier.verify(&ctx) {
-        AuthResult::Ok => next.run(req).await,
-        AuthResult::BadRequest => StatusCode::BAD_REQUEST.into_response(),
-        _ => {
-            let mut resp = StatusCode::UNAUTHORIZED.into_response();
-            // `challenge_for` (not `challenge`): an expired nonce must be
-            // answered with its own fresh nonce carrying `stale=true` (RFC
-            // 7616 §3.3) — see `super::output_auth_gate`'s identical call.
-            if let Ok(value) = HeaderValue::from_str(&verifier.challenge_for(&ctx)) {
-                resp.headers_mut().insert(header::WWW_AUTHENTICATE, value);
-            }
-            resp
-        }
+    match super::verify_request(&verifier, &req) {
+        None => next.run(req).await,
+        Some(refusal) => refusal,
     }
 }
 
