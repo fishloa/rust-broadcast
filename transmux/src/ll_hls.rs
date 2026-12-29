@@ -1986,12 +1986,11 @@ impl LlHlsSegmenter {
                 self.led_segment = true;
             }
             let first = self.led == 0 && !self.led_segment;
-            let step = if first {
-                let parted = self.anchor_seg_dur.saturating_sub(unparted);
-                let room = self.target_ticks.saturating_sub(parted);
-                self.part_target_ticks.min(room).max(unparted)
-            } else {
-                self.part_target_ticks
+            let parted = self.anchor_seg_dur.saturating_sub(if first { unparted } else { 0 });
+            let room = self.target_ticks.saturating_sub(parted);
+            let step = match room {
+                0 => self.part_target_ticks,
+                room => self.part_target_ticks.min(room).max(unparted),
             };
             let next = stated_end.saturating_add(step);
             if next < pushed_end {
@@ -2015,13 +2014,12 @@ impl LlHlsSegmenter {
             self.part_deferred = false;
             self.led_segment |= !first;
             self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))?;
-            let full =
-                self.anchor_seg_dur.saturating_add(self.part_target_ticks) > self.target_ticks;
+            let full = self.anchor_seg_dur >= self.target_ticks;
             let left = u64::try_from(reach.saturating_sub(ticks_to_i64(next))).unwrap_or(0);
             let last_fits = ends
                 && (1..self.part_target_ticks).contains(&left)
                 && self.rounds_as_the_target(left);
-            if first || (full && !last_fits) {
+            if full && !last_fits {
                 self.close_led_segment()?;
             }
         }
@@ -2081,9 +2079,6 @@ impl LlHlsSegmenter {
     /// The anchor goes on: a segment of parts cut without it ends.
     fn end_led_segment(&mut self) -> Result<()> {
         if self.led_segment {
-            if self.next_part_index > 0 {
-                self.close_led_segment()?;
-            }
             self.led_segment = false;
             self.off_key = true;
         }
