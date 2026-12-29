@@ -118,6 +118,26 @@ fuzz_target!(|data: &[u8]| {
     for entry in [&compact, &large] {
         let _ = isobmff::SampleDescriptionBox::parse(&stsd(entry));
     }
+    // A `tmcd` entry decodes any four bytes without panicking, and a label it
+    // reads writes back to the sample it was read from (an out-of-range
+    // frame rate or a skipped drop-frame label is an error, never a panic).
+    {
+        let mut tmcd = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+        tmcd.extend_from_slice(b"tmcd");
+        tmcd.extend_from_slice(body);
+        if let Ok(entry) = isobmff::quicktime::TimecodeEntry::parse(&tmcd) {
+            let sample = &body[body.len().saturating_sub(4)..];
+            if let Ok(timecode) = isobmff::quicktime::timecode_from_sample(&entry, sample) {
+                if let Ok(written) = isobmff::quicktime::sample_from_timecode(&entry, &timecode) {
+                    assert_eq!(
+                        isobmff::quicktime::timecode_from_sample(&entry, &written)
+                            .expect("a written sample reads"),
+                        timecode
+                    );
+                }
+            }
+        }
+    }
     // An `alac` entry keeps every child and every uncovered byte, so whatever
     // parses comes back byte for byte.
     if fourcc == b"alac"
