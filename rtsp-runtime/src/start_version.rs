@@ -7,7 +7,6 @@
 //! starts with it (`RTSP-Version SP Status-Code SP Reason`, §8).
 
 const VERSION_PREFIX: &[u8] = b"RTSP/";
-const DECIMAL_BASE: u64 = 10;
 const RTSP_1: u64 = 1;
 const RTSP_2: u64 = 2;
 
@@ -32,8 +31,7 @@ fn number(digits: &[u8]) -> Option<u64> {
         return None;
     }
     Some(digits.iter().fold(0u64, |n, d| {
-        n.saturating_mul(DECIMAL_BASE)
-            .saturating_add(u64::from(d - b'0'))
+        n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
     }))
 }
 
