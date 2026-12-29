@@ -62,6 +62,10 @@ pub mod whip_http;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whip_session_resource;
+#[path = "seam_tests/whip_rtcp_fb.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod whip_rtcp_fb;
 #[path = "seam_tests/whip_whep_sdp.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
