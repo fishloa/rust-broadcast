@@ -15,7 +15,9 @@ use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::client::ClientEvent as SessionClientEvent;
 use rtmp_runtime::engine::{Bounds, Client, ClientEvent, Server, ServerEvent, Timings};
 use rtmp_runtime::ids::Timestamp;
-use rtmp_runtime::io::{AsyncRtmpClient, RtmpClientConfig, RtmpConnection, RtmpServerConfig};
+use rtmp_runtime::io::{
+    AsyncRtmpClient, AsyncRtmpServer, RtmpClientConfig, RtmpConnection, RtmpServerConfig,
+};
 use rtmp_runtime::server::ServerEvent as SessionServerEvent;
 use rtmp_runtime::target::RtmpTarget;
 
@@ -218,12 +220,12 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
         let mut out = Vec::new();
         drain(&mut client, now, &mut out, &mut Vec::new());
         if !out.is_empty() {
-            server.on_data(&out, now).unwrap();
+            server.on_data(&out, now);
         }
         let mut back = Vec::new();
         drain(&mut server, now, &mut back, &mut server_events);
         if !back.is_empty() {
-            client.on_data(&back, now).unwrap();
+            client.on_data(&back, now);
         }
         if client.is_publishing() {
             break;
@@ -246,7 +248,7 @@ fn played_media_of_the_engine_is_the_fixture_byte_for_byte() {
         }
         let mut out = Vec::new();
         drain(&mut client, now, &mut out, &mut Vec::new());
-        server.on_data(&out, now).unwrap();
+        server.on_data(&out, now);
         let mut back = Vec::new();
         let mut events = Vec::new();
         drain(&mut server, now, &mut back, &mut events);
@@ -317,4 +319,68 @@ fn drain<C: Connection>(
         }
     }
     closed
+}
+
+/// On real loopback TCP: a publisher sends a run of large frames and ends with
+/// `close_publish`, whose graceful end reads the server's answers (its acknowledgements) until
+/// the server closes. Every frame arrives and the server ends with a clean end: a client that
+/// only shut its socket left the answers unread, the kernel reset the connection and media in
+/// flight was lost.
+#[tokio::test]
+async fn close_publish_ends_the_connection_gracefully_and_the_server_gets_every_frame() {
+    const FRAMES: usize = 40;
+    const FRAME: usize = 240 * 1024;
+    let server = AsyncRtmpServer::bind(
+        "127.0.0.1:0",
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    )
+    .await
+    .unwrap();
+    let addr = server.local_addr().unwrap();
+    let client_run = tokio::spawn(async move {
+        let target = RtmpTarget::parse(&format!("rtmp://{addr}/live/key")).unwrap();
+        let mut config = RtmpClientConfig::new(target, crate::support::client_config(), timeouts());
+        config.session.app = "live".into();
+        config.session.stream_key = "key".into();
+        let mut client = AsyncRtmpClient::connect(config).await.unwrap();
+        client.publish().await.unwrap();
+        let data = vec![0x17u8; FRAME];
+        for index in 0..FRAMES {
+            client
+                .send_video(
+                    Timestamp::from_millis(u32::try_from(index).unwrap() * 40),
+                    &data,
+                )
+                .await
+                .unwrap();
+        }
+        client.close_publish().await.unwrap();
+    });
+    let mut conn = server.accept().await.unwrap().into_connection();
+    let mut media = 0;
+    let end = loop {
+        match conn.next_events().await {
+            Ok(Some(events)) => {
+                media += events
+                    .iter()
+                    .filter(|event| matches!(event, SessionServerEvent::Media { .. }))
+                    .count();
+                if media < FRAMES {
+                    continue;
+                }
+                break conn.next_events().await;
+            }
+            other => break other,
+        }
+    };
+    drop(conn);
+    tokio::time::timeout(Duration::from_secs(10), client_run)
+        .await
+        .expect("the client ends")
+        .unwrap();
+    assert_eq!(media, FRAMES, "every frame arrived");
+    match end {
+        Ok(None) => {}
+        other => panic!("the server ends cleanly, got {other:?}"),
+    }
 }

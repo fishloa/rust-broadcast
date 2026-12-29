@@ -384,11 +384,6 @@ impl ClientSession {
         self.pending.remove(&cseq);
     }
 
-    /// The damage policy the session was built with.
-    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
-        &self.damage_policy
-    }
-
     fn record_session_warning(&mut self, w: String) {
         self.session_warning_total += 1;
         if self.session_warnings.len() >= self.limits.max_session_warnings {
@@ -506,6 +501,13 @@ impl ClientSession {
     /// The transport negotiated in the SETUP response, if any.
     pub fn negotiated_transport(&self) -> Option<&Transport> {
         self.negotiated_transport.as_ref()
+    }
+
+    /// The `RTP-Info` entries (RFC 2326 12.33) of the most recent successful PLAY response.
+    /// Empty when the response carried no usable `RTP-Info`.
+    #[must_use]
+    pub fn rtp_info(&self) -> &[RtpInfoEntry] {
+        &self.rtp_info
     }
 
     /// Takes the `RTP-Info` entries (RFC 2326 12.33) of the most recent successful PLAY response,
@@ -744,26 +746,40 @@ impl ClientSession {
     }
 
     fn handle_data_into(&mut self, data: &[u8], events: &mut Vec<ClientEvent>) -> Result<()> {
+        self.push_input(data);
+        while self.next_inflow(events)? {}
+        Ok(())
+    }
+
+    /// Takes inbound bytes for [`next_inflow`](Self::next_inflow).
+    pub(crate) fn push_input(&mut self, data: &[u8]) {
         self.inlet.push(data);
-        while let Some(inflow) = self.inlet.next()? {
-            match inflow {
-                Inflow::Junk(range) => {
-                    let damage = Damage::new(
-                        broadcast_core::damage::DamageKind::Resynchronised,
-                        broadcast_core::damage::Severity::Degraded,
-                        "RTSP interleaved junk",
-                    )
-                    .with_byte_range(range);
-                    self.publish(events, damage)?;
-                }
-                Inflow::Media(frame) => events.push(ClientEvent::MediaData {
-                    channel: frame.channel,
-                    data: frame.payload,
-                }),
-                Inflow::Message(message) => self.process_message(message, events)?,
+    }
+
+    /// Handles one message, frame or run of junk of the input. `false` once nothing whole is
+    /// left. Between two calls the session holds what the last answer carried, and no later one.
+    pub(crate) fn next_inflow(&mut self, events: &mut Vec<ClientEvent>) -> Result<bool> {
+        let Some(inflow) = self.inlet.next()? else {
+            self.inlet.check_backlog()?;
+            return Ok(false);
+        };
+        match inflow {
+            Inflow::Junk(range) => {
+                let damage = Damage::new(
+                    broadcast_core::damage::DamageKind::Resynchronised,
+                    broadcast_core::damage::Severity::Degraded,
+                    "RTSP interleaved junk",
+                )
+                .with_byte_range(range);
+                self.publish(events, damage)?;
             }
+            Inflow::Media(frame) => events.push(ClientEvent::MediaData {
+                channel: frame.channel,
+                data: frame.payload,
+            }),
+            Inflow::Message(message) => self.process_message(message, events)?,
         }
-        self.inlet.check_backlog()
+        Ok(true)
     }
 
     /// Hand one report to the caller's policy: publish it, or end the

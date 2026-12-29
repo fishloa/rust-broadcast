@@ -2,7 +2,7 @@
 //! it sends: the process-wide peak allocator watches a pull that is flooded while its host reads every
 //! event. RTSP 1.0 is flooded with the same for comparison.
 
-#![cfg(all(target_pointer_width = "64", feature = "rtsp2"))]
+#![cfg(target_pointer_width = "64")]
 
 use std::sync::Mutex;
 

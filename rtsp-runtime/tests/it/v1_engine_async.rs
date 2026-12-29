@@ -22,7 +22,7 @@ const URI: &str = "rtsp://example.test/stream";
 
 fn timings() -> Timings {
     Timings::for_profile(Profile::Server)
-        .with_read_idle(Duration::from_secs(30))
+        .with_idle(Duration::from_secs(30))
         .with_handshake(Duration::from_secs(10))
 }
 
@@ -96,14 +96,10 @@ async fn wait_response(
     id: rtsp_runtime::v1::RequestId,
 ) -> Vec<(rtsp_runtime::v1::RequestId, u16)> {
     let mut answers = Vec::new();
-    let mut stop =
-        |event: &V1Event| matches!(event, V1Event::Response { request, .. } if *request == id);
+    let mut stop = |event: &V1Event| matches!(event, V1Event::Response(r) if r.id == id);
     let _ = guarded(drive(client, io, clock, &mut stop, |event| {
-        if let V1Event::Response {
-            request, status, ..
-        } = event
-        {
-            answers.push((request, status.code()));
+        if let V1Event::Response(r) = event {
+            answers.push((r.id, r.status.code()));
         }
     }))
     .await;

@@ -187,8 +187,6 @@ fn a_datagram_source_never_pauses_on_bytes_without_a_sample() {
         datagrams(junk);
     }
 }
-
-#[cfg(feature = "rtsp2")]
 mod rtsp {
     use super::*;
     use crate::support::rtsp_script::{

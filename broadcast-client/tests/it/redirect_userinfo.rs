@@ -341,14 +341,10 @@ fn user_information_in_an_absolute_control_url_stays_out_of_setup_and_play() {
     }
     assert_eq!(rtsp_leaks(&host), Vec::<String>::new());
 }
-
-#[cfg(feature = "rtsp2")]
 #[test]
 fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request_every_spelling() {
     every_spelling(user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request);
 }
-
-#[cfg(feature = "rtsp2")]
 fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request() {
     use crate::support::rtsp_script::{Player, Reply, Request, SEC, URL, V2, fixture, ok, status};
     use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};

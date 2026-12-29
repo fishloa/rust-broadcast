@@ -483,26 +483,26 @@ impl Timers {
         }
     }
 
-    /// Events came out of the session, as `Driver::next_events` takes them: `handshake_done`
-    /// clears the handshake deadline; any event before the media phase clears the read wait;
-    /// the server's `Publish` begins the media phase.
-    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool) {
+    /// Events came out of one piece of input: `opened` clears the handshake bound; an input
+    /// that produced an event before the media phase clears the read wait (the next wait arms
+    /// it from its own time), input that produced none leaves it running; once the media phase
+    /// began, only media bytes clear it.
+    fn events_came<E>(&mut self, events: &[E], opened: bool, starts_media: bool, media: u64) {
         if opened {
             self.handshake_due = None;
         }
-        if !events.is_empty() && !self.media_phase {
-            self.idle_due = None;
-        }
-        self.media_phase |= starts_media;
-    }
-
-    /// Media arrived (`media` is the session's media byte count): once the media phase began,
-    /// only media bytes clear the idle deadline.
-    fn media_came(&mut self, media: u64) {
-        if self.media_phase && media > self.media_mark {
-            self.idle_due = None;
-        }
+        let media_grew = media > self.media_mark;
         self.media_mark = media;
+        let restart = if self.media_phase {
+            media_grew
+        } else {
+            !events.is_empty()
+        };
+        let entering_media = !self.media_phase && starts_media;
+        self.media_phase |= starts_media;
+        if restart || entering_media {
+            self.idle_due = None;
+        }
     }
 }
 
@@ -703,22 +703,10 @@ impl<S: Session> Engine<S> {
         self.outbox.queued
     }
 
-    fn data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        match self.outbox.phase() {
-            Phase::Closed | Phase::Idle => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Ended { close: true } => return Ok(()),
-            Phase::Ended { close: false } => {
-                return Err(EngineError::NotAllowed {
-                    what: "on_data needs an open connection",
-                });
-            }
-            Phase::Open => {}
+    fn data(&mut self, data: &[u8], _now: Instant) {
+        if self.outbox.phase() != Phase::Open {
+            return;
         }
-        self.timers.idle_due = None;
         let media_before = self.session.media_bytes();
         match self.session.handle_data(data) {
             Ok((out, events)) => {
@@ -727,21 +715,21 @@ impl<S: Session> Engine<S> {
                 let starts_media = events.iter().any(S::starts_media);
                 let eof = events.iter().any(S::is_eof);
                 let converted: Vec<S::EngineEvent> = events.into_iter().map(S::wrap).collect();
-                self.timers.events_came(&converted, opened, starts_media);
+                self.timers.events_came(
+                    &converted,
+                    opened,
+                    starts_media,
+                    self.session.media_bytes().max(media_before),
+                );
                 for event in converted {
                     self.outbox.push_event(event);
                 }
-                self.timers
-                    .media_came(self.session.media_bytes().max(media_before));
                 if eof {
                     self.end(Disconnect::Closed);
                 }
-                self.timers.wait(now);
-                Ok(())
             }
             Err(error) => {
                 self.end_from_error(error);
-                Ok(())
             }
         }
     }
@@ -783,7 +771,10 @@ impl<S: Session> Engine<S> {
         self.timers.deadline(self.outbox.phase().is_over())
     }
 
-    fn poll(&mut self) -> Option<Action<Vec<u8>>> {
+    fn poll(&mut self, now: Instant) -> Option<Action<Vec<u8>>> {
+        if self.outbox.phase().is_open() {
+            self.timers.wait(now);
+        }
         self.outbox.poll()
     }
 
@@ -858,6 +849,25 @@ impl Client {
     #[must_use]
     pub fn session(&self) -> &ClientSession {
         &self.engine.session
+    }
+
+    /// The session this engine owns, for a command of the session itself (what
+    /// [`encode_audio`](crate::io::AsyncRtmpClient::encode_audio) and its neighbours hand out).
+    #[must_use]
+    pub fn session_mut(&mut self) -> &mut ClientSession {
+        &mut self.engine.session
+    }
+
+    /// Queues `bytes` already framed by the session (what `encode_*` gives) for the next
+    /// `poll`, bounded by [`Bounds::max_queued_bytes`].
+    ///
+    /// # Errors
+    /// [`EngineError::QueueFull`] when the queue would pass the bound; nothing is queued.
+    pub fn write_frame(&mut self, bytes: Vec<u8>, now: Instant) -> Result<(), EngineError> {
+        let _ = now;
+        fits(self.engine.queued(), bytes.len(), self.engine.bounds)?;
+        self.engine.push_send(bytes);
+        Ok(())
     }
 
     /// Be a playing client instead of a publishing one. Only before
@@ -1041,11 +1051,10 @@ impl Client {
 
 impl Connection for Client {
     type Event = ClientEvent;
-    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        self.engine.data(data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        self.engine.data(data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1057,8 +1066,8 @@ impl Connection for Client {
         self.engine.deadline(now);
     }
 
-    fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
-        self.engine.poll()
+    fn poll(&mut self, now: Instant) -> Option<Action<Vec<u8>>> {
+        self.engine.poll(now)
     }
 
     fn next_event(&mut self) -> Option<ClientEvent> {
@@ -1067,6 +1076,10 @@ impl Connection for Client {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
+    }
+
+    fn queued(&self) -> usize {
+        self.engine.queued()
     }
 }
 
@@ -1096,6 +1109,12 @@ impl Server {
     #[must_use]
     pub fn session(&self) -> &ServerSession {
         &self.engine.session
+    }
+
+    /// The session this engine owns, for a command of the session itself.
+    #[must_use]
+    pub fn session_mut(&mut self) -> &mut ServerSession {
+        &mut self.engine.session
     }
 
     /// Whether there is an open connection.
@@ -1151,11 +1170,10 @@ impl Server {
 
 impl Connection for Server {
     type Event = ServerEvent;
-    type Error = EngineError;
     type Bytes = Vec<u8>;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), EngineError> {
-        self.engine.data(data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        self.engine.data(data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1167,8 +1185,8 @@ impl Connection for Server {
         self.engine.deadline(now);
     }
 
-    fn poll(&mut self, _now: Instant) -> Option<Action<Vec<u8>>> {
-        self.engine.poll()
+    fn poll(&mut self, now: Instant) -> Option<Action<Vec<u8>>> {
+        self.engine.poll(now)
     }
 
     fn next_event(&mut self) -> Option<ServerEvent> {
@@ -1177,5 +1195,9 @@ impl Connection for Server {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.engine.next_deadline()
+    }
+
+    fn queued(&self) -> usize {
+        self.engine.queued()
     }
 }

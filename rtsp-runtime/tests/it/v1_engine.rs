@@ -17,7 +17,7 @@ fn at(ms: u64) -> Instant {
 
 fn timings() -> Timings {
     Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_secs(30))
+        .with_idle(Duration::from_secs(30))
         .with_handshake(Duration::from_secs(10))
 }
 
@@ -88,18 +88,16 @@ fn the_engine_bytes_equal_the_present_sessions() {
     drain(&mut engine_client, now, &mut client_out, &mut events);
     assert_eq!(client_out, expected_req, "OPTIONS request bytes");
     let (expected_resp, _) = present_server.handle_request(&expected_req).unwrap();
-    engine_server.on_data(&client_out, now).unwrap();
+    engine_server.on_data(&client_out, now);
     drain(&mut engine_server, now, &mut server_out, &mut server_events);
     assert_eq!(server_out, expected_resp, "OPTIONS response bytes");
     let mut after_response = Vec::new();
-    engine_client.on_data(&server_out, now).unwrap();
+    engine_client.on_data(&server_out, now);
     drain(&mut engine_client, now, &mut after_response, &mut events);
     present_client.handle_data_strict(&server_out).unwrap();
     assert!(after_response.is_empty());
     let response = events.iter().find_map(|event| match event {
-        ClientEvent::Response {
-            request, status, ..
-        } => Some((*request, status.code())),
+        ClientEvent::Response(r) => Some((r.id, r.status.code())),
         _ => None,
     });
     assert_eq!(response, Some((id, 200)), "the answer names the request");
@@ -114,17 +112,17 @@ fn the_engine_bytes_equal_the_present_sessions() {
     drain(&mut engine_client, now, &mut client_out, &mut events);
     assert_eq!(client_out, expected_req, "SETUP request bytes");
     let (expected_resp, _) = present_server.handle_request(&expected_req).unwrap();
-    engine_server.on_data(&client_out, now).unwrap();
+    engine_server.on_data(&client_out, now);
     drain(&mut engine_server, now, &mut server_out, &mut server_events);
     assert_eq!(server_out, expected_resp, "SETUP response bytes");
-    engine_client.on_data(&server_out, now).unwrap();
+    engine_client.on_data(&server_out, now);
     drain(&mut engine_client, now, &mut client_out, &mut events);
     present_client.handle_data_strict(&server_out).unwrap();
     assert_eq!(engine_client.state(), SessionState::Ready);
     assert!(matches!(
         events.last(),
-        Some(ClientEvent::Response { request, method, status, .. })
-            if *request == setup_id && *method == rtsp_runtime::Method::Setup && status.is_success()
+        Some(ClientEvent::Response(r))
+            if r.id == setup_id && r.method == rtsp_runtime::Method::Setup && r.status.is_success()
     ));
 
     // PLAY
@@ -136,23 +134,23 @@ fn the_engine_bytes_equal_the_present_sessions() {
     drain(&mut engine_client, now, &mut client_out, &mut events);
     assert_eq!(client_out, expected_req, "PLAY request bytes");
     let (expected_resp, _) = present_server.handle_request(&expected_req).unwrap();
-    engine_server.on_data(&client_out, now).unwrap();
+    engine_server.on_data(&client_out, now);
     drain(&mut engine_server, now, &mut server_out, &mut server_events);
     assert_eq!(server_out, expected_resp, "PLAY response bytes");
-    engine_client.on_data(&server_out, now).unwrap();
+    engine_client.on_data(&server_out, now);
     drain(&mut engine_client, now, &mut client_out, &mut events);
     present_client.handle_data_strict(&server_out).unwrap();
     assert_eq!(engine_client.state(), SessionState::Playing);
     assert!(events.iter().any(|event| matches!(
         event,
-        ClientEvent::Response { request, status, .. } if *request == play_id && status.is_success()
+        ClientEvent::Response(r) if r.id == play_id && r.status.is_success()
     )));
 
     // Interleaved media: the server answers a stray frame and both clients see it.
     let rtp = [0x80, 0x60, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 1, 0xde, 0xad];
     let wire = rtsp_runtime::InterleavedFrame::slice_to_bytes(0, &rtp).unwrap();
     let mut events = Vec::new();
-    engine_client.on_data(&wire, now).unwrap();
+    engine_client.on_data(&wire, now);
     drain(&mut engine_client, now, &mut client_out, &mut events);
     assert!(matches!(
         events.first(),
@@ -179,21 +177,21 @@ fn a_client_engine_plays_a_stream_from_a_server_engine() {
     assert!(id.get() == 0);
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut events_client);
-    server.on_data(&out, now).unwrap();
+    server.on_data(&out, now);
     let mut resp = Vec::new();
     drain(&mut server, now, &mut resp, &mut events_server);
-    client.on_data(&resp, now).unwrap();
+    client.on_data(&resp, now);
     drain(&mut client, now, &mut out, &mut events_client);
     assert!(events_client.iter().any(|event| matches!(
         event,
-        ClientEvent::Response { request, status, .. } if *request == id && status.is_success()
+        ClientEvent::Response(r) if r.id == id && r.status.is_success()
     )));
     let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
     client.setup(URI, &transport, now).unwrap();
     drain(&mut client, now, &mut out, &mut events_client);
-    server.on_data(&out, now).unwrap();
+    server.on_data(&out, now);
     drain(&mut server, now, &mut resp, &mut events_server);
-    client.on_data(&resp, now).unwrap();
+    client.on_data(&resp, now);
     drain(&mut client, now, &mut out, &mut events_client);
     assert_eq!(client.state(), SessionState::Ready);
     let _ = events_server;
@@ -223,7 +221,7 @@ fn a_disconnected_connection_tells_once_and_closes_last() {
 fn the_engine_ending_tells_once_closes_after_the_event() {
     let now = at(0);
     let t = Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_millis(500))
+        .with_idle(Duration::from_millis(500))
         .with_handshake(Duration::from_millis(500));
     let mut client = Client::new(support::client_config(), t, bounds()).unwrap();
     client.on_connected(now).unwrap();
@@ -235,8 +233,8 @@ fn the_engine_ending_tells_once_closes_after_the_event() {
         client.poll(now).is_none(),
         "Close waits for the event to be read"
     );
-    // Input after the end, before Close is taken, was already on its way: Ok and ignored.
-    assert!(client.on_data(b"x", now).is_ok());
+    // Input after the end, before Close is taken, was already on its way: ignored.
+    client.on_data(b"x", now);
     let mut events = Vec::new();
     let closed = drain(&mut client, now, &mut out, &mut events);
     assert!(closed, "Close comes after the last event");
@@ -247,14 +245,16 @@ fn the_engine_ending_tells_once_closes_after_the_event() {
         })]
     ));
     assert!(client.poll(now).is_none());
-    assert!(client.on_data(b"x", now).is_err(), "after Close is taken");
+    // After Close is taken input is still a fact, not an error: ignored.
+    client.on_data(b"x", now);
+    assert!(client.poll(now).is_none());
 }
 
 #[test]
 fn after_the_engine_ended_on_closed_only_cancels_close() {
     let now = at(0);
     let t = Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_millis(500))
+        .with_idle(Duration::from_millis(500))
         .with_handshake(Duration::from_millis(500));
     let mut client = Client::new(support::client_config(), t, bounds()).unwrap();
     client.on_connected(now).unwrap();
@@ -319,7 +319,7 @@ fn a_frame_over_the_bound_is_refused_and_polling_frees_it() {
 fn a_silent_peer_ends_with_timeout_read() {
     let now = at(0);
     let t = Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_millis(500))
+        .with_idle(Duration::from_millis(500))
         .with_handshake(Duration::from_millis(500));
     let mut client = Client::new(support::client_config(), t, bounds()).unwrap();
     client.on_connected(now).unwrap();
@@ -339,7 +339,7 @@ fn a_silent_peer_ends_with_timeout_read() {
 fn a_server_waits_for_the_first_request_then_read_idle() {
     let now = at(0);
     let t = Timings::for_profile(broadcast_core::Profile::Server)
-        .with_read_idle(Duration::from_millis(500))
+        .with_idle(Duration::from_millis(500))
         .with_handshake(Duration::from_millis(100));
     let mut server = Server::new(support::server_config(), t, bounds()).unwrap();
     server.on_connected(now).unwrap();
@@ -372,7 +372,7 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
     );
 
     let challenge = "RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Digest realm=\"IP Camera\",nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\",qop=\"auth\",algorithm=MD5\r\n\r\n";
-    client.on_data(challenge.as_bytes(), now).unwrap();
+    client.on_data(challenge.as_bytes(), now);
     let mut retry = Vec::new();
     let mut events = Vec::new();
     drain(&mut client, now, &mut retry, &mut events);
@@ -386,18 +386,19 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
         text.contains("Authorization: Digest "),
         "the retry is signed"
     );
-    assert!(events.is_empty(), "no Response for a 401 that is retried");
+    assert!(
+        matches!(events.as_slice(), [ClientEvent::AuthRetry { .. }]),
+        "the replay is told as AuthRetry, no Response for a 401 that is retried: {events:?}"
+    );
 
     let ok = "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\n\r\nv=0\n";
-    client.on_data(ok.as_bytes(), now).unwrap();
+    client.on_data(ok.as_bytes(), now);
     let mut answers = Vec::new();
     drain(&mut client, now, &mut retry, &mut answers);
     let answer = answers
         .iter()
         .find_map(|event| match event {
-            ClientEvent::Response {
-                request, status, ..
-            } => Some((*request, status.code())),
+            ClientEvent::Response(r) => Some((r.id, r.status.code())),
             _ => None,
         })
         .expect("the answer names the request");
@@ -436,7 +437,7 @@ fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_
     drain(&mut client, start, &mut out, &mut events);
     let cseq = cseq_of(&out);
     out.clear();
-    client.on_data(&ok_answer(cseq), start).unwrap();
+    client.on_data(&ok_answer(cseq), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
     client.setup(URI, &transport, start).unwrap();
@@ -446,14 +447,14 @@ fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_
     let setup_answer = format!(
         "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678ABCDEF01;timeout=60\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n"
     );
-    client.on_data(setup_answer.as_bytes(), start).unwrap();
+    client.on_data(setup_answer.as_bytes(), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
     client.play(URI, start).unwrap();
     drain(&mut client, start, &mut out, &mut events);
     let cseq = cseq_of(&out);
     out.clear();
-    client.on_data(&ok_answer(cseq), start).unwrap();
+    client.on_data(&ok_answer(cseq), start);
     drain(&mut client, start, &mut out, &mut events);
     events.clear();
     assert_eq!(client.state(), SessionState::Playing);
@@ -473,7 +474,7 @@ fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_
         }
         let now = Instant::from_millis(next);
         if next == next_media {
-            client.on_data(&frame, now).unwrap();
+            client.on_data(&frame, now);
             next_media += 1_000;
         }
         events.clear();
@@ -497,7 +498,7 @@ fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_
             keepalives += 1;
             let cseq = cseq_of(&out);
             out.clear();
-            client.on_data(&ok_answer(cseq), now).unwrap();
+            client.on_data(&ok_answer(cseq), now);
             drain(&mut client, now, &mut out, &mut events);
         }
     }
@@ -518,7 +519,7 @@ fn a_playing_session_keeps_alive_for_five_minutes_and_ends_when_keep_alives_are_
         }
         now = Instant::from_millis(next);
         if next == next_media {
-            client.on_data(&frame, now).unwrap();
+            client.on_data(&frame, now);
             next_media += 1_000;
         }
         drain(&mut client, now, &mut out, &mut events);
@@ -551,7 +552,7 @@ fn a_recording_session_lives_for_five_minutes_with_the_server_saying_nothing() {
     drain(&mut client, start, &mut out, &mut events);
     let cseq = cseq_of(&out);
     out.clear();
-    client.on_data(&ok_answer(cseq), start).unwrap();
+    client.on_data(&ok_answer(cseq), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
     client.setup(URI, &transport, start).unwrap();
@@ -561,14 +562,14 @@ fn a_recording_session_lives_for_five_minutes_with_the_server_saying_nothing() {
     let setup_answer = format!(
         "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678ABCDEF01;timeout=60\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n"
     );
-    client.on_data(setup_answer.as_bytes(), start).unwrap();
+    client.on_data(setup_answer.as_bytes(), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
     client.record(URI, start).unwrap();
     drain(&mut client, start, &mut out, &mut events);
     let cseq = cseq_of(&out);
     out.clear();
-    client.on_data(&ok_answer(cseq), start).unwrap();
+    client.on_data(&ok_answer(cseq), start);
     drain(&mut client, start, &mut out, &mut events);
     events.clear();
     assert_eq!(client.state(), SessionState::Recording);
@@ -612,7 +613,7 @@ fn a_recording_session_lives_for_five_minutes_with_the_server_saying_nothing() {
             assert!(!out.is_empty(), "a keep-alive at {now:?}");
             let cseq = cseq_of(&out);
             out.clear();
-            client.on_data(&ok_answer(cseq), now).unwrap();
+            client.on_data(&ok_answer(cseq), now);
             drain(&mut client, now, &mut out, &mut events);
             for event in &events {
                 if let ClientEvent::Disconnected(reason) = event {
@@ -652,13 +653,14 @@ fn a_request_over_the_bound_is_refused_and_leaves_the_session_as_it_was() {
     assert_eq!(cseq, 3, "the refused request consumed its CSeq");
     assert!(String::from_utf8_lossy(&out).starts_with("DESCRIBE "));
     out.clear();
-    client.on_data(&ok_answer(cseq), now).unwrap();
+    client.on_data(&ok_answer(cseq), now);
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
         matches!(
             events.as_slice(),
-            [ClientEvent::Response { request, .. }] if *request == second
+            [ClientEvent::Response(r)]
+                if r.id == second
         ),
         "{events:?}"
     );
@@ -671,7 +673,7 @@ fn a_request_of_the_server_is_answered_and_told() {
     client.on_connected(now).unwrap();
     // The camera asks whether the client is still there (RFC 2326 §10.8).
     let request = "OPTIONS rtsp://camera.example.com/live RTSP/1.0\r\nCSeq: 7\r\n\r\n";
-    client.on_data(request.as_bytes(), now).unwrap();
+    client.on_data(request.as_bytes(), now);
     let mut out = Vec::new();
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
@@ -706,7 +708,7 @@ fn no_debug_output_holds_the_basic_credentials() {
     out.clear();
     let challenge =
         "RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Basic realm=\"cam\"\r\n\r\n";
-    client.on_data(challenge.as_bytes(), now).unwrap();
+    client.on_data(challenge.as_bytes(), now);
     // The retry is queued: poll it (its Debug must not print the header) and check the bytes.
     let action = client.poll(now).unwrap();
     let shown = format!("{action:?}");
@@ -742,9 +744,7 @@ fn a_damage_the_policy_refuses_ends_the_connection_as_damage() {
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
     out.clear();
-    client
-        .on_data(b"not a message at all\r\n\r\n", now)
-        .unwrap();
+    client.on_data(b"not a message at all\r\n\r\n", now);
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
@@ -756,7 +756,7 @@ fn a_damage_the_policy_refuses_ends_the_connection_as_damage() {
 }
 
 #[test]
-fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage() {
+fn a_partial_message_when_the_connection_ends_is_a_plain_close() {
     let now = at(0);
     let policy = broadcast_core::damage::DamagePolicy::default()
         .fail_on(broadcast_core::damage::Severity::Degraded);
@@ -766,20 +766,21 @@ fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage
     client.options(URI, now).unwrap();
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
-    // A partial message when the connection ends.
-    client
-        .on_data(
-            b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc",
-            now,
-        )
-        .unwrap();
+    // A partial message when the connection ends: no damage report, the caller sees it through
+    // `has_buffered_input` (as the RTSP 1.0 session does), and no policy fails the connection.
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc",
+        now,
+    );
+    assert!(client.session().has_buffered_input());
     client.on_closed(now);
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, ClientEvent::Disconnected(Disconnect::Damage(_)))),
+        matches!(
+            events.as_slice(),
+            [ClientEvent::Disconnected(Disconnect::Closed)]
+        ),
         "{events:?}"
     );
 }
@@ -806,7 +807,7 @@ fn a_server_engine_serves_a_playing_client_for_five_minutes_with_keep_alives() {
         let keepalive =
             usize::from(c2s.starts_with(b"OPTIONS") || c2s.starts_with(b"GET_PARAMETER"));
         if !c2s.is_empty() {
-            server.on_data(&c2s, now).unwrap();
+            server.on_data(&c2s, now);
         }
         drain(server, now, &mut s2c, &mut server_events);
         for event in &server_events {
@@ -815,7 +816,7 @@ fn a_server_engine_serves_a_playing_client_for_five_minutes_with_keep_alives() {
             }
         }
         if !s2c.is_empty() {
-            client.on_data(&s2c, now).unwrap();
+            client.on_data(&s2c, now);
         }
         let mut after = Vec::new();
         let mut events = Vec::new();
@@ -918,14 +919,65 @@ fn a_blank_line_on_its_own_does_not_hang_the_server() {
     server.on_connected(now).unwrap();
     // A line end between messages is dropped (RFC 2326 §4.1 defers to HTTP): the framer takes
     // it and the engine asks for more; nothing else happens.
-    server.on_data(b"\r\n", now).unwrap();
+    server.on_data(b"\r\n", now);
     assert!(server.next_event().is_none());
     assert_eq!(server.session().state(), SessionState::Init);
     // A request that follows still works.
     let request = b"OPTIONS rtsp://example.test/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n";
-    server.on_data(request, now).unwrap();
+    server.on_data(request, now);
     let mut out = Vec::new();
     let mut events = Vec::new();
     drain(&mut server, now, &mut out, &mut events);
     assert!(String::from_utf8_lossy(&out).starts_with("RTSP/1.0 200 OK\r\n"));
+}
+
+/// Every answer tells its own details and no other's, also when several arrive in one read: the
+/// session keeps the last `Transport`, `RTP-Info`, `Content-Base` and challenge beyond them.
+#[test]
+fn an_answer_tells_only_what_it_carried() {
+    let now = at(0);
+    let mut client = client();
+    client.on_connected(now).unwrap();
+    let offer = rtsp_runtime::Transport::parse("RTP/AVP/TCP;unicast;interleaved=0-1").unwrap();
+    client.describe(URI, now).unwrap();
+    client.setup(&format!("{URI}/video"), &offer, now).unwrap();
+    client.setup(&format!("{URI}/audio"), &offer, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Base: rtsp://example.test/base/\r\nContent-Length: 0\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 3\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n\r\n",
+        now,
+    );
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.play(URI, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 4\r\nSession: 7\r\nRTP-Info: url=rtsp://example.test/stream/video;seq=1;rtptime=2\r\n\r\n",
+        now,
+    );
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.get_parameter(URI, b"", now).unwrap();
+    client.on_data(b"RTSP/1.0 200 OK\r\nCSeq: 5\r\nSession: 7\r\n\r\n", now);
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    let told: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ClientEvent::Response(r) => Some((
+                r.content_base.as_deref(),
+                r.transport.as_ref().and_then(|t| t.specs[0].interleaved),
+                r.rtp_info.len(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Some("rtsp://example.test/base/"), None, 0),
+            (None, Some((0, 1)), 0),
+            (None, Some((2, 3)), 0),
+            (None, None, 1),
+            (None, None, 0),
+        ]
+    );
 }

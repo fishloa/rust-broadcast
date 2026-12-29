@@ -25,7 +25,7 @@ const TRACK: &str = "rtsp://127.0.0.1/stream/trackID=0";
 
 fn kind(event: &ClientEvent) -> Option<&'static str> {
     match event {
-        ClientEvent::Response { .. } => Some("response"),
+        ClientEvent::Response(_) => Some("response"),
         ClientEvent::ServerRequest { .. } => Some("server request"),
         ClientEvent::Media { .. } => Some("media"),
         ClientEvent::Damage(_) => Some("damage"),
@@ -65,7 +65,7 @@ impl Run {
         let limits = RtspLimits::for_profile(Profile::Device);
         let config = RtspClientConfig::new(limits);
         let timings = Timings::for_profile(Profile::Server)
-            .with_read_idle(core::time::Duration::from_secs(10))
+            .with_idle(core::time::Duration::from_secs(10))
             .with_handshake(core::time::Duration::from_secs(10));
         let bounds = Bounds::for_profile(Profile::Server).with_max_queued_bytes(MAX_QUEUED_BYTES);
         let mut client = Client::new(config.clone(), timings, bounds).expect("valid limits");
@@ -130,18 +130,13 @@ impl Run {
     fn feed(&mut self, data: &[u8], now: Instant) {
         for piece in data.chunks(self.piece) {
             if self.ended || self.closed {
-                let r = self.client.on_data(piece, now);
-                if self.closed || self.host_closed {
-                    assert!(r.is_err(), "on_data after Close was Ok");
-                } else {
-                    assert!(r.is_ok(), "on_data after the end was Err: {r:?}");
-                }
+                self.client.on_data(piece, now);
+                assert!(self.drain().is_empty(), "input after the end told something");
                 continue;
             }
             let outcome = self.mirror.handle_data(piece);
-            let r = self.client.on_data(piece, now);
+            self.client.on_data(piece, now);
             let events = self.drain();
-            assert!(r.is_ok(), "on_data: {r:?}");
             let engine: Vec<&'static str> = events.iter().filter_map(kind).collect();
             let session: Vec<&'static str> = outcome
                 .events

@@ -52,10 +52,10 @@
 //! | after any of these, and after a request | [`Client::poll`] until it is `None`, writing each [`Action::Send`]; [`Client::next_event`] likewise |
 //!
 //! [`Client`] is an engine of the contract of `docs/ENGINES.md`: it implements
-//! [`broadcast_net::connection::Connection`]. `on_data` returns an `Err` only for a mistake of the
-//! host (no connection); what the server, the network, the time or the damage policy does ends the
-//! connection as one [`Event::Disconnected`], the last event of that connection, and `on_closed` and
-//! `on_deadline` return nothing. `poll(now)` takes the clock: the answer timer of a request starts
+//! [`broadcast_net::connection::Connection`]. `on_data`, `on_closed` and `on_deadline` return
+//! nothing: what the server, the network, the time or the damage policy does ends the connection
+//! as one [`Event::Disconnected`], the last event of that connection. The inherent `on_data`
+//! returns the mistake of the host (no connection) as an `Err`; the trait's ignores it. `poll(now)` takes the clock: the answer timer of a request starts
 //! when the host takes it to write (§10.4).
 //!
 //! A host that stops at [`Action::Close`] has missed nothing, because it comes after the last event.

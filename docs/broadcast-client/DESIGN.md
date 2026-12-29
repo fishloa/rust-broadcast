@@ -1113,10 +1113,9 @@ pause. A real-time source never reaches the cap in normal operation.
 
 ## BC-4b RTSP 2.0 (#5136)
 
-Feature `rtsp2` (off by default). `Config::rtsp_version` is `Rtsp1Only` unless the caller says otherwise, and with it the
-bytes sent are those of the build without the feature (`tests/it/rtsp_wire_transcript.rs` compares them with a transcript
-recorded from the release before). `RtspSource` keeps one monolith: `source/rtsp.rs` is the 1.0 source with a handful of
-hooks, `source/rtsp/v2.rs` is everything that differs in 2.0.
+`Config::rtsp_version` is `Rtsp1Only` unless the caller says otherwise, and with it the
+bytes sent are those of RTSP 1.0 (`tests/it/rtsp_wire_transcript.rs` compares them with a transcript
+recorded from the earlier release). RTSP 2.0 needs no cargo feature: `rtsp-runtime`'s `rtsp2` is always built.
 
 - **Wire states.** `Wire::{V1, Probing(Probe), V2(Engine)}` per connection. The probe
   is the `Awaiting(Describe)` phase, bounded by `ts_http.start_timeout` (no new number).

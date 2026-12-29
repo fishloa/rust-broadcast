@@ -1,4 +1,4 @@
-//! Which RTSP version a pull plays in, and what the host is told about it (feature `rtsp2`).
+//! Which RTSP version a pull plays in, and what the host is told about it.
 //!
 //! [`RtspVersionPolicy`] is the caller's choice and has no default: a [`crate::Config`] that says
 //! nothing plays RTSP 1.0, as it always did, and sends the same bytes. With a policy that allows

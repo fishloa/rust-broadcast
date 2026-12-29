@@ -18,7 +18,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.2" }
 test-harness = { path = "../test-harness" }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", features = ["xml"] }
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
-broadcast-net = { path = "../broadcast-net", version = "0.2.1" }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", features = ["driver"] }
 broadcast-dash = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-cpix = { path = "../broadcast-cpix", version = "0.1.1" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.1" }

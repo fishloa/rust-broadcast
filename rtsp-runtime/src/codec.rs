@@ -1,16 +1,18 @@
 //! `tokio_util::codec` adapters over the sans-IO cores (W1 SP1.1). The cores keep
 //! their APIs; a codec only moves bytes between a `BytesMut` and a core.
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::time::Duration;
 
+#[cfg(any(feature = "test-seams", test))]
 use bytes::{Buf, BytesMut};
+#[cfg(any(feature = "test-seams", test))]
 use tokio_util::codec::{Decoder, Encoder};
 
-use crate::client::{ClientEvent, ClientSession};
 use crate::error::{Error, Result};
+#[cfg(any(feature = "test-seams", test))]
 use crate::framer::{Framer, Side, Step};
+#[cfg(any(feature = "test-seams", test))]
 use crate::limits::RtspLimits;
 
 /// Runs `fut` for at most `limit`; expiry is `Error::Timeout { what }`.
@@ -24,63 +26,8 @@ pub(crate) async fn bounded<T>(
         .map_err(|_| Error::Timeout { what })?
 }
 
-/// Client-side codec: bytes in -> [`ClientEvent`]s out via
-/// [`ClientSession::handle_data`]; requests (already serialized by the session)
-/// are written verbatim.
-#[derive(Debug)]
-pub(crate) struct ClientCodec {
-    pub(crate) session: ClientSession,
-    queue: VecDeque<ClientEvent>,
-    /// A terminal decode error, held back until every event decoded before it
-    /// has been handed out (audit T16, #1144).
-    deferred_error: Option<Error>,
-}
-
-impl ClientCodec {
-    pub(crate) fn new(session: ClientSession) -> Self {
-        Self {
-            session,
-            queue: VecDeque::new(),
-            deferred_error: None,
-        }
-    }
-}
-
-impl Decoder for ClientCodec {
-    type Item = ClientEvent;
-    type Error = Error;
-
-    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<ClientEvent>> {
-        if let Some(ev) = self.queue.pop_front() {
-            return Ok(Some(ev));
-        }
-        if let Some(e) = self.deferred_error.take() {
-            return Err(e);
-        }
-        if src.is_empty() {
-            return Ok(None);
-        }
-        // The session buffers partial messages itself; hand it everything.
-        let chunk = src.split();
-        let outcome = self.session.handle_data(&chunk);
-        self.queue.extend(outcome.events);
-        self.deferred_error = outcome.error;
-        match self.queue.pop_front() {
-            Some(ev) => Ok(Some(ev)),
-            None => self.deferred_error.take().map_or(Ok(None), Err),
-        }
-    }
-}
-
-impl Encoder<Vec<u8>> for ClientCodec {
-    type Error = Error;
-    fn encode(&mut self, item: Vec<u8>, dst: &mut BytesMut) -> Result<()> {
-        dst.extend_from_slice(&item);
-        Ok(())
-    }
-}
-
 /// One server-side frame: a complete request, or an interleaved `$` block (§10.12).
+#[cfg(any(feature = "test-seams", test))]
 pub(crate) enum ServerFrame {
     Request(Vec<u8>),
     Media { channel: u8, data: bytes::Bytes },
@@ -88,11 +35,13 @@ pub(crate) enum ServerFrame {
 
 /// Frames a request stream through the shared [`Framer`]; the parsed message is dropped and
 /// the request handed up as the bytes `ServerSession::handle_request` takes.
+#[cfg(any(feature = "test-seams", test))]
 #[derive(Debug)]
 pub(crate) struct ServerCodec {
     framer: Framer,
 }
 
+#[cfg(any(feature = "test-seams", test))]
 impl ServerCodec {
     pub(crate) fn new(limits: RtspLimits) -> Self {
         Self {
@@ -102,6 +51,7 @@ impl ServerCodec {
 }
 
 #[cfg(test)]
+#[cfg(any(feature = "test-seams", test))]
 impl std::ops::Deref for ServerCodec {
     type Target = Framer;
 
@@ -110,6 +60,7 @@ impl std::ops::Deref for ServerCodec {
     }
 }
 
+#[cfg(any(feature = "test-seams", test))]
 impl Decoder for ServerCodec {
     type Item = ServerFrame;
     type Error = Error;
@@ -135,6 +86,7 @@ impl Decoder for ServerCodec {
     }
 }
 
+#[cfg(any(feature = "test-seams", test))]
 impl Encoder<Vec<u8>> for ServerCodec {
     type Error = Error;
     fn encode(&mut self, item: Vec<u8>, dst: &mut BytesMut) -> Result<()> {
@@ -149,8 +101,6 @@ mod tests {
     use crate::error::{MessageKind, MessageParseError};
     use crate::interleaved::MAGIC;
 
-    const RESPONSE: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS, DESCRIBE\r\n\r\n";
-
     #[tokio::test(start_paused = true)]
     async fn a_connect_that_never_completes_is_bounded() {
         let r: Result<()> = bounded(
@@ -164,63 +114,6 @@ mod tests {
 
     /// Audit T16 (#1144): the events decoded before a terminal error are handed
     /// out first; the error follows on the next `decode`.
-    #[test]
-    fn client_codec_delivers_events_before_a_deferred_terminal_error() {
-        let mut c = crate::test_support::session();
-        let _ = c.options("rtsp://h/s").unwrap();
-        let mut codec = ClientCodec::new(c);
-        let mut buf = BytesMut::new();
-        buf.extend_from_slice(RESPONSE);
-        // An unterminated header block past the cap: the framing is gone, so
-        // this is the terminal error the codec must defer behind the response.
-        buf.extend_from_slice(b"RTSP/1.0 200 OK\r\n");
-        buf.extend_from_slice(&vec![b'A'; 70 * 1024]);
-        assert!(matches!(
-            codec.decode(&mut buf),
-            Ok(Some(ClientEvent::Response { cseq: 1, .. }))
-        ));
-        assert!(
-            matches!(codec.decode(&mut buf), Err(Error::MessageParse { .. })),
-            "then the terminal error"
-        );
-    }
-
-    #[test]
-    fn client_codec_reassembles_a_response_split_at_every_byte_boundary() {
-        for split in 1..RESPONSE.len() {
-            let mut c = crate::test_support::session();
-            let _ = c.options("rtsp://h/s").unwrap();
-            let mut codec = ClientCodec::new(c);
-            let mut buf = BytesMut::new();
-            buf.extend_from_slice(&RESPONSE[..split]);
-            assert!(
-                codec.decode(&mut buf).unwrap().is_none(),
-                "split {split}: premature event"
-            );
-            buf.extend_from_slice(&RESPONSE[split..]);
-            let ev = codec.decode(&mut buf).unwrap();
-            assert!(
-                matches!(ev, Some(ClientEvent::Response { cseq: 1, .. })),
-                "split {split}: {ev:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn client_codec_one_byte_at_a_time() {
-        let mut c = crate::test_support::session();
-        let _ = c.options("rtsp://h/s").unwrap();
-        let mut codec = ClientCodec::new(c);
-        let mut buf = BytesMut::new();
-        let mut got = None;
-        for b in RESPONSE {
-            buf.extend_from_slice(&[*b]);
-            if let Some(ev) = codec.decode(&mut buf).unwrap() {
-                got = Some(ev);
-            }
-        }
-        assert!(matches!(got, Some(ClientEvent::Response { cseq: 1, .. })));
-    }
 
     #[test]
     fn server_codec_request_split_at_every_boundary_and_pipelined_frames() {

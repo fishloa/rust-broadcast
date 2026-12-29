@@ -39,7 +39,7 @@ pub enum SourceKind {
     /// MPEG-DASH (MPD) on `dash-runtime`, static and dynamic presentations.
     Dash,
     /// RTSP with RTP interleaved over the RTSP TCP connection (`rtsp://` and `rtsps://`): version 1.0, or 2.0
-    /// with the feature `rtsp2` and `Config::rtsp_version`.
+    /// under `Config::rtsp_version`.
     Rtsp,
     /// MPEG-TS in plain UDP datagrams (`udp://`), unicast or multicast.
     Udp,
@@ -687,21 +687,18 @@ pub enum ErrorKind {
     /// The policy is [`crate::rtsp_version::RtspVersionPolicy::Rtsp2Only`] and the server does not play RTSP 2.0: it
     /// answered the probe in `RTSP/1.x` or with 505 (fatal, the server has said so), or nothing
     /// answered it (not fatal, the reconnect rules apply).
-    #[cfg(feature = "rtsp2")]
     RtspVersionUnavailable {
         /// What the probe found.
         reason: crate::rtsp_version::RtspVersionReason,
     },
     /// The RTSP 2.0 engine holds credentials it did not send, because the connection is not TLS
     /// and the server offers Basic only (RFC 7826 §19.1), or offers nothing they answer. Fatal.
-    #[cfg(feature = "rtsp2")]
     RtspCredentialsWithheld {
         /// Why they were not sent.
         reason: crate::rtsp_version::RtspWithheld,
     },
     /// The RTSP 2.0 server redirected the session and the redirection took effect. The pull never
     /// follows it: [`crate::rtsp_version::RtspNotice::Redirect`] named the target. Fatal.
-    #[cfg(feature = "rtsp2")]
     RtspRedirected,
 }
 
@@ -952,11 +949,8 @@ impl ErrorKind {
             Self::BufferInputsDropped => "buffer_inputs_dropped",
             Self::RtspLimitsInvalid => "rtsp_limits_invalid",
             Self::DamageRefused => "damage_refused",
-            #[cfg(feature = "rtsp2")]
             Self::RtspVersionUnavailable { .. } => "rtsp_version_unavailable",
-            #[cfg(feature = "rtsp2")]
             Self::RtspCredentialsWithheld { .. } => "rtsp_credentials_withheld",
-            #[cfg(feature = "rtsp2")]
             Self::RtspRedirected => "rtsp_redirected",
         }
     }
@@ -1288,11 +1282,9 @@ pub enum Event {
     /// RTSP with [`Config::rtsp_version`]: the version this connection plays in and why, at the start
     /// of every connection, before any request of it. A downgrade says so
     /// ([`crate::rtsp_version::RtspVersionChosen::downgrade`]); there is no silent one.
-    #[cfg(feature = "rtsp2")]
     RtspVersion(crate::rtsp_version::RtspVersionChosen),
     /// RTSP 2.0: a request of the server, which it answered and did not act on beyond what
     /// [`crate::rtsp_version::RtspNotice`] says.
-    #[cfg(feature = "rtsp2")]
     RtspNotice(crate::rtsp_version::RtspNotice),
     /// Content the reader skipped, altered, resynchronised past, truncated,
     /// time-repaired or dropped a track for — the one
@@ -1376,7 +1368,6 @@ pub struct Config {
     pub rtsp_limits: rtsp_runtime::RtspLimits,
     /// RTSP pull: which version to play in. [`crate::rtsp_version::RtspVersionPolicy::Rtsp1Only`] unless the caller says
     /// otherwise, and then nothing differs from a build without the feature, byte for byte.
-    #[cfg(feature = "rtsp2")]
     pub rtsp_version: crate::rtsp_version::RtspVersionPolicy,
     /// RTMP pull: the chunk and AMF0 bounds the session holds the server to, and the chunk size,
     /// window and playback buffer it announces.
@@ -1620,7 +1611,6 @@ impl Config {
             hls_bounds: engines.hls_bounds,
             isobmff_limits: engines.isobmff_limits,
             rtsp_limits: engines.rtsp_limits,
-            #[cfg(feature = "rtsp2")]
             rtsp_version: crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
             rtmp_play: engines.rtmp_play,
             keep_lane_ceiling: limits.keep_lane_ceiling,
@@ -1800,7 +1790,6 @@ impl Config {
         if self.rtsp_limits.validate().is_err() {
             return invalid(ConfigField::RtspLimits);
         }
-        #[cfg(feature = "rtsp2")]
         if let Some(settings) = self.rtsp_version.settings()
             && settings.limits.validate().is_err()
         {
@@ -1908,7 +1897,6 @@ impl core::fmt::Debug for Config {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let header_names: Vec<&str> = self.extra_headers.iter().map(|(k, _)| k.as_str()).collect();
         let mut shown = f.debug_struct("Config");
-        #[cfg(feature = "rtsp2")]
         shown.field("rtsp_version", &self.rtsp_version);
         shown
             .field("kind", &self.kind)
