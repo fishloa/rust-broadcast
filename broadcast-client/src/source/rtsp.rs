@@ -824,8 +824,7 @@ impl RtspSource {
                 } else {
                     control_uri(live.plan.as_ref(), &self.uri).into_owned()
                 };
-                let aggregate = live.aggregate.clone();
-                live.conn.send_play(&target, &aggregate, now)
+                live.conn.send_play(&target, now)
             }
         };
         if sent {
@@ -902,13 +901,6 @@ impl RtspSource {
                 let ended = self.end_of();
                 self.drop_connection(true, now);
                 self.after_connection_end(ended, now);
-                *keep = false;
-            }
-            Out::ConnectionLost => {
-                if host_closed {
-                    return;
-                }
-                self.connection_lost(now);
                 *keep = false;
             }
             Out::ConnectionOver => {
