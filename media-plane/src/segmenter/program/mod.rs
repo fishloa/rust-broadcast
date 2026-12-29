@@ -661,6 +661,15 @@ impl AnySegmenter {
         }
     }
 
+    /// The track that the segments are cut by has media again at `resumes`
+    /// on the clock of its samples, after time without any.
+    fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes),
+            AnySegmenter::Ts(_) => Ok(()),
+        }
+    }
+
     fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.set_start_decode_time(track_id, base),
@@ -2173,8 +2182,9 @@ impl ProgramSegmenter {
         if !self.start_track(track_id, &sample, shift, gap, reached, clocked) {
             return;
         }
+        let resumes = sample.timing.and_then(|t| t.dts());
         if let Some(gap) = gap
-            && let Err(e) = self.leave_gap(track_id, gap)
+            && let Err(e) = self.leave_gap(track_id, gap, resumes.map(|at| at - shift))
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
@@ -2274,7 +2284,14 @@ impl ProgramSegmenter {
         true
     }
 
-    fn leave_gap(&mut self, track_id: TrackId, gap: clock::Gap) -> transmux::Result<()> {
+    /// `resumes` is where the track's next sample is on the programme's
+    /// timeline, in the track's ticks.
+    fn leave_gap(
+        &mut self,
+        track_id: TrackId,
+        gap: clock::Gap,
+        resumes: Option<i64>,
+    ) -> transmux::Result<()> {
         if let Some(follower) = self
             .followers
             .iter_mut()
@@ -2286,16 +2303,20 @@ impl ProgramSegmenter {
             };
             return follower.leave_gap(u64::try_from(ticks).unwrap_or(0));
         }
+        let declared = |ticks: i64| match self.timescale_moves.get(&track_id) {
+            Some(&(from, to)) => rescale_i64(ticks, from, to, Rounding::Nearest),
+            None => ticks,
+        };
+        let ticks = declared(gap.ticks);
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
+            if let Some(resumes) = resumes.map(declared) {
+                self.seg.lead_until_anchor(resumes)?;
+            }
             let open = self.seg.open_segment();
             *self.anchor_moves.entry(open).or_default() += moved;
         }
-        let ticks = match self.timescale_moves.get(&track_id) {
-            Some(&(from, to)) => rescale_i64(gap.ticks, from, to, Rounding::Nearest),
-            None => gap.ticks,
-        };
         self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0))
     }
 
