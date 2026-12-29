@@ -38,6 +38,7 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, ErrorKind, Event, Status};
 use crate::source::fetch::deadline;
+use crate::source::wake::WakeSlot;
 use broadcast_core::stage::Instant;
 
 pub(crate) const SCHEME_RTMP: &str = "rtmp";
@@ -105,7 +106,7 @@ pub(crate) struct RtmpSource {
     failure_announced: bool,
     ended: bool,
     closed: bool,
-    wake_pending: Option<Instant>,
+    wake: WakeSlot,
     now: Instant,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
@@ -147,7 +148,7 @@ impl RtmpSource {
             failure_announced: false,
             ended: false,
             closed: false,
-            wake_pending: None,
+            wake: WakeSlot::default(),
             now,
             actions: VecDeque::new(),
             events: VecDeque::new(),
@@ -369,12 +370,8 @@ impl RtmpSource {
         let Some(deadline) = self.policy.next_deadline() else {
             return;
         };
-        let outstanding = self
-            .wake_pending
-            .is_some_and(|w| w == deadline || (w > now && w < deadline));
-        if !outstanding {
-            self.actions.push_back(Action::WakeAt(deadline));
-            self.wake_pending = Some(deadline);
+        if let Some(wake) = self.wake.arm(now, deadline) {
+            self.actions.push_back(wake);
         }
     }
 
@@ -812,7 +809,7 @@ mod tests {
         let mut source = rtmp_source();
         source.take_actions();
         let deadline = source.policy.next_deadline().expect("a deadline");
-        source.wake_pending = None;
+        source.wake = WakeSlot::default();
         source.sync_wake(at(0));
         assert_eq!(wakes(&mut source), vec![deadline]);
         source.sync_wake(at(0));
@@ -820,28 +817,28 @@ mod tests {
             wakes(&mut source).is_empty(),
             "an outstanding wake is not re-armed"
         );
-        source.wake_pending = deadline.checked_add(Duration::from_secs(1));
+        source.wake = WakeSlot::asked_at(deadline.checked_add(Duration::from_secs(1)));
         source.sync_wake(at(0));
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "an earlier deadline replaces the later outstanding one"
         );
-        source.wake_pending = Some(Instant::ZERO);
+        source.wake = WakeSlot::asked_at(Some(Instant::ZERO));
         source.sync_wake(at(0));
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "a wake at the current instant is not outstanding"
         );
-        source.wake_pending = Some(Instant::from_micros(5));
+        source.wake = WakeSlot::asked_at(Some(Instant::from_micros(5)));
         source.sync_wake(at(10));
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "a wake already in the past is not outstanding"
         );
-        source.wake_pending = deadline.checked_sub(Duration::from_nanos(1));
+        source.wake = WakeSlot::asked_at(deadline.checked_sub(Duration::from_nanos(1)));
         source.sync_wake(at(0));
         assert!(
             wakes(&mut source).is_empty(),
@@ -854,7 +851,7 @@ mod tests {
         let mut source = rtmp_source();
         source.take_actions();
         source.closed = true;
-        source.wake_pending = None;
+        source.wake = WakeSlot::default();
         source.sync_wake(at(0));
         assert!(wakes(&mut source).is_empty(), "a closed source never wakes");
     }

@@ -343,6 +343,37 @@ pub(crate) enum PatchEvent {
     Other,
 }
 
+/// The layers every WHIP/WHEP signalling router shares, outermost last: ONE
+/// concurrency pool across all its routes (`GlobalConcurrencyLimitLayer`
+/// owns the `Arc<Semaphore>` and every clone shares it, where
+/// `ConcurrencyLimitLayer` would build one per route), the body cap, the
+/// request timeout, and [`add_cors`] so a refusal from any layer inside it
+/// still carries the CORS headers.
+///
+/// CORS is a middleware rather than `tower_http::cors::CorsLayer` because that
+/// layer answers every `OPTIONS` preflight itself with `200`, and the route's
+/// own `204` handler (the WHIP/WHEP `OPTIONS` contract) would never run.
+pub(crate) fn signalling_layers<S>(
+    router: axum::Router<S>,
+    limits: &crate::config::SignallingLimits,
+) -> axum::Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router
+        .layer(tower::limit::GlobalConcurrencyLimitLayer::new(
+            limits.max_pending_requests,
+        ))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(
+            limits.max_body_bytes,
+        ))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            limits.read_timeout,
+        ))
+        .layer(axum::middleware::from_fn(add_cors))
+}
+
 /// Adds the permissive CORS headers the WHIP/WHEP signalling endpoints need to
 /// every response, including the auth middleware's `401`.
 pub(crate) async fn add_cors(

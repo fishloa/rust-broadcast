@@ -252,6 +252,43 @@ impl SegmentLog {
             next_pin_id: 0,
         }
     }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.log.entries.len() >= self.log.capacity
+    }
+
+    pub(crate) fn sequence_error(
+        &self,
+        entry: &SegmentEntry,
+    ) -> Option<NonMonotonicSequenceNumber> {
+        let last = self.log.entries.back()?.sequence_number;
+        (entry.sequence_number <= last).then_some(NonMonotonicSequenceNumber {
+            attempted: entry.sequence_number,
+            last_published: Some(last),
+        })
+    }
+
+    pub(crate) fn eviction_is_held(&self) -> bool {
+        let oldest = self.log.base;
+        self.pins
+            .values()
+            .any(|pin| pin.at_risk(oldest, &[ArchiveOverrun::StallIngest]))
+    }
+
+    pub(crate) fn terminate_pins_at_risk(&mut self, policies: &[ArchiveOverrun]) -> usize {
+        let oldest = self.log.base;
+        self.pins
+            .values_mut()
+            .filter(|pin| pin.at_risk(oldest, policies))
+            .map(|pin| pin.terminated = true)
+            .count()
+    }
+}
+
+impl PinState {
+    fn at_risk(&self, oldest: u64, policies: &[ArchiveOverrun]) -> bool {
+        !self.terminated && self.consumed <= oldest && policies.contains(&self.policy)
+    }
 }
 
 /// How one [`EventEntry`] is currently addressable on the trunk's 90 kHz
