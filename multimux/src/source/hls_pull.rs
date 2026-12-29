@@ -20,7 +20,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 /// Factor the reconnect backoff grows by on each attempt.
-const BACKOFF_EXPANSION: u64 = 2;
+const BACKOFF_EXPANSION: u32 = 2;
 
 use crate::error::{MultimuxError, Result};
 use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
@@ -71,19 +71,6 @@ impl crate::source::pull_target::PullDrive for HlsPullKind {
     }
 }
 
-fn retry_schedule() -> broadcast_net::backoff::BackoffSteps {
-    let mut steps = Vec::new();
-    let mut delay = RESOURCE_RETRY_BASE_MS;
-    for _ in 0..MAX_RESOURCE_ATTEMPTS {
-        steps.push(Duration::from_millis(delay.min(RESOURCE_RETRY_CAP_MS)));
-        delay = delay.saturating_mul(BACKOFF_EXPANSION);
-    }
-    broadcast_net::backoff::BackoffSteps {
-        steps,
-        cap: Duration::from_millis(RESOURCE_RETRY_CAP_MS),
-    }
-}
-
 pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
     let mut config = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
@@ -101,7 +88,12 @@ pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
     config.max_key_bytes = MAX_KEY_BODY_BYTES;
     config.max_inflight_segments = route.target.limits.max_inflight_fetches;
     config.max_segment_failures = MAX_RESOURCE_ATTEMPTS;
-    config.backoff = retry_schedule();
+    config.backoff = broadcast_net::backoff::BackoffSteps::exponential(
+        Duration::from_millis(RESOURCE_RETRY_BASE_MS),
+        BACKOFF_EXPANSION,
+        Duration::from_millis(RESOURCE_RETRY_CAP_MS),
+        MAX_RESOURCE_ATTEMPTS,
+    );
     route.target.reconnect.apply_healthy(&mut config);
     config
 }
@@ -174,6 +166,17 @@ mod tests {
         assert_eq!(config.max_manifest_bytes, 1000);
         assert_eq!(config.max_segment_bytes, 1000);
         assert_eq!(config.max_inflight_segments, 6);
+    }
+    #[test]
+    fn a_failed_resource_is_retried_after_these_delays() {
+        let config = session_config(&HlsPullRoute::new("q", "http://127.0.0.1:1/media.m3u8"));
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(
+            config.backoff.steps,
+            [500, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000].map(ms)
+        );
+        assert_eq!(config.backoff.cap, ms(30_000));
+        assert_eq!(config.max_segment_failures, 8);
     }
     use crate::testutil::MockAuthScheme;
     use broadcast_auth::Credentials;

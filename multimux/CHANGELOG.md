@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- The HLS pull builds its resource retry delays (500 ms doubling to a 30 s cap, eight tries) with `broadcast_net::backoff::BackoffSteps::exponential` instead of its own loop; the delays are unchanged.
 - A pull input's reason for a lost connection is the one `broadcast-client` states (`Event::ConnectionLost`), mapped to the text in one function; the guess from the flags `stalled_seen` and the transport-error bookkeeping is gone. What an operator reads is unchanged and recorded for every input kind and cause (`src/source/operator_recording.rs`).
 ### Added
 - An `rtsp` input chooses its RTSP version by itself: the new key `rtsp_version` takes `"auto"` (the default), `"1.0"` or `"2.0"` (`RtspInputVersion`); any other value is refused naming the key and `routes[i].input.rtsp_version`. `"auto"` asks the server with an RTSP 2.0 `OPTIONS` and plays 2.0 when it answers in 2.0, 1.0 on the same connection when it answers in 1.x or 505, and 1.0 on one more connection when the probe goes unanswered; a party on the path can force 1.0 (see `docs/INPUTS.md`). The version chosen, the reason and a downgrade are logged once per connection at info (no URL, credentials or path) and reported in the route status as `rtsp_version` (`version`, `reason`, `downgrade`; `null` for other inputs and before the first choice). RTSP push stays 1.0 only (RFC 7826 has no ANNOUNCE or RECORD, `docs/OUTPUTS.md`).
