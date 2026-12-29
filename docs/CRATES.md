@@ -65,10 +65,10 @@ compare the table above with the in-tree versions below.
 | [`cc-data`](#cc-data) | Closed-caption cc_data() carriage: typed CEA-608/708 triplets, 608/708 split, optional decode. | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
 | [`dvb-subtitle`](#dvb-subtitle) | DVB bitmap subtitling segments (page/region/CLUT/object/DDS/disparity) and pixel-data sub-blocks. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | VBI data in DVB PES (VPS, WSS, closed captioning, teletext, monochrome samples) plus the EN 300 706 teletext page decode. | 0.10.1 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
-| [`ttml-subtitle`](#ttml-subtitle) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
+| [`ttml-subtitle`](#ttml-subtitle) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
 | [`broadcast-subtitle`](#broadcast-subtitle) | Timed subtitle events for a player: DVB bitmap and teletext subtitles as Show/Clear events. | 0.1.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-subtitle.svg)](https://crates.io/crates/broadcast-subtitle) | yes | 4 | on crates.io |
 | [`st291`](#st291) | SMPTE ST 291-1 ancillary (ANC) data packets over ST 2038 (TS/PES) and RFC 8331 / ST 2110-40 (RTP). | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
-| [`caption-convert`](#caption-convert) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
+| [`caption-convert`](#caption-convert) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
 | [`scte104`](#scte104) | SCTE 104 automation-to-compression messages: single/multiple operation messages and the DPI operations. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
 | [`scte35-splice`](#scte35-splice) | SCTE 35 splice_info_section: every splice command and descriptor, segmentation tables, builders. | 9.2.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
 | [`timed-metadata`](#timed-metadata) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) | yes | 4 | on crates.io |
@@ -378,7 +378,7 @@ Parses TTML2 documents into typed structures and validates them, as a separate p
 
 - **Standards:** W3C TTML2 (REC 2018-11-08); W3C IMSC 1.1 (REC 2018-11-08)
 - **Cargo description:** TTML2 / IMSC 1.1 timed-text subtitle parser — W3C TTML2 + IMSC 1.1 profile validation.
-- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
+- **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`caption-convert`](#caption-convert)
 - **Links:** [README](../ttml-subtitle/README.md) · [CHANGELOG](../ttml-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/ttml-subtitle) · [docs.rs](https://docs.rs/ttml-subtitle)
@@ -411,7 +411,7 @@ Converts between caption formats using the decoders already in the workspace rat
 
 - **Standards:** W3C WebVTT (writer and parser); SRT (de facto); CTA-608-E; CTA-708-E; EN 300 706 V1.2.1 Teletext page composition (`teletext`); IMSC
 - **Cargo description:** Convert CEA-608/708, EBU Teletext and TTML/IMSC 1.1 Text captions to WebVTT and SRT, CEA-608/708, Teletext, WebVTT and SRT to IMSC 1.1 Text, and WebVTT <-> SRT. DVB bitmap subtitles and IMSC Image are documented gaps (see crate docs), never silently degraded.
-- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
+- **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`cc-data`](#cc-data), [`dvb-vbi`](#dvb-vbi), [`timed-metadata`](#timed-metadata), [`ttml-subtitle`](#ttml-subtitle)
 - **Used by (workspace):** [`media-plane`](#media-plane)
 - **Links:** [README](../caption-convert/README.md) · [CHANGELOG](../caption-convert/CHANGELOG.md) · [crates.io](https://crates.io/crates/caption-convert) · [docs.rs](https://docs.rs/caption-convert)
