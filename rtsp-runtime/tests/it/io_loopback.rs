@@ -11,6 +11,7 @@ use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{
     AsyncRtspClient, AsyncRtspServer, SessionState, StatusCode, Transport, TransportSpec,
 };
+use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 
 const URI: &str = "rtsp://127.0.0.1/stream";
@@ -572,4 +573,131 @@ fn cseq_of(request: &str) -> u32 {
         }
     }
     panic!("no CSeq in request: {request}");
+}
+
+// ---------------------------------------------------------------------------
+// Graceful end of a client that teardown finished.
+// ---------------------------------------------------------------------------
+
+/// A raw peer that answers `200 OK` with the request's CSeq and, after the `TEARDOWN` answer,
+/// writes a burst nobody reads and reads its socket to the end: a client ending gracefully lets
+/// the peer read a clean EOF; a socket dropped with the burst unread is reset, and the peer's
+/// read fails.
+async fn answer_then_burst(listener: TcpListener) -> std::io::Result<usize> {
+    let (mut sock, _) = listener.accept().await.unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let mut burst_sent = false;
+    loop {
+        let n = match sock.read(&mut chunk).await {
+            Ok(0) => return Ok(0),
+            Ok(n) => n,
+            Err(error) => return Err(error),
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+            buf.drain(..end + 4);
+            let cseq = head
+                .lines()
+                .find_map(|l| l.strip_prefix("CSeq:"))
+                .unwrap_or("1")
+                .trim()
+                .to_string();
+            let response = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\r\n");
+            sock.write_all(response.as_bytes()).await?;
+            if head.starts_with("TEARDOWN ") {
+                for _ in 0..64 {
+                    sock.write_all(&[b'a'; 4096]).await?;
+                }
+                burst_sent = true;
+            }
+        }
+        if burst_sent && buf.is_empty() {
+            let mut scratch = [0u8; 64];
+            loop {
+                match sock.read(&mut scratch).await {
+                    Ok(0) => return Ok(0),
+                    Ok(_) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+}
+
+/// `teardown` ends the connection gracefully: it shuts the write side and reads what the peer
+/// sends until it closes, so the peer reads a clean EOF and no reset is sent for a socket held
+/// with unread answers.
+#[tokio::test]
+async fn teardown_ends_the_connection_gracefully() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(answer_then_burst(listener));
+    let mut client = AsyncRtspClient::connect(addr, crate::support::io_config())
+        .await
+        .unwrap();
+    let ev = client.teardown(URI).await.unwrap();
+    assert!(matches!(ev, ClientEvent::Response { status, .. } if status == StatusCode::Ok));
+    drop(client);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the peer ends")
+        .unwrap();
+    assert_eq!(outcome.expect("the peer reads to EOF without a reset"), 0);
+}
+
+/// `teardown` against a peer that never closes returns after the caller's write bound.
+#[tokio::test]
+async fn teardown_ends_the_connection_at_the_bound_when_the_peer_never_closes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let n = match sock.read(&mut chunk).await {
+                Ok(0) | Err(_) => {
+                    let _keep_open = sock;
+                    std::future::pending::<()>().await;
+                    return;
+                }
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&chunk[..n]);
+            while let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                buf.drain(..end + 4);
+                let cseq = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("CSeq:"))
+                    .unwrap_or("1")
+                    .trim()
+                    .to_string();
+                let response = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\r\n");
+                if sock.write_all(response.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    let mut client = AsyncRtspClient::connect(
+        addr,
+        crate::support::io_config()
+            .with_timeouts(crate::support::timeouts().with_write(Duration::from_millis(200))),
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    let ev = tokio::time::timeout(Duration::from_secs(5), client.teardown(URI))
+        .await
+        .expect("teardown is bounded")
+        .unwrap();
+    assert!(matches!(ev, ClientEvent::Response { status, .. } if status == StatusCode::Ok));
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "teardown waited for the peer to close, bounded by the write timeout"
+    );
+    server.abort();
 }

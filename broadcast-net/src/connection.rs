@@ -17,37 +17,51 @@
 //! # use broadcast_net::connection::Action;
 //! pub trait Connection {
 //!     type Event;
-//!     type Error;              // mistakes of the caller only
 //!     type Bytes: AsRef<[u8]>; // what Send carries; may hide its content in Debug
-//!     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), Self::Error>;
+//!     fn on_data(&mut self, data: &[u8], now: Instant);
 //!     fn on_closed(&mut self, now: Instant);
 //!     fn on_deadline(&mut self, now: Instant);
 //!     fn poll(&mut self, now: Instant) -> Option<Action<Self::Bytes>>; // until None
 //!     fn next_event(&mut self) -> Option<Self::Event>;                 // until None
 //!     fn next_deadline(&self) -> Option<Instant>;
+//!     fn queued(&self) -> usize;                                       // bytes of Sends not polled yet
 //! }
 //! # fn _check<T: Connection>() {}
 //! ```
 //!
 //! `Connection` is one connection that carries a stream of bytes. Commands (`play`, `publish`) and
-//! the way a connection begins (`on_connected`) are the engine's own methods. An engine with many
-//! connections (`rtsp_runtime::v2::Server`) has the same methods with a connection id first, and
-//! polls `(ConnectionId, Action)`, it does not implement the trait. Datagram engines (SRT, WebRTC)
-//! and fetching ones (HLS, DASH, Smooth) follow the names and rules, not the trait.
+//! the way a connection begins (`on_connected`) are the engine's own methods: no generic code
+//! calls `on_connected` (each engine begins differently: a `Security` for RTSP 2.0, nothing for
+//! `v2::Router` and `v2::Probe`), so the host calls it by name before it hands the engine to a
+//! driver. There is no half-close input: a peer that stops sending while it still reads is told
+//! as [`Connection::on_closed`] today, and no present host keeps writing after the peer's FIN.
+//! `on_eof(now)` with a default body of `self.on_closed(now)` can be added later without
+//! breaking any implementation. An engine with many connections (`rtsp_runtime::v2::Server`) has
+//! the same methods with a connection id first, and polls `(ConnectionId, Action)`, it does not
+//! implement the trait. Datagram engines (SRT, WebRTC) and ones that fetch (HLS, DASH, Smooth)
+//! follow the names and rules, not the trait.
 //!
 //! # Rules
 //!
 //! 1. **An input returns no output.** Bytes to send are an [`Action`], never a return value.
-//! 2. **`Err` means the caller made a mistake** (no connection, unknown session, not allowed in
-//!    this state). What the peer, the network or the time does is never an `Err`: it is an
-//!    `Event`. So a failure is told once, in one place.
-//! 3. **A timer and a closed connection cannot be refused:** [`Connection::on_deadline`] and
-//!    [`Connection::on_closed`] return nothing.
-//! 4. **The end of a connection is one event**, `Disconnected(reason)`, whoever ended it, and the
-//!    last of that connection. The reasons are the protocol's own.
-//! 5. **`poll` takes the clock**, because the time a request leaves starts its answer timer.
-//! 6. After [`Action::Close`] nothing more is sent; the driver writes what came before it.
-//! 7. Limits and times come from the caller; an engine reads no clock and opens nothing.
+//! 2. **A fact cannot be refused.** [`Connection::on_data`], [`Connection::on_closed`] and
+//!    [`Connection::on_deadline`] return nothing: what the peer, the network or the time does
+//!    is never an error, it is an `Event`, told once in one place. Bytes given to an engine
+//!    that is not connected, or that has ended, are ignored. The commands (`play`, `publish`,
+//!    ...) are the engine's own methods and keep their `Result`; `Err` there means the caller
+//!    made a mistake (no connection, unknown session, not allowed in this state).
+//! 3. **The end of a connection is one event**, `Disconnected(reason)`, whoever ended it, and
+//!    the last of that connection. The reasons are the protocol's own.
+//! 4. **`poll` takes the clock**, because the time a request leaves starts its answer timer.
+//!    [`Connection::next_deadline`] is asked again after `poll`, for a send may have started a
+//!    timer or ended the connection.
+//! 5. After [`Action::Close`] nothing more is sent; the driver writes what came before it, then
+//!    shuts the stream down.
+//! 6. Limits and times come from the caller; an engine reads no clock and opens nothing.
+//! 7. **`queued` is the bytes the host has not taken yet**: the ones of the [`Action::Send`]s
+//!    `poll` gave and the host has not written, plus those the engine still holds for a later
+//!    `poll`. It goes to zero after a `poll` that returns `None`, and on [`Action::Close`]. The
+//!    host reads it for backpressure, and the engine bounds its commands by it.
 //!
 //! # A small engine and its loop
 //!
@@ -67,11 +81,6 @@
 //! enum Event {
 //!     Line(Vec<u8>),
 //!     Disconnected(&'static str),
-//! }
-//!
-//! #[derive(Debug, PartialEq)]
-//! enum Mistake {
-//!     Closed,
 //! }
 //!
 //! struct Echo {
@@ -108,12 +117,11 @@
 //!
 //! impl Connection for Echo {
 //!     type Event = Event;
-//!     type Error = Mistake;
 //!     type Bytes = Vec<u8>;
 //!
-//!     fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), Mistake> {
+//!     fn on_data(&mut self, data: &[u8], now: Instant) {
 //!         if self.closing {
-//!             return Err(Mistake::Closed);
+//!             return;
 //!         }
 //!         self.idle_due = now.checked_add(self.idle);
 //!         self.input.extend_from_slice(data);
@@ -122,12 +130,11 @@
 //!             let text = line[..line.len() - 1].to_vec();
 //!             if text == b"BYE" {
 //!                 self.finish("client said bye", now);
-//!                 return Ok(());
+//!                 return;
 //!             }
 //!             self.events.push_back(Event::Line(text.clone()));
 //!             self.sends.push_back(text.to_ascii_uppercase());
 //!         }
-//!         Ok(())
 //!     }
 //!
 //!     fn on_closed(&mut self, now: Instant) {
@@ -158,11 +165,16 @@
 //!     fn next_deadline(&self) -> Option<Instant> {
 //!         self.idle_due
 //!     }
+//!
+//!     fn queued(&self) -> usize {
+//!         self.sends.iter().map(Vec::len).sum()
+//!     }
 //! }
 //!
 //! let start = Instant::from_millis(0);
 //! let mut engine = Echo::new(Duration::from_secs(5), start);
-//! engine.on_data(b"PING\nwhat\n", Instant::from_millis(1)).unwrap();
+//! engine.on_data(b"PING\nwhat\n", Instant::from_millis(1));
+//! assert_eq!(engine.queued(), 8, "PING and WHAT");
 //!
 //! // The driver: events first, then what to write, then the wait.
 //! let mut written = Vec::new();
@@ -177,6 +189,7 @@
 //!     }
 //! }
 //! assert_eq!(written, [b"PING".to_vec(), b"WHAT".to_vec()]);
+//! assert_eq!(engine.queued(), 0, "the host took every Send");
 //! assert_eq!(events, [Event::Line(b"PING".to_vec()), Event::Line(b"what".to_vec())]);
 //! assert_eq!(engine.next_deadline(), Some(Instant::from_millis(5001)));
 //!
@@ -191,7 +204,8 @@
 //!     actions.push(action);
 //! }
 //! assert_eq!(actions, [Action::Close]);
-//! assert_eq!(engine.on_data(b"x\n", late), Err(Mistake::Closed));
+//! engine.on_data(b"x\n", late);
+//! assert_eq!(engine.next_event(), None, "input after the end is ignored");
 //! ```
 
 use alloc::vec::Vec;
@@ -254,39 +268,34 @@ impl fmt::Display for Action {
 /// the reason each method exists. Commands (`play`, `publish`) and the way a connection begins
 /// (`on_connected`) are the engine's own methods, not these.
 ///
-/// `on_data`, `on_closed` and `on_deadline` take the clock as `now` and return no output: an input
-/// returns no output, `Err` means the caller made a mistake (never what the peer, the network or
-/// the time does: that is an event), and a timer or a closed connection cannot be refused. The end
+/// `on_data`, `on_closed` and `on_deadline` take the clock as `now` and return no output: a fact
+/// cannot be refused. What the peer, the network or the time does is an event, told once in one
+/// place; bytes given to an engine that is not connected, or that has ended, are ignored. The end
 /// of a connection is one event, `Disconnected(reason)`, and the last of it; [`Action::Close`]
-/// comes after it (rule 6).
+/// comes after it (rule 5).
 pub trait Connection {
     /// Something that happened, told once in order.
     type Event;
-    /// A mistake of the caller only (no connection, unknown session, not allowed in this state).
-    type Error;
     /// What [`Action::Send`] carries; may hide its content in `Debug`.
     type Bytes: AsRef<[u8]>;
 
-    /// Bytes arrived from the peer, in pieces of any size.
-    ///
-    /// # Errors
-    /// The caller's own mistake, such as calling it with no connection. What the peer, the network
-    /// or the time did is told as an event instead (rule 2).
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), Self::Error>;
+    /// Bytes arrived from the peer, in pieces of any size. There is nothing to refuse: input
+    /// after the connection ended is ignored (rule 2).
+    fn on_data(&mut self, data: &[u8], now: Instant);
 
     /// The connection ended: a read of zero bytes, a reset, or an error of the transport. Told
-    /// whatever the peer did, as the event `Disconnected(reason)` (rules 3 and 4).
+    /// whatever the peer did, as the event `Disconnected(reason)` (rules 2 and 3).
     fn on_closed(&mut self, now: Instant);
 
-    /// The clock reached [`next_deadline`](Self::next_deadline). Told (rule 3); a deadline that
+    /// The clock reached [`next_deadline`](Self::next_deadline). Told (rule 2); a deadline that
     /// has not passed does nothing, so a host that calls too early is safe.
     fn on_deadline(&mut self, now: Instant);
 
     /// The next thing the host has to do with the connection, until `None`.
     ///
-    /// It takes the clock (rule 5): the time a request leaves now starts its answer timer, so the
+    /// It takes the clock (rule 4): the time a request leaves now starts its answer timer, so the
     /// moment the engine hands the bytes over is the moment it waits from. [`Action::Close`] comes
-    /// after the last event (rule 6).
+    /// after the last event (rule 5).
     fn poll(&mut self, now: Instant) -> Option<Action<Self::Bytes>>;
 
     /// The next event, until `None`. They pile up until they are read.
@@ -295,4 +304,8 @@ pub trait Connection {
     /// When to call [`on_deadline`](Self::on_deadline), at the latest; `None` when nothing is
     /// waiting.
     fn next_deadline(&self) -> Option<Instant>;
+
+    /// Bytes the host has not taken yet: the [`Action::Send`]s `poll` gave and the host has not
+    /// written, plus those the engine holds for a later `poll` (rule 7).
+    fn queued(&self) -> usize;
 }

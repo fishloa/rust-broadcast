@@ -21,38 +21,68 @@ pub enum Action<B = Vec<u8>> { Send(B), PauseRead, ResumeRead, Close }
 
 pub trait Connection {
     type Event;
-    type Error;                 // mistakes of the caller only
     type Bytes: AsRef<[u8]>;    // what Send carries; may hide its content in Debug
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), Self::Error>;
+    fn on_data(&mut self, data: &[u8], now: Instant);
     fn on_closed(&mut self, now: Instant);
     fn on_deadline(&mut self, now: Instant);
     fn poll(&mut self, now: Instant) -> Option<Action<Self::Bytes>>;   // until None
     fn next_event(&mut self) -> Option<Self::Event>;                   // until None
     fn next_deadline(&self) -> Option<Instant>;
+    fn queued(&self) -> usize;  // bytes of the Sends the host has not taken yet
 }
 ```
 
 `Connection` is one connection that carries a stream of bytes: RTSP 1.0 and 2.0, RTMP, client and server. Commands
-(`play`, `publish`) and the way a connection begins (`on_connected`) are the engine's own methods. An engine with many
-connections (`v2::Server`) has the same methods with a connection id first, and polls `(ConnectionId, Action)`; it does
-not implement the trait. Datagram engines (SRT, WebRTC) and fetching ones (HLS, DASH, Smooth) follow the names and
-rules, not the trait.
+(`play`, `publish`) are the engine's own methods and keep their `Result`. The way a connection begins
+(`on_connected`) is also the engine's own method and **not** part of the trait: no generic code calls it, and each
+engine begins differently (a `Security` for RTSP 2.0, nothing for `v2::Router` and `v2::Probe`); the host calls it by
+name before it hands the engine to a driver. An engine with many connections (`v2::Server`) has the same methods with
+a connection id first, and polls `(ConnectionId, Action)`; it does not implement the trait. Datagram engines (SRT,
+WebRTC) and fetching ones (HLS, DASH, Smooth) follow the names and rules, not the trait.
+
+There is no half-close input: a peer that stops sending while it still reads is told as `on_closed` today, and no host
+keeps writing after the peer's FIN. A provided method `fn on_eof(&mut self, now: Instant) { self.on_closed(now) }`
+can be added when one does, without breaking any implementation.
 
 ## Rules
 
 1. **An input returns no output.** Bytes to send are an `Action`, never a return value.
-2. **`Err` means the caller made a mistake** (no connection, unknown session, not allowed in this state). What the peer,
-   the network or the time does is never an `Err`: it is an `Event`. So a failure is told once, in one place.
-3. **A timer and a closed connection cannot be refused:** `on_deadline` and `on_closed` return nothing.
-4. **The end of a connection is one event**, `Disconnected(reason)`, whoever ended it, and the last of that connection.
+2. **A fact cannot be refused.** `on_data`, `on_closed` and `on_deadline` return nothing: what the peer, the network or
+   the time does is never an error, it is an `Event`, told once in one place. Bytes given to an engine that is not
+   connected, or that has ended, are ignored. A mistake of the caller is an `Err` of a command only (no connection,
+   unknown session, not allowed in this state).
+3. **The end of a connection is one event**, `Disconnected(reason)`, whoever ended it, and the last of that connection.
    The reasons are the protocol's own.
-5. **`poll` takes the clock**, because the time a request leaves starts its answer timer. `next_deadline` is
-   asked again after `poll`, for a send may have started a timer.
-6. After `Close` nothing more is sent; the driver writes what came before it.
-7. Limits and times come from the caller; an engine reads no clock and opens nothing.
+4. **`poll` takes the clock**, because the time a request leaves starts its answer timer. `next_deadline` is
+   asked again after `poll`, for a send may have started a timer or ended the connection.
+5. After `Close` nothing more is sent; the driver writes what came before it, then shuts the stream down.
+6. Limits and times come from the caller; an engine reads no clock and opens nothing.
+7. **`queued` is what the host has not taken yet**: the bytes of the `Send`s `poll` gave and the host has not written,
+   plus those the engine holds for a later `poll`. It goes to zero after a `poll` that returns `None`, and on `Close`.
+   A host reads it for backpressure; an engine bounds its commands by it.
 
 `on_closed` after the engine has given the connection up (it has already told `Disconnected` and has a `Close`
 still to be polled) only cancels that `Close`: no second `Disconnected`, and nothing else.
+
+## The driver
+
+`broadcast_net::driver::Driver<S, C>` (feature `driver`, pulls `tokio`) drives any `Connection` over any
+`AsyncRead + AsyncWrite` stream; it knows no protocol, owns the stream and the engine (`into_parts` gives them back)
+and is the one place sockets, the clock and TLS meet the contract. `Driver::step` is one turn of the host's loop: it
+writes what the engine queued, reads while a write is pending, and waits for input, a writable stream or
+`next_deadline`. Reading, writing and timers take turns: a source that never pauses starves neither a write nor a
+timer, and neither reads nor writes starve each other. **What has arrived is heard before the clock**: a deadline
+that has passed is served only after what is ready on the stream was read and fed (a poll, no wait), and before a
+write that made no progress for `DriverConfig::write` is failed the peer is given the chance to take what is ready
+now; every chunk the stream takes starts the bound again. A read of zero bytes, a read error or a write error calls
+`on_closed` and the step returns the error; after a write error what the peer sent is still read until its end, bounded by the engine's deadline and the write bound.
+Engines arm their timers in `on_connected`, `on_data` and `poll`, never by the driver. After `Close` what came before
+it is written, then the stream is ended gracefully (`close_gracefully`: the write side is shut and what the peer
+sends is read and thrown away until it closes), within the bound. A dropped `step` loses no byte: the write resumes at
+the offset the stream took. `Step` is `Progress` or `Over`. A host awaits a request by looping `step()` and
+`next_event()` until its id comes; "read what is ready" is `step()` polled once; a paced sender is a `select!` over
+`step()` and the pacer's own time. `Driver::poll_now` polls the engine once at the driver's clock without reading or
+writing; `Driver::flush` is a write step with reading switched off.
 
 ## Where it lives
 

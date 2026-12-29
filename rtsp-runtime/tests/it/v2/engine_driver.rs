@@ -165,9 +165,7 @@ pub(crate) async fn drive<C: Connection>(
                     return Ok(log);
                 }
                 Some(Ok(Ok(count))) => {
-                    engine
-                        .on_data(&buffer[..count], now(epoch))
-                        .map_err(|_| std::io::Error::other("the engine refused its input"))?;
+                    engine.on_data(&buffer[..count], now(epoch));
                 }
             }
         } else {
@@ -257,12 +255,11 @@ mod rtmp {
 
     impl Connection for RtmpClient {
         type Event = Event<ClientEvent>;
-        type Error = std::convert::Infallible;
         type Bytes = Vec<u8>;
 
-        fn on_data(&mut self, data: &[u8], _now: Instant) -> Result<(), Self::Error> {
+        fn on_data(&mut self, data: &[u8], _now: Instant) {
             if self.done {
-                return Ok(());
+                return;
             }
             match self.session.handle_data(data) {
                 Ok((out, events)) => {
@@ -278,7 +275,6 @@ mod rtmp {
                     self.close_after_events = true;
                 }
             }
-            Ok(())
         }
 
         fn on_closed(&mut self, _now: Instant) {
@@ -309,6 +305,10 @@ mod rtmp {
         fn next_deadline(&self) -> Option<Instant> {
             None
         }
+
+        fn queued(&self) -> usize {
+            self.out.iter().map(Vec::len).sum()
+        }
     }
 
     /// The RTMP server session as a `Connection` over its `handle_data`.
@@ -334,12 +334,11 @@ mod rtmp {
 
     impl Connection for RtmpServer {
         type Event = Event<ServerEvent>;
-        type Error = std::convert::Infallible;
         type Bytes = Vec<u8>;
 
-        fn on_data(&mut self, data: &[u8], _now: Instant) -> Result<(), Self::Error> {
+        fn on_data(&mut self, data: &[u8], _now: Instant) {
             if self.done {
-                return Ok(());
+                return;
             }
             match self.session.handle_data(data) {
                 Ok((out, events)) => {
@@ -354,7 +353,6 @@ mod rtmp {
                         .push_back(Event::Disconnected("rtmp session error"));
                 }
             }
-            Ok(())
         }
 
         fn on_closed(&mut self, _now: Instant) {
@@ -384,6 +382,10 @@ mod rtmp {
 
         fn next_deadline(&self) -> Option<Instant> {
             None
+        }
+
+        fn queued(&self) -> usize {
+            self.out.iter().map(Vec::len).sum()
         }
     }
 }

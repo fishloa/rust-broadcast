@@ -78,14 +78,14 @@ fn publish_until_ready(
             break;
         }
         let to_server = std::mem::take(&mut client_bytes);
-        server.on_data(&to_server, now).unwrap();
+        server.on_data(&to_server, now);
         let mut server_events = Vec::new();
         drain(server, now, &mut server_bytes, &mut server_events);
         for event in server_events {
             log.push(("server".to_string(), event.name().to_string()));
         }
         let to_client = std::mem::take(&mut server_bytes);
-        client.on_data(&to_client, now).unwrap();
+        client.on_data(&to_client, now);
         let mut client_events = Vec::new();
         drain(client, now, &mut client_bytes, &mut client_events);
         for event in client_events {
@@ -154,7 +154,7 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
     let mut engine_server_out = Vec::new();
     for _ in 0..8 {
         let (reply, _) = present_server.handle_data(&from_client).unwrap();
-        engine_server.on_data(&from_client, now).unwrap();
+        engine_server.on_data(&from_client, now);
         engine_server_out.clear();
         drain(
             &mut engine_server,
@@ -164,7 +164,7 @@ fn the_engine_bytes_equal_the_present_client_and_server_sessions() {
         );
         assert_eq!(engine_server_out, reply, "server reply");
         let (next, _) = present_client.handle_data(&engine_server_out).unwrap();
-        engine_client.on_data(&engine_server_out, now).unwrap();
+        engine_client.on_data(&engine_server_out, now);
         engine_client_out.clear();
         drain(
             &mut engine_client,
@@ -267,8 +267,8 @@ fn the_engine_ending_tells_once_and_closes_after_the_event() {
         client.poll(now).is_none(),
         "Close waits for the event to be read"
     );
-    // Input after the end, before Close is taken, was already on its way: Ok and ignored.
-    assert!(client.on_data(b"garbage", now).is_ok());
+    // Input after the end, before Close is taken, was already on its way: ignored.
+    client.on_data(b"garbage", now);
     out.clear();
     let closed = drain(&mut client, now, &mut out, &mut events);
     assert!(closed, "Close comes after the last event");
@@ -278,8 +278,8 @@ fn the_engine_ending_tells_once_and_closes_after_the_event() {
             what: "read"
         }))
     ));
-    // After Close is taken it is a mistake.
-    assert!(client.on_data(b"garbage", now).is_err());
+    // After Close is taken input is still a fact, not an error: ignored.
+    client.on_data(b"garbage", now);
     assert!(client.poll(now).is_none());
 }
 
@@ -320,12 +320,12 @@ fn queued_bytes_over_the_bound_refuse_media_but_not_answers() {
         let mut from_client = Vec::new();
         drain(&mut client, now, &mut from_client, &mut Vec::new());
         if !from_client.is_empty() {
-            server.on_data(&from_client, now).unwrap();
+            server.on_data(&from_client, now);
         }
         let mut from_server = Vec::new();
         drain(&mut server, now, &mut from_server, &mut Vec::new());
         if !from_server.is_empty() {
-            client.on_data(&from_server, now).unwrap();
+            client.on_data(&from_server, now);
         }
         if client.is_publishing() && from_client.is_empty() && from_server.is_empty() {
             break;
@@ -381,18 +381,18 @@ fn a_silent_peer_ends_with_timeout_read() {
     drain(&mut client, now, &mut out, &mut events);
     let deadline = client.next_deadline().expect("a deadline");
     assert_eq!(deadline, at(500), "the read idle deadline");
-    client.on_data(&[], at(100)).unwrap();
+    client.on_data(&[], at(100));
     let deadline = client.next_deadline().expect("a deadline");
     assert_eq!(
         deadline,
-        at(600),
-        "an empty input is a sign of the peer? no: rearm"
+        at(500),
+        "input that finishes no batch does not restart the read idle"
     );
-    client.on_deadline(at(599));
-    drain(&mut client, at(599), &mut out, &mut events);
+    client.on_deadline(at(499));
+    drain(&mut client, at(499), &mut out, &mut events);
     assert!(events.is_empty(), "not yet");
-    client.on_deadline(at(600));
-    drain(&mut client, at(600), &mut out, &mut events);
+    client.on_deadline(at(500));
+    drain(&mut client, at(500), &mut out, &mut events);
     assert!(matches!(
         events.last(),
         Some(ClientEvent::Disconnected(Disconnect::Timeout {
@@ -460,12 +460,12 @@ fn publishing_pair(now: Instant, bounds: Bounds) -> (Client, Server) {
         let mut from_client = Vec::new();
         drain(&mut client, now, &mut from_client, &mut Vec::new());
         if !from_client.is_empty() {
-            server.on_data(&from_client, now).unwrap();
+            server.on_data(&from_client, now);
         }
         let mut from_server = Vec::new();
         drain(&mut server, now, &mut from_server, &mut Vec::new());
         if !from_server.is_empty() {
-            client.on_data(&from_server, now).unwrap();
+            client.on_data(&from_server, now);
         }
         if client.is_publishing() && from_client.is_empty() && from_server.is_empty() {
             break;
@@ -498,7 +498,7 @@ fn a_refused_message_leaves_the_session_as_it_was() {
                 // What is queued goes out, and the very same message is accepted then.
                 let mut bytes = Vec::new();
                 drain(&mut client, now, &mut bytes, &mut Vec::new());
-                server.on_data(&bytes, now).unwrap();
+                server.on_data(&bytes, now);
                 drain(&mut server, now, &mut Vec::new(), &mut server_events);
                 client
                     .send_audio(Timestamp::from_millis(timestamp), &payload, now)
@@ -512,7 +512,7 @@ fn a_refused_message_leaves_the_session_as_it_was() {
     let mut bytes = Vec::new();
     drain(&mut client, now, &mut bytes, &mut Vec::new());
     if !bytes.is_empty() {
-        server.on_data(&bytes, now).unwrap();
+        server.on_data(&bytes, now);
     }
     drain(&mut server, now, &mut Vec::new(), &mut server_events);
     let got: Vec<(u32, Vec<u8>)> = flv_tags(&server_events)
@@ -565,7 +565,7 @@ fn a_refused_close_publish_leaves_the_session_publishing() {
     // server sees the end.
     let mut bytes = Vec::new();
     drain(&mut client, now, &mut bytes, &mut Vec::new());
-    server.on_data(&bytes, now).unwrap();
+    server.on_data(&bytes, now);
     let mut server_events = Vec::new();
     drain(&mut server, now, &mut Vec::new(), &mut server_events);
     let mut events = Vec::new();
@@ -573,7 +573,7 @@ fn a_refused_close_publish_leaves_the_session_publishing() {
     assert!(!client.is_publishing(), "closing makes it not publishing");
     let mut bytes = Vec::new();
     drain(&mut client, now, &mut bytes, &mut events);
-    server.on_data(&bytes, now).unwrap();
+    server.on_data(&bytes, now);
     drain(&mut server, now, &mut Vec::new(), &mut server_events);
     assert!(
         server_events.iter().any(|event| event.name() == "eof"),
@@ -641,7 +641,7 @@ fn a_batch_of_events_comes_through_whole_and_the_same_cut_into_bytes() {
         let mut events = Vec::new();
         drain(&mut client, now, &mut out, &mut Vec::new());
         for piece in server_bytes.chunks(chunk) {
-            client.on_data(piece, now).unwrap();
+            client.on_data(piece, now);
             drain(&mut client, now, &mut out, &mut events);
         }
         events
@@ -677,7 +677,7 @@ fn a_reconnect_request_is_an_event_and_the_connection_goes_on() {
     let mut to_client = Vec::new();
     drain(&mut server, now, &mut to_client, &mut Vec::new());
     let mut events = Vec::new();
-    client.on_data(&to_client, now).unwrap();
+    client.on_data(&to_client, now);
     drain(&mut client, now, &mut out, &mut events);
     assert!(
         events.iter().any(|event| matches!(

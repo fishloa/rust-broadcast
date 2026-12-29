@@ -1674,11 +1674,10 @@ struct Written {
 
 impl broadcast_net::connection::Connection for Client {
     type Event = Event;
-    type Error = ClientError;
     type Bytes = RequestBytes;
 
-    fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
-        Client::on_data(self, data, now)
+    fn on_data(&mut self, data: &[u8], now: Instant) {
+        let _ = Client::on_data(self, data, now);
     }
 
     fn on_closed(&mut self, now: Instant) {
@@ -1699,5 +1698,9 @@ impl broadcast_net::connection::Connection for Client {
 
     fn next_deadline(&self) -> Option<Instant> {
         Client::next_deadline(self)
+    }
+
+    fn queued(&self) -> usize {
+        self.writes.iter().map(|out| out.bytes.len()).sum()
     }
 }

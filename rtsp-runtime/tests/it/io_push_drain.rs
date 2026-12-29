@@ -66,3 +66,33 @@ async fn a_ping_of_the_server_is_answered_while_pulling_and_pushing() {
         assert!(answer.contains("CSeq: 9\r\n"), "{answer}");
     }
 }
+
+/// A push that keeps sending after its peer closed learns of it: `send_interleaved` on an ended
+/// connection is an error, not a quiet `Ok(())` (which left a pusher sending happily into a
+/// connection that was gone).
+#[tokio::test]
+async fn send_interleaved_on_an_ended_connection_is_an_error() {
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let mut client = AsyncRtspClient::from_stream(
+        client_io,
+        crate::support::io_config().with_session(crate::support::session()),
+    );
+    client
+        .send_interleaved(0, b"rtp")
+        .await
+        .expect("a frame to an open peer");
+    drop(server_io);
+    let err = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(error) = client.send_interleaved(0, b"rtp").await {
+                return error;
+            }
+        }
+    })
+    .await
+    .expect("the ended connection surfaces");
+    assert!(
+        matches!(&err, Error::Io { source, .. } if source.kind() == std::io::ErrorKind::UnexpectedEof),
+        "a clean close of the peer is an UnexpectedEof, got {err:?}"
+    );
+}

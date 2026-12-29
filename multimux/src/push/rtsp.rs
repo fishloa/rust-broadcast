@@ -609,6 +609,39 @@ impl PushTransport for RtspTransport {
             }
         }
     }
+
+    /// A push that sent interleaved media ends its connection gracefully within `limit`:
+    /// the `TEARDOWN` goes out, the write side is shut and what the server still sends is
+    /// read and thrown away until it closes (a socket dropped with unread bytes is reset,
+    /// which loses the media still in flight). Without media nothing was interleaved: the
+    /// synchronous [`close`](Self::close) is enough.
+    async fn close_gracefully_within(
+        &mut self,
+        limit: std::time::Duration,
+    ) -> Result<(), Self::Error> {
+        if self.first_row.is_none() {
+            return self.close_gracefully().await;
+        }
+        let Some(mut client) = self.client.take() else {
+            return Ok(());
+        };
+        if let Some(old) = self.teardown.take() {
+            old.abort();
+        }
+        let uri = self.url.clone();
+        let closed = tokio::time::timeout(limit, client.teardown(&uri)).await;
+        match closed {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(map_rtsp_error(error)),
+            Err(_) => {
+                tracing::warn!(
+                    timeout = ?limit,
+                    "RTSP push close timed out sending TEARDOWN"
+                );
+                Ok(())
+            }
+        }
+    }
 }
 
 /// The runtime handle to spawn the best-effort `TEARDOWN` on, or `None`

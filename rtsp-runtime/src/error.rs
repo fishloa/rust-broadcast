@@ -251,6 +251,9 @@ pub enum Error {
     },
 }
 
+impl std::panic::UnwindSafe for Error {}
+impl std::panic::RefUnwindSafe for Error {}
+
 impl Error {
     /// Builds [`Self::Timeout`].
     #[must_use]
