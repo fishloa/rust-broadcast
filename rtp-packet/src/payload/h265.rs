@@ -75,10 +75,6 @@ pub const PACI_FIELDS_LEN: usize = 2;
 pub const PACI_PHES_MAX: usize = 31;
 
 const PACI_HEADER_LEN: usize = NAL_HEADER_LEN + PACI_FIELDS_LEN;
-const TYPE_BITS: u32 = 6;
-const LAYER_ID_BITS: u32 = 6;
-const TID_BITS: u32 = 3;
-const PHSSIZE_BITS: u32 = 5;
 const AP_UNITS_MIN: usize = 2;
 
 /// The two-octet NAL unit header, which is also the payload header of every
@@ -150,9 +146,9 @@ impl PayloadHeader {
 
     fn write(&self, bits: &mut BitWriter<'_>) -> Result<()> {
         bits.write_field::<Error>(u64::from(self.forbidden), 1, "HEVC F")?;
-        bits.write_field::<Error>(u64::from(self.unit_type), TYPE_BITS, "HEVC Type")?;
-        bits.write_field::<Error>(u64::from(self.layer_id), LAYER_ID_BITS, "HEVC LayerId")?;
-        bits.write_field::<Error>(u64::from(self.tid), TID_BITS, "HEVC TID")
+        bits.write_field::<Error>(u64::from(self.unit_type), 6, "HEVC Type")?;
+        bits.write_field::<Error>(u64::from(self.layer_id), 6, "HEVC LayerId")?;
+        bits.write_field::<Error>(u64::from(self.tid), 3, "HEVC TID")
     }
 
     fn with_type(self, unit_type: u8) -> Self {
@@ -169,9 +165,9 @@ impl<'a> Parse<'a> for PayloadHeader {
         let mut bits = BitReader::new(bytes);
         Ok(Self {
             forbidden: read_flag(&mut bits, "HEVC F")?,
-            unit_type: read_u8(&mut bits, TYPE_BITS, "HEVC Type")?,
-            layer_id: read_u8(&mut bits, LAYER_ID_BITS, "HEVC LayerId")?,
-            tid: read_u8(&mut bits, TID_BITS, "HEVC TID")?,
+            unit_type: read_u8(&mut bits, 6, "HEVC Type")?,
+            layer_id: read_u8(&mut bits, 6, "HEVC LayerId")?,
+            tid: read_u8(&mut bits, 3, "HEVC TID")?,
         })
     }
 }
@@ -379,7 +375,7 @@ impl<'a> FragmentationUnit<'a> {
         let mut bits = BitReader::new(body);
         let start = read_flag(&mut bits, "HEVC FU S")?;
         let end = read_flag(&mut bits, "HEVC FU E")?;
-        let fu_type = read_u8(&mut bits, TYPE_BITS, "HEVC FuType")?;
+        let fu_type = read_u8(&mut bits, 6, "HEVC FuType")?;
         if start && end {
             return Err(invalid(
                 "HEVC FU S and E",
@@ -414,7 +410,7 @@ fn fu_header_octet(start: bool, end: bool, fu_type: u8) -> Result<u8> {
     let mut bits = BitWriter::new(&mut octet);
     bits.write_field::<Error>(u64::from(start), 1, "HEVC FU S")?;
     bits.write_field::<Error>(u64::from(end), 1, "HEVC FU E")?;
-    bits.write_field::<Error>(u64::from(fu_type), TYPE_BITS, "HEVC FuType")?;
+    bits.write_field::<Error>(u64::from(fu_type), 6, "HEVC FuType")?;
     Ok(octet[0])
 }
 
@@ -563,10 +559,10 @@ impl<'a> Paci<'a> {
         let mut bits = BitReader::new(body);
         let inner = PayloadHeader {
             forbidden: read_flag(&mut bits, "HEVC PACI A")?,
-            unit_type: read_u8(&mut bits, TYPE_BITS, "HEVC PACI cType")?,
+            unit_type: read_u8(&mut bits, 6, "HEVC PACI cType")?,
             ..header
         };
-        let phes_len = usize::from(read_u8(&mut bits, PHSSIZE_BITS, "HEVC PACI PHSsize")?);
+        let phes_len = usize::from(read_u8(&mut bits, 5, "HEVC PACI PHSsize")?);
         let mut extensions = [false; PACI_EXTENSION_FLAGS];
         for flag in &mut extensions {
             *flag = read_flag(&mut bits, "HEVC PACI F0..2")?;
@@ -595,8 +591,8 @@ impl<'a> Paci<'a> {
         let inner = self.payload.header();
         let mut bits = BitWriter::new(buf);
         bits.write_field::<Error>(u64::from(inner.forbidden), 1, "HEVC PACI A")?;
-        bits.write_field::<Error>(u64::from(inner.unit_type), TYPE_BITS, "HEVC PACI cType")?;
-        bits.write_field::<Error>(self.phes.len() as u64, PHSSIZE_BITS, "HEVC PACI PHSsize")?;
+        bits.write_field::<Error>(u64::from(inner.unit_type), 6, "HEVC PACI cType")?;
+        bits.write_field::<Error>(self.phes.len() as u64, 5, "HEVC PACI PHSsize")?;
         for flag in self.extensions {
             bits.write_field::<Error>(u64::from(flag), 1, "HEVC PACI F0..2")?;
         }
