@@ -705,11 +705,12 @@ impl RtspSource {
                         now,
                     )
                 {
-                    for out in live.conn.drain(now) {
+                    let mut send = |out: Out| {
                         if let Out::Send(bytes) = out {
                             self.actions.push_back(Action::Send { conn, bytes });
                         }
-                    }
+                    };
+                    live.conn.drain(now, &mut send);
                 }
             }
             self.actions.push_back(Action::Close { conn });
@@ -735,11 +736,12 @@ impl RtspSource {
             .conn
             .teardown(&control_uri(live.plan.as_ref(), &self.uri), &aggregate, now)
         {
-            for out in live.conn.drain(now) {
+            let mut send = |out: Out| {
                 if let Out::Send(bytes) = out {
                     self.actions.push_back(Action::Send { conn, bytes });
                 }
-            }
+            };
+            live.conn.drain(now, &mut send);
         }
         true
     }
@@ -812,87 +814,116 @@ impl RtspSource {
         mut auth: Option<&mut AuthState>,
         host_closed: bool,
     ) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
-        let outs = live.conn.drain(now);
-        for out in outs {
-            if self.conn != Some(conn) {
-                return;
+        let mut live = self.live.take();
+        let mut batch: Vec<Out> = Vec::new();
+        let mut keep = true;
+        while let Some(current) = live.as_mut() {
+            batch.clear();
+            let more = current.conn.drain_batch(now, &mut batch, conn::DRAIN_BATCH);
+            for out in batch.drain(..) {
+                if !keep || self.conn != Some(conn) {
+                    keep = false;
+                    break;
+                }
+                self.live = live.take();
+                self.on_out(conn, out, now, auth.as_deref_mut(), host_closed, &mut keep);
+                live = self.live.take();
+                if !keep {
+                    break;
+                }
             }
-            match out {
-                Out::Send(bytes) => self.actions.push_back(Action::Send { conn, bytes }),
-                Out::Answer(answer) => self.on_answer(answer, now, auth.as_deref_mut()),
-                Out::Media { channel, data } => self.on_media(channel, &data, now),
-                Out::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
-                #[cfg(feature = "rtsp2")]
-                Out::KeepAliveNotSent => {
-                    self.drop_connection(true, now);
-                    self.after_connection_end(now);
+            if !keep || !more {
+                break;
+            }
+        }
+        if keep && self.live.is_none() {
+            self.live = live;
+        }
+    }
+
+    /// Acts on one thing the engine of the connection produced.
+    fn on_out(
+        &mut self,
+        conn: ConnId,
+        out: Out,
+        now: Instant,
+        auth: Option<&mut AuthState>,
+        host_closed: bool,
+        keep: &mut bool,
+    ) {
+        match out {
+            Out::Send(bytes) => self.actions.push_back(Action::Send { conn, bytes }),
+            Out::Answer(answer) => self.on_answer(answer, now, auth),
+            Out::Media { channel, data } => self.on_media(channel, &data, now),
+            Out::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
+            #[cfg(feature = "rtsp2")]
+            Out::KeepAliveNotSent => {
+                self.drop_connection(true, now);
+                self.after_connection_end(now);
+                *keep = false;
+            }
+            #[cfg(feature = "rtsp2")]
+            Out::ConnectionLost => {
+                if host_closed {
                     return;
                 }
-                #[cfg(feature = "rtsp2")]
-                Out::ConnectionLost => {
-                    if host_closed {
-                        continue;
-                    }
+                self.connection_lost(now);
+                *keep = false;
+            }
+            #[cfg(feature = "rtsp2")]
+            Out::ConnectionOver => {
+                if host_closed {
+                    return;
+                }
+                if matches!(self.phase, Phase::WaitingAuth(_)) {
+                    self.drop_connection(false, now);
+                } else {
                     self.connection_lost(now);
-                    return;
                 }
+                *keep = false;
+            }
+            #[cfg(feature = "rtsp2")]
+            Out::Notice(notice) => self.on_notice(notice, now),
+            Out::Ended {
                 #[cfg(feature = "rtsp2")]
-                Out::ConnectionOver => {
-                    if host_closed {
-                        continue;
-                    }
-                    if matches!(self.phase, Phase::WaitingAuth(_)) {
-                        self.drop_connection(false, now);
-                    } else {
-                        self.connection_lost(now);
-                    }
-                    return;
-                }
-                #[cfg(feature = "rtsp2")]
-                Out::Notice(notice) => self.on_notice(notice, now),
-                Out::Ended {
+                notice,
+                close,
+            } => {
+                if host_closed {
                     #[cfg(feature = "rtsp2")]
-                    notice,
-                    close,
-                } => {
-                    if host_closed {
-                        #[cfg(feature = "rtsp2")]
-                        let _ = notice;
-                        continue;
-                    }
-                    #[cfg(feature = "rtsp2")]
-                    if let Some(notice) = notice {
-                        self.on_notice(notice, now);
-                        return;
-                    }
-                    if close {
-                        self.connection_lost(now);
-                    } else {
-                        self.conn = None;
-                        self.live = None;
-                        self.after_connection_end(now);
-                    }
+                    let _ = notice;
                     return;
                 }
                 #[cfg(feature = "rtsp2")]
-                Out::AnsweredInRtsp1 => self.answered_in_1_x(now),
-                #[cfg(feature = "rtsp2")]
-                Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason, now),
-                #[cfg(feature = "rtsp2")]
-                Out::ProbeAnswered1 {
-                    reason,
-                    next_cseq,
-                    leftover,
-                } => {
-                    self.probe_answered_1(reason, next_cseq, &leftover, now, auth.as_deref_mut());
+                if let Some(notice) = notice {
+                    self.on_notice(notice, now);
+                    *keep = false;
+                    return;
                 }
-                #[cfg(feature = "rtsp2")]
-                Out::ProbeAnswered2(client) => {
-                    self.probe_answered_2(client, now, auth.as_deref_mut());
+                if close {
+                    self.connection_lost(now);
+                } else {
+                    self.conn = None;
+                    self.live = None;
+                    self.after_connection_end(now);
                 }
+                *keep = false;
+            }
+            #[cfg(feature = "rtsp2")]
+            Out::AnsweredInRtsp1 => self.answered_in_1_x(now),
+            #[cfg(feature = "rtsp2")]
+            Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason, now),
+            #[cfg(feature = "rtsp2")]
+            Out::ProbeAnswered1 {
+                reason,
+                next_cseq,
+                leftover,
+            } => {
+                self.probe_answered_1(reason, next_cseq, &leftover, now, auth);
+            }
+            #[cfg(feature = "rtsp2")]
+            Out::ProbeAnswered2(client) => {
+                self.probe_answered_2(client, now, auth);
             }
         }
     }

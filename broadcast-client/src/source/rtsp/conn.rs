@@ -96,6 +96,10 @@ pub(super) struct V2 {
 #[cfg(feature = "rtsp2")]
 const SDP_TYPE: &str = "application/sdp";
 
+/// Outs handed to the source per turn: a read of many interleaved frames is processed in
+/// batches this size so its events are never all held at once.
+pub(super) const DRAIN_BATCH: usize = 64;
+
 #[cfg(feature = "rtsp2")]
 fn apply_v2_credentials(
     client: &mut rtsp_runtime::v2::Client,
@@ -493,46 +497,56 @@ impl Conn {
         }
     }
 
-    pub(super) fn drain(&mut self, now: Instant) -> Vec<Out> {
-        let mut out = Vec::new();
+    /// Reads up to `max` things the engine produced into `out`; `false` when the engine had no
+    /// more. A flood of frames is handed over a batch at a time, never all held at once.
+    pub(super) fn drain_batch(&mut self, now: Instant, out: &mut Vec<Out>, max: usize) -> bool {
+        let mut emit = |item: Out| out.push(item);
         match &mut self.engine {
             Engine::V1(client) => {
                 while let Some(action) = broadcast_net::connection::Connection::poll(client, now) {
                     if let broadcast_net::connection::Action::Send(bytes) = action {
-                        out.push(Out::Send(bytes.into_bytes()));
+                        emit(Out::Send(bytes.into_bytes()));
                     }
                 }
-                while let Some(event) = broadcast_net::connection::Connection::next_event(client) {
-                    v1_event(client, event, &mut out);
+                let mut taken = 0usize;
+                while taken < max
+                    && let Some(event) = broadcast_net::connection::Connection::next_event(client)
+                {
+                    taken += 1;
+                    v1_event(client, event, &mut emit);
                 }
             }
             #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 while let Some(action) = probe.poll(now) {
                     if let broadcast_net::connection::Action::Send(bytes) = action {
-                        out.push(Out::Send(bytes.into_bytes()));
+                        emit(Out::Send(bytes.into_bytes()));
                     }
                 }
-                while let Some(event) = probe.next_event() {
+                let mut taken = 0usize;
+                while taken < max
+                    && let Some(event) = probe.next_event()
+                {
+                    taken += 1;
                     if let rtsp_runtime::v2::ProbeEvent::Outcome(outcome) = event {
                         match *outcome {
                             rtsp_runtime::v2::ProbeOutcome::V2 { client, .. } => {
-                                out.push(Out::ProbeAnswered2(client));
+                                emit(Out::ProbeAnswered2(client));
                             }
                             rtsp_runtime::v2::ProbeOutcome::V1 {
                                 cause,
                                 next_cseq,
                                 leftover,
                                 ..
-                            } => out.push(Out::ProbeAnswered1 {
+                            } => emit(Out::ProbeAnswered1 {
                                 reason: crate::rtsp_version::RtspVersionReason::from_v1(cause),
                                 next_cseq,
                                 leftover,
                             }),
                             rtsp_runtime::v2::ProbeOutcome::NoAnswer(reason) => {
-                                out.push(Out::ProbeNoAnswer(reason));
+                                emit(Out::ProbeNoAnswer(reason));
                             }
-                            _ => out.push(Out::Ended {
+                            _ => emit(Out::Ended {
                                 #[cfg(feature = "rtsp2")]
                                 notice: None,
                                 close: true,
@@ -546,7 +560,7 @@ impl Conn {
                 while let Some(action) = v2.client.poll(now) {
                     match action {
                         rtsp_runtime::v2::Action::Send(bytes) => {
-                            out.push(Out::Send(bytes.into_bytes()));
+                            emit(Out::Send(bytes.into_bytes()));
                         }
                         rtsp_runtime::v2::Action::Close => {
                             self.closing = true;
@@ -554,12 +568,33 @@ impl Conn {
                         _ => {}
                     }
                 }
-                while let Some(event) = v2.client.next_event() {
-                    v2_event(v2, event, &mut out);
+                let mut taken = 0usize;
+                while taken < max
+                    && let Some(event) = v2.client.next_event()
+                {
+                    taken += 1;
+                    v2_event(v2, event, &mut emit);
                 }
             }
         }
-        out
+        !out.is_empty()
+    }
+}
+
+impl Conn {
+    /// Hands everything the engine produced to `sink`, a batch at a time.
+    pub(super) fn drain(&mut self, now: Instant, sink: &mut dyn FnMut(Out)) {
+        let mut batch: Vec<Out> = Vec::new();
+        loop {
+            batch.clear();
+            let more = self.drain_batch(now, &mut batch, DRAIN_BATCH);
+            for out in batch.drain(..) {
+                sink(out);
+            }
+            if !more {
+                return;
+            }
+        }
     }
 }
 
@@ -581,7 +616,7 @@ pub(super) struct Answer {
 fn v1_event(
     client: &mut rtsp_runtime::v1::Client,
     event: rtsp_runtime::v1::ClientEvent,
-    out: &mut Vec<Out>,
+    out: &mut dyn FnMut(Out),
 ) {
     match event {
         ClientEvent::Response {
@@ -589,7 +624,7 @@ fn v1_event(
             status,
             body,
             ..
-        } => out.push(Out::Answer(Answer {
+        } => out(Out::Answer(Answer {
             method,
             status,
             body,
@@ -612,13 +647,13 @@ fn v1_event(
             #[cfg(feature = "rtsp2")]
             v2: None,
         })),
-        ClientEvent::Media { channel, data } => out.push(Out::Media {
+        ClientEvent::Media { channel, data } => out(Out::Media {
             channel,
             data: data.to_vec(),
         }),
-        ClientEvent::Damage(damage) => out.push(Out::Damage(damage)),
+        ClientEvent::Damage(damage) => out(Out::Damage(damage)),
         ClientEvent::KeepAliveRefused { .. } | ClientEvent::ServerRequest { .. } => {}
-        ClientEvent::Disconnected(reason) => out.push(Out::Ended {
+        ClientEvent::Disconnected(reason) => out(Out::Ended {
             #[cfg(feature = "rtsp2")]
             notice: None,
             close: !matches!(reason, rtsp_runtime::v1::Disconnect::Closed),
@@ -628,7 +663,7 @@ fn v1_event(
 }
 
 #[cfg(feature = "rtsp2")]
-fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
+fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut dyn FnMut(Out)) {
     use rtsp_runtime::v2::{Disconnect, Event, NotifyReason, RedirectDue, Withheld};
     match event {
         Event::Response {
@@ -659,7 +694,7 @@ fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
             } else {
                 None
             };
-            out.push(Out::Answer(Answer {
+            out(Out::Answer(Answer {
                 method: method.clone(),
                 status,
                 body,
@@ -680,12 +715,12 @@ fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
                 _ => crate::rtsp_version::RtspWithheld::UnusableChallenge,
             });
         }
-        Event::Media { frame, .. } => out.push(Out::Media {
+        Event::Media { frame, .. } => out(Out::Media {
             channel: frame.channel,
             data: frame.payload.to_vec(),
         }),
-        Event::Damage(damage) => out.push(Out::Damage(damage)),
-        Event::AnsweredInRtsp1 { .. } => out.push(Out::AnsweredInRtsp1),
+        Event::Damage(damage) => out(Out::Damage(damage)),
+        Event::AnsweredInRtsp1 { .. } => out(Out::AnsweredInRtsp1),
         Event::Notified { notification, .. } => {
             let notice = match notification.reason() {
                 NotifyReason::EndOfStream => crate::rtsp_version::RtspNotice::EndOfStream,
@@ -695,7 +730,7 @@ fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
                 NotifyReason::ScaleChange => crate::rtsp_version::RtspNotice::ScaleChanged,
                 _ => return,
             };
-            out.push(Out::Notice(notice));
+            out(Out::Notice(notice));
         }
         Event::Redirected { redirect, .. } => {
             let after = match redirect.due() {
@@ -705,20 +740,20 @@ fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
             let location = redirect
                 .location()
                 .map(|location| crate::redirect::request_url(location.url().clone()));
-            out.push(Out::Notice(crate::rtsp_version::RtspNotice::Redirect {
+            out(Out::Notice(crate::rtsp_version::RtspNotice::Redirect {
                 location,
                 after,
             }));
         }
         Event::TornDownByServer { .. } => {
-            out.push(Out::Notice(crate::rtsp_version::RtspNotice::TornDown));
+            out(Out::Notice(crate::rtsp_version::RtspNotice::TornDown));
         }
-        Event::SessionEnded { .. } => out.push(Out::ConnectionOver),
-        Event::KeepAliveNotSent { .. } => out.push(Out::KeepAliveNotSent),
+        Event::SessionEnded { .. } => out(Out::ConnectionOver),
+        Event::KeepAliveNotSent { .. } => out(Out::KeepAliveNotSent),
         Event::Disconnected(
             Disconnect::Unreadable(_) | Disconnect::Damage(_) | Disconnect::Limit(_),
-        ) => out.push(Out::ConnectionLost),
-        Event::Disconnected(_) => out.push(Out::ConnectionOver),
+        ) => out(Out::ConnectionLost),
+        Event::Disconnected(_) => out(Out::ConnectionOver),
         _ => {}
     }
 }
