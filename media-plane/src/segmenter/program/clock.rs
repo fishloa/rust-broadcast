@@ -332,7 +332,7 @@ impl ProgramClock {
         let held: Vec<u32> = self.tracks.values().flat_map(held).flatten().collect();
         let awaited = self.tracks.values().any(|t| t.end.is_none());
         let kept = if awaited { KEPT_EPOCHS } else { 0 };
-        let oldest_kept = self.epochs.keys().rev().take(kept).last().copied();
+        let oldest_kept = self.epochs.keys().rev().take(kept).min().copied();
         let stays = |epoch: &u32| held.contains(epoch) || oldest_kept.is_some_and(|k| *epoch >= k);
         self.epochs.retain(|epoch, _| stays(epoch));
         self.began.retain(|epoch, _| stays(epoch));
