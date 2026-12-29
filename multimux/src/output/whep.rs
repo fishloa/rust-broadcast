@@ -156,9 +156,6 @@ const AVC_LENGTH_PREFIX_CODE: u8 = 3;
 /// `crate::source::whip::ACCEPT_QUEUE_CAPACITY`'s identical reasoning.
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 
-/// Max UDP datagram this route reads in one `recv`, matching the WHIP ingest's.
-const MAX_UDP_DATAGRAM: usize = 65_536;
-
 /// A WHEP egress route: binds an HTTP listen socket and answers viewers
 /// against it. See the module doc.
 #[derive(Debug, Clone)]
@@ -1390,7 +1387,7 @@ async fn run_whep_session_with_silence_timeout(
         Arc::new(webrtc_runtime::session_driver::SystemClock::new());
     let mut config = webrtc_runtime::session_driver::SessionConfig::new(
         "whep",
-        MAX_UDP_DATAGRAM,
+        crate::source::MAX_UDP_DATAGRAM,
         establish_timeout,
         silence_timeout,
         webrtc_runtime::session_driver::LivenessRule::Handler,

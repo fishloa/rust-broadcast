@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `pending_avc_config` is public: the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band (also `rtp_sdp::pending_avc_config`); multimux's WHIP ingest uses it.
 - `rtp::Mp2tTransmissionClock` and `rtp::Mp2tRtpRow` are types of `rtp_packet::payload::mp2t` now (re-exported here; the same API); `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp_packet::payload::h264`'s helpers.
 
 ### Fixed

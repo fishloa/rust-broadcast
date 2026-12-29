@@ -79,6 +79,13 @@ pub enum StreamContainer {
 }
 
 impl StreamContainer {
+    /// Whether the session reaches this container's bytes by absolute range
+    /// rather than as a forward chunk stream (MP4 and Matroska).
+    #[must_use]
+    pub fn reads_by_range(&self) -> bool {
+        matches!(self, StreamContainer::Mp4 | StreamContainer::Matroska)
+    }
+
     /// Stable label for this container.
     pub fn name(&self) -> &'static str {
         match self {
@@ -92,12 +99,6 @@ impl StreamContainer {
 }
 
 broadcast_core::impl_spec_display!(StreamContainer);
-
-/// Whether the session reaches this container's bytes by absolute range
-/// rather than as a forward chunk stream.
-fn reads_by_range(container: StreamContainer) -> bool {
-    matches!(container, StreamContainer::Mp4 | StreamContainer::Matroska)
-}
 
 /// The memory and merge bounds of a [`StreamingFileSession`]. Every field is
 /// the caller's: the library supplies no number, so a host states exactly how
@@ -575,7 +576,7 @@ impl StreamingFileSession {
             Phase::Rewinding => FileDemand::Rewind,
             Phase::Flushing => FileDemand::Wait,
             Phase::Streaming => {
-                if reads_by_range(self.container) {
+                if self.container.reads_by_range() {
                     let Some(demux) = self.demux.as_ref() else {
                         return FileDemand::Eof;
                     };

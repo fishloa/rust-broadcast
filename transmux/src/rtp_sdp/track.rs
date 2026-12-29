@@ -158,7 +158,12 @@ pub fn is_played_encoding(media_type: &str, encoding_name: &str) -> bool {
     }
 }
 
-fn pending_avc_config() -> CodecConfig {
+/// The placeholder `avcC` of an H.264 track whose parameter sets arrive
+/// in-band: an empty record at the connection's NALLengthSize and unknown
+/// dimensions, for [`crate::complete_avc_config`] to fill from the first
+/// keyframe's SPS and PPS.
+#[must_use]
+pub fn pending_avc_config() -> CodecConfig {
     CodecConfig::Avc {
         config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
             configuration_version: AVC_CONFIGURATION_VERSION,

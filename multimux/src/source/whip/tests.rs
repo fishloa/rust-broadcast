@@ -14,7 +14,11 @@ mod whip_tests {
         const PAYLOAD_TYPE: u8 = 96;
         const PACKETS: u16 = 200;
         const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         for index in 0..PACKETS {
             let packet = rtp_packet::RtpPacket {
@@ -46,7 +50,11 @@ mod whip_tests {
         const PAYLOAD_TYPE: u8 = 96;
         const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
         let (log, _guard) = crate::source::damage_log_tests::capture();
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         for index in 0..50u16 {
             let packet = rtp_packet::RtpPacket {
@@ -86,7 +94,11 @@ mod whip_tests {
     #[tokio::test]
     async fn packets_that_do_not_re_serialize_are_damage_reports() {
         const PAYLOAD_TYPE: u8 = 96;
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         session.note_unserialisable(3);
         let mut reports = 0;

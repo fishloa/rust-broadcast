@@ -412,7 +412,7 @@ pub use rtp_align::{AlignOut, AvSync, SR_SWITCH_TOLERANCE_US, TrackAligner};
 #[cfg(feature = "std")]
 pub use rtp_sdp::{
     SdpTrack, UnsupportedRtpMode, attribute_of_payload, first_encoding_name, is_played_encoding,
-    rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
+    pending_avc_config, rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
 };
 pub use rtp_sdp::{
     aac_config_from_asc_bytes, aac_config_from_asc_hex, aac_config_from_fmtp, avc_config_from_fmtp,

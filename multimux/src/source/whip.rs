@@ -104,7 +104,7 @@ use media_plane::ingress::{
 use media_plane::trunk::TrunkConfig;
 use media_plane::ts_session::ProgramTracker;
 
-use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use isobmff::AVCConfigurationBox;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
@@ -123,11 +123,6 @@ use webrtc_runtime::sdp::{
     session_answer,
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
-
-/// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
-/// length prefix [`RtpStreamDepacketiser::push`] emits
-/// (ISO/IEC 14496-15:2017 §5.3.4.1.1).
-const NAL_LENGTH_PREFIX_CODE: u8 = 3;
 
 /// Unknown coded dimensions — the SDP/RTP path gives no frame geometry at
 /// all, matching `crate::source::sdp`'s own `UNKNOWN_DIMENSION` placeholder
@@ -189,10 +184,6 @@ fn pli_compound(media_ssrc: rtp_packet::Ssrc) -> rtp_packet::rtcp::CompoundPacke
 /// before it elapses.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 const NEVER_DUE_BUDGET: Duration = Duration::from_secs(600);
-
-/// Max UDP datagram this source reads in one `recv` — matches
-/// `crate::source::rtp_udp::MAX_UDP_DATAGRAM`.
-const MAX_UDP_DATAGRAM: usize = 65_536;
 
 /// One negotiated WHIP session, handed from the HTTP accept-pump to
 /// [`WhipListener::poll_accept`]: the SDP exchange is already complete by
@@ -1397,28 +1388,6 @@ impl WhipIngestSession {
     }
 }
 
-/// A track's AVC config before its parameter sets are captured: an `avcC`
-/// with no SPS or PPS in it, which [`transmux::complete_avc_config`] fills.
-fn uncaptured_avc_config() -> CodecConfig {
-    CodecConfig::Avc {
-        config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
-            configuration_version: 1,
-            profile_indication: 0,
-            profile_compatibility: 0,
-            level_indication: 0,
-            length_size_minus_one: NAL_LENGTH_PREFIX_CODE,
-            sps: Vec::new(),
-            pps: Vec::new(),
-            chroma_format: None,
-            bit_depth_luma_minus8: None,
-            bit_depth_chroma_minus8: None,
-            sps_ext: Vec::new(),
-        }),
-        width: UNKNOWN_DIMENSION,
-        height: UNKNOWN_DIMENSION,
-    }
-}
-
 impl WhipIngestSession {
     fn new(admitted: AdmittedWhip, policy: KeyframePolicy) -> Self {
         let mut pt_to_track = HashMap::new();
@@ -1438,7 +1407,7 @@ impl WhipIngestSession {
             tracks.push(RtpStreamTrack::new(
                 t.track_id,
                 transmux::rtp::RtpMediaKind::H264,
-                uncaptured_avc_config(),
+                transmux::pending_avc_config(),
                 t.clock_rate,
             ));
         }
@@ -1503,7 +1472,7 @@ impl WhipIngestSession {
         if self.captured.get(&track_id).cloned().flatten().is_some() {
             return;
         }
-        let mut config = uncaptured_avc_config();
+        let mut config = transmux::pending_avc_config();
         if !transmux::complete_avc_config(&mut config, sample) {
             return;
         }
@@ -1687,7 +1656,7 @@ impl Stage for WhipIngestSession {
 
     fn demand(&self) -> Demand {
         Demand::Next {
-            hint: MAX_UDP_DATAGRAM,
+            hint: crate::source::MAX_UDP_DATAGRAM,
         }
     }
 }
@@ -1891,7 +1860,7 @@ async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
     };
     let mut config = webrtc_runtime::session_driver::SessionConfig::new(
         "whip",
-        MAX_UDP_DATAGRAM,
+        crate::source::MAX_UDP_DATAGRAM,
         establish_timeout,
         read_timeout,
         webrtc_runtime::session_driver::LivenessRule::Rtp,

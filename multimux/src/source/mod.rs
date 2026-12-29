@@ -45,6 +45,11 @@ mod segment_tests;
 /// Default demand (in bytes) a source asks the pipeline to feed per
 /// iteration.
 pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
+
+/// The largest UDP datagram read in one receive: the largest a UDP
+/// datagram can be (65,535 payload bytes plus header). Shared by the WebRTC
+/// media sockets and the raw RTP source.
+pub(crate) const MAX_UDP_DATAGRAM: usize = 65_536;
 pub(crate) mod client_host;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod pull_gap_tests;
