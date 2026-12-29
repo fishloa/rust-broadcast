@@ -47,8 +47,6 @@
 //!    [`AnyDescriptor::DISPATCHED_TAGS`] automatically — no test edits needed.
 
 use alloc::boxed::Box;
-#[cfg(feature = "serde")]
-use alloc::string::ToString;
 
 /// Declares [`AnyDescriptor`] + its dispatcher from one tag list.
 ///
@@ -628,21 +626,7 @@ impl serde::Serialize for DescriptorLoop<'_> {
     /// becomes a `{"parseError": "<Display>"}` map — parse errors are surfaced,
     /// never silently dropped.
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        struct Entry<'a>(crate::Result<AnyDescriptor<'a>>);
-        impl serde::Serialize for Entry<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                match &self.0 {
-                    Ok(d) => d.serialize(s),
-                    Err(e) => {
-                        use serde::ser::SerializeMap;
-                        let mut m = s.serialize_map(Some(1))?;
-                        m.serialize_entry("parseError", &e.to_string())?;
-                        m.end()
-                    }
-                }
-            }
-        }
-        s.collect_seq(self.iter().map(Entry))
+        crate::descriptors::loop_serde::serialize_walk(s, self.iter())
     }
 }
 // Serialize-only: the typed walk decodes DVB text and dispatches per-tag —

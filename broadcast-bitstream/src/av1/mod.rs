@@ -65,6 +65,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::{BitError, BitReader};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
+use crate::bit_fields::{read_field, read_flag};
 use crate::error::{Error, Result};
 use crate::facts::{ColourPrimaries, MatrixCoefficients, TransferCharacteristics};
 use crate::findings::{Findings, ParseFinding};

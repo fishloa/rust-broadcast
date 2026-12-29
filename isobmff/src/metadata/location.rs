@@ -45,8 +45,6 @@ const FIXED_16_16_FRACTION_BITS: u32 = 16;
 pub const LANGUAGE_CODE_LEN: usize = 3;
 /// The index of the altitude component in an ISO 6709 string.
 const ALTITUDE_COMPONENT: usize = 2;
-/// The 5-bit width of one packed language subfield.
-const LANGUAGE_SUBFIELD_BITS: u16 = 5;
 /// The mask of one packed language subfield.
 const LANGUAGE_SUBFIELD_MASK: u16 = 0x1f;
 /// The shift of the first packed language subfield.
@@ -324,15 +322,10 @@ impl Serialize for Loci {
 
 /// The 5-bit subfield packing of an ISO 639-2/T code (Apple `ISO language
 /// codes`): each letter maps to `ASCII - 0x60`, three five-bit subfields in
-/// the low 15 bits.
+/// the low 15 bits. See [`packed_language`].
 #[must_use]
-pub fn packed_language_code(code: &[u8; LANGUAGE_CODE_LEN]) -> u16 {
-    let mut packed = 0u16;
-    for letter in code {
-        packed = (packed << LANGUAGE_SUBFIELD_BITS)
-            | u16::from(letter.wrapping_sub(LANGUAGE_ASCII_BASE));
-    }
-    packed
+pub const fn packed_language_code(code: &[u8; LANGUAGE_CODE_LEN]) -> u16 {
+    packed_language(*code)
 }
 
 /// The unpacked three-letter code of a packed language field, when every
@@ -360,12 +353,21 @@ pub fn fixed_16_16_fraction(value: i32) -> u16 {
     (value as u32 & ((1u32 << FIXED_16_16_FRACTION_BITS) - 1)) as u16
 }
 
-/// Build the 3GPP packed language field from a code.
+/// The `language[3]` field of `mdhd` and `cprt`: each character packed as its
+/// ASCII value less 0x60 (ISO/IEC 14496-12:2026 8.4.2.3 and 8.10.2,
+/// `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`). The
+/// standard confines the code to three lower-case letters; a character
+/// outside `a..=z` fills only its own subfield, so the pad bit and the
+/// neighbouring subfields keep their value.
 #[must_use]
 pub const fn packed_language(code: [u8; LANGUAGE_CODE_LEN]) -> u16 {
-    (code[0].wrapping_sub(LANGUAGE_ASCII_BASE) as u16) << LANGUAGE_FIRST_SHIFT
-        | (code[1].wrapping_sub(LANGUAGE_ASCII_BASE) as u16) << LANGUAGE_SECOND_SHIFT
-        | code[2].wrapping_sub(LANGUAGE_ASCII_BASE) as u16
+    subfield(code[0]) << LANGUAGE_FIRST_SHIFT
+        | subfield(code[1]) << LANGUAGE_SECOND_SHIFT
+        | subfield(code[2]) << LANGUAGE_THIRD_SHIFT
+}
+
+const fn subfield(letter: u8) -> u16 {
+    letter.wrapping_sub(LANGUAGE_ASCII_BASE) as u16 & LANGUAGE_SUBFIELD_MASK
 }
 
 impl Loci {
@@ -409,6 +411,18 @@ mod tests {
             );
         }
         assert_eq!(packed_language(*b"jpn"), 0x2A0E);
+    }
+
+    #[test]
+    fn a_character_that_is_not_a_letter_leaves_the_other_subfields_and_the_pad_bit_alone() {
+        let wrapped = packed_language(*b"aEc");
+        assert_eq!(wrapped >> LANGUAGE_FIRST_SHIFT, 1);
+        assert_eq!(wrapped & LANGUAGE_SUBFIELD_MASK, 3);
+        assert_eq!(wrapped & !0x7FFF, 0);
+        assert_eq!(packed_language_code(b"aEc"), wrapped);
+        for code in [*b"eng", *b"und", *b"zzz", *b"aaa"] {
+            assert_eq!(packed_language_code(&code), packed_language(code));
+        }
     }
 
     #[test]
