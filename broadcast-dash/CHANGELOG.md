@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- `Mpd::to_xml` writes the common attributes (`@profiles`, `@width`, `@height`, `@sar`, `@frameRate`, `@audioSamplingRate`, `@mimeType`, `@codecs`, `@maxPlayoutRate`, `@codingDependency`) in one order on `Preselection`, `AdaptationSet` and `Representation`, and the Segment information attributes in one order on `SegmentBase`, `SegmentList` and `SegmentTemplate`. The document means the same; only the attribute order in the text moves (#5349).
+
 ### Added
 
 - `Descriptor::timescale` and `Descriptor::presentation_time_offset` (and `Dropped`, `Mpd::parse_with_dropped`): an `InbandEventStream` carries `EventStreamType`'s `@timescale` and `@presentationTimeOffset`, read and written instead of dropped (#5294). `parse_with_dropped` names every element and attribute of an MPD the model does not hold.
