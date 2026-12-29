@@ -1285,3 +1285,81 @@ async fn a_reset_found_at_a_deadline_is_an_error() {
         Some(Event::Disconnected("connection ended"))
     );
 }
+
+/// What the engine queued before its `Close` reaches a slow peer whole, and the stream's write
+/// side is then shut: `Close` in one step with the bytes does not cut them off.
+#[tokio::test(start_paused = true)]
+async fn bytes_queued_before_a_close_reach_a_slow_peer_whole() {
+    const LINE: usize = 20_000;
+    let (host, mut peer) = tokio::io::duplex(1024);
+    let mut driver = Driver::new(
+        host,
+        Echo::new(Duration::from_secs(60), Instant::ZERO),
+        config(Duration::from_secs(5)).with_read_buffer(64 << 10),
+    );
+    let mut input = vec![b'x'; LINE];
+    input.extend_from_slice(b"\nBYE\n");
+    driver.engine_mut().on_data(&input, Instant::ZERO);
+    let read = tokio::spawn(async move {
+        let mut got = Vec::new();
+        let mut chunk = [0u8; 700];
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            match peer.read(&mut chunk).await {
+                Ok(0) | Err(_) => return got.len(),
+                Ok(count) => got.extend_from_slice(&chunk[..count]),
+            }
+        }
+    });
+    while driver.engine_mut().next_event().is_some() {}
+    while ok(driver.step().await) == Step::Progress {}
+    drop(driver);
+    assert_eq!(read.await.expect("the peer"), LINE + 1);
+}
+
+/// The same when the peer has already ended its own side: it still reads the last answer.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_ended_its_side_reads_the_bytes_before_a_close() {
+    const LINE: usize = 20_000;
+    let (host, peer) = tokio::io::duplex(1024);
+    let mut driver = Driver::new(
+        host,
+        Echo::new(Duration::from_secs(60), Instant::ZERO),
+        config(Duration::from_secs(5)),
+    );
+    let mut input = vec![b'x'; LINE];
+    input.extend_from_slice(b"\nBYE\n");
+    driver.engine_mut().on_data(&input, Instant::ZERO);
+    while driver.engine_mut().next_event().is_some() {}
+    let (mut from_host, mut to_host) = tokio::io::split(peer);
+    to_host.shutdown().await.expect("the peer's half close");
+    let read = tokio::spawn(async move {
+        let mut got = Vec::new();
+        let _ = from_host.read_to_end(&mut got).await;
+        got.len()
+    });
+    while ok(driver.step().await) == Step::Progress {}
+    drop(driver);
+    assert_eq!(read.await.expect("the peer"), LINE + 1);
+}
+
+/// A host that drops `step` again and again while the stream is ended does not start the bound
+/// of the graceful end anew each time.
+#[tokio::test(start_paused = true)]
+async fn dropped_steps_do_not_extend_the_graceful_end() {
+    const BOUND: Duration = Duration::from_secs(5);
+    let (host, _peer) = tokio::io::duplex(1024);
+    let mut driver = Driver::new(
+        host,
+        Echo::new(Duration::from_secs(60), Instant::ZERO),
+        config(BOUND),
+    );
+    driver.engine_mut().on_data(b"BYE\n", Instant::ZERO);
+    while driver.engine_mut().next_event().is_some() {}
+    let began = tokio::time::Instant::now();
+    while !driver.is_over() && began.elapsed() < BOUND * 4 {
+        let _ = tokio::time::timeout(Duration::from_secs(1), driver.step()).await;
+    }
+    assert!(driver.is_over(), "the graceful end has a bound");
+    assert!(began.elapsed() <= BOUND + Duration::from_secs(1));
+}

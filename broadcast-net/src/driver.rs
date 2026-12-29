@@ -175,7 +175,11 @@ pub struct Driver<S, C: Connection> {
     writing: Option<Writing<C::Bytes>>,
     /// Actions the engine polled after the one being written: written in order before `Close`.
     waiting: VecDeque<C::Bytes>,
+    /// The engine gave `Close`: what is queued is still written, then the stream is ended.
     closing: bool,
+    /// When the graceful end began: its bound runs from here, over dropped steps too.
+    close_began: Option<TokioInstant>,
+    closed: bool,
     ended: bool,
     reading: bool,
     /// The last step fed the engine (`on_data`), for [`Driver::took_input`].
@@ -211,6 +215,8 @@ where
             writing: None,
             waiting: VecDeque::new(),
             closing: false,
+            close_began: None,
+            closed: false,
             ended: false,
             reading: true,
             fed: false,
@@ -278,10 +284,11 @@ where
         self.take_actions();
     }
 
-    /// Whether the connection is over: the engine's `Close` was taken, or the stream ended.
+    /// Whether the connection is over: the engine's `Close` was carried out (what was queued
+    /// before it is written and the stream is ended), or the stream ended.
     #[must_use]
     pub fn is_over(&self) -> bool {
-        self.closing || self.ended
+        self.closed || self.ended
     }
 
     /// Whether the stream ended (bytes read = 0, or a read error) or failed a write: nothing
@@ -608,7 +615,14 @@ where
 
     /// The stream ended cleanly: the engine is told, and a write error waiting from before is
     /// returned.
-    fn after_read_end(&mut self) -> Result<Step, DriverError> {
+    ///
+    /// A peer that ends its side while the last bytes before `Close` are written may still read
+    /// them: only the reading stops.
+    fn read_end(&mut self) -> Result<Step, DriverError> {
+        if self.closing && self.queued() > 0 {
+            self.reading = false;
+            return Ok(Step::Progress);
+        }
         self.end_read();
         if let Some(error) = self.failed.take() {
             return Err(error);
@@ -623,11 +637,6 @@ where
             return Err(error);
         }
         Err(DriverError::Io(error))
-    }
-
-    /// A read of zero bytes after the stream was polled ready: the stream ended.
-    fn read_end(&mut self) -> Result<Step, DriverError> {
-        self.after_read_end()
     }
 
     /// One write attempt without waiting: takes bytes, fails the write, or finds the stream not
@@ -689,11 +698,12 @@ where
 
     /// Ends the stream gracefully within the write bound, and marks the driver over.
     async fn close_now(&mut self) {
-        self.closing = true;
         self.writing = None;
-        self.waiting.clear();
         self.stalled = None;
-        let _ = close_gracefully(&mut self.stream, self.config.write).await;
+        let began = *self.close_began.get_or_insert_with(TokioInstant::now);
+        let bound = self.config.write.saturating_sub(began.elapsed());
+        let _ = close_gracefully(&mut self.stream, bound).await;
+        self.closed = true;
     }
 
     /// Drains `engine.poll` until none: an action to write goes into the writing queue; `Close`
@@ -744,7 +754,7 @@ where
 ///
 /// The peer's answers may still lie unread in the socket's receive buffer when the host is
 /// done sending: dropping the socket then makes the kernel send a reset, and a reset destroys
-/// every datagram still in flight and may make the peer hear nothing at all. A graceful end
+/// every byte still in flight and may make the peer hear nothing at all. A graceful end
 /// shuts the stream's write side down (what was written before it is delivered), reads what
 /// the peer sends and throws it away until the peer closes its side, all within `bound`.
 ///

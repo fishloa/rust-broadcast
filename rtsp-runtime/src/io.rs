@@ -538,9 +538,11 @@ where
     pub async fn teardown(&mut self, uri: &str) -> Result<ClientEvent> {
         let id = self.issue(Method::Teardown, |engine, now| engine.teardown(uri, now))?;
         let event = self.exchange(id).await?;
-        broadcast_net::driver::close_gracefully(self.driver.stream_mut(), self.timeouts.write)
-            .await
-            .map_err(|error| io_err(IoContext::Socket, error))?;
+        // The session is torn down once the server answered: a failure of the close that follows
+        // changes nothing for the caller.
+        let _ =
+            broadcast_net::driver::close_gracefully(self.driver.stream_mut(), self.timeouts.write)
+                .await;
         Ok(event)
     }
 
