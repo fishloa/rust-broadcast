@@ -45,13 +45,8 @@ pub const HET_EXT_RATE: u8 = 128;
 
 /// Bit widths of the packed header fields (RFC 5740 §4.2).
 const VERSION_BITS: u32 = 4;
-const TYPE_BITS: u32 = 4;
-const BACKOFF_BITS: u32 = 4;
-const GSIZE_BITS: u32 = 4;
 /// Bit shift of `version` within the version/type byte.
 const VERSION_SHIFT: u32 = 4;
-/// Mask of the low nibble of a byte.
-const NIBBLE_MASK: u8 = 0x0F;
 /// Bit shift of `backoff` within the backoff/gsize byte.
 const BACKOFF_SHIFT: u32 = 4;
 /// Bit shift of `ack_type` within `ack_or_reserved`.
@@ -206,7 +201,7 @@ impl NormCommonHeader {
     pub fn parse(data: &[u8]) -> Result<(Self, u8)> {
         need_in(data, COMMON_HEADER_LEN, "NORM common header")?;
         let version = data[COMMON_VERSION_OFFSET] >> VERSION_SHIFT;
-        let message_type = NormMessageType::from_u8(data[COMMON_VERSION_OFFSET] & NIBBLE_MASK);
+        let message_type = NormMessageType::from_u8(data[COMMON_VERSION_OFFSET] & 0x0F);
         let hdr_len = data[COMMON_HDR_LEN_OFFSET];
         let sequence = Reader::at(data, COMMON_SEQUENCE_OFFSET).u16("COMMON_SEQUENCE")?;
         let source_id = Reader::at(data, COMMON_SOURCE_ID_OFFSET).u32("COMMON_SOURCE_ID")?;
@@ -227,8 +222,8 @@ impl NormCommonHeader {
         need_out(out, COMMON_HEADER_LEN, "NormCommonHeader")?;
         broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
         let ty = self.message_type.to_u8();
-        broadcast_core::len::fit_bits(ty as u64, TYPE_BITS, "type")?;
-        out[COMMON_VERSION_OFFSET] = (self.version << VERSION_SHIFT) | (ty & NIBBLE_MASK);
+        broadcast_core::len::fit_bits(ty as u64, 4, "type")?;
+        out[COMMON_VERSION_OFFSET] = (self.version << VERSION_SHIFT) | (ty & 0x0F);
         out[COMMON_HDR_LEN_OFFSET] = hdr_len;
         out[COMMON_SEQUENCE_OFFSET..COMMON_SOURCE_ID_OFFSET]
             .copy_from_slice(&self.sequence.to_be_bytes());
@@ -261,19 +256,19 @@ impl SenderWord {
             instance_id: Reader::at(data, SENDER_INSTANCE_OFFSET).u16("SENDER_INSTANCE")?,
             grtt: data[SENDER_GRTT_OFFSET],
             backoff: data[SENDER_BACKOFF_OFFSET] >> BACKOFF_SHIFT,
-            gsize: data[SENDER_BACKOFF_OFFSET] & NIBBLE_MASK,
+            gsize: data[SENDER_BACKOFF_OFFSET] & 0x0F,
         })
     }
 
     /// Serialize the 4-byte sender word into `out`.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         need_out(out, SENDER_WORD_LEN, "SenderWord")?;
-        broadcast_core::len::fit_bits(self.backoff as u64, BACKOFF_BITS, "backoff")?;
-        broadcast_core::len::fit_bits(self.gsize as u64, GSIZE_BITS, "gsize")?;
+        broadcast_core::len::fit_bits(self.backoff as u64, 4, "backoff")?;
+        broadcast_core::len::fit_bits(self.gsize as u64, 4, "gsize")?;
         out[SENDER_INSTANCE_OFFSET..SENDER_GRTT_OFFSET]
             .copy_from_slice(&self.instance_id.to_be_bytes());
         out[SENDER_GRTT_OFFSET] = self.grtt;
-        out[SENDER_BACKOFF_OFFSET] = (self.backoff << BACKOFF_SHIFT) | (self.gsize & NIBBLE_MASK);
+        out[SENDER_BACKOFF_OFFSET] = (self.backoff << BACKOFF_SHIFT) | (self.gsize & 0x0F);
         Ok(SENDER_WORD_LEN)
     }
 }

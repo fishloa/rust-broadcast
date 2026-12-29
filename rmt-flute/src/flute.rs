@@ -36,7 +36,6 @@ const CONTENT_MID_OFFSET: usize = CONTENT_VERSION_OFFSET + 1;
 const CONTENT_LO_OFFSET: usize = CONTENT_MID_OFFSET + 1;
 /// Bit widths of the EXT_FDT fields (`V(4) | FDT Instance ID(20)`).
 const FDT_VERSION_BITS: u32 = 4;
-const FDT_INSTANCE_ID_BITS: u32 = 20;
 /// Bit shifts of those fields.
 const FDT_VERSION_SHIFT: u32 = 4;
 const FDT_INSTANCE_ID_HI_SHIFT: u32 = 16;
@@ -84,11 +83,7 @@ impl ExtFdt {
     /// Encode the 3 content bytes (the 24 bits after HET).
     pub fn to_content(&self) -> Result<[u8; EXT_CONTENT_LEN]> {
         broadcast_core::len::fit_bits(self.version as u64, FDT_VERSION_BITS, "EXT_FDT V")?;
-        broadcast_core::len::fit_bits(
-            self.instance_id as u64,
-            FDT_INSTANCE_ID_BITS,
-            "FDT Instance ID",
-        )?;
+        broadcast_core::len::fit_bits(self.instance_id as u64, 20, "FDT Instance ID")?;
         Ok([
             (self.version << FDT_VERSION_SHIFT)
                 | ((self.instance_id >> FDT_INSTANCE_ID_HI_SHIFT) as u8 & FDT_VERSION_MASK),
