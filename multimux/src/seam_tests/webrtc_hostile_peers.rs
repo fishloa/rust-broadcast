@@ -60,16 +60,16 @@ fn bare_offer() -> String {
     offer("abcd", "abcdefghijklmnopqrstuvwx", FINGERPRINT_TEXT, "")
 }
 
-struct WhepRig {
-    addr: SocketAddr,
+pub(crate) struct WhepRig {
+    pub(crate) addr: SocketAddr,
     writer: media_plane::trunk::TrunkWriter,
     probes: WhepProbes,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
     published: std::cell::Cell<u32>,
 }
 
 impl WhepRig {
-    async fn new(max_sessions: usize, signalling: SignallingLimits) -> Self {
+    pub(crate) async fn new(max_sessions: usize, signalling: SignallingLimits) -> Self {
         let trunk = Trunk::new(
             test_harness::plane::trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(1024).unwrap()),
@@ -110,7 +110,7 @@ impl WhepRig {
         }
     }
 
-    fn publish(&self) {
+    pub(crate) fn publish(&self) {
         let n = self.published.replace(self.published.get() + 1);
         let mut data = 5u32.to_be_bytes().to_vec();
         data.extend_from_slice(&[0x65, 1, 2, 3, 4]);
@@ -137,7 +137,7 @@ fn attribute(sdp: &str, name: &str) -> String {
 }
 
 /// A peer with a real transport: the ICE controlling side and the DTLS client.
-struct Peer {
+pub(crate) struct Peer {
     media: MediaTransport,
     socket: UdpSocket,
     server: SocketAddr,
@@ -149,7 +149,7 @@ struct Peer {
 }
 
 impl Peer {
-    async fn connect(addr: SocketAddr, path: &str) -> Peer {
+    pub(crate) async fn connect(addr: SocketAddr, path: &str) -> Peer {
         Self::connect_naming(addr, path, &[]).await
     }
 
@@ -266,7 +266,7 @@ impl Peer {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
-    async fn close(&mut self) {
+    pub(crate) async fn close(&mut self) {
         let now = self.media.stamp_of(Instant::now());
         self.media.close(now);
         self.flush().await;
@@ -579,10 +579,10 @@ fn flood_frame(frame: u32) -> Sample {
 
 /// A small deterministic generator for the flood's SSRCs, sequence numbers
 /// and bytes.
-struct FloodRng(u64);
+pub(crate) struct FloodRng(pub(crate) u64);
 
 impl FloodRng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -594,7 +594,7 @@ impl FloodRng {
 
 /// What the hostile peer floods with.
 #[derive(Clone, Copy, Debug)]
-enum Flood {
+pub(crate) enum Flood {
     RandomSsrc,
     RandomSeq,
     RtcpCompounds,
@@ -605,7 +605,7 @@ enum Flood {
     Garbage,
 }
 
-const FLOODS: [Flood; 8] = [
+pub(crate) const FLOODS: [Flood; 8] = [
     Flood::RandomSsrc,
     Flood::RandomSeq,
     Flood::RtcpCompounds,
@@ -649,7 +649,7 @@ impl Peer {
 
     /// The datagrams a flood of `kind` sends to this peer's route, up to
     /// `deadline`: one per call. Returns `None` when the flood is over.
-    async fn flood_one(
+    pub(crate) async fn flood_one(
         &mut self,
         kind: Flood,
         rng: &mut FloodRng,

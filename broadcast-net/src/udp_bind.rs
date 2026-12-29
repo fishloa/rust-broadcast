@@ -181,18 +181,30 @@ fn open(
 /// behaviour for an unspecified interface); [`UdpOptions::validate`] has
 /// already refused a source of the other family or a source that is itself a
 /// group.
+///
+/// On Linux a joined socket also turns off `IP_MULTICAST_ALL` /
+/// `IPV6_MULTICAST_ALL`, which default to on there: with it on, a socket bound
+/// to a port receives every group joined anywhere on the host, so two groups
+/// on one port mix (#4955). Elsewhere the option does not exist.
 fn join_group(socket: &Socket, join: &MulticastJoin) -> io::Result<()> {
     let interface = &join.interface;
     match (join.group, join.source) {
-        (IpAddr::V4(group), None) => socket.join_multicast_v4(&group, &interface.ipv4()),
+        (IpAddr::V4(group), None) => {
+            socket.join_multicast_v4(&group, &interface.ipv4())?;
+            without_multicast_all(socket, true)
+        }
         (IpAddr::V4(group), Some(IpAddr::V4(source))) => {
-            socket.join_ssm_v4(&source, &group, &interface.ipv4())
+            socket.join_ssm_v4(&source, &group, &interface.ipv4())?;
+            without_multicast_all(socket, true)
         }
         (IpAddr::V6(_), Some(_)) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "source-specific IPv6 multicast joins are not supported; set the join's source to none",
         )),
-        (IpAddr::V6(group), None) => socket.join_multicast_v6(&group, interface.ipv6_index()),
+        (IpAddr::V6(group), None) => {
+            socket.join_multicast_v6(&group, interface.ipv6_index())?;
+            without_multicast_all(socket, false)
+        }
         (IpAddr::V4(_), Some(IpAddr::V6(_))) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             JoinMismatch::SourceFamily.reason(),
@@ -200,11 +212,64 @@ fn join_group(socket: &Socket, join: &MulticastJoin) -> io::Result<()> {
     }
 }
 
+/// Linux's `ENOPROTOOPT` (asm-generic/errno.h): an older kernel that does not know the
+/// `IP_MULTICAST_ALL` / `IPV6_MULTICAST_ALL` option answers the `setsockopt` with it.
+#[cfg(target_os = "linux")]
+const ENOPROTOOPT: i32 = 92;
+
+/// Turns `IP_MULTICAST_ALL` (IPv4) or `IPV6_MULTICAST_ALL` (IPv6) off on a
+/// socket that has just joined a group, where the OS has the option (Linux);
+/// elsewhere this is a no-op. See [`join_group`]. A kernel too old to know the
+/// option (`ENOPROTOOPT`) is treated as one without it: the join itself worked
+/// before it existed.
+#[cfg(target_os = "linux")]
+fn without_multicast_all(socket: &Socket, ipv4: bool) -> io::Result<()> {
+    let result = if ipv4 {
+        socket.set_multicast_all_v4(false)
+    } else {
+        socket.set_multicast_all_v6(false)
+    };
+    multicast_all_set(result)
+}
+
+/// The verdict on a `set_multicast_all` call: `ENOPROTOOPT` (an older kernel
+/// without the option) is accepted, any other error is returned.
+#[cfg(target_os = "linux")]
+fn multicast_all_set(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.raw_os_error() == Some(ENOPROTOOPT) => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn without_multicast_all(_socket: &Socket, _ipv4: bool) -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
     use std::net::Ipv4Addr;
+
+    /// An older kernel that does not know `IP_MULTICAST_ALL` answers `ENOPROTOOPT`: the
+    /// join must still succeed (the option is treated as absent), and any other error is
+    /// still returned.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn enoprotoopt_on_multicast_all_is_absence_and_other_errors_pass() {
+        assert!(
+            multicast_all_set(Err(io::Error::from_raw_os_error(ENOPROTOOPT))).is_ok(),
+            "a kernel without the option is not a failed join"
+        );
+        let denied = multicast_all_set(Err(io::Error::from_raw_os_error(1)));
+        assert_eq!(
+            denied.expect_err("EPERM is still an error").raw_os_error(),
+            Some(1)
+        );
+        assert!(multicast_all_set(Ok(())).is_ok());
+    }
 
     /// A refused `SO_RCVBUF` request must be retried without it: the socket is
     /// still returned, and the first failure is not propagated (audit a23cp
