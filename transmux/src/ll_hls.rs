@@ -1934,7 +1934,9 @@ impl LlHlsSegmenter {
     /// Say that the programme has media up to `until`, a time on the clock of
     /// the anchor's samples in the anchor's ticks, and the anchor has none
     /// there: its media is lost or late. Parts are cut without it for as long
-    /// as a whole part target fits before `until`. Each states the part
+    /// as a whole part target fits before `until` and another track has media
+    /// for it and for the time after it: time that no track has media for is
+    /// stated by one part with what comes before it. Each states the part
     /// target and holds what the other tracks have for that time; the first
     /// one also holds the anchor's samples not yet in a part, states no more
     /// than its segment has room for below the target, and ends its segment. The segments after it hold such parts alone and end at the
@@ -2000,10 +2002,11 @@ impl LlHlsSegmenter {
             }
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
-            let beside = self.tracks.iter().zip(&take_ends).enumerate();
-            let silent = beside.filter(|(i, _)| *i != self.anchor);
-            if self.tracks.len() > 1 && silent.into_iter().all(|(_, (t, end))| *end == t.part_start)
-            {
+            let from: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
+            let after = next.saturating_add(self.part_target_ticks);
+            let goes_on = ticks_to_i64(after) > reach
+                || self.other_tracks_have_media(&take_ends, &self.ends_before(after));
+            if !(self.other_tracks_have_media(&from, &take_ends) && goes_on) {
                 return Ok(());
             }
             let independent = self.any_sync(&take_ends);
@@ -2031,6 +2034,15 @@ impl LlHlsSegmenter {
                 self.close_led_segment()?;
             }
         }
+    }
+
+    /// Whether a part that takes each track's samples `from..to` holds a
+    /// sample of a track other than the anchor, where there is one.
+    fn other_tracks_have_media(&self, from: &[usize], to: &[usize]) -> bool {
+        let mut others = (0..self.tracks.len())
+            .filter(|i| *i != self.anchor)
+            .peekable();
+        others.peek().is_none() || others.any(|i| to[i] > from[i])
     }
 
     /// The anchor has media again at `resumes`, a time on the clock of its
