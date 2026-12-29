@@ -17,48 +17,29 @@ use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::ids::TrackId;
-use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
 use transmux::pipeline::CodecConfig;
-use transmux::rtp::RtpMediaKind;
 use transmux::{
     RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
-    avc_access_unit_dimensions, complete_avc_config, complete_hevc_config, sdp_track,
-    unsupported_rtp_mode, video_config_is_complete,
+    avc_access_unit_dimensions, complete_avc_config, complete_hevc_config, media_sections,
+    video_config_is_complete,
 };
 
 use crate::{Error, Event};
 
-#[derive(Clone)]
-struct Declared {
-    track_id: TrackId,
-    kind: RtpMediaKind,
-    config: CodecConfig,
-    clock_rate: Timescale,
-    port: u16,
-    payload_type: u8,
-}
+type Declared = transmux::ServedSection;
 
 struct Sections {
     fed: Vec<Declared>,
-    skipped: Vec<Skipped>,
+    skipped: Vec<transmux::SkippedSection>,
     skipped_more: usize,
-}
-
-/// A media section that is not fed: its 1-based position and why.
-#[derive(Clone, Copy)]
-struct Skipped {
-    position: u64,
-    why: &'static str,
 }
 
 const SKIPPED_NOT_ITEMISED: &str =
     "SDP media sections this source does not feed, not reported one by one";
-const PORT_NOT_RECEIVED: &str = "SDP media section on a port this source does not receive";
 /// Reported once per track until its parameter sets arrive: what it drops meanwhile.
 const WAITING_FOR_PARAMETER_SETS: &str =
     "video access units dropped until the parameter sets a decoder needs arrive";
-const MODE_NOT_READ: &str = "SDP media section in an unsupported RTP mode";
 
 pub(crate) struct SdpRtp {
     declared: Vec<Declared>,
@@ -66,7 +47,7 @@ pub(crate) struct SdpRtp {
     /// The caller's depacketiser bounds, kept for a reset.
     limits: RtpStreamLimits,
     by_section: BTreeMap<(u16, u8), TrackId>,
-    skipped: Vec<Skipped>,
+    skipped: Vec<transmux::SkippedSection>,
     /// Skipped sections past `max_tracks`, reported as one count.
     skipped_more: usize,
     /// Video tracks whose parameter sets have not arrived.
@@ -81,23 +62,6 @@ pub(crate) struct SdpRtp {
     dropped: u64,
 }
 
-fn note_skipped(
-    skipped: &mut Vec<Skipped>,
-    more: &mut usize,
-    max_tracks: usize,
-    position: u32,
-    why: &'static str,
-) {
-    if skipped.len() < max_tracks {
-        skipped.push(Skipped {
-            position: u64::from(position),
-            why,
-        });
-    } else {
-        *more = more.saturating_add(1);
-    }
-}
-
 fn declared(
     sdp: &str,
     max_tracks: usize,
@@ -110,66 +74,23 @@ fn declared(
     let Some(&default_port) = ports.first() else {
         return Err(invalid);
     };
-    let mut fed = Vec::new();
-    let mut skipped: Vec<Skipped> = Vec::new();
-    let mut skipped_more = 0usize;
+    let _ = default_port;
+    let sections = media_sections(&session.medias, ports, max_tracks);
     let mut seen = BTreeSet::new();
-    let mut unsupported_mode = None;
-    for (media_index, media) in session.medias.iter().enumerate() {
-        let position = u32::try_from(media_index).map_or(u32::MAX, |i| i.saturating_add(1));
-        let Some(track) = sdp_track(media) else {
-            if let Some(mode) = unsupported_rtp_mode(media) {
-                unsupported_mode.get_or_insert(mode);
-                note_skipped(
-                    &mut skipped,
-                    &mut skipped_more,
-                    max_tracks,
-                    position,
-                    MODE_NOT_READ,
-                );
-            }
-            continue;
-        };
-        let Some(payload_type) = track.payload_type else {
-            continue;
-        };
-        let port = if media.port == 0 {
-            default_port
-        } else {
-            media.port
-        };
-        if !ports.contains(&port) {
-            note_skipped(
-                &mut skipped,
-                &mut skipped_more,
-                max_tracks,
-                position,
-                PORT_NOT_RECEIVED,
-            );
-            continue;
-        }
-        if fed.len() >= max_tracks {
-            break;
-        }
-        if !seen.insert((port, payload_type)) {
+    for section in &sections.served {
+        if !seen.insert((section.port, section.payload_type)) {
             return Err(invalid);
         }
-        fed.push(Declared {
-            track_id: TrackId::new(position),
-            kind: track.kind,
-            config: track.config,
-            clock_rate: track.clock_rate,
-            port,
-            payload_type,
-        });
     }
-    if fed.is_empty() {
-        return Err(unsupported_mode.map_or(invalid, Error::UnsupportedRtpMode));
+    if sections.served.is_empty() {
+        return Err(sections
+            .unsupported_mode
+            .map_or(invalid, Error::UnsupportedRtpMode));
     }
     Ok(Sections {
-        fed,
-        skipped,
-        skipped_more,
+        fed: sections.served,
+        skipped: sections.skipped,
+        skipped_more: sections.skipped_more,
     })
 }
 
@@ -282,10 +203,7 @@ impl SdpRtp {
             self.announced = true;
             self.announce_tracks();
             for section in &self.skipped {
-                self.events.push(Event::Damage(
-                    Damage::new(DamageKind::TrackDropped, Severity::Degraded, section.why)
-                        .with_ordinal(section.position),
-                ));
+                self.events.push(Event::Damage(section.damage()));
             }
             if self.skipped_more > 0 {
                 self.events.push(Event::Damage(

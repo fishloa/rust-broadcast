@@ -134,7 +134,8 @@ impl IngestDamage {
             IngestDamage::SourceNotFollowed => Severity::Informational,
             IngestDamage::SkippedRun | IngestDamage::HeldOnReset => Severity::Degraded,
         };
-        let damage = Damage::new(DamageKind::MediaUnitDropped, severity, what).with_ordinal(ordinal);
+        let damage =
+            Damage::new(DamageKind::MediaUnitDropped, severity, what).with_ordinal(ordinal);
         match span {
             Some((from, to)) => {
                 let start = i64::try_from(from).unwrap_or(i64::MAX);
@@ -338,7 +339,14 @@ impl Ingest {
         }
     }
 
-    fn push_rtp(&mut self, seq: u16, ssrc: u32, payload: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
+    fn push_rtp(
+        &mut self,
+        seq: u16,
+        ssrc: u32,
+        payload: &[u8],
+        now: Instant,
+        out: &mut Vec<Vec<u8>>,
+    ) {
         let admission = self.source.admit(ssrc, seq, || (seq, payload.to_vec()));
         self.report_discarded(admission.discarded);
         match admission.verdict {
@@ -632,7 +640,8 @@ mod tests {
             for life in 0..4u32 {
                 let first = u16::try_from(below(50_000)).unwrap();
                 let count = 100 + u16::try_from(below(200)).unwrap();
-                let run = (first..first.wrapping_add(count)).map(|n| (n, life + 1, numbered(life + 1, n)));
+                let run = (first..first.wrapping_add(count))
+                    .map(|n| (n, life + 1, numbered(life + 1, n)));
                 let overlap = [0, 0, 2, 40, 200][below(5)].min(wire.len());
                 let mut tail = wire.split_off(wire.len() - overlap).into_iter();
                 for packet in run {
@@ -710,7 +719,10 @@ mod tests {
             let gone = arrived.len() - once.len();
             let told = discarded + stats.late;
             assert!(gone as u64 <= told, "seed {seed}: {gone} gone, {told} told");
-            assert!(longest_wait <= 2 * (24 + 8), "seed {seed}: nothing for {longest_wait} packets");
+            assert!(
+                longest_wait <= 2 * (24 + 8),
+                "seed {seed}: nothing for {longest_wait} packets"
+            );
         }
     }
 }
