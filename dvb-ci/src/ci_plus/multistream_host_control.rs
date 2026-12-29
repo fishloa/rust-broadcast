@@ -191,8 +191,6 @@ const DSD_EXT_OFFSET: usize = 2;
 const DSD_RESERVED_SHIFT: u32 = 1;
 /// Shift placing the DSD reserved bits.
 const DSD_RESERVED_PACK_SHIFT: u32 = 1;
-/// Bit width of `num_dsd`.
-const NUM_DSD_BITS: u32 = 7;
 
 // tune_triplet_req flag byte: reserved(5) + background(1) + quietly(1) + keep(1).
 const TRIPLET_BACKGROUND_BIT: u8 = 0x04;
@@ -647,11 +645,7 @@ impl Serialize for TunerStatusReply {
         objects::apdu_len(1 + self.dsds.len() * DSD_ENTRY_LEN, self.length_form)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        objects::fit_bits(
-            self.dsds.len() as u64,
-            NUM_DSD_BITS,
-            "tuner_status_reply num_dsd",
-        )?;
+        objects::fit_bits(self.dsds.len() as u64, 7, "tuner_status_reply num_dsd")?;
         let body_len = 1 + self.dsds.len() * DSD_ENTRY_LEN;
         let mut pos =
             objects::write_apdu_header(tag::TUNER_STATUS_REPLY, body_len, self.length_form, buf)?;

@@ -204,8 +204,6 @@ const LOOP_LENGTH_LOW_OFFSET: usize = 11;
 const RUNNING_STATUS_SHIFT: u32 = 5;
 /// Mask of `running_status`.
 const RUNNING_STATUS_MASK: u8 = 0x07;
-/// Bit width of `running_status`.
-const RUNNING_STATUS_BITS: u32 = 3;
 /// Mask of `free_CA_mode`.
 const FREE_CA_MODE_MASK: u8 = 0x10;
 /// Shift placing `free_CA_mode`.
@@ -389,7 +387,7 @@ impl Serialize for EitSectionAck<'_> {
             }
             objects::fit_bits(
                 u64::from(e.running_status),
-                RUNNING_STATUS_BITS,
+                3,
                 "EITSectionAck event running_status",
             )?;
             buf[pos + EVENT_ID_OFFSET..pos + START_TIME_OFFSET]

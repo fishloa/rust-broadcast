@@ -322,8 +322,6 @@ const FREE_CA_MODE_SHIFT: u32 = 4;
 const RUNNING_STATUS_SHIFT: u32 = 5;
 /// Mask of `running_status`.
 const RUNNING_STATUS_MASK: u8 = 0x07;
-/// Bit width of `running_status`.
-const RUNNING_STATUS_BITS: u32 = 3;
 /// Mask of a 12-bit length's high nibble.
 const LENGTH_HIGH_MASK: u8 = 0x0F;
 /// Shift placing a 12-bit length's high bits.
@@ -506,7 +504,7 @@ impl Serialize for ServiceDescAck<'_> {
         }
         objects::fit_bits(
             u64::from(self.running_status),
-            RUNNING_STATUS_BITS,
+            3,
             "ServiceDescAck running_status",
         )?;
         let body_len = SERVICE_DESC_ACK_PREFIX + self.descriptors.len();
