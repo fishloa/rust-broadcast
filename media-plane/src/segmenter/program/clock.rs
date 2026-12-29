@@ -32,6 +32,10 @@ pub(super) const APART_US: i128 = 400_000;
 /// source is fetched in.
 pub(super) const WINDOW_US: i128 = 10_000_000;
 
+/// How many epochs are kept for a track that is announced and has had no sample: its first one
+/// may be from before the programme's latest steps.
+const KEPT_EPOCHS: usize = 16;
+
 /// Time that a track leaves out before its next sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Gap {
@@ -97,7 +101,8 @@ impl Window {
     /// The other track has got as far as the track's sample, or further: it has media for the
     /// time the track stepped over.
     fn reached(&self, lead_us: i128) -> bool {
-        self.spans().any(|(_, high)| lead_us <= high + APART_US)
+        let usual = self.spans().map(|(_, high)| high).max();
+        lead_us <= usual.unwrap_or(0) + APART_US
     }
 }
 
@@ -106,9 +111,10 @@ impl Window {
 #[derive(Clone, Copy)]
 struct Undo {
     epoch: u32,
-    other: TrackId,
-    /// Where the track ended before a step that the source reported, in microseconds of the
-    /// source's clock: the other track breaks there too, or the report was of a gap.
+    /// `None` for a step that no other track was there to be compared with.
+    other: Option<TrackId>,
+    /// Where the track ended before a step that the source reported or that it took alone, in
+    /// microseconds of the source's clock: the other track breaks there too, or it was a gap.
     reported_at_us: Option<i128>,
 }
 
@@ -133,6 +139,9 @@ struct Track {
     anchored_off: i64,
     /// When the track last had a sample, counted in samples of the programme.
     seen: u64,
+    /// The last step forward: where the track was, counted as [`Track::plain_us`], and how far
+    /// it went, in microseconds.
+    stepped: Option<(i128, i128)>,
 }
 
 impl Track {
@@ -150,6 +159,7 @@ impl Track {
             reported: false,
             anchored_off: 0,
             seen: 0,
+            stepped: None,
         }
     }
 
@@ -213,6 +223,7 @@ struct Other {
     source_end_us: i128,
     base: i64,
     timescale: Timescale,
+    stepped: Option<(i128, i128)>,
 }
 
 /// The track has media after the source's time `at_us` without a break of its own there.
@@ -225,6 +236,8 @@ pub(super) struct ProgramClock {
     tracks: BTreeMap<TrackId, Track>,
     /// What each epoch adds to the source's time of the programme's start, in microseconds.
     epochs: BTreeMap<u32, i128>,
+    /// Where on the programme's timeline each epoch began, in microseconds.
+    began: BTreeMap<u32, i128>,
     opened: u32,
     samples: u64,
 }
@@ -308,6 +321,7 @@ impl ProgramClock {
             end_us: track.plain_us(end),
             base: track.base,
             timescale: track.timescale,
+            stepped: track.stepped,
         })
     }
 
@@ -318,7 +332,12 @@ impl ProgramClock {
     fn forget_epochs(&mut self) {
         let held = |t: &Track| [Some(t.epoch), t.undo.map(|u| u.epoch)];
         let held: Vec<u32> = self.tracks.values().flat_map(held).flatten().collect();
-        self.epochs.retain(|epoch, _| held.contains(epoch));
+        let awaited = self.tracks.values().any(|t| t.end.is_none());
+        let kept = if awaited { KEPT_EPOCHS } else { 0 };
+        let oldest_kept = self.epochs.keys().rev().take(kept).last().copied();
+        let stays = |epoch: &u32| held.contains(epoch) || oldest_kept.is_some_and(|k| *epoch >= k);
+        self.epochs.retain(|epoch, _| stays(epoch));
+        self.began.retain(|epoch, _| stays(epoch));
     }
 
     /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
@@ -346,12 +365,19 @@ impl ProgramClock {
                     gap = self.settle(&mut track, at, other);
                 } else {
                     let alone = other.is_none() && step > 0 && !jump && !track.reported;
+                    let was = (track.plain_us(end), track.us(step));
                     if alone {
                         track.off = track.off.saturating_add(step);
                     } else {
-                        self.step(&mut track, end, step, other);
+                        let ahead = (step > 0)
+                            .then(|| self.ahead(id, &track, at, other))
+                            .flatten();
+                        self.step(&mut track, end, step, other, ahead);
                     }
                     stepped = true;
+                    if step > 0 {
+                        track.stepped = Some(was);
+                    }
                 }
             }
             Some(_) => {}
@@ -382,7 +408,6 @@ impl ProgramClock {
     fn start(&mut self, track: &mut Track, at: i64, other: Option<Other>) {
         let newest = self.epochs.keys().next_back().copied().unwrap_or(0);
         track.epoch = other.map_or(newest, |o| o.epoch);
-        let shift = track.ticks(self.shift_us(track.epoch), Rounding::Nearest);
         let at_us = track.us(at);
         let base_us = other.map(|o| {
             let base = rescale(
@@ -394,12 +419,16 @@ impl ProgramClock {
             let lead_us = at_us - base - o.end_us;
             // Further from the other track than a source is fetched ahead: the two are not on one
             // clock, and the track starts where the other one is.
-            if lead_us.abs() > WINDOW_US {
+            if let Some(epoch) = self.epoch_of(at_us - base) {
+                track.epoch = epoch;
+                base
+            } else if lead_us.abs() > WINDOW_US {
                 at_us - o.end_us
             } else {
                 base
             }
         });
+        let shift = track.ticks(self.shift_us(track.epoch), Rounding::Nearest);
         track.base = match base_us {
             Some(base_us) => track.ticks(base_us, Rounding::Nearest),
             None => at.saturating_sub(shift),
@@ -409,16 +438,78 @@ impl ProgramClock {
         track.anchored_off = track.off;
     }
 
+    /// The epoch of a first sample `plain_us` after the programme's start on the source's clock:
+    /// the newest one that holds that time on the programme's timeline.
+    fn epoch_of(&self, plain_us: i128) -> Option<u32> {
+        let reached = |epoch: u32| {
+            let on = self.tracks.values().filter(|t| t.epoch == epoch);
+            let ends = on.filter_map(|t| Some(t.plain_us(t.end?) - self.shift_us(epoch)));
+            ends.max()
+        };
+        let ended = |epoch: u32| {
+            let next = self.began.range(epoch.saturating_add(1)..).next();
+            let began = self.began.get(&epoch).copied().unwrap_or(0);
+            reached(epoch)
+                .or(next.map(|(_, began)| *began))
+                .unwrap_or(began)
+        };
+        let holds = |epoch: &u32| {
+            let at_us = plain_us - self.shift_us(*epoch);
+            let began = self.began.get(epoch).copied().unwrap_or(0);
+            (began - APART_US..=ended(*epoch) + APART_US).contains(&at_us)
+        };
+        let mut epochs = self.epochs.keys().rev().copied();
+        epochs.find(holds)
+    }
+
+    /// A track of the same epoch, other than `other`, that has media where `track` steps to.
+    fn ahead(&self, id: TrackId, track: &Track, at: i64, other: Option<Other>) -> Option<Other> {
+        let to_us = track.plain_us(at);
+        let others = self.tracks.iter().filter(|(o, _)| **o != id);
+        let mut there = others.filter_map(|(o, t)| {
+            let end_us = t.plain_us(t.end?);
+            let ahead = t.epoch == track.epoch
+                && other.is_none_or(|other| other.id != *o)
+                && (-APART_US..=WINDOW_US).contains(&(end_us - to_us));
+            ahead.then(|| Other {
+                id: *o,
+                epoch: t.epoch,
+                source_end_us: t.us(t.end.unwrap_or(0)),
+                end_us,
+                base: t.base,
+                timescale: t.timescale,
+                stepped: t.stepped,
+            })
+        });
+        there.next()
+    }
+
     /// A step: the track goes on where it ended, beside the other one on that one's epoch or as
     /// the first on a new one.
-    fn step(&mut self, track: &mut Track, end: i64, step: i64, other: Option<Other>) {
+    fn step(
+        &mut self,
+        track: &mut Track,
+        end: i64,
+        step: i64,
+        other: Option<Other>,
+        ahead: Option<Other>,
+    ) {
         let at = end.saturating_add(step);
         track.off = track.off.saturating_add(step);
         track.undo = None;
+        let alone = other.is_none();
+        let other = ahead.or(other);
+        let (from_us, by_us) = (track.plain_us(end), track.us(step));
+        // The other track took the same step at the same place: this one does as that one did.
+        let same = |o: &Other| {
+            o.stepped.is_some_and(|(from, by)| {
+                (from - from_us).abs() <= APART_US && (by - by_us).abs() <= STEP_US
+            })
+        };
         let near = |o: &Other| {
             let lead_us = track.plain_us(at) - o.end_us;
             if step > 0 {
-                track.window.reached(lead_us)
+                ahead.is_some() || same(o) || track.window.reached(lead_us)
             } else {
                 track.window.holds(lead_us)
             }
@@ -427,7 +518,10 @@ impl ProgramClock {
         let reported_at_us = track.reported.then(|| track.us(end));
         let broke = |o: &Other| reported_at_us.is_some_and(|at_us| !went_on_past(o, at_us));
         let no_gap = |o: &Other| step < 0 || broke(o);
-        if let Some(other) = other.filter(|o| near(o) && !(stays(o) && no_gap(o))) {
+        let served_us = track.served_us();
+        let follows =
+            |o: &Other| !stays(o) && (served_us - self.shift_us(o.epoch)).abs() <= STEP_US;
+        if let Some(other) = other.filter(|o| follows(o) || (near(o) && !(stays(o) && no_gap(o)))) {
             track.epoch = other.epoch;
             // Tracks rarely step by the same to a sample: what is within a step is where the
             // track is on this epoch, and is not carried from one epoch to the next.
@@ -437,29 +531,44 @@ impl ProgramClock {
             }
             return;
         }
-        if let Some(other) = other.filter(|o| stays(o) && step > 0) {
+        if let Some(other) = other.filter(|_| step > 0) {
+            track.undo = Some(Undo {
+                epoch: other.epoch,
+                other: Some(other.id),
+                reported_at_us,
+            });
+        } else if alone && step > 0 {
             track.undo = Some(Undo {
                 epoch: track.epoch,
-                other: other.id,
-                reported_at_us,
+                other: None,
+                reported_at_us: Some(track.us(end)),
             });
         }
         self.opened = self.opened.saturating_add(1);
         track.epoch = self.opened;
         self.epochs.insert(track.epoch, track.served_us());
+        let began_us = track.us(at.saturating_sub(track.off));
+        self.began.insert(track.epoch, began_us);
     }
 
     /// A sample that goes on without a step: the track takes its place on its epoch.
     fn settle(&mut self, track: &mut Track, at: i64, other: Option<Other>) -> Option<Gap> {
         if let Some(undo) = track.undo {
-            let stays = other.filter(|o| o.id == undo.other && o.epoch == undo.epoch);
+            let named = |o: &Other| undo.other.is_none_or(|id| o.id == id);
+            let stays = other.filter(|o| named(o) && o.epoch == undo.epoch);
             let reached = |o: &Other| match undo.reported_at_us {
                 Some(at_us) => went_on_past(o, at_us),
                 None => track.window.reached(track.plain_us(at) - o.end_us),
             };
             if stays.is_none() {
-                track.undo = None;
+                if other.is_some() || undo.other.is_some() {
+                    track.undo = None;
+                }
             } else if stays.is_some_and(|o| reached(&o)) {
+                // What started on the epoch that the step opened was put beside this track.
+                let left = track.epoch;
+                let beside = self.tracks.values_mut().filter(|t| t.epoch == left);
+                beside.for_each(|t| t.epoch = undo.epoch);
                 track.epoch = undo.epoch;
                 track.undo = None;
             }
@@ -710,5 +819,104 @@ mod tests {
         assert_eq!(rig.apart_ms(), 0);
         let shift = rig.clock.shift_with(TrackId::new(VIDEO), Timescale::MICROS);
         assert_eq!(shift, 500_000_000);
+    }
+
+    const SECOND_VIDEO: u32 = 3;
+
+    impl Rig {
+        fn with_a_second_video(mut self) -> Self {
+            self.specs.push(track_spec(TrackId::new(SECOND_VIDEO)));
+            self.clock.on_tracks(&self.specs);
+            self
+        }
+    }
+
+    /// The video has stepped before the audio's first sample comes, which is from before the
+    /// step: the audio starts on the epoch that its time is on, and follows.
+    #[test]
+    fn a_first_sample_from_before_a_step_is_placed_before_it() {
+        for by in [30, 36_000, -100, -954_437] {
+            let mut rig = Rig::new();
+            rig.jump = true;
+            rig.one(VIDEO, 1_000_000..1_000_020);
+            rig.one(VIDEO, 1_000_020 + by..1_000_060 + by);
+            rig.jump = false;
+            assert_eq!(rig.at(AUDIO, 1_000_000), 0);
+            assert_eq!(rig.placed[&AUDIO], 0, "{by}");
+            rig.one(AUDIO, 1_000_001..1_000_020);
+            assert!(rig.one(AUDIO, 1_000_020 + by..1_000_060 + by).is_empty());
+            assert_eq!(rig.apart_ms(), 0, "{by}");
+        }
+    }
+
+    /// A step that a track took for a jump while it was alone is a gap when the track that
+    /// starts later has media for that time.
+    #[test]
+    fn a_step_taken_alone_is_left_out_when_another_track_has_media_for_it() {
+        let mut rig = Rig::new();
+        rig.jump = true;
+        rig.one(VIDEO, 1_000..1_020);
+        rig.one(VIDEO, 1_100..1_160);
+        rig.jump = false;
+        assert!(rig.one(AUDIO, 1_000..1_160).is_empty());
+        assert_eq!(rig.one(VIDEO, 1_160..1_163), [(1_160, 8_000)]);
+        assert_eq!(rig.apart_ms(), -300);
+    }
+
+    /// A track that takes the step another one took at the same place does with it as that one.
+    #[test]
+    fn the_same_step_at_the_same_place_is_taken_the_same_way() {
+        let mut rig = Rig::new();
+        rig.one(VIDEO, 1_000..1_020);
+        assert_eq!(rig.one(VIDEO, 1_050..1_090), [(1_051, 3_000)]);
+        rig.one(AUDIO, 1_000..1_020);
+        assert_eq!(rig.one(AUDIO, 1_050..1_090), [(1_051, 3_000)]);
+        assert_eq!(rig.apart_ms(), 0);
+    }
+
+    /// A track whose first sample is from after a jump that only one of the others has taken.
+    #[test]
+    fn a_track_that_joins_at_a_jump_is_beside_the_others() {
+        for audio_behind in [0, 7] {
+            let mut rig = Rig::playing().with_a_second_video();
+            let (before, after) = (100 + audio_behind, 130 + audio_behind);
+            rig.one(VIDEO, 100..before);
+            rig.at(VIDEO, after);
+            rig.at(SECOND_VIDEO, after);
+            rig.one(VIDEO, after + 1..after + 10);
+            rig.one(SECOND_VIDEO, after + 1..after + 10);
+            rig.one(AUDIO, 100..before);
+            rig.one(AUDIO, after..after + 10);
+            assert_eq!(rig.apart_ms(), 0, "{audio_behind}");
+            assert_eq!(
+                rig.placed[&SECOND_VIDEO], rig.placed[&VIDEO],
+                "{audio_behind}"
+            );
+        }
+    }
+
+    /// A track that starts beside one that has stepped goes back with it when the step is a gap.
+    #[test]
+    fn a_track_that_joins_in_a_gap_of_another_is_beside_the_others() {
+        let mut rig = Rig::playing().with_a_second_video();
+        rig.at(VIDEO, 120);
+        rig.at(SECOND_VIDEO, 120);
+        assert!(rig.one(AUDIO, 100..125).is_empty());
+        assert_eq!(rig.one(VIDEO, 121..125), [(121, 2_000)]);
+        assert_eq!(rig.one(SECOND_VIDEO, 121..125), [(121, 2_000)]);
+        assert_eq!(rig.apart_ms(), 0);
+        assert_eq!(rig.placed[&SECOND_VIDEO], rig.placed[&VIDEO]);
+    }
+
+    /// Both tracks lose time, the audio less, and the audio comes late and all at once: what the
+    /// video lost more is left out in it when the audio gets there.
+    #[test]
+    fn an_outage_of_different_length_with_the_shorter_one_delivered_late() {
+        let mut rig = Rig::playing();
+        assert!(rig.one(AUDIO, 120..160).is_empty());
+        assert!(rig.one(VIDEO, 180..185).is_empty());
+        assert!(rig.one(AUDIO, 160..200).is_empty());
+        assert_eq!(rig.one(VIDEO, 185..200), [(185, 6_000)]);
+        assert_eq!(rig.apart_ms(), 0);
     }
 }
