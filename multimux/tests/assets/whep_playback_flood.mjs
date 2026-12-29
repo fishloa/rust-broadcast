@@ -7,21 +7,30 @@
 // `framesDropped`, `packetsLost`, `videoCurrentTime` and a `freeze` flag when
 // the decoded frame count did not move in that second.
 //
-// Usage: node whep_playback_flood.mjs <whipUrl> <whepUrl> <connectTimeoutMs> <holdMs>
+// Usage: node whep_playback_flood.mjs <whipUrl> <whepUrl> <connectTimeoutMs> <holdMs> <firstFrameTimeoutMs>
 // Prints one JSON object to stdout:
 //   { ok, error, publishConnectionState, viewerConnectionState,
-//     samples: [ { t, framesDecoded, framesReceived, framesDropped,
+//     samples: [ { at, t, framesDecoded, framesReceived, framesDropped,
 //                  packetsLost, videoCurrentTime } ],
 //     framesDecoded, framesReceived, framesDropped, packetsLost,
 //     bytesSent, bytesReceived, videoCurrentTime, freezes }
+// Every stage announces itself on stderr as `STAGE {"stage":"...","at":<epoch ms>}` so the
+// caller can see the timeline of a run while it is still going: `browser-launched`,
+// `page-open`, `whip-post-sent`, `whip-post-answered`, `publisher-connected`,
+// `whep-post-sent`, `whep-post-answered`, `viewer-connected`, `first-frame-decoded`,
+// `loop-ended`, `evaluate-returned`, `browser-closed`.
 
 import { chromium } from 'playwright';
 import http from 'node:http';
 
+const stage = (name, extra) =>
+  console.error(`STAGE ${JSON.stringify({ stage: name, at: Date.now(), ...extra })}`);
 
-const [, , whipUrl, whepUrl, connectTimeoutMsArg, holdMsArg] = process.argv;
+const [, , whipUrl, whepUrl, connectTimeoutMsArg, holdMsArg, firstFrameTimeoutMsArg] =
+  process.argv;
 const connectTimeoutMs = parseInt(connectTimeoutMsArg, 10);
 const holdMs = parseInt(holdMsArg, 10);
+const firstFrameTimeoutMs = parseInt(firstFrameTimeoutMsArg, 10);
 
 const blankPageServer = http.createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -39,30 +48,60 @@ const browser = await chromium.launch({
     '--no-sandbox',
   ],
 });
+stage('browser-launched');
 
 let result;
 try {
   const page = await browser.newPage();
-  page.on('console', (msg) => console.error('[page]', msg.text()));
+  page.on('console', (msg) => {
+    const text = msg.text();
+    if (text.startsWith('STAGE ')) console.error(text);
+    else console.error('[page]', text);
+  });
   page.on('pageerror', (err) => console.error('[pageerror]', err));
   await page.goto(blankPageUrl);
+  stage('page-open');
 
   result = await page.evaluate(
-    async ({ whipUrl, whepUrl, connectTimeoutMs, holdMs }) => {
+    async ({ whipUrl, whepUrl, connectTimeoutMs, holdMs, firstFrameTimeoutMs }) => {
+      const stage = (name, extra) =>
+        console.error(`STAGE ${JSON.stringify({ stage: name, at: Date.now(), ...extra })}`);
+      // Every wait on the page is bounded: a stage that never comes is
+      // reported as a failure instead of hanging the run.
+      const within = (promise, ms, what) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`${what} did not settle within ${ms} ms`)), ms),
+          ),
+        ]);
+      const fetchWithin = async (url, options, ms) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), ms);
+        try {
+          return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       const waitForIceGatheringComplete = (pc) =>
-        new Promise((resolve) => {
-          if (pc.iceGatheringState === 'complete') {
-            resolve();
-            return;
-          }
-          const onChange = () => {
+        within(
+          new Promise((resolve) => {
             if (pc.iceGatheringState === 'complete') {
-              pc.removeEventListener('icegatheringstatechange', onChange);
               resolve();
+              return;
             }
-          };
-          pc.addEventListener('icegatheringstatechange', onChange);
-        });
+            const onChange = () => {
+              if (pc.iceGatheringState === 'complete') {
+                pc.removeEventListener('icegatheringstatechange', onChange);
+                resolve();
+              }
+            };
+            pc.addEventListener('icegatheringstatechange', onChange);
+          }),
+          connectTimeoutMs,
+          'ICE gathering',
+        );
 
       const waitForConnected = async (pc, timeoutMs) => {
         const deadline = Date.now() + timeoutMs;
@@ -91,11 +130,17 @@ try {
         await publishPc.setLocalDescription(publishOffer);
         await waitForIceGatheringComplete(publishPc);
 
-        const publishResp = await fetch(whipUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/sdp' },
-          body: publishPc.localDescription.sdp,
-        });
+        stage('whip-post-sent');
+        const publishResp = await fetchWithin(
+          whipUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/sdp' },
+            body: publishPc.localDescription.sdp,
+          },
+          connectTimeoutMs,
+        );
+        stage('whip-post-answered', { status: publishResp.status });
         if (!publishResp.ok) {
           return { ok: false, error: `WHIP POST failed: ${publishResp.status} ${await publishResp.text()}` };
         }
@@ -103,9 +148,41 @@ try {
         await publishPc.setRemoteDescription({ type: 'answer', sdp: publishAnswerSdp });
 
         const publishConnectionState = await waitForConnected(publishPc, connectTimeoutMs);
+        stage('publisher-connected', { state: publishConnectionState });
         if (publishConnectionState !== 'connected') {
           return { ok: false, publishConnectionState, error: 'publisher never reached connectionState=connected' };
         }
+
+        // Report what the publisher's own encoder does while we wait for the
+        // viewer's first frame, so a long wait says which side it is.
+        let publisherReported = { frame: false, key: false };
+        const pollPublisher = async () => {
+          for (;;) {
+            await new Promise((r) => setTimeout(r, 500));
+            let encoded = 0;
+            let keys = 0;
+            try {
+              const stats = await publishPc.getStats();
+              stats.forEach((report) => {
+                if (report.type === 'outbound-rtp' && report.kind === 'video') {
+                  encoded = report.framesEncoded ?? 0;
+                  keys = report.keyFramesEncoded ?? 0;
+                }
+              });
+            } catch (e) {
+              return;
+            }
+            if (!publisherReported.frame && encoded > 0) {
+              publisherReported.frame = true;
+              stage('publisher-first-frame-encoded', { framesEncoded: encoded, keyFramesEncoded: keys });
+            }
+            if (!publisherReported.key && keys > 0) {
+              publisherReported.key = true;
+              stage('publisher-first-keyframe-encoded', { framesEncoded: encoded, keyFramesEncoded: keys });
+            }
+          }
+        };
+        pollPublisher();
 
         await new Promise((r) => setTimeout(r, 1000));
 
@@ -121,11 +198,17 @@ try {
         await viewerPc.setLocalDescription(viewerOffer);
         await waitForIceGatheringComplete(viewerPc);
 
-        const viewerResp = await fetch(whepUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/sdp' },
-          body: viewerPc.localDescription.sdp,
-        });
+        stage('whep-post-sent');
+        const viewerResp = await fetchWithin(
+          whepUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/sdp' },
+            body: viewerPc.localDescription.sdp,
+          },
+          connectTimeoutMs,
+        );
+        stage('whep-post-answered', { status: viewerResp.status });
         if (!viewerResp.ok) {
           return {
             ok: false,
@@ -137,6 +220,7 @@ try {
         await viewerPc.setRemoteDescription({ type: 'answer', sdp: viewerAnswerSdp });
 
         const viewerConnectionState = await waitForConnected(viewerPc, connectTimeoutMs);
+        stage('viewer-connected', { state: viewerConnectionState });
         if (viewerConnectionState !== 'connected') {
           return {
             ok: false,
@@ -146,12 +230,69 @@ try {
           };
         }
 
-        const remoteTrack = await trackPromise;
+        // The viewer's own inbound stream: when the first RTP packet and the
+        // first frame arrive, before any play() wait has ended.
+        let viewerReported = { packet: false, frame: false };
+        let waitingForPlay = true;
+        let viewerProbes = 0;
+        const pollViewer = async () => {
+          for (;;) {
+            await new Promise((r) => setTimeout(r, 500));
+            let packets = 0;
+            let received = 0;
+            let decoded = 0;
+            let dropped = 0;
+            let audioLike = 0;
+            try {
+              const stats = await viewerPc.getStats();
+              stats.forEach((report) => {
+                if (report.type === 'inbound-rtp' && report.kind === 'video') {
+                  packets = report.packetsReceived ?? 0;
+                  received = report.framesReceived ?? 0;
+                  decoded = report.framesDecoded ?? 0;
+                  dropped = report.framesDropped ?? 0;
+                }
+                if (report.type === 'media-source' && report.kind === 'video') audioLike += 1;
+              });
+            } catch (e) {
+              return;
+            }
+            viewerProbes += 1;
+            if (waitingForPlay && viewerProbes % 4 === 0) {
+              stage('viewer-progress', { packetsReceived: packets, framesReceived: received, framesDecoded: decoded, framesDropped: dropped, mediaSource: audioLike });
+            }
+            if (!viewerReported.packet && packets > 0) {
+              viewerReported.packet = true;
+              stage('viewer-first-packet', { packetsReceived: packets });
+            }
+            if (!viewerReported.frame && received > 0) {
+              viewerReported.frame = true;
+              stage('viewer-first-frame-received', { framesReceived: received, framesDecoded: decoded });
+            }
+          }
+        };
+        pollViewer();
+
+        const remoteTrack = await within(trackPromise, connectTimeoutMs, 'the viewer track event');
+        stage('viewer-track');
         videoEl.srcObject = new MediaStream([remoteTrack]);
-        await videoEl.play().catch(() => {});
+        // `play()` resolves once the element has a decodable frame, which can
+        // be long after the viewer connects: it is bounded and never awaited
+        // by the sampling loop, so a stream that sends no keyframe is seen as
+        // `play-timeout` and a run still ends with a result.
+        within(videoEl.play(), connectTimeoutMs, 'videoEl.play()')
+          .then(() => {
+            waitingForPlay = false;
+            stage('video-playing');
+          })
+          .catch((e) => stage('play-timeout', { error: String(e && e.message) }));
 
         const start = Date.now();
-        const holdDeadline = start + holdMs;
+        stage('loop-start');
+        // The hold starts at the first decoded frame: `holdDeadline` is set
+        // the moment `framesDecoded` first moves. If no frame ever decodes,
+        // the loop ends after `firstFrameTimeoutMs` and the result says so.
+        let holdDeadline = null;
         const samples = [];
         let slowestStats = 0;
         let statsCalls = 0;
@@ -164,6 +305,7 @@ try {
         let framesDropped = 0;
         let packetsLost = 0;
         let lastSample = 0;
+        let firstFrameAt = null;
         // A `getStats()` promise can stay pending when its connection is
         // closed under it, so each read is bounded: a stalled read must not
         // hold the whole measurement.
@@ -172,7 +314,14 @@ try {
             pc.getStats(),
             new Promise((resolve) => setTimeout(() => resolve(new Map()), ms)),
           ]);
-        while (Date.now() < holdDeadline) {
+        let noFrame = false;
+        for (;;) {
+          const now0 = Date.now();
+          if (holdDeadline !== null && now0 >= holdDeadline) break;
+          if (holdDeadline === null && now0 - start >= firstFrameTimeoutMs) {
+            noFrame = true;
+            break;
+          }
           const senderStats = await statsWithin(publishPc, 1000);
           senderStats.forEach((report) => {
             if (report.type === 'outbound-rtp' && report.kind === 'video') {
@@ -192,13 +341,21 @@ try {
               packetsLost = report.packetsLost ?? packetsLost;
             }
           });
+          if (firstFrameAt === null && framesDecoded > 0) {
+            firstFrameAt = Date.now();
+            holdDeadline = firstFrameAt + holdMs;
+            stage('first-frame-decoded', { framesDecoded });
+          }
           const now = Date.now() - start;
-          if (now - lastSample >= 500) {
+          if (samples.length === 0 || now - lastSample >= 500) {
             const moved = framesDecoded - lastFrames;
-            if (lastSample > 0 && moved === 0) freezes += 1;
+            // A freeze is a stalled decoder once decoding has started: the wait
+            // for the first decoded frame before that is not a freeze.
+            if (firstFrameAt !== null && lastSample > 0 && moved === 0) freezes += 1;
             lastFrames = framesDecoded;
             lastSample = now;
             samples.push({
+              at: Date.now(),
               t: now,
               framesDecoded,
               framesReceived,
@@ -211,6 +368,22 @@ try {
         }
 
         const loopEnded = Date.now() - start;
+        stage('loop-ended', { loopEnded, noFrame });
+        if (noFrame) {
+          return {
+            ok: false,
+            loopEnded,
+            error: `no decoded frame within ${firstFrameTimeoutMs} ms`,
+            publishConnectionState,
+            viewerConnectionState,
+            samples,
+            framesDecoded,
+            framesReceived,
+            framesDropped,
+            packetsLost,
+            freezes,
+          };
+        }
         return {
           loopEnded, slowestStats, statsCalls,
           ok: bytesSent > 0 && bytesReceived > 0 && framesDecoded > 0 && videoEl.currentTime > 0,
@@ -230,10 +403,12 @@ try {
         return { ok: false, error: String((e && e.stack) || e) };
       }
     },
-    { whipUrl, whepUrl, connectTimeoutMs, holdMs },
+    { whipUrl, whepUrl, connectTimeoutMs, holdMs, firstFrameTimeoutMs },
   );
+  stage('evaluate-returned', { ok: result && result.ok });
 } finally {
   await browser.close();
+  stage('browser-closed');
   blankPageServer.close();
 }
 

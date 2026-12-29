@@ -60,16 +60,16 @@ fn bare_offer() -> String {
     offer("abcd", "abcdefghijklmnopqrstuvwx", FINGERPRINT_TEXT, "")
 }
 
-struct WhepRig {
-    addr: SocketAddr,
+pub(crate) struct WhepRig {
+    pub(crate) addr: SocketAddr,
     writer: media_plane::trunk::TrunkWriter,
     probes: WhepProbes,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
     published: std::cell::Cell<u32>,
 }
 
 impl WhepRig {
-    async fn new(max_sessions: usize, signalling: SignallingLimits) -> Self {
+    pub(crate) async fn new(max_sessions: usize, signalling: SignallingLimits) -> Self {
         let trunk = Trunk::new(
             test_harness::plane::trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(1024).unwrap()),
@@ -110,7 +110,7 @@ impl WhepRig {
         }
     }
 
-    fn publish(&self) {
+    pub(crate) fn publish(&self) {
         let n = self.published.replace(self.published.get() + 1);
         let mut data = 5u32.to_be_bytes().to_vec();
         data.extend_from_slice(&[0x65, 1, 2, 3, 4]);
@@ -266,7 +266,7 @@ impl Peer {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
-    async fn close(&mut self) {
+    pub(crate) async fn close(&mut self) {
         let now = self.media.stamp_of(Instant::now());
         self.media.close(now);
         self.flush().await;
