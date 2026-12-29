@@ -141,7 +141,7 @@ pub enum AutoError {
 ///
 /// Built with [`AutoConfig::new`] from the server and a [`broadcast_core::Profile`]; every other
 /// part changes with its `with_*` method.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct AutoConfig {
     /// The server: scheme, host and port name it; the whole URL is the request URI, without its
@@ -164,6 +164,30 @@ pub struct AutoConfig {
     /// The login for the server. It is never sent before the version is known, and a 2.0
     /// connection over plain TCP withholds Basic.
     pub credentials: Option<broadcast_auth::Credentials>,
+}
+
+impl core::fmt::Debug for AutoConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AutoConfig")
+            .field(
+                "server",
+                &broadcast_auth::strip_userinfo(&self.server).map_or_else(
+                    |_| String::from("<unprintable>"),
+                    |server| server.to_string(),
+                ),
+            )
+            .field("limits", &self.limits)
+            .field("timings", &self.timings)
+            .field("bounds", &self.bounds)
+            .field("policy", &self.policy)
+            .field("known", &self.known)
+            .field("again", &self.again)
+            .field(
+                "credentials",
+                &self.credentials.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 impl AutoConfig {

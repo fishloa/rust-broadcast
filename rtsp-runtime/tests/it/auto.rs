@@ -518,3 +518,15 @@ fn an_answer_over_the_probe_bound_goes_on_in_1_0_on_a_new_connection() {
     ));
     let _ = AutoError::Limits;
 }
+
+#[test]
+fn the_debug_text_of_a_config_has_no_password() {
+    let config = AutoConfig::new(
+        url::Url::parse("rtsp://admin:s3cret@example.test/movie").unwrap(),
+        Profile::Device,
+    )
+    .with_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
+    let text = format!("{config:?}");
+    assert!(!text.contains("s3cret"), "{text}");
+    assert!(text.contains("example.test"), "{text}");
+}
