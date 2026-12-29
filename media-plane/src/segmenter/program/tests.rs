@@ -147,7 +147,8 @@ pub(crate) mod segmenter_tests {
             without_media: Default::default(),
             anchor_moves: Default::default(),
             segment_earliest_pts: Default::default(),
-            gaps: Some(crate::segmenter::program::track_gaps::TrackGaps::default()),
+            clock: Default::default(),
+            rebase: None,
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };
         ps.timeline.on_tracks(&ps.published_tracks);

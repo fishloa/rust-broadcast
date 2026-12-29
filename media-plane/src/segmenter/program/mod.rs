@@ -75,7 +75,7 @@
 //! all) is the addressing question `crate::route`'s own module doc records
 //! options for.
 
-mod track_gaps;
+mod clock;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -85,7 +85,7 @@ use broadcast_core::stage;
 
 use broadcast_common::clock33::PTS_TIMESCALE;
 use broadcast_core::ids::TrackId;
-use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
+use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_i64, rescale_u64};
 use broadcast_core::units::MILLIS_PER_SEC;
 
 use crate::ingress::ProgramId;
@@ -661,6 +661,13 @@ impl AnySegmenter {
         }
     }
 
+    fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> transmux::Result<()> {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.set_start_decode_time(track_id, base),
+            AnySegmenter::Ts(seg) => seg.set_start_decode_time(track_id, base),
+        }
+    }
+
     /// Finalize any trailing buffered partial segment — `LlHlsSegmenter::flush`
     /// for fMP4, `StreamingTsHlsSegmenter::finish` for classic TS (same job,
     /// different name: see that method's own doc for why it is not named
@@ -1038,14 +1045,12 @@ pub struct ProgramSegmenter {
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
     segment_earliest_pts: BTreeMap<u32, u64>,
-    /// Keeps the tracks in step across a gap that not all of them have.
-    ///
-    /// `None` for a programme with audio in a rendition of its own, whose times
-    /// are as they were without it: the rendition is put back in its place after
-    /// a segment without media and moved by a backward jump, so what one track
-    /// lost cannot be told from that, and leaving it out could take the two
-    /// further apart (issue #5298).
-    gaps: Option<track_gaps::TrackGaps>,
+    /// Where every sample goes on the programme's own timeline, which the
+    /// segmenter and the renditions that follow it all count in.
+    clock: clock::ProgramClock,
+    /// Set when the segmenter was built anew: each track then starts as far
+    /// from the others as the programme's timeline has it.
+    rebase: Option<Rebase>,
     /// Wall-clock origin for delivery times passed to the detector.
     pub(crate) ingest_origin: stage::Instant,
     /// Start-gate (Apple authoring 7.4 MUST: segments start on a sync/IDR
@@ -1099,6 +1104,15 @@ pub struct ProgramSegmenter {
     pub(crate) captions_scan_complete: bool,
     /// The leader's `PART-TARGET` last handed to the route's origin.
     pub(crate) part_target_published: Option<Duration>,
+}
+
+/// Where a segmenter built anew starts on the programme's timeline.
+struct Rebase {
+    /// The decode time the segmenter starts at.
+    start_ns: u64,
+    /// The programme's time that this is, in microseconds, once known.
+    zero_us: Option<i128>,
+    placed: BTreeSet<TrackId>,
 }
 
 /// One second in milliseconds, as the rounding base of a whole-second target.
@@ -1315,9 +1329,7 @@ impl ProgramSegmenter {
             }
             self.track_generation = generation;
             self.timeline.on_tracks(&self.published_tracks);
-            if let Some(gaps) = &mut self.gaps {
-                gaps.on_tracks(&self.published_tracks);
-            }
+            self.learn_tracks();
             self.caption_detectors.clear();
         }
     }
@@ -1402,7 +1414,7 @@ impl ProgramSegmenter {
                             self.start_gate_opened_logged = true;
                             self.idr_hold_bytes = 0;
                             for (held_track, held) in std::mem::take(&mut self.idr_hold) {
-                                self.ingest_sample(held_track, held);
+                                self.keep_time(held_track, held);
                             }
                         }
                     }
@@ -1433,9 +1445,6 @@ impl ProgramSegmenter {
         self.start_gate_dropped = 0;
         self.start_gate_video_dropped = 0;
         self.start_gate_opened_logged = false;
-        if let Some(gaps) = &mut self.gaps {
-            gaps.restart();
-        }
         self.gate_video_only = video_only;
         self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
         self.idr_hold.clear();
@@ -1604,8 +1613,6 @@ impl ProgramSegmenter {
         if !followers.is_empty() || !subtitle_followers.is_empty() {
             seg.record_part_cuts();
         }
-        let muxed = config.audio_rendition_sources.is_empty()
-            || matches!(config.container, Container::MpegTs);
         let mut ps = ProgramSegmenter {
             config: config.clone(),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
@@ -1665,13 +1672,12 @@ impl ProgramSegmenter {
             without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
             segment_earliest_pts: BTreeMap::new(),
-            gaps: muxed.then(track_gaps::TrackGaps::default),
+            clock: clock::ProgramClock::default(),
+            rebase: None,
             ingest_origin: now,
         };
         ps.timeline.on_tracks(&ps.published_tracks);
-        if let Some(gaps) = &mut ps.gaps {
-            gaps.on_tracks(&ps.published_tracks);
-        }
+        ps.learn_tracks();
         (Some(ps), Vec::new())
     }
 
@@ -1799,16 +1805,16 @@ impl ProgramSegmenter {
                 if self.gap.is_some() {
                     continue;
                 }
-                let mut matched = false;
-                for follower in self
-                    .subtitle_followers
-                    .iter_mut()
-                    .filter(|f| f.source_track_id == track_id)
-                {
-                    follower.push(&sample);
-                    matched = true;
-                }
-                if matched {
+                let subtitles = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
+                if self.subtitle_followers.iter_mut().any(|f| subtitles(&f)) {
+                    let mut sample = sample;
+                    let shift = self.shift_with_lead(track_id);
+                    if let Some(timing) = &mut sample.timing {
+                        timing.shift(shift.saturating_neg());
+                    }
+                    for follower in self.subtitle_followers.iter_mut().filter(subtitles) {
+                        follower.push(&sample);
+                    }
                     continue;
                 }
                 let findings = self.observe_captions(
@@ -1836,9 +1842,7 @@ impl ProgramSegmenter {
                 }
             } else if matches!(item, SampleCursorItem::Discontinuity) {
                 self.reported_break = true;
-                if let AnySegmenter::Ts(seg) = &mut self.seg {
-                    seg.leave_timeline();
-                }
+                self.clock.break_reported();
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
                     program = program.get(),
@@ -1924,16 +1928,114 @@ impl ProgramSegmenter {
     /// Segment `sample`, after the time its track has to leave out to be in
     /// step with the others again ([`track_gaps`]).
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
-        let gaps = self.gaps.as_mut();
-        if let Some(gap) = gaps.and_then(|gaps| gaps.before(track_id, &sample))
+        let reached = self.clock.frontier_us();
+        let placed = self.clock.before(track_id, &sample);
+        let shift = match placed {
+            Some(placed) => placed.shift,
+            None => self.shift_with_lead(track_id),
+        };
+        let gap = placed.and_then(|placed| placed.gap);
+        self.place_rebuilt(track_id, &sample, shift, gap, reached);
+        if let Some(gap) = gap
             && let Err(e) = self.leave_gap(track_id, gap)
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
-        self.ingest_sample(track_id, sample);
+        self.ingest_placed(track_id, sample, shift);
     }
 
-    fn leave_gap(&mut self, track_id: TrackId, gap: track_gaps::Gap) -> transmux::Result<()> {
+    /// Tell the clock the tracks; the ones the leading segmenter muxes start
+    /// together, as it puts them.
+    fn learn_tracks(&mut self) {
+        let followers: Vec<TrackId> = self.followers.iter().map(|f| f.source_track_id).collect();
+        let together = |id: TrackId| !followers.contains(&id);
+        self.clock.on_tracks(&self.published_tracks, &together);
+    }
+
+    /// What to take from the times of a track that the clock does not place:
+    /// it goes with the track that the segments are timed by.
+    fn shift_with_lead(&self, track_id: TrackId) -> i64 {
+        let own = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == track_id);
+        match (self.timed_by(), own) {
+            (Some(lead), Some(own)) => self.clock.shift_with(lead.track_id, own.timescale),
+            _ => 0,
+        }
+    }
+
+    /// Start a track of a segmenter built anew where the programme's timeline
+    /// has its first sample, `reached` being where the programme was before it.
+    fn place_rebuilt(
+        &mut self,
+        track_id: TrackId,
+        sample: &Sample,
+        shift: i64,
+        gap: Option<clock::Gap>,
+        reached: Option<i128>,
+    ) {
+        let spec = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == track_id);
+        let dts = sample.timing.and_then(|t| t.dts());
+        let (Some(rebase), Some(spec), Some(dts)) = (&mut self.rebase, spec, dts) else {
+            return;
+        };
+        let at = dts
+            .saturating_sub(shift)
+            .saturating_sub(gap.map_or(0, |gap| gap.ticks));
+        let at_us = rescale(
+            i128::from(at),
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        );
+        if rebase.zero_us.is_none() {
+            let zero_us = reached.unwrap_or(at_us);
+            rebase.zero_us = Some(zero_us);
+            for follower in &mut self.followers {
+                follower.set_origin(zero_us);
+            }
+        }
+        let follows = self.followers.iter().any(|f| f.source_track_id == track_id);
+        if follows || !rebase.placed.insert(track_id) {
+            return;
+        }
+        let start_us = rescale(
+            i128::from(rebase.start_ns),
+            Timescale::NANOS,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        );
+        let since_us = at_us.saturating_sub(rebase.zero_us.unwrap_or(at_us)).max(0);
+        let declared = self.timescale_moves.get(&track_id);
+        let declared = declared.map_or(spec.timescale, |(_, declared)| *declared);
+        let base = rescale(
+            start_us.saturating_add(since_us),
+            Timescale::MICROS,
+            declared,
+            Rounding::Nearest,
+        );
+        let base = u64::try_from(base).unwrap_or(0);
+        if let Err(e) = self.seg.set_start_decode_time(track_id, base) {
+            tracing::warn!(error = %e, %track_id, "rebuilt segmenter refused a track's start");
+        }
+    }
+
+    fn leave_gap(&mut self, track_id: TrackId, gap: clock::Gap) -> transmux::Result<()> {
+        if let Some(follower) = self
+            .followers
+            .iter_mut()
+            .find(|f| f.source_track_id == track_id)
+        {
+            let ticks = match self.timescale_moves.get(&track_id) {
+                Some(&(from, to)) => rescale_i64(gap.ticks, from, to, Rounding::Nearest),
+                None => gap.ticks,
+            };
+            return follower.leave_gap(u64::try_from(ticks).unwrap_or(0));
+        }
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
@@ -1970,14 +2072,26 @@ impl ProgramSegmenter {
         video.or_else(|| tracks.find(|t| t.config.audio_sample_rate().is_some()))
     }
 
-    /// Anchor the media timeline on `sample` and push it through the
-    /// segmenter.
+    #[cfg(test)]
     fn ingest_sample(&mut self, track_id: TrackId, sample: Sample) {
+        self.ingest_placed(track_id, sample, 0);
+    }
+
+    /// Anchor the media timeline on `sample` and push it through the
+    /// segmenter, its times moved by `shift` onto the programme's timeline.
+    fn ingest_placed(&mut self, track_id: TrackId, sample: Sample, shift: i64) {
+        let on_programme_time = |mut sample: Sample| {
+            if let Some(timing) = &mut sample.timing {
+                timing.shift(shift.saturating_neg());
+            }
+            sample
+        };
         if let Some(follower) = self
             .followers
             .iter_mut()
             .find(|f| f.source_track_id == track_id)
         {
+            let sample = on_programme_time(sample);
             let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
             follower.push(sample, &self.leader_durations);
             return;
@@ -2009,9 +2123,7 @@ impl ProgramSegmenter {
             };
             self.timeline.record(track_id, &sample, None, now_us);
             if re_anchor {
-                if let Some(gaps) = &mut self.gaps {
-                    gaps.anchored(track_id);
-                }
+                self.clock.anchored(track_id);
                 let fresh = MediaAnchor {
                     source_90k: rescale_to_90k(pts, timescale),
                     timeline_ns: self.next_timeline_ns,
@@ -2040,12 +2152,12 @@ impl ProgramSegmenter {
             let pts = sample.timing.and_then(|t| t.pts())?;
             (timescale.get() > 0).then(|| rescale_to_90k(pts, timescale))
         });
+        let sample = on_programme_time(sample);
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if let Err(e) = self.seg.push(track_id, sample) {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
-            if self.gaps.is_some()
-                && matches!(e, transmux::Error::LimitExceeded(_))
+            if matches!(e, transmux::Error::LimitExceeded(_))
                 && let Err(e) = self.pass_time(track_id, u64::from(lasts))
             {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
@@ -2283,6 +2395,11 @@ impl ProgramSegmenter {
                             self.seg = AnySegmenter::Fmp4(Box::new(seg));
                             self.part_target_published = None;
                             self.rebuild_followers(trunk, siblings, &mapped, &new_tracks);
+                            self.rebase = Some(Rebase {
+                                start_ns: 0,
+                                zero_us: None,
+                                placed: BTreeSet::new(),
+                            });
                             self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
@@ -2339,6 +2456,11 @@ impl ProgramSegmenter {
                             }
                             if last_queued.is_some() {
                                 seg.set_start_time(Duration::from_nanos(self.next_timeline_ns));
+                                self.rebase = Some(Rebase {
+                                    start_ns: self.next_timeline_ns,
+                                    zero_us: None,
+                                    placed: BTreeSet::new(),
+                                });
                                 self.mark_next_discontinuous = true;
                             }
                             self.seg = AnySegmenter::Ts(Box::new(seg));
@@ -2400,9 +2522,6 @@ impl ProgramSegmenter {
             return;
         }
         self.flush(self.now);
-        if let Some(gaps) = &mut self.gaps {
-            gaps.restart();
-        }
         let seq = SegmentSeq::new(self.last_queued_segment(trunk).unwrap_or(0)).saturating_next();
         let duration = self.config.target_duration;
         let start_ns = self.next_timeline_ns;

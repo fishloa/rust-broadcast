@@ -139,6 +139,8 @@ pub struct AudioFollower {
     pending_since: Option<stage::Instant>,
     held: VecDeque<Sample>,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
+    /// See [`Self::set_origin`].
+    zero_us: Option<i64>,
     timescale: broadcast_core::timescale::Timescale,
     cuts: VecDeque<PartCutReady>,
     newest_dts: Option<i64>,
@@ -228,6 +230,7 @@ impl AudioFollower {
             pending_since: None,
             held: VecDeque::new(),
             origin: None,
+            zero_us: None,
             timescale: spec.timescale,
             cuts: VecDeque::new(),
             newest_dts: None,
@@ -331,6 +334,23 @@ impl AudioFollower {
         self.first_discontinuous = true;
     }
 
+    /// The time of the samples' clock that the rendition's decode clock starts
+    /// at, in microseconds, where it is not the leader's first boundary: the
+    /// leader was built anew and does not start with its first boundary either.
+    pub(crate) fn set_origin(&mut self, zero_us: i128) {
+        self.zero_us = i64::try_from(zero_us).ok();
+    }
+
+    /// The track has no media for `ticks` of its timescale before its next
+    /// sample. Before the first boundary nothing is placed yet, and the first
+    /// sample is placed by its own time.
+    pub(crate) fn leave_gap(&mut self, ticks: u64) -> transmux::Result<()> {
+        if self.origin.is_none() {
+            return Ok(());
+        }
+        self.seg.leave_gap(self.source_track_id, ticks)
+    }
+
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
@@ -418,7 +438,10 @@ impl AudioFollower {
         if first {
             self.next_seq = u32::try_from(cut.msn.value()).unwrap_or(u32::MAX);
             self.origin = Some((cut.start_dts, cut.timescale));
-            self.seg.set_timeline_origin(cut.start_dts, cut.timescale);
+            let (zero, timescale) = self.zero_us.map_or((cut.start_dts, cut.timescale), |zero| {
+                (zero, broadcast_core::timescale::Timescale::MICROS)
+            });
+            self.seg.set_timeline_origin(zero, timescale);
         }
         if let Err(e) = self
             .seg

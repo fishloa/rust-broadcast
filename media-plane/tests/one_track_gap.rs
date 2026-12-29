@@ -660,35 +660,26 @@ fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
 }
 
-/// A programme with its audio in a rendition of its own is served as it was before the gap rule
-/// (issue #5298): how far the audio is from the video after the gap, and the longest segment, as
-/// measured then. The same gaps in one segment for both tracks are left out.
+/// A programme with its audio in a rendition of its own stays in step over a gap as one with all
+/// tracks in one segment does (issue #5298).
 #[test]
-fn a_gap_beside_a_rendition_of_its_own_is_served_as_before() {
+fn a_gap_beside_a_rendition_of_its_own_is_left_out() {
     let media = source(55.0);
-    for (lost, before_the_rule_s, longest_s) in [
-        ([0.5, 0.0], 1.720, 3.2),
-        ([3.0, 0.0], 4.680, 3.2),
-        ([10.0, 0.0], 10.600, 3.2),
-        ([0.0, 0.5], -0.488, 3.0),
-        ([0.0, 3.0], -2.995, 3.0),
-        ([10.0, 3.0], 7.605, 3.2),
+    for lost in [
+        [0.5, 0.0],
+        [3.0, 0.0],
+        [10.0, 0.0],
+        [0.0, 0.5],
+        [0.0, 3.0],
+        [0.0, 10.0],
+        [10.0, 3.0],
     ] {
         let (gapped, resumed) = with_gaps(&media, lost);
-        let after = |output| {
+        for output in [Output::SplitAudio, Output::Fmp4] {
             let served = serve(output, &gapped, LIVE);
-            let longest = served.segments.iter().map(|s| s.0).max();
-            let longest = longest.expect("segments").as_secs_f64();
-            (drift(&gapped, &served, resumed).1, longest)
-        };
-        let (split, longest) = after(Output::SplitAudio);
-        assert!(
-            (split - before_the_rule_s).abs() < 0.001,
-            "{lost:?}: {split:+.4}"
-        );
-        assert!((longest - longest_s).abs() < 0.05, "{lost:?}: {longest}");
-        let (muxed, _) = after(Output::Fmp4);
-        assert!(muxed.abs() < IN_SYNC_S, "{lost:?}: {muxed:+.4}");
+            let after = drift(&gapped, &served, resumed).1;
+            assert!(after.abs() < IN_SYNC_S, "{output:?} {lost:?}: {after:+.4}");
+        }
     }
 }
 
