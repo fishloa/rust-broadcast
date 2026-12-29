@@ -451,6 +451,23 @@ where
         }
     }
 
+    /// The error of a send on a connection that ended: the engine's reason when it has one,
+    /// else an `UnexpectedEof` (the peer closed).
+    fn send_ended_error(&mut self) -> Error {
+        self.ended
+            .take()
+            .and_then(disconnect_error)
+            .unwrap_or_else(|| {
+                io_err(
+                    IoContext::Socket,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed connection",
+                    ),
+                )
+            })
+    }
+
     /// The error a request with no answer on a connection that closed is: the peer closed
     /// before answering (or the engine's own reason).
     fn no_answer_error(&mut self) -> Error {
@@ -696,7 +713,7 @@ where
         self.poll_keepalive().await?;
         self.drain_inbound().await?;
         if self.ended.is_some() {
-            return Ok(());
+            return Err(self.send_ended_error());
         }
         self.driver
             .engine_mut()
