@@ -24,6 +24,7 @@ use crate::source::rtp_sdp::loss_damage;
 use crate::source::rtsp_sdp::{
     ParsedSdp, SdpError, SkippedMedia, TrackInit, UnsupportedMode, parse_tracks,
 };
+use crate::source::wake::WakeSlot;
 use crate::tshttp::StarveKind;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use broadcast_auth::{AuthDecision, AuthState};
@@ -241,7 +242,7 @@ pub(crate) struct RtspSource {
     /// (issue #2471). Reported through `attempt`, this source's own label.
     retry: ReconnectTimer,
     /// The wake last given to the session: an earlier one that is still to fire is not repeated.
-    wake_pending: Option<Instant>,
+    wake: WakeSlot,
     /// Cumulative counters the session reports (`rtp_loss_count`, `rtmp`-like statistics).
     loss_events: u64,
     malformed_frames: u64,
@@ -328,7 +329,7 @@ impl RtspSource {
             attempt: 0,
             retry: ReconnectTimer::new(&cfg.backoff, cfg.healthy_connection, mix_seed(now_us))
                 .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?,
-            wake_pending: None,
+            wake: WakeSlot::default(),
             loss_events: 0,
             malformed_frames: 0,
             rtcp_frames: 0,
@@ -573,17 +574,8 @@ impl RtspSource {
         let Some(deadline) = self.next_deadline() else {
             return;
         };
-        // The wake names the deadline itself, so it can never fire before it. A deadline the
-        // clock has already reached is due now, not pending, and the send that reads it arms
-        // the next one; arming it again would only queue a wake the session drops on the same
-        // poll. A wake still in the future that lands at or before this deadline is kept: the
-        // deadline that matters is the earlier.
-        let outstanding = self
-            .wake_pending
-            .is_some_and(|w| w == deadline || (now < w && w <= deadline));
-        if !outstanding {
-            self.actions.push_back(Action::WakeAt(deadline));
-            self.wake_pending = Some(deadline);
+        if let Some(wake) = self.wake.arm(now, deadline) {
+            self.actions.push_back(wake);
         }
     }
 
