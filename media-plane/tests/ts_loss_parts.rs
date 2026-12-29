@@ -401,7 +401,11 @@ fn a_loss_of_video_makes_no_short_segment() {
         assert!(
             before.iter().all(|s| s.duration >= TARGET),
             "live {live}: {:?}",
-            lossy.segments.iter().map(|s| s.duration).collect::<Vec<_>>()
+            lossy
+                .segments
+                .iter()
+                .map(|s| s.duration)
+                .collect::<Vec<_>>()
         );
     }
 }
