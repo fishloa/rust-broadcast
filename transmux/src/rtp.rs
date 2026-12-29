@@ -479,28 +479,22 @@ impl RtpPacketiserStage {
         // of the access unit"; RFC 3551 §4.1's talkspurt meaning is for a
         // generic audio stream and does not apply here.
         let pt = self.tracks[index].pt;
-        let mut packets = Vec::new();
-        if self.tracks[index].kind == RtpMediaKind::H265 {
-            push_h265_nals(
-                &sample.data,
-                pt,
-                self.mtu,
-                self.ssrc,
-                &mut self.tracks[index].seq,
-                timestamp,
-                &mut packets,
-            )?;
+        let codec = if self.tracks[index].kind == RtpMediaKind::H265 {
+            &HEVC
         } else {
-            push_video_nals(
-                &sample.data,
-                pt,
-                self.mtu,
-                self.ssrc,
-                &mut self.tracks[index].seq,
-                timestamp,
-                &mut packets,
-            )?;
-        }
+            &AVC
+        };
+        let mut packets = Vec::new();
+        push_nals(
+            codec,
+            &sample.data,
+            pt,
+            self.mtu,
+            self.ssrc,
+            &mut self.tracks[index].seq,
+            timestamp,
+            &mut packets,
+        )?;
         Ok(packets)
     }
 
@@ -608,11 +602,67 @@ impl Stage for RtpPacketiserStage {
     }
 }
 
-/// Append one AVC access unit's packets to `packets`: a single-NAL packet
-/// (zero-copy `Bytes::slice` of the sample) or an FU-A fragmentation (RFC
-/// 6184 §5.8) of a NAL larger than `mtu`.
+/// What differs between the NAL packetisations of AVC (RFC 6184) and HEVC
+/// (RFC 7798): the NAL unit header, the leading octets of an FU packet and
+/// the split into fragments.
 #[cfg(feature = "rtp")]
-fn push_video_nals(
+struct NalCodec {
+    nal_header_len: usize,
+    fu_head_len: usize,
+    fragment: fn(&[u8], usize) -> Result<Vec<FuFragment>>,
+}
+
+/// One FU packet's share of a NAL: its leading octets (the first `fu_head_len`
+/// of `head`) and where its body sits in the NAL.
+#[cfg(feature = "rtp")]
+struct FuFragment {
+    head: [u8; rtp_packet::payload::h265::FU_HEADER_LEN],
+    range: core::ops::Range<usize>,
+}
+
+#[cfg(feature = "rtp")]
+const AVC_NAL_HEADER_LEN: usize = 1;
+
+#[cfg(feature = "rtp")]
+const AVC: NalCodec = NalCodec {
+    nal_header_len: AVC_NAL_HEADER_LEN,
+    fu_head_len: h264::FU_A_HEADER_LEN,
+    fragment: |nal, budget| {
+        Ok(h264::fu_a(nal, budget)
+            .map_err(map_rtp_error)?
+            .into_iter()
+            .map(|f| FuFragment {
+                head: [f.indicator, f.header, 0],
+                range: f.range,
+            })
+            .collect())
+    },
+};
+
+#[cfg(feature = "rtp")]
+const HEVC: NalCodec = NalCodec {
+    nal_header_len: rtp_packet::payload::h265::NAL_HEADER_LEN,
+    fu_head_len: rtp_packet::payload::h265::FU_HEADER_LEN,
+    fragment: |nal, budget| {
+        Ok(rtp_packet::payload::h265::fu(nal, budget)
+            .map_err(map_rtp_error)?
+            .into_iter()
+            .map(|f| FuFragment {
+                head: f.head,
+                range: f.range,
+            })
+            .collect())
+    },
+};
+
+/// Append one access unit's packets to `packets`: a single NAL unit packet
+/// (zero-copy `Bytes::slice` of the sample; RFC 6184 §5.6, RFC 7798 §4.4.1)
+/// or the FU fragmentation (RFC 6184 §5.8, RFC 7798 §4.4.3) of a NAL larger
+/// than `mtu`. A NAL shorter than its header is refused: both RFCs carry the
+/// header in the packet.
+#[cfg(feature = "rtp")]
+fn push_nals(
+    codec: &NalCodec,
     sample_data: &Bytes,
     pt: u8,
     mtu: usize,
@@ -622,108 +672,42 @@ fn push_video_nals(
     packets: &mut Vec<RtpPacket>,
 ) -> Result<()> {
     let nals = split_length_prefixed(sample_data)?;
-    if nals.is_empty() {
+    let Some(last_nal) = nals.len().checked_sub(1) else {
         return Ok(());
-    }
-    let last_nal = nals.len() - 1;
+    };
     for (n, nal) in nals.iter().enumerate() {
+        if nal.len() < codec.nal_header_len {
+            return Err(Error::InvalidInput(
+                "cannot packetise a NAL without its header",
+            ));
+        }
         let is_last_nal = n == last_nal;
+        let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
         if nal.len() + RTP_HEADER_LEN <= mtu {
             let header = rtp_header(pt, is_last_nal, seq.next(), timestamp, ssrc);
-            let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
             let payload = sample_data.slice(nal_offset..nal_offset + nal.len());
             packets.push(RtpPacket { header, payload });
-        } else {
-            fragment_fu_a(
-                nal,
-                sample_data,
-                pt,
-                is_last_nal,
-                mtu,
-                seq,
-                timestamp,
-                ssrc,
-                packets,
-            )?;
+            continue;
         }
-    }
-    Ok(())
-}
-
-/// Append one H.265 access unit's packets to `packets`: single NAL unit
-/// packets (RFC 7798 §4.4.1) or FU fragmentation (RFC 7798 §4.4.3) of a NAL
-/// larger than `mtu`.
-#[cfg(feature = "rtp")]
-fn push_h265_nals(
-    sample_data: &Bytes,
-    pt: u8,
-    mtu: usize,
-    ssrc: u32,
-    seq: &mut SeqCounter,
-    timestamp: u32,
-    packets: &mut Vec<RtpPacket>,
-) -> Result<()> {
-    let nals = split_length_prefixed(sample_data)?;
-    if nals.is_empty() {
-        return Ok(());
-    }
-    let last_nal = nals.len() - 1;
-    for (n, nal) in nals.iter().enumerate() {
-        let is_last_nal = n == last_nal;
-        if nal.len() + RTP_HEADER_LEN <= mtu {
-            let header = rtp_header(pt, is_last_nal, seq.next(), timestamp, ssrc);
-            let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
-            let payload = sample_data.slice(nal_offset..nal_offset + nal.len());
-            packets.push(RtpPacket { header, payload });
-        } else {
-            fragment_fu_h265(
-                nal,
-                sample_data,
-                pt,
-                is_last_nal,
-                mtu,
-                seq,
-                timestamp,
-                ssrc,
-                packets,
-            )?;
+        let per_packet = mtu
+            .checked_sub(RTP_HEADER_LEN + codec.fu_head_len)
+            .filter(|&b| b > 0)
+            .ok_or(Error::invalid_config(
+                "mtu",
+                "too small for FU fragmentation",
+            ))?;
+        for fragment in (codec.fragment)(nal, per_packet)? {
+            let marker = fragment.range.end == nal.len() && is_last_nal;
+            let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
+            let mut header = bytes::BytesMut::with_capacity(rtp_hdr.len() + codec.fu_head_len);
+            header.extend_from_slice(&rtp_hdr);
+            header.extend_from_slice(&fragment.head[..codec.fu_head_len]);
+            packets.push(RtpPacket {
+                header: header.freeze(),
+                payload: sample_data
+                    .slice(nal_offset + fragment.range.start..nal_offset + fragment.range.end),
+            });
         }
-    }
-    Ok(())
-}
-
-/// Fragment one H.265 NAL into FU packets (RFC 7798 §4.4.3).
-#[cfg(feature = "rtp")]
-fn fragment_fu_h265(
-    nal: &[u8],
-    sample_data: &Bytes,
-    pt: u8,
-    au_is_last_nal: bool,
-    mtu: usize,
-    seq: &mut SeqCounter,
-    timestamp: u32,
-    ssrc: u32,
-    out: &mut Vec<RtpPacket>,
-) -> Result<()> {
-    let per_packet = mtu
-        .checked_sub(RTP_HEADER_LEN + rtp_packet::payload::h265::FU_HEADER_LEN)
-        .filter(|&b| b > 0)
-        .ok_or(Error::invalid_config(
-            "mtu",
-            "too small for H.265 FU fragmentation",
-        ))?;
-    let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
-    for fragment in rtp_packet::payload::h265::fu(nal, per_packet).map_err(map_rtp_error)? {
-        let range = fragment.range;
-        let marker = range.end == nal.len() && au_is_last_nal;
-        let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
-        let mut header = bytes::BytesMut::with_capacity(rtp_hdr.len() + fragment.head.len());
-        header.extend_from_slice(&rtp_hdr);
-        header.extend_from_slice(&fragment.head);
-        out.push(RtpPacket {
-            header: header.freeze(),
-            payload: sample_data.slice(nal_offset + range.start..nal_offset + range.end),
-        });
     }
     Ok(())
 }
@@ -781,10 +765,19 @@ pub fn packetise_video_sample(
             if stap_a && let Some(packet) = stap_a_packet(config, pt, ssrc, &mut seq, 0)? {
                 packets.push(packet);
             }
-            push_video_nals(&sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
+            push_nals(&AVC, &sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
         }
         CodecConfig::Hevc { .. } => {
-            push_h265_nals(&sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
+            push_nals(
+                &HEVC,
+                &sample.data,
+                pt,
+                mtu,
+                ssrc,
+                &mut seq,
+                0,
+                &mut packets,
+            )?;
         }
         _ => {
             return Err(Error::InvalidInput(
@@ -912,46 +905,6 @@ fn build_stap_a(
         header,
         payload: Bytes::from(stap),
     })
-}
-
-/// Fragment one large NAL into FU-A packets (RFC 6184 §5.8). Each fragment's
-/// payload is a zero-copy [`Bytes::slice`] of the sample data.
-#[cfg(feature = "rtp")]
-fn fragment_fu_a(
-    nal: &[u8],
-    sample_data: &Bytes,
-    pt: u8,
-    au_is_last_nal: bool,
-    mtu: usize,
-    seq: &mut SeqCounter,
-    timestamp: u32,
-    ssrc: u32,
-    out: &mut Vec<RtpPacket>,
-) -> Result<()> {
-    if nal.is_empty() {
-        return Err(Error::InvalidInput("cannot FU-A fragment an empty NAL"));
-    }
-    let per_packet = mtu
-        .checked_sub(RTP_HEADER_LEN + h264::FU_A_HEADER_LEN)
-        .filter(|&b| b > 0)
-        .ok_or(Error::invalid_config(
-            "mtu",
-            "too small for FU-A fragmentation",
-        ))?;
-    let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
-    for fragment in h264::fu_a(nal, per_packet).map_err(map_rtp_error)? {
-        let marker = fragment.last && au_is_last_nal;
-        let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
-        let mut header = bytes::BytesMut::with_capacity(rtp_hdr.len() + h264::FU_A_HEADER_LEN);
-        header.extend_from_slice(&rtp_hdr);
-        header.extend_from_slice(&[fragment.indicator, fragment.header]);
-        out.push(RtpPacket {
-            header: header.freeze(),
-            payload: sample_data
-                .slice(nal_offset + fragment.range.start..nal_offset + fragment.range.end),
-        });
-    }
-    Ok(())
 }
 
 /// Extract the AudioSpecificConfig bytes from an `esds` box.
@@ -2267,15 +2220,41 @@ mod tests {
         }
     }
 
+    fn length_prefixed(nal: &[u8]) -> Bytes {
+        let mut data = u32::try_from(nal.len()).unwrap().to_be_bytes().to_vec();
+        data.extend_from_slice(nal);
+        Bytes::from(data)
+    }
+
+    #[test]
+    fn a_nal_without_its_header_is_refused_for_both_codecs() {
+        for (codec, short) in [(&AVC, &[][..]), (&HEVC, &[0x40][..]), (&HEVC, &[][..])] {
+            let mut out = Vec::new();
+            let result = push_nals(
+                codec,
+                &length_prefixed(short),
+                96,
+                1200,
+                0,
+                &mut SeqCounter::new(0),
+                0,
+                &mut out,
+            );
+            assert!(
+                matches!(result, Err(Error::InvalidInput(_))) && out.is_empty(),
+                "{short:?}: {result:?}"
+            );
+        }
+    }
+
     #[test]
     fn fu_a_fills_the_payload_budget_and_rejects_an_empty_one() {
         let mut raw = alloc::vec![0x65u8];
         raw.extend((0..499u16).map(|i| i as u8));
-        let data = Bytes::from(raw);
-        let nal = &data[..];
+        let data = length_prefixed(&raw);
         let mut out = Vec::new();
         let mut seq = SeqCounter::new(0);
-        fragment_fu_a(nal, &data, 96, true, 100, &mut seq, 0, 0, &mut out).expect("FU-A");
+        push_nals(&AVC, &data, 96, 100, 0, &mut seq, 0, &mut out).expect("FU-A");
         let sizes: Vec<usize> = out.iter().map(|p| p.payload.len()).collect();
         assert_eq!(
             sizes,
@@ -2291,10 +2270,10 @@ mod tests {
         assert_eq!(out[0].header.len() + out[0].payload.len(), 100);
 
         let mut out = Vec::new();
-        match fragment_fu_a(nal, &data, 96, true, 14, &mut seq, 0, 0, &mut out) {
+        match push_nals(&AVC, &data, 96, 14, 0, &mut seq, 0, &mut out) {
             Err(Error::InvalidConfig { field, rule, .. }) => {
                 assert_eq!(field, "mtu");
-                assert_eq!(rule, "too small for FU-A fragmentation");
+                assert_eq!(rule, "too small for FU fragmentation");
             }
             other => panic!("expected the MTU rejection, got {other:?}"),
         }
