@@ -328,7 +328,8 @@ pub const TABLE: &[Crate] = &[
         // status class and the span it selects), not a wire field.
         // `HttpDateError` and `InterfaceError`: `thiserror` errors whose
         // `#[error]` text carries the offending input; `name()` is the reason
-        // without it.
+        // without it. `Step` and `DriverError`: the driver's outcomes and
+        // errors, not wire fields.
         skip: &[
             "HttpDateError",
             "MulticastInterface",
@@ -338,6 +339,8 @@ pub const TABLE: &[Crate] = &[
             "RangeStatus",
             "Selection",
             "InterfaceError",
+            "Step",
+            "DriverError",
         ],
         expected: None,
         min_enums: None,

@@ -19,6 +19,7 @@ mod ertmp_live;
 mod ffmpeg_publish;
 mod flv_tags;
 mod golden_wire;
+mod hangup_tags;
 mod io_timeouts;
 mod limits;
 mod media_bytes;

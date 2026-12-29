@@ -105,25 +105,19 @@ fn a_playing_client_engine_receives_media_for_five_minutes() {
     let (s0s1s2, consumed, _done) = server_handshake.read(&out).expect("server handshake");
     assert_eq!(consumed, out.len());
     out.clear();
-    client.on_data(&s0s1s2, start).unwrap();
+    client.on_data(&s0s1s2, start);
     drain(&mut client, start, &mut out, &mut events);
     assert!(!out.is_empty(), "C2 and connect");
     out.clear();
 
     // connect -> createStream -> play.
-    client
-        .on_data(&command_bytes(&connect_result(1.0), 0), start)
-        .unwrap();
+    client.on_data(&command_bytes(&connect_result(1.0), 0), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
-    client
-        .on_data(&command_bytes(&create_stream_result(2.0, 1.0), 0), start)
-        .unwrap();
+    client.on_data(&command_bytes(&create_stream_result(2.0, 1.0), 0), start);
     drain(&mut client, start, &mut out, &mut events);
     out.clear();
-    client
-        .on_data(&command_bytes(&play_start(), 1), start)
-        .unwrap();
+    client.on_data(&command_bytes(&play_start(), 1), start);
     drain(&mut client, start, &mut out, &mut events);
     assert!(
         events.iter().any(|event| matches!(
@@ -139,9 +133,7 @@ fn a_playing_client_engine_receives_media_for_five_minutes() {
     for second in 1..=300u32 {
         let now = at(u64::from(second) * 1_000);
         let payload = [0xAF, 0x01, (second & 0xFF) as u8, 0x22];
-        client
-            .on_data(&audio_bytes(second * 1_000, &payload), now)
-            .unwrap();
+        client.on_data(&audio_bytes(second * 1_000, &payload), now);
         events.clear();
         drain(&mut client, now, &mut out, &mut events);
         for event in &events {
@@ -204,7 +196,7 @@ fn a_server_engine_ingests_media_for_five_minutes() {
     server.on_connected(start).unwrap();
 
     let step = |server: &mut Server, from_client: &[u8], now: Instant| -> (Vec<u8>, usize) {
-        server.on_data(from_client, now).unwrap();
+        server.on_data(from_client, now);
         let mut out = Vec::new();
         let mut events = Vec::new();
         drain(server, now, &mut out, &mut events);

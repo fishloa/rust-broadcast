@@ -145,6 +145,8 @@ pub mod backoff;
 pub mod canonical;
 pub mod connection;
 pub mod content_range;
+#[cfg(feature = "driver")]
+pub mod driver;
 pub mod failures;
 #[cfg(feature = "http-date")]
 pub mod http_date;

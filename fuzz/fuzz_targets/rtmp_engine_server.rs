@@ -89,18 +89,13 @@ impl Run {
     fn feed(&mut self, data: &[u8], now: Instant) {
         for piece in data.chunks(self.piece) {
             if self.ended || self.closed {
-                let r = self.server.on_data(piece, now);
-                if self.closed || self.host_closed {
-                    assert!(r.is_err(), "on_data after Close was Ok");
-                } else {
-                    assert!(r.is_ok(), "on_data after the end was Err: {r:?}");
-                }
+                self.server.on_data(piece, now);
+                assert!(self.drain().is_empty(), "input after the end told something");
                 continue;
             }
             let outcome = self.mirror.handle_data(piece);
-            let r = self.server.on_data(piece, now);
+            self.server.on_data(piece, now);
             let events = self.drain();
-            assert!(r.is_ok(), "on_data: {r:?}");
             let engine_session: Vec<&SessionServerEvent> = events
                 .iter()
                 .filter_map(|event| match event {

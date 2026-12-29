@@ -38,7 +38,7 @@ default = []
 # Derive serde on the public wire/event types.
 serde = ["dep:serde", "broadcast-net/serde", "broadcast-core/serde"]
 # Real-socket server IO over the sans-IO core (pulls tokio).
-tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:bytes", "target"]
+tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:bytes", "target", "broadcast-net/driver"]
 # `target::RtmpTarget`: the `rtmp[s]://` URL grammar (no sockets).
 target = ["dep:url", "dep:percent-encoding"]
 

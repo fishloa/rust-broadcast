@@ -29,12 +29,15 @@ impl ServerFraming {
     pub fn feed(&mut self, bytes: &[u8]) -> Result<usize, crate::Error> {
         self.buffer.extend_from_slice(bytes);
         let mut frames = 0;
+        let mut payload = 0usize;
         while let Some(frame) = self.codec.decode(&mut self.buffer)? {
-            frames += usize::from(matches!(
-                frame,
-                ServerFrame::Request(_) | ServerFrame::Media { .. }
-            ));
+            frames += 1;
+            payload += match frame {
+                ServerFrame::Request(bytes) => bytes.len(),
+                ServerFrame::Media { channel, data } => usize::from(channel) + data.len(),
+            };
         }
+        let _ = std::hint::black_box(payload);
         Ok(frames)
     }
 

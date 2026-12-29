@@ -62,7 +62,7 @@ test-seams = ["tokio"]
 # Derive serde on the public wire/event types.
 serde = ["dep:serde", "bytes/serde"]
 # Real-socket client + server IO over the sans-IO core (pulls tokio).
-tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:buffering-runtime"]
+tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:buffering-runtime", "broadcast-net/driver"]
 # `rtsps://` (RTSP over TLS) on top of the tokio adapter.
 tls   = ["tokio", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
@@ -94,6 +94,10 @@ required-features = ["rtsp2"]
 [[example]]
 name = "v2_router"
 required-features = ["rtsp2"]
+
+[[example]]
+name = "v2_driver"
+required-features = ["rtsp2", "tokio"]
 
 [[example]]
 name = "tcp_play"

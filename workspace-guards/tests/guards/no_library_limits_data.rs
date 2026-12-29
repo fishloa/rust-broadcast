@@ -50,6 +50,7 @@ pub const EXEMPT: &[Exemption] = &[
     ),
 ];
 
+const ADAPTER_ENGINE_PRESET: &str = "the tokio adapter's driver and engine preset: every bound the caller sees (Timeouts: connect, handshake, read_idle, write) is the caller's, and the preset's own defaults (the driver's 64 KiB read buffer, the engine's queue bound) are constants the same on every profile; the choice stays inside the crate and reaches no public signature";
 const WIRE_FIELD: &str =
     "wire-format field maximum or counted range fixed by the format's syntax, not a policy limit";
 const SPEC_MODEL_NEW: &str = "spec model: every argument is a field the format codes, so the constructor changes only with the specification";
@@ -539,6 +540,11 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
+                "src/io.rs",
+                "const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;",
+                ADAPTER_ENGINE_PRESET,
+            ),
+            (
                 "src/client.rs",
                 "session_timeout: Option<u64>,",
                 PROTOCOL_VALUE,
@@ -559,6 +565,11 @@ pub const TABLE: &[Crate] = &[
         name: "rtmp-runtime",
         app_paths: &[],
         allow: &[
+            (
+                "src/io.rs",
+                "const PROFILE: Profile = Profile::Server;",
+                ADAPTER_ENGINE_PRESET,
+            ),
             (
                 "src/flv/enhanced.rs",
                 "pub fn new(channel_count: u8, order: ChannelOrder) -> Self {",

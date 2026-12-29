@@ -1,13 +1,13 @@
 //! Async real-socket IO adapter over the sans-IO engine — RFC 2326 transport.
 //!
-//! The sans-IO [`ClientSession`] / [`ServerSession`] engines never touch a
+//! The sans-IO [`ClientSession`] / [`crate::server::ServerSession`] engines never touch a
 //! socket: they turn method calls into request/response *bytes* and consume
 //! inbound *bytes* into typed events. This module is the thin layer that
 //! actually moves those bytes over a [`tokio`] socket — it owns the stream,
 //! writes what the session produces, reads the peer's reply (buffering partial
 //! reads until a full RTSP message or interleaved `$`-frame parses, per §10.12),
 //! feeds it back through [`ClientSession::handle_data`] /
-//! [`ServerSession::handle_request`], and returns the resulting events. The
+//! [`crate::server::ServerSession::handle_request`], and returns the resulting events. The
 //! engine stays pure; the adapter is pure plumbing.
 //!
 //! Both the client and server are generic over the stream type
@@ -26,20 +26,21 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use futures_util::{FutureExt, SinkExt, StreamExt};
+use futures_util::FutureExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::PlaySession;
 use broadcast_core::stage;
+use broadcast_net::connection::Connection as _;
+use broadcast_net::driver::Step;
 use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
-use tokio_util::codec::{Framed, FramedParts};
 
 use crate::client::{ClientEvent, ClientSession};
-use crate::codec::{ClientCodec, ServerCodec, ServerFrame, bounded};
+use crate::codec::bounded;
 use crate::config::RtspClientIoConfig;
 use crate::error::{Error, IoContext, Result};
-use crate::server::{ServerEvent, ServerSession};
+use crate::server::ServerEvent;
 use crate::server_config::RtspServerConfig;
 use crate::transport::{Transport, TransportSpec};
 use crate::{Method, StatusCode};
@@ -50,20 +51,6 @@ use crate::{Method, StatusCode};
 /// itself carries no wall-clock meaning.)
 static NOW_EPOCH: std::sync::LazyLock<tokio::time::Instant> =
     std::sync::LazyLock::new(tokio::time::Instant::now);
-
-/// The current time in whole microseconds on this adapter's monotonic clock —
-/// the caller-supplied `now_us` the sans-IO session's keepalive schedule is
-/// driven with, on the same [`NOW_EPOCH`] as [`deadline_instant`].
-fn now_us() -> u64 {
-    u64::try_from(NOW_EPOCH.elapsed().as_micros()).unwrap_or(u64::MAX)
-}
-
-/// The tokio timer instant for a session deadline read back from
-/// [`now_us`], so the adapter's own `sleep_until` waits exactly as long as the
-/// session says.
-fn deadline_instant(due_us: u64) -> tokio::time::Instant {
-    *NOW_EPOCH + Duration::from_micros(due_us)
-}
 
 /// The adapter's monotonic clock as a [`stage::Instant`] (nanoseconds since
 /// `NOW_EPOCH`, the same base the tokio [`sleep_until`](tokio::time::sleep_until)
@@ -97,42 +84,115 @@ pub(crate) fn io_err(context: IoContext, source: std::io::Error) -> Error {
     Error::Io { context, source }
 }
 
+/// The engine's report for input that ended inside a message: the old adapter gave that as
+/// `Error::Io` with `UnexpectedEof` (a peer that closed mid-frame).
+fn is_cut_off(damage: &broadcast_core::damage::Damage) -> bool {
+    damage.kind() == broadcast_core::damage::DamageKind::InputTruncated
+        && damage.what() == "RTSP message"
+}
+
 // ===========================================================================
 // Client
 // ===========================================================================
 
-/// An async RTSP client that owns a socket and drives a [`ClientSession`].
+const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;
+
+/// The engine's `Timings` and `Bounds` for the adapter: the adapter keeps its own read-idle and
+/// handshake bounds (the engine's `Timings` are off), and the engine's session keepalive and
+/// session timeout run from its session. The queue bound is the engine's preset.
+fn engine_timings(timeouts: &Timeouts) -> crate::v1::Timings {
+    crate::v1::Timings::for_profile(PROFILE)
+        .with_idle(timeouts.read_idle)
+        .with_handshake(timeouts.handshake)
+        .with_session_timeout(Duration::ZERO)
+}
+
+fn engine_bounds() -> crate::v1::Bounds {
+    crate::v1::Bounds::for_profile(PROFILE)
+}
+
+/// The adapter's error for a driver fault: a stalled write is `Timeout { what: "write" }`, an io
+/// error is `Io` of the context it happened in.
+fn driver_fault(fault: broadcast_net::driver::DriverError, context: IoContext) -> Error {
+    match fault {
+        broadcast_net::driver::DriverError::Io(source) => io_err(context, source),
+        _ => Error::Timeout { what: "write" },
+    }
+}
+
+/// The adapter's error for the engine's reason of an end: `None` for a clean close or a
+/// damage report. A handshake timeout reads as a read timeout, as the adapter always called it.
+fn disconnect_error(reason: crate::v1::Disconnect) -> Option<Error> {
+    match reason {
+        crate::v1::Disconnect::Closed | crate::v1::Disconnect::Damage(_) => None,
+        crate::v1::Disconnect::Protocol(error) => Some(error),
+        crate::v1::Disconnect::Timeout { what: "handshake" } => {
+            Some(Error::Timeout { what: "read" })
+        }
+        crate::v1::Disconnect::Timeout { what } => Some(Error::Timeout { what }),
+        crate::v1::Disconnect::SessionTimeout => Some(io_err(
+            IoContext::Read,
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the server's RTSP session timed out",
+            ),
+        )),
+    }
+}
+
+/// The adapter's error for a command the engine refused.
+fn engine_error(
+    method: Method,
+    state: crate::SessionState,
+    error: crate::v1::EngineError,
+) -> Error {
+    match error {
+        crate::v1::EngineError::Session(error) => error,
+        crate::v1::EngineError::NotAllowed { .. } => Error::MethodNotValidInState { method, state },
+        crate::v1::EngineError::QueueFull { .. } => io_err(
+            IoContext::Socket,
+            std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "the engine's write queue is full: poll it",
+            ),
+        ),
+    }
+}
+
+/// An async RTSP client that owns a socket and drives the RTSP 1.0 client engine
+/// ([`crate::v1::Client`]) through [`broadcast_net::driver::Driver`].
 ///
 /// Each request method (`options`/`describe`/`setup`/`play`/`pause`/`teardown`)
-/// writes the request bytes the session produces, reads the response off the
-/// socket, feeds it through the sans-IO engine, and returns the resulting
-/// [`ClientEvent`]s. A Digest `401` is answered transparently: when the engine
-/// emits [`ClientEvent::AuthRetry`], the adapter writes the retried request and
-/// reads its response before returning, so the caller only sees the final
-/// [`ClientEvent::Response`].
+/// queues the request the engine builds, drives the connection, and returns the
+/// [`ClientEvent::Response`] for it. A Digest `401` is answered transparently:
+/// the engine queues the retried request and the adapter waits for its answer,
+/// so the caller only sees the final [`ClientEvent::Response`].
 ///
 /// Interleaved media (`$`-framed RTP/RTCP, §10.12) is pulled with
 /// [`recv_interleaved`](Self::recv_interleaved).
+///
+/// End the session with [`teardown`](Self::teardown): after the answer it ends the connection
+/// gracefully, reading what the server still sends until it closes. Dropping the client without
+/// it may lose the last media: the kernel resets a socket dropped with unread bytes.
 #[derive(Debug)]
 pub struct AsyncRtspClient<S> {
-    framed: Framed<S, ClientCodec>,
+    driver: broadcast_net::driver::Driver<S, crate::v1::Client>,
     /// Media events surfaced while awaiting a response (e.g. interleaved frames
     /// arriving between control messages), buffered for `recv_interleaved`.
     pending_media: VecDeque<ClientEvent>,
-    deferred_error: Option<Error>,
+    /// The engine's events no call has consumed yet: a response an exchange that was cancelled
+    /// left here, or a refused keep-alive the pusher's drain has to see.
+    pending_events: VecDeque<crate::v1::ClientEvent>,
     timeouts: Timeouts,
     limits: crate::limits::RtspLimits,
-    /// The one deadline covering a whole inbound read: reset only when a
-    /// frame is decoded, so a keepalive wake in
-    /// [`recv_interleaved`](Self::recv_interleaved) cannot restart
-    /// [`Timeouts::read_idle`] and leave a silent server undetected. `None`
-    /// means the interval does not fit the clock, so no deadline exists and
-    /// the read has no timer (it never fires).
-    idle_deadline: Option<tokio::time::Instant>,
-    /// A paced packet was fed into the write buffer and taken from its pacer,
-    /// but the flush that sends it has not completed (it was cancelled): the
-    /// next pump flushes it first and never feeds it again.
+    /// A paced packet was queued with the engine and taken from its pacer, but the flush that
+    /// sends it has not completed (it was cancelled): the next pump flushes it first and never
+    /// feeds it again.
     paced_unflushed: bool,
+    /// The connection ended; the engine's reason, for the calls after.
+    ended: Option<crate::v1::Disconnect>,
+    /// A decode error the pusher's drain saw and held back for the next read.
+    deferred_error: Option<Error>,
 }
 
 impl AsyncRtspClient<TcpStream> {
@@ -175,17 +235,32 @@ where
         std::sync::LazyLock::force(&NOW_EPOCH);
         let timeouts = config.timeouts;
         let limits = config.session.limits();
-        let mut parts = FramedParts::new::<Vec<u8>>(stream, ClientCodec::new(config.session));
-        parts.read_buf.extend_from_slice(received);
-        AsyncRtspClient {
-            framed: Framed::from_parts(parts),
+        let mut engine = crate::v1::Client::from_session(
+            config.session,
+            engine_timings(&timeouts),
+            engine_bounds(),
+        );
+        let _ = engine.on_connected(stage::Instant::ZERO);
+        if !received.is_empty() {
+            engine.on_data(received, stage::Instant::ZERO);
+        }
+        let mut client = AsyncRtspClient {
+            driver: broadcast_net::driver::Driver::new(
+                stream,
+                engine,
+                broadcast_net::driver::DriverConfig::for_profile(PROFILE)
+                    .with_write(timeouts.write),
+            ),
             pending_media: VecDeque::new(),
-            deferred_error: None,
+            pending_events: VecDeque::new(),
             timeouts,
             limits,
-            idle_deadline: tokio::time::Instant::now().checked_add(timeouts.read_idle),
             paced_unflushed: false,
-        }
+            ended: None,
+            deferred_error: None,
+        };
+        client.absorb_engine_events();
+        client
     }
 
     /// The timeouts this adapter applies.
@@ -195,143 +270,306 @@ where
 
     /// The current session state.
     pub fn state(&self) -> crate::SessionState {
-        self.framed.codec().session.state()
+        self.driver.engine().state()
     }
 
     /// The negotiated session id, once a SETUP response has been processed.
     pub fn session_id(&self) -> Option<crate::SessionId> {
-        self.framed.codec().session.session_id()
+        self.driver.engine().session_id()
     }
 
     /// Borrows the underlying sans-IO session (read-only inspection).
     pub fn session(&self) -> &ClientSession {
-        &self.framed.codec().session
+        self.driver.engine().session()
     }
 
-    async fn write(&mut self, bytes: Vec<u8>) -> Result<()> {
-        bounded(self.timeouts.write, "write", self.framed.send(bytes)).await?;
-        self.framed
-            .codec_mut()
-            .session
-            .mark_activity(stage::Instant::from_micros(now_us()));
-        Ok(())
+    fn now(&self) -> stage::Instant {
+        self.driver.now()
     }
 
-    /// The next decoded event; `Ok(None)` = clean EOF. One deadline covers the
-    /// WHOLE read and is only pushed back when a frame is decoded (see
-    /// [`Timeouts::read_idle`]), so cancel-and-retry callers that wake for an
-    /// unrelated timer do not extend it.
-    async fn next_event(&mut self) -> Result<Option<ClientEvent>> {
-        self.next_event_by(self.idle_deadline).await
-    }
-
-    /// Writes the answer of a [`ClientEvent::ServerRequest`]. It is no request
-    /// of this client, so it does not count as keepalive activity.
-    async fn answer(&mut self, event: &ClientEvent) -> Result<()> {
-        let ClientEvent::ServerRequest { response, .. } = event else {
-            return Ok(());
-        };
-        bounded(
-            self.timeouts.write,
-            "write",
-            self.framed.send(response.clone()),
-        )
-        .await
-    }
-
-    async fn next_event_by(
-        &mut self,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<Option<ClientEvent>> {
-        // Inbound events (media, responses) deliberately do NOT count as keepalive
-        // activity: the server's session timeout is refreshed by RTSP *requests*
-        // (RFC 2326 §12.37), so a busy interleaved stream must not postpone the
-        // keepalive.
-        if let Some(e) = self.deferred_error.take() {
-            return Err(e);
+    /// Media and damage wait in `pending_media`, bounded by
+    /// [`RtspLimits::max_pending_media_frames`](crate::RtspLimits::max_pending_media_frames).
+    fn push_media(&mut self, event: ClientEvent) {
+        if self.pending_media.len() >= self.limits.max_pending_media_frames {
+            self.pending_media.pop_front();
         }
-        let read = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, self.framed.next()).await,
-            None => Ok(self.framed.next().await),
-        };
-        match read {
-            Err(_) => Err(Error::Timeout { what: "read" }),
-            Ok(None) => Ok(None),
-            Ok(Some(r)) => {
-                self.idle_deadline =
-                    tokio::time::Instant::now().checked_add(self.timeouts.read_idle);
-                let event = r?;
-                self.answer(&event).await?;
-                Ok(Some(event))
+        self.pending_media.push_back(event);
+    }
+
+    /// Drives the driver until everything the engine queued is written, bounded by
+    /// `timeouts.write`; reads what the peer sends meanwhile. Returns `Ok(false)` when the
+    /// connection ended (its events are absorbed).
+    async fn flush_queued(&mut self) -> Result<bool> {
+        let deadline = tokio::time::Instant::now() + self.timeouts.write;
+        loop {
+            if self.driver.queued() == 0 && self.driver.engine().queued() == 0 {
+                self.absorb_engine_events();
+                return Ok(self.ended.is_none());
+            }
+            match tokio::time::timeout_at(deadline, self.driver.flush()).await {
+                Err(_) => return Err(Error::Timeout { what: "write" }),
+                Ok(Err(fault)) => return Err(driver_fault(fault, IoContext::Socket)),
+                Ok(Ok(closed)) => {
+                    self.absorb_engine_events();
+                    if closed {
+                        return Ok(self.ended.is_none());
+                    }
+                }
             }
         }
     }
 
+    /// Drains the engine's events into the adapter: media into `pending_media` (bounded), a
+    /// protocol event into `pending_events`, the end of the connection into `ended`.
+    fn absorb_engine_events(&mut self) {
+        while let Some(event) = self.driver.engine_mut().next_event() {
+            match event {
+                crate::v1::ClientEvent::Media { channel, data } => {
+                    self.push_media(ClientEvent::MediaData { channel, data });
+                }
+                crate::v1::ClientEvent::Damage(damage) => {
+                    self.push_media(ClientEvent::Damage(damage));
+                }
+                crate::v1::ClientEvent::Disconnected(disconnect) => {
+                    self.ended = Some(disconnect);
+                }
+                crate::v1::ClientEvent::ServerRequest { .. } => {}
+                other => self.pending_events.push_back(other),
+            }
+        }
+    }
+
+    /// Runs one command of the engine and returns the [`crate::v1::RequestId`] it gives the
+    /// request: counted from 0, one a request.
+    fn issue(
+        &mut self,
+        method: Method,
+        build: impl FnOnce(
+            &mut crate::v1::Client,
+            stage::Instant,
+        ) -> std::result::Result<crate::v1::RequestId, crate::v1::EngineError>,
+    ) -> Result<crate::v1::RequestId> {
+        let now = self.now();
+        build(self.driver.engine_mut(), now).map_err(|error| self.engine_error(method, error))
+    }
+
+    fn engine_error(&self, method: Method, error: crate::v1::EngineError) -> Error {
+        engine_error(method, self.state(), error)
+    }
+
+    /// The next protocol event the engine gave: a response to a request of the host, or a
+    /// keep-alive it refused. `None` when the connection ended cleanly or media is ready in
+    /// `pending_media`; a timeout is `Error::Timeout { what: "read" }`.
+    async fn next_event_waited(
+        &mut self,
+        stop_on_media: bool,
+    ) -> Result<Option<crate::v1::ClientEvent>> {
+        if let Some(error) = self.deferred_error.take() {
+            return Err(error);
+        }
+        loop {
+            if let Some(event) = self.pending_events.pop_front() {
+                return Ok(Some(event));
+            }
+            if self.ended.is_some() {
+                return self.ended_outcome_now();
+            }
+            if stop_on_media && !self.pending_media.is_empty() {
+                return Ok(None);
+            }
+            match self.driver.step().await {
+                Ok(_) => {
+                    self.absorb_engine_events();
+                    if self.driver.engine().queued() > 0 || self.driver.queued() > 0 {
+                        self.flush_queued().await?;
+                    }
+                    if stop_on_media && !self.pending_media.is_empty() {
+                        return Ok(None);
+                    }
+                }
+                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
+            }
+        }
+    }
+
+    fn ended_outcome_now(&mut self) -> Result<Option<crate::v1::ClientEvent>> {
+        match self.ended.take() {
+            Some(reason) => self.ended_outcome(reason),
+            None => Ok(None),
+        }
+    }
+
+    /// Sends one request through the engine and waits for its answer, whatever else the server
+    /// sends meanwhile (a `401` retry keeps the request id, and the engine re-sends the retried
+    /// request itself).
+    ///
+    /// The wait for the answer is the engine's `idle` timer ([`Timeouts::read_idle`]): time
+    /// without a complete message or frame while the answer is owed, so a stray frame does not
+    /// hold it. A stray response (a duplicate, or one for a request a previous, abandoned call
+    /// sent) is dropped. Media and damage go to `pending_media`.
+    async fn exchange(&mut self, id: crate::v1::RequestId) -> Result<ClientEvent> {
+        if !self.flush_queued().await? {
+            return Err(self.no_answer_error());
+        }
+        loop {
+            let Some(event) = self.next_event_waited(false).await? else {
+                return Err(self.no_answer_error());
+            };
+            match event {
+                crate::v1::ClientEvent::Response {
+                    request,
+                    cseq,
+                    method,
+                    status,
+                    body,
+                } if request == id => {
+                    return Ok(ClientEvent::Response {
+                        cseq,
+                        method,
+                        status,
+                        body,
+                    });
+                }
+                crate::v1::ClientEvent::Response { .. }
+                | crate::v1::ClientEvent::KeepAliveRefused { .. }
+                | crate::v1::ClientEvent::ServerRequest { .. }
+                | crate::v1::ClientEvent::Media { .. }
+                | crate::v1::ClientEvent::Damage(_)
+                | crate::v1::ClientEvent::Disconnected(_) => {}
+            }
+        }
+    }
+
+    /// What the end of the connection is to a read.
+    fn ended_outcome(
+        &mut self,
+        reason: crate::v1::Disconnect,
+    ) -> Result<Option<crate::v1::ClientEvent>> {
+        match disconnect_error(reason) {
+            Some(error) => Err(error),
+            None => Ok(None),
+        }
+    }
+
+    /// The error of a send on a connection that ended, from the reason it ended for. The reason
+    /// stays in `ended` for a read to report.
+    fn send_ended_error(&self) -> Error {
+        match self.ended.as_ref() {
+            Some(crate::v1::Disconnect::Timeout { what }) => Error::Timeout { what },
+            Some(crate::v1::Disconnect::SessionTimeout) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the server's RTSP session timed out",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Protocol(_)) => io_err(
+                IoContext::Read,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the connection ended on a protocol error",
+                ),
+            ),
+            Some(crate::v1::Disconnect::Closed | crate::v1::Disconnect::Damage(_)) | None => {
+                io_err(
+                    IoContext::Socket,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed connection",
+                    ),
+                )
+            }
+        }
+    }
+
+    /// The error a request with no answer on a connection that closed is: the peer closed
+    /// before answering (or the engine's own reason).
+    fn no_answer_error(&mut self) -> Error {
+        self.ended
+            .take()
+            .and_then(disconnect_error)
+            .unwrap_or_else(|| {
+                io_err(
+                    IoContext::Read,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed connection before response",
+                    ),
+                )
+            })
+    }
+
     /// Sends `OPTIONS` and awaits the response.
     pub async fn options(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.options(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Options, |engine, now| engine.options(uri, now))?;
+        self.exchange(id).await
     }
 
     /// Sends `DESCRIBE` (with `Accept: application/sdp`) and awaits the response.
     pub async fn describe(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.describe(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Describe, |engine, now| engine.describe(uri, now))?;
+        self.exchange(id).await
     }
 
     /// Sends `SETUP` carrying `transport` and awaits the response.
     pub async fn setup(&mut self, uri: &str, transport: &Transport) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.setup(uri, transport)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Setup, |engine, now| {
+            engine.setup(uri, transport, now)
+        })?;
+        self.exchange(id).await
     }
 
     /// Sends `PLAY` and awaits the response.
     pub async fn play(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.play(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Play, |engine, now| engine.play(uri, now))?;
+        self.exchange(id).await
     }
 
     /// Sends `PAUSE` and awaits the response.
     pub async fn pause(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.pause(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Pause, |engine, now| engine.pause(uri, now))?;
+        self.exchange(id).await
     }
 
-    /// Sends `TEARDOWN` and awaits the response.
+    /// Sends `TEARDOWN` and awaits the response, then ends the connection gracefully: the
+    /// write side is shut, and what the server still sends is read and thrown away until it
+    /// closes, all within [`Timeouts::write`]. Dropping the client without this may lose the
+    /// last media: the kernel resets a socket dropped with unread bytes.
     pub async fn teardown(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.teardown(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Teardown, |engine, now| engine.teardown(uri, now))?;
+        let event = self.exchange(id).await?;
+        // The session is torn down once the server answered: a failure of the close that follows
+        // changes nothing for the caller.
+        let _ =
+            broadcast_net::driver::close_gracefully(self.driver.stream_mut(), self.timeouts.write)
+                .await;
+        Ok(event)
     }
 
     /// Sends `GET_PARAMETER` (empty body = liveness ping) and awaits the response.
     pub async fn get_parameter(&mut self, uri: &str, body: &[u8]) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.get_parameter(uri, body)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::GetParameter, |engine, now| {
+            engine.get_parameter(uri, body, now)
+        })?;
+        self.exchange(id).await
     }
 
     /// Sends `ANNOUNCE` carrying `sdp` and awaits the response (RFC 2326
     /// §10.3) — the first request of an RTSP push (`ANNOUNCE` -> `SETUP` ->
     /// [`record`](Self::record)).
     pub async fn announce(&mut self, uri: &str, sdp: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.announce(uri, sdp)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Announce, |engine, now| {
+            engine.announce(uri, sdp, now)
+        })?;
+        self.exchange(id).await
     }
 
     /// Sends `RECORD` and awaits the response (RFC 2326 §10.11) — starts the
     /// media push negotiated by a preceding [`announce`](Self::announce) +
     /// [`setup`](Self::setup).
     pub async fn record(&mut self, uri: &str) -> Result<ClientEvent> {
-        let cseq = self.framed.codec().session.peek_next_cseq();
-        let bytes = self.framed.codec_mut().session.record(uri)?;
-        self.exchange(cseq, bytes).await
+        let id = self.issue(Method::Record, |engine, now| engine.record(uri, now))?;
+        self.exchange(id).await
     }
 
     /// Publishes a stream in one call: `ANNOUNCE` carrying `sdp` (RFC 2326
@@ -416,7 +654,7 @@ where
             .map_err(|e| Error::InvalidSdp(crate::error::SdpParseError::Utf8(e.to_string())))?;
         let mut plan = crate::PlayPlan::from_describe_limited(
             &clean,
-            self.framed.codec_mut().session.content_base(),
+            self.session().content_base(),
             None,
             &sdp,
             first_channel,
@@ -424,8 +662,6 @@ where
             self.limits.max_sdp_bytes,
         )?;
 
-        // A section whose SETUP the server refuses is dropped and the rest
-        // still play; the session ends only when nothing is left.
         let mut refused: Option<StatusCode> = None;
         let mut index = 0usize;
         while index < plan.setups().len() {
@@ -435,7 +671,11 @@ where
             let (control, transport) = (setup.control.clone(), setup.transport.clone());
             match self.setup(&control, &transport).await? {
                 crate::client::ClientEvent::Response { status, .. } if status.is_success() => {
-                    let negotiated = self.framed.codec_mut().session.take_negotiated_transport();
+                    let negotiated = self
+                        .driver
+                        .engine_mut()
+                        .session_mut()
+                        .take_negotiated_transport();
                     plan.accept_setup(index, negotiated.as_ref())?;
                     index = index.saturating_add(1);
                 }
@@ -482,15 +722,23 @@ where
     /// method still refreshes its session and does not let the peer's
     /// responses/notifications fill the socket buffer (RFC 2326 §12.37).
     ///
-    /// **A `Timeout`/cancelled write leaves a partial `$` frame in the codec's
-    /// write buffer and the connection is dead** — an interleaved frame cannot
-    /// be resynchronised mid-flight, so the caller must reconnect rather than
-    /// retry. Bytes already read stay buffered.
+    /// **A `Timeout`/cancelled write leaves a partial `$` frame and the connection is dead** —
+    /// an interleaved frame cannot be resynchronised mid-flight, so the caller must reconnect
+    /// rather than retry.
     pub async fn send_interleaved(&mut self, channel: u8, payload: &[u8]) -> Result<()> {
         self.poll_keepalive().await?;
         self.drain_inbound().await?;
-        let bytes = crate::interleaved::InterleavedFrame::slice_to_bytes(channel, payload)?;
-        bounded(self.timeouts.write, "write", self.framed.send(bytes)).await
+        if self.ended.is_some() {
+            return Err(self.send_ended_error());
+        }
+        self.driver
+            .engine_mut()
+            .send_frame(channel, payload)
+            .map_err(|error| self.engine_error(Method::Options, error))?;
+        if !self.flush_queued().await? {
+            return Err(self.no_answer_error());
+        }
+        Ok(())
     }
 
     /// Queue one access unit's RTP packets in `pacer`:
@@ -526,13 +774,12 @@ where
     /// RTCP reads and keepalives keep flowing between polls. The producer
     /// never waits for a whole frame.
     ///
-    /// Cancel safety: each due packet is fed into the write buffer and only
-    /// then taken from the pacer, and the frames fed are flushed together. A
-    /// pump cancelled before a feed completes leaves the packet in the pacer;
-    /// one cancelled during the flush has already taken its packets, which stay
-    /// in the write buffer (a partly written frame included) until the next
-    /// pump completes the flush, so a packet is never sent twice and never
-    /// lost.
+    /// Cancel safety: each due packet is queued with the engine and only then taken from the
+    /// pacer, and the frames queued are flushed together. A pump cancelled before a queue
+    /// completes leaves the packet in the pacer; one cancelled during the flush has already
+    /// taken its packets, which stay queued (a partly written frame included, the write resumes
+    /// at its offset) until the next pump completes the flush, so a packet is never sent twice
+    /// and never lost.
     ///
     /// # Errors
     /// A write error leaves the connection dead as in
@@ -548,40 +795,48 @@ where
             self.drain_inbound().await?;
         }
         while let Some(packet) = pacer.peek(now) {
-            let bytes =
-                crate::interleaved::InterleavedFrame::slice_to_bytes(channel, packet.as_ref())?;
-            bounded(self.timeouts.write, "write", self.framed.feed(bytes)).await?;
+            self.driver
+                .engine_mut()
+                .send_frame(channel, packet.as_ref())
+                .map_err(|error| self.engine_error(Method::Options, error))?;
             pacer.take_released();
             self.paced_unflushed = true;
         }
         if self.paced_unflushed {
-            bounded(self.timeouts.write, "write", self.framed.flush()).await?;
+            if !self.flush_queued().await? {
+                return Err(self.no_answer_error());
+            }
             self.paced_unflushed = false;
         }
         Ok(pacer.next_deadline())
     }
 
     /// Drive the RTSP keepalive for a SEND-ONLY pusher: if the session's
-    /// keepalive deadline ([`ClientSession::next_deadline`]) has passed, write
-    /// the liveness ping now — a `GET_PARAMETER` (RFC 2326 §10.6). A no-op
-    /// otherwise. Honours the
-    /// crate's rule that **only requests we send** count as keepalive activity
-    /// (inbound media/responses never do — see `next_event`), and the same
-    /// half-timeout floor inside `next_deadline`.
+    /// keepalive deadline ([`ClientSession::next_deadline`]) has passed, queue the liveness ping
+    /// now — a `GET_PARAMETER` (RFC 2326 §10.6). A no-op otherwise. Honours the crate's rule
+    /// that **only requests we send** count as keepalive activity (inbound media/responses never
+    /// do), and the same half-timeout floor inside `next_deadline`.
     ///
     /// [`send_interleaved`](Self::send_interleaved) calls this automatically;
     /// call it directly from a pusher loop that sends media by any other path
     /// (e.g. a separate RTCP/`send` split), or when the media flow is idle.
     pub async fn poll_keepalive(&mut self) -> Result<()> {
-        if let Some(req) = self
-            .framed
-            .codec_mut()
-            .session
-            .on_deadline(stage::Instant::from_micros(now_us()))?
-        {
-            self.write(req).await?;
+        if self.ended.is_some() {
+            return Ok(());
         }
-        Ok(())
+        let now = self.driver.now();
+        if self.driver.engine().is_connected() {
+            self.driver.engine_mut().on_deadline(now);
+        }
+        self.driver.poll_now();
+        self.absorb_engine_events();
+        if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
+            self.flush_queued().await?;
+        }
+        match self.ended.take().and_then(disconnect_error) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// Non-blockingly read whatever the peer has already sent (control
@@ -589,153 +844,55 @@ where
     /// media frames — so a send-only pusher keeps the socket drained without
     /// parking on a read.
     ///
-    /// One `now_or_never()` poll of `self.framed.next()` per readiness probe
-    /// (NOT `next_event`, whose own `read_idle` timeout would nest a second
-    /// timer around every packet, and NOT `timeout(Duration::ZERO, ..)`, which
-    /// waits for tokio's next 1 ms timer tick): if no bytes are ready it
-    /// returns immediately.
-    ///
     /// A control response that indicates the session is gone — `454 Session
-    /// Not Found` (RFC 2326 §11.3.2), the usual answer to a `GET_PARAMETER`
-    /// keepalive once the server dropped the session — is surfaced as
-    /// [`Error::SessionNotFound`] rather than discarded, so the send-only
-    /// pusher learns of the loss on its next call instead of only via a later
-    /// write error. Any other response is applied by the codec and dropped
-    /// (a pusher has no outstanding request of its own to correlate). A read
-    /// or decode error (other than a 454) is kept, not reported here: the next
-    /// `next_event`/`recv_interleaved` call returns it as itself.
+    /// Not Found` (RFC 2326 §11.3.2) — is surfaced as
+    /// [`Error::SessionNotFound`]. A read or decode error is kept, not reported here: the next
+    /// `recv_interleaved` call returns it as itself.
     ///
     /// At most [`RtspLimits::max_drain_items`](crate::limits::RtspLimits::max_drain_items) items are consumed per call, so a peer that
     /// floods interleaved frames cannot make this loop unbounded — the excess
     /// stays buffered for the next call.
     pub(crate) async fn drain_inbound(&mut self) -> Result<()> {
         for _ in 0..self.limits.max_drain_items {
-            // A single poll, not `timeout(Duration::ZERO, ..)`: tokio rounds a
-            // timer deadline up to its next 1 ms tick, so the zero timeout
-            // parked the task ~1.5 ms on EVERY call when nothing was ready —
-            // capping a pusher at ~650 frames/s (~0.85 MB/s).
-            match self.framed.next().now_or_never() {
-                None => return Ok(()),       // nothing ready — non-blocking
-                Some(None) => return Ok(()), // EOF
-                // A read/decode error is not the push path's to report, and
-                // `Framed` yields it once: keep it for the next real read.
-                Some(Some(Err(e))) => {
-                    self.deferred_error = Some(e);
-                    return Ok(());
+            let stepped = self.driver.step().now_or_never();
+            match stepped {
+                None => return Ok(()),
+                Some(Ok(Step::Over)) => {
+                    self.absorb_engine_events();
+                    return self.drained();
                 }
-                Some(Some(Ok(event))) => {
-                    self.idle_deadline =
-                        tokio::time::Instant::now().checked_add(self.timeouts.read_idle);
-                    match event {
-                        ClientEvent::Response {
-                            method,
-                            status: StatusCode::SessionNotFound,
-                            ..
-                        } => {
-                            return Err(Error::SessionNotFound { method });
-                        }
-                        // A damage report is media-class content: it is
-                        // queued with the frames so the player sees it in
-                        // wire order.
-                        event @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_)) => {
-                            if self.pending_media.len() >= self.limits.max_pending_media_frames {
-                                self.pending_media.pop_front();
-                            }
-                            self.pending_media.push_back(event);
-                        }
-                        event @ ClientEvent::ServerRequest { .. } => self.answer(&event).await?,
-                        // `AuthRetry`/any future variant: nothing to do for a
-                        // send-only pusher.
-                        _ => {}
-                    }
+                Some(Ok(_)) => {
+                    self.absorb_engine_events();
+                    self.drained()?;
+                }
+                Some(Err(fault)) => {
+                    self.absorb_engine_events();
+                    self.deferred_error = Some(driver_fault(fault, IoContext::Read));
+                    return Ok(());
                 }
             }
         }
-        // Hit the per-call cap: leave the remainder buffered, do not spin.
         Ok(())
     }
 
-    /// Writes an outbound request and reads until the response correlated to
-    /// `cseq` (the `CSeq` just assigned to `request`) arrives, transparently
-    /// completing any Digest `AuthRetry` round-trip.
-    ///
-    /// `cseq` is required (rather than reading it back off the `Response`
-    /// event) because a stray response can otherwise be mistaken for this
-    /// one: if a *previous* `exchange` call's future was dropped (e.g. by a
-    /// caller-side `tokio::time::timeout`) after it had already written its
-    /// request, that request's `Pending` entry stays in the session, and its
-    /// late-arriving response is returned here later unless it's filtered by
-    /// `CSeq` (audit run-09 W7). Such a stray response is simply dropped: no
-    /// one is waiting for it any more.
-    ///
-    /// Every awaited IO is bounded by [`Timeouts`]: a write that the peer
-    /// does not accept is [`Error::Timeout`] `{ what: "write" }`, a response that
-    /// does not complete in `read_idle` from its request is `{ what: "read" }`,
-    /// whatever else the peer sends meanwhile. A retried request has a
-    /// `read_idle` of its own, and
-    /// [`RtspLimits::max_auth_retries`](crate::RtspLimits::max_auth_retries)
-    /// bounds the retries. Bytes already read
-    /// stay in the framed buffer if this future is dropped, but a caller relying
-    /// on getting *this* response back should not drop and retry: build a fresh
-    /// request instead.
-    ///
-    /// Interleaved media frames that arrive before the response are buffered and
-    /// later returned by [`recv_interleaved`](Self::recv_interleaved).
-    async fn exchange(&mut self, cseq: u32, request: Vec<u8>) -> Result<ClientEvent> {
-        // Tracks whichever CSeq we're currently waiting an answer for: a 401
-        // retry re-signs the SAME logical request under a NEW CSeq (a fresh
-        // `Pending` entry), so once we see our request's `AuthRetry`, we must
-        // switch to waiting for ITS CSeq instead.
-        let mut cseq = cseq;
-        self.write(request).await?;
-        let mut deadline = self.response_deadline();
-        loop {
-            let Some(event) = self.next_event_by(deadline).await? else {
-                return Err(io_err(
-                    IoContext::Read,
-                    std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "peer closed connection before response",
-                    ),
-                ));
-            };
-            match event {
-                // Only the response whose CSeq matches the request THIS call
-                // sent answers it; anything else (a duplicate, or a response
-                // for a request a previous, abandoned `exchange` call sent) is
-                // a stray and is dropped. Interleaved media that the codec
-                // decoded in the same read stays queued in the codec for the
-                // next call, so it is not lost (§10.12).
-                ClientEvent::Response { cseq: rcseq, .. } if rcseq == cseq => return Ok(event),
-                ClientEvent::Response { .. } | ClientEvent::ServerRequest { .. } => {}
-                ClientEvent::AuthRetry {
-                    cseq: retry_cseq,
-                    ref request,
-                    ..
-                } => {
-                    // From here on, wait for the retried request's own CSeq.
-                    let retry = request.clone().into_bytes();
-                    self.write(retry).await?;
-                    cseq = retry_cseq;
-                    deadline = self.response_deadline();
-                }
-                // A damage report is media-class content: it is queued with
-                // the frames so the player sees it in wire order.
-                ClientEvent::MediaData { .. } | ClientEvent::Damage(_) => {
-                    if self.pending_media.len() >= self.limits.max_pending_media_frames {
-                        self.pending_media.pop_front();
-                    }
-                    self.pending_media.push_back(event);
-                }
-            }
-            if deadline.is_some_and(|due| tokio::time::Instant::now() >= due) {
-                return Err(Error::Timeout { what: "read" });
+    /// Moves what the engine gave into the pusher's queues: media and damage to
+    /// `pending_media` (bounded), a `454 Session Not Found` response is surfaced as the error,
+    /// anything else is dropped (a pusher has no request to correlate).
+    fn drained(&mut self) -> Result<()> {
+        let mut error = None;
+        while let Some(event) = self.pending_events.pop_front() {
+            if let crate::v1::ClientEvent::KeepAliveRefused {
+                method,
+                status: StatusCode::SessionNotFound,
+            } = event
+            {
+                error = Some(Error::SessionNotFound { method });
             }
         }
-    }
-
-    fn response_deadline(&self) -> Option<tokio::time::Instant> {
-        tokio::time::Instant::now().checked_add(self.timeouts.read_idle)
+        match error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// Receives the next interleaved media frame ([`ClientEvent::MediaData`])
@@ -753,34 +910,37 @@ where
     /// timeout ([`ClientSession::next_deadline`]), so an idle-but-healthy
     /// stream does not lose its session.
     pub async fn recv_interleaved(&mut self) -> Result<Option<ClientEvent>> {
-        enum Woke {
-            Frame(Result<Option<ClientEvent>>),
-            Keepalive,
-        }
         loop {
             if let Some(event) = self.pending_media.pop_front() {
+                if let ClientEvent::Damage(damage) = &event
+                    && is_cut_off(damage)
+                {
+                    return Err(io_err(
+                        IoContext::Read,
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "peer closed connection mid-message",
+                        ),
+                    ));
+                }
                 return Ok(Some(event));
             }
-            let deadline = self
-                .framed
-                .codec()
-                .session
-                .next_deadline()
-                .map(|due| deadline_instant(due.as_micros()));
-            let woke = {
-                let next = self.next_event();
-                tokio::pin!(next);
-                match deadline {
-                    Some(d) => tokio::select! {
-                        r = &mut next => Woke::Frame(r),
-                        _ = tokio::time::sleep_until(d) => Woke::Keepalive,
-                    },
-                    None => Woke::Frame(next.await),
-                }
-            };
-            match woke {
-                Woke::Frame(r) => match r? {
-                    None if self.framed.codec().session.has_buffered_input() => {
+            self.poll_keepalive().await?;
+            self.driver.poll_now();
+            self.absorb_engine_events();
+            if self.driver.queued() > 0 || self.driver.engine().queued() > 0 {
+                self.flush_queued().await?;
+            }
+            if !self.pending_media.is_empty() {
+                continue;
+            }
+            if self.pending_events.is_empty() && self.ended.is_none() {
+                if self.next_event_waited(true).await?.is_none() {
+                    if !self.pending_media.is_empty() {
+                        continue;
+                    }
+                    let _ = self.ended_outcome_now();
+                    if self.driver.engine().session().has_buffered_input() {
                         return Err(io_err(
                             IoContext::Read,
                             std::io::Error::new(
@@ -789,30 +949,18 @@ where
                             ),
                         ));
                     }
-                    None => return Ok(None),
-                    // Media and the damage reports about it are returned in
-                    // wire order; control responses are applied by the session
-                    // and not surfaced here.
-                    Some(ev @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_))) => {
-                        return Ok(Some(ev));
-                    }
-                    Some(_) => {}
-                },
-                Woke::Keepalive => {
-                    if let Some(req) = self
-                        .framed
-                        .codec_mut()
-                        .session
-                        .on_deadline(stage::Instant::from_micros(now_us()))?
-                    {
-                        self.write(req).await?;
-                    }
+                    return Ok(None);
+                }
+            } else {
+                self.pending_events.clear();
+                if self.ended.is_some() {
+                    self.ended_outcome_now()?;
+                    return Ok(None);
                 }
             }
         }
     }
 }
-
 #[cfg(feature = "tls")]
 impl AsyncRtspClient<crate::tls::TlsClientStream<TcpStream>> {
     /// Connects an `rtsps://` (TLS) client to `addr`, verifying the server
@@ -871,13 +1019,11 @@ where
 // Server
 // ===========================================================================
 
-/// An async RTSP server connection that owns a socket and drives a
-/// [`ServerSession`].
+/// An async RTSP server connection that owns a socket and drives the RTSP 1.0 server engine
+/// ([`crate::v1::Server`]) through [`broadcast_net::driver::Driver`].
 ///
-/// Reads requests off the socket (framed by a `tokio_util` codec over
-/// `rtsp_types`), calls [`ServerSession::handle_request`], writes the response
-/// bytes back, and returns the [`ServerEvent`]s. Every awaited IO is bounded by
-/// [`Timeouts`].
+/// Reads requests off the socket, the engine answers them and the adapter writes the response
+/// bytes back and returns the events. Every awaited IO is bounded by [`Timeouts`].
 ///
 /// Both constructors, [`from_stream`](Self::from_stream) (an accepted plain
 /// or TLS stream; [`from_stream` (plain TCP)](AsyncRtspServer::<TcpStream>::from_stream)
@@ -887,12 +1033,12 @@ where
 /// needs an id fails with [`Error::RandomSource`].
 #[derive(Debug)]
 pub struct AsyncRtspServer<S> {
-    framed: Framed<S, ServerCodec>,
-    session: ServerSession,
+    driver: broadcast_net::driver::Driver<S, crate::v1::Server>,
     timeouts: Timeouts,
-    first_request_seen: bool,
-    /// Events of a request whose response is still being written (cancel safety).
-    ready: Option<Vec<ServerEvent>>,
+    /// Events the engine gave that wait to be handed out: one request's (or one frame's) batch.
+    ready: VecDeque<ServerEvent>,
+    /// The connection ended; the engine's reason.
+    ended: Option<crate::v1::Disconnect>,
 }
 
 #[cfg(feature = "tls")]
@@ -935,12 +1081,20 @@ where
 {
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspServerConfig) -> Result<Self> {
+        let timeouts = config.timeouts;
+        let mut engine =
+            crate::v1::Server::new(config, engine_timings(&timeouts), engine_bounds())?;
+        let _ = engine.on_connected(stage::Instant::ZERO);
         Ok(AsyncRtspServer {
-            framed: Framed::new(stream, ServerCodec::new(config.limits)),
-            session: ServerSession::new(config.clone())?,
-            timeouts: config.timeouts,
-            first_request_seen: false,
-            ready: None,
+            driver: broadcast_net::driver::Driver::new(
+                stream,
+                engine,
+                broadcast_net::driver::DriverConfig::for_profile(PROFILE)
+                    .with_write(timeouts.write),
+            ),
+            timeouts,
+            ready: VecDeque::new(),
+            ended: None,
         })
     }
 
@@ -951,12 +1105,12 @@ where
 
     /// The current session state.
     pub fn state(&self) -> crate::SessionState {
-        self.session.state()
+        self.driver.engine().state()
     }
 
     /// The allocated session id, once a SETUP has been handled.
     pub fn session_id(&self) -> Option<crate::SessionId> {
-        self.session.session_id()
+        self.driver.engine().session_id()
     }
 
     /// Mutable access to the underlying stream, for writing raw bytes (e.g.
@@ -964,12 +1118,73 @@ where
     /// back-to-back) alongside the framed [`send_interleaved`](Self::send_interleaved)
     /// helper.
     pub fn stream_mut(&mut self) -> &mut S {
-        self.framed.get_mut()
+        self.driver.stream_mut()
+    }
+
+    /// Drains the engine's events into `ready`: the session's events and damage as they are; the
+    /// end of the connection into `ended`.
+    fn absorb_engine_events(&mut self) {
+        while let Some(event) = self.driver.engine_mut().next_event() {
+            match event {
+                crate::v1::ServerEvent::Session(event) => self.ready.push_back(event),
+                crate::v1::ServerEvent::Damage(_) => {}
+                crate::v1::ServerEvent::Disconnected(disconnect) => self.ended = Some(disconnect),
+            }
+        }
+    }
+
+    /// Pops the next batch out of `ready`: one request's events (up to its `RequestAccepted` or
+    /// `MethodNotValid`, with any `SessionSetup` that came before), or one interleaved frame as
+    /// `MediaData`.
+    fn take_batch(&mut self) -> Option<Vec<ServerEvent>> {
+        let first = self.ready.front()?;
+        if let ServerEvent::MediaData { .. } = first {
+            return self.ready.pop_front().map(|event| vec![event]);
+        }
+        let mut batch = Vec::new();
+        while let Some(event) = self.ready.pop_front() {
+            let ends = matches!(
+                event,
+                ServerEvent::RequestAccepted { .. } | ServerEvent::MethodNotValid { .. }
+            );
+            batch.push(event);
+            if ends {
+                break;
+            }
+        }
+        Some(batch)
+    }
+
+    /// Writes what the engine queued, bounded by `timeouts.write`; reads what the peer sends
+    /// meanwhile. `Ok(false)` when the connection ended.
+    async fn flush_queued(&mut self) -> Result<bool> {
+        let deadline = tokio::time::Instant::now() + self.timeouts.write;
+        loop {
+            if self.driver.queued() == 0 && self.driver.engine().queued() == 0 {
+                self.absorb_engine_events();
+                return Ok(self.ended.is_none());
+            }
+            match tokio::time::timeout_at(deadline, self.driver.flush()).await {
+                Err(_) => return Err(Error::Timeout { what: "write" }),
+                Ok(Err(fault)) => return Err(driver_fault(fault, IoContext::Socket)),
+                Ok(Ok(closed)) => {
+                    self.absorb_engine_events();
+                    if closed {
+                        return Ok(self.ended.is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The end of the connection, taken once.
+    fn ended_error(&mut self) -> Option<Option<Error>> {
+        self.ended.take().map(disconnect_error)
     }
 
     /// Reads the next complete request or interleaved frame, handling a
-    /// request (writing the response back) and returning the produced
-    /// events, or surfacing an interleaved `$`-frame as
+    /// request (the engine answers it, the adapter writes the answer back) and returning the
+    /// produced events, or surfacing an interleaved `$`-frame as
     /// [`ServerEvent::MediaData`].
     ///
     /// The FIRST call on a connection waits at most [`Timeouts::handshake`]
@@ -984,33 +1199,23 @@ where
     /// Returns `Ok(None)` when the peer closes the connection cleanly before a
     /// full request or frame arrives.
     pub async fn next_request(&mut self) -> Result<Option<Vec<ServerEvent>>> {
-        let limit = if self.first_request_seen {
-            self.timeouts.read_idle
-        } else {
-            self.timeouts.handshake
-        };
         loop {
-            bounded(self.timeouts.write, "write", self.framed.flush()).await?;
-            if let Some(events) = self.ready.take() {
-                return Ok(Some(events));
+            let flushed = self.flush_queued().await?;
+            if let Some(batch) = self.take_batch() {
+                return Ok(Some(batch));
             }
-            let frame = match tokio::time::timeout(limit, self.framed.next()).await {
-                Err(_) => return Err(Error::Timeout { what: "read" }),
-                Ok(None) => return Ok(None),
-                Ok(Some(frame)) => frame?,
-            };
-            self.first_request_seen = true;
-            match frame {
-                ServerFrame::Media { channel, data } => {
-                    return Ok(Some(vec![ServerEvent::MediaData { channel, data }]));
-                }
-                ServerFrame::Request(bytes) => {
-                    // Synchronous from here to the next await: the session has
-                    // advanced, so its response and events are recorded together;
-                    // a drop during the flush loses neither.
-                    let (response, events) = self.session.handle_request(&bytes)?;
-                    self.framed.write_buffer_mut().extend_from_slice(&response);
-                    self.ready = Some(events);
+            match self.ended_error() {
+                Some(Some(error)) => return Err(error),
+                Some(None) => return Ok(None),
+                None => {}
+            }
+            if !flushed {
+                return Ok(None);
+            }
+            match self.driver.step().await {
+                Err(fault) => return Err(driver_fault(fault, IoContext::Read)),
+                Ok(_) => {
+                    self.absorb_engine_events();
                 }
             }
         }
@@ -1019,12 +1224,22 @@ where
     /// Sends an interleaved (`$`-framed) media frame to the client on `channel`
     /// (§10.12), e.g. an RTP or RTCP packet during PLAY.
     pub async fn send_interleaved(&mut self, channel: u8, payload: &[u8]) -> Result<()> {
-        let frame = crate::interleaved::InterleavedFrame::new(
-            channel,
-            bytes::Bytes::copy_from_slice(payload),
-        );
-        let bytes = frame.to_bytes()?;
-        bounded(self.timeouts.write, "write", self.framed.send(bytes)).await
+        self.driver
+            .engine_mut()
+            .send_frame(channel, payload)
+            .map_err(|error| engine_error(Method::Options, self.state(), error))?;
+        if !self.flush_queued().await? {
+            return Err(self.ended_error().flatten().unwrap_or_else(|| {
+                io_err(
+                    IoContext::Socket,
+                    std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "the connection ended",
+                    ),
+                )
+            }));
+        }
+        Ok(())
     }
 }
 
@@ -1034,6 +1249,7 @@ mod tls_timeout_tests {
     //! in-memory pipes; the peer is alive but silent.
     use super::*;
     use crate::tls::{TlsClientConfig, TlsIdentity, TlsServerConfig};
+    use std::time::Duration;
     use tokio::io::{DuplexStream, duplex};
 
     fn timeouts() -> Timeouts {

@@ -75,11 +75,11 @@ fn main() {
         let mut to_client = Vec::new();
         drain_client(&mut client, &mut from_client);
         if !from_client.is_empty() {
-            server.on_data(&from_client, NOW).expect("server reads");
+            server.on_data(&from_client, NOW);
         }
         drain_server(&mut server, &mut to_client);
         if !to_client.is_empty() {
-            client.on_data(&to_client, NOW).expect("client reads");
+            client.on_data(&to_client, NOW);
         }
         if client.is_publishing() && from_client.is_empty() && to_client.is_empty() {
             break;
@@ -103,7 +103,7 @@ fn main() {
         .expect("video");
     let mut from_client = Vec::new();
     drain_client(&mut client, &mut from_client);
-    server.on_data(&from_client, NOW).expect("server reads");
+    server.on_data(&from_client, NOW);
     let mut to_client = Vec::new();
     drain_server(&mut server, &mut to_client);
 

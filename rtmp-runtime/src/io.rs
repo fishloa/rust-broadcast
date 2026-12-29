@@ -1,40 +1,42 @@
-//! Async `tokio` socket adapter driving the sans-IO ingest server session
-//! over a real `tokio::net::TcpStream` — the Layer-2 adapter (see
-//! `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` § Layer-2 adapter; mirrors the
-//! `rtsp_runtime::io` tokio adapter shape in this same workspace).
+//! Async `tokio` socket adapter over the engine contract (`broadcast_net::connection`,
+//! `broadcast_net::driver`) for RTMP: client and server.
 //!
-//! [`ServerSession`] never touches a socket: it turns inbound bytes into
-//! `(reply bytes, [`ServerEvent`]s)`. This module owns the stream as a
-//! [`tokio_util::codec::Framed`] whose decoder feeds every inbound chunk to
-//! [`ServerSession::handle_data`], writes the reply bytes back, and returns
-//! the events — no business logic beyond that plumbing.
+//! [`engine::Client`] and [`engine::Server`] own
+//! the crate's sans-IO sessions and the protocol's timers; [`broadcast_net::driver::Driver`]
+//! moves their bytes over any stream. This module turns those into the `async` surface:
+//! `AsyncRtmpServer`/`RtmpConnection` and `AsyncRtmpClient`.
 //!
-//! [`ServerSession::handle_data`] buffers partial handshake/chunk input
-//! internally (see its doc comment), so unlike an RTSP or HTTP adapter this
-//! one does not need to detect message boundaries itself: any chunk size,
-//! split anywhere, is fine to feed straight through.
-//!
-//! Every awaited IO is bounded by [`Timeouts`] (W1 SP1.3).
+//! Every awaited IO is bounded by [`Timeouts`]. A deadline expiry is an [`io::Error`] of kind
+//! [`io::ErrorKind::TimedOut`]; a session's protocol error is [`io::ErrorKind::InvalidData`].
 
-use std::future::poll_fn;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::task::Poll;
 
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use broadcast_core::Profile;
+use broadcast_core::stage::Instant;
+use broadcast_net::connection::Connection;
+use broadcast_net::driver::{Driver, DriverConfig, DriverError, Step};
+use broadcast_net::timeouts::Timeouts;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
-use tokio::time::{Instant, Sleep};
-use tokio_util::codec::Framed;
 
 use crate::amf0::Amf0Value;
-use crate::client::{ClientEvent, ClientSession, RtmpClientConfig as SessionClientConfig};
-use crate::codec::{ClientCodec, RtmpSession, ServerCodec, SessionCodec, io_err};
+use crate::client::{ClientEvent, RtmpClientConfig as SessionClientConfig};
+use crate::codec::io_err;
+use crate::engine::{self, Disconnect};
 use crate::ids::Timestamp;
-use crate::server::{ServerEvent, ServerSession};
+use crate::server::ServerEvent;
 use crate::target::RtmpTarget;
-use broadcast_net::timeouts::Timeouts;
+
+const PROFILE: Profile = Profile::Server;
+
+/// The engine's timers for the caller's bounds.
+fn engine_timings(timeouts: &Timeouts) -> engine::Timings {
+    engine::Timings::for_profile(PROFILE)
+        .with_handshake(timeouts.handshake)
+        .with_read_idle(timeouts.read_idle)
+}
 
 fn timed_out(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, format!("RTMP {what} timed out"))
@@ -46,7 +48,8 @@ fn timed_out(what: &str) -> io::Error {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RtmpServerConfig {
-    /// The settings each accepted connection's [`ServerSession`] is built from.
+    /// The settings each accepted connection's [`ServerSession`](crate::server::ServerSession) is
+    /// built from.
     pub session: crate::server::RtmpServerConfig,
     /// Bounds on every awaited I/O of every accepted connection.
     pub timeouts: Timeouts,
@@ -85,15 +88,16 @@ pub struct AsyncRtmpServer {
 impl AsyncRtmpServer {
     /// Binds a listen address (e.g. `"0.0.0.0:1935"`, the IANA-assigned RTMP
     /// port). The config's session settings are cloned into a fresh
-    /// [`ServerSession`] for each accepted connection, and its [`Timeouts`]
-    /// bound every awaited I/O of that connection.
+    /// [`ServerSession`](crate::server::ServerSession) for each accepted connection, and its
+    /// [`Timeouts`] bound every awaited I/O of that connection.
     pub async fn bind<A: ToSocketAddrs>(addr: A, config: RtmpServerConfig) -> io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
         Ok(Self { listener, config })
     }
 
     /// Accepts the next inbound connection and wraps it with a fresh
-    /// [`ServerSession`] built from this server's [`RtmpServerConfig::session`].
+    /// [`ServerSession`](crate::server::ServerSession) built from this server's
+    /// [`RtmpServerConfig::session`].
     pub async fn accept(&self) -> io::Result<AcceptedRtmpConnection> {
         let (stream, peer) = self.listener.accept().await?;
         Ok(AcceptedRtmpConnection::new(
@@ -142,192 +146,6 @@ impl std::error::Error for ServerStatus {}
 
 /// The `code` of a [`ServerStatus`] reporting that the server closed the session.
 pub const STATUS_CLOSED: &str = "closed";
-
-#[derive(Debug)]
-struct Driver<S, T: RtmpSession> {
-    framed: Framed<S, SessionCodec<T>>,
-    /// Events decoded but not yet handed to the caller. Set synchronously
-    /// together with the reply bytes, so a cancelled flush leaves both in place
-    /// for the next call.
-    ready: Option<Vec<<T as RtmpSession>::Event>>,
-    /// Once set, the connection is done (clean EOF, an end-of-stream event, a
-    /// prior `RtmpError` or a timeout) and further calls return `None` without
-    /// touching the socket again.
-    closed: bool,
-    handshake_deadline: Option<Instant>,
-    /// Armed when a wait starts and cleared only when a batch with events is handed
-    /// out, so `read_idle` bounds a whole frame/batch, not each (possibly empty) chunk
-    /// a peer drips. Once the media phase begins it is cleared only by media bytes (a
-    /// message still being reassembled included), never by an event or a ping.
-    idle_deadline: Option<Instant>,
-    /// Set once an event begins the media phase: from then on `idle_deadline` restarts only
-    /// when media bytes arrive, not for any event or other traffic.
-    media_phase: bool,
-    media_mark: u64,
-    timeouts: Timeouts,
-    /// Started when a servicing wait leaves bytes unwritten, so a peer that
-    /// never reads cannot hold the connection past `timeouts.write`; kept here
-    /// because the waiting future is cancelled and recreated by the caller.
-    stall: Option<Instant>,
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin, T: RtmpSession> Driver<S, T> {
-    fn new(framed: Framed<S, SessionCodec<T>>, timeouts: Timeouts) -> Self {
-        Self {
-            framed,
-            ready: None,
-            closed: false,
-            handshake_deadline: Some(Instant::now() + timeouts.handshake),
-            idle_deadline: None,
-            media_phase: false,
-            media_mark: 0,
-            timeouts,
-            stall: None,
-        }
-    }
-
-    async fn next_events(&mut self) -> io::Result<Option<Vec<T::Event>>> {
-        if self.closed {
-            return Ok(None);
-        }
-        loop {
-            match tokio::time::timeout(self.timeouts.write, self.framed.flush()).await {
-                Err(_) => {
-                    self.closed = true;
-                    return Err(timed_out("write"));
-                }
-                Ok(Err(e)) => {
-                    self.closed = true;
-                    return Err(e);
-                }
-                Ok(Ok(())) => {}
-            }
-            if let Some(events) = self.ready.take() {
-                if events.iter().any(T::opens_stream) {
-                    self.handshake_deadline = None;
-                }
-                if events.iter().any(T::is_eof) {
-                    self.closed = true;
-                }
-                if !events.is_empty() && !self.media_phase {
-                    self.idle_deadline = None;
-                }
-                self.media_phase |= events.iter().any(T::starts_media);
-                return Ok(Some(events));
-            }
-            let read_idle = self.timeouts.read_idle;
-            let idle = *self
-                .idle_deadline
-                .get_or_insert_with(|| Instant::now() + read_idle);
-            let (deadline, what) = match self.handshake_deadline {
-                Some(h) if h < idle => (h, "handshake"),
-                _ => (idle, "read"),
-            };
-            match tokio::time::timeout_at(deadline, self.framed.next()).await {
-                Err(_) => {
-                    self.closed = true;
-                    return Err(timed_out(what));
-                }
-                Ok(None) => {
-                    self.closed = true;
-                    return Ok(None);
-                }
-                Ok(Some(Err(e))) => {
-                    self.closed = true;
-                    return Err(e);
-                }
-                Ok(Some(Ok(events))) => {
-                    let media = self.framed.codec().session().media_bytes();
-                    if self.media_phase && media > self.media_mark {
-                        self.idle_deadline = None;
-                    }
-                    self.media_mark = media;
-                    let reply = self.framed.codec_mut().take_reply();
-                    self.framed.write_buffer_mut().extend_from_slice(&reply);
-                    self.ready = Some(events);
-                }
-            }
-        }
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S, ClientSession> {
-    /// Reads what the server sent and answers it (the session's reply is queued
-    /// in the same synchronous step, so a cancel loses none) until the write
-    /// buffer is empty (`until_flushed`) or the connection ends. Events that do
-    /// not end the publish are dropped; one that does ends the wait with its
-    /// [`ServerStatus`]. Both directions are polled in one task, so a server
-    /// that is blocked writing to a client that is blocked writing cannot hold
-    /// the pair.
-    ///
-    /// Cancel-safe: all state is in `self`, and nothing is held across a
-    /// suspension but the polled futures themselves.
-    async fn service(&mut self, until_flushed: bool) -> io::Result<()> {
-        if self.closed {
-            return Err(closed_error());
-        }
-        let mut timer: Option<Pin<Box<Sleep>>> = None;
-        let result = poll_fn(|cx| {
-            loop {
-                match Pin::new(&mut self.framed).poll_next(cx) {
-                    Poll::Ready(Some(Ok(events))) => {
-                        let reply = self.framed.codec_mut().take_reply();
-                        self.framed.write_buffer_mut().extend_from_slice(&reply);
-                        if let Some(status) = events.iter().find_map(fatal_status) {
-                            return Poll::Ready(Err(status_error(status)));
-                        }
-                        continue;
-                    }
-                    Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e)),
-                    Poll::Ready(None) => return Poll::Ready(Err(closed_error())),
-                    Poll::Pending => {}
-                }
-                break;
-            }
-            match Pin::new(&mut self.framed).poll_flush(cx) {
-                Poll::Ready(Ok(())) => {
-                    self.stall = None;
-                    timer = None;
-                    if until_flushed {
-                        Poll::Ready(Ok(()))
-                    } else {
-                        Poll::Pending
-                    }
-                }
-                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-                Poll::Pending => {
-                    let write = self.timeouts.write;
-                    let deadline = *self.stall.get_or_insert_with(|| Instant::now() + write);
-                    let timer =
-                        timer.get_or_insert_with(|| Box::pin(tokio::time::sleep_until(deadline)));
-                    match timer.as_mut().poll(cx) {
-                        Poll::Ready(()) => Poll::Ready(Err(timed_out("write"))),
-                        Poll::Pending => Poll::Pending,
-                    }
-                }
-            }
-        })
-        .await;
-        if result.is_err() {
-            self.closed = true;
-        }
-        result
-    }
-}
-
-fn fatal_status(event: &ClientEvent) -> Option<ServerStatus> {
-    match event {
-        ClientEvent::Error { code, description } => Some(ServerStatus {
-            code: code.clone(),
-            description: description.clone(),
-        }),
-        ClientEvent::Closed => Some(ServerStatus {
-            code: STATUS_CLOSED.to_owned(),
-            description: String::new(),
-        }),
-        _ => None,
-    }
-}
 
 fn status_error(status: ServerStatus) -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionAborted, status)
@@ -386,14 +204,256 @@ impl AcceptedRtmpConnection {
     }
 }
 
+/// The io error an engine command's refusal is to this adapter.
+fn engine_error(error: engine::EngineError) -> io::Error {
+    match error {
+        engine::EngineError::Encode(error) => io_err(error),
+        other => io::Error::new(io::ErrorKind::InvalidInput, other.to_string()),
+    }
+}
+
+/// The io error a driver fault is to this adapter.
+fn driver_error(error: DriverError) -> io::Error {
+    match error {
+        DriverError::Io(error) => error,
+        DriverError::WriteTimeout => timed_out("write"),
+        _ => timed_out("write"),
+    }
+}
+
+/// The io error an end of the connection is to this adapter: a timeout names what it was for, a
+/// protocol error of the session is `InvalidData`, and a clean end is `None`.
+fn disconnect_error(reason: &Disconnect) -> Option<io::Error> {
+    match reason {
+        Disconnect::Timeout { what } => Some(timed_out(what)),
+        Disconnect::Protocol(error) => Some(io_err(error.clone())),
+        Disconnect::Damage(_) => Some(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the damage policy refused the stream",
+        )),
+        Disconnect::Closed => None,
+    }
+}
+
+/// What an engine event is to the batch reader: `is_eof` marks the session's own end of the
+/// stream (`Closed` on the client, `Eof` on the server), the last batch this connection hands
+/// out.
+trait Side {
+    type Session;
+    fn is_eof(event: &Self::Session) -> bool;
+}
+
+impl Side for ClientEvent {
+    type Session = ClientEvent;
+    fn is_eof(event: &Self::Session) -> bool {
+        matches!(event, ClientEvent::Closed)
+    }
+}
+
+impl Side for ServerEvent {
+    type Session = ServerEvent;
+    fn is_eof(event: &Self::Session) -> bool {
+        matches!(event, ServerEvent::Eof)
+    }
+}
+
+/// One `next_events` of an adapter: flush what the engine queued (reading what the peer sends
+/// meanwhile and keeping the events a read fed), then wait for the next input or the engine's
+/// deadline, and return the events of that read (possibly none: a read that finished no
+/// message). `Ok(None)` once the connection ended.
+///
+/// `events` pulls the engine's events apart into session events and an end reason.
+async fn next_batch<S, C, D>(
+    driver: &mut Driver<S, C>,
+    closed: &mut bool,
+    ready: &mut Option<Vec<D::Session>>,
+    ended: &mut Option<Disconnect>,
+    failed: &mut Option<(io::ErrorKind, String)>,
+    mut events: impl FnMut(&mut C, &mut Vec<D::Session>, &mut Option<Disconnect>),
+) -> io::Result<Option<Vec<D::Session>>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: Connection,
+    D: Side,
+{
+    if let Some((kind, message)) = failed.take() {
+        *closed = true;
+        return Err(io::Error::new(kind, message));
+    }
+    if *closed {
+        return Ok(None);
+    }
+    loop {
+        // 1. Flush what the engine queued, reading what the peer sends meanwhile.
+        while driver.queued() > 0 || driver.engine().queued() > 0 {
+            match driver.step().await {
+                Ok(Step::Progress) => {
+                    if driver.took_input() {
+                        events(
+                            driver.engine_mut(),
+                            ready.get_or_insert_with(Vec::new),
+                            ended,
+                        );
+                    }
+                }
+                Ok(Step::Over) => {
+                    *closed = true;
+                    events(
+                        driver.engine_mut(),
+                        ready.get_or_insert_with(Vec::new),
+                        ended,
+                    );
+                    if ready.as_ref().is_some_and(Vec::is_empty) {
+                        *ready = None;
+                    }
+                    if let Some(reason) = ended.as_ref()
+                        && let Some(error) = disconnect_error(reason)
+                    {
+                        return Err(error);
+                    }
+                    return Ok(ready.take());
+                }
+                Err(error) => {
+                    *closed = true;
+                    events(
+                        driver.engine_mut(),
+                        ready.get_or_insert_with(Vec::new),
+                        ended,
+                    );
+                    if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
+                        let error = driver_error(error);
+                        *failed = Some((error.kind(), error.to_string()));
+                        return Ok(ready.take());
+                    }
+                    return Err(driver_error(error));
+                }
+                Ok(_) => {}
+            }
+        }
+        if let Some(batch) = ready.take() {
+            return finish::<D>(batch, closed);
+        }
+        if let Some(reason) = ended.take() {
+            *closed = true;
+            if let Some(error) = disconnect_error(&reason) {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+        // 2. Wait for input or the engine's deadline.
+        match driver.step().await {
+            Ok(Step::Progress) => {
+                events(
+                    driver.engine_mut(),
+                    ready.get_or_insert_with(Vec::new),
+                    ended,
+                );
+                if driver.queued() > 0 || driver.engine().queued() > 0 {
+                    // flush what this read queued before handing out the batch
+                    continue;
+                }
+                if let Some(reason) = ended.take() {
+                    if let Some(batch) = ready.take()
+                        && batch.iter().any(D::is_eof)
+                    {
+                        *closed = true;
+                        return Ok(Some(batch));
+                    }
+                    *closed = true;
+                    if let Some(error) = disconnect_error(&reason) {
+                        return Err(error);
+                    }
+                    return Ok(None);
+                }
+            }
+            Ok(Step::Over) => {
+                *closed = true;
+                events(
+                    driver.engine_mut(),
+                    ready.get_or_insert_with(Vec::new),
+                    ended,
+                );
+                if ready.as_ref().is_some_and(Vec::is_empty) {
+                    *ready = None;
+                }
+                if let Some(reason) = ended.as_ref()
+                    && let Some(error) = disconnect_error(reason)
+                {
+                    return Err(error);
+                }
+                return Ok(ready.take());
+            }
+            Err(error) => {
+                *closed = true;
+                events(
+                    driver.engine_mut(),
+                    ready.get_or_insert_with(Vec::new),
+                    ended,
+                );
+                if ready.as_ref().is_some_and(|batch| !batch.is_empty()) {
+                    let error = driver_error(error);
+                    *failed = Some((error.kind(), error.to_string()));
+                    return Ok(ready.take());
+                }
+                return Err(driver_error(error));
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Closes the connection after the session's last event or a batch that ended the stream.
+fn finish<D: Side>(
+    batch: Vec<D::Session>,
+    closed: &mut bool,
+) -> io::Result<Option<Vec<D::Session>>> {
+    if batch.iter().any(D::is_eof) {
+        *closed = true;
+    }
+    Ok(Some(batch))
+}
+
 /// One accepted RTMP connection: a stream (an erased [`BoxStream`] by
-/// default) driving a [`ServerSession`].
+/// default) driving the RTMP [`engine::Server`].
 ///
 /// [`next_events`](Self::next_events) is the whole surface: read a chunk,
-/// drive the session, write the reply, return the events.
+/// drive the engine, write the reply, return the events.
 #[derive(Debug)]
 pub struct RtmpConnection<S = BoxStream> {
-    driver: Driver<S, ServerSession>,
+    driver: Driver<S, engine::Server>,
+    /// The last batch ended with `Eof` or the peer closed: every later call is `None`.
+    closed: bool,
+    /// The events of a read that waits for its reply to be written; they survive a cancel.
+    ready: Option<Vec<ServerEvent>>,
+    /// The end reason of the engine, kept until the events before it are handed out.
+    ended: Option<Disconnect>,
+    /// An error of the driver, returned once the events the engine gave before it were
+    /// handed out: its kind and message (an `io::Error` is not `UnwindSafe`, and the client and
+    /// connection must stay so).
+    failed: Option<(io::ErrorKind, String)>,
+}
+
+impl<S> RtmpConnection<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    fn build(stream: S, config: RtmpServerConfig) -> Self {
+        let timings = engine_timings(&config.timeouts);
+        let bounds = engine::Bounds::for_profile(PROFILE);
+        let mut engine = engine::Server::new(config.session, timings, bounds);
+        let _ = engine.on_connected(Instant::ZERO);
+        Self {
+            driver: Driver::new(
+                stream,
+                engine,
+                DriverConfig::for_profile(PROFILE).with_write(config.timeouts.write),
+            ),
+            closed: false,
+            ready: None,
+            ended: None,
+            failed: None,
+        }
+    }
 }
 
 impl RtmpConnection<BoxStream> {
@@ -407,39 +467,51 @@ impl RtmpConnection<BoxStream> {
         S: RtmpStream + 'static,
     {
         let erased: BoxStream = Box::pin(stream);
-        Self {
-            driver: Driver::new(
-                Framed::new(erased, ServerCodec::new(ServerSession::new(config.session))),
-                config.timeouts,
-            ),
-        }
+        Self::build(erased, config)
     }
+}
 
-    /// Reads one chunk from the socket, drives [`ServerSession::handle_data`],
-    /// writes the reply bytes back (all of them), and returns the resulting
-    /// events.
+impl<S> RtmpConnection<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    /// Reads one chunk from the socket, drives the session through [`engine::Server`], writes
+    /// the reply bytes back (all of them), and returns the resulting events.
     ///
     /// Returns `Ok(None)` when the connection is finished: the peer closed
     /// the socket (clean EOF), or the most recent batch of events included
-    /// [`ServerEvent::Eof`] (so the caller sees that final batch once, then
+    /// `ServerEvent::Eof` (so the caller sees that final batch once, then
     /// `None` on the next call). Once a call returns `None`, every
     /// subsequent call also returns `None` without reading the socket again.
     ///
     /// Cancel-safe: dropping the future at any await point loses neither a reply
-    /// byte nor an event (the reply sits in the framed write buffer, the events
-    /// in `self`, until a later call delivers them).
+    /// byte nor an event.
     ///
     /// # Errors
     /// An [`io::Error`] from the underlying socket read/write, or a mapped
     /// [`RtmpError`](crate::RtmpError) (kind [`io::ErrorKind::InvalidData`])
-    /// from [`ServerSession::handle_data`]. On an `RtmpError` the session is
-    /// unrecoverable (per `handle_data`'s own doc): this connection is torn
-    /// down immediately — marked closed and not driven further, even if the
-    /// caller keeps calling `next_events`. A deadline expiry
-    /// ([`Timeouts`]) is [`io::ErrorKind::TimedOut`] and closes the
-    /// connection too.
+    /// from [`engine::Server`]. On an `RtmpError` the session is
+    /// unrecoverable: this connection is torn down immediately — marked closed
+    /// and not driven further, even if the caller keeps calling `next_events`. A
+    /// deadline expiry ([`Timeouts`]) is [`io::ErrorKind::TimedOut`] and closes
+    /// the connection too.
     pub async fn next_events(&mut self) -> io::Result<Option<Vec<ServerEvent>>> {
-        self.driver.next_events().await
+        next_batch::<S, _, ServerEvent>(
+            &mut self.driver,
+            &mut self.closed,
+            &mut self.ready,
+            &mut self.ended,
+            &mut self.failed,
+            |engine, ready, ended| {
+                while let Some(event) = engine.next_event() {
+                    match event {
+                        engine::ServerEvent::Session(event) => ready.push(event),
+                        engine::ServerEvent::Disconnected(reason) => *ended = Some(reason),
+                    }
+                }
+            },
+        )
+        .await
     }
 }
 
@@ -451,7 +523,7 @@ impl RtmpConnection<BoxStream> {
 pub struct RtmpClientConfig {
     /// The server to publish to (app, stream key, `tcUrl`).
     pub target: RtmpTarget,
-    /// The settings the [`ClientSession`] is built from; `app`, `stream_key` and `tc_url` are
+    /// The settings the [`crate::client::ClientSession`] is built from; `app`, `stream_key` and `tc_url` are
     /// replaced by the `target`'s.
     pub session: SessionClientConfig,
     /// Bounds on every awaited I/O; `connect` bounds the DNS lookup and TCP
@@ -479,11 +551,25 @@ impl RtmpClientConfig {
 }
 
 /// A publishing RTMP client over a stream (a [`TcpStream`] by default): the
-/// adapter for [`ClientSession`], mirroring
+/// adapter for the RTMP [`engine::Client`], mirroring
 /// [`RtmpConnection`]. Every awaited IO is bounded by the config's [`Timeouts`].
+///
+/// End the publish with [`close_publish`](Self::close_publish): it writes the closing
+/// commands and ends the connection gracefully, reading what the server still sends (its
+/// acknowledgements) until it closes. Dropping the client without it may lose media still in
+/// flight: the kernel resets a socket dropped with unread answers.
 #[derive(Debug)]
 pub struct AsyncRtmpClient<S = TcpStream> {
-    driver: Driver<S, ClientSession>,
+    driver: Driver<S, engine::Client>,
+    closed: bool,
+    /// The events of a read that waits for its reply to be written; they survive a cancel.
+    ready: Option<Vec<ClientEvent>>,
+    /// The end reason of the engine, kept until the events before it are handed out.
+    ended: Option<Disconnect>,
+    /// An error of the driver, returned once the events the engine gave before it were
+    /// handed out: its kind and message (an `io::Error` is not `UnwindSafe`, and the client and
+    /// connection must stay so).
+    failed: Option<(io::ErrorKind, String)>,
 }
 
 impl AsyncRtmpClient<TcpStream> {
@@ -519,12 +605,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         cfg.app = config.target.app.clone();
         cfg.stream_key = config.target.stream_key.clone();
         cfg.tc_url = Some(config.target.tc_url().to_owned());
-        let mut codec = ClientCodec::new(ClientSession::new(cfg));
-        let c0c1 = codec.session_mut().start();
-        let mut framed = Framed::new(stream, codec);
-        framed.write_buffer_mut().extend_from_slice(&c0c1);
+        let timings = engine_timings(&config.timeouts);
+        let bounds = engine::Bounds::for_profile(PROFILE);
+        let mut engine = engine::Client::new(cfg, timings, bounds);
+        let now = Instant::ZERO;
+        let _ = engine.on_connected(now);
         Self {
-            driver: Driver::new(framed, config.timeouts),
+            driver: Driver::new(
+                stream,
+                engine,
+                DriverConfig::for_profile(PROFILE).with_write(config.timeouts.write),
+            ),
+            closed: false,
+            ready: None,
+            ended: None,
+            failed: None,
         }
     }
 
@@ -555,36 +650,94 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         }
     }
 
-    /// Queues one already-framed message and writes it under `timeouts.write`,
-    /// reading and answering the server meanwhile (see [`service`](Self::service)).
-    /// A cancel during the flush leaves the message queued (sent by the next
-    /// call), never half-framed.
+    /// Writes what the engine queued and reads the server's answers meanwhile; the server
+    /// ending the publish is an error whose source is a [`ServerStatus`].
+    ///
+    /// A cancel during the write loses nothing: the engine's `Send` resumes at its offset.
     ///
     /// # Errors
-    /// The write failed or timed out, or the server ended the publish: an
-    /// error whose source is a [`ServerStatus`].
-    async fn queue(&mut self, bytes: Vec<u8>) -> io::Result<()> {
-        self.driver
-            .framed
-            .write_buffer_mut()
-            .extend_from_slice(&bytes);
-        match tokio::time::timeout(self.driver.timeouts.write, self.driver.service(true)).await {
-            Err(_) => Err(timed_out("write")),
-            Ok(r) => r,
+    /// The write failed, made no progress for `timeouts.write`, or the server ended the
+    /// publish: an error whose source is a [`ServerStatus`].
+    async fn flush_reading(&mut self) -> io::Result<()> {
+        if self.closed {
+            return Err(closed_error());
+        }
+        loop {
+            if let Some(status) = self.take_fatal_status() {
+                self.closed = true;
+                return Err(status_error(status));
+            }
+            if self.driver.queued() == 0 && self.driver.engine().queued() == 0 {
+                return Ok(());
+            }
+            match self.driver.step().await {
+                Ok(Step::Over) => {
+                    self.closed = true;
+                    return Err(closed_error());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.closed = true;
+                    return Err(driver_error(error));
+                }
+            }
         }
     }
 
-    /// [`queue`](Self::queue) without reading: the closing commands, whose
-    /// answers (`NetStream.Unpublish.Success`) are not failures.
-    async fn queue_plain(&mut self, bytes: Vec<u8>) -> io::Result<()> {
-        self.driver
-            .framed
-            .write_buffer_mut()
-            .extend_from_slice(&bytes);
-        match tokio::time::timeout(self.driver.timeouts.write, self.driver.framed.flush()).await {
-            Err(_) => Err(timed_out("write")),
-            Ok(r) => r,
+    /// Takes the server's error or close off the engine's events, if one came; the other events
+    /// are dropped, as `service` has none to hand out.
+    fn take_fatal_status(&mut self) -> Option<ServerStatus> {
+        let mut status = None;
+        while let Some(event) = self.driver.engine_mut().next_event() {
+            match event {
+                engine::ClientEvent::Session(ClientEvent::Error { code, description }) => {
+                    status = Some(ServerStatus { code, description });
+                }
+                engine::ClientEvent::Session(ClientEvent::Closed) => {
+                    status = Some(ServerStatus {
+                        code: STATUS_CLOSED.to_owned(),
+                        description: String::new(),
+                    });
+                }
+                _ => {}
+            }
         }
+        status
+    }
+
+    /// [`flush_reading`](Self::flush_reading) without reading: the closing commands, whose
+    /// answers (`NetStream.Unpublish.Success`) are not failures.
+    async fn queue_plain(&mut self) -> io::Result<()> {
+        loop {
+            if self.driver.queued() == 0 && self.driver.engine().queued() == 0 {
+                return Ok(());
+            }
+            match self.driver.step().await {
+                Ok(Step::Over) => {
+                    self.closed = true;
+                    return Err(closed_error());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.closed = true;
+                    return Err(driver_error(error));
+                }
+            }
+        }
+    }
+
+    /// Writes one already-framed message and reads the server's answers meanwhile.
+    async fn queue(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        self.write_encoded(bytes)?;
+        self.flush_reading().await
+    }
+
+    /// Queues already-framed bytes with the engine.
+    fn write_encoded(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        self.driver
+            .engine_mut()
+            .write_frame(bytes, Instant::ZERO)
+            .map_err(engine_error)
     }
 
     /// Reads what the server sends and answers it (`PingRequest`, the
@@ -599,9 +752,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     ///
     /// Cancel-safe: dropping the future loses neither a reply nor an event.
     pub async fn service(&mut self) -> io::Error {
-        match self.driver.service(false).await {
-            Err(e) => e,
-            Ok(()) => closed_error(),
+        if self.closed {
+            return closed_error();
+        }
+        loop {
+            let step = self.driver.step().await;
+            if let Some(status) = self.take_fatal_status() {
+                self.closed = true;
+                return status_error(status);
+            }
+            match step {
+                Ok(Step::Over) => {
+                    self.closed = true;
+                    return closed_error();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.closed = true;
+                    return driver_error(error);
+                }
+            }
         }
     }
 
@@ -611,21 +781,30 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// The adapter reads inbound traffic (server acks, pings, errors) while it
     /// writes, and in [`service`](Self::service) while the caller sends nothing.
     pub async fn send_audio(&mut self, timestamp: Timestamp, data: &[u8]) -> io::Result<()> {
-        let bytes = self.encode_audio(timestamp, data)?;
-        self.queue(bytes).await
+        self.driver
+            .engine_mut()
+            .send_audio(timestamp, data, Instant::ZERO)
+            .map_err(engine_error)?;
+        self.flush_reading().await
     }
 
     /// Sends one video message (FLV video tag body) at `timestamp`, carried on
     /// the wire as whole milliseconds.
     pub async fn send_video(&mut self, timestamp: Timestamp, data: &[u8]) -> io::Result<()> {
-        let bytes = self.encode_video(timestamp, data)?;
-        self.queue(bytes).await
+        self.driver
+            .engine_mut()
+            .send_video(timestamp, data, Instant::ZERO)
+            .map_err(engine_error)?;
+        self.flush_reading().await
     }
 
     /// Sends `@setDataFrame`/`onMetaData` stream metadata.
     pub async fn send_metadata(&mut self, metadata: &[(String, Amf0Value)]) -> io::Result<()> {
-        let bytes = self.encode_metadata(metadata)?;
-        self.queue(bytes).await
+        self.driver
+            .engine_mut()
+            .send_metadata(metadata, Instant::ZERO)
+            .map_err(engine_error)?;
+        self.flush_reading().await
     }
 
     /// Sans-IO half of [`send_audio`](Self::send_audio): the chunk-stream-framed
@@ -635,8 +814,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// [`write_frame`](Self::write_frame).
     pub fn encode_audio(&mut self, timestamp: Timestamp, data: &[u8]) -> io::Result<Vec<u8>> {
         self.driver
-            .framed
-            .codec_mut()
+            .engine_mut()
             .session_mut()
             .send_audio(timestamp, data)
             .map_err(io_err)
@@ -646,8 +824,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// [`encode_audio`](Self::encode_audio).
     pub fn encode_video(&mut self, timestamp: Timestamp, data: &[u8]) -> io::Result<Vec<u8>> {
         self.driver
-            .framed
-            .codec_mut()
+            .engine_mut()
             .session_mut()
             .send_video(timestamp, data)
             .map_err(io_err)
@@ -657,8 +834,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// [`encode_audio`](Self::encode_audio).
     pub fn encode_metadata(&mut self, metadata: &[(String, Amf0Value)]) -> io::Result<Vec<u8>> {
         self.driver
-            .framed
-            .codec_mut()
+            .engine_mut()
             .session_mut()
             .send_metadata(metadata)
             .map_err(io_err)
@@ -672,8 +848,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         message: &crate::flv::PublishMessage,
     ) -> io::Result<Vec<u8>> {
         self.driver
-            .framed
-            .codec_mut()
+            .engine_mut()
             .session_mut()
             .send_publish_message(message)
             .map_err(io_err)
@@ -685,7 +860,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// [`EnhancedCaps::check_publish`](crate::ertmp::EnhancedCaps::check_publish).
     #[must_use]
     pub fn server_caps(&mut self) -> &crate::ertmp::EnhancedCaps {
-        self.driver.framed.codec_mut().session_mut().server_caps()
+        self.driver.engine_mut().session_mut().server_caps()
     }
 
     /// Sans-IO half of [`close_publish`](Self::close_publish): the
@@ -693,8 +868,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// `deleteStream`) without writing them.
     pub fn encode_close_publish(&mut self) -> io::Result<Vec<u8>> {
         self.driver
-            .framed
-            .codec_mut()
+            .engine_mut()
             .session_mut()
             .close_publish()
             .map_err(io_err)
@@ -702,11 +876,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
 
     /// Ends the publish: writes the closing command sequence (`FCUnpublish`,
     /// then `deleteStream`) the session engine builds, bounded by
-    /// [`Timeouts::write`], so the server learns the stream ended before the
-    /// socket closes.
+    /// [`Timeouts::write`], shuts the write side, and reads what the server
+    /// still sends (its acknowledgements) and throws it away until the server
+    /// closes, all within [`Timeouts::write`]. The server learns the stream
+    /// ended and no answer is thrown away with a reset.
     pub async fn close_publish(&mut self) -> io::Result<()> {
         let bytes = self.encode_close_publish()?;
-        self.queue_plain(bytes).await
+        self.write_encoded(bytes)?;
+        self.queue_plain().await?;
+        self.closed = true;
+        let bound = self.driver.config().write;
+        broadcast_net::driver::close_gracefully(self.driver.stream_mut(), bound).await
     }
 
     /// Writes one already-framed message verbatim (the async half of the
@@ -718,10 +898,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// Next batch of server events (acks, errors, close); `Ok(None)` at EOF.
     /// Same deadline rules and cancel-safety as [`RtmpConnection::next_events`].
     pub async fn next_events(&mut self) -> io::Result<Option<Vec<ClientEvent>>> {
-        self.driver.next_events().await
+        next_batch::<S, _, ClientEvent>(
+            &mut self.driver,
+            &mut self.closed,
+            &mut self.ready,
+            &mut self.ended,
+            &mut self.failed,
+            |engine, ready, ended| {
+                while let Some(event) = engine.next_event() {
+                    match event {
+                        engine::ClientEvent::Session(event) => ready.push(event),
+                        engine::ClientEvent::Disconnected(reason) => *ended = Some(reason),
+                    }
+                }
+            },
+        )
+        .await
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
