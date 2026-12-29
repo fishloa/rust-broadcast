@@ -481,9 +481,7 @@ impl HlsSession {
             self.fail_waiting(waited, &error);
             return;
         }
-        if let Some((error, fatal)) = classify(error.clone())
-            && self.report(error, fatal)
-        {
+        if self.core_error(&error) {
             return;
         }
         if matches!(
