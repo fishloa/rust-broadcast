@@ -231,7 +231,6 @@ const LIBSRT_CIF_PAD_LEN: usize = 4;
 /// word, and the mask of the `Subtype` field below it (§3.2, Figure 2).
 const CONTROL_TYPE_SHIFT: u32 = 16;
 const CONTROL_TYPE_MASK: u32 = 0x7FFF;
-const CONTROL_TYPE_BITS: u32 = 15;
 const SUBTYPE_MASK: u32 = 0xFFFF;
 
 /// Accept either the pure-spec empty CIF or libsrt's 4-byte zero pad (see
@@ -513,11 +512,7 @@ impl<'a> ControlPacket<'a> {
         let len = self.serialized_len();
         need_out(buf, len, "ControlPacket")?;
         let control_type_bits = self.control_type().to_bits();
-        broadcast_core::len::fit_bits(
-            u64::from(control_type_bits),
-            CONTROL_TYPE_BITS,
-            "Control Type",
-        )?;
+        broadcast_core::len::fit_bits(u64::from(control_type_bits), 15, "Control Type")?;
         let word0 = super::F_BIT
             | (u32::from(control_type_bits) << CONTROL_TYPE_SHIFT)
             | u32::from(self.subtype());
