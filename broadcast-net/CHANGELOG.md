@@ -12,10 +12,6 @@
 
 - `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` (or `IPV6_MULTICAST_ALL`) off, which defaults to on there. Before, two groups on one port were mixed: the reader of group A received group B's packets too. The option does not exist elsewhere, and a kernel too old to know it (`ENOPROTOOPT`) is treated as one without it (#4955).
 
-### Fixed
-
-- `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` (or `IPV6_MULTICAST_ALL`) off, which defaults to on there. Before, two groups on one port were mixed: the reader of group A received group B's packets too. The option does not exist elsewhere, and a kernel too old to know it (`ENOPROTOOPT`) is treated as one without it (#4955).
-
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
