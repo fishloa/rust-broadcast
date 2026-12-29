@@ -55,9 +55,14 @@ impl Pair {
         let driver_addr = socket.local_addr().unwrap();
         let peer_addr = peer_socket.local_addr().unwrap();
         let provider = default_provider().unwrap();
-        let ours = Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
-        let theirs = Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
-        let (fo, ft) = (certificate_fingerprint(&ours), certificate_fingerprint(&theirs));
+        let ours =
+            Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
+        let theirs =
+            Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
+        let (fo, ft) = (
+            certificate_fingerprint(&ours),
+            certificate_fingerprint(&theirs),
+        );
         let epoch = Instant::now();
         let mut driver = MediaTransport::with_certificate_for_test(
             MediaTransportConfig::new(
@@ -221,7 +226,8 @@ async fn the_loopback_peer_handshakes_sends_rtp_and_its_close_notify_ends_the_se
         let socket = Arc::clone(&socket);
         async move {
             let mut handler = TestHandler::new();
-            let end = run_session(socket, driver, rx, &mut handler, &config, clock, &counters).await;
+            let end =
+                run_session(socket, driver, rx, &mut handler, &config, clock, &*counters).await;
             (end, handler)
         }
     });

@@ -1008,22 +1008,15 @@ pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<SdpMedia> {
 /// SDP media section for an H.264 video stream (RFC 6184 §8.1).
 #[cfg(feature = "std")]
 fn sdp_video(pt: u8, config: &isobmff::avc_config::AVCDecoderConfigurationRecord) -> SdpMedia {
-    let profile_level_id = format!(
-        "{:02X}{:02X}{:02X}",
-        config.profile_indication, config.profile_compatibility, config.level_indication
+    let profile_level_id = rtp_packet::payload::h264::profile_level_id(
+        config.profile_indication,
+        config.profile_compatibility,
+        config.level_indication,
     );
-    let sprop = config
-        .sps
-        .iter()
-        .map(|n| broadcast_common::base64::base64_encode(n.get()))
-        .chain(
-            config
-                .pps
-                .iter()
-                .map(|n| broadcast_common::base64::base64_encode(n.get())),
-        )
-        .collect::<Vec<_>>()
-        .join(",");
+    let sprop = rtp_packet::payload::h264::sprop_parameter_sets(
+        config.sps.iter().map(|n| n.get()),
+        config.pps.iter().map(|n| n.get()),
+    );
     let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, pt.to_string());
     media.add_attribute_with_value("rtpmap", format!("{pt} H264/{VIDEO_CLOCK_RATE}"));
     media.add_attribute_with_value(

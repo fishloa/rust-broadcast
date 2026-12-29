@@ -12,47 +12,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
-/// When `err` is a refusal of the peer's DTLS certificate curve, log it with
-/// the curve's name, count it under its own reason and return `true`.
-pub(crate) fn note_unsupported_certificate_curve(
-    protocol: &'static str,
-    err: &webrtc_runtime::Error,
-) -> bool {
-    let webrtc_runtime::Error::Media(
-        webrtc_runtime::error::MediaError::UnsupportedCertificateCurve { curve, .. },
-    ) = err
-    else {
-        return false;
-    };
-    tracing::warn!(
-        protocol,
-        curve = %curve,
-        "{protocol}: peer DTLS certificate key curve is not supported; ending session"
-    );
+/// Count a peer's DTLS certificate curve refusal under its own reason.
+pub(crate) fn count_unsupported_certificate_curve(protocol: &'static str, curve: &str) {
     metrics::counter!(
         crate::prometheus::WEBRTC_DTLS_REFUSED_TOTAL,
         "protocol" => protocol,
         "reason" => crate::prometheus::DTLS_REFUSED_UNSUPPORTED_CURVE,
-        "curve" => curve.clone()
+        "curve" => curve.to_string()
     )
     .increment(1);
-    true
-}
-
-/// Sleep until the transport's next scheduled timer, or forever when it has
-/// none. The instant is the transport's own
-/// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
-/// floored from the real previous fire, so a stuck deadline cannot re-arm
-/// every loop iteration.
-pub(crate) fn sleep_until_timer(
-    media: &webrtc_runtime::media::MediaTransport,
-    deadline: Option<std::time::Instant>,
-    last_fire: Option<broadcast_core::stage::Instant>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    match media.timer_fire_at(deadline, last_fire) {
-        None => Box::pin(std::future::pending()),
-        Some(at) => Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(at))),
-    }
 }
 
 /// RAII capacity slot for a WHIP/WHEP session (issue r07-C11 follow-up):
@@ -130,7 +98,7 @@ const MAX_DTLS_HANDSHAKE_DATAGRAMS: usize = 512;
 
 /// SSRCs a WebRTC peer may use at a time. Three simulcast layers with a retransmission stream each,
 /// FEC, audio and receiver reports are nine, eighteen while all of them change.
-const MAX_SSRCS: usize = 64;
+pub(crate) const MAX_SSRCS: usize = 64;
 
 /// The clock origin, the remote-candidate cap, the replay window and the DTLS and SSRC limits every
 /// multimux WebRTC transport is built with: the real clock read once, RFC 8445 §6.1.2.5's
@@ -147,24 +115,6 @@ pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds 
     .with_max_dtls_handshake_message(MAX_DTLS_HANDSHAKE_MESSAGE)
     .with_max_dtls_handshake_datagrams(MAX_DTLS_HANDSHAKE_DATAGRAMS)
     .with_max_ssrcs(MAX_SSRCS)
-}
-
-/// Log the one [`MediaEvent::SsrcRefused`](webrtc_runtime::media::MediaEvent::SsrcRefused) a
-/// session reports.
-pub(crate) fn note_refused_ssrc(
-    protocol: &'static str,
-    events: &[webrtc_runtime::media::MediaEvent],
-) {
-    for event in events {
-        if let webrtc_runtime::media::MediaEvent::SsrcRefused { ssrc } = event {
-            tracing::warn!(
-                protocol,
-                ssrc,
-                limit = MAX_SSRCS,
-                "{protocol}: the peer uses more SSRCs than a session holds; packets of one without a place are dropped"
-            );
-        }
-    }
 }
 
 /// Inject a default `ConnectInfo`/`LocalAddr` when absent (a `oneshot`-driven
@@ -207,35 +157,7 @@ pub(crate) fn new_resource_id() -> String {
 /// How a resource handler reaches the session task's transport control: the
 /// shared driver's bounded queue, with one ICE restart and its candidates
 /// counting as one item.
-pub(crate) use webrtc_runtime::session_driver::{ControlSender, IceOp, Restart};
-
-/// The four credentials of an ICE restart.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IceRestart {
-    pub local_ufrag: String,
-    pub local_pwd: String,
-    pub remote_ufrag: String,
-    pub remote_pwd: String,
-}
-
-impl IceRestart {
-    /// The driver's restart value carrying this credential set.
-    pub(crate) fn into_restart(self, etag: String) -> Restart {
-        Restart {
-            plan: webrtc_runtime::ice_fragment::RestartPlan {
-                restart: webrtc_runtime::ice_fragment::IceRestart {
-                    local_ufrag: self.local_ufrag,
-                    local_pwd: self.local_pwd,
-                    remote_ufrag: self.remote_ufrag,
-                    remote_pwd: self.remote_pwd,
-                },
-                candidates: Vec::new(),
-                answer: String::new(),
-            },
-            etag,
-        }
-    }
-}
+pub(crate) use webrtc_runtime::session_driver::{Control, ControlSender, Restart};
 
 /// A pair of control ends for one session, the handlers' sender and the
 /// driver's receiver, bounded to [`MAX_PENDING_CANDIDATES`].
@@ -322,18 +244,10 @@ impl<M> Drop for ResourceGuard<M> {
 }
 
 /// True when `headers` carries exactly one `Content-Type` whose media type
-/// (parameters ignored, RFC 9110 §8.3.1) is `expected`.
+/// (parameters ignored, RFC 9110 §8.3.1) is `expected`: the runtime's one
+/// check, the same the runtime's own state machines apply.
 pub(crate) fn content_type_is(headers: &axum::http::HeaderMap, expected: &str) -> bool {
-    use headers::HeaderMapExt as _;
-    headers
-        .get_all(axum::http::header::CONTENT_TYPE)
-        .iter()
-        .count()
-        == 1
-        && headers
-            .typed_get::<headers::ContentType>()
-            .map(headers::Mime::from)
-            .is_some_and(|m| m.essence_str().eq_ignore_ascii_case(expected))
+    webrtc_runtime::whip::content_type_is(headers, expected)
 }
 
 /// The error text of a rejected fragment (the state machine reports its
@@ -384,11 +298,12 @@ pub(crate) fn restart_fragment_for_test(
 /// task's pending queue is full.
 pub(crate) fn commit_restart<M>(resource: &Resource<M>, plan: PlannedRestart) -> bool {
     let new_ufrag = plan.plan.restart.remote_ufrag.clone();
+    let candidates = plan.plan.candidates.clone();
     let restart = Restart {
         plan: plan.plan,
         etag: plan.etag,
     };
-    if !resource.control.restart(restart, Vec::new()) {
+    if !resource.control.restart(restart, candidates) {
         return false;
     }
     *resource.remote_ufrag.lock() = new_ufrag;
@@ -468,7 +383,11 @@ pub(crate) fn register_session<M>(
     machine: M,
     remote_ufrag: String,
     local_candidates: Vec<String>,
-) -> (ControlSender, webrtc_runtime::session_driver::Control, ResourceGuard<M>) {
+) -> (
+    ControlSender,
+    webrtc_runtime::session_driver::Control,
+    ResourceGuard<M>,
+) {
     let (control, receiver) = session_control();
     let guard = resources.insert(
         resource_id,
@@ -491,7 +410,7 @@ pub(crate) fn register_session_for_test<M>(
     resource_id: &str,
     machine: M,
     remote_ufrag: String,
-) -> (std::sync::Arc<SessionControl>, ResourceGuard<M>) {
+) -> (ControlSender, Control, ResourceGuard<M>) {
     let resources = std::sync::Arc::new(ResourceTable::new());
     register_session(
         &resources,
@@ -602,7 +521,7 @@ pub(crate) fn patch_resource<M: SignallingMachine>(
                     return StatusCode::BAD_REQUEST.into_response();
                 }
             };
-            if !resource.control.push_candidates(fragment.candidates) {
+            if !resource.control.candidates(fragment.candidates) {
                 return StatusCode::BAD_REQUEST.into_response();
             }
             to_axum(resource.machine.lock().ack_trickle())
@@ -690,36 +609,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use webrtc_runtime::ice_fragment::IceFragment;
-
-    /// ICE passwords never reach `{:?}` (#1142).
-    #[test]
-    fn ice_restart_and_fragment_debug_hide_the_passwords() {
-        let restart = IceRestart {
-            local_ufrag: "lu".into(),
-            local_pwd: "local-pwd-secret-0123456789".into(),
-            remote_ufrag: "ru".into(),
-            remote_pwd: "remote-pwd-secret-0123456789".into(),
-        };
-        let text = format!("{restart:?}");
-        assert!(!text.contains("pwd-secret"), "{text}");
-        assert!(text.contains("lu") && text.contains("ru"), "{text}");
-    }
-
-    /// The applied-restart record names the new ufrags but never a password.
-    #[test]
-    fn applied_ops_debug_hides_restart_passwords() {
-        let ops = AppliedOps {
-            candidates: 0,
-            restarts: 1,
-            restart_credentials: vec![(
-                "new-ufrag".to_string(),
-                "new-pwd-secret-0123456789".to_string(),
-            )],
-        };
-        let text = format!("{ops:?}");
-        assert!(!text.contains("pwd-secret"), "{text}");
-        assert!(text.contains("new-ufrag"), "{text}");
-    }
 
     /// Resource ids are unguessable: long, drawn from the OS CSPRNG, and
     /// never repeat (RFC 9725 §8).
@@ -839,10 +728,7 @@ mod tests {
             !control.candidates(vec![String::new(); 1]),
             "one over the cap is refused"
         );
-        assert_eq!(
-            webrtc_runtime::session_driver::take_commands(&receiver).len(),
-            MAX_PENDING_CANDIDATES
-        );
+        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES);
 
         let (control, receiver) = session_control();
         assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
@@ -850,10 +736,20 @@ mod tests {
             !control.candidates(vec![String::new(); 3]),
             "the second batch is counted with the queued one"
         );
-        assert_eq!(
-            webrtc_runtime::session_driver::take_commands(&receiver).len(),
-            MAX_PENDING_CANDIDATES - 2
-        );
+        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES - 2);
+    }
+
+    /// How many candidate items a drained queue holds (each candidate one,
+    /// a restart one plus the candidates it carried).
+    fn queued_items(receiver: &Control) -> usize {
+        webrtc_runtime::session_driver::take_commands(receiver)
+            .into_iter()
+            .map(|command| match command {
+                webrtc_runtime::session_driver::ControlCommand::Candidates(c) => c.len(),
+                webrtc_runtime::session_driver::ControlCommand::Restart(_, c) => 1 + c.len(),
+                webrtc_runtime::session_driver::ControlCommand::Terminate => 0,
+            })
+            .sum()
     }
 
     fn restart_plan(fragment: &[u8], current_ufrag: &str) -> PlannedRestart {
@@ -897,10 +793,7 @@ mod tests {
             "newufrag",
             "the recorded generation is unchanged"
         );
-        assert_eq!(
-            webrtc_runtime::session_driver::take_commands(&receiver).len(),
-            MAX_PENDING_CANDIDATES
-        );
+        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES);
     }
 
     #[test]
@@ -1123,73 +1016,5 @@ mod tests {
 
     fn std_now() -> std::time::Instant {
         tokio::time::Instant::now().into_std()
-    }
-
-    /// K1: the sleep is absolute. A deadline 500 ms out with the previous fire
-    /// 10 s ago fires at +500 ms, not +10.5 s.
-    #[tokio::test(start_paused = true)]
-    async fn a_real_deadline_fires_on_time_regardless_of_the_last_fire() {
-        let start = tokio::time::Instant::now();
-        let media = test_transport(std_now());
-        let last_fire = Some(media.stamp_of(std_now() - Duration::from_secs(10)));
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            sleep_until_timer(
-                &media,
-                Some(std_now() + Duration::from_millis(500)),
-                last_fire,
-            ),
-        )
-        .await
-        .expect("the timer must fire");
-        assert_eq!(start.elapsed(), Duration::from_millis(500));
-    }
-
-    /// K1: the sleep is rebuilt every loop iteration (once per inbound
-    /// datagram); a datagram every 10 ms must not delay a timer due at +500 ms.
-    #[tokio::test(start_paused = true)]
-    async fn steady_inbound_datagrams_do_not_starve_the_transport_timer() {
-        let start = tokio::time::Instant::now();
-        let media = test_transport(std_now());
-        let last_fire = Some(media.stamp_of(std_now() - Duration::from_secs(10)));
-        let deadline = std_now() + Duration::from_millis(500);
-        let mut datagrams = tokio::time::interval(Duration::from_millis(10));
-        datagrams.tick().await;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                tokio::select! {
-                    _ = datagrams.tick() => {}
-                    () = sleep_until_timer(&media, Some(deadline), last_fire) => break,
-                }
-                assert!(start.elapsed() < Duration::from_secs(2), "timer starved");
-            }
-        })
-        .await
-        .expect("the timer must not be starved");
-        assert_eq!(start.elapsed(), Duration::from_millis(500));
-    }
-
-    /// An overdue deadline is floored to `last_fire + the transport's floor`.
-    #[tokio::test(start_paused = true)]
-    async fn an_overdue_deadline_is_floored_from_the_last_fire() {
-        let media = test_transport(std_now());
-        // The last fire sits a clear second in the past on the transport's own clock; the
-        // deadline is already overdue, so the fire must be floored to `last_fire + floor`, which
-        // this test reads back through the converter the sleep uses.
-        let now = std_now();
-        let fired_at =
-            broadcast_core::stage::Instant::from_instant(now, now - Duration::from_secs(1));
-        let fire_at = media
-            .timer_fire_at(Some(now), Some(fired_at))
-            .expect("a deadline");
-        assert_eq!(fire_at, media.now_at(fired_at) + media.timer_floor());
-        let start = tokio::time::Instant::now();
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            sleep_until_timer(&media, Some(now), Some(fired_at)),
-        )
-        .await
-        .expect("the floored timer must fire");
-        assert!(start.elapsed() >= media.timer_floor());
     }
 }

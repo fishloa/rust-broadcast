@@ -105,21 +105,16 @@ use transmux::{DEFAULT_VIDEO_PT, RtpPacket};
 /// Payload budget of one WHEP video RTP packet: NALs larger than this are fragmented as FU-A.
 const WHEP_RTP_MTU: usize = 1400;
 
-use webrtc_runtime::media::{
-    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
-};
+use webrtc_runtime::media::{MediaTransport, MediaTransportConfig, SetupRole};
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, CodecAttribute, CodecAttributeName, Direction,
     LocalMediaIdentity, session_answer,
 };
 use webrtc_runtime::whep::server::{Event as WhepEvent, WhepSession as WhepSignalling};
-use webrtc_runtime::whep::viewer::{
-    VIDEO_CLOCK_RATE, ViewerIdentity, WhepSession, is_handshake_complete, is_liveness_event,
-    timer_error,
-};
+use webrtc_runtime::whep::viewer::{VIDEO_CLOCK_RATE, ViewerIdentity, WhepSession};
 
 use crate::config::SignallingLimits;
-use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
+use crate::webrtc_session::{Control, ResourceGuard, ResourceTable, ensure_connect_info};
 
 use crate::error::{MultimuxError, Result};
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -161,7 +156,8 @@ const AVC_LENGTH_PREFIX_CODE: u8 = 3;
 /// `crate::source::whip::ACCEPT_QUEUE_CAPACITY`'s identical reasoning.
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 
-use crate::defaults::WHEP_INBOUND_SILENCE_TIMEOUT;
+/// Max UDP datagram this route reads in one `recv`, matching the WHIP ingest's.
+const MAX_UDP_DATAGRAM: usize = 65_536;
 
 /// A WHEP egress route: binds an HTTP listen socket and answers viewers
 /// against it. See the module doc.
@@ -339,58 +335,18 @@ struct AdmittedWhep {
     packets: Arc<PacketCache>,
     /// How the session resource's `PATCH`/`DELETE` handlers reach this
     /// session's task.
-    control: Arc<SessionControl>,
+    control: Control,
     /// Keeps the session's resource registered while the session lives;
     /// dropped when the session task ends, whatever ended it.
     resource: ResourceGuard<WhepSignalling>,
 }
 
-/// One parsed WHEP SDP offer — the viewer-side analogue of
-/// `crate::source::whip::ParsedOffer`, minus the codec-parameter echo (this
-/// side decides the codec parameters itself, from the real `Trunk` track).
-struct ParsedWhepOffer {
-    remote_ufrag: String,
-    remote_pwd: String,
-    /// The offer's `a=fingerprint` value (RFC 8122 §5) — required; without
-    /// it there is nothing to authenticate the peer's DTLS certificate
-    /// against (RFC 5764 §5), so an offer lacking one is rejected like any
-    /// other malformed offer.
-    remote_fingerprint: String,
-    mid: String,
-    candidates: Vec<String>,
-    /// The offer's `a=setup` value (`"active"`/`"passive"`/`"actpass"`), if
-    /// present — drives `webrtc_runtime::offer::negotiate_setup`.
-    setup: Option<String>,
-    /// The SSRCs the offer names (`a=ssrc`), which always have a place.
-    ssrcs: Vec<u32>,
-    /// The offer's other media sections, which the answer declines in place.
-    declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
-    /// The payload type this route will answer with: the first `m=video`
-    /// `fmt` entry whose `a=rtpmap` names H.264.
-    payload_type: u8,
-    /// The chosen `m=video` media section, cloned so the answer reconstructs
-    /// `m=`/`c=` from the typed offer.
-    media: broadcast_common::sdp::SdpMedia,
-}
-
 /// Parses a WHEP viewer offer for its single supported case: exactly one
 /// `m=video` section naming at least one H.264 payload type — see the
 /// module doc's "Scope" section.
-fn parse_whep_offer(offer: &str) -> Result<ParsedWhepOffer> {
-    let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
-        .map_err(|e| MultimuxError::Sdp(format!("whep: {e}").into()))?;
-    Ok(ParsedWhepOffer {
-        ssrcs: parsed.announced_ssrcs().collect(),
-        remote_ufrag: parsed.remote_ufrag,
-        remote_pwd: parsed.remote_pwd,
-        remote_fingerprint: parsed.remote_fingerprint,
-        mid: parsed.mid,
-        candidates: parsed.candidates,
-        setup: parsed.setup,
-        declined: parsed.declined,
-        payload_type: parsed.payload_type,
-        media: parsed.media,
-    })
+fn parse_whep_offer(offer: &str) -> Result<webrtc_runtime::offer::ParsedOffer> {
+    webrtc_runtime::offer::ParsedOffer::parse(offer)
+        .map_err(|e| MultimuxError::Sdp(format!("whep: {e}").into()))
 }
 
 /// Builds this side's SDP answer: `a=sendonly` (a WHEP viewer endpoint only
@@ -402,7 +358,7 @@ fn parse_whep_offer(offer: &str) -> Result<ParsedWhepOffer> {
 /// The document itself is `webrtc_runtime::sdp`'s to render; this module
 /// supplies the track's codec parameters as its codec attributes.
 fn build_whep_answer(
-    parsed: &ParsedWhepOffer,
+    parsed: &webrtc_runtime::offer::ParsedOffer,
     media: &MediaTransport,
     local_addr: SocketAddr,
     local_ice_ufrag: &str,
@@ -484,27 +440,20 @@ impl<'a> WhepAnswerParams<'a> {
     }
 }
 
-fn render_whep_answer(parsed: &ParsedWhepOffer, params: &WhepAnswerParams<'_>) -> Result<String> {
+fn render_whep_answer(
+    parsed: &webrtc_runtime::offer::ParsedOffer,
+    params: &WhepAnswerParams<'_>,
+) -> Result<String> {
     let pt = parsed.payload_type;
-    let profile_level_id = format!(
-        "{:02X}{:02X}{:02X}",
+    let profile_level_id = rtp_packet::payload::h264::profile_level_id(
         params.config.profile_indication,
         params.config.profile_compatibility,
-        params.config.level_indication
+        params.config.level_indication,
     );
-    let mut sprop = String::new();
-    for (i, sps) in params.config.sps.iter().enumerate() {
-        if i > 0 {
-            sprop.push(',');
-        }
-        sprop.push_str(&broadcast_common::base64::base64_encode(sps.get()));
-    }
-    for pps in &params.config.pps {
-        if !sprop.is_empty() {
-            sprop.push(',');
-        }
-        sprop.push_str(&broadcast_common::base64::base64_encode(pps.get()));
-    }
+    let sprop = rtp_packet::payload::h264::sprop_parameter_sets(
+        params.config.sps.iter().map(|n| n.get()),
+        params.config.pps.iter().map(|n| n.get()),
+    );
 
     let mut codec_attributes = vec![
         CodecAttribute::new(
@@ -513,10 +462,7 @@ fn render_whep_answer(parsed: &ParsedWhepOffer, params: &WhepAnswerParams<'_>) -
         ),
         CodecAttribute::new(
             CodecAttributeName::Fmtp,
-            format!(
-                "{pt} packetization-mode=1;profile-level-id={profile_level_id};\
-                 sprop-parameter-sets={sprop}"
-            ),
+            rtp_packet::payload::h264::fmtp_compact(pt, &profile_level_id, &sprop),
         ),
     ];
     if let Some(ssrc) = params.ssrc {
@@ -835,7 +781,7 @@ async fn whep_post_inner(
         return Ok(crate::webrtc_session::to_axum(response));
     }
 
-    let (control, resource) = crate::webrtc_session::register_session(
+    let (_handler_control, control, resource) = crate::webrtc_session::register_session(
         &state.resources,
         resource_id,
         machine,
@@ -1137,18 +1083,6 @@ fn trunk_with_avc_track() -> Arc<Trunk> {
     trunk
 }
 
-/// The per-session negotiated state [`send_sample`] needs beyond the
-/// socket/transport handles — grouped into one struct purely to keep that
-/// function's argument count down; every field is set once at admission
-/// time and never changes for the session's lifetime.
-struct SessionMedia<'a> {
-    /// The real, already-known `TrackSpec` (with real SPS/PPS) this
-    /// session was negotiated against.
-    spec: &'a TrackSpec,
-    /// The route's packetisations, shared by every viewer.
-    packets: &'a PacketCache,
-}
-
 /// How many recent samples' packetisations a route keeps. Viewers read the
 /// live edge together, so a few dozen covers them; one that lags further
 /// packetises for itself.
@@ -1221,74 +1155,181 @@ impl PacketCache {
     }
 }
 
-/// Packetises one `Sample` into RTP (via
-/// [`transmux::packetise_video_sample`]), stamps each packet as this viewer's
-/// own ([`WhepSession::stamp`]), encrypts it and sends it to `peer`. The
-/// sequence number advances by exactly one per packet whether or not that
-/// packet is then dropped (RFC 3550 §5.1 counts packets emitted for the
-/// stream, so a dropped one reads to the viewer as ordinary loss rather than
-/// being silently reused by the next).
-async fn send_sample(
-    socket: &UdpSocket,
-    media: &mut MediaTransport,
-    peer: SocketAddr,
-    viewer: &mut WhepSession,
-    session: &SessionMedia<'_>,
-    sample: &Sample,
-) -> bool {
-    let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
-        return false;
-    };
-    let timestamp = WhepSession::timestamp_at(dts.max(0) as u64, session.spec.timescale);
-
-    let packets = match session.packets.packets(session.spec, sample, dts) {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!(error = %e, "whep: packetise_video failed; dropping sample");
-            return false;
-        }
-    };
-
-    for pkt in packets.iter() {
-        let stamped = match viewer.stamp(&pkt.header, &pkt.payload, timestamp) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                tracing::error!(
-                    error = %e,
-                    "whep: dropping a packet that cannot carry this viewer's own sequence number/timestamp"
-                );
-                continue;
-            }
-        };
-        let wire = match rtp_packet::RtpPacket::parse(&stamped) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::warn!(error = %e, "whep: re-parsing stamped RTP packet failed");
-                continue;
-            }
-        };
-        match media.encrypt_rtp(&wire) {
-            Ok(protected) => {
-                let _ = socket.send_to(&protected, peer).await;
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "whep: encrypt_rtp failed");
-            }
-        }
-    }
-    sample.flags.is_sync
+/// The shared socket's inbound queue as the driver's datagram source: the
+/// route's receive loop routes each viewer's datagrams here.
+struct InboundQueue {
+    rx: tokio::sync::Mutex<mpsc::Receiver<Inbound>>,
+    socket: Arc<UdpSocket>,
 }
 
-/// Drives one admitted viewer's media session for its whole lifetime:
-/// alternates between servicing inbound ICE/DTLS-SRTP datagrams (draining
-/// [`MediaTransport::poll_transmit`] after each) and — once the DTLS
-/// handshake has completed and ICE has selected a pair — draining newly
-/// published `Trunk` samples for this session's track, packetising and
-/// sending each as SRTP. Returns when the socket errors, the session is
-/// cancelled, the process is shutting down, the viewer closes its DTLS
-/// association, `establish_timeout` passes before the DTLS handshake
-/// completes, or [`WHEP_INBOUND_SILENCE_TIMEOUT`] elapses with no *authenticated* inbound datagram (see the loop's own
-/// `last_inbound` doc for what that means here).
+impl webrtc_runtime::session_driver::DatagramIo for InboundQueue {
+    async fn recv_from(
+        &self,
+        buf: &mut [u8],
+    ) -> std::io::Result<(usize, std::net::SocketAddr)> {
+        if let Some(Inbound { peer, bytes }) = self.rx.lock().await.recv().await {
+            let n = bytes.len().min(buf.len());
+            buf[..n].copy_from_slice(&bytes[..n]);
+            return Ok((n, peer));
+        }
+        // The shared socket closed: an error ends the session.
+        Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "whep: session inbound queue closed",
+        ))
+    }
+    async fn send_to(&self, buf: &[u8], target: std::net::SocketAddr) -> std::io::Result<usize> {
+        self.socket.send_to(buf, target).await
+    }
+}
+
+/// The WHEP protocol's side of one viewer session, as the shared driver
+/// calls it: the viewer's samples from the route's `Trunk` go out as this
+/// viewer's own stamped SRTP stream.
+struct WhepHandler {
+    viewer: WhepSession,
+    spec: TrackSpec,
+    packets: Arc<PacketCache>,
+    trunk: Arc<Trunk>,
+    cursor: media_plane::trunk::SampleCursor,
+    sample_wake: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>,
+    /// A viewer that joins mid-stream starts on a keyframe: pictures before
+    /// the first keyframe it receives are not sent to it.
+    started: bool,
+    handshake_done: bool,
+    /// The last datagram proved the viewer alive: decrypted RTP or RTCP, or
+    /// the handshake completion (WHEP's liveness rule).
+    live: bool,
+    outbox: Vec<(SocketAddr, Vec<u8>)>,
+}
+
+impl WhepHandler {
+    /// Packetises, stamps, encrypts and queues `sample` for `peer`; returns
+    /// whether the sample was a keyframe.
+    fn send_sample(
+        &mut self,
+        media: &mut MediaTransport,
+        peer: SocketAddr,
+        sample: &Sample,
+    ) -> bool {
+        let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
+            return false;
+        };
+        let timestamp = WhepSession::timestamp_at(dts.max(0) as u64, self.spec.timescale);
+        let packets = match self.packets.packets(&self.spec, sample, dts) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(error = %e, "whep: packetise_video failed; dropping sample");
+                return false;
+            }
+        };
+        let mut out = Vec::new();
+        for pkt in packets.iter() {
+            let stamped = match self.viewer.stamp(&pkt.header, &pkt.payload, timestamp) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::error!(
+                        error = %e,
+                        "whep: dropping a packet that cannot carry this viewer's own sequence number/timestamp"
+                    );
+                    continue;
+                }
+            };
+            let wire = match rtp_packet::RtpPacket::parse(&stamped) {
+                Ok(w) => w,
+                Err(e) => {
+                    tracing::warn!(error = %e, "whep: re-parsing stamped RTP packet failed");
+                    continue;
+                }
+            };
+            match media.encrypt_rtp(&wire) {
+                Ok(protected) => out.push(protected),
+                Err(e) => tracing::warn!(error = %e, "whep: encrypt_rtp failed"),
+            }
+        }
+        for protected in out {
+            self.outbox.push((peer, protected));
+        }
+        sample.flags.is_sync
+    }
+}
+
+impl webrtc_runtime::session_driver::SessionHandler for WhepHandler {
+    fn is_established(&self) -> bool {
+        self.handshake_done
+    }
+
+    fn on_handshake_complete(&mut self) {
+        self.handshake_done = true;
+        self.live = true;
+    }
+
+    fn on_events(
+        &mut self,
+        rtp: &[Vec<u8>],
+        _unserialisable: u64,
+        rtcp: &[rtp_packet::rtcp::CompoundPacket],
+    ) {
+        // A viewer's media is never fed back to the route: its RTP is the
+        // viewer's audio/video uplink, unused here. A decrypted RTP or RTCP
+        // packet proves the viewer is still there.
+        self.live = !rtp.is_empty() || !rtcp.is_empty();
+    }
+
+    fn is_live(&self) -> bool {
+        self.live
+    }
+
+    fn wake(&mut self) -> Option<Instant> {
+        None
+    }
+
+    fn on_time(&mut self, _now: Instant) {}
+
+    fn wait_event(
+        &mut self,
+    ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> {
+        let wake = self.trunk.data_listener();
+        self.sample_wake = Some(Box::pin(wake));
+        self.sample_wake.take()
+    }
+
+    fn on_turn(
+        &mut self,
+        media: &mut Option<MediaTransport>,
+        trigger: webrtc_runtime::session_driver::Trigger,
+    ) {
+        if let Some(transport) = media.as_mut()
+            && let Some(peer) = transport.selected_remote_addr()
+        {
+            while let Some(item) = self.cursor.poll() {
+                match item {
+                    SampleCursorItem::Timed { track_id, sample }
+                    | SampleCursorItem::Sparse { track_id, sample }
+                        if track_id == self.spec.track_id =>
+                    {
+                        if !self.started && !sample.flags.is_sync {
+                            continue;
+                        }
+                        self.started |= self.send_sample(transport, peer, &sample);
+                    }
+                    SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
+                        self.started = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let _ = trigger;
+    }
+
+    fn drain_outbox(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    fn on_timer_error(&mut self, _error: &str) {}
+}
+
 async fn run_whep_session(
     admitted: AdmittedWhep,
     trunk: Arc<Trunk>,
@@ -1304,15 +1345,16 @@ async fn run_whep_session(
         active_sessions,
         ice,
         establish_timeout,
-        WHEP_INBOUND_SILENCE_TIMEOUT,
+        crate::defaults::WHEP_INBOUND_SILENCE_TIMEOUT,
     )
     .await;
 }
 
-/// [`run_whep_session`], with the silence bound as a parameter rather than
-/// baked to [`WHEP_INBOUND_SILENCE_TIMEOUT`] (30s) — exists so a test can
-/// prove a session actually ends after a period of silence using a short
-/// real duration instead of waiting out the real constant.
+/// Drives one admitted viewer's media session for its whole lifetime over the
+/// shared session driver. Returns when the viewer leaves, the session
+/// resource is deleted, the route is cancelled, the socket errors, the DTLS
+/// association is closed, `establish_timeout` passes before the handshake
+/// completes, or the inbound silence bound elapses.
 async fn run_whep_session_with_silence_timeout(
     admitted: AdmittedWhep,
     trunk: Arc<Trunk>,
@@ -1324,192 +1366,91 @@ async fn run_whep_session_with_silence_timeout(
 ) {
     let AdmittedWhep {
         socket,
-        mut inbound,
+        inbound,
         attachment,
-        mut media,
+        media,
         spec,
         pt,
         ssrc,
         packets,
         control,
-        // Held for the whole session: unregisters the resource on drop.
         resource: _resource,
     } = admitted;
-    let session = SessionMedia {
-        spec: &spec,
-        packets: &packets,
+    let mut handler = WhepHandler {
+        viewer: WhepSession::new(ViewerIdentity::new(ssrc, pt), 0),
+        spec,
+        packets,
+        trunk: Arc::clone(&trunk),
+        cursor: trunk.subscribe(),
+        sample_wake: None,
+        started: false,
+        handshake_done: false,
+        live: false,
+        outbox: Vec::new(),
     };
-    let mut cursor = trunk.subscribe();
-    let mut handshake_done = false;
-    let mut viewer = WhepSession::new(ViewerIdentity::new(ssrc, pt), 0);
-    // A viewer that joins mid-stream must start on a keyframe: pictures before
-    // the first keyframe it receives are not sent to it. A viewer's PLI is
-    // swallowed: it never reaches the publisher, so no viewer can pull
-    // keyframes out of it (the ingest has its own keyframe requester).
-    let mut started = false;
-    // RFC 7675 consent-freshness bound (issue r07-C11) — updated only when
-    // `handle_datagram` returns `Ok` *and* [`is_liveness_event`] accepts at
-    // least one of the produced events (a decrypted RTP/RTCP packet, or the
-    // DTLS handshake-complete event). Neither `Ok` alone nor "produced some
-    // event" is that signal: after the webrtc-runtime 0.2.0 change, a DTLS
-    // datagram from any address other than the ICE-selected pair returns
-    // `Ok(())` with no events, but ordinary ICE bookkeeping (consent
-    // binding requests/responses, a gathered candidate, an ICE connection
-    // state transition) legitimately returns `Ok` *with* events too —
-    // `MediaEvent::IceStateChanged`/`LocalCandidateGathered`, neither of
-    // which says the far end is still decoding anything. A live viewer's
-    // decoder sends SRTCP receiver reports every few seconds (RFC 3550
-    // §6.2), so "decrypted an RTP/RTCP packet" (or the one-time handshake
-    // completion) is the actual liveness signal; STUN consent checks alone
-    // deliberately do not count, matching or not.
-    let mut last_inbound = Instant::now();
-    let establish_by = last_inbound + establish_timeout;
-    // N5: the transport's timer fire is floored from ITS own previous fire
-    // (so a stuck, always-overdue deadline cannot re-arm every iteration).
-    let mut last_timer_fire = media.stamp_of(Instant::now());
-    // Registered before every drain of `cursor`, so a sample published after
-    // the drain wakes the next `select!`.
-    let mut sample_wake = trunk.data_listener();
-
-    loop {
-        if cancel.is_cancelled() {
-            break;
+    let attachment = Arc::new(attachment);
+    let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
+        Arc::new(webrtc_runtime::session_driver::SystemClock::new());
+    let mut config = webrtc_runtime::session_driver::SessionConfig::new(
+        "whep",
+        MAX_UDP_DATAGRAM,
+        establish_timeout,
+        silence_timeout,
+        webrtc_runtime::session_driver::LivenessRule::Handler,
+    );
+    config.turn_every_step = true;
+    let queue = Arc::new(InboundQueue {
+        rx: tokio::sync::Mutex::new(inbound),
+        socket: Arc::clone(&socket),
+    });
+    let counters = RouteObserver {
+        ice: Arc::clone(&ice),
+        cancel: cancel.clone(),
+        attachment: Arc::clone(&attachment),
+    };
+    struct RouteObserver {
+        ice: Arc<IceCounters>,
+        cancel: CancellationToken,
+        attachment: Arc<Attachment>,
+    }
+    impl webrtc_runtime::session_driver::SessionObserver for RouteObserver {
+        fn timer_fired(&self) {}
+        fn trickled(&self, count: u64) {
+            self.ice.candidates.fetch_add(count, Ordering::Relaxed);
         }
-        // Resource control: a `DELETE` ends the session before anything else
-        // is read; trickled candidates reach the transport (owned by this
-        // task) before its next deadline is computed.
-        let ctl = control.take();
-        if ctl.terminated {
-            tracing::info!("whep: session ended by DELETE");
-            break;
+        fn restarted(&self, count: u64) {
+            self.ice.restarts.fetch_add(count, Ordering::Relaxed);
         }
-        let applied =
-            crate::webrtc_session::apply_ice_ops(&mut media, ctl.ops, stage::Instant::ZERO);
-        ice.candidates
-            .fetch_add(applied.candidates, Ordering::Relaxed);
-        ice.restarts.fetch_add(applied.restarts, Ordering::Relaxed);
-        for (ufrag, pwd) in &applied.restart_credentials {
-            attachment.register_ufrag(ufrag, pwd);
+        fn restart_credentials(&self, ufrag: &str, pwd: &str) {
+            self.attachment.register_ufrag(ufrag, pwd);
         }
-        // The transport's own next ICE/DTLS deadline (defect 1, WHEP): drive
-        // it directly instead of only on the fixed poll tick so retransmits
-        // fire at the transport's scheduled instant.
-        // The transport's own clock: the next deadline is re-localised before it is awaited and
-        // every instant handed back to the transport is `stage::Instant::ZERO` on its epoch.
-        let poll_deadline = media.next_deadline().map(|at| {
-            Instant::now()
-                + media
-                    .stamp_of(at)
-                    .saturating_duration_since(media.stamp_of(Instant::now()))
-        });
-        let transport_now = media.stamp_of(Instant::now());
-        tokio::select! {
-            received = inbound.recv() => match received {
-                Some(Inbound { peer, bytes }) => {
-                    match media.handle_datagram(peer, &bytes, transport_now) {
-                        Ok(events) => {
-                            if events.iter().any(is_liveness_event) {
-                                last_inbound = Instant::now();
-                            }
-                            if events.iter().any(is_handshake_complete) {
-                                handshake_done = true;
-                            }
-                            crate::webrtc_session::note_refused_ssrc("whep", &events);
-                            while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
-                                let _ = socket.send_to(&bytes, peer).await;
-                            }
-                            if events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed)) {
-                                tracing::info!("whep: session ended by the viewer (DTLS close_notify)");
-                                break;
-                            }
-                        }
-                        Err(e) if crate::webrtc_session::note_unsupported_certificate_curve("whep", &e) => {
-                            break;
-                        }
-                        Err(e) => {
-                            // Post-handshake this socket accepts datagrams from
-                            // anyone (no source-address/ICE-pair check), so a
-                            // failure once live is an unauthenticated stray, not
-                            // a dead session — logged and skipped, matching
-                            // `crate::source::whip::read_one`'s identical
-                            // reasoning. Before the handshake ever completes,
-                            // though, this session can never make progress
-                            // again: end it now rather than waiting out the
-                            // full silence timeout.
-                            if handshake_done {
-                                tracing::debug!(error = %e, "whep: datagram handling failed");
-                            } else {
-                                tracing::warn!(error = %e, "whep: dtls setup failed; ending session");
-                                break;
-                            }
-                        }
-                    }
-                }
-                None => {
-                    tracing::warn!("whep: session inbound queue closed");
-                    break;
-                }
-            },
-            // The transport's own timer: run `on_deadline` while the session
-            // lives, and drain any retransmits, without a lock. Finding N3:
-            // floor the sleep from the previous fire so a stuck deadline cannot
-            // spin `on_deadline` core-to-core or starve the silence tick,
-            // and end the session on a fatal TimerError.
-            () = crate::webrtc_session::sleep_until_timer(&media, poll_deadline, Some(last_timer_fire)) => {
-                last_timer_fire = media.stamp_of(Instant::now());
-                let events = media.on_deadline(transport_now);
-                while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
-                    let _ = socket.send_to(&bytes, peer).await;
-                }
-                if let Some(err) = timer_error(&events) {
-                    tracing::warn!(error = %err, "whep: transport timer error; ending session");
-                    break;
-                }
-            }
-            // A `PATCH`/`DELETE` landed: loop back, the top applies it.
-            () = control.notified() => {}
-            // A sample (or track-set change) was published: drain it below.
-            () = &mut sample_wake, if handshake_done => {}
-            // An offer nobody followed up holds its slot no longer than this.
-            () = tokio::time::sleep_until(tokio::time::Instant::from_std(establish_by)), if !handshake_done => {
-                tracing::info!("whep: session ended: no DTLS handshake within the establish timeout");
-                break;
-            }
-            // Vanished-viewer reap, at the exact instant the silence bound
-            // lapses; no periodic tick.
-            () = tokio::time::sleep_until(tokio::time::Instant::from_std(last_inbound + silence_timeout)) => {
-                if last_inbound.elapsed() >= silence_timeout {
-                    tracing::info!("whep: session ending after inbound silence timeout");
-                    break;
-                }
-            }
+        fn rtp_read(&self, _count: u64) {}
+        fn unsupported_curve(&self, protocol: &'static str, curve: &str) {
+            crate::webrtc_session::count_unsupported_certificate_curve(protocol, curve);
         }
-
-        sample_wake = trunk.data_listener();
-        if handshake_done && let Some(peer) = media.selected_remote_addr() {
-            while let Some(item) = cursor.poll() {
-                match item {
-                    SampleCursorItem::Timed { track_id, sample }
-                    | SampleCursorItem::Sparse { track_id, sample }
-                        if track_id == session.spec.track_id =>
-                    {
-                        if !started && !sample.flags.is_sync {
-                            continue;
-                        }
-                        started |=
-                            send_sample(&socket, &mut media, peer, &mut viewer, &session, &sample)
-                                .await;
-                    }
-                    SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
-                        // A viewer that fell behind the live edge restarts on the
-                        // next keyframe, as a new viewer does.
-                        started = false;
-                    }
-                    _ => {}
-                }
-            }
+        fn max_ssrcs(&self) -> usize {
+            crate::webrtc_session::MAX_SSRCS
+        }
+        fn cancelled(&self) -> bool {
+            self.cancel.is_cancelled()
+        }
+        fn cancelled_future(
+            &self,
+        ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> {
+            let cancel = self.cancel.clone();
+            Some(Box::pin(async move { cancel.cancelled().await }))
         }
     }
+    let _ = webrtc_runtime::session_driver::run_session(
+        queue,
+        media,
+        control,
+        &mut handler,
+        &config,
+        clock,
+        &counters,
+    )
+    .await;
     active_sessions.fetch_sub(1, Ordering::Relaxed);
 }
 
@@ -2163,7 +2104,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
-        let control = SessionControl::new();
+        let (_control, control) = crate::webrtc_session::session_control();
         AdmittedWhep {
             socket: shared.socket(),
             inbound,
@@ -2173,14 +2114,14 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             pt: 96,
             ssrc: crate::secure_random::ssrc(),
             packets: Arc::default(),
-            control: Arc::clone(&control),
+            control,
             resource: ResourceTable::new().insert(
                 "test".to_string(),
                 Resource {
                     machine: parking_lot::Mutex::new(WhepSignalling::new(
                         crate::webrtc_session::resource_url("whep", "test"),
                     )),
-                    control,
+                    control: _control,
                     remote_ufrag: parking_lot::Mutex::new("abcd".to_string()),
                     local_candidates: Vec::new(),
                 },
@@ -2538,6 +2479,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             extension: None,
             payload: bytes::Bytes::from_static(&[0xAA]),
         });
+        use webrtc_runtime::whep::viewer::{is_handshake_complete, is_liveness_event};
         assert!(is_liveness_event(&rtp), "a decrypted RTP packet counts");
         assert!(
             is_handshake_complete(&MediaEvent::DtlsHandshakeComplete),

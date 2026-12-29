@@ -86,8 +86,7 @@ use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -109,7 +108,7 @@ use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
-use webrtc_runtime::media::{Datagram, MediaEvent, MediaTransport, MediaTransportConfig};
+use webrtc_runtime::media::{MediaTransport, MediaTransportConfig};
 
 use crate::config::SignallingLimits;
 use crate::error::{MultimuxError, Result};
@@ -117,7 +116,7 @@ use crate::route::RouteHandle;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 use crate::source::handshake_policy;
 use crate::source::{DriverProgress, Source, Timeouts};
-use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
+use crate::webrtc_session::{Control, ResourceGuard, ResourceTable, ensure_connect_info};
 use axum::response::IntoResponse as _;
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, Direction, LocalMediaIdentity, offer_codec_attributes,
@@ -185,21 +184,6 @@ fn pli_compound(media_ssrc: rtp_packet::Ssrc) -> rtp_packet::rtcp::CompoundPacke
     .expect("a one-packet compound")
 }
 
-/// Queue a PLI for each of `ssrcs` on `media` and send what the transport
-/// then writes out.
-async fn send_keyframe_requests<S: DatagramIo>(
-    media: &mut MediaTransport,
-    socket: &S,
-    keyframes: &KeyframeRequests,
-) {
-    for media_ssrc in keyframes.take_due() {
-        if let Err(e) = media.queue_rtcp(&pli_compound(media_ssrc)) {
-            tracing::debug!(error = %e, "whip: could not queue a keyframe request");
-        }
-    }
-    flush_transmit(media, socket).await;
-}
-
 /// The handshake budget the test harnesses start a session under when they do
 /// not exercise it: a session offered at harness start is long established
 /// before it elapses.
@@ -224,7 +208,7 @@ struct AdmittedWhip {
     pli_negotiated: bool,
     /// How the session resource's `PATCH`/`DELETE` handlers reach this
     /// session's read loop.
-    control: Arc<SessionControl>,
+    control: Control,
     /// Keeps the session's resource registered while the session lives;
     /// dropping the session (reaped, or the admit channel closed) unregisters
     /// it, so the resource then answers `404`.
@@ -817,62 +801,23 @@ impl Source for WhipRoute {
     }
 }
 
-/// One parsed WHIP SDP offer: session-level ICE credentials + candidates
-/// (taken from wherever in the SDP text they appear — a bundled offer
-/// signals `a=ice-ufrag`/`a=ice-pwd` identically on every `m=` section, and
-/// this cut requires exactly one anyway), plus the single `m=video` track.
-struct ParsedOffer {
-    remote_ufrag: String,
-    remote_pwd: String,
-    /// The offer's `a=fingerprint` value (RFC 8122 §5) — required; without
-    /// it there is nothing to authenticate the peer's DTLS certificate
-    /// against (RFC 5764 §5), so an offer lacking one is rejected like any
-    /// other malformed offer.
-    remote_fingerprint: String,
-    mid: String,
-    candidates: Vec<String>,
-    /// The offer's `a=setup` value, which decides this side's DTLS role.
-    setup: Option<String>,
-    /// The SSRCs the offer names (`a=ssrc`), which always have a place.
-    ssrcs: Vec<u32>,
-    /// The offer's other media sections, which the answer declines in place.
-    declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
-    payload_type: u8,
-    clock_rate: Timescale,
-    /// Whether the offer offers the Picture Loss Indication for this payload
-    /// type (`a=rtcp-fb:<pt> nack pli`, or the wildcard `*`; RFC 4585 §4.2).
-    /// Nothing may be sent when the offer did not.
-    pli_negotiated: bool,
-    /// The chosen `m=video` media section, cloned so the answer reconstructs
-    /// `m=`/`c=`/codec attributes from the typed offer rather than verbatim
-    /// echoed text.
-    media: broadcast_common::sdp::SdpMedia,
-}
-
 /// Parses a WHIP offer for its single supported case: exactly one `m=video`
 /// section, H.264 payload types only (matched by SDP encoding name, not
 /// assumed) — see the module doc's "Scope" section for why audio (Opus) is
-/// declined in the answer and a second video section is rejected.
-fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
+/// declined in the answer and a second video section is rejected. The
+/// offer's clock rate must be a valid non-zero RTP clock.
+fn parse_whip_offer(offer: &str) -> Result<webrtc_runtime::offer::ParsedOffer> {
     let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
         .map_err(|e| MultimuxError::Sdp(format!("whip: {e}").into()))?;
-    let clock_rate = transmux::rtpmap_clock_rate(&parsed.rtpmap)
-        .and_then(|rate| Timescale::try_new(rate).ok())
-        .ok_or_else(|| MultimuxError::Sdp("whip: H.264 a=rtpmap has no valid clock rate".into()))?;
-    Ok(ParsedOffer {
-        ssrcs: parsed.announced_ssrcs().collect(),
-        remote_ufrag: parsed.remote_ufrag,
-        remote_pwd: parsed.remote_pwd,
-        remote_fingerprint: parsed.remote_fingerprint,
-        mid: parsed.mid,
-        candidates: parsed.candidates,
-        setup: parsed.setup,
-        declined: parsed.declined,
-        pli_negotiated: webrtc_runtime::sdp::offer_allows_pli(&parsed.media, parsed.payload_type),
-        payload_type: parsed.payload_type,
-        clock_rate,
-        media: parsed.media,
-    })
+    offer_clock_rate(&parsed)?;
+    Ok(parsed)
+}
+
+/// The RTP clock rate the offer's chosen payload type names, as a timescale:
+/// an offer whose `a=rtpmap` names no valid clock rate is refused.
+fn offer_clock_rate(offer: &webrtc_runtime::offer::ParsedOffer) -> Result<Timescale> {
+    Timescale::try_new(offer.clock_rate)
+        .map_err(|_| MultimuxError::Sdp("whip: H.264 a=rtpmap has no valid clock rate".into()))
 }
 
 /// Builds this side's SDP answer: the DTLS role
@@ -888,7 +833,7 @@ fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
 /// The document itself is `webrtc_runtime::sdp`'s to render; this module
 /// supplies the offer's media section and the attributes to echo.
 fn build_answer(
-    offer: &ParsedOffer,
+    offer: &webrtc_runtime::offer::ParsedOffer,
     media: &MediaTransport,
     local_addr: std::net::SocketAddr,
     local_ice_ufrag: &str,
@@ -908,7 +853,7 @@ fn build_answer(
 /// and candidate lines are parameters, so the goldens pin the document's
 /// line ordering without the random cert/candidate values.
 fn render_answer(
-    offer: &ParsedOffer,
+    offer: &webrtc_runtime::offer::ParsedOffer,
     local_addr: std::net::SocketAddr,
     local_ice_ufrag: &str,
     local_ice_pwd: &str,
@@ -1086,7 +1031,7 @@ async fn bind_media_socket(
 }
 
 fn build_media_transport(
-    parsed: &ParsedOffer,
+    parsed: &webrtc_runtime::offer::ParsedOffer,
     local_addr: std::net::SocketAddr,
 ) -> crate::Result<(MediaTransport, String, String)> {
     let local_ice_ufrag = crate::secure_random::token(webrtc_runtime::offer::ICE_UFRAG_BYTES);
@@ -1181,7 +1126,7 @@ async fn whip_post_inner(
         return Ok(crate::webrtc_session::to_axum(response));
     }
 
-    let (control, resource) = crate::webrtc_session::register_session(
+    let (handler_control, control, resource) = crate::webrtc_session::register_session(
         &state.resources,
         resource_id,
         session,
@@ -1195,12 +1140,13 @@ async fn whip_post_inner(
         tracks: vec![WhipTrack {
             track_id: TrackId::new(1),
             payload_type: parsed.payload_type,
-            clock_rate: parsed.clock_rate,
+            clock_rate: offer_clock_rate(&parsed)?,
         }],
         pli_negotiated: parsed.pli_negotiated,
         control,
         resource,
     };
+    let _ = handler_control;
     match state.tx.send(admitted).await {
         Ok(()) => {
             // Ownership of the slot passes to the admitted session from here.
@@ -1308,7 +1254,7 @@ pub struct WhipIngestSession {
     /// captured. See the module doc.
     tracker: ProgramTracker,
     /// How the session resource's handlers reach the read loop.
-    control: Arc<SessionControl>,
+    control: Option<Control>,
     /// When to ask the publisher for a keyframe and which media SSRCs
     /// (RFC 4585 §6.3.1); filled by [`Stage::feed`], drained by the read loop.
     keyframes: Arc<KeyframeRequests>,
@@ -1407,7 +1353,7 @@ impl WhipIngestSession {
             )],
             transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Server),
         );
-        let control = SessionControl::new();
+        let (_control, receiver) = crate::webrtc_session::session_control();
         WhipIngestSession {
             socket: Arc::new(
                 tokio::net::UdpSocket::from_std({
@@ -1432,7 +1378,7 @@ impl WhipIngestSession {
             announced: false,
             tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_deferred_establishment(),
-            control,
+            control: Some(receiver),
             keyframes: Arc::new(KeyframeRequests::default()),
             keyframe_policy: KeyframePolicy {
                 minimum_spacing: crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING,
@@ -1446,7 +1392,7 @@ impl WhipIngestSession {
                 WhipSession::new(crate::webrtc_session::resource_url("whip", "probe")),
                 String::new(),
             )
-            .1,
+            .2,
         }
     }
 }
@@ -1509,7 +1455,7 @@ impl WhipIngestSession {
             announced: false,
             tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_deferred_establishment(),
-            control: admitted.control,
+            control: Some(admitted.control),
             keyframes: Arc::new(KeyframeRequests::default()),
             keyframe_policy: policy,
             last_feed_now: stage::Instant::ZERO,
@@ -1520,8 +1466,8 @@ impl WhipIngestSession {
     }
 
     /// The control channel of this session's resource (`PATCH`/`DELETE`).
-    fn control_handle(&self) -> Arc<SessionControl> {
-        Arc::clone(&self.control)
+    fn control_handle(&mut self) -> Option<Control> {
+        self.control.take()
     }
 
     /// A cheap `Arc` clone of the media socket — [`run_whip`]'s own
@@ -1762,62 +1708,23 @@ fn payload_type_of(packet: &[u8]) -> Option<u8> {
         .map(|parsed| parsed.payload_type)
 }
 
-/// What one [`read_one`] call observed — mirrors
-/// `crate::source::rtmp::ReadOutcome`'s shape.
+/// What one session task reports to the route's publisher: the RTP packets
+/// one inbound datagram decrypted, or the end of the session.
 #[derive(Debug)]
-enum ReadOutcome {
-    /// Zero or more decrypted RTP packets, each ready to
-    /// [`ListenDriver::feed`] in order. A datagram arrived (even if it
-    /// produced no RTP), so the idle clock resets.
+enum SessionReport {
+    /// Decrypted RTP packets, ready to feed in order, and how many decrypted
+    /// packets could not be written back to wire form.
     Events {
         wire: Vec<Vec<u8>>,
-        /// Decrypted packets that could not be written back to wire form.
         unserialisable: u64,
     },
-    /// The transport's own timer fired with no inbound datagram (defect 1):
-    /// `on_deadline` ran and the session stays live. Does NOT reset the
-    /// idle clock.
-    Timer,
-    /// A [`MediaEvent::TimerError`] surfaced from `on_deadline` (finding
-    /// N3): the ICE/DTLS timer drive failed, so the session is ended rather
-    /// than silently stuck.
-    TimerError(String),
-    /// No datagram within [`Timeouts::read_idle`] — treated as ending this
-    /// session, same as `crate::source::rtmp`'s own "timeouts still bound
-    /// reads" policy.
-    TimedOut,
-    /// The underlying socket read failed.
-    TransportError(String),
-    /// The session resource was `DELETE`d (RFC 9725 section 4.2): the session
-    /// ends now, through the same release-then-reap path as any other end.
-    Terminated,
-    /// The publisher closed its DTLS association (`close_notify`).
-    Closed,
-    /// A `PATCH` queued trickled candidates: the session stays live, and the
-    /// next [`read_one`] applies them before it reads on.
-    Control,
+    /// The session ended.
+    Ended(webrtc_runtime::session_driver::EndReason),
 }
 
-/// What one [`read_one`] hands back to [`run_whip`]'s loop.
-struct ReadDone {
-    /// The transport, returned so the next [`read_one`] owns it again (SP6.3).
-    media: MediaTransport,
-    outcome: ReadOutcome,
-    /// When this session's transport timer last fired, carried across
-    /// [`read_one`] calls so the transport's own
-    /// [`timer_floor`](MediaTransport::timer_floor)
-    /// floor is measured from the real previous fire, never from "now"
-    /// (issue #1150).
-    last_fire: Option<stage::Instant>,
-    /// The DTLS handshake completed during this read.
-    handshake_done: bool,
-}
-
-type BoxedRead = Pin<Box<dyn Future<Output = ReadDone> + Send>>;
-
-/// The per-route counters every [`read_one`] bumps.
-#[derive(Clone)]
-struct ReadShared {
+/// The route's counters, observed by every session driver it runs: the
+/// route's own atomics, so the test handles read the same numbers as before.
+struct RouteCounters {
     timer_fires: Arc<AtomicU64>,
     timer_notify: Arc<Notify>,
     trickled_candidates: Arc<AtomicU64>,
@@ -1825,7 +1732,7 @@ struct ReadShared {
     rtp_packets: Arc<AtomicU64>,
 }
 
-impl ReadShared {
+impl RouteCounters {
     fn of(infra: &WhipInfra) -> Self {
         Self {
             timer_fires: Arc::clone(&infra.timer_fires),
@@ -1837,345 +1744,170 @@ impl ReadShared {
     }
 }
 
-/// The socket operations [`read_one`] performs, as a seam: production is a
-/// real [`UdpSocket`]; a test substitutes a socket whose reads are always
-/// ready (a datagram flood) so the timer logic is exercised against a paused
-/// virtual clock without kernel I/O scheduling in the way.
-trait DatagramIo: Send + Sync + 'static {
-    fn recv_from<'a>(
-        &'a self,
-        buf: &'a mut [u8],
-    ) -> impl Future<Output = std::io::Result<(usize, std::net::SocketAddr)>> + Send + 'a;
-    fn send_to<'a>(
-        &'a self,
-        buf: &'a [u8],
-        target: std::net::SocketAddr,
-    ) -> impl Future<Output = std::io::Result<usize>> + Send + 'a;
-}
-
-impl DatagramIo for UdpSocket {
-    fn recv_from<'a>(
-        &'a self,
-        buf: &'a mut [u8],
-    ) -> impl Future<Output = std::io::Result<(usize, std::net::SocketAddr)>> + Send + 'a {
-        UdpSocket::recv_from(self, buf)
+impl webrtc_runtime::session_driver::SessionObserver for RouteCounters {
+    fn timer_fired(&self) {
+        self.timer_fires.fetch_add(1, Ordering::Relaxed);
+        self.timer_notify.notify_waiters();
     }
-    fn send_to<'a>(
-        &'a self,
-        buf: &'a [u8],
-        target: std::net::SocketAddr,
-    ) -> impl Future<Output = std::io::Result<usize>> + Send + 'a {
-        UdpSocket::send_to(self, buf, target)
+    fn trickled(&self, count: u64) {
+        self.trickled_candidates.fetch_add(count, Ordering::Relaxed);
+    }
+    fn restarted(&self, count: u64) {
+        self.ice_restarts.fetch_add(count, Ordering::Relaxed);
+    }
+    fn rtp_read(&self, count: u64) {
+        self.rtp_packets.fetch_add(count, Ordering::Relaxed);
+    }
+    fn unsupported_curve(&self, protocol: &'static str, curve: &str) {
+        crate::webrtc_session::count_unsupported_certificate_curve(protocol, curve);
+    }
+    fn max_ssrcs(&self) -> usize {
+        crate::webrtc_session::MAX_SSRCS
     }
 }
 
-/// The session clock: `std::time::Instant` as the transport wants it, read
-/// through tokio's clock so a paused-time test moves it deterministically
-/// (identical to `Instant::now()` outside a paused runtime).
-/// This host's monotonic clock, as the `Instant` the session's own tasks use.
-fn clock_instant() -> Instant {
-    tokio::time::Instant::now().into_std()
+/// The WHIP protocol's side of one session, as the shared driver calls it:
+/// decrypted RTP goes to the session's ingest, keyframe requests go out as
+/// Picture Loss Indications, and the session task reports what the route's
+/// publisher must act on over `tx`.
+struct WhipHandler {
+    keyframes: Arc<KeyframeRequests>,
+    admitted_at: Instant,
+    tx: mpsc::Sender<(SessionId, SessionReport)>,
+    id: SessionId,
+    outbox: Vec<(SocketAddr, Vec<u8>)>,
 }
 
-/// The transport's clock reading: [`clock_instant`] as the `stage::Instant` every `MediaTransport` call
-/// takes.
-fn clock_at(media: &MediaTransport) -> stage::Instant {
-    media.stamp_of(clock_instant())
-}
-
-/// Runs the transport's `on_deadline`, sends whatever it queued, and
-/// classifies the result (finding N3: a fatal `TimerError` ends the session).
-async fn fire_timer<S: DatagramIo>(
-    media: &mut MediaTransport,
-    socket: &S,
-    shared: &ReadShared,
-) -> ReadOutcome {
-    let events = media.on_deadline(clock_at(media));
-    shared.timer_fires.fetch_add(1, Ordering::Relaxed);
-    shared.timer_notify.notify_waiters();
-    flush_transmit(media, socket).await;
-    match first_timer_error(&events) {
-        Some(err) => {
-            tracing::warn!(error = %err, "whip: transport timer failed; ending session");
-            ReadOutcome::TimerError(err)
-        }
-        None => ReadOutcome::Timer,
-    }
-}
-
-/// Awaits the next UDP datagram of one session, bounded by `idle_deadline`
-/// (an absolute instant when the session may end for lack of inbound
-/// datagrams — set from the last datagram so a transport-timer wake never
-/// re-arms it): decrypts through `media` (ICE/DTLS/SRTP), drains and sends
-/// every outbound datagram [`MediaTransport::poll_transmit`] now wants sent,
-/// and reconstructs wire bytes for every [`MediaEvent::Rtp`] observed. The
-/// [`MediaTransport`] is owned outright and returned in the outcome so the
-/// next [`read_one`] takes it again (SP6.3). [`run_session`] loops it on the
-/// session's own task.
-fn read_one<S: DatagramIo>(
-    socket: Arc<S>,
-    mut media: MediaTransport,
-    idle_deadline: stage::Instant,
-    mut last_fire: Option<stage::Instant>,
-    control: Arc<SessionControl>,
-    keyframe_deadline: Option<stage::Instant>,
-    shared: ReadShared,
-) -> BoxedRead {
-    Box::pin(async move {
-        let mut buf = [0u8; MAX_UDP_DATAGRAM];
-
-        // Resource control first: a `DELETE` ends the session before any
-        // further datagram is read; trickled candidates reach the transport
-        // (which this task owns) before its next deadline is computed.
-        let ctl = control.take();
-        if ctl.terminated {
-            return ReadDone {
-                media,
-                outcome: ReadOutcome::Terminated,
-                last_fire,
-                handshake_done: false,
-            };
-        }
-        let ops_now = clock_at(&media);
-        let applied = crate::webrtc_session::apply_ice_ops(&mut media, ctl.ops, ops_now);
-        shared
-            .trickled_candidates
-            .fetch_add(applied.candidates, Ordering::Relaxed);
-        shared
-            .ice_restarts
-            .fetch_add(applied.restarts, Ordering::Relaxed);
-
-        // The transport's own next timer, taken BEFORE the select so a quiet
-        // session still gets its ICE/DTLS retransmits (defect 1) — the timer
-        // arm fires `on_deadline` WITHOUT ending the session. Both the
-        // deadline and every `now` stay on the transport's own clock.
-        let deadline = media.next_deadline();
-
-        // Issue #1150: an already-overdue deadline is serviced BEFORE reading
-        // another datagram. Each datagram returns to the run loop and rebuilds
-        // this future, so a timer that only ever raced the `recv` arm (with
-        // its floor re-measured from "now" each time) could be postponed
-        // indefinitely by a flood with sub-millisecond gaps. This session
-        // handles at most ONE datagram per call, so the loop (and every other
-        // session and admission) regains control between datagrams.
-        let now = clock_at(&media);
-        if media.timer_due(deadline, last_fire, now) {
-            let outcome = fire_timer(&mut media, socket.as_ref(), &shared).await;
-            return ReadDone {
-                media,
-                outcome,
-                last_fire: Some(now),
-                handshake_done: false,
-            };
-        }
-
-        let mut handshake_done = false;
-        let outcome = tokio::select! {
-            received = socket.recv_from(&mut buf) => match received {
-                Ok((n, peer)) => {
-                    match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
-                        Ok(events) => {
-                            flush_transmit(&mut media, socket.as_ref()).await;
-                            crate::webrtc_session::note_refused_ssrc("whip", &events);
-                            handshake_done = events
-                                .iter()
-                                .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));
-                            let closed = events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed));
-                            let mut unserialisable = 0u64;
-                            let wire: Vec<Vec<u8>> = events
-                                .into_iter()
-                                .filter_map(|e| match e {
-                                    MediaEvent::Rtp(pkt) => match pkt.to_wire() {
-                                        Ok(wire) => Some(wire),
-                                        Err(_) => {
-                                            unserialisable = unserialisable.saturating_add(1);
-                                            None
-                                        }
-                                    },
-                                    _ => None,
-                                })
-                                .collect();
-                            shared
-                                .rtp_packets
-                                .fetch_add(wire.len() as u64, Ordering::Relaxed);
-                            if closed {
-                                ReadOutcome::Closed
-                            } else {
-                                ReadOutcome::Events { wire, unserialisable }
-                            }
-                        }
-                        // A per-datagram failure is NOT session-fatal; an
-                        // unauthenticated datagram is logged and skipped.
-                        Err(e) if crate::webrtc_session::note_unsupported_certificate_curve("whip", &e) => {
-                            ReadOutcome::TransportError(e.to_string())
-                        }
-                        Err(e) => {
-                            tracing::debug!(error = %e, %peer, "whip: datagram rejected, skipping");
-                            flush_transmit(&mut media, socket.as_ref()).await;
-                            ReadOutcome::Events {
-                                wire: Vec::new(),
-                                unserialisable: 0,
-                            }
-                        }
-                    }
-                }
-                // A socket-level read error IS fatal — the session has no
-                // transport left to recover onto.
-                Err(e) => ReadOutcome::TransportError(e.to_string()),
-            },
-            // The read-timeout bound: a session with no datagram since
-            // `idle_deadline` ends. This is the transport-timer-independent
-            // "vanished publisher" reap.
-            () = sleep_until_opt(Some(media.now_at(idle_deadline))) => {
-                media.on_deadline(clock_at(&media));
-                flush_transmit(&mut media, socket.as_ref()).await;
-                ReadOutcome::TimedOut
-            },
-            // Defect 1: the transport's own timer fired. Run `on_deadline`
-            // while the session stays live (a timer wake is NOT a session end,
-            // and does NOT reset the idle clock). Finding N3: the sleep is
-            // floored to the transport's timer_floor from the PREVIOUS fire (carried in
-            // `last_fire`), so a stuck (always-overdue) deadline cannot fire
-            // `on_deadline` back-to-back and spin a core.
-            () = crate::webrtc_session::sleep_until_timer(&media, deadline, last_fire) => {
-                last_fire = Some(clock_at(&media));
-                fire_timer(&mut media, socket.as_ref(), &shared).await
-            }
-            // A `PATCH`/`DELETE` landed: re-arm (the top of the next call
-            // applies it).
-            () = control.notified() => ReadOutcome::Control,
-            // The keyframe requester's next due instant (a repeat or the
-            // segment target passing): a timer wake, never a session end.
-            () = sleep_until_opt(keyframe_deadline.map(|at| media.now_at(at))) => ReadOutcome::Timer,
+impl WhipHandler {
+    /// Queues a PLI for each due media SSRC on the transport and puts what
+    /// the transport then wants to send on the handler's outbox.
+    fn send_keyframe_requests(
+        &self,
+        media: &mut Option<MediaTransport>,
+        outbox: &mut Vec<(SocketAddr, Vec<u8>)>,
+    ) {
+        let Some(transport) = media.as_mut() else {
+            return;
         };
-        ReadDone {
-            media,
-            outcome,
-            last_fire,
-            handshake_done,
+        for media_ssrc in self.keyframes.take_due() {
+            if let Err(e) = transport.queue_rtcp(&pli_compound(media_ssrc)) {
+                tracing::debug!(error = %e, "whip: could not queue a keyframe request");
+            }
         }
-    })
-}
-
-async fn flush_transmit<S: DatagramIo>(media: &mut MediaTransport, socket: &S) {
-    for Datagram { peer, bytes } in drain_transmit(media) {
-        let _ = socket.send_to(&bytes, peer).await;
+        while let Some(datagram) = transport.poll_transmit() {
+            outbox.push((datagram.peer, datagram.bytes));
+        }
     }
 }
 
-/// Drain everything the transport currently wants to send, returned as a
-/// `Vec` so no `&mut MediaTransport` is held across any `send_to().await` —
-/// the session owns the transport here (SP6.3): lock, drain, drop the lock,
-/// then send.
-fn drain_transmit(media: &mut MediaTransport) -> Vec<Datagram> {
-    let mut out = Vec::new();
-    while let Some(d) = media.poll_transmit() {
-        out.push(d);
+impl webrtc_runtime::session_driver::SessionHandler for WhipHandler {
+    fn is_established(&self) -> bool {
+        true
     }
-    out
-}
 
-/// The first [`MediaEvent::TimerError`] among `on_deadline`'s returned
-/// events, if any (finding N3): a fatal ICE/DTLS timer-drive failure ends the
-/// session rather than being silently discarded.
-fn first_timer_error(events: &[MediaEvent]) -> Option<String> {
-    events.iter().find_map(|e| match e {
-        MediaEvent::TimerError(err) => Some(err.to_string()),
-        _ => None,
-    })
-}
+    fn on_handshake_complete(&mut self) {}
 
-/// Sleep until an optional wall-clock deadline (`std::time::Instant`, as
-/// `MediaTransport::next_deadline` returns), or never fire when `None`. An
-/// already-overdue deadline fires IMMEDIATELY (it maps to a completed future,
-/// never `pending()`): the deadline is sampled before the `select!`, so by the
-/// time the timer arm is polled the deadline may already be in the past and
-/// must be treated as ready, or the transport's timer would be delayed until
-/// the read timeout.
-fn sleep_until_opt(deadline: Option<Instant>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    let now = clock_instant();
-    match deadline {
-        None => Box::pin(std::future::pending()),
-        Some(d) if d <= now => Box::pin(std::future::ready(())),
-        Some(d) => Box::pin(tokio::time::sleep(d.saturating_duration_since(now))),
+    fn on_events(
+        &mut self,
+        rtp: &[Vec<u8>],
+        unserialisable: u64,
+        _rtcp: &[rtp_packet::rtcp::CompoundPacket],
+    ) {
+        if !rtp.is_empty() || unserialisable > 0 {
+            let _ = self.tx.try_send((
+                self.id,
+                SessionReport::Events {
+                    wire: rtp.to_vec(),
+                    unserialisable,
+                },
+            ));
+        }
     }
+
+    fn is_live(&self) -> bool {
+        true
+    }
+
+    fn wake(&mut self) -> Option<Instant> {
+        self.keyframes
+            .next_deadline()
+            .map(|driver| self.admitted_at + driver.since_epoch())
+    }
+
+    fn on_time(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.admitted_at);
+        self.keyframes.on_timer(stage::Instant::from_nanos(
+            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+        ));
+    }
+
+    fn on_turn(
+        &mut self,
+        media: &mut Option<MediaTransport>,
+        _trigger: webrtc_runtime::session_driver::Trigger,
+    ) {
+        let mut out = Vec::new();
+        self.send_keyframe_requests(media, &mut out);
+        self.outbox.extend(out);
+    }
+
+    fn drain_outbox(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    fn on_timer_error(&mut self, _error: &str) {}
 }
 
-/// Read outcomes one session may have queued for the route's publisher
-/// before its read task waits.
+/// Reports one session may have queued for the route's publisher before its
+/// session task waits.
 const OUTCOMES_PER_SESSION: usize = 4;
 
-/// Session `id`'s own task: owns the [`MediaTransport`] and runs [`read_one`]
-/// in a loop, so one session's reads, ICE/DTLS timers and idle deadline never
-/// wait on another's or on the route's publisher. Only outcomes the publisher
-/// must act on (RTP to feed, or the end of the session) are sent over `tx`, a
-/// bounded channel; a timer wake or a `PATCH` is handled here.
-///
-/// The idle bound is measured from the last datagram that carried media (the
-/// session's own clock, set at admission), so a timer wake or a trickle
-/// `PATCH` never extends it and a vanished publisher is reaped by inactivity
-/// alone. Until the DTLS handshake completes the session also ends at
-/// `establish_timeout`, so an offer nobody followed up frees its slot early.
-async fn run_session<S: DatagramIo>(
+/// Session `id`'s own task: runs the shared session driver over the
+/// session's socket and transport, so one session's reads, ICE/DTLS timers
+/// and idle deadline never wait on another's or on the route's publisher.
+/// Only outcomes the publisher must act on (RTP to feed, or the end of the
+/// session) are sent over `tx`.
+#[allow(clippy::too_many_arguments)]
+async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
     id: SessionId,
     socket: Arc<S>,
-    mut media: MediaTransport,
-    control: Arc<SessionControl>,
+    media: MediaTransport,
+    control: webrtc_runtime::session_driver::Control,
     keyframes: Arc<KeyframeRequests>,
-    transport_at_admit: Duration,
-    shared: ReadShared,
+    admitted_at: Instant,
+    counters: RouteCounters,
     establish_timeout: Duration,
     read_timeout: Duration,
-    tx: mpsc::Sender<(SessionId, ReadOutcome)>,
+    tx: mpsc::Sender<(SessionId, SessionReport)>,
 ) {
-    let mut last_input = clock_instant();
-    let mut last_fire = None;
-    let mut establish_by = media.stamp_of(last_input).checked_add(establish_timeout);
-    loop {
-        let idle_deadline = media
-            .stamp_of(last_input)
-            .checked_add(read_timeout)
-            .unwrap_or(stage::Instant::ZERO);
-        let idle_deadline = establish_by.map_or(idle_deadline, |by| by.min(idle_deadline));
-        let keyframe_deadline = keyframes
-            .next_deadline()
-            .map(|driver| driver.saturating_add(transport_at_admit));
-        let done = read_one(
-            Arc::clone(&socket),
-            media,
-            idle_deadline,
-            last_fire,
-            Arc::clone(&control),
-            keyframe_deadline,
-            shared.clone(),
-        )
-        .await;
-        media = done.media;
-        last_fire = done.last_fire;
-        if done.handshake_done {
-            establish_by = None;
-        }
-        if establish_by.is_none() {
-            let driver_now = clock_at(&media).saturating_sub(transport_at_admit);
-            keyframes.on_timer(driver_now);
-        }
-        let outcome = done.outcome;
-        match &outcome {
-            ReadOutcome::Timer | ReadOutcome::Control => {
-                send_keyframe_requests(&mut media, socket.as_ref(), &keyframes).await;
-                continue;
-            }
-            ReadOutcome::Events { wire, .. } if !wire.is_empty() => last_input = clock_instant(),
-            ReadOutcome::Events { unserialisable, .. } if *unserialisable == 0 => continue,
-            ReadOutcome::Events { .. } => {}
-            _ => {}
-        }
-        let terminal = !matches!(outcome, ReadOutcome::Events { .. });
-        if tx.send((id, outcome)).await.is_err() || terminal {
-            return;
-        }
-        send_keyframe_requests(&mut media, socket.as_ref(), &keyframes).await;
-    }
+    let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
+        Arc::new(webrtc_runtime::session_driver::SystemClock::new());
+    let mut handler = WhipHandler {
+        keyframes,
+        admitted_at,
+        tx: tx.clone(),
+        id,
+        outbox: Vec::new(),
+    };
+    let mut config = webrtc_runtime::session_driver::SessionConfig::new(
+        "whip",
+        MAX_UDP_DATAGRAM,
+        establish_timeout,
+        read_timeout,
+        webrtc_runtime::session_driver::LivenessRule::Rtp,
+    );
+    config.turn_every_step = false;
+    let end = webrtc_runtime::session_driver::run_session(
+        socket,
+        media,
+        control,
+        &mut handler,
+        &config,
+        clock,
+        &counters,
+    )
+    .await;
+    let _ = tx.send((id, SessionReport::Ended(end))).await;
 }
 
 /// Publish and segment session `id`'s programs once its read made progress,
@@ -2262,7 +1994,7 @@ pub(crate) async fn run_whip_with_clock(
             Some((id, outcome)) = outcomes.recv() => {
                 let now = admitted.now(id, clock());
                 match outcome {
-                    ReadOutcome::Events { wire, unserialisable } => {
+                    SessionReport::Events { wire, unserialisable } => {
                         for packet in &wire {
                             admitted.feed(id, packet.as_slice(), now);
                         }
@@ -2274,33 +2006,33 @@ pub(crate) async fn run_whip_with_clock(
                         }
                         advance(&mut admitted, id, route_handle).await;
                     }
-                    // A transport-timer wake (defect 1) or a trickle `PATCH`:
-                    // the session stays live with nothing to feed.
-                    ReadOutcome::Timer | ReadOutcome::Control => {}
-                    ReadOutcome::Terminated => {
-                        tracing::info!("whip: session ended by DELETE");
-                        admitted.finish(id);
-                        advance(&mut admitted, id, route_handle).await;
-                    }
-                    ReadOutcome::Closed => {
-                        tracing::info!("whip: session ended by the publisher (DTLS close_notify)");
-                        admitted.finish(id);
-                        advance(&mut admitted, id, route_handle).await;
-                    }
-                    ReadOutcome::TimedOut => {
-                        tracing::warn!("whip: session idle past its establish or read timeout");
-                        admitted.finish(id);
-                        advance(&mut admitted, id, route_handle).await;
-                    }
-                    ReadOutcome::TransportError(reason) => {
-                        tracing::warn!(error = %reason, "whip: session read failed");
-                        admitted.finish(id);
-                        advance(&mut admitted, id, route_handle).await;
-                    }
-                    // A fatal ICE/DTLS timer error (finding N3): log and end
-                    // the session (a stuck transport can never recover).
-                    ReadOutcome::TimerError(reason) => {
-                        tracing::warn!(error = %reason, "whip: transport timer error; ending session");
+                    SessionReport::Ended(reason) => {
+                        match &reason {
+                            webrtc_runtime::session_driver::EndReason::Deleted => {
+                                tracing::info!("whip: session ended by DELETE");
+                            }
+                            webrtc_runtime::session_driver::EndReason::PeerClosed => {
+                                tracing::info!(
+                                    "whip: session ended by the publisher (DTLS close_notify)"
+                                );
+                            }
+                            webrtc_runtime::session_driver::EndReason::EstablishTimeout
+                            | webrtc_runtime::session_driver::EndReason::Idle => {
+                                tracing::warn!(
+                                    "whip: session idle past its establish or read timeout"
+                                );
+                            }
+                            webrtc_runtime::session_driver::EndReason::TransportError(reason) => {
+                                tracing::warn!(error = %reason, "whip: session read failed");
+                            }
+                            webrtc_runtime::session_driver::EndReason::TimerError(reason) => {
+                                tracing::warn!(
+                                    error = %reason,
+                                    "whip: transport timer error; ending session"
+                                );
+                            }
+                            _ => {}
+                        }
                         admitted.finish(id);
                         advance(&mut admitted, id, route_handle).await;
                     }
@@ -2320,8 +2052,9 @@ pub(crate) async fn run_whip_with_clock(
         // Drain every admitted session, on every loop iteration (whichever arm
         // won): a continuously-ready read can no longer starve an admission.
         let admitted_now = match admitted.accept_with(|driver| {
-            let session = driver.session();
-            let (socket, control) = (session.socket_handle(), session.control_handle());
+            let session = driver.session_mut();
+            let socket = session.socket_handle();
+            let control = session.control_handle();
             let media = session.take_transport();
             let keyframes = session.keyframe_requests();
             (socket, control, media, keyframes)
@@ -2333,6 +2066,12 @@ pub(crate) async fn run_whip_with_clock(
             let Some(media) = media else {
                 tracing::error!(
                     "whip: media transport of a just-admitted session was already taken; skipping its read loop"
+                );
+                continue;
+            };
+            let Some(control) = control else {
+                tracing::error!(
+                    "whip: control channel of a just-admitted session was already taken; skipping its read loop"
                 );
                 continue;
             };
@@ -2350,7 +2089,6 @@ pub(crate) async fn run_whip_with_clock(
             infra.admitted_total.fetch_add(1, Ordering::SeqCst);
             infra.admit_count_notify.notify_waiters();
             let admitted_at = clock();
-            let transport_at_admit = media.stamp_of(admitted_at);
             admitted.register(id, admitted_at);
             reader_handles.insert(
                 id,
@@ -2360,8 +2098,8 @@ pub(crate) async fn run_whip_with_clock(
                     media,
                     control,
                     keyframes,
-                    transport_at_admit.saturating_duration_since(stage::Instant::ZERO),
-                    ReadShared::of(&infra),
+                    admitted_at,
+                    RouteCounters::of(&infra),
                     route.signalling.establish_timeout,
                     read_timeout,
                     outcomes_tx.clone(),
