@@ -96,6 +96,7 @@
 //! ```
 
 mod action;
+mod audio;
 mod engine;
 mod error;
 mod output;
@@ -104,6 +105,7 @@ mod url;
 mod window;
 
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
+pub use audio::{AudioChoice, AudioMode, AudioRendition};
 pub use engine::{
     ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, SkipReason,
 };

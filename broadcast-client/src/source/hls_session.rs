@@ -7,8 +7,7 @@ use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
 
-use broadcast_hls::MediaType;
-use hls_runtime::client::{MasterSelection, RenditionInfo};
+use hls_runtime::client::{AudioChoice, MasterSelection};
 use transmux::TrackSpec;
 use url::Url;
 
@@ -21,12 +20,6 @@ use crate::source::hls::{HlsSource, Role};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_net::mono_utc::MonoUtc;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AudioMode {
-    Auto,
-    Manual(Option<usize>),
-}
 
 #[derive(Debug, Clone, Copy)]
 struct DiscontinuitySeen {
@@ -51,8 +44,8 @@ pub(crate) struct HlsSession {
     main: HlsSource,
     audio: Option<Audio>,
     master: Option<MasterSelection>,
-    mode: AudioMode,
-    active: Option<(usize, RenditionInfo)>,
+    audio_choice: AudioChoice,
+    announced_audio: Option<(usize, String, Option<String>)>,
     main_tracks: Vec<TrackSpec>,
     audio_tracks: Vec<TrackSpec>,
     main_ended: bool,
@@ -73,11 +66,6 @@ impl HlsSession {
     pub(crate) fn new(url: &Url, config: &Config, seed: u64) -> Result<Self, Error> {
         let alloc = ConnAlloc::new();
         let main = HlsSource::new(url, config, alloc.clone(), Role::Main, seed)?;
-        let mode = if config.auto_select_audio {
-            AudioMode::Auto
-        } else {
-            AudioMode::Manual(None)
-        };
         Ok(Self {
             config: config.clone(),
             seed,
@@ -85,8 +73,11 @@ impl HlsSession {
             main,
             audio: None,
             master: None,
-            mode,
-            active: None,
+            audio_choice: AudioChoice::new(
+                config.auto_select_audio,
+                config.preferred_audio_language.clone(),
+            ),
+            announced_audio: None,
             main_tracks: Vec::new(),
             audio_tracks: Vec::new(),
             main_ended: false,
@@ -241,7 +232,7 @@ impl HlsSession {
         if let Some(m) = self.master.as_mut() {
             m.chosen = index;
         }
-        self.reevaluate_after_variant_change(now, auth);
+        self.apply_audio(now, auth);
         self.collect(now, auth);
         Ok(())
     }
@@ -252,96 +243,33 @@ impl HlsSession {
         now: Instant,
         auth: &mut AuthState,
     ) -> Result<(), Error> {
-        let candidates = self.candidates();
-        if self.master.is_none() || choice.is_some_and(|i| i >= candidates.len()) {
+        let Some(master) = self.master.as_ref() else {
+            return Err(Error::NoSuchRendition);
+        };
+        if !self.audio_choice.select(master, choice) {
             return Err(Error::NoSuchRendition);
         }
         if self.ended_sent {
             return Ok(());
         }
-        self.mode = AudioMode::Manual(choice);
-        self.apply_audio(choice, now, auth);
+        self.apply_audio(now, auth);
         self.collect(now, auth);
         Ok(())
     }
 
-    fn candidates(&self) -> Vec<RenditionInfo> {
-        let Some(master) = &self.master else {
-            return Vec::new();
-        };
-        let Some(group) = master
-            .variants
-            .get(master.chosen)
-            .and_then(|v| v.audio_group.as_deref())
-        else {
-            return Vec::new();
-        };
-        master
-            .renditions
-            .iter()
-            .filter(|r| r.media_type == MediaType::Audio && r.group_id == group)
-            .cloned()
-            .collect()
-    }
-
-    fn auto_pick(&self, candidates: &[RenditionInfo]) -> Option<usize> {
-        if let Some(pref) = self.config.preferred_audio_language.as_deref()
-            && let Some(i) = candidates.iter().position(|r| {
-                (r.autoselect || r.default)
-                    && r.language
-                        .as_deref()
-                        .is_some_and(|l| broadcast_common::lang::language_matches(pref, l))
-            })
-        {
-            return Some(i);
-        }
-        candidates
-            .iter()
-            .position(|r| r.default)
-            .or_else(|| candidates.iter().position(|r| r.url.is_some()))
-    }
-
-    fn reevaluate_after_variant_change(&mut self, now: Instant, auth: &mut AuthState) {
-        let candidates = self.candidates();
-        let target = match self.mode {
-            AudioMode::Manual(None) => None,
-            AudioMode::Manual(Some(_)) => self
-                .active
-                .as_ref()
-                .and_then(|(_, old)| {
-                    candidates
-                        .iter()
-                        .position(|r| r.name == old.name && r.language == old.language)
-                })
-                .or_else(|| {
-                    self.config
-                        .auto_select_audio
-                        .then(|| self.auto_pick(&candidates))
-                        .flatten()
-                }),
-            AudioMode::Auto => self.auto_pick(&candidates),
-        };
-        self.apply_audio(target, now, auth);
-    }
-
-    fn apply_audio(&mut self, target: Option<usize>, now: Instant, auth: &mut AuthState) {
+    fn apply_audio(&mut self, now: Instant, auth: &mut AuthState) {
         if self.session_fatal {
             return;
         }
-        let candidates = self.candidates();
-        let rendition = target.and_then(|i| candidates.get(i).cloned().map(|r| (i, r)));
-        let main_url = self
+        let rendition = self
             .master
             .as_ref()
-            .and_then(|m| m.variants.get(m.chosen))
-            .and_then(|v| v.uri.as_ref());
-        let want_url = rendition
-            .as_ref()
-            .and_then(|(_, r)| r.url.clone())
-            .filter(|u| Some(u.as_str()) != main_url.map(Url::as_str));
-        if self.audio.as_ref().map(|a| &a.url) != want_url.as_ref() {
+            .and_then(|master| self.audio_choice.choose(master));
+        let want_url = rendition.as_ref().and_then(|r| r.url.clone());
+        let want_text = want_url.as_ref().map(ToString::to_string);
+        if self.audio.as_ref().map(|a| &a.url) != want_text.as_ref() {
             self.stop_audio();
-            if let Some(url) = want_url.as_deref().and_then(|u| Url::parse(u).ok()) {
+            if let Some(url) = want_url {
                 // The main playlist was built from this same schedule, so a
                 // rendition cannot fail here.
                 let Ok(source) = HlsSource::new(
@@ -360,12 +288,19 @@ impl HlsSession {
                 });
             }
         }
-        if rendition != self.active {
-            self.active = rendition.clone();
+        let now_active = self.audio_choice.active().map(|a| {
+            (
+                a.index,
+                a.rendition.name.clone(),
+                a.rendition.language.clone(),
+            )
+        });
+        if now_active != self.announced_audio {
+            self.announced_audio = now_active.clone();
             self.events.push_back(Event::AudioRendition {
-                index: rendition.as_ref().map(|(i, _)| *i),
-                name: rendition.as_ref().map(|(_, r)| r.name.clone()),
-                language: rendition.as_ref().and_then(|(_, r)| r.language.clone()),
+                index: now_active.as_ref().map(|(index, _, _)| *index),
+                name: now_active.as_ref().map(|(_, name, _)| name.clone()),
+                language: now_active.as_ref().and_then(|(_, _, language)| language.clone()),
             });
         }
         if let Some(a) = self.audio.as_mut() {
@@ -492,7 +427,7 @@ impl HlsSession {
             Event::Variants(selection) => {
                 self.master = Some(selection.clone());
                 self.events.push_back(Event::Variants(selection));
-                self.reevaluate_after_variant_change(now, auth);
+                self.apply_audio(now, auth);
             }
             Event::Tracks(specs) => {
                 self.main_tracks = specs;
