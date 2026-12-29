@@ -421,6 +421,14 @@ fn slices_in_any_order_cost_nothing_without_a_loss() {
 }
 
 #[test]
+fn the_compact_fmtp_spells_the_same_parameters_without_the_spaces() {
+    assert_eq!(
+        rtp_packet::payload::h264::fmtp_compact(96, "640028", "Z2QAKA==,aO48gA=="),
+        "96 packetization-mode=1;profile-level-id=640028;sprop-parameter-sets=Z2QAKA==,aO48gA=="
+    );
+}
+
+#[test]
 fn the_fmtp_value_carries_the_rfc_6184_parameters_in_order() {
     assert_eq!(
         rtp_packet::payload::h264::fmtp(96, "640028", "Z2QAKA==,aO48gA=="),

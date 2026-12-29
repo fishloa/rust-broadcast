@@ -6,6 +6,8 @@ mod sdp_builder;
 mod secret_hygiene;
 #[cfg(feature = "media")]
 mod send_sync;
+#[cfg(all(feature = "media", feature = "tokio", feature = "test-seams"))]
+mod session_driver;
 mod session_state;
 #[cfg(feature = "media")]
 mod srtp_rfc3711_vectors;

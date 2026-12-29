@@ -383,7 +383,7 @@ impl FileReader {
                 FileDemand::Rewind => {
                     let next = reprobe_stream_file(&self.config.path, container).await?;
                     file = next.file;
-                    if reads_by_range(container) {
+                    if container.reads_by_range() {
                         session.rewound();
                     } else {
                         let read = read_chunk(&self.config.path, &mut file, &mut buffer).await?;
@@ -412,11 +412,6 @@ struct OpenFile {
     file: tokio::fs::File,
     len: u64,
     demuxer: DemuxerKind,
-}
-
-/// Whether the session reaches this container's bytes by absolute range.
-fn reads_by_range(container: StreamContainer) -> bool {
-    matches!(container, StreamContainer::Mp4 | StreamContainer::Matroska)
 }
 
 /// The streaming container a probed demuxer selects.
@@ -918,7 +913,7 @@ async fn run_streaming_file_route(
                     Err(error) => return error,
                 };
                 file = next.file;
-                if reads_by_range(container) {
+                if container.reads_by_range() {
                     driver.session_mut().rewound();
                 } else {
                     let read = match read_chunk(path, &mut file, &mut buffer).await {

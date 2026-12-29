@@ -45,7 +45,6 @@ pub(crate) mod cmaf;
 pub(crate) mod dashif;
 pub(crate) mod egress;
 pub(crate) mod pacer;
-pub(crate) mod rtcp;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
@@ -55,6 +54,14 @@ pub mod udp;
 pub use pacer::{PacerSpec, pacer_defaults};
 pub use status::PushOutputReport;
 pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
+
+/// The wall clock as time since the Unix epoch, the NTP timestamp source of
+/// the RTP sender reports (RFC 3550 §6.4.1).
+pub(crate) fn unix_now() -> std::time::Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+}
 
 /// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
 /// the sender; drawn from the OS random source like the SSRC).

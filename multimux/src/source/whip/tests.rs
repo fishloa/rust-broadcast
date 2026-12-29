@@ -14,7 +14,11 @@ mod whip_tests {
         const PAYLOAD_TYPE: u8 = 96;
         const PACKETS: u16 = 200;
         const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         for index in 0..PACKETS {
             let packet = rtp_packet::RtpPacket {
@@ -46,7 +50,11 @@ mod whip_tests {
         const PAYLOAD_TYPE: u8 = 96;
         const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
         let (log, _guard) = crate::source::damage_log_tests::capture();
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         for index in 0..50u16 {
             let packet = rtp_packet::RtpPacket {
@@ -86,7 +94,11 @@ mod whip_tests {
     #[tokio::test]
     async fn packets_that_do_not_re_serialize_are_damage_reports() {
         const PAYLOAD_TYPE: u8 = 96;
-        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            timescale(90_000),
+            transmux::pending_avc_config(),
+        );
         let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
         session.note_unserialisable(3);
         let mut reports = 0;
@@ -108,8 +120,6 @@ mod whip_tests {
     /// digest is at stake; anything shorter/malformed would be rejected by
     /// `MediaTransport::new` itself (see `webrtc-runtime`'s
     /// `dtls_fingerprint` integration test for the real handshakes).
-    const TIMER_FLOOR: Duration = Duration::from_millis(1);
-
     const OFFER_FINGERPRINT: &str = "sha-256 \
 00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:\
 99:aa:bb:cc:dd:ee:ff";
@@ -131,32 +141,26 @@ a=rtpmap:96 H264/90000\r\n\
 a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n\
 a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
 
-    fn test_shared() -> ReadShared {
-        ReadShared {
-            timer_fires: Arc::new(AtomicU64::new(0)),
-            timer_notify: Arc::new(Notify::new()),
-            trickled_candidates: Arc::new(AtomicU64::new(0)),
-            ice_restarts: Arc::new(AtomicU64::new(0)),
-            rtp_packets: Arc::new(AtomicU64::new(0)),
-        }
-    }
-
     /// A control channel plus a registered resource, for tests that build an
     /// [`AdmittedWhip`] by hand.
-    fn test_control_and_resource() -> (Arc<SessionControl>, ResourceGuard<WhipSession>) {
-        let control = SessionControl::new();
+    fn test_control_and_resource() -> (
+        crate::webrtc_session::ControlSender,
+        Control,
+        ResourceGuard<WhipSession>,
+    ) {
+        let (control, receiver) = crate::webrtc_session::session_control();
         let resource = ResourceTable::new().insert(
             "test".to_string(),
             Resource {
                 machine: parking_lot::Mutex::new(WhipSession::new(
                     crate::webrtc_session::resource_url("whip", "test"),
                 )),
-                control: Arc::clone(&control),
+                control: control.clone(),
                 remote_ufrag: parking_lot::Mutex::new("abcd".to_string()),
                 local_candidates: Vec::new(),
             },
         );
-        (control, resource)
+        (control, receiver, resource)
     }
 
     #[test]
@@ -185,276 +189,14 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
         );
     }
 
-    /// Defect 1 (structural): a transport with a pending timer (here a STUN
-    /// gatherer, armed with `stun_server`) fires the timer arm in `read_one`
-    /// with NO inbound datagram — `timer_fires` increments and the outcome is
-    /// `Timer`, never a reap. If `next_deadline` were not consulted this test
-    /// could not observe any fire.
-    #[tokio::test]
-    async fn a_transport_timer_fires_with_no_inbound_datagram() {
-        let socket = {
-            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-            s.set_nonblocking(true).unwrap();
-            Arc::new(UdpSocket::from_std(s).unwrap())
-        };
-        let mut media = MediaTransport::new(
-            // A STUN server arms the gatherer, which schedules a Binding
-            // retransmit — so `next_deadline` returns `Some` with nothing
-            // inbound, the exact "vanished publisher" case under test.
-            MediaTransportConfig::new(
-                "127.0.0.1:0".parse().unwrap(),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                SetupRole::Passive,
-                OFFER_FINGERPRINT.into(),
-            )
-            .with_stun_server("127.0.0.1:9".parse().unwrap()),
-            stage::Instant::ZERO,
-            crate::webrtc_session::transport_bounds(),
-        )
-        .unwrap();
-        assert!(
-            media.next_deadline().is_some(),
-            "a transport with a STUN gatherer must have a pending timer"
-        );
-
-        let shared = test_shared();
-        let timer_fires = Arc::clone(&shared.timer_fires);
-        // Idle deadline far in the future so the transport-timer arm, not the
-        // read-timeout arm, is what completes. No datagram is sent, so only
-        // the timer arm can fire.
-        let idle_deadline = stage::Instant::ZERO
-            .checked_add(Duration::from_secs(3600))
-            .expect("a representable idle deadline");
-        let fut = read_one(
-            socket,
-            media,
-            idle_deadline,
-            None,
-            SessionControl::new(),
-            None,
-            shared,
-        );
-
-        // Bound the wait generously; the STUN gatherer's first retransmit is
-        // the arm that fires (real time, sub-second).
-        let ReadDone { outcome, .. } = tokio::time::timeout(Duration::from_secs(10), fut)
-            .await
-            .expect("the timer arm must fire (no inbound datagram)");
-        assert!(
-            matches!(outcome, ReadOutcome::Timer),
-            "a transport timer must fire as `Timer`, not reap: {outcome:?}"
-        );
-        assert!(
-            timer_fires.load(Ordering::Relaxed) > 0,
-            "the timer counter must observe the fire"
-        );
-    }
-
-    /// A socket whose reads are ALWAYS ready: a datagram flood with no gaps.
-    #[derive(Default)]
-    struct FloodSocket {
-        reads: AtomicU64,
-    }
-
-    impl DatagramIo for FloodSocket {
-        fn recv_from<'a>(
-            &'a self,
-            buf: &'a mut [u8],
-        ) -> impl Future<Output = std::io::Result<(usize, std::net::SocketAddr)>> + Send + 'a
-        {
-            self.reads.fetch_add(1, Ordering::Relaxed);
-            buf[..8].fill(0xAB);
-            std::future::ready(Ok((8, "127.0.0.1:9".parse().unwrap())))
-        }
-        fn send_to<'a>(
-            &'a self,
-            buf: &'a [u8],
-            _target: std::net::SocketAddr,
-        ) -> impl Future<Output = std::io::Result<usize>> + Send + 'a {
-            std::future::ready(Ok(buf.len()))
-        }
-    }
-
-    /// Issue #1150, on a paused (virtual) clock: a datagram flood with
-    /// sub-millisecond gaps (2 kHz here, a datagram per virtual 500 us) must not
-    /// postpone the transport's ICE/DTLS timer. The first deadline is already
-    /// overdue when the flood starts; it must fire BEFORE the first datagram is
-    /// read, and every later deadline must fire within one flood tick of itself.
-    ///
-    /// Revert-verified against the old logic (no overdue-deadline check before
-    /// the read, floor re-measured from "now" on every call): the timer then
-    /// never fires during the flood, so `fires` stays 0 and the first call
-    /// reads a datagram instead of firing.
-    #[tokio::test(start_paused = true)]
-    async fn a_datagram_flood_cannot_postpone_the_transport_timer() {
-        const TICK: Duration = Duration::from_micros(500);
-        let clock_start = Instant::now();
-        let t0 = stage::Instant::ZERO;
-        let mut media = MediaTransport::new(
-            // A STUN gatherer arms a retransmit schedule: a chain of
-            // timer deadlines with no inbound datagram at all.
-            MediaTransportConfig::new(
-                "127.0.0.1:0".parse().unwrap(),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                SetupRole::Passive,
-                OFFER_FINGERPRINT.into(),
-            )
-            .with_stun_server("127.0.0.1:9".parse().unwrap()),
-            t0,
-            crate::webrtc_session::transport_bounds(),
-        )
-        .unwrap();
-        let first = media.next_deadline().expect("a STUN gatherer has a timer");
-        // The first deadline is already overdue by 5 ms when the flood starts.
-        tokio::time::advance(
-            first.saturating_duration_since(media.now_at(t0)) + Duration::from_millis(5),
-        )
-        .await;
-
-        let socket = Arc::new(FloodSocket::default());
-        let shared = test_shared();
-        let control = SessionControl::new();
-        let idle_deadline = t0
-            .checked_add(Duration::from_secs(3600))
-            .expect("a representable idle deadline");
-        let mut last_fire = None;
-        let mut max_lateness = Duration::ZERO;
-        for i in 0..4000 {
-            let deadline = media.next_deadline();
-            let done = read_one(
-                Arc::clone(&socket),
-                media,
-                idle_deadline,
-                last_fire,
-                Arc::clone(&control),
-                None,
-                shared.clone(),
-            )
-            .await;
-            media = done.media;
-            last_fire = done.last_fire;
-            if i == 0 {
-                assert!(
-                    matches!(done.outcome, ReadOutcome::Timer),
-                    "the overdue timer must fire before any datagram is read: {:?}",
-                    done.outcome
-                );
-                assert_eq!(
-                    socket.reads.load(Ordering::Relaxed),
-                    0,
-                    "no datagram may be read ahead of an overdue timer"
-                );
-            } else if matches!(done.outcome, ReadOutcome::Timer)
-                && let Some(d) = deadline
-            {
-                max_lateness = max_lateness.max(
-                    stage::Instant::from_instant(clock_start, clock_instant())
-                        .saturating_duration_since(media.stamp_of(d)),
-                );
-            }
-            tokio::time::advance(TICK).await;
-        }
-        let fires = shared.timer_fires.load(Ordering::Relaxed);
-        assert!(
-            fires >= 3,
-            "the retransmit chain must keep firing through the flood, fired {fires}x"
-        );
-        assert!(
-            max_lateness <= TIMER_FLOOR * 2,
-            "a deadline fired {max_lateness:?} late: the flood postponed it"
-        );
-    }
-
-    /// `sleep_until_opt` treats an already-overdue deadline as READY
-    /// immediately (it is sampled before the `select!`, so by the time the arm
-    /// is polled it may already be past); `pending()` would delay a transport
-    /// timer until the read timeout.
-    #[tokio::test]
-    async fn an_overdue_deadline_is_ready_immediately() {
-        let past = Instant::now() - Duration::from_secs(1);
-        tokio::time::timeout(Duration::from_secs(1), sleep_until_opt(Some(past)))
-            .await
-            .expect("an overdue deadline must resolve immediately, not hang");
-    }
-
-    /// Finding N3: a stuck deadline (one that keeps returning an instant at or
-    /// before now) can never drive `on_deadline` faster than the
-    /// transport's `timer_floor`. Under a paused clock, two consecutive
-    /// `sleep_until_timer(Some(now), now)` waits advance elapsed time by at
-    /// least the floor each — if the floor were missing the first would be
-    /// `ready` and the loop would spin.
-    #[tokio::test(start_paused = true)]
-    async fn a_stuck_deadline_can_not_spin_faster_than_the_timer_floor() {
-        // Drive many consecutive "overdue" deadlines and confirm each wait
-        // advances the paused clock by at least the transport's floor.
-        let clock_start = Instant::now();
-        tokio::time::timeout(Duration::from_secs(30), async {
-            for _ in 0..128 {
-                let before = tokio::time::Instant::now();
-                {
-                    let media = MediaTransport::new(
-                        MediaTransportConfig::new(
-                            "127.0.0.1:0".parse().unwrap(),
-                            crate::secure_random::token(8),
-                            crate::secure_random::token(24),
-                            crate::secure_random::token(8),
-                            crate::secure_random::token(24),
-                            SetupRole::Passive,
-                            OFFER_FINGERPRINT.into(),
-                        ),
-                        stage::Instant::ZERO,
-                        crate::webrtc_session::transport_bounds(),
-                    )
-                    .expect("a transport for the timer floor");
-                    let now = stage::Instant::from_instant(clock_start, clock_instant());
-                    crate::webrtc_session::sleep_until_timer(
-                        &media,
-                        Some(clock_instant()),
-                        Some(now),
-                    )
-                    .await;
-                }
-                let elapsed = before.elapsed();
-                assert!(
-                    elapsed >= TIMER_FLOOR,
-                    "an overdue deadline must still be floored to the transport's \
-                     timer floor, but only {elapsed:?} elapsed"
-                );
-            }
-        })
-        .await
-        .expect("the timer floor must advance every wait");
-    }
-
-    /// Finding N3: a `MediaEvent::TimerError` is surfaced (not silently
-    /// dropped) and maps to an end-of-session outcome.
-    #[test]
-    fn a_timer_error_event_is_surfaced() {
-        assert_eq!(
-            first_timer_error(&[MediaEvent::TimerError("boom".into())]).as_deref(),
-            Some("boom")
-        );
-        assert_eq!(
-            first_timer_error(&[
-                MediaEvent::DtlsHandshakeComplete,
-                MediaEvent::IceStateChanged(webrtc_runtime::media::IceConnectionState::Connected),
-            ]),
-            None,
-            "a non-error event must not be mistaken for a timer failure"
-        );
-    }
-
     #[test]
     fn parses_video_only_offer() {
         let parsed = parse_whip_offer(OFFER).expect("parse");
         assert_eq!(parsed.payload_type, 96);
-        assert_eq!(parsed.clock_rate, timescale(90_000));
+        assert_eq!(
+            offer_clock_rate(&parsed).expect("a valid clock rate"),
+            timescale(90_000)
+        );
         assert_eq!(parsed.remote_ufrag, "abcd");
         assert_eq!(parsed.remote_pwd, "abcdefghijklmnopqrstuvwx");
         // `parse_remote_fingerprint` returns the typed (`sdp-types`) normalised
@@ -599,7 +341,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     /// restoring the `&&`-equivalent guard makes it pass again.
     #[tokio::test]
     async fn try_capture_config_requires_both_sps_and_pps() {
-        let (control, resource) = test_control_and_resource();
+        let (_control, control, resource) = test_control_and_resource();
         let admitted = AdmittedWhip {
             socket: {
                 let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -685,7 +427,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     /// emitted and the program was never announced.
     #[tokio::test]
     async fn finish_flushes_the_pending_access_unit_and_not_a_partial_one() {
-        let (control, resource) = test_control_and_resource();
+        let (_control, control, resource) = test_control_and_resource();
         let admitted = AdmittedWhip {
             socket: {
                 let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1115,142 +857,5 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
              change (e.g. the WP2.1 router move) must be listed in the \
              multimux CHANGELOG"
         );
-    }
-
-    /// A socket that never receives a datagram: a publisher gone silent.
-    struct SilentSocket;
-
-    impl DatagramIo for SilentSocket {
-        fn recv_from<'a>(
-            &'a self,
-            _buf: &'a mut [u8],
-        ) -> impl Future<Output = std::io::Result<(usize, std::net::SocketAddr)>> + Send + 'a
-        {
-            std::future::pending()
-        }
-        fn send_to<'a>(
-            &'a self,
-            buf: &'a [u8],
-            _target: std::net::SocketAddr,
-        ) -> impl Future<Output = std::io::Result<usize>> + Send + 'a {
-            std::future::ready(Ok(buf.len()))
-        }
-    }
-
-    fn idle_media() -> MediaTransport {
-        MediaTransport::new(
-            MediaTransportConfig::new(
-                "127.0.0.1:0".parse().unwrap(),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                crate::secure_random::token(8),
-                crate::secure_random::token(24),
-                SetupRole::Passive,
-                OFFER_FINGERPRINT.into(),
-            ),
-            stage::Instant::ZERO,
-            crate::webrtc_session::transport_bounds(),
-        )
-        .unwrap()
-    }
-
-    fn spawn_silent_session(
-        id: u64,
-        read_timeout: Duration,
-        tx: &mpsc::Sender<(SessionId, ReadOutcome)>,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(run_session(
-            SessionId::new(id),
-            Arc::new(SilentSocket),
-            idle_media(),
-            SessionControl::new(),
-            Arc::new(KeyframeRequests::default()),
-            Duration::ZERO,
-            test_shared(),
-            Duration::from_secs(600),
-            read_timeout,
-            tx.clone(),
-        ))
-    }
-
-    /// A session that hears nothing ends on its own deadline, measured from
-    /// its admission, and reports it over the channel.
-    #[test]
-    fn an_idle_session_times_out_on_its_own_deadline() {
-        const IDLE: Duration = Duration::from_secs(5);
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .start_paused(true)
-                .build()
-                .expect("a paused runtime");
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                runtime.block_on(async {
-                    let (tx, mut outcomes) = mpsc::channel(OUTCOMES_PER_SESSION);
-                    let task = spawn_silent_session(1, IDLE, &tx);
-                    tokio::time::sleep(IDLE - Duration::from_secs(1)).await;
-                    assert!(
-                        outcomes.try_recv().is_err(),
-                        "the session ended before its idle deadline"
-                    );
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    let (id, outcome) = outcomes.recv().await.expect("the timed-out outcome");
-                    assert_eq!(id, SessionId::new(1));
-                    assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
-                    task.await
-                        .expect("the session task ends after a terminal outcome");
-                });
-            }));
-            let _ = done.send(());
-            if let Err(payload) = result {
-                std::panic::resume_unwind(payload);
-            }
-        });
-        finished
-            .recv_timeout(Duration::from_secs(20))
-            .expect("the idle session must end on its own deadline");
-    }
-
-    /// Two sessions of one route run independently: one that times out
-    /// delivers its outcome while the other is still silent, and the
-    /// route's publisher need not be receiving for either to progress.
-    #[test]
-    fn a_stalled_session_does_not_hold_up_another() {
-        const SHORT: Duration = Duration::from_secs(5);
-        const LONG: Duration = Duration::from_secs(3600);
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .start_paused(true)
-                .build()
-                .expect("a paused runtime");
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                runtime.block_on(async {
-                    let (tx, mut outcomes) = mpsc::channel(OUTCOMES_PER_SESSION);
-                    let stalled = spawn_silent_session(1, LONG, &tx);
-                    let other = spawn_silent_session(2, SHORT, &tx);
-                    tokio::time::sleep(SHORT + Duration::from_secs(1)).await;
-                    other.await.expect("the short session ended on its own");
-                    let (id, outcome) = outcomes.try_recv().expect("the short session reported");
-                    assert_eq!(id, SessionId::new(2));
-                    assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
-                    assert!(
-                        outcomes.try_recv().is_err(),
-                        "the stalled session is still waiting"
-                    );
-                    assert!(!stalled.is_finished());
-                    stalled.abort();
-                });
-            }));
-            let _ = done.send(());
-            if let Err(payload) = result {
-                std::panic::resume_unwind(payload);
-            }
-        });
-        finished
-            .recv_timeout(Duration::from_secs(20))
-            .expect("a short session must not be held up by a stalled one");
     }
 }

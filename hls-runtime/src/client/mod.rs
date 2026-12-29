@@ -99,7 +99,9 @@ mod action;
 mod engine;
 mod error;
 mod output;
+mod session;
 mod url;
+mod window;
 
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use engine::{
@@ -107,3 +109,4 @@ pub use engine::{
 };
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};
+pub use session::{FetchId, HlsSession, Notice, Request, SessionError, SessionLimits};
