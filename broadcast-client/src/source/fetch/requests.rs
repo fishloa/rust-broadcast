@@ -21,7 +21,7 @@ use crate::events::{Action, ErrorKind, Event, Status};
 use crate::source::fetch::BodyLimits;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::inflight::{
-    HeadRoute, InFlight, Outbox, PurposeKind, Req, ResponseHead, Timeouts,
+    Head, HeadRoute, InFlight, Outbox, PurposeKind, Req, ResponseHead, Timeouts,
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{RefusedCapture, retry_after};
@@ -42,11 +42,6 @@ pub(crate) enum Outcome<P, X> {
         retry_after: Option<Duration>,
     },
 }
-
-/// Where a finished request goes: the pull's handling of its outcome, told inline in the order
-/// the responses were decided.
-pub(crate) type OutcomeSink<'a, P, X> =
-    dyn FnMut(&mut Requests<P, X>, Outcome<P, X>, Instant, &mut AuthState) + 'a;
 
 /// The settings of one [`Requests`].
 pub(crate) struct Settings {
@@ -83,30 +78,8 @@ impl Settings {
     }
 }
 
-/// The per-request facts a pull adds to its request type: the method, and the extra headers a
-/// purpose needs. A pull that sends everything the same way uses [`Plain`].
-pub(crate) trait Conduct<P, X>: Copy {
-    fn method(&self, _purpose: P, _req: &Req<P, X>) -> http::Method {
-        http::Method::GET
-    }
-    fn headers(&self, _purpose: P, _req: &Req<P, X>, _headers: &mut Vec<(String, String)>) {}
-    fn is_head(&self, _purpose: P, req: &Req<P, X>) -> bool {
-        self.method(_purpose, req) == http::Method::HEAD
-    }
-    /// A `2xx` head was accepted for this request: the pull may record what the head carried.
-    fn accepted(&self, _req: &mut Req<P, X>, _headers: &HeaderMap, _now: Instant) {}
-    /// The answer was `304`: the pull may record when it arrived.
-    fn unchanged(&self, _req: &mut Req<P, X>, _now: Instant) {}
-}
-
-/// The conduct of a pull that sends every request as a `GET` with no headers of its own.
-#[derive(Clone, Copy)]
-pub(crate) struct Plain;
-
-impl<P, X> Conduct<P, X> for Plain {}
-
 /// The table of requests and their responses, shared by the pulls.
-pub(crate) struct Requests<P: PurposeKind + PartialEq, X> {
+pub(crate) struct Requests<P: PurposeKind<Facts = X> + PartialEq, X> {
     pub(crate) flight: InFlight<P, X>,
     stash: Stash<P>,
     parked: Vec<Req<P, X>>,
@@ -121,7 +94,7 @@ pub(crate) struct Requests<P: PurposeKind + PartialEq, X> {
     pub(crate) events: VecDeque<Event>,
 }
 
-impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
+impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
     pub(crate) fn new(settings: &Settings, conn_alloc: ConnAlloc) -> Self {
         Self {
             flight: InFlight::new(
@@ -243,26 +216,23 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
 
     /// Sends `req`: flushes the refusals whose reason was being read, makes the headers of the
     /// session and the pull's own, and starts the request.
-    pub(crate) fn send<C: Conduct<P, X>>(
+    pub(crate) fn send(
         &mut self,
         mut req: Req<P, X>,
-        conduct: C,
-        auth: &mut AuthState,
+        headers: Vec<(String, String)>,
+        method: http::Method,
         now: Instant,
     ) {
         self.flush_refused();
-        let mut headers = auth.request_headers(&req.url, now);
-        conduct.headers(req.purpose, &req, &mut headers);
         req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
-        let method = conduct.method(req.purpose, &req);
         self.flight
             .start(req, headers, method, now, &mut self.actions);
     }
 
     /// A response head arrived on `conn`: redirects and authentication challenges are answered
-    /// here (a redirect or a replay sends the request again, a credential wait parks it), and
-    /// anything else goes on to [`Self::on_head`], whose outcome is returned.
-    pub(crate) fn on_response<C: Conduct<P, X>>(
+    /// here (a redirect or a replay asks the caller to send the request again, a credential wait
+    /// parks it), and anything else goes on to [`Self::on_head`].
+    pub(crate) fn on_response(
         &mut self,
         conn: ConnId,
         status: StatusCode,
@@ -270,9 +240,10 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         now: Instant,
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
-        conduct: C,
-    ) -> Option<Outcome<P, X>> {
-        let req = self.flight.reqs.remove(&conn)?;
+    ) -> Reply<P, X> {
+        let Some(req) = self.flight.reqs.remove(&conn) else {
+            return Reply::Waiting;
+        };
         auth.receive_cookies(&req.url, headers, now);
         let head = ResponseHead {
             conn,
@@ -291,36 +262,31 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
             outbox,
             &mut self.parked,
         ) {
-            HeadRoute::Send(req) => {
-                self.send(req, conduct, auth, now);
-                None
-            }
-            HeadRoute::RedirectsExhausted(req) => Some(Outcome::Failed {
+            HeadRoute::Send(req) => Reply::Resend(req),
+            HeadRoute::RedirectsExhausted(req) => Reply::Outcome(Outcome::Failed {
                 req,
                 failure: Failure::Transport,
                 retry_after: None,
             }),
-            HeadRoute::Parked => None,
-            HeadRoute::Other(req) => self.on_head(req, head, now, wall, auth, conduct),
+            HeadRoute::Parked => Reply::Waiting,
+            HeadRoute::Other(req) => self.on_head(req, head, now, wall),
         }
     }
 
-    fn on_head<C: Conduct<P, X>>(
+    fn on_head(
         &mut self,
         mut req: Req<P, X>,
         head: ResponseHead<'_>,
         now: Instant,
         wall: Option<&MonoUtc>,
-        auth: &mut AuthState,
-        conduct: C,
-    ) -> Option<Outcome<P, X>> {
+    ) -> Reply<P, X> {
         let ResponseHead {
             conn,
             status,
             headers,
         } = head;
         let failed = |req, failure, retry_after| {
-            Some(Outcome::Failed {
+            Reply::Outcome(Outcome::Failed {
                 req,
                 failure,
                 retry_after,
@@ -339,18 +305,17 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
                 HeadOutcome::Accepted => {
                     req.responded_ok = true;
                     req.last_activity = now;
-                    conduct.accepted(&mut req, headers, now);
+                    req.head = Some(Head::of(headers, now));
                     if !self.established {
                         self.established = true;
                         self.events.push_back(Event::Status(Status::Establishing));
                     }
                     self.flight.reqs.insert(conn, req);
-                    return None;
+                    return Reply::Waiting;
                 }
                 HeadOutcome::Fallback => {
                     self.actions.push_back(Action::Close { conn });
-                    self.send(req, conduct, auth, now);
-                    return None;
+                    return Reply::Resend(req);
                 }
                 HeadOutcome::Refused => {
                     self.actions.push_back(Action::Close { conn });
@@ -368,18 +333,20 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         if status == STATUS_RANGE_NOT_SATISFIABLE && req.resume_from.is_some() {
             self.actions.push_back(Action::Close { conn });
             req.resume_from = None;
-            self.send(req, conduct, auth, now);
-            return None;
+            return Reply::Resend(req);
         }
         if status == STATUS_NOT_MODIFIED && req.purpose.not_modified() {
             self.actions.push_back(Action::Close { conn });
-            conduct.unchanged(&mut req, now);
-            return Some(Outcome::Unchanged(req));
+            req.head = Some(Head {
+                at: now,
+                ..Head::default()
+            });
+            return Reply::Outcome(Outcome::Unchanged(req));
         }
         if status == STATUS_FORBIDDEN {
             self.events.push_back(Event::Forbidden { status });
         }
-        if req.purpose.reports_not_found(status) {
+        if req.purpose.reports_not_found(status, &req.extra) {
             self.events.push_back(Event::Status(Status::NotFound));
         }
         let ra = retry_after(status, headers, now, wall, self.max_retry_after);
@@ -404,7 +371,7 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         conn: ConnId,
         bytes: &[u8],
         now: Instant,
-    ) -> Option<Req<P, X>> {
+    ) -> Option<Outcome<P, X>> {
         if let Some(cap) = self.refused_captures.get_mut(&conn) {
             if cap.push(bytes)
                 && let Some(cap) = self.refused_captures.remove(&conn)
@@ -428,23 +395,25 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         }
         let req = self.flight.reqs.remove(&conn)?;
         self.actions.push_back(Action::Close { conn });
-        Some(req)
+        Some(Outcome::Failed {
+            req,
+            failure: Failure::TooLarge,
+            retry_after: None,
+        })
     }
 
     /// The connection closed: the refused reason being read is emitted, and the request becomes
     /// `Body` when its body is complete, a transport failure otherwise.
-    pub(crate) fn on_closed<C: Conduct<P, X>>(
+    pub(crate) fn on_closed(
         &mut self,
         conn: ConnId,
         error: Option<&crate::error::TransportError>,
-        conduct: C,
     ) -> Option<Outcome<P, X>> {
         if let Some(cap) = self.refused_captures.remove(&conn) {
             self.events.push_back(cap.into_event());
         }
         let mut req = self.flight.reqs.remove(&conn)?;
-        let head_request = conduct.is_head(req.purpose, &req);
-        let truncated = !head_request && req.body.is_truncated();
+        let truncated = req.method != http::Method::HEAD && req.body.is_truncated();
         if error.is_some() || !req.responded_ok || truncated {
             return Some(Outcome::Failed {
                 req,
@@ -463,59 +432,52 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         }
     }
 
-    /// Closes every request past its deadline as a timeout failure.
-    pub(crate) fn expire(
-        &mut self,
-        now: Instant,
-        auth: &mut AuthState,
-        on_outcome: &mut OutcomeSink<'_, P, X>,
-    ) {
-        for conn in self.flight.overdue(now) {
-            if let Some(req) = self.flight.reqs.remove(&conn) {
-                self.actions.push_back(Action::Close { conn });
-                on_outcome(
-                    self,
-                    Outcome::Failed {
-                        req,
-                        failure: Failure::Timeout,
-                        retry_after: None,
-                    },
-                    now,
-                    auth,
-                );
-            }
-        }
-        self.expire_inactive(now, auth, on_outcome);
+    /// The requests past their deadline at `now`.
+    pub(crate) fn overdue(&mut self, now: Instant) -> Vec<ConnId> {
+        self.flight.overdue(now)
     }
 
-    /// Closes every request stalled past the inactivity limit, like a timeout.
-    pub(crate) fn expire_inactive(
-        &mut self,
-        now: Instant,
-        auth: &mut AuthState,
-        on_outcome: &mut OutcomeSink<'_, P, X>,
-    ) {
-        for conn in self.flight.stalled_conns(now, &mut self.actions) {
-            let stalled = self.flight.stall(
-                conn,
-                &mut self.stash,
-                Outbox {
-                    actions: &mut self.actions,
-                    events: &mut self.events,
-                },
-            );
-            if let Some(req) = stalled {
-                on_outcome(
-                    self,
-                    Outcome::Failed {
-                        req,
-                        failure: Failure::Timeout,
-                        retry_after: None,
-                    },
-                    now,
-                    auth,
-                );
-            }
-        }
+    /// Closes the request on `conn` as a timeout.
+    pub(crate) fn time_out(&mut self, conn: ConnId) -> Option<Outcome<P, X>> {
+        let req = self.flight.reqs.remove(&conn)?;
+        self.actions.push_back(Action::Close { conn });
+        Some(Outcome::Failed {
+            req,
+            failure: Failure::Timeout,
+            retry_after: None,
+        })
     }
+
+    /// The requests stalled past the inactivity limit at `now`.
+    pub(crate) fn stalled(&mut self, now: Instant) -> Vec<ConnId> {
+        self.flight.stalled_conns(now, &mut self.actions)
+    }
+
+    /// Closes the request on `conn` as a timeout, keeping the prefix a resumed request may use.
+    pub(crate) fn stall(&mut self, conn: ConnId) -> Option<Outcome<P, X>> {
+        let req = self.flight.stall(
+            conn,
+            &mut self.stash,
+            Outbox {
+                actions: &mut self.actions,
+                events: &mut self.events,
+            },
+        )?;
+        Some(Outcome::Failed {
+            req,
+            failure: Failure::Timeout,
+            retry_after: None,
+        })
+    }
+}
+
+/// What the caller does next after a response head.
+pub(crate) enum Reply<P, X> {
+    /// A request is in flight, or parked for credentials; nothing to do.
+    Waiting,
+    /// A request has to be sent again: a redirect, a replay of a challenge, or a body answer
+    /// that has to be asked for whole.
+    Resend(Req<P, X>),
+    /// The answer is final.
+    Outcome(Outcome<P, X>),
 }

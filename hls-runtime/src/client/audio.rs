@@ -136,9 +136,9 @@ impl AudioChoice {
         if let Some(pref) = self.preferred_language.as_deref()
             && let Some(index) = candidates.iter().position(|r| {
                 (r.autoselect || r.default)
-                    && r.language
-                        .as_deref()
-                        .is_some_and(|language| language_matches(pref, language))
+                    && r.language.as_deref().is_some_and(|language| {
+                        broadcast_common::lang::language_matches(pref, language)
+                    })
             })
         {
             return Some(index);
@@ -148,10 +148,6 @@ impl AudioChoice {
             .position(|r| r.default)
             .or_else(|| candidates.iter().position(|r| r.url.is_some()))
     }
-}
-
-fn language_matches(preferred: &str, language: &str) -> bool {
-    broadcast_common::lang::language_matches(preferred, language)
 }
 
 #[cfg(test)]

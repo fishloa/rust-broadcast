@@ -29,6 +29,8 @@ pub(crate) enum TimeoutClass {
 }
 
 pub(crate) trait PurposeKind: Copy {
+    /// The pull's own facts a request carries (the part of its history the purpose asks about).
+    type Facts;
     fn is_media(self) -> bool;
     fn timeout_class(self) -> TimeoutClass;
     fn oversize_field(self) -> Option<&'static str>;
@@ -38,7 +40,7 @@ pub(crate) trait PurposeKind: Copy {
         false
     }
     /// Whether an error status of this purpose is reported as "not found" (`404` or `410`).
-    fn reports_not_found(self, _status: StatusCode) -> bool {
+    fn reports_not_found(self, _status: StatusCode, _facts: &Self::Facts) -> bool {
         false
     }
 }
@@ -64,6 +66,7 @@ pub(crate) struct Req<P, X> {
     pub(crate) purpose: P,
     pub(crate) original_url: alloc::string::String,
     pub(crate) url: Url,
+    pub(crate) method: http::Method,
     pub(crate) byte_range: Option<broadcast_core::range::ByteRange>,
     pub(crate) redirects: u32,
     pub(crate) authed: bool,
@@ -72,10 +75,33 @@ pub(crate) struct Req<P, X> {
     pub(crate) started: Instant,
     pub(crate) last_activity: Instant,
     pub(crate) responded_ok: bool,
+    pub(crate) head: Option<Head>,
     pub(crate) basis: Option<Basis>,
     pub(crate) resume_from: Option<u64>,
     pub(crate) body: BodyAcc,
     pub(crate) extra: X,
+}
+
+/// The head of the accepted response: when it arrived, and the validators it carried.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Head {
+    pub(crate) at: Instant,
+    pub(crate) date: Option<jiff::Timestamp>,
+    pub(crate) etag: Option<String>,
+    pub(crate) last_modified: Option<String>,
+}
+
+impl Head {
+    pub(crate) fn of(headers: &HeaderMap, at: Instant) -> Self {
+        let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+        Self {
+            at,
+            date: text(http::header::DATE)
+                .and_then(|t| broadcast_net::http_date::parse_http_date(t).ok()),
+            etag: text(http::header::ETAG).map(str::to_owned),
+            last_modified: text(http::header::LAST_MODIFIED).map(str::to_owned),
+        }
+    }
 }
 
 impl<P: PurposeKind, X> Req<P, X> {
@@ -91,6 +117,7 @@ impl<P: PurposeKind, X> Req<P, X> {
             purpose,
             original_url: url.to_string(),
             url,
+            method: http::Method::GET,
             byte_range,
             redirects: 0,
             authed: false,
@@ -99,6 +126,7 @@ impl<P: PurposeKind, X> Req<P, X> {
             started: Instant::ZERO,
             last_activity: Instant::ZERO,
             responded_ok: false,
+            head: None,
             basis: None,
             resume_from: None,
             body: BodyAcc::new(body_limit),
@@ -142,6 +170,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         req.started = now;
         req.last_activity = now;
         req.responded_ok = false;
+        req.method = method.clone();
         let resume = req
             .resume_from
             .zip(req.basis.as_ref())
@@ -413,6 +442,8 @@ mod tests {
     }
 
     impl PurposeKind for Kind {
+        type Facts = ();
+
         fn is_media(self) -> bool {
             true
         }
