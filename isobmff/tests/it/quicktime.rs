@@ -17,15 +17,15 @@ use isobmff::reader::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 use isobmff::sample_table::SampleRef;
 use isobmff::segments::FileTypeBox;
 
-struct Drive {
-    tracks: Vec<TrackInfo>,
-    samples: Vec<SampleRef>,
+pub(crate) struct Drive {
+    pub(crate) tracks: Vec<TrackInfo>,
+    pub(crate) samples: Vec<SampleRef>,
     metadata: Option<MovieMetadata>,
     brand: Option<FileTypeBox>,
     warnings: Vec<broadcast_core::damage::Damage>,
 }
 
-fn drive(data: &[u8], config: ReaderConfig) -> isobmff::Result<Drive> {
+pub(crate) fn drive(data: &[u8], config: ReaderConfig) -> isobmff::Result<Drive> {
     let mut reader = Reader::new(config);
     let mut drive = Drive {
         tracks: Vec::new(),
