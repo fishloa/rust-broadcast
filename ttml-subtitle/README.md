@@ -12,7 +12,7 @@ The [crate-root guide](https://docs.rs/ttml-subtitle) has the quickstart, the
 
 ```toml
 [dependencies]
-ttml-subtitle = "0.11"
+ttml-subtitle = "0.12"
 ```
 
 ## What it does / what it does not
@@ -95,9 +95,13 @@ cargo run -p ttml-subtitle --example flatten_document
 - **Model:** `Document`, `TtElement`, `HeadElement`, `BodyElement`,
   `DivElement`, `PElement`, `SpanElement`, `BrElement`, `RegionElement`,
   `StyleElement`, `SetElement`, `StyleAttributes`, and the resource elements;
-  `InlineContent` keeps text and spans in document order. All types implement
-  `Default`, so documents can be authored from scratch and `Document::to_xml`
-  serializes them.
+  `InlineContent` keeps text and spans in document order. The attributes that
+  TTML2's element syntax boxes list together are groups an element holds when its
+  box lists them: `CoreAttributes` (`xml:*`), `TimingAttributes`,
+  `BindingAttributes` (`region`, `style`, `animate`, `condition`) and
+  `TtmAttributes`, so a paragraph's start is `p.timing.begin`. All types implement
+  `Default` (the groups also have `with_*` setters), so documents can be authored
+  from scratch and `Document::to_xml` serializes them.
 - **Time:** `TimeExpression` and `time::parse_time_expression`.
 - **Foreign content:** `ForeignAttribute`, `UnknownElement`, `UnknownNode`.
 - **Flatten:** `flatten::flatten(doc, limits)` resolves timing, referential

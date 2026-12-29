@@ -508,13 +508,11 @@ fn parse_body_element(p: &mut Pull<'_>, node: &StartTag) -> Result<BodyElement> 
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(BodyElement {
         core: parse_core(node),
         timing: parse_timing(node),
         binding: parse_binding(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         divs,
         metadata,
@@ -560,13 +558,11 @@ fn parse_div_element(p: &mut Pull<'_>, node: &StartTag) -> Result<DivElement> {
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(DivElement {
         core: parse_core(node),
         timing: parse_timing(node),
         binding: parse_binding(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         smpte_background_image: ns_attr(node, NS_SMPTE, "backgroundImage"),
         foreign_attributes: foreign_attributes(node),
         paragraphs,
@@ -621,13 +617,11 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(PElement {
         core: parse_core(node),
         timing: parse_timing(node),
         binding: parse_binding(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         content,
         metadata,
@@ -737,12 +731,11 @@ fn parse_span_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanEleme
                     return Err(span_walk_invariant("close without a matching open span"));
                 };
                 let n = frame.tag.as_ref().unwrap_or(node);
-                let style_attrs = parse_style_attributes(n);
                 let span = SpanElement {
                     core: parse_core(n),
                     timing: parse_timing(n),
                     binding: parse_binding(n),
-                    style_attributes: style_attrs,
+                    style_attributes: parse_style_attributes(n),
                     foreign_attributes: foreign_attributes(n),
                     content: frame.content,
                     metadata: frame.metadata,
@@ -770,13 +763,12 @@ fn span_walk_invariant(what: &'static str) -> Error {
 fn parse_br_element(p: &mut Pull<'_>, node: &StartTag) -> Result<BrElement> {
     // `<br>` has no modeled content: consume whatever it holds.
     p.skip(node)?;
-    let style_attrs = parse_style_attributes(node);
     Ok(BrElement {
         core: parse_core(node),
         style: attr(node, "style"),
         condition: attr(node, "condition"),
         ttm: parse_ttm(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
     })
 }
@@ -785,7 +777,6 @@ fn parse_set_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SetElement
     // Boxed return: `SetElement` embeds a full `StyleAttributes` (~1.8 KB),
     // and `<set>` recurses inside `<metadata>` up to `MAX_NESTING_DEPTH`
     // (#1110).
-    let style_attrs = parse_style_attributes(node);
     let mut metadata = Vec::new();
     let mut unknown_children = Vec::new();
     while let Some(child) = p.next_element(node)? {
@@ -804,7 +795,7 @@ fn parse_set_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SetElement
         repeat_count: attr(node, "repeatCount"),
         condition: attr(node, "condition"),
         ttm: parse_ttm(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         unknown_children,
@@ -829,8 +820,6 @@ fn parse_image_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<ImageEle
         &mut unknown_children,
     )?;
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(Box::new(ImageElement {
         core: parse_core(node),
         timing: parse_timing(node),
@@ -843,7 +832,7 @@ fn parse_image_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<ImageEle
         xlink_arcrole: ns_attr(node, NS_XLINK, "arcrole"),
         xlink_title: ns_attr(node, NS_XLINK, "title"),
         xlink_show: ns_attr(node, NS_XLINK, "show"),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1204,7 +1193,6 @@ fn parse_layout_element(p: &mut Pull<'_>, node: &StartTag) -> Result<LayoutEleme
 }
 
 fn parse_region_element(p: &mut Pull<'_>, node: &StartTag) -> Result<RegionElement> {
-    let style_attrs = parse_style_attributes(node);
     // §11.1.2 content: Metadata.class*, Animation.class*, style*
     let mut metadata = Vec::new();
     let mut animations = Vec::new();
@@ -1236,7 +1224,7 @@ fn parse_region_element(p: &mut Pull<'_>, node: &StartTag) -> Result<RegionEleme
         animate: attr(node, "animate"),
         condition: attr(node, "condition"),
         ttm: parse_ttm(node),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1298,7 +1286,6 @@ fn parse_audio_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<AudioEle
         &mut sources,
         &mut unknown_children,
     )?;
-    let style_attrs = parse_style_attributes(node);
     Ok(Box::new(AudioElement {
         core: parse_core(node),
         timing: parse_timing(node),
@@ -1308,7 +1295,7 @@ fn parse_audio_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<AudioEle
         src: attr(node, "src"),
         ttm: parse_ttm(node),
         type_: attr(node, "type"),
-        style_attributes: style_attrs,
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,

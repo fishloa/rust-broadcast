@@ -99,9 +99,7 @@ pub(crate) fn serialize_tt_element(
     if let Some(ref body) = tt.body {
         serialize_body_element(body, w, indent + 1, ns)?;
     }
-    for unknown in &tt.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&tt.unknown_children, w, indent + 1, ns)?;
 
     end_line(w, indent, "tt")
 }
@@ -230,9 +228,7 @@ pub(crate) fn serialize_head_element(
     if let Some(ref resources) = head.resources {
         serialize_resources_element(resources, w, indent + 1, ns)?;
     }
-    for unknown in &head.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&head.unknown_children, w, indent + 1, ns)?;
 
     end_line(w, indent, "head")
 }
@@ -261,18 +257,11 @@ pub(crate) fn serialize_body_element(
         return Ok(());
     }
     start_line(w, t)?;
-    for meta in &body.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &body.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&body.metadata, &body.animations, w, indent + 1, ns)?;
     for div in &body.divs {
         serialize_div_element(div, w, indent + 1, ns)?;
     }
-    for unknown in &body.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&body.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "body")
 }
 
@@ -303,12 +292,7 @@ pub(crate) fn serialize_div_element(
         return Ok(());
     }
     start_line(w, t)?;
-    for meta in &div.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &div.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&div.metadata, &div.animations, w, indent + 1, ns)?;
     for p in &div.paragraphs {
         serialize_p_element(p, w, indent + 1, ns)?;
     }
@@ -318,9 +302,7 @@ pub(crate) fn serialize_div_element(
     for audio in &div.audio {
         serialize_audio_element(audio, w, indent + 1, ns)?;
     }
-    for unknown in &div.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&div.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "div")
 }
 
@@ -358,18 +340,11 @@ pub(crate) fn serialize_p_element(
     // are significant (`xml:space`), so a hoisted `<metadata>` must not gain a
     // newline/indent text node (#1110/TT-W1).
     w.compact += 1;
-    for meta in &p.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &p.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&p.metadata, &p.animations, w, indent + 1, ns)?;
     for item in &p.content {
         serialize_inline_content(item, w, ns)?;
     }
-    for unknown in &p.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&p.unknown_children, w, indent + 1, ns)?;
     w.compact -= 1;
     end_inline_line(w, "p")
 }
@@ -424,12 +399,7 @@ pub(crate) fn serialize_inline_content(
                     // Metadata and animation children are hoisted before the
                     // inline content, like `<p>`'s, and were previously dropped
                     // on serialize (#1110/TT-W2).
-                    for meta in &span.metadata {
-                        serialize_metadata_child(meta, w, 0, ns)?;
-                    }
-                    for anim in &span.animations {
-                        serialize_animation_child(anim, w, 0, ns)?;
-                    }
+                    serialize_metadata_and_animations(&span.metadata, &span.animations, w, 0, ns)?;
                 }
             }
             Frame::Node(InlineContent::Br(br)) => {
@@ -521,18 +491,11 @@ pub(crate) fn serialize_image_element(
         return Ok(());
     }
     start_line(w, t)?;
-    for meta in &image.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &image.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&image.metadata, &image.animations, w, indent + 1, ns)?;
     for src in &image.sources {
         serialize_source_element(src, w, indent + 1, ns)?;
     }
-    for unknown in &image.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&image.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "image")
 }
 
@@ -561,18 +524,17 @@ pub(crate) fn serialize_audio_element(
         }
         (None, true) => {
             start_line(w, t)?;
-            for meta in &audio.metadata {
-                serialize_metadata_child(meta, w, indent + 1, ns)?;
-            }
-            for anim in &audio.animations {
-                serialize_animation_child(anim, w, indent + 1, ns)?;
-            }
+            serialize_metadata_and_animations(
+                &audio.metadata,
+                &audio.animations,
+                w,
+                indent + 1,
+                ns,
+            )?;
             for src in &audio.sources {
                 serialize_source_element(src, w, indent + 1, ns)?;
             }
-            for unknown in &audio.unknown_children {
-                serialize_unknown_element(unknown, w, indent + 1, ns)?;
-            }
+            serialize_unknown_children(&audio.unknown_children, w, indent + 1, ns)?;
             end_line(w, indent, "audio")
         }
         (Some(text), true) => {
@@ -582,18 +544,17 @@ pub(crate) fn serialize_audio_element(
                 put_text(w, text.trim())?;
                 put_nl(w)?;
             }
-            for meta in &audio.metadata {
-                serialize_metadata_child(meta, w, indent + 1, ns)?;
-            }
-            for anim in &audio.animations {
-                serialize_animation_child(anim, w, indent + 1, ns)?;
-            }
+            serialize_metadata_and_animations(
+                &audio.metadata,
+                &audio.animations,
+                w,
+                indent + 1,
+                ns,
+            )?;
             for src in &audio.sources {
                 serialize_source_element(src, w, indent + 1, ns)?;
             }
-            for unknown in &audio.unknown_children {
-                serialize_unknown_element(unknown, w, indent + 1, ns)?;
-            }
+            serialize_unknown_children(&audio.unknown_children, w, indent + 1, ns)?;
             end_line(w, indent, "audio")
         }
     }
@@ -626,9 +587,7 @@ pub(crate) fn serialize_resources_element(
     for font in &resources.fonts {
         serialize_font_element(font, w, indent + 1, ns)?;
     }
-    for unknown in &resources.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&resources.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "resources")
 }
 
@@ -681,9 +640,7 @@ pub(crate) fn serialize_data_element(
     for src in &data.sources {
         serialize_source_element(src, w, indent + 1, ns)?;
     }
-    for unknown in &data.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&data.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "data")
 }
 
@@ -741,18 +698,11 @@ pub(crate) fn serialize_font_element(
         return Ok(());
     }
     start_line(w, t)?;
-    for meta in &font.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &font.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&font.metadata, &font.animations, w, indent + 1, ns)?;
     for src in &font.sources {
         serialize_source_element(src, w, indent + 1, ns)?;
     }
-    for unknown in &font.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&font.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "font")
 }
 
@@ -786,9 +736,7 @@ pub(crate) fn serialize_source_element(
     if let Some(ref data) = source.data {
         serialize_data_element(data, w, indent + 1, ns)?;
     }
-    for unknown in &source.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&source.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "source")
 }
 
@@ -854,9 +802,7 @@ pub(crate) fn serialize_metadata_child(
                 for name in &a.names {
                     serialize_ttm_name(name, w, depth + 1, ns)?;
                 }
-                for u in &a.unknown_children {
-                    serialize_unknown_element(u, w, depth + 1, ns)?;
-                }
+                serialize_unknown_children(&a.unknown_children, w, depth + 1, ns)?;
                 end_line(w, depth, "ttm:agent")?;
             }
             Frame::Node(MetadataChild::TtmName(n), depth) => {
@@ -903,6 +849,36 @@ pub(crate) fn serialize_metadata_child(
                 end_line(w, depth, tag)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// The `<metadata>`-class and animation children of an element, in that order.
+pub(crate) fn serialize_metadata_and_animations(
+    metadata: &[MetadataChild],
+    animations: &[AnimationChild],
+    w: &mut W,
+    indent: usize,
+    ns: &mut NamespaceMap<'_>,
+) -> WriteOutcome {
+    for meta in metadata {
+        serialize_metadata_child(meta, w, indent, ns)?;
+    }
+    for anim in animations {
+        serialize_animation_child(anim, w, indent, ns)?;
+    }
+    Ok(())
+}
+
+/// Preserved unmodeled children (§7.2/§7.3, #1110/TT-W1).
+pub(crate) fn serialize_unknown_children(
+    unknown_children: &[UnknownElement],
+    w: &mut W,
+    indent: usize,
+    ns: &mut NamespaceMap<'_>,
+) -> WriteOutcome {
+    for unknown in unknown_children {
+        serialize_unknown_element(unknown, w, indent, ns)?;
     }
     Ok(())
 }
@@ -1016,9 +992,7 @@ pub(crate) fn serialize_ttm_item(
     for nested in &item.items {
         serialize_ttm_item(nested, w, depth + 1, ns)?;
     }
-    for u in &item.unknown_children {
-        serialize_unknown_element(u, w, depth + 1, ns)?;
-    }
+    serialize_unknown_children(&item.unknown_children, w, depth + 1, ns)?;
     end_line(w, depth, "ttm:item")
 }
 
@@ -1053,9 +1027,7 @@ pub(crate) fn serialize_styling_element(
         serialize_ns_attrs(&mut t, &style.foreign_attributes, ns)?;
         finish_with_unknowns(w, t, &style.unknown_children, indent + 1, "style", ns)?;
     }
-    for unknown in &styling.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&styling.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "styling")
 }
 
@@ -1074,9 +1046,7 @@ pub(crate) fn serialize_layout_element(
     for region in &layout.regions {
         serialize_region_element(region, w, indent + 1, ns)?;
     }
-    for unknown in &layout.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&layout.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "layout")
 }
 
@@ -1107,12 +1077,7 @@ pub(crate) fn serialize_region_element(
         return Ok(());
     }
     start_line(w, t)?;
-    for meta in &region.metadata {
-        serialize_metadata_child(meta, w, indent + 1, ns)?;
-    }
-    for anim in &region.animations {
-        serialize_animation_child(anim, w, indent + 1, ns)?;
-    }
+    serialize_metadata_and_animations(&region.metadata, &region.animations, w, indent + 1, ns)?;
     for style in &region.styles {
         put_indent(w, indent + 1)?;
         let mut t = BytesStart::new("style");
@@ -1123,9 +1088,7 @@ pub(crate) fn serialize_region_element(
         serialize_ns_attrs(&mut t, &style.foreign_attributes, ns)?;
         finish_with_unknowns(w, t, &style.unknown_children, indent + 1, "style", ns)?;
     }
-    for unknown in &region.unknown_children {
-        serialize_unknown_element(unknown, w, indent + 1, ns)?;
-    }
+    serialize_unknown_children(&region.unknown_children, w, indent + 1, ns)?;
     end_line(w, indent, "region")
 }
 
@@ -1160,9 +1123,7 @@ pub(crate) fn serialize_animation_child(
             for meta in &set.metadata {
                 serialize_metadata_child(meta, w, indent + 1, ns)?;
             }
-            for unknown in &set.unknown_children {
-                serialize_unknown_element(unknown, w, indent + 1, ns)?;
-            }
+            serialize_unknown_children(&set.unknown_children, w, indent + 1, ns)?;
             end_line(w, indent, "set")
         }
     }
