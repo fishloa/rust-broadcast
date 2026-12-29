@@ -37,11 +37,6 @@ use crate::source::pull_target::{PullKind, PullRoute};
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
-/// Consecutive failures of one segment before a static presentation fails the attempt and a live
-/// one skips the segment.
-const MAX_SEGMENT_FAILURES: u32 = 4;
-/// Consecutive failures of one init or index resource before the attempt ends.
-const MAX_INIT_FAILURES: u32 = 4;
 /// How many ways the in-flight budget is shared: the segments' share is one of these.
 const SEGMENT_WINDOW_SHARE: usize = 2;
 
@@ -132,8 +127,6 @@ pub(crate) fn session_config(route: &DashPullRoute) -> Config {
     config.utc_timing_credentials = false;
     config.max_segment_bytes = route.target.limits.max_http_body_bytes;
     config.max_inflight_segments = segment_window(&route.target.limits);
-    config.max_segment_failures = MAX_SEGMENT_FAILURES;
-    config.max_key_failures = MAX_INIT_FAILURES;
     route.target.reconnect.apply_healthy(&mut config);
     config
 }

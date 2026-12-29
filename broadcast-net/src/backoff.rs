@@ -583,22 +583,6 @@ pub struct BackoffSteps {
 }
 
 impl BackoffSteps {
-    /// The capped exponential table: `steps` delays, the first `base`, each `factor` times the
-    /// one before it and none above `cap`, which is also the delay of every attempt past the
-    /// table. No number is chosen here: a caller that wants the usual doubling passes `2`.
-    #[must_use]
-    pub fn exponential(base: Duration, factor: u32, cap: Duration, steps: u32) -> Self {
-        let mut delay = base;
-        let steps = (0..steps)
-            .map(|_| {
-                let step = delay.min(cap);
-                delay = delay.saturating_mul(factor);
-                step
-            })
-            .collect();
-        Self { steps, cap }
-    }
-
     /// Build a [`RetrySchedule`] from these steps with the caller's own jitter
     /// `seed` (see [`RetrySchedule::from_steps`]).
     ///
@@ -1125,41 +1109,6 @@ mod tests {
         let seq = sequence(8);
         assert_eq!(seq[0], ms(500));
         assert!(seq.iter().all(|d| *d <= secs(30)));
-    }
-
-    #[test]
-    fn an_exponential_table_doubles_to_the_cap_and_holds_there() {
-        let steps = BackoffSteps::exponential(ms(500), 2, ms(30_000), 8);
-        assert_eq!(
-            steps.steps,
-            [500, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000].map(ms)
-        );
-        assert_eq!(steps.cap, ms(30_000));
-    }
-
-    #[test]
-    fn an_exponential_table_takes_its_factor_and_length_from_the_caller() {
-        assert_eq!(
-            BackoffSteps::exponential(ms(100), 3, ms(10_000), 5).steps,
-            [100, 300, 900, 2700, 8100].map(ms)
-        );
-        assert_eq!(
-            BackoffSteps::exponential(ms(100), 1, ms(10_000), 3).steps,
-            [100, 100, 100].map(ms)
-        );
-        assert!(
-            BackoffSteps::exponential(ms(100), 2, ms(10_000), 0)
-                .steps
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn an_exponential_table_never_exceeds_its_cap_even_from_a_base_above_it() {
-        let steps = BackoffSteps::exponential(secs(60), 2, secs(30), 3);
-        assert_eq!(steps.steps, [secs(30); 3]);
-        let huge = BackoffSteps::exponential(Duration::MAX, u32::MAX, secs(5), 3);
-        assert_eq!(huge.steps, [secs(5); 3]);
     }
 
     #[test]
