@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::clock::ScaledHostClock;
-use crate::source::smooth_pull::{SmoothPullRoute, run_with_clock};
+use crate::source::pull_target::run_segmented;
+use crate::source::smooth_pull::SmoothPullRoute;
 use crate::{MultimuxError, RouteConfig, RouteHandle};
 use axum::Router;
 use axum::extract::{Path as AxumPath, State};
@@ -132,7 +133,7 @@ async fn sample_trace(fixture: &str, delayed_marker: Option<&'static str>) -> St
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let result = tokio::time::timeout(
         PULL_CEILING,
-        run_with_clock(
+        run_segmented(
             &route,
             config,
             handshake,

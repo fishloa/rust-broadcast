@@ -17,7 +17,8 @@ use test_harness::values::nz;
 use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, ScaledHostClock};
-use crate::source::smooth_pull::{SmoothPullRoute, run_with_clock};
+use crate::source::pull_target::run_segmented;
+use crate::source::smooth_pull::SmoothPullRoute;
 use crate::{RouteConfig, RouteHandle};
 
 const SPEEDUP: u32 = 20;
@@ -73,7 +74,7 @@ async fn a_smooth_route_plays_again_after_an_outage_longer_than_the_window() {
                 .with_part_capacity(nz(RING));
             let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
             let route = SmoothPullRoute::new("outage", url);
-            run_with_clock(&route, config, handshake, &route_handle, cancel, clock).await
+            run_segmented(&route, config, handshake, &route_handle, cancel, clock).await
         }
     });
     let after = FIRST_EDGE + OUTAGE.end / CHUNK_S;

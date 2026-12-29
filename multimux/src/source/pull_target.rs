@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use broadcast_auth::Credentials;
 use media_plane::ingress::HandshakePolicy;
@@ -13,6 +14,8 @@ use media_plane::trunk::TrunkConfig;
 use tokio_util::sync::CancellationToken;
 
 use crate::route::RouteHandle;
+use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
+use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
 
 #[derive(Clone)]
@@ -33,6 +36,20 @@ pub(crate) struct PullTarget {
     pub(crate) limits: crate::source::PullLimits,
 }
 
+/// Waits before the retries of a failed manifest, playlist or segment. The first is short because
+/// most failures are a segment that is announced a moment before it can be fetched.
+const RETRY_STEPS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+/// Wait between retries once the steps are used: how late a pull notices that its origin is back.
+const RETRY_CAP: Duration = Duration::from_secs(10);
+/// Failures of one segment, init or key before it is given up: about a minute of retries.
+const MAX_FAILURES: u32 = 11;
+
 impl PullTarget {
     pub(crate) fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
@@ -51,6 +68,33 @@ impl PullTarget {
     pub(crate) fn with_reconnect(mut self, reconnect: crate::source::ReconnectPacing) -> Self {
         self.reconnect = reconnect;
         self
+    }
+
+    /// The session settings every segmented pull (HLS, DASH, Smooth) shares; each protocol adds
+    /// its own.
+    pub(crate) fn segmented_config(
+        &self,
+        kind: broadcast_client::SourceKind,
+    ) -> broadcast_client::Config {
+        let mut config = broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .into_relay();
+        config.damage_policy = self.damage_policy.clone();
+        config.kind = kind;
+        let mut config = config.with_timeouts(self.timeouts);
+        config.max_queued_bytes = self.limits.segmented_event_queue_bytes();
+        config.max_manifest_bytes = self.limits.max_http_body_bytes;
+        config.max_segment_bytes = self.limits.max_http_body_bytes;
+        config.backoff = BackoffSteps {
+            steps: RETRY_STEPS.to_vec(),
+            cap: RETRY_CAP,
+        };
+        config.max_segment_failures = MAX_FAILURES;
+        config.max_key_failures = MAX_FAILURES;
+        self.reconnect.apply_healthy(&mut config);
+        config
     }
 
     pub(crate) fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
@@ -236,4 +280,129 @@ pub(crate) trait PullDrive: PullKind + Sized + 'static {
         route_handle: Arc<RouteHandle>,
         cancel: CancellationToken,
     ) -> impl Future<Output = crate::Result<()>> + Send;
+}
+
+/// A pull kind that pulls segments (HLS, DASH, Smooth): what it adds to the one way they are run.
+pub(crate) trait SegmentedPull: PullKind<Extra: Send + Sync> + Sized + 'static {
+    const WHAT: &'static str;
+
+    fn session_config(route: &PullRoute<Self>) -> broadcast_client::Config;
+
+    fn ingest() -> EventIngest {
+        EventIngest::new()
+    }
+
+    /// How often the host re-anchors the session's wall clock, for a kind that has one.
+    fn clock_resync(_config: &broadcast_client::Config) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+/// Runs a segmented pull to its end, its session's instants taken from `clock`; the route is
+/// marked ended when the session ends on its own.
+pub(crate) async fn run_segmented<K: SegmentedPull>(
+    route: &PullRoute<K>,
+    trunk_config: TrunkConfig,
+    handshake: HandshakePolicy,
+    route_handle: &Arc<RouteHandle>,
+    cancel: CancellationToken,
+    clock: Arc<dyn crate::clock::HostClock>,
+) -> crate::Result<()> {
+    let target = &route.target;
+    let config = K::session_config(route);
+    let resync = K::clock_resync(&config);
+    let step = SessionStep::open(
+        &target.url,
+        config,
+        target.auth.clone(),
+        SessionLabels::new(K::WHAT, target.timeouts).session_retries(),
+        Arc::clone(route_handle),
+        false,
+    )?
+    .with_clock(clock)
+    .with_clock_resync(resync);
+    let result = step
+        .run(
+            K::ingest(),
+            trunk_config,
+            handshake,
+            cancel,
+            target.timeouts,
+        )
+        .await;
+    crate::source::finish_vod(route_handle, result)
+}
+
+impl<K: SegmentedPull> PullDrive for K {
+    const SEGMENTED: bool = true;
+
+    async fn drive(
+        route: Arc<PullRoute<Self>>,
+        trunk_config: TrunkConfig,
+        handshake: HandshakePolicy,
+        route_handle: Arc<RouteHandle>,
+        cancel: CancellationToken,
+    ) -> crate::Result<()> {
+        run_segmented(
+            &route,
+            trunk_config,
+            handshake,
+            &route_handle,
+            cancel,
+            Arc::new(crate::clock::SystemHostClock::new()),
+        )
+        .await
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod tests {
+    use super::*;
+
+    /// The waits before a segment is given up, without jitter.
+    fn hold(config: &broadcast_client::Config) -> Duration {
+        let retries = config.max_segment_failures as usize - 1;
+        (0..retries)
+            .map(|i| {
+                config
+                    .backoff
+                    .steps
+                    .get(i)
+                    .copied()
+                    .unwrap_or(config.backoff.cap)
+            })
+            .sum()
+    }
+
+    #[test]
+    fn every_segmented_pull_retries_soon_and_keeps_its_limits() {
+        let limits = crate::source::PullLimits::default()
+            .with_max_http_body_bytes(1 << 20)
+            .with_max_inflight_fetches(6);
+        let mut hls = crate::source::hls_pull::HlsPullRoute::new("q", "http://127.0.0.1:1/a.m3u8");
+        let mut dash =
+            crate::source::dash_pull::DashPullRoute::new("q", "http://127.0.0.1:1/a.mpd");
+        let mut smooth =
+            crate::source::smooth_pull::SmoothPullRoute::new("q", "http://127.0.0.1:1/Manifest");
+        hls.target.limits = limits;
+        dash.target.limits = limits;
+        smooth.target.limits = limits;
+        let hls = crate::source::hls_pull::session_config(&hls);
+        let dash = crate::source::dash_pull::session_config(&dash);
+        let smooth = crate::source::smooth_pull::session_config(&smooth);
+        for config in [&hls, &dash, &smooth] {
+            assert_eq!(config.backoff.steps[0], Duration::from_millis(500));
+            assert_eq!(config.backoff.cap, Duration::from_secs(10));
+            assert_eq!(config.max_manifest_bytes, 1 << 20);
+            assert_eq!(config.max_segment_bytes, 1 << 20);
+        }
+        assert_eq!(hold(&dash), Duration::from_millis(15_500));
+        assert_eq!(hold(&hls), Duration::from_millis(65_500));
+        assert_eq!(hold(&smooth), hold(&hls));
+        assert_eq!(hls.max_inflight_segments, 6);
+        assert_eq!(
+            (dash.max_inflight_segments, smooth.max_inflight_segments),
+            (3, 3)
+        );
+    }
 }
