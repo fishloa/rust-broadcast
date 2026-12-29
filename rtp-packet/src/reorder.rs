@@ -62,6 +62,7 @@ impl<T> ReorderBuffer<T> {
     }
 
     /// Forget everything held and expect `seq` next, counting from zero.
+    #[inline]
     pub fn restart(&mut self, seq: u16) {
         self.held.clear();
         self.next_seq = seq;
@@ -69,23 +70,27 @@ impl<T> ReorderBuffer<T> {
     }
 
     /// Forget everything held, keeping the expected sequence number.
+    #[inline]
     pub fn clear_held(&mut self) {
         self.held.clear();
     }
 
     /// Expect `seq` next, leaving what is held and the extended count alone.
+    #[inline]
     pub fn set_expected(&mut self, seq: u16) {
         self.next_seq = seq;
     }
 
     /// The sequence number expected next.
     #[must_use]
+    #[inline]
     pub fn expected(&self) -> u16 {
         self.next_seq
     }
 
     /// The extended count of the packet expected next.
     #[must_use]
+    #[inline]
     pub fn expected_ext(&self) -> u64 {
         self.next_ext
     }
@@ -94,11 +99,13 @@ impl<T> ReorderBuffer<T> {
     /// (RFC 3550 §A.1's signed 16-bit wrapping distance; exactly half the
     /// space away counts as ahead, as everywhere in `broadcast_common::modular`).
     #[must_use]
+    #[inline]
     pub fn distance(&self, seq: u16) -> i64 {
         SEQ_SPACE.signed(u64::from(self.next_seq), u64::from(seq))
     }
 
     /// Account for the expected packet having been delivered.
+    #[inline]
     pub fn advance(&mut self) {
         self.next_ext = self.next_ext.saturating_add(1);
         self.next_seq = SEQ_SPACE.add(u64::from(self.next_seq), 1) as u16;
@@ -106,6 +113,7 @@ impl<T> ReorderBuffer<T> {
 
     /// Whether the packet `distance` ahead of the expected one is already held.
     #[must_use]
+    #[inline]
     pub fn holds(&self, distance: i64) -> bool {
         self.held.contains_key(&self.ext_ahead(distance))
     }
@@ -114,6 +122,7 @@ impl<T> ReorderBuffer<T> {
     /// ([`distance`](Self::distance), positive), replacing a duplicate. A
     /// packet at or behind the expected one is late or a duplicate of one
     /// already delivered and is not held.
+    #[inline]
     pub fn hold(&mut self, distance: i64, item: T) {
         if distance <= 0 {
             return;
@@ -124,6 +133,7 @@ impl<T> ReorderBuffer<T> {
 
     /// Release, through `release`, the held items that are now consecutive
     /// with the expected packet, advancing past each.
+    #[inline]
     pub fn drain(&mut self, mut release: impl FnMut(T)) {
         while let Some(entry) = self.held.first_entry() {
             if *entry.key() != self.next_ext {
@@ -137,6 +147,7 @@ impl<T> ReorderBuffer<T> {
     /// Give up on the packets before the extended count `ext`, expecting that
     /// one next. A held packet before `ext` is given up with the rest, so
     /// [`drain`](Self::drain) never stops on it.
+    #[inline]
     pub fn skip_to(&mut self, ext: u64) -> Skipped {
         let from_ext = self.next_ext;
         let from_seq = self.next_seq;
@@ -155,29 +166,34 @@ impl<T> ReorderBuffer<T> {
     /// The extended count and item of the held packet nearest the expected
     /// one.
     #[must_use]
+    #[inline]
     pub fn first_held(&self) -> Option<(u64, &T)> {
         self.held.first_key_value().map(|(&ext, item)| (ext, item))
     }
 
     /// The item held for the packet with extended count `ext`, if any.
     #[must_use]
+    #[inline]
     pub fn get(&self, ext: u64) -> Option<&T> {
         self.held.get(&ext)
     }
 
     /// The held items, nearest the expected packet first.
+    #[inline]
     pub fn held(&self) -> impl Iterator<Item = &T> {
         self.held.values()
     }
 
     /// How many packets are held.
     #[must_use]
+    #[inline]
     pub fn held_len(&self) -> usize {
         self.held.len()
     }
 
     /// The extended count of the packet `distance` ahead of the expected one.
     #[must_use]
+    #[inline]
     pub fn ext_ahead(&self, distance: i64) -> u64 {
         self.next_ext
             .saturating_add(u64::try_from(distance).unwrap_or(0))
