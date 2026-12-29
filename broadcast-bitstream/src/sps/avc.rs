@@ -581,26 +581,6 @@ pub(super) fn decode_avc_sps_inner(
 /// The facts of the model's VUI (ITU-T H.264 §E.1.1).
 #[cfg(feature = "h264")]
 fn avc_vui_facts(vui: &crate::avc_params::AvcVui) -> AvcVuiFacts {
-    let aspect_ratio = vui.aspect_ratio_info_present_flag.then(|| {
-        let extended =
-            (vui.aspect_ratio_idc == EXTENDED_SAR_IDC).then_some((vui.sar_width, vui.sar_height));
-        AspectRatioIdc::from_wire(vui.aspect_ratio_idc, extended)
-    });
-    let overscan_appropriate = vui
-        .overscan_info_present_flag
-        .then_some(vui.overscan_appropriate_flag);
-    let video_signal = vui.video_signal_type_present_flag.then(|| {
-        let video_format =
-            VideoFormat::from_wire(vui.video_format).unwrap_or(VideoFormat::Unspecified);
-        let colour = vui.colour_description_present_flag.then(|| {
-            ColourDescription::from_wire(
-                vui.colour_primaries,
-                vui.transfer_characteristics,
-                vui.matrix_coefficients,
-            )
-        });
-        VideoSignalType::new(video_format, vui.video_full_range_flag, colour)
-    });
     let timing = if vui.timing_info_present_flag {
         let fps = if vui.num_units_in_tick > 0 {
             Some(vui.time_scale as f32 / (AVC_TICKS_PER_FRAME * vui.num_units_in_tick as f32))
@@ -666,9 +646,9 @@ fn avc_vui_facts(vui: &crate::avc_params::AvcVui) -> AvcVuiFacts {
         .bitstream_restriction_flag
         .then_some((vui.max_num_reorder_frames, vui.max_dec_frame_buffering));
     AvcVuiFacts {
-        aspect_ratio,
-        overscan_appropriate,
-        video_signal,
+        aspect_ratio: vui.picture.aspect_ratio,
+        overscan_appropriate: vui.picture.overscan_appropriate,
+        video_signal: vui.picture.video_signal,
         timing,
         fixed_frame_rate: timing_fixed,
         pic_timing,

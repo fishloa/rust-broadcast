@@ -7,7 +7,7 @@
 //! caller-held [`Vp9StreamState`] is required and updated by every parsed
 //! frame through `refresh_frame_flags`.
 
-use super::bits::{invalid, read_byte, read_field, read_flag, read_signed};
+use super::bits::{invalid, read_byte, read_signed};
 use super::*;
 use crate::error::Result;
 

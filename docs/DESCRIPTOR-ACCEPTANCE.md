@@ -16,8 +16,8 @@ Each item is tagged with how it is enforced:
   (`round_trip.rs`, `serde_round_trip.rs`, `yoke.rs`).
 - [AUDIT] An **in-module** round-trip test exists (per the project convention),
   exercising each conditional branch where the layout is conditional.
-- [REVIEW] No magic numbers: every hex literal outside `#[cfg(test)]` is a named
-  const, enum discriminant, or an idiomatic bit-mask. (clippy + review.)
+- [REVIEW] Numbers: every hex code and large number outside `#[cfg(test)]` is a named
+  const or enum discriminant; small decimals, units and byte masks are written directly. (clippy + review.)
 
 ## 2. Dispatch & drift
 - [CI] Wired into the generating macro (`declare_descriptors!` /
