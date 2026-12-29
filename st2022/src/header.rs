@@ -251,8 +251,8 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     #[non_exhaustive]
     pub enum VideoSourceId: u8 = from_bits / to_bits {
-        000 => Primary "primary stream",
-        001 => Protect "protect stream",
+        0b000 => Primary "primary stream",
+        0b001 => Protect "protect stream",
         _ => Reserved,
     }
 }
@@ -419,12 +419,12 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     #[non_exhaustive]
     pub enum ClockFrequency: u8 = from_bits / to_bits {
-        0000 => NoTimestamp "no timestamp",
-        0001 => Mhz27 "27 MHz",
-        2 => Mhz148_5 "148.5 MHz",
-        3 => Mhz148_5Div1001 "148.5/1.001 MHz",
-        4 => Mhz297 "297 MHz",
-        5 => Mhz297Div1001 "297/1.001 MHz",
+        0b0000 => NoTimestamp "no timestamp",
+        0b0001 => Mhz27 "27 MHz",
+        0b0010 => Mhz148_5 "148.5 MHz",
+        0b0011 => Mhz148_5Div1001 "148.5/1.001 MHz",
+        0b0100 => Mhz297 "297 MHz",
+        0b0101 => Mhz297Div1001 "297/1.001 MHz",
         _ => Reserved,
     }
 }

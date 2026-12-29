@@ -29,13 +29,13 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum GuardInterval: u8 = pub from_u8 & GUARD_INTERVAL_MASK / pub to_u8 {
-        000 => G1_32 "1/32",
-        001 => G1_16 "1/16",
-        2 => G1_8 "1/8",
-        3 => G1_4 "1/4",
-        4 => G1_128 "1/128",
-        5 => G19_128 "19/128",
-        6 => G19_256 "19/256",
+        0b000 => G1_32 "1/32",
+        0b001 => G1_16 "1/16",
+        0b010 => G1_8 "1/8",
+        0b011 => G1_4 "1/4",
+        0b100 => G1_128 "1/128",
+        0b101 => G19_128 "19/128",
+        0b110 => G19_256 "19/256",
         _ => Reserved,
     }
 }
@@ -48,10 +48,10 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum L1Modulation: u8 = pub from_u8 & L1_MODULATION_MASK / pub to_u8 {
-        0000 => Bpsk "BPSK",
-        0001 => Qpsk "QPSK",
-        2 => Qam16 "16-QAM",
-        3 => Qam64 "64-QAM",
+        0b0000 => Bpsk "BPSK",
+        0b0001 => Qpsk "QPSK",
+        0b0010 => Qam16 "16-QAM",
+        0b0011 => Qam64 "64-QAM",
         _ => Reserved,
     }
 }
@@ -126,14 +126,14 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PilotPattern: u8 = pub from_u8 & PILOT_PATTERN_MASK / pub to_u8 {
-        0000 => Pp1 "PP1",
-        0001 => Pp2 "PP2",
-        2 => Pp3 "PP3",
-        3 => Pp4 "PP4",
-        4 => Pp5 "PP5",
-        5 => Pp6 "PP6",
-        6 => Pp7 "PP7",
-        7 => Pp8 "PP8",
+        0b0000 => Pp1 "PP1",
+        0b0001 => Pp2 "PP2",
+        0b0010 => Pp3 "PP3",
+        0b0011 => Pp4 "PP4",
+        0b0100 => Pp5 "PP5",
+        0b0101 => Pp6 "PP6",
+        0b0110 => Pp7 "PP7",
+        0b0111 => Pp8 "PP8",
         _ => Reserved,
     }
 }
@@ -147,11 +147,11 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum T2Version: u8 = pub from_u8 & T2_VERSION_MASK / pub to_u8 {
         /// Specification version 1.1.1.
-        0000 => V1_1_1 "1.1.1",
+        0b0000 => V1_1_1 "1.1.1",
         /// Specification version 1.2.1.
-        0001 => V1_2_1 "1.2.1",
+        0b0001 => V1_2_1 "1.2.1",
         /// Specification version 1.3.1.
-        2 => V1_3_1 "1.3.1",
+        0b0010 => V1_3_1 "1.3.1",
         _ => Reserved,
     }
 }
@@ -165,11 +165,11 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum PlpType: u8 = pub from_u8 & PLP_TYPE_MASK / pub to_u8 {
         /// Common PLP.
-        000 => Common "Common",
+        0b000 => Common "Common",
         /// Data PLP Type 1.
-        001 => DataType1 "Data Type 1",
+        0b001 => DataType1 "Data Type 1",
         /// Data PLP Type 2.
-        2 => DataType2 "Data Type 2",
+        0b010 => DataType2 "Data Type 2",
         _ => Reserved,
     }
 }
@@ -182,10 +182,10 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PlpPayloadType: u8 = pub from_u8 & PLP_PAYLOAD_TYPE_MASK / pub to_u8 {
-        00000 => Gfps "GFPS",
-        00001 => Gcs "GCS",
-        2 => Gse "GSE",
-        3 => Ts "TS",
+        0b00000 => Gfps "GFPS",
+        0b00001 => Gcs "GCS",
+        0b00010 => Gse "GSE",
+        0b00011 => Ts "TS",
         _ => Reserved,
     }
 }
@@ -196,10 +196,10 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PlpModulation: u8 = pub from_u8 & PLP_TYPE_MASK / pub to_u8 {
-        000 => Qpsk "QPSK",
-        001 => Qam16 "16-QAM",
-        2 => Qam64 "64-QAM",
-        3 => Qam256 "256-QAM",
+        0b000 => Qpsk "QPSK",
+        0b001 => Qam16 "16-QAM",
+        0b010 => Qam64 "64-QAM",
+        0b011 => Qam256 "256-QAM",
         _ => Reserved,
     }
 }
@@ -212,8 +212,8 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PlpFecType: u8 = pub from_u8 & PLP_FEC_TYPE_MASK / pub to_u8 {
-        00 => Ldpc16K "16K LDPC",
-        01 => Ldpc64K "64K LDPC",
+        0b00 => Ldpc16K "16K LDPC",
+        0b01 => Ldpc64K "64K LDPC",
         _ => Reserved,
     }
 }
@@ -225,11 +225,11 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum PlpMode: u8 = pub from_u8 & PLP_FEC_TYPE_MASK / pub to_u8 {
         /// Not specified (valid only if T2_VERSION='0000').
-        00 => NotSpecified "Not specified",
+        0b00 => NotSpecified "Not specified",
         /// Normal Mode.
-        01 => Normal "Normal",
+        0b01 => Normal "Normal",
         /// High Efficiency Mode.
-        2 => HighEfficiency "High Efficiency",
+        0b10 => HighEfficiency "High Efficiency",
         _ => Reserved,
     }
 }
@@ -274,13 +274,13 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum PaprReductionV0: u8 = pub from_u8 & PAPR_REDUCTION_V0_MASK / pub to_u8 {
         /// No PAPR reduction is used.
-        0000 => NoReduction "No PAPR reduction",
+        0b0000 => NoReduction "No PAPR reduction",
         /// ACE-PAPR only is used.
-        0001 => AceOnly "ACE-PAPR only",
+        0b0001 => AceOnly "ACE-PAPR only",
         /// TR-PAPR only is used.
-        2 => TrOnly "TR-PAPR only",
+        0b0010 => TrOnly "TR-PAPR only",
         /// Both ACE and TR are used.
-        3 => AceAndTr "ACE and TR",
+        0b0011 => AceAndTr "ACE and TR",
         _ => Reserved,
     }
 }
@@ -292,13 +292,13 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum PaprReductionVn: u8 = pub from_u8 & PAPR_REDUCTION_V0_MASK / pub to_u8 {
         /// L1-ACE is used and TR is used on P2 symbols only.
-        0000 => L1AceTrOnP2 "L1-ACE, TR on P2 only",
+        0b0000 => L1AceTrOnP2 "L1-ACE, TR on P2 only",
         /// L1-ACE and ACE only are used.
-        0001 => L1AceAndAce "L1-ACE and ACE",
+        0b0001 => L1AceAndAce "L1-ACE and ACE",
         /// L1-ACE and TR only are used.
-        2 => L1AceAndTr "L1-ACE and TR",
+        0b0010 => L1AceAndTr "L1-ACE and TR",
         /// L1-ACE, ACE and TR are used.
-        3 => L1AceAceAndTr "L1-ACE, ACE and TR",
+        0b0011 => L1AceAceAndTr "L1-ACE, ACE and TR",
         _ => Reserved,
     }
 }
@@ -322,12 +322,12 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PlpCodeRate: u8 = pub from_u8 & PLP_TYPE_MASK / pub to_u8 {
-        000 => R1_2 "1/2",
-        001 => R3_5 "3/5",
-        2 => R2_3 "2/3",
-        3 => R3_4 "3/4",
-        4 => R4_5 "4/5",
-        5 => R5_6 "5/6",
+        0b000 => R1_2 "1/2",
+        0b001 => R3_5 "3/5",
+        0b010 => R2_3 "2/3",
+        0b011 => R3_4 "3/4",
+        0b100 => R4_5 "4/5",
+        0b101 => R5_6 "5/6",
         _ => Reserved,
     }
 }
