@@ -551,20 +551,9 @@ impl WhepServeState {
 /// the `Access-Control-*` headers (exactly `origin::router`'s ordering): a
 /// cross-origin browser player cannot see a bare challenge.
 fn whep_router(state: Arc<WhepServeState>, output_auth: Option<Arc<Verifier>>) -> axum::Router {
-    let max_pending = state.signalling.max_pending_requests;
-    whep_router_with_cap(state, output_auth, max_pending)
-}
-
-/// [`whep_router`] with an explicit concurrency cap (test-only).
-fn whep_router_with_cap(
-    state: Arc<WhepServeState>,
-    output_auth: Option<Arc<Verifier>>,
-    max_pending: usize,
-) -> axum::Router {
     use axum::routing::{patch, post};
-    let signalling = state.signalling;
-
-    axum::Router::new()
+    let limits = state.signalling;
+    let router = axum::Router::new()
         .route("/whep", post(whep_post).options(whep_options))
         .route(
             "/whep/session/{id}",
@@ -576,34 +565,23 @@ fn whep_router_with_cap(
         .layer(axum::middleware::from_fn_with_state(
             output_auth,
             crate::origin::output_auth_gate,
-        ))
-        .layer(axum::middleware::from_fn(crate::webrtc_session::add_cors))
-        // ONE shared concurrency pool across every route on this listener —
-        // `GlobalConcurrencyLimitLayer` owns the `Arc<Semaphore>` and every
-        // `layer()` clone shares it (I4).
-        .layer(tower::limit::GlobalConcurrencyLimitLayer::new(max_pending))
-        .layer(tower_http::limit::RequestBodyLimitLayer::new(
-            signalling.max_body_bytes,
-        ))
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            signalling.read_timeout,
-        ))
-        .with_state(state)
+        ));
+    crate::webrtc_session::signalling_layers(router, &limits).with_state(state)
 }
 
 /// The production [`whep_router`] built through its real [`WhepServeState`]
 /// (test-only): see `source::whip::whip_router_for_test` — a shared-pool test
 /// must drive the production routers, not hand-build its own (N2b).
-/// `max_pending` overrides [`whep_router_with_cap`]'s concurrency cap.
+/// `max_pending` overrides the router's concurrency cap.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn whep_router_for_test(
     output_auth: Option<Arc<Verifier>>,
     max_pending: usize,
 ) -> axum::Router {
     let (tx, _rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
-    let state = Arc::new(WhepServeState::without_trunk(tx, DEFAULT_WHEP_MAX_SESSIONS));
-    whep_router_with_cap(state, output_auth, max_pending)
+    let mut state = WhepServeState::without_trunk(tx, DEFAULT_WHEP_MAX_SESSIONS);
+    state.signalling.max_pending_requests = max_pending;
+    whep_router(Arc::new(state), output_auth)
 }
 
 /// test hook: render a WHEP SDP answer deterministically
