@@ -144,11 +144,11 @@ impl SiblingTrunks for NoSiblings {
     }
 }
 
-fn config(live: bool) -> SegmenterConfig {
+fn config(live: bool, part_target: Duration) -> SegmenterConfig {
     let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
     let targets = SegmenterTargets {
         target_duration: TARGET,
-        part_target: PART_TARGET,
+        part_target,
         window_segments_cap: nz(64),
         ts_idr_fallback: TsHlsIdrFallback::Never(media_plane::segmenter::program::IdrWaitBound {
             targets: 3,
@@ -200,6 +200,10 @@ impl Served {
 /// over: as a file, all at once on one clock tick, or `live`, each datagram
 /// when a sender would send it.
 fn serve(ts: &[u8], live: bool) -> Served {
+    serve_in_parts(ts, live, PART_TARGET)
+}
+
+fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
     let limits = TrunkLimits::for_profile(Profile::Server)
         .with_timed_capacity(nz(1 << 14))
         .with_segment_capacity(nz(512))
@@ -244,7 +248,7 @@ fn serve(ts: &[u8], live: bool) -> Served {
         }
         if segmenter.is_none() && video.is_some() {
             segmenter =
-                ProgramSegmenter::try_new_with_siblings(&main, config(live), &siblings, now).0;
+                ProgramSegmenter::try_new_with_siblings(&main, config(live, part_target), &siblings, now).0;
         }
         if let Some(segmenter) = &mut segmenter {
             segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);
@@ -361,4 +365,27 @@ fn a_live_stream_that_loses_video_goes_on_in_parts_of_sound() {
         meanwhile >= silent,
         "{meanwhile} parts came out while the video was missing, {silent} part targets passed"
     );
+}
+
+/// A recording off air whose every track loses packets.
+#[test]
+fn a_damaged_recording_has_no_part_longer_than_the_part_target() {
+    let who = "a_damaged_recording_has_no_part_longer_than_the_part_target";
+    let Some(ts) = test_fixtures::require_bytes("ts/live-channels/arte-8-mb.ts", who) else {
+        return;
+    };
+    let part_target = Duration::from_millis(250);
+    for live in [false, true] {
+        let served = serve_in_parts(&ts, live, part_target);
+        assert!(
+            served.longest_part() <= part_target,
+            "live {live}: a part states {:?}, the part target is {part_target:?}",
+            served.longest_part()
+        );
+        let shortest = served.segments.iter().map(|s| s.duration).min();
+        assert!(
+            shortest >= Some(Duration::from_millis(1)),
+            "live {live}: a segment states {shortest:?}"
+        );
+    }
 }

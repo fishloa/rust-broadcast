@@ -1436,6 +1436,14 @@ impl LlHlsSegmenter {
                 None => Ok(()),
             };
         }
+        if self.held > 0
+            && let Some(end) = self.anchor_end_dts
+        {
+            let held = self.held;
+            let track_id = self.tracks[self.anchor].spec.track_id;
+            self.lead_until_anchor(end.saturating_add(ticks_to_i64(held)), held)?;
+            self.leave_gap(track_id, held)?;
+        }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         }
@@ -2044,11 +2052,7 @@ impl LlHlsSegmenter {
         let reach = u64::try_from(reach).unwrap_or(0);
         let rest = reach.saturating_sub(stated_end);
         let take_ends = self.ends_before(reach);
-        let takes = take_ends
-            .iter()
-            .zip(&self.tracks)
-            .any(|(&end, t)| end > t.part_start);
-        if rest > 0 && (takes || self.tracks.len() == 1) {
+        if rest > 0 {
             let independent = self.any_sync(&take_ends);
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
