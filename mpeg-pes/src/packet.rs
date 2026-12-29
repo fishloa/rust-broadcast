@@ -58,14 +58,9 @@ const LOW7_MASK: u8 = 0x7F;
 /// Bit widths of the hand-packed flag/sub-field values (Table 2-21, Table 2-24).
 const TRICK_FIELD_ID_BITS: u32 = 2;
 const TRICK_FREQUENCY_TRUNCATION_BITS: u32 = 2;
-const TRICK_MODE_CONTROL_BITS: u32 = 3;
 const TRICK_REP_CNTRL_BITS: u32 = 5;
 const TRICK_DATA_BITS: u32 = 5;
 const LOW7_BITS: u32 = 7;
-const ES_RATE_BITS: u32 = 22;
-const ESCR_BASE_BITS: u32 = 33;
-const ESCR_EXT_BITS: u32 = 9;
-const P_STD_BUFFER_SIZE_BITS: u32 = 13;
 
 /// Masks of the packed fields (Table 2-21, Table 2-24).
 /// Width of `PES_scrambling_control`.
@@ -87,8 +82,6 @@ const ESCR_BASE_HI_MID_MASK: u8 = 0x03;
 const ESCR_BASE_MID_LO_MASK: u8 = 0x1F;
 const ESCR_BASE_LO_LO_MASK: u8 = 0x1F;
 const ESCR_EXT_HI_MASK: u8 = 0x03;
-/// Mask of one whole byte of a multi-byte field.
-const BYTE_MASK: u64 = 0xFF;
 
 /// Bit shifts of the single bits each field shares a byte with (Table 2-21,
 /// Table 2-24).
@@ -106,8 +99,6 @@ const F2_TRICK_MODE_SHIFT: u32 = 3;
 const F2_ADDITIONAL_COPY_SHIFT: u32 = 2;
 /// Bit shift of the `ES_rate` value's top bit within its first byte.
 const ES_RATE_TOP_BIT_SHIFT: u32 = 7;
-/// Bit shift of one whole byte within a multi-byte value.
-const BYTE_SHIFT: u32 = 8;
 
 /// The whole length of the PES packet that starts at `leading`: `Some(total)`
 /// when `PES_packet_length` is non-zero (`6 + PES_packet_length` bytes, the
@@ -246,7 +237,7 @@ impl EsRate {
     /// # Errors
     /// [`broadcast_core::error::FieldOverflow`] when `rate >= 2^22`.
     pub fn try_new(rate: u32) -> core::result::Result<Self, broadcast_core::error::FieldOverflow> {
-        let fitted = broadcast_core::len::fit_bits(u64::from(rate), ES_RATE_BITS, "ES_rate")?;
+        let fitted = broadcast_core::len::fit_bits(u64::from(rate), 22, "ES_rate")?;
         Ok(Self(fitted as u32))
     }
 
@@ -394,9 +385,8 @@ impl Escr {
     /// wider than 9 bits, or `reserved` wider than 2 bits — never silently
     /// masks (#1129 class, #2747).
     pub fn to_field_bytes(self) -> Result<[u8; ESCR_FIELD_LEN]> {
-        let b = broadcast_core::len::fit_bits(self.base, ESCR_BASE_BITS, "ESCR_base")?;
-        let e =
-            broadcast_core::len::fit_bits(u64::from(self.extension), ESCR_EXT_BITS, "ESCR_ext")?;
+        let b = broadcast_core::len::fit_bits(self.base, 33, "ESCR_base")?;
+        let e = broadcast_core::len::fit_bits(u64::from(self.extension), 9, "ESCR_ext")?;
         broadcast_core::len::fit_mask(self.reserved, ESCR_RESERVED_VALUE, "ESCR reserved")?;
         Ok([
             // B0: reserved(2)='11' | base[32:30](3) | marker(1)='1' | base[29:28](2)
@@ -405,14 +395,14 @@ impl Escr {
                 | ESCR_MARKER_MID
                 | ((b >> ESCR_SHIFT_HI_MID) & u64::from(ESCR_BASE_HI_MID_MASK)) as u8,
             // B1: base[27:20](8)
-            ((b >> ESCR_SHIFT_MID_MID) & BYTE_MASK) as u8,
+            ((b >> ESCR_SHIFT_MID_MID) & 0xFF) as u8,
             // B2: base[19:15](5) | marker(1)='1' | base[14:13](2)
             (((b >> ESCR_SHIFT_MID_LO) & u64::from(ESCR_BASE_MID_LO_MASK)) as u8)
                 << ESCR_GROUP_SHIFT
                 | ESCR_MARKER_MID
                 | ((b >> ESCR_SHIFT_LO_HI) & u64::from(ESCR_BASE_HI_MID_MASK)) as u8,
             // B3: base[12:5](8)
-            ((b >> ESCR_SHIFT_LO_MID) & BYTE_MASK) as u8,
+            ((b >> ESCR_SHIFT_LO_MID) & 0xFF) as u8,
             // B4: base[4:0](5) | marker(1)='1' | ext[8:7](2)
             (((b & u64::from(ESCR_BASE_LO_LO_MASK)) as u8) << ESCR_GROUP_SHIFT)
                 | ESCR_MARKER_MID
@@ -589,7 +579,7 @@ impl TrickMode {
             } => {
                 let trick_mode_control = fit_bits(
                     u64::from(trick_mode_control),
-                    TRICK_MODE_CONTROL_BITS,
+                    3,
                     "trick_mode.trick_mode_control",
                 )?;
                 let data = fit_bits(u64::from(data), TRICK_DATA_BITS, "trick_mode.data")?;
@@ -794,7 +784,7 @@ impl<'a> PesExtension<'a> {
             }
             Some(PStdBuffer {
                 scale: (b0 & P_STD_SCALE_MASK) != 0,
-                size: (u16::from(b0 & P_STD_SIZE_HI_MASK) << BYTE_SHIFT) | u16::from(b1),
+                size: (u16::from(b0 & P_STD_SIZE_HI_MASK) << 8) | u16::from(b1),
             })
         } else {
             None
@@ -929,12 +919,12 @@ impl<'a> PesExtension<'a> {
             // size is 13 bits: reject, never mask, an over-range value (#1129).
             let size = broadcast_core::len::fit_bits(
                 u64::from(ps.size),
-                P_STD_BUFFER_SIZE_BITS,
+                13,
                 "PES_extension.P-STD_buffer_size",
             )? as u16;
             buf[cursor] = P_STD_PREFIX
                 | ((ps.scale as u8) << P_STD_SCALE_SHIFT)
-                | ((size >> BYTE_SHIFT) as u8 & P_STD_SIZE_HI_MASK);
+                | ((size >> 8) as u8 & P_STD_SIZE_HI_MASK);
             buf[cursor + 1] = size.to_be_bytes()[1];
             cursor += core::mem::size_of::<u16>();
         }
@@ -1351,7 +1341,7 @@ impl<'a> PesPacket<'a> {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
                 "packet_start_code_prefix",
                 PACKET_START_CODE_PREFIX_VALUE,
-                Reader::new(b).u32("packet_start_code")? >> BYTE_SHIFT,
+                Reader::new(b).u32("packet_start_code")? >> 8,
             )));
         }
         let stream_id = StreamId::new(b[STREAM_ID_OFFSET]);
