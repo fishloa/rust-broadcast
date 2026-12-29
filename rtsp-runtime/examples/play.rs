@@ -1,17 +1,18 @@
 //! Plays from an RTSP URL, choosing the version: `rtsp_runtime::auto::drive::AsyncAutoClient` with
 //! a policy that allows 2.0 probes the server, plays 2.0 when it answers in 2.0 and 1.0 otherwise.
+//! A login in the URL (`rtsp://user:password@host/path`) is used as the credentials and is never
+//! sent in the URL nor printed.
 //!
-//! `cargo run -p rtsp-runtime --example play -- rtsp://host:port/path [seconds]`
+//! `cargo run -p rtsp-runtime --example play -- rtsp://[user:password@]host:port/path [seconds]`
 
 use std::time::{Duration, Instant};
 
+use broadcast_auth::{credentials_from_url, strip_userinfo};
 use broadcast_core::Profile;
 use rtsp_runtime::auto::drive::AsyncAutoClient;
-use rtsp_runtime::auto::version::{Rtsp2Settings, RtspVersionPolicy};
 use rtsp_runtime::auto::{AutoConfig, AutoEvent};
 use rtsp_runtime::sdp::SdpDescription;
-use rtsp_runtime::v1::{Bounds, Timings};
-use rtsp_runtime::{Method, PlayPlan, RtspLimits};
+use rtsp_runtime::{Method, PlayPlan};
 use tokio::net::TcpStream;
 use url::Url;
 
@@ -27,24 +28,19 @@ fn transport(channel: u8) -> Result<rtsp_runtime::Transport, Failure> {
 #[tokio::main]
 async fn main() -> Result<(), Failure> {
     let mut args = std::env::args().skip(1);
-    let url = Url::parse(&args.next().unwrap_or_else(|| {
+    let given = Url::parse(&args.next().unwrap_or_else(|| {
         eprintln!("usage: play <rtsp-url> [seconds]");
         std::process::exit(2);
     }))?;
+    let credentials = credentials_from_url(&given)?;
+    let url = strip_userinfo(&given)?;
     let seconds: u64 = args.next().map_or(Ok(5), |s| s.parse())?;
     let host = url.host_str().ok_or("no host")?.to_owned();
     let port = url.port().unwrap_or(rtsp_runtime::RTSP_DEFAULT_PORT);
-    let profile = Profile::Device;
-    let config = AutoConfig {
-        server: url.clone(),
-        tls: url.scheme() == "rtsps",
-        limits: RtspLimits::for_profile(profile),
-        timings: Timings::for_profile(profile),
-        bounds: Bounds::for_profile(profile),
-        policy: RtspVersionPolicy::Rtsp2Preferred(Rtsp2Settings::preset(profile)),
-        known: None,
-        again: None,
-    };
+    let mut config = AutoConfig::new(url.clone(), Profile::Device);
+    if let Some(credentials) = credentials {
+        config = config.with_credentials(credentials);
+    }
     let target = format!("{host}:{port}");
     let dial: rtsp_runtime::auto::drive::Dial<TcpStream> = Box::new(move || {
         let target = target.clone();
@@ -53,6 +49,11 @@ async fn main() -> Result<(), Failure> {
     let mut client = AsyncAutoClient::connect(config, dial).await?;
 
     let answer = client.describe(url.as_str()).await?;
+    println!(
+        "RTSP {} (DESCRIBE: {})",
+        if client.is_2_0() { "2.0" } else { "1.0" },
+        answer.status()
+    );
     let sdp_text = core::str::from_utf8(answer.body())?;
     let plan = PlayPlan::from_description(
         &url,

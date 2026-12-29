@@ -29,10 +29,12 @@ mod v2;
 pub use answer::{AutoAnswer, AutoControls};
 
 const SDP_TYPE: &str = "application/sdp";
+const TLS_SCHEME: &str = "rtsps";
 
 use v2::State as V2State;
 use version::{
-    RtspNotice, RtspVersion, RtspVersionChosen, RtspVersionPolicy, RtspVersionReason, RtspWithheld,
+    Rtsp2Settings, RtspNotice, RtspVersion, RtspVersionChosen, RtspVersionPolicy,
+    RtspVersionReason, RtspWithheld,
 };
 
 /// What one engine event means to the client, in one shape for RTSP 1.0, 2.0 and the probe.
@@ -45,22 +47,26 @@ enum Out {
     Damage(Box<broadcast_core::damage::Damage>),
     /// The 2.0 engine could not send its keep-alive: the session may be gone on the server.
     KeepAliveNotSent,
-    /// A 2.0 server asked for something the host only tells its caller: it does not end the connection by itself.
+    /// A 2.0 server asked for something the host only tells its caller: it does not end the
+    /// connection by itself.
     Notice(RtspNotice),
     /// The 2.0 engine ended its connection on its own.
     ConnectionOver,
-    /// The engine ended the connection. `notice` is what a 2.0 server asked (end of stream, redirect, teardown); `close` says the engine still asks the host to close the connection.
+    /// The engine ended the connection. `notice` is what a 2.0 server asked (end of stream,
+    /// redirect, teardown); `close` says the engine still asks the host to close the connection.
     Ended {
         notice: Option<RtspNotice>,
         close: bool,
     },
     /// The 2.0 engine answered a request in 1.0: the connection goes on as 1.0.
     AnsweredInRtsp1,
-    /// The 1.0 engine sent a request again, with credentials, after a `401`: a second stale challenge is not answered again.
+    /// The 1.0 engine sent a request again, with credentials, after a `401`: a second stale
+    /// challenge is not answered again.
     AuthRetry,
     /// The 2.0 probe found no answer.
     ProbeNoAnswer(crate::v2::NoAnswerReason),
-    /// The 2.0 probe was answered in 1.0; the connection goes on as 1.0 at `next_cseq`, with `leftover` bytes to read first.
+    /// The 2.0 probe was answered in 1.0; the connection goes on as 1.0 at `next_cseq`, with
+    /// `leftover` bytes to read first.
     ProbeAnswered1 {
         reason: RtspVersionReason,
         next_cseq: u32,
@@ -81,12 +87,15 @@ pub enum AutoEvent {
     Damage(Box<broadcast_core::damage::Damage>),
     /// The 2.0 engine could not send its keep-alive: the session may be gone on the server.
     KeepAliveNotSent,
-    /// A 2.0 server asked for something the host only tells its caller: it does not end the connection by itself.
+    /// A 2.0 server asked for something the host only tells its caller: it does not end the
+    /// connection by itself.
     Notice(RtspNotice),
-    /// The 2.0 engine ended its connection on its own (the peer closed, a session ended): a connection waiting for credentials stays waiting; any other is lost.
+    /// The 2.0 engine ended its connection on its own (the peer closed, a session ended): a
+    /// connection waiting for credentials stays waiting; any other is lost.
     ConnectionOver,
-    /// The engine ended the connection. `notice` is what a 2.0 server asked (end of stream, redirect, teardown); `close` says the engine still asks the host to close the connection. `again` is a reason to connect once more in
-    /// 1.0: at once, on a new connection, same server.
+    /// The engine ended the connection. `notice` is what a 2.0 server asked (end of stream,
+    /// redirect, teardown); `close` says the engine still asks the host to close the connection.
+    /// `again` is a reason to connect once more in 1.0: at once, on a new connection, same server.
     Disconnected {
         /// Why to connect once more in 1.0, when the connection ended for that.
         again: Option<RtspVersionReason>,
@@ -97,11 +106,13 @@ pub enum AutoEvent {
     },
     /// The 2.0 engine answered a request in 1.0: the connection goes on as 1.0.
     AnsweredInRtsp1,
-    /// The 1.0 engine sent a request again, with credentials, after a `401`: a second stale challenge is not answered again.
+    /// The 1.0 engine sent a request again, with credentials, after a `401`: a second stale
+    /// challenge is not answered again.
     AuthRetry,
     /// The version this connection plays in and why.
     VersionChosen(RtspVersionChosen),
-    /// The policy is [`RtspVersionPolicy::Rtsp2Only`] and the server does not play 2.0. `fatal` for an answer in 1.x or 505, not fatal for no answer (the reconnect rules retry).
+    /// The policy is [`RtspVersionPolicy::Rtsp2Only`] and the server does not play 2.0. `fatal` for
+    /// an answer in 1.x or 505, not fatal for no answer (the reconnect rules retry).
     VersionUnavailable {
         /// Why.
         reason: RtspVersionReason,
@@ -120,15 +131,23 @@ pub enum AutoError {
     /// The probe could not be made.
     #[error(transparent)]
     Probe(#[from] crate::v2::ProbeError),
+    /// The server URL carries user information that cannot be removed from it.
+    #[error("the server URL's user information cannot be removed")]
+    Server,
 }
 
-/// What the client is built from: the server, the caller's bounds and the version policy.
+/// What the client is built from: the server, the caller's bounds, the version policy and, when
+/// the server wants a login, the credentials.
+///
+/// Built with [`AutoConfig::new`] from the server and a [`broadcast_core::Profile`]; every other
+/// part changes with its `with_*` method.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AutoConfig {
-    /// The server: scheme, host and port name it; the whole URL is the request URI.
+    /// The server: scheme, host and port name it; the whole URL is the request URI, without its
+    /// user information (see [`AutoClient::new`]). The scheme `rtsps` means the connection is over
+    /// TLS, so Basic in 2.0 is allowed.
     pub server: Url,
-    /// Whether the connection is over TLS (`rtsps://`): Basic in 2.0 goes over TLS only.
-    pub tls: bool,
     /// The 1.0 engine's bounds.
     pub limits: crate::RtspLimits,
     /// The 1.0 engine's timings, as the caller built them.
@@ -139,8 +158,79 @@ pub struct AutoConfig {
     pub policy: RtspVersionPolicy,
     /// What is known of the server ([`KnownServers::get`]): the version it answered before, if any.
     pub known: Option<RtspVersion>,
-    /// The last probe of this server went unanswered with this reason: this connection goes on in 1.0 without probing, and its first sample confirms the server as a 1.0 server.
+    /// The last probe of this server went unanswered with this reason: this connection goes on in
+    /// 1.0 without probing, and its first sample confirms the server as a 1.0 server.
     pub again: Option<RtspVersionReason>,
+    /// The login for the server. It is never sent before the version is known, and a 2.0
+    /// connection over plain TCP withholds Basic.
+    pub credentials: Option<broadcast_auth::Credentials>,
+}
+
+impl AutoConfig {
+    /// A configuration for `server` with the presets of `profile`:
+    /// [`RtspVersionPolicy::Rtsp2Preferred`], nothing known of the server, no credentials.
+    #[must_use]
+    pub fn new(server: Url, profile: broadcast_core::Profile) -> Self {
+        Self {
+            server,
+            limits: crate::RtspLimits::for_profile(profile),
+            timings: crate::v1::Timings::for_profile(profile),
+            bounds: crate::v1::Bounds::for_profile(profile),
+            policy: RtspVersionPolicy::Rtsp2Preferred(Rtsp2Settings::preset(profile)),
+            known: None,
+            again: None,
+            credentials: None,
+        }
+    }
+
+    /// Replaces the 1.0 engine's bounds.
+    #[must_use]
+    pub const fn with_limits(mut self, limits: crate::RtspLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Replaces the 1.0 engine's timings.
+    #[must_use]
+    pub const fn with_timings(mut self, timings: crate::v1::Timings) -> Self {
+        self.timings = timings;
+        self
+    }
+
+    /// Replaces the 1.0 engine's queue bounds.
+    #[must_use]
+    pub const fn with_bounds(mut self, bounds: crate::v1::Bounds) -> Self {
+        self.bounds = bounds;
+        self
+    }
+
+    /// Replaces the version policy.
+    #[must_use]
+    pub const fn with_policy(mut self, policy: RtspVersionPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Tells the client which version the server answered in before.
+    #[must_use]
+    pub const fn with_known(mut self, known: Option<RtspVersion>) -> Self {
+        self.known = known;
+        self
+    }
+
+    /// Tells the client that the last probe of this server went unanswered, and why.
+    #[must_use]
+    pub const fn with_again(mut self, again: Option<RtspVersionReason>) -> Self {
+        self.again = again;
+        self
+    }
+
+    /// Gives the client the login for the server.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: broadcast_auth::Credentials) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
 }
 
 /// The RTSP client that chooses the version: RTSP 1.0 or 2.0, one connection.
@@ -156,9 +246,11 @@ pub struct AutoClient {
     leftover: Option<Vec<u8>>,
     /// The host was told the connection ended.
     ended: bool,
-    /// A `DESCRIBE` is already out on the 1.0 engine (after the probe answered in 1.0): the host does not send a second one.
+    /// A `DESCRIBE` is already out on the 1.0 engine (after the probe answered in 1.0): the host
+    /// does not send a second one.
     described: bool,
-    /// The clock of the last call that drove the engine: the engine still has events to hand over in later batches.
+    /// The clock of the last call that drove the engine: the engine still has events to hand over
+    /// in later batches.
     at: Instant,
 }
 
@@ -169,8 +261,8 @@ enum Engine {
     V2(crate::v2::Client, V2State),
 }
 
-fn security(tls: bool) -> crate::v2::Security {
-    if tls {
+fn security(server: &Url) -> crate::v2::Security {
+    if server.scheme() == TLS_SCHEME {
         crate::v2::Security::Tls
     } else {
         crate::v2::Security::Plain
@@ -209,7 +301,7 @@ fn start_v2(
     let cfg = v2_config(config).ok_or(AutoError::Limits)?;
     let mut client = crate::v2::Client::new(cfg);
     client
-        .on_connected(security(config.tls), now)
+        .on_connected(security(&config.server), now)
         .map_err(|_| AutoError::Limits)?;
     adopt_v2(client, creds).ok_or(AutoError::Limits)
 }
@@ -224,7 +316,7 @@ fn probe_engine(
     let probe = crate::v2::ProbeConfig::new(
         v2,
         config.server.clone(),
-        security(config.tls),
+        security(&config.server),
         settings.limits.transport,
     );
     Ok(crate::v2::Probe::new(probe, patience, now)?)
@@ -252,8 +344,10 @@ impl Server {
     }
 }
 
-/// What the client remembers of the servers it connected to, across connections: a scheme, a host and a port, with the version the server answered in. A plain value the host keeps between connections: it is told what is
-/// known of the server with [`AutoConfig::known`] and learns from the events ([`KnownServers::learn`]).
+/// What the client remembers of the servers it connected to, across connections: a scheme, a host
+/// and a port, with the version the server answered in. A plain value the host keeps between
+/// connections: it is told what is known of the server with [`AutoConfig::known`] and learns from
+/// the events ([`KnownServers::learn`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownServers {
     most: usize,
@@ -313,23 +407,47 @@ impl KnownServers {
     }
 }
 
-/// Outs taken from the engine per turn: a read of many interleaved frames is handed over in batches this size, so its events are never all held at once.
+/// Outs taken from the engine per turn: a read of many interleaved frames is handed over in
+/// batches this size, so its events are never all held at once.
 const DRAIN_BATCH: usize = 64;
 
-fn take_polled<E: Connection>(
+/// `uri` as it may be written on a request line: user information would give the credentials
+/// away.
+fn request_uri(uri: &str) -> std::borrow::Cow<'_, str> {
+    match Url::parse(uri) {
+        Ok(url) if !url.username().is_empty() || url.password().is_some() => {
+            broadcast_auth::strip_userinfo(&url).map_or(std::borrow::Cow::Borrowed(uri), |clean| {
+                std::borrow::Cow::Owned(clean.into())
+            })
+        }
+        _ => std::borrow::Cow::Borrowed(uri),
+    }
+}
+
+/// Moves what the engine asks to send to `pending`; whether it asked for anything.
+fn drain_actions<E: Connection>(
     engine: &mut E,
     now: Instant,
     pending: &mut VecDeque<Action<crate::RequestBytes>>,
-    out: &mut Vec<Out>,
-    mut take: impl FnMut(E::Event, &mut Vec<Out>),
-) where
+) -> bool
+where
     E::Bytes: Into<crate::RequestBytes>,
 {
+    let mut any = false;
     while let Some(action) = engine.poll(now) {
         if let Action::Send(bytes) = action {
             pending.push_back(Action::Send(bytes.into()));
+            any = true;
         }
     }
+    any
+}
+
+fn take_events<E: Connection>(
+    engine: &mut E,
+    out: &mut Vec<Out>,
+    mut take: impl FnMut(E::Event, &mut Vec<Out>),
+) {
     while out.len() < DRAIN_BATCH {
         let Some(event) = engine.next_event() else {
             break;
@@ -339,16 +457,23 @@ fn take_polled<E: Connection>(
 }
 
 impl AutoClient {
-    /// A client for one connection to `config.server`, connected at `now`: it begins at once on its engine (the probe, 2.0 or 1.0).
+    /// A client for one connection to `config.server`, connected at `now`: it begins at once on its
+    /// engine (the probe, 2.0 or 1.0).
     ///
     /// # Errors
-    /// [`AutoError::Limits`] when the caller's limits are refused (a bound of zero), and [`AutoError::Probe`] when the probe cannot be made.
-    pub fn new(config: AutoConfig, now: Instant) -> Result<Self, AutoError> {
+    /// [`AutoError::Limits`] when the caller's limits are refused (a bound of zero), and
+    /// [`AutoError::Probe`] when the probe cannot be made.
+    pub fn new(mut config: AutoConfig, now: Instant) -> Result<Self, AutoError> {
+        if !config.server.username().is_empty() || config.server.password().is_some() {
+            config.server =
+                broadcast_auth::strip_userinfo(&config.server).map_err(|_| AutoError::Server)?;
+        }
         let engine = v1_engine(&config, now, crate::FIRST_CSEQ)?;
+        let credentials = config.credentials.take();
         let mut client = Self {
             engine: Engine::V1(engine),
             config,
-            credentials: None,
+            credentials,
             challenge: None,
             events: VecDeque::new(),
             pending: VecDeque::new(),
@@ -357,6 +482,7 @@ impl AutoClient {
             described: false,
             at: now,
         };
+        client.give_v1_credentials();
         client.begin(now)?;
         Ok(client)
     }
@@ -402,13 +528,20 @@ impl AutoClient {
             )));
     }
 
+    fn give_v1_credentials(&mut self) {
+        if let (Engine::V1(client), Some(creds)) = (&mut self.engine, self.credentials.clone()) {
+            v1::authenticate(client, creds, self.challenge.as_deref());
+        }
+    }
+
     fn credentials_pair(&self) -> Option<(broadcast_auth::Credentials, Option<String>)> {
         self.credentials
             .clone()
             .map(|creds| (creds, self.challenge.clone()))
     }
 
-    /// Sets the credentials the client is given: the challenge that was shown before first (so the next request answers it), else held for the next challenge.
+    /// Sets the credentials the client is given: the challenge that was shown before first (so the
+    /// next request answers it), else held for the next challenge.
     pub fn set_credentials(&mut self, creds: broadcast_auth::Credentials, challenge: Option<&str>) {
         if let Some(challenge) = challenge {
             self.challenge = Some(challenge.to_owned());
@@ -426,7 +559,9 @@ impl AutoClient {
         matches!(self.engine, Engine::V2(..))
     }
 
-    /// Whether the host is to send `DESCRIBE` now: `Some(true)` on a plain 1.0 connection; `Some(false)` when a `DESCRIBE` is already out or under way (the probe's own, a remembered 2.0 server's, the probe's answer in 1.0); `None` while the probe waits for its answer.
+    /// Whether the host is to send `DESCRIBE` now: `Some(true)` on a plain 1.0 connection;
+    /// `Some(false)` when a `DESCRIBE` is already out or under way (the probe's own, a remembered
+    /// 2.0 server's, the probe's answer in 1.0); `None` while the probe waits for its answer.
     pub fn host_describes(&self) -> Option<bool> {
         match &self.engine {
             Engine::V1(_) => Some(!self.described),
@@ -451,17 +586,14 @@ impl AutoClient {
         }
     }
 
-    fn describe_now(&mut self, uri: &str, now: Instant) -> bool {
+    /// Sends `DESCRIBE` for `uri` on the version the connection plays.
+    pub fn describe(&mut self, uri: &str, now: Instant) -> bool {
+        let uri = &request_uri(uri);
         self.simple(now, |e| match e {
             Engine::V1(client) => v1::describe(client, uri, now),
             Engine::V2(client, state) => v2::describe(client, state, uri, now),
             Engine::Probing(_) => false,
         })
-    }
-
-    /// Sends `DESCRIBE` for `uri` on the version the connection plays.
-    pub fn describe(&mut self, uri: &str, now: Instant) -> bool {
-        self.describe_now(uri, now)
     }
 
     /// Sends `SETUP` for one track.
@@ -472,6 +604,7 @@ impl AutoClient {
         channels: (u8, u8),
         now: Instant,
     ) -> bool {
+        let uri = &request_uri(uri);
         self.simple(now, |e| match e {
             Engine::V1(client) => v1::setup(client, uri, transport, now),
             Engine::V2(client, state) => v2::setup(client, state, uri, channels, now),
@@ -481,6 +614,7 @@ impl AutoClient {
 
     /// Sends `PLAY`.
     pub fn play(&mut self, uri: &str, now: Instant) -> bool {
+        let uri = &request_uri(uri);
         self.simple(now, |e| match e {
             Engine::V1(client) => v1::play(client, uri, now),
             Engine::V2(client, state) => v2::play(client, state, uri, now),
@@ -490,6 +624,7 @@ impl AutoClient {
 
     /// Sends `TEARDOWN`.
     pub fn teardown(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
+        let uri = &request_uri(uri);
         self.simple(now, |e| match e {
             Engine::V1(client) => v1::teardown(client, uri, now),
             Engine::V2(client, state) => v2::teardown(client, state, aggregate, now),
@@ -505,7 +640,8 @@ impl AutoClient {
         sent
     }
 
-    /// Drains what the engine has: sends queued, events turned into [`AutoEvent`]s, and the switch of engine when the probe answered or a 2.0 server answered in 1.0.
+    /// Drains what the engine has: sends queued, events turned into [`AutoEvent`]s, and the switch
+    /// of engine when the probe answered or a 2.0 server answered in 1.0.
     fn drive(&mut self, now: Instant) {
         self.at = now;
         while !self.ended {
@@ -514,25 +650,24 @@ impl AutoClient {
             {
                 client.on_data(&bytes, now);
             }
-            let polled = self.poll_engine(now);
             let mut out = Vec::new();
-            match &mut self.engine {
+            let polled = match &mut self.engine {
                 Engine::V1(client) => {
-                    take_polled(client, now, &mut self.pending, &mut out, v1::take_event)
+                    let polled = drain_actions(client, now, &mut self.pending);
+                    take_events(client, &mut out, v1::take_event);
+                    polled
                 }
-                Engine::Probing(probe) => take_polled(
-                    probe.as_mut(),
-                    now,
-                    &mut self.pending,
-                    &mut out,
-                    probe::take_event,
-                ),
+                Engine::Probing(probe) => {
+                    let polled = drain_actions(probe.as_mut(), now, &mut self.pending);
+                    take_events(probe.as_mut(), &mut out, probe::take_event);
+                    polled
+                }
                 Engine::V2(client, state) => {
-                    take_polled(client, now, &mut self.pending, &mut out, |e, out| {
-                        state.take_event(e, out)
-                    })
+                    let polled = drain_actions(client, now, &mut self.pending);
+                    take_events(client, &mut out, |e, out| state.take_event(e, out));
+                    polled
                 }
-            }
+            };
             let full = out.len() >= DRAIN_BATCH;
             for o in out {
                 self.on_out(o, now);
@@ -543,45 +678,21 @@ impl AutoClient {
         }
     }
 
-    fn poll_engine(&mut self, now: Instant) -> bool {
-        let mut any = false;
+    fn poll_engine(&mut self, now: Instant) {
         match &mut self.engine {
-            Engine::V1(client) => {
-                while let Some(action) = client.poll(now) {
-                    if let Action::Send(bytes) = action {
-                        self.pending.push_back(Action::Send(bytes));
-                        any = true;
-                    }
-                }
-            }
-            Engine::Probing(probe) => {
-                while let Some(action) = probe.poll(now) {
-                    if let Action::Send(bytes) = action {
-                        self.pending.push_back(Action::Send(bytes));
-                        any = true;
-                    }
-                }
-            }
-            Engine::V2(client, _) => {
-                while let Some(action) = client.poll(now) {
-                    if let Action::Send(bytes) = action {
-                        self.pending.push_back(Action::Send(bytes));
-                        any = true;
-                    }
-                }
-            }
-        }
-        any
+            Engine::V1(client) => drain_actions(client, now, &mut self.pending),
+            Engine::Probing(probe) => drain_actions(probe.as_mut(), now, &mut self.pending),
+            Engine::V2(client, _) => drain_actions(client, now, &mut self.pending),
+        };
     }
 
-    fn end_without_again(&mut self, now: Instant) {
+    fn end_without_again(&mut self) {
         self.ended = true;
         self.events.push_back(AutoEvent::Disconnected {
             again: None,
             notice: None,
             close: true,
         });
-        let _ = now;
     }
 
     fn on_out(&mut self, out: Out, now: Instant) {
@@ -601,8 +712,8 @@ impl AutoClient {
                 });
             }
             Out::AuthRetry => self.events.push_back(AutoEvent::AuthRetry),
-            Out::AnsweredInRtsp1 => self.answered_in_1_x(now),
-            Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason, now),
+            Out::AnsweredInRtsp1 => self.answered_in_1_x(),
+            Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason),
             Out::ProbeAnswered1 {
                 reason,
                 next_cseq,
@@ -612,7 +723,7 @@ impl AutoClient {
         }
     }
 
-    fn probe_no_answer(&mut self, reason: crate::v2::NoAnswerReason, now: Instant) {
+    fn probe_no_answer(&mut self, reason: crate::v2::NoAnswerReason) {
         let reason = RtspVersionReason::NoAnswer(reason);
         self.ended = true;
         if matches!(self.config.policy, RtspVersionPolicy::Rtsp2Only(_)) {
@@ -632,7 +743,6 @@ impl AutoClient {
                 close: true,
             });
         }
-        let _ = now;
     }
 
     fn probe_answered_1(
@@ -650,7 +760,7 @@ impl AutoClient {
             return;
         }
         let Ok(mut client) = v1_engine(&self.config, now, next_cseq) else {
-            self.end_without_again(now);
+            self.end_without_again();
             return;
         };
         if let Some(creds) = self.credentials.clone() {
@@ -662,8 +772,8 @@ impl AutoClient {
         self.drive(now);
         if !self.ended {
             let uri = self.config.server.to_string();
-            if !self.describe_now(&uri, now) {
-                self.end_without_again(now);
+            if !self.describe(&uri, now) {
+                self.end_without_again();
             }
             self.described = true;
         }
@@ -673,7 +783,7 @@ impl AutoClient {
         let creds = self.credentials_pair();
         let creds_ref = creds.as_ref().map(|(c, ch)| (c, ch.as_deref()));
         let Some((client, state)) = adopt_v2(*client, creds_ref) else {
-            self.end_without_again(now);
+            self.end_without_again();
             return;
         };
         self.enter_v2(client, state, RtspVersionReason::Answered2, now);
@@ -689,12 +799,12 @@ impl AutoClient {
         self.engine = Engine::V2(client, state);
         self.chosen(RtspVersion::V2, reason);
         let uri = self.config.server.to_string();
-        if !self.describe_now(&uri, now) {
-            self.end_without_again(now);
+        if !self.describe(&uri, now) {
+            self.end_without_again();
         }
     }
 
-    fn answered_in_1_x(&mut self, _now: Instant) {
+    fn answered_in_1_x(&mut self) {
         if matches!(self.config.policy, RtspVersionPolicy::Rtsp2Only(_)) {
             self.events.push_back(AutoEvent::VersionUnavailable {
                 reason: RtspVersionReason::Answered1,

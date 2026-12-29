@@ -9,7 +9,8 @@ use broadcast_core::stage::Instant;
 
 use super::{AutoAnswer, Out};
 
-/// The engine is given credentials: the challenge that was shown before first (so the next request answers it), else held for the next challenge.
+/// The engine is given credentials: the challenge that was shown before first (so the next request
+/// answers it), else held for the next challenge.
 pub(super) fn authenticate(
     client: &mut Client,
     creds: broadcast_auth::Credentials,

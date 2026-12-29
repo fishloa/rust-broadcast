@@ -12,7 +12,8 @@ use url::Url;
 
 use super::{AutoAnswer, Out, RtspNotice, RtspWithheld};
 
-/// What the source keeps beside the 2.0 client for the connection: its session and the request it waits for.
+/// What the source keeps beside the 2.0 client for the connection: its session and the request it
+/// waits for.
 pub(crate) struct State {
     pub(super) session: SessionKey,
     /// The request the source waits for.
@@ -204,7 +205,8 @@ pub(super) fn teardown(client: &mut Client, state: &State, aggregate: &Url, now:
         .is_ok()
 }
 
-/// Gives a 2.0 client the credentials, answering `challenge` first when one was shown before. A challenge they cannot answer leaves them set for the next one.
+/// Gives a 2.0 client the credentials, answering `challenge` first when one was shown before. A
+/// challenge they cannot answer leaves them set for the next one.
 pub(super) fn apply_credentials(
     client: &mut Client,
     creds: broadcast_auth::Credentials,

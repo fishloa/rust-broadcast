@@ -14,7 +14,8 @@ use super::version::RtspWithheld;
 pub struct AutoControls {
     /// The aggregate control URI.
     pub aggregate: Url,
-    /// One per setup of the plan, in `setups()` order: `None` when the control is not on this server.
+    /// One per setup of the plan, in `setups()` order: `None` when the control is not on this
+    /// server.
     pub streams: Vec<Option<Url>>,
 }
 
@@ -103,7 +104,8 @@ impl AutoAnswer {
         Some(crate::Transport::single(spec))
     }
 
-    /// The aggregate control URI of the description and the control URI of each setup of `plan` (in its order); `None` for a media section whose control is not on this server.
+    /// The aggregate control URI of the description and the control URI of each setup of `plan` (in
+    /// its order); `None` for a media section whose control is not on this server.
     #[must_use]
     pub fn controls(
         &self,

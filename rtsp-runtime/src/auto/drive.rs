@@ -1,4 +1,6 @@
-//! The automatic RTSP client over a real socket: [`AsyncAutoClient`] drives an [`AutoClient`] over [`broadcast_net::driver::Driver`]; the caller's connect function is called again after `again` (in 1.0).
+//! The automatic RTSP client over a real socket: [`AsyncAutoClient`] drives an [`AutoClient`] over
+//! [`broadcast_net::driver::Driver`], which also serves the engine's deadlines. The caller's
+//! connect function is called again after an `again` (in 1.0).
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -20,7 +22,7 @@ pub type Dial<S> =
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum DriveError {
-    /// The client or the driver: the client could not be made, or the transport failed.
+    /// The client could not be made.
     #[error(transparent)]
     Client(#[from] AutoError),
     /// The transport failed or the write made no progress.
@@ -29,11 +31,15 @@ pub enum DriveError {
     /// The request could not be sent.
     #[error("the request `{0}` could not be sent")]
     NotSent(&'static str),
+    /// The connection ended before the request could be sent or answered.
+    #[error("the connection ended")]
+    ConnectionEnded,
 }
 
-#[rustfmt::skip]
 async fn dial<S: AsyncRead + AsyncWrite + Unpin>(dial: &Dial<S>) -> Result<S, DriveError> {
-    dial().await.map_err(|e| DriveError::Driver(DriverError::Io(e)))
+    dial()
+        .await
+        .map_err(|e| DriveError::Driver(DriverError::Io(e)))
 }
 
 /// One RTSP connection that chooses the version, over a real socket.
@@ -74,7 +80,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
         while let Some(event) = self.driver.engine_mut().next_event() {
             let server = self.config.server.clone();
             self.known.learn(&server, &event);
-            self.confirms_v1 |= matches!(&event, AutoEvent::VersionChosen(c) if matches!(c.reason, RtspVersionReason::NoAnswer(_)));
+            self.confirms_v1 |= matches!(
+                &event,
+                AutoEvent::VersionChosen(c) if matches!(c.reason, RtspVersionReason::NoAnswer(_))
+            );
             if matches!(event, AutoEvent::Media(_)) && std::mem::take(&mut self.confirms_v1) {
                 self.known.remember(&server, RtspVersion::V1);
             }
@@ -124,15 +133,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
         self.flush().await
     }
 
-    #[rustfmt::skip]
-    async fn call(&mut self, what: &'static str, uri: &str, send: impl FnOnce(&mut AutoClient, &str, Instant) -> bool) -> Result<Box<AutoAnswer>, DriveError> {
+    async fn call(
+        &mut self,
+        what: &'static str,
+        uri: &str,
+        send: impl FnOnce(&mut AutoClient, &str, Instant) -> bool,
+    ) -> Result<Box<AutoAnswer>, DriveError> {
         while self.driver.engine().host_describes().is_none() {
             if let Some(reason) = self.take_again() {
                 self.reconnect(reason).await?;
             } else if self.over || self.driver.is_over() {
-                return Err(DriveError::NotSent(what));
+                return Err(DriveError::ConnectionEnded);
             } else {
-                self.wait().await?;
+                self.step().await?;
             }
         }
         let now = self.driver.now();
@@ -156,8 +169,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
     }
 
     /// Sends `SETUP` for `uri` with the transport `transport`, offering `channels`.
-    #[rustfmt::skip]
-    pub async fn setup(&mut self, uri: &str, transport: &crate::Transport, channels: (u8, u8)) -> Result<Box<AutoAnswer>, DriveError> {
+    pub async fn setup(
+        &mut self,
+        uri: &str,
+        transport: &crate::Transport,
+        channels: (u8, u8),
+    ) -> Result<Box<AutoAnswer>, DriveError> {
         let send = |c: &mut AutoClient, u: &str, now: Instant| c.setup(u, transport, channels, now);
         self.call("SETUP", uri, send).await
     }
@@ -189,20 +206,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
         None
     }
 
-    async fn wait(&mut self) -> Result<(), DriveError> {
-        let now = self.driver.now();
-        let Some(due) = Connection::next_deadline(self.driver.engine()).filter(|d| *d > now) else {
-            return self.step().await;
-        };
-        let sleep = tokio::time::sleep_until(self.driver.deadline(due));
-        tokio::pin!(sleep);
-        tokio::select! {
-            () = &mut sleep => {}
-            r = self.step() => r?,
-        }
-        Ok(())
-    }
-
     async fn answer(&mut self) -> Result<Box<AutoAnswer>, DriveError> {
         loop {
             if let Some(answer) = self.take_answer() {
@@ -213,9 +216,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
                 continue;
             }
             if self.over || self.driver.is_over() {
-                return Err(DriveError::NotSent("the connection ended"));
+                return Err(DriveError::ConnectionEnded);
             }
-            self.wait().await?;
+            self.step().await?;
         }
     }
 
@@ -231,7 +234,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
         reason
     }
 
-    /// The next event of the connection, `None` when it is over for good; after a `Disconnected` with `again` it connects once more with the caller's function.
+    /// The next event of the connection, `None` when it is over for good. After a `Disconnected`
+    /// with `again` it connects once more with the caller's function.
+    ///
+    /// Dropping the future loses nothing: the driver's step keeps its unwritten bytes, and the
+    /// events it read are in the client before any later wait.
     pub async fn next_event(&mut self) -> Result<Option<AutoEvent>, DriveError> {
         loop {
             if let Some(event) = self.events.pop_front() {
@@ -247,7 +254,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
             if self.over {
                 return Ok(None);
             }
-            self.wait().await?;
+            self.step().await?;
         }
     }
 }

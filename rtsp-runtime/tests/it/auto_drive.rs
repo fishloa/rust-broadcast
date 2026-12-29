@@ -5,11 +5,9 @@
 use std::sync::{Arc, Mutex};
 
 use broadcast_core::Profile;
-use rtsp_runtime::RtspLimits;
 use rtsp_runtime::auto::drive::{AsyncAutoClient, Dial};
 use rtsp_runtime::auto::version::{Rtsp2Settings, RtspVersion, RtspVersionPolicy};
 use rtsp_runtime::auto::{AutoConfig, AutoEvent};
-use rtsp_runtime::v1::{Bounds, Timings};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -24,19 +22,14 @@ enum Script {
 }
 
 fn config(port: u16) -> AutoConfig {
-    AutoConfig {
-        server: url::Url::parse(&format!("rtsp://127.0.0.1:{port}/stream")).unwrap(),
-        tls: false,
-        limits: RtspLimits::for_profile(Profile::Device),
-        timings: Timings::for_profile(Profile::Device),
-        bounds: Bounds::for_profile(Profile::Device),
-        policy: RtspVersionPolicy::Rtsp2Preferred(
-            Rtsp2Settings::preset(Profile::Device)
-                .with_probe_timeout(std::time::Duration::from_millis(200)),
-        ),
-        known: None,
-        again: None,
-    }
+    AutoConfig::new(
+        url::Url::parse(&format!("rtsp://127.0.0.1:{port}/stream")).unwrap(),
+        Profile::Device,
+    )
+    .with_policy(RtspVersionPolicy::Rtsp2Preferred(
+        Rtsp2Settings::preset(Profile::Device)
+            .with_probe_timeout(std::time::Duration::from_millis(200)),
+    ))
 }
 
 fn response(version: &str, status: &str, cseq: u32, extra: &str) -> Vec<u8> {

@@ -739,17 +739,15 @@ impl RtspSource {
         let server = self.request_url.clone();
         let known = self.known.get(&server);
         let again = self.version.take_again();
-        Ok(AutoConfig {
-            server,
-            tls: self.tls(),
-            limits: self.limits,
-            timings: rtsp_runtime::v1::Timings::for_profile(self.profile)
-                .with_idle(core::time::Duration::ZERO),
-            bounds: rtsp_runtime::v1::Bounds::for_profile(self.profile),
-            policy: self.version.policy(),
-            known,
-            again,
-        })
+        Ok(AutoConfig::new(server, self.profile)
+            .with_limits(self.limits)
+            .with_timings(
+                rtsp_runtime::v1::Timings::for_profile(self.profile)
+                    .with_idle(core::time::Duration::ZERO),
+            )
+            .with_policy(self.version.policy())
+            .with_known(known)
+            .with_again(again))
     }
 
     fn alloc_conn(&mut self) -> ConnId {

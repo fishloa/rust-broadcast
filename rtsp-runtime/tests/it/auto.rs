@@ -5,12 +5,10 @@
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
-use rtsp_runtime::RtspLimits;
 use rtsp_runtime::auto::version::{
     Rtsp2Settings, RtspVersion, RtspVersionPolicy, RtspVersionReason,
 };
 use rtsp_runtime::auto::{AutoClient, AutoConfig, AutoError, AutoEvent, KnownServers};
-use rtsp_runtime::v1::{Bounds, Timings};
 
 const SERVER: &str = "rtsp://example.test/movie";
 const PROBE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -20,16 +18,7 @@ fn at(ms: u64) -> Instant {
 }
 
 fn config(policy: RtspVersionPolicy) -> AutoConfig {
-    AutoConfig {
-        server: url::Url::parse(SERVER).unwrap(),
-        tls: false,
-        limits: RtspLimits::for_profile(Profile::Device),
-        timings: Timings::for_profile(Profile::Device),
-        bounds: Bounds::for_profile(Profile::Device),
-        policy,
-        known: None,
-        again: None,
-    }
+    AutoConfig::new(url::Url::parse(SERVER).unwrap(), Profile::Device).with_policy(policy)
 }
 
 fn settings() -> Rtsp2Settings {
@@ -363,9 +352,8 @@ fn preferred_after_silence_asks_for_one_new_connection_in_1_0() {
     );
     let known = KnownServers::new(4);
     assert_eq!(known.get(&url::Url::parse(SERVER).unwrap()), None);
-    let mut again = config(RtspVersionPolicy::Rtsp2Preferred(settings()));
-    again.again = Some(RtspVersionReason::NoAnswer(
-        rtsp_runtime::v2::NoAnswerReason::TimedOut,
+    let again = config(RtspVersionPolicy::Rtsp2Preferred(settings())).with_again(Some(
+        RtspVersionReason::NoAnswer(rtsp_runtime::v2::NoAnswerReason::TimedOut),
     ));
     let mut second = Host::new(again);
     second.peer.replies.insert("DESCRIBE".into(), Reply::V1);
@@ -445,8 +433,8 @@ fn known_servers_remember_what_a_server_answered() {
     host.run_for(10);
     known.learn(&server, &host.events[0]);
     assert_eq!(known.get(&server), Some(RtspVersion::V2));
-    let mut second = config(RtspVersionPolicy::Rtsp2Preferred(settings()));
-    second.known = known.get(&server);
+    let second =
+        config(RtspVersionPolicy::Rtsp2Preferred(settings())).with_known(known.get(&server));
     let mut next = Host::new(second);
     next.peer.replies.insert("DESCRIBE".into(), Reply::V2);
     next.step();
