@@ -2227,10 +2227,9 @@ mod tests {
         Bytes::from(data)
     }
 
-    fn access_unit_markers(
-        push: fn(&mut AccessUnit<'_>) -> Result<()>,
-        nals: &[&[u8]],
-    ) -> Vec<bool> {
+    type Push = fn(&mut AccessUnit<'_>) -> Result<()>;
+
+    fn access_unit_markers(push: Push, nals: &[&[u8]]) -> Vec<bool> {
         let mut data = Vec::new();
         for nal in nals {
             data.extend_from_slice(&u32::try_from(nal.len()).unwrap().to_be_bytes());
@@ -2243,26 +2242,23 @@ mod tests {
         au.packets.iter().map(|p| p.header[1] & 0x80 != 0).collect()
     }
 
+    fn assert_broken_nals_are_left_out(push: Push, nal: &[u8], broken: &[&[u8]]) {
+        for short in broken {
+            assert_eq!(access_unit_markers(push, &[short, nal]), [true], "first");
+            assert_eq!(
+                access_unit_markers(push, &[nal, short, nal]),
+                [false, true],
+                "middle"
+            );
+            assert_eq!(access_unit_markers(push, &[nal, short]), [true], "last");
+            assert!(access_unit_markers(push, &[short]).is_empty(), "alone");
+        }
+    }
+
     #[test]
     fn a_nal_without_its_header_is_left_out_and_the_marker_is_on_the_last_packet_sent() {
-        let avc: &[u8] = &[0x65, 1, 2];
-        let hevc: &[u8] = &[0x26, 0x01, 1, 2];
-        let cases: [(fn(&mut AccessUnit<'_>) -> Result<()>, &[u8], &[&[u8]]); 2] = [
-            (push_video_nals, avc, &[&[]]),
-            (push_h265_nals, hevc, &[&[], &[0x40]]),
-        ];
-        for (push, nal, broken) in cases {
-            for short in broken {
-                assert_eq!(access_unit_markers(push, &[short, nal]), [true], "first");
-                assert_eq!(
-                    access_unit_markers(push, &[nal, short, nal]),
-                    [false, true],
-                    "middle"
-                );
-                assert_eq!(access_unit_markers(push, &[nal, short]), [true], "last");
-                assert!(access_unit_markers(push, &[short]).is_empty(), "alone");
-            }
-        }
+        assert_broken_nals_are_left_out(push_video_nals, &[0x65, 1, 2], &[&[]]);
+        assert_broken_nals_are_left_out(push_h265_nals, &[0x26, 0x01, 1, 2], &[&[], &[0x40]]);
     }
 
     #[test]
