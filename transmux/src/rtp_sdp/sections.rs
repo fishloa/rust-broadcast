@@ -210,7 +210,13 @@ mod tests {
     use super::*;
     use broadcast_common::sdp::SdpMediaType;
 
-    fn section(port: u16, media_type: SdpMediaType, pt: &str, rtpmap: &str, fmtp: Option<&str>) -> SdpMedia {
+    fn section(
+        port: u16,
+        media_type: SdpMediaType,
+        pt: &str,
+        rtpmap: &str,
+        fmtp: Option<&str>,
+    ) -> SdpMedia {
         let mut media = SdpMedia::rtp_avp(media_type, pt);
         media.port = port;
         media.add_attribute_with_value("rtpmap", rtpmap);
@@ -225,23 +231,66 @@ mod tests {
     #[test]
     fn sections_on_unheard_ports_are_reported_and_over_the_limit_counted() {
         let mut medias = vec![
-            section(5006, SdpMediaType::Video, "96", "96 H264/90000", Some(&format!("packetization-mode=1;sprop-parameter-sets={SPROP}"))),
-            section(5004, SdpMediaType::Video, "96", "96 H264/90000", Some(&format!("packetization-mode=1;sprop-parameter-sets={SPROP}"))),
-            section(5004, SdpMediaType::Video, "97", "97 H264/90000", Some(&format!("packetization-mode=1;sprop-parameter-sets={SPROP}"))),
+            section(
+                5006,
+                SdpMediaType::Video,
+                "96",
+                "96 H264/90000",
+                Some(&format!(
+                    "packetization-mode=1;sprop-parameter-sets={SPROP}"
+                )),
+            ),
+            section(
+                5004,
+                SdpMediaType::Video,
+                "96",
+                "96 H264/90000",
+                Some(&format!(
+                    "packetization-mode=1;sprop-parameter-sets={SPROP}"
+                )),
+            ),
+            section(
+                5004,
+                SdpMediaType::Video,
+                "97",
+                "97 H264/90000",
+                Some(&format!(
+                    "packetization-mode=1;sprop-parameter-sets={SPROP}"
+                )),
+            ),
         ];
         let sections = media_sections(&medias, &[5004], 1);
         assert_eq!(sections.served.len(), 1);
         assert_eq!(sections.served[0].port, 5004);
-        assert_eq!(sections.skipped, vec![SkippedSection { position: 1, why: NotServed::PortNotReceived }]);
+        assert_eq!(
+            sections.skipped,
+            vec![SkippedSection {
+                position: 1,
+                why: NotServed::PortNotReceived
+            }]
+        );
         assert_eq!(sections.skipped_more, 0);
         medias.push(section(0, SdpMediaType::Audio, "97", "97 mpeg4-generic/44100/2", Some("streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1210")));
         let sections = media_sections(&medias, &[5004], 1);
-        assert!(sections.skipped.iter().any(|s| s.why == NotServed::PortNotReceived));
+        assert!(
+            sections
+                .skipped
+                .iter()
+                .any(|s| s.why == NotServed::PortNotReceived)
+        );
     }
 
     #[test]
     fn a_port_zero_section_belongs_to_the_first_received_port() {
-        let medias = [section(0, SdpMediaType::Video, "96", "96 H264/90000", Some(&format!("packetization-mode=1;sprop-parameter-sets={SPROP}")))];
+        let medias = [section(
+            0,
+            SdpMediaType::Video,
+            "96",
+            "96 H264/90000",
+            Some(&format!(
+                "packetization-mode=1;sprop-parameter-sets={SPROP}"
+            )),
+        )];
         let sections = media_sections(&medias, &[7000], 4);
         assert_eq!(sections.served.len(), 1);
         assert_eq!(sections.served[0].port, 7000);
