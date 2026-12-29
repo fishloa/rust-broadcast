@@ -146,7 +146,7 @@ client.handle_data_strict(&resp).unwrap();
 assert_eq!(client.state(), SessionState::Init);
 ```
 
-Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with feature `rtsp2` (on by default), `v2_client`, `v2_server` (a TCP server that plays a tone), `v2_router` (the same on one port for RTSP 1.0 and 2.0 clients) and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
+Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with feature `rtsp2` (on by default), `v2_client`, `v2_server` (a TCP server that plays a tone), `v2_router` (the same on one port for RTSP 1.0 and 2.0 clients) and `v2_headers`, and, with `rtsp2` and `tokio`, `play` (plays from an `rtsp://` URL, choosing the version) (`cargo run -p rtsp-runtime --example <name>`).
 
 ## What is implemented
 
@@ -177,7 +177,7 @@ which no media section could be set up.
 
 ## RTSP 2.0
 
-The feature `rtsp2`, on by default, adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses. Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job: `v2::Probe` asks a server which it speaks (a typed `V2`, `V1` or `NoAnswer`, never a silent downgrade, and an attacker on the path can force the last two), and `v2::Router` reads the first line of an accepted connection and hands it, every byte included, to a `ServerSession` or the `v2::Server`, answering 505 in the right version for the other.
+The feature `rtsp2`, on by default, adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses, and `rtsp_runtime::auto` with `AutoClient`, one client that chooses the version for one connection (`RtspVersionPolicy`: `Rtsp1Only`, `Rtsp2Preferred`, `Rtsp2Only`; it probes with an unauthenticated RTSP 2.0 `OPTIONS`, plays 2.0 when answered in 2.0, goes on in 1.0 on the same connection when answered in 1.x or 505, and reports `again` when the probe got no answer), `KnownServers` for what a server answered, and `auto::drive::AsyncAutoClient` (with `tokio`: the same client over the shared `broadcast_net::driver::Driver`, given the host's connect function; the example `play` plays from a URL). Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job: `v2::Probe` asks a server which it speaks (a typed `V2`, `V1` or `NoAnswer`, never a silent downgrade, and an attacker on the path can force the last two), and `v2::Router` reads the first line of an accepted connection and hands it, every byte included, to a `ServerSession` or the `v2::Server`, answering 505 in the right version for the other.
 
 ### Client
 

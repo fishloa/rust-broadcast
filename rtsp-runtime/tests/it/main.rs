@@ -1,3 +1,5 @@
+#[cfg(feature = "rtsp2")]
+mod auto;
 mod client_accessors;
 mod client_framing;
 mod client_push_methods;

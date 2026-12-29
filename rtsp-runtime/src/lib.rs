@@ -153,7 +153,9 @@
 //! `Session` header), [`interleaved`] (`$` framing), [`sdp`] (the SDP builder
 //! and typed view).
 //!
-//! RTSP 2.0: `v2` (feature `rtsp2`: the two engines and the header values).
+//! RTSP 2.0: `v2` (feature `rtsp2`: the two engines and the header values), and `auto` (feature `rtsp2`):
+//! `AutoClient`, one client that chooses the version for one connection, `KnownServers`, and, with
+//! `tokio`, `auto::drive::AsyncAutoClient` over the shared driver.
 //!
 //! Sockets: `io` (feature `tokio`, the async client and server), `tls`
 //! (feature `tls`, `rtsps://` configuration and streams).
@@ -190,6 +192,8 @@
 struct ReadmeDoctests;
 
 mod auth;
+#[cfg(feature = "rtsp2")]
+pub mod auto;
 pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;

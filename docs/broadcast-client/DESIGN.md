@@ -1149,6 +1149,7 @@ the earlier release). RTSP 2.0 needs no cargo feature: `broadcast-client` always
   server for the session once the connection has produced a sample: every reconnect then sends 1.0 and reports
   `RtspVersionReason::Remembered`. A server that closes on a 2.0 request (mediamtx) costs one probe and one more
   connection once, a silent one one `probe_timeout` once; a connection that fails before a sample forgets it, as before.
+- **The client is `rtsp_runtime::auto::AutoClient`.** The engine choice, the probe and the switch of engine on one connection, the answers of both versions in one shape (`AutoAnswer`: `transport`, `rtp_info`, `controls`) and the memory of servers (`KnownServers`) live in `rtsp-runtime`; `broadcast_client::rtsp_version` re-exports the policy types. The source keeps tracks, plan, depacketiser, aligner, timers, redirects, backoff and its events, and confirms a 1.0 server at its first sample.
 - **multimux.** The `rtsp_version` input key (`auto`, `1.0`, `2.0`) sets the policy (`auto` is `Rtsp2Preferred` with the
   server profile's preset); the host logs each choice at info and reports it in the route status (`rtsp_version`).
 - **Not done.** UDP transport (the 1.0 source has none), session resumption on reconnect, pipelined startup, metrics

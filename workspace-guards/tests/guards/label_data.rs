@@ -1806,6 +1806,10 @@ pub const TABLE: &[Crate] = &[
             // A request of `v2::Server` that cannot be built, and `text/parameters` that cannot be read:
             // structured thiserror errors.
             "ServerRequestError",
+            // The automatic version client's events and the error its constructor returns:
+            // data-carrying ADT and a structured thiserror error.
+            "AutoEvent",
+            "AutoError",
             "ParameterError",
             "ParameterFault",
             "SdpParseError",

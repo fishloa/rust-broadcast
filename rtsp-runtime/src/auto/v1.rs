@@ -2,15 +2,14 @@
 //! commands (returning `false` when the engine refused one), its credentials, and its own events
 //! ([`Out`]).
 
-use alloc::vec::Vec;
+use std::vec::Vec;
 
+use crate::v1::{Client, ClientEvent, Response};
 use broadcast_core::stage::Instant;
-use rtsp_runtime::v1::{Client, ClientEvent, Response};
 
-use super::{Answer, Out};
+use super::{AutoAnswer, Out};
 
-/// The engine is given credentials: the challenge that was shown before first (so the next
-/// request answers it), else held for the next challenge.
+/// The engine is given credentials: the challenge that was shown before first (so the next request answers it), else held for the next challenge.
 pub(super) fn authenticate(
     client: &mut Client,
     creds: broadcast_auth::Credentials,
@@ -34,7 +33,7 @@ pub(super) fn describe(client: &mut Client, uri: &str, now: Instant) -> bool {
 pub(super) fn setup(
     client: &mut Client,
     uri: &str,
-    transport: &rtsp_runtime::Transport,
+    transport: &crate::Transport,
     now: Instant,
 ) -> bool {
     let _ = client.session_mut().take_negotiated_transport();
@@ -64,7 +63,7 @@ pub(super) fn take_event(event: ClientEvent, out: &mut Vec<Out>) {
                 transport,
                 ..
             } = *response;
-            out.push(Out::Answer(Box::new(Answer {
+            out.push(Out::Answer(Box::new(AutoAnswer {
                 method,
                 status,
                 body,
@@ -78,15 +77,14 @@ pub(super) fn take_event(event: ClientEvent, out: &mut Vec<Out>) {
             })));
         }
         ClientEvent::AuthRetry { .. } => out.push(Out::AuthRetry),
-        ClientEvent::Media { channel, data } => out.push(Out::Media(
-            rtsp_runtime::InterleavedFrame::new(channel, data),
-        )),
+        ClientEvent::Media { channel, data } => {
+            out.push(Out::Media(crate::InterleavedFrame::new(channel, data)))
+        }
         ClientEvent::Damage(damage) => out.push(Out::Damage(damage)),
         ClientEvent::KeepAliveRefused { .. } | ClientEvent::ServerRequest { .. } => {}
         ClientEvent::Disconnected(reason) => out.push(Out::Ended {
             notice: None,
-            close: !matches!(reason, rtsp_runtime::v1::Disconnect::Closed),
+            close: !matches!(reason, crate::v1::Disconnect::Closed),
         }),
-        _ => {}
     }
 }

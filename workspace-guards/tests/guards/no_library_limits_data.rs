@@ -561,6 +561,16 @@ pub const TABLE: &[Crate] = &[
                 "pub session_timeout: Option<core::time::Duration>,",
                 PROTOCOL_VALUE,
             ),
+            (
+                "src/auto/version.rs",
+                "const PROBE_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);",
+                RTSP_PROBE_PRESET,
+            ),
+            (
+                "src/auto/version.rs",
+                "pub const fn new(",
+                RTSP_SETTINGS_NEW,
+            ),
         ],
     },
     Crate {
@@ -877,16 +887,6 @@ pub const TABLE: &[Crate] = &[
                 "src/udp.rs",
                 "pub const MAX_REORDER_PACKETS: usize = 8_192;",
                 PROTOCOL_VALUE,
-            ),
-            (
-                "src/rtsp_version.rs",
-                "const PROBE_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);",
-                RTSP_PROBE_PRESET,
-            ),
-            (
-                "src/rtsp_version.rs",
-                "pub const fn new(",
-                RTSP_SETTINGS_NEW,
             ),
         ],
     },
