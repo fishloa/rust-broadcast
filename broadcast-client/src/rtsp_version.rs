@@ -116,22 +116,19 @@ pub struct Rtsp2Settings {
 }
 
 impl Rtsp2Settings {
-    /// Settings from the caller's groups and the probe's bound.
+    /// Settings from the caller's two groups; the probe's bound is the preset's, which
+    /// [`Self::with_probe_timeout`] replaces.
     #[must_use]
-    pub const fn new(
-        limits: Rtsp2Limits,
-        timings: Rtsp2Timings,
-        probe_timeout: core::time::Duration,
-    ) -> Self {
+    pub const fn new(limits: Rtsp2Limits, timings: Rtsp2Timings) -> Self {
         Self {
             limits,
             timings,
-            probe_timeout,
+            probe_timeout: PROBE_TIMEOUT,
         }
     }
 
     /// The [`broadcast_core::Profile`] preset: the engine's own preset for the limits, RFC 7826
-    /// §10.4's response time, and [`PROBE_TIMEOUT`].
+    /// §10.4's response time, and a 2 s probe timeout.
     #[must_use]
     pub const fn preset(profile: broadcast_core::Profile) -> Self {
         Self {
@@ -150,8 +147,8 @@ impl Rtsp2Settings {
 }
 
 /// Every profile: how long the 2.0 probe waits for its answer, 2 s. A 2.0 server answers in one
-/// round trip, in milliseconds on any network a pull plays from; a server that has not answered by
-/// then is one the pull goes on in 1.0 for, so the wait is paid once, not once per connection.
+/// round trip, in milliseconds on any network a pull plays from; one that has not answered by
+/// then is a server the pull goes on in 1.0 for, so the wait is paid once, not at every reconnect.
 const PROBE_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);
 
 /// Which RTSP version a pull may play in. See the [module](self) for what each does and what a

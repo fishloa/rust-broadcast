@@ -124,7 +124,7 @@ the caller replaces the policy with `Config::with_rtsp_version`.
 | `Rtsp2Preferred(Rtsp2Settings)` (what `Config::for_profile` sets) | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on one new connection when the server closes, is silent or cannot be read |
 | `Rtsp2Only(Rtsp2Settings)` | the same probe; a 1.x answer or 505 ends the pull with a fatal `ErrorKind::RtspVersionUnavailable`, no answer ends it with the same error, not fatal, so the reconnect rules retry |
 
-The probe waits for its answer [`Rtsp2Settings::probe_timeout`] (2 s in every profile, never longer than
+The probe waits for its answer `Rtsp2Settings::probe_timeout` (2 s in every profile, never longer than
 `TsHttpConfig::start_timeout`; zero is `Error::InvalidConfig(ConfigField::RtspProbeTimeout)`). An answer
 later than that only means the pull plays in 1.0, so a server that ignores the probe costs at most that
 bound, once.

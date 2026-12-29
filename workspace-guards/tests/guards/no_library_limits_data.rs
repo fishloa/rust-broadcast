@@ -50,6 +50,7 @@ pub const EXEMPT: &[Exemption] = &[
     ),
 ];
 
+const RTSP_PROBE_PRESET: &str = "the rtsp2 probe bound's profile preset value, used only inside Rtsp2Settings::preset and Rtsp2Settings::new; the caller sets it with with_probe_timeout, and a probe answered later than 2 s only means the pull goes on in 1.0";
 const ADAPTER_ENGINE_PRESET: &str = "the tokio adapter's driver and engine preset: every bound the caller sees (Timeouts: connect, handshake, read_idle, write) is the caller's, and the preset's own defaults (the driver's 64 KiB read buffer, the engine's queue bound) are constants the same on every profile; the choice stays inside the crate and reaches no public signature";
 const WIRE_FIELD: &str =
     "wire-format field maximum or counted range fixed by the format's syntax, not a policy limit";
@@ -875,6 +876,11 @@ pub const TABLE: &[Crate] = &[
                 "src/udp.rs",
                 "pub const MAX_REORDER_PACKETS: usize = 8_192;",
                 PROTOCOL_VALUE,
+            ),
+            (
+                "src/rtsp_version.rs",
+                "const PROBE_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);",
+                RTSP_PROBE_PRESET,
             ),
         ],
     },

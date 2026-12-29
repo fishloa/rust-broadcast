@@ -1152,6 +1152,7 @@ pub struct RouteStatus {
 
 /// The RTSP version an `rtsp` input chose, in [`RouteStatus`].
 #[derive(Debug, serde::Serialize)]
+#[non_exhaustive]
 pub struct RtspVersionReport {
     /// `"RTSP/1.0"` or `"RTSP/2.0"`.
     pub version: &'static str,
