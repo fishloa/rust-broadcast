@@ -5,6 +5,12 @@
 //! The adapter is sans-IO: it asks the host for a TCP connection and byte writes through
 //! [`Action::TcpConnect`] / [`Action::Send`] and reacts to the host's `on_connected` / `on_data` /
 //! `on_closed`. The reconnect and stall policy is the TS-over-HTTP one (same [`TsConfig`]).
+//!
+//! One connection is one [`conn::Conn`]: the engine that runs it on the engine contract
+//! (`rtsp_runtime::v1::Client`, or `rtsp_runtime::v2::Client` behind the `rtsp2` feature) and the
+//! tracks, plan and depacketiser built from its description. A new connection is a new value; the
+//! source keeps only what outlives one: the URL, the caller's limits, the stall and reconnect
+//! timers, the aligner's report flags and the version policy.
 
 use alloc::borrow::Cow;
 use alloc::collections::{BTreeSet, VecDeque};
@@ -13,17 +19,6 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::ConnId;
-use crate::tshttp::StarveKind;
-use crate::tshttp::TsHttpConfig as TsConfig;
-use broadcast_auth::Credentials;
-use broadcast_core::ids::TrackId;
-use rtsp_runtime::{ClientEvent, ClientSession, Method, PlayPlan, StatusCode};
-use transmux::{
-    AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
-    Sample, TrackAligner,
-};
-use url::{Host, Url};
-
 use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
 use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
@@ -31,27 +26,37 @@ use crate::source::rtp_sdp::loss_damage;
 use crate::source::rtsp_sdp::{
     ParsedSdp, SdpError, SkippedMedia, TrackInit, UnsupportedMode, parse_tracks,
 };
+use crate::tshttp::StarveKind;
+use crate::tshttp::TsHttpConfig as TsConfig;
 use broadcast_auth::{AuthDecision, AuthState};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_net::backoff::mix_seed;
+use rtsp_runtime::PlayPlan;
+use transmux::{
+    AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
+    Sample, TrackAligner,
+};
+use url::{Host, Url};
+
+pub(crate) mod conn;
+#[cfg(feature = "rtsp2")]
+mod version;
+
+use conn::{Answer, Build, Conn, Out};
 
 const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const FIRST_CONN_ID: u32 = 1;
 
-use http::HeaderMap;
-
-#[cfg(feature = "rtsp2")]
-mod v2;
-
 const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_PROXY_AUTH_REQUIRED: u16 = 407;
 
-fn challenge_headers<'a>(lines: impl Iterator<Item = &'a str>) -> HeaderMap {
-    let mut map = HeaderMap::new();
+fn challenge_headers<'a>(lines: impl Iterator<Item = &'a str>) -> http::HeaderMap {
+    let mut map = http::HeaderMap::new();
     for line in lines {
         if let Ok(value) = http::HeaderValue::from_str(line) {
             map.append(http::header::WWW_AUTHENTICATE, value);
@@ -75,6 +80,23 @@ fn unsupported_mode_event(section: &UnsupportedMode, fatal: bool) -> Event {
     }
 }
 
+fn effective_port(url: &Url) -> u16 {
+    url.port().unwrap_or(if url.scheme() == SCHEME_RTSPS {
+        RTSPS_DEFAULT_PORT
+    } else {
+        RTSP_DEFAULT_PORT
+    })
+}
+
+fn host_of(url: &Url) -> String {
+    match url.host() {
+        Some(Host::Domain(d)) => d.to_string(),
+        Some(Host::Ipv4(a)) => a.to_string(),
+        Some(Host::Ipv6(a)) => a.to_string(),
+        None => String::new(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Req {
     Describe,
@@ -83,19 +105,11 @@ enum Req {
 }
 
 impl Req {
-    fn phase(self) -> RequestPhase {
+    const fn phase(self) -> RequestPhase {
         match self {
             Self::Describe => RequestPhase::Describe,
             Self::Setup(_) => RequestPhase::Setup,
             Self::Play => RequestPhase::Play,
-        }
-    }
-
-    fn answers(self, method: &Method) -> bool {
-        match self {
-            Self::Describe => *method == Method::Describe,
-            Self::Setup(_) => *method == Method::Setup,
-            Self::Play => *method == Method::Play,
         }
     }
 }
@@ -108,6 +122,24 @@ enum Phase {
     Backoff(Option<Instant>),
     WaitingAuth(Req),
     Closed,
+}
+
+/// One connection of the source: the engine on it and what the source built from its
+/// description. Dropped with the connection; a new connection makes a new one.
+struct Live {
+    conn: Conn,
+    /// The tracks of the description, in SETUP order.
+    tracks: Vec<TrackInit>,
+    /// The plan the tracks came from: each section's control URI and transport.
+    plan: Option<PlayPlan>,
+    /// The 2.0 control URI of each track, and the aggregate URI of the description.
+    #[cfg(feature = "rtsp2")]
+    streams: Vec<Option<Url>>,
+    #[cfg(feature = "rtsp2")]
+    aggregate: Url,
+    /// The 2.0 answer to DESCRIBE, until the source has read the control URIs out of it.
+    #[cfg(feature = "rtsp2")]
+    answer: Option<Box<rtsp_runtime::v2::Answer>>,
 }
 
 pub(crate) struct RtspSource {
@@ -130,16 +162,13 @@ pub(crate) struct RtspSource {
     cfg: TsConfig,
     phase: Phase,
     conn: Option<ConnId>,
+    live: Option<Live>,
     next_conn: u32,
     connections: u32,
-    client: ClientSession,
     challenge: Option<String>,
     stale_replayed: bool,
-    tracks: Vec<TrackInit>,
     reported_drops: BTreeSet<(usize, Option<String>)>,
     reported_more_drops: usize,
-    plan: Option<PlayPlan>,
-    /// The session's damage policy, carried into every fresh client session.
     depa: Option<RtpStreamDepacketiser>,
     aligner: TrackAligner,
     /// Whether a malformed RTCP datagram has been reported on this connection.
@@ -159,12 +188,6 @@ pub(crate) struct RtspSource {
     last_byte_at: Instant,
     last_sample_at: Instant,
     notices: crate::tshttp::notices::StallNotices,
-    /// The session engine's keepalive deadline (`None` before SETUP, after
-    /// TEARDOWN, or before a request was written). The interval is never
-    /// computed here: `rtsp-runtime` owns the schedule, and its deadline is
-    /// carried as the [`Instant`] it returns so a wake computed from it can
-    /// never fire before it.
-    keepalive_wake: Option<Instant>,
     starved_data_fired: bool,
     starved_nodata_fired: bool,
     /// Tracks whose waiting for parameter sets has been reported on this connection.
@@ -181,26 +204,14 @@ pub(crate) struct RtspSource {
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
     #[cfg(feature = "rtsp2")]
-    version: v2::Version,
+    version: version::Version,
 }
 
 fn control_uri<'a>(plan: Option<&'a PlayPlan>, request_uri: &'a str) -> Cow<'a, str> {
     redirect::request_uri(plan.map_or(request_uri, PlayPlan::play_uri))
 }
 
-fn effective_port(url: &Url) -> u16 {
-    url.port().unwrap_or(if url.scheme() == SCHEME_RTSPS {
-        RTSPS_DEFAULT_PORT
-    } else {
-        RTSP_DEFAULT_PORT
-    })
-}
-
 impl RtspSource {
-    /// # Errors
-    ///
-    /// [`Error::InvalidConfig`] when the configured retry schedule is not one a
-    /// [`crate::source::fetch::retry::RetrySchedule`] can run with; reported, never repaired.
     pub(crate) fn new(
         url: &Url,
         cfg: &TsConfig,
@@ -213,17 +224,6 @@ impl RtspSource {
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
-        let default_port = if tls {
-            RTSPS_DEFAULT_PORT
-        } else {
-            RTSP_DEFAULT_PORT
-        };
-        let host = match url.host() {
-            Some(Host::Domain(d)) => d.to_string(),
-            Some(Host::Ipv4(a)) => a.to_string(),
-            Some(Host::Ipv6(a)) => a.to_string(),
-            None => String::new(),
-        };
         let request_url = redirect::request_url(url.clone());
         let mut me = Self {
             rtp_limits: {
@@ -239,23 +239,25 @@ impl RtspSource {
             discontinuity_pending: false,
             uri: request_url.to_string(),
             request_url,
-            host,
-            port: url.port().unwrap_or(default_port),
+            host: host_of(url),
+            port: url.port().unwrap_or(if tls {
+                RTSPS_DEFAULT_PORT
+            } else {
+                RTSP_DEFAULT_PORT
+            }),
             tls,
             cfg: cfg.clone(),
             phase: Phase::Backoff(Some(now)),
             conn: None,
+            live: None,
             next_conn: FIRST_CONN_ID,
             connections: 0,
-            client: Self::new_client(limits)?,
             limits,
             max_tracks,
             challenge: None,
             stale_replayed: false,
-            tracks: Vec::new(),
             reported_drops: BTreeSet::new(),
             reported_more_drops: 0,
-            plan: None,
             depa: None,
             aligner: TrackAligner::default(),
             malformed_rtcp_reported: false,
@@ -274,10 +276,9 @@ impl RtspSource {
                 cfg.stall_notice_repeat,
                 cfg.stall_notice_growth,
             ),
-            keepalive_wake: None,
             starved_data_fired: false,
-            waiting_reported: BTreeSet::new(),
             starved_nodata_fired: false,
+            waiting_reported: BTreeSet::new(),
             wake_pending: None,
             read_paused: false,
             loss_events: 0,
@@ -287,7 +288,7 @@ impl RtspSource {
             actions: VecDeque::new(),
             events: VecDeque::new(),
             #[cfg(feature = "rtsp2")]
-            version: v2::Version::new(policy, now),
+            version: version::Version::new(policy, now),
         };
         me.start_connect(now, None);
         Ok(me)
@@ -348,8 +349,22 @@ impl RtspSource {
             self.starved_nodata_fired = false;
             self.stalled = false;
         }
-        #[cfg(feature = "rtsp2")]
-        self.hold_answers_2_0(paused, now);
+        if let Some(live) = self.live.as_mut() {
+            live.conn.set_reading(!paused, now);
+        }
+    }
+
+    /// The tracks of the live connection (empty when there is none).
+    fn tracks(&self) -> &[TrackInit] {
+        self.live.as_ref().map_or(&[], |l| &l.tracks)
+    }
+
+    fn tracks_mut(&mut self) -> &mut [TrackInit] {
+        self.live.as_mut().map_or(&mut [], |l| &mut l.tracks)
+    }
+
+    fn plan_mut(&mut self) -> Option<&mut PlayPlan> {
+        self.live.as_mut().and_then(|l| l.plan.as_mut())
     }
 
     pub(crate) fn poll(&mut self, now: Instant, auth: &AuthState) {
@@ -357,7 +372,7 @@ impl RtspSource {
             return;
         }
         self.reconnect_if_due(now, auth);
-        self.run_timers(now);
+        self.run_timers(now, auth);
         self.reconnect_if_due(now, auth);
     }
 
@@ -374,9 +389,11 @@ impl RtspSource {
         if self.begin_version(now) {
             return;
         }
-        if !self.send(Req::Describe) {
+        if !self.send(Req::Describe, now) {
             self.fail_connection(now);
+            return;
         }
+        self.pump(conn, now, None);
     }
 
     /// Whether a protocol error ended the live connection and the next connection's media will
@@ -391,29 +408,12 @@ impl RtspSource {
         if self.conn != Some(conn) {
             return false;
         }
-        #[cfg(feature = "rtsp2")]
-        if let Some(lost) = self.on_data_2_0(conn, bytes, now, auth) {
-            return lost;
-        }
-        self.on_data_1_0(conn, bytes, now, auth)
-    }
-
-    fn on_data_1_0(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> bool {
-        let outcome = self.client.handle_data(bytes);
-        for event in outcome.events {
-            if self.conn != Some(conn) {
-                return false;
-            }
-            self.on_client_event(event, now, auth);
-        }
-        if outcome.error.is_some() && self.conn == Some(conn) {
-            self.connection_lost(now);
+        let Some(live) = self.live.as_mut() else {
+            return false;
+        };
+        live.conn.on_data(bytes, now);
+        self.pump(conn, now, Some(auth));
+        if self.conn != Some(conn) {
             return self.discontinuity_pending;
         }
         false
@@ -425,20 +425,27 @@ impl RtspSource {
         if self.conn != Some(conn) {
             return false;
         }
+        if let Some(live) = self.live.as_mut() {
+            live.conn.on_closed(now);
+        }
+        self.pump_with(conn, now, None, true);
+        if self.conn != Some(conn) {
+            return self.discontinuity_pending;
+        }
         #[cfg(feature = "rtsp2")]
         if self.probe_closed(now) {
             return self.discontinuity_pending;
         }
-        #[cfg(feature = "rtsp2")]
-        self.closed_2_0(now);
         match self.phase {
             Phase::WaitingAuth(_) => {
                 self.conn = None;
+                self.live = None;
                 false
             }
             Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
                 self.flush_depacketiser(now);
                 self.conn = None;
+                self.live = None;
                 self.forget_connection_state();
                 self.after_connection_end(now);
                 self.discontinuity_pending
@@ -456,7 +463,9 @@ impl RtspSource {
         {
             #[cfg(feature = "rtsp2")]
             self.hold_credentials(&creds);
-            Self::apply_credentials(&mut self.client, creds, self.challenge.as_deref());
+            if let Some(live) = self.live.as_mut() {
+                live.conn.authenticate(creds, self.challenge.as_deref());
+            }
         }
         let Phase::WaitingAuth(req) = self.phase else {
             return;
@@ -469,7 +478,7 @@ impl RtspSource {
         self.retry.on_connected(now);
         self.last_byte_at = now;
         self.last_sample_at = now;
-        if !self.send(req) {
+        if !self.send(req, now) {
             self.fail_connection(now);
         }
     }
@@ -480,7 +489,7 @@ impl RtspSource {
             Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
                 self.flush_depacketiser(now);
                 self.discontinuity_pending |= self.seen_first_sample;
-                self.drop_connection(true);
+                self.drop_connection(true, now);
                 self.backoff_after_played(now);
             }
         }
@@ -490,7 +499,8 @@ impl RtspSource {
         if self.phase == Phase::Closed {
             return;
         }
-        self.drop_connection(true);
+        let now = self.last_byte_at;
+        self.drop_connection(true, now);
         self.phase = Phase::Closed;
     }
 
@@ -513,8 +523,8 @@ impl RtspSource {
     }
 
     /// The next instant this source has to act on: the retry backoff's due time,
-    /// or the start/notice/reconnect deadline of an open connection, whichever
-    /// the keepalive deadline comes first.
+    /// or the start/notice/reconnect deadline of an open connection, or the
+    /// engine's own keep-alive deadline, whichever comes first.
     ///
     /// Deadlines are `checked_add`: a deadline that ran past the last
     /// representable instant has none, so it never fires and has no wake here.
@@ -524,8 +534,8 @@ impl RtspSource {
             Phase::Awaiting(_) | Phase::Playing => {
                 // A deadline that does not fit the clock can never be reached: it is no
                 // deadline, so whoever sends this phase on (the start timeout, the stall
-                // reconnect) still owns the session; the keepalive is only ever a conjunction.
-                let deadline = if self.read_paused {
+                // reconnect) still owns the session; the engine's is only ever a conjunction.
+                let own = if self.read_paused {
                     None
                 } else if self.seen_first_sample {
                     let notice = self.last_byte_at.checked_add(self.cfg.stall_notice);
@@ -538,7 +548,8 @@ impl RtspSource {
                 } else {
                     self.connected_at.checked_add(self.cfg.start_timeout)
                 };
-                match (deadline, self.keepalive_wake) {
+                let engine = self.engine_wake();
+                match (own, engine) {
                     (Some(due), Some(wake)) => Some(due.min(wake)),
                     (Some(due), None) => Some(due),
                     (None, wake) => wake,
@@ -546,6 +557,16 @@ impl RtspSource {
             }
             Phase::Connecting | Phase::WaitingAuth(_) | Phase::Closed => None,
         }
+    }
+
+    /// The engine's own deadline, one tick past `now`: the engine re-arms on the request it
+    /// builds, so the deadline is ahead of it; `max(now + 1)` keeps a coarse clock from waking
+    /// in a loop.
+    fn engine_wake(&self) -> Option<Instant> {
+        let live = self.live.as_ref()?;
+        let due = live.conn.next_deadline()?;
+        let next = self.last_byte_at.checked_add(Duration::from_nanos(1));
+        Some(next.map_or(due, |next| due.max(next)))
     }
 
     fn backoff_after_played(&mut self, now: Instant) {
@@ -580,21 +601,10 @@ impl RtspSource {
         }
     }
 
-    fn apply_credentials(client: &mut ClientSession, creds: Credentials, challenge: Option<&str>) {
-        if client.authenticate_with(creds.clone(), challenge).is_err() {
-            client.set_credentials(creds);
-        }
-    }
-
-    fn new_client(limits: rtsp_runtime::RtspLimits) -> Result<ClientSession, crate::Error> {
-        ClientSession::new(rtsp_runtime::RtspClientConfig::new(limits))
-            .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
-    }
-
     fn start_connect(&mut self, now: Instant, auth: Option<&AuthState>) {
-        let mut client = match Self::new_client(self.limits) {
-            Ok(client) => client,
-            Err(_) => {
+        let mut conn = match Conn::v1(&self.build(), now) {
+            Ok(conn) => conn,
+            Err(()) => {
                 self.phase = Phase::Closed;
                 self.events.push_back(Event::Error {
                     kind: crate::ErrorKind::RtspLimitsInvalid,
@@ -609,9 +619,19 @@ impl RtspSource {
         {
             #[cfg(feature = "rtsp2")]
             self.hold_credentials(creds);
-            Self::apply_credentials(&mut client, creds.clone(), self.challenge.as_deref());
+            conn.authenticate(creds.clone(), self.challenge.as_deref());
         }
-        self.client = client;
+        self.live = Some(Live {
+            conn,
+            tracks: Vec::new(),
+            plan: None,
+            #[cfg(feature = "rtsp2")]
+            streams: Vec::new(),
+            #[cfg(feature = "rtsp2")]
+            aggregate: self.request_url.clone(),
+            #[cfg(feature = "rtsp2")]
+            answer: None,
+        });
         self.stale_replayed = false;
         self.forget_connection_state();
         self.seen_first_sample = false;
@@ -630,6 +650,16 @@ impl RtspSource {
         });
     }
 
+    /// The limits and (with `rtsp2`) version policy the engines of a new connection are built from.
+    #[cfg_attr(not(feature = "rtsp2"), allow(clippy::unused_self))]
+    fn build(&self) -> Build {
+        Build {
+            limits: self.limits,
+            #[cfg(feature = "rtsp2")]
+            policy: self.version.policy(),
+        }
+    }
+
     fn alloc_conn(&mut self) -> ConnId {
         loop {
             let candidate = self.next_conn;
@@ -641,15 +671,16 @@ impl RtspSource {
     }
 
     fn forget_connection_state(&mut self) {
-        self.tracks.clear();
-        self.plan = None;
+        if let Some(live) = self.live.as_mut() {
+            live.plan = None;
+            live.tracks.clear();
+        }
         self.depa = None;
         self.aligner = TrackAligner::default();
         self.pre_sample.clear();
         self.tracks_dirty = false;
         self.stalled = false;
         self.notices.reset();
-        self.keepalive_wake = None;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
         self.waiting_reported.clear();
@@ -657,96 +688,257 @@ impl RtspSource {
         self.version.forget_connection();
     }
 
-    fn drop_connection(&mut self, teardown: bool) {
+    fn drop_connection(&mut self, teardown: bool, now: Instant) {
         if let Some(conn) = self.conn.take() {
-            if teardown
-                && self.client.session_id().is_some()
-                && let Ok(bytes) = self
-                    .client
-                    .teardown(&control_uri(self.plan.as_ref(), &self.uri))
-            {
-                self.actions.push_back(Action::Send { conn, bytes });
-            }
-            #[cfg(feature = "rtsp2")]
-            if teardown {
-                self.teardown_2_0(conn);
+            let mut live = self.live.take();
+            if teardown && let Some(live) = live.as_mut() {
+                let ordered = self.torn_down_2_0(live, conn, now);
+                if !ordered
+                    && let Some(client) = live.conn.v1_mut()
+                    && client.session_id().is_some()
+                    && live.conn.teardown(
+                        &control_uri(live.plan.as_ref(), &self.uri),
+                        &self.request_url,
+                        now,
+                    )
+                {
+                    for out in live.conn.drain(now) {
+                        if let Out::Send(bytes) = out {
+                            self.actions.push_back(Action::Send { conn, bytes });
+                        }
+                    }
+                }
             }
             self.actions.push_back(Action::Close { conn });
+            drop(live);
         }
+        self.live = None;
         self.forget_connection_state();
     }
 
-    fn send(&mut self, req: Req) -> bool {
-        let Some(conn) = self.conn else {
+    /// Whether the connection's session is ended by the 2.0 engine and its TEARDOWN bytes queued.
+    #[cfg(not(feature = "rtsp2"))]
+    const fn torn_down_2_0(&mut self, _live: &mut Live, _conn: ConnId, _now: Instant) -> bool {
+        false
+    }
+
+    #[cfg(feature = "rtsp2")]
+    fn torn_down_2_0(&mut self, live: &mut Live, conn: ConnId, now: Instant) -> bool {
+        if !live.conn.is_2_0() {
+            return false;
+        }
+        let aggregate = live.aggregate.clone();
+        if live
+            .conn
+            .teardown(&control_uri(live.plan.as_ref(), &self.uri), &aggregate, now)
+        {
+            for out in live.conn.drain(now) {
+                if let Out::Send(bytes) = out {
+                    self.actions.push_back(Action::Send { conn, bytes });
+                }
+            }
+        }
+        true
+    }
+
+    fn send(&mut self, req: Req, now: Instant) -> bool {
+        let Some(live) = self.live.as_mut() else {
             return false;
         };
-        #[cfg(feature = "rtsp2")]
-        if self.is_2_0() {
-            return self.send_2_0(req);
-        }
-        let built = match req {
-            Req::Describe => self.client.describe(&self.uri),
+        let sent = match req {
+            Req::Describe => live.conn.send_describe(&self.uri, now),
             Req::Setup(index) => {
-                let Some(setup) = self.plan.as_ref().and_then(|p| p.setups().get(index)) else {
+                let Some(setup) = live.plan.as_ref().and_then(|p| p.setups().get(index)) else {
                     return false;
                 };
-                let (uri, transport) = (setup.control.clone(), setup.transport.clone());
-                let _ = self.client.take_negotiated_transport();
-                self.client.setup(&redirect::request_uri(&uri), &transport)
+                let uri = setup.control.clone();
+                let transport = setup.transport.clone();
+                let channels = live
+                    .tracks
+                    .get(index)
+                    .map_or((0, 1), |t| (t.channel, t.rtcp_channel));
+                #[cfg(feature = "rtsp2")]
+                let target = live
+                    .streams
+                    .get(index)
+                    .and_then(|url| url.as_ref())
+                    .map_or_else(|| uri.clone(), Url::to_string);
+                #[cfg(not(feature = "rtsp2"))]
+                let target = uri;
+                let target = redirect::request_uri(&target).into_owned();
+                live.conn.send_setup(&target, &transport, channels, now)
             }
-            Req::Play => self
-                .client
-                .play(&control_uri(self.plan.as_ref(), &self.uri)),
+            Req::Play => {
+                #[cfg(feature = "rtsp2")]
+                let target = if live.conn.is_2_0() {
+                    live.aggregate.to_string()
+                } else {
+                    control_uri(live.plan.as_ref(), &self.uri).into_owned()
+                };
+                #[cfg(not(feature = "rtsp2"))]
+                let target = control_uri(live.plan.as_ref(), &self.uri).into_owned();
+                #[cfg(feature = "rtsp2")]
+                let aggregate = live.aggregate.clone();
+                #[cfg(not(feature = "rtsp2"))]
+                let aggregate = self.request_url.clone();
+                live.conn.send_play(&target, &aggregate, now)
+            }
         };
-        match built {
-            Ok(bytes) => {
-                self.actions.push_back(Action::Send { conn, bytes });
-                self.phase = Phase::Awaiting(req);
-                true
+        if sent {
+            self.phase = Phase::Awaiting(req);
+            if let Some(conn) = self.conn {
+                self.pump(conn, now, None);
             }
-            Err(_) => false,
         }
+        sent
     }
 
-    fn on_client_event(&mut self, event: ClientEvent, now: Instant, auth: &mut AuthState) {
-        match event {
-            ClientEvent::AuthRetry { request, .. } => {
-                self.stale_replayed = true;
-                if let Some(conn) = self.conn {
-                    self.actions.push_back(Action::Send {
-                        conn,
-                        bytes: request.into_bytes(),
-                    });
-                }
-            }
-            ClientEvent::ServerRequest { response, .. } => {
-                if let Some(conn) = self.conn {
-                    self.actions.push_back(Action::Send {
-                        conn,
-                        bytes: response,
-                    });
-                }
-            }
-            ClientEvent::Response {
-                method,
-                status,
-                body,
-                ..
-            } => self.on_response(&method, status, &body, now, auth),
-            ClientEvent::MediaData { channel, data } => self.on_media(channel, &data, now),
-            ClientEvent::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
-            _ => {}
-        }
+    /// Drains the engine on the connection: bytes go to the host, answers and media are handled,
+    /// the end of the connection is acted on. `auth` is given only when the caller has it: an
+    /// answer may need it for a 401, an engine event from `poll` or `on_closed` never does.
+    fn pump(&mut self, conn: ConnId, now: Instant, auth: Option<&mut AuthState>) {
+        self.pump_with(conn, now, auth, false);
     }
 
-    fn on_response(
+    /// Drains the engine; when the host itself closed the connection (`host_closed`), the
+    /// engine's own `Ended` is not acted on: the caller is handling the end of the connection.
+    fn pump_with(
         &mut self,
-        method: &Method,
-        status: StatusCode,
-        body: &[u8],
+        conn: ConnId,
         now: Instant,
-        auth: &mut AuthState,
+        mut auth: Option<&mut AuthState>,
+        host_closed: bool,
     ) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let outs = live.conn.drain(now);
+        for out in outs {
+            if self.conn != Some(conn) {
+                return;
+            }
+            match out {
+                Out::Send(bytes) => self.actions.push_back(Action::Send { conn, bytes }),
+                Out::Answer(answer) => self.on_answer(answer, now, auth.as_deref_mut()),
+                Out::Media { channel, data } => self.on_media(channel, &data, now),
+                Out::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
+                #[cfg(feature = "rtsp2")]
+                Out::KeepAliveNotSent => {
+                    self.drop_connection(true, now);
+                    self.after_connection_end(now);
+                    return;
+                }
+                #[cfg(feature = "rtsp2")]
+                Out::ConnectionLost => {
+                    if host_closed {
+                        continue;
+                    }
+                    self.connection_lost(now);
+                    return;
+                }
+                #[cfg(feature = "rtsp2")]
+                Out::ConnectionOver => {
+                    if host_closed {
+                        continue;
+                    }
+                    if matches!(self.phase, Phase::WaitingAuth(_)) {
+                        self.drop_connection(false, now);
+                    } else {
+                        self.connection_lost(now);
+                    }
+                    return;
+                }
+                #[cfg(feature = "rtsp2")]
+                Out::Notice(notice) => self.on_notice(notice, now),
+                Out::Ended {
+                    #[cfg(feature = "rtsp2")]
+                    notice,
+                    close,
+                } => {
+                    if host_closed {
+                        #[cfg(feature = "rtsp2")]
+                        let _ = notice;
+                        continue;
+                    }
+                    #[cfg(feature = "rtsp2")]
+                    if let Some(notice) = notice {
+                        self.on_notice(notice, now);
+                        return;
+                    }
+                    if close {
+                        self.connection_lost(now);
+                    } else {
+                        self.conn = None;
+                        self.live = None;
+                        self.after_connection_end(now);
+                    }
+                    return;
+                }
+                #[cfg(feature = "rtsp2")]
+                Out::AnsweredInRtsp1 => self.answered_in_1_x(now),
+                #[cfg(feature = "rtsp2")]
+                Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason, now),
+                #[cfg(feature = "rtsp2")]
+                Out::ProbeAnswered1 {
+                    reason,
+                    next_cseq,
+                    leftover,
+                } => {
+                    self.probe_answered_1(reason, next_cseq, &leftover, now, auth.as_deref_mut());
+                }
+                #[cfg(feature = "rtsp2")]
+                Out::ProbeAnswered2(client) => {
+                    self.probe_answered_2(client, now, auth.as_deref_mut());
+                }
+            }
+        }
+    }
+
+    /// The answer to the request that was out.
+    fn on_answer(&mut self, answer: Answer, now: Instant, auth: Option<&mut AuthState>) {
+        #[cfg(feature = "rtsp2")]
+        if self.is_2_0() {
+            if let Some(reason) = answer.withheld {
+                self.fatal(ErrorKind::RtspCredentialsWithheld { reason });
+                return;
+            }
+            if let Some(v2) = answer.v2.clone()
+                && let Some(live) = self.live.as_mut()
+            {
+                live.answer = Some(v2);
+            }
+        }
+        self.on_response(answer, now, auth);
+    }
+
+    fn retarget(&mut self, url: Url) {
+        let default_port = if url.scheme() == SCHEME_RTSPS {
+            RTSPS_DEFAULT_PORT
+        } else {
+            RTSP_DEFAULT_PORT
+        };
+        self.tls = url.scheme() == SCHEME_RTSPS;
+        self.host = host_of(&url);
+        self.port = url.port().unwrap_or(default_port);
+        self.uri = url.to_string();
+        self.credentials_in_scope = url.scheme() == self.original_url.scheme()
+            && url.host() == self.original_url.host()
+            && effective_port(&url) == effective_port(&self.original_url);
+        self.request_url = url;
+    }
+
+    fn on_response(&mut self, answer: Answer, now: Instant, auth: Option<&mut AuthState>) {
+        let Answer {
+            method,
+            status,
+            body,
+            location,
+            content_base,
+            challenge,
+            rtp_info,
+            transport,
+            ..
+        } = answer;
         if self.phase == Phase::Playing {
             self.stale_replayed = false;
             return;
@@ -754,12 +946,9 @@ impl RtspSource {
         let Phase::Awaiting(req) = self.phase else {
             return;
         };
-        if !req.answers(method) {
-            return;
-        }
         let code = u16::from(status);
         if crate::redirect::REDIRECT_STATUSES.contains(&code) {
-            self.follow_redirect(now, auth);
+            self.follow_redirect(location.as_deref(), now, auth);
             return;
         }
         if code == STATUS_UNAUTHORIZED || code == STATUS_PROXY_AUTH_REQUIRED {
@@ -767,7 +956,7 @@ impl RtspSource {
                 self.fail_connection(now);
                 return;
             }
-            self.on_unauthorized(code, req, now, auth);
+            self.on_unauthorized(code, req, challenge.as_deref(), now, auth);
             return;
         }
         if code == STATUS_FORBIDDEN {
@@ -784,7 +973,7 @@ impl RtspSource {
         }
         if !status.is_success() {
             if let Req::Setup(index) = req
-                && self.drop_track(index)
+                && self.drop_track(index, now)
             {
                 return;
             }
@@ -799,44 +988,32 @@ impl RtspSource {
             return;
         }
         self.stale_replayed = false;
-        self.note_written(now);
+        if let Some(live) = self.live.as_mut()
+            && let Some(client) = live.conn.v1_mut()
+        {
+            client.session_mut().mark_activity(now);
+        }
         let proceeded = match req {
-            Req::Describe => self.on_describe_ok(body),
-            Req::Setup(index) => self.on_setup_ok(index),
+            Req::Describe => self.on_describe_ok(&body, content_base.as_deref(), now),
+            Req::Setup(index) => self.on_setup_ok(index, transport.as_ref(), now),
             Req::Play => {
-                self.on_play_ok(now);
+                self.on_play_ok(now, &rtp_info);
                 true
             }
         };
+        let _ = method;
         if !proceeded {
             self.fail_connection(now);
         }
     }
 
-    fn retarget(&mut self, url: Url) {
-        let default_port = if url.scheme() == SCHEME_RTSPS {
-            RTSPS_DEFAULT_PORT
-        } else {
-            RTSP_DEFAULT_PORT
-        };
-        self.tls = url.scheme() == SCHEME_RTSPS;
-        self.host = match url.host() {
-            Some(Host::Domain(d)) => d.to_string(),
-            Some(Host::Ipv4(a)) => a.to_string(),
-            Some(Host::Ipv6(a)) => a.to_string(),
-            None => String::new(),
-        };
-        self.port = url.port().unwrap_or(default_port);
-        self.uri = url.to_string();
-        self.credentials_in_scope = url.scheme() == self.original_url.scheme()
-            && url.host() == self.original_url.host()
-            && effective_port(&url) == effective_port(&self.original_url);
-        self.request_url = url;
-    }
-
-    fn follow_redirect(&mut self, now: Instant, auth: &AuthState) {
-        let location = self.redirect_location();
-        let target = location.as_deref().and_then(|location| {
+    fn follow_redirect(
+        &mut self,
+        location: Option<&str>,
+        now: Instant,
+        auth: Option<&mut AuthState>,
+    ) {
+        let target = location.and_then(|location| {
             redirect::resolve_rtsp(
                 &self.request_url,
                 location,
@@ -848,30 +1025,44 @@ impl RtspSource {
             self.fail_connection(now);
             return;
         };
-        self.drop_connection(false);
+        self.drop_connection(false, now);
         self.retarget(target);
         self.redirects = self.redirects.saturating_add(1);
-        self.start_connect(now, Some(auth));
+        let auth = auth.map(|a| &*a);
+        self.start_connect(now, auth);
     }
 
-    fn on_unauthorized(&mut self, code: u16, req: Req, now: Instant, auth: &mut AuthState) {
+    fn on_unauthorized(
+        &mut self,
+        code: u16,
+        req: Req,
+        challenge: Option<&str>,
+        now: Instant,
+        auth: Option<&mut AuthState>,
+    ) {
+        let Some(auth) = auth else {
+            return;
+        };
         let had_credentials = auth.credentials().is_some();
-        if let Some(line) = self.challenge_line() {
-            self.challenge = Some(line);
+        if let Some(line) = challenge {
+            self.challenge = Some(line.to_owned());
         }
         let headers = challenge_headers(self.challenge.iter().map(String::as_str));
         let Ok(status) = http::StatusCode::from_u16(code) else {
             self.fail_connection(now);
             return;
         };
+        if self.live.as_ref().is_some_and(|live| live.conn.authed()) {
+            self.stale_replayed = true;
+        }
         match auth.handle_unauthorized(status, &headers, had_credentials, self.stale_replayed) {
             AuthDecision::Wait(events) => {
                 self.events.extend(events.into_iter().map(Event::from));
                 self.phase = Phase::WaitingAuth(req);
             }
-            AuthDecision::ReplayStale => {
+            AuthDecision::ReplayStale if !self.stale_replayed => {
                 self.stale_replayed = true;
-                if !self.send(req) {
+                if !self.send(req, now) {
                     self.fail_connection(now);
                 }
             }
@@ -879,12 +1070,11 @@ impl RtspSource {
         }
     }
 
-    fn on_describe_ok(&mut self, body: &[u8]) -> bool {
-        let content_base = self.content_base();
+    fn on_describe_ok(&mut self, body: &[u8], content_base: Option<&str>, now: Instant) -> bool {
         let parsed = parse_tracks(
             body,
             &self.request_url,
-            content_base.as_deref(),
+            content_base,
             self.max_tracks,
             self.limits.max_sdp_bytes,
         );
@@ -932,37 +1122,30 @@ impl RtspSource {
             }
         };
         self.report_dropped(&skipped, skipped_more, &unsupported_modes);
-        self.plan = Some(plan);
-        self.tracks = tracks;
-        self.begin_setups()
-    }
-
-    fn begin_setups(&mut self) -> bool {
+        if let Some(live) = self.live.as_mut() {
+            live.plan = Some(plan);
+            live.tracks = tracks;
+        }
         #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
-            return self.begin_setups_2_0();
+            let Some(answer) = self.live.as_ref().and_then(|l| l.answer.clone()) else {
+                return false;
+            };
+            if !self.describe_uris_2_0(&answer) {
+                return false;
+            }
         }
-        self.send(Req::Setup(0))
+        self.begin_setups(now)
     }
 
-    fn content_base(&self) -> Option<String> {
-        self.client.content_base().map(str::to_owned)
-    }
-
-    fn redirect_location(&self) -> Option<String> {
+    fn begin_setups(&mut self, now: Instant) -> bool {
         #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
-            return self.redirect_location_2_0();
+            return self.begin_setups_2_0(now);
         }
-        self.client.redirect_location().map(str::to_owned)
-    }
-
-    fn challenge_line(&self) -> Option<String> {
-        #[cfg(feature = "rtsp2")]
-        if self.is_2_0() {
-            return self.challenge_line_2_0();
-        }
-        self.client.last_challenge().map(str::to_owned)
+        #[cfg(not(feature = "rtsp2"))]
+        let _ = ();
+        self.send(Req::Setup(0), now)
     }
 
     /// One non-fatal `TrackDropped` for each section skipped and not reported
@@ -1023,20 +1206,21 @@ impl RtspSource {
     /// no track is left, which the caller answers as a refused request and a
     /// reconnect (a transport that was refused once may be accepted on the
     /// next attempt).
-    fn drop_track(&mut self, index: usize) -> bool {
-        if self.tracks.get(index).is_some_and(|t| t.dropped) {
+    fn drop_track(&mut self, index: usize, now: Instant) -> bool {
+        if self.tracks().get(index).is_some_and(|t| t.dropped) {
             return true;
         }
-        if !self.mark_dropped(index) {
+        if !self.mark_dropped(index, now) {
             return false;
         }
-        self.advance_setup(index)
+        self.advance_setup(index, now)
     }
 
     /// Drops media section `index` and reports it. `true` when a section is left to play.
-    fn mark_dropped(&mut self, index: usize) -> bool {
+    fn mark_dropped(&mut self, index: usize, now: Instant) -> bool {
         let position = index.saturating_add(1);
-        let Some(track) = self.tracks.get_mut(index) else {
+        let tracks = self.tracks_mut();
+        let Some(track) = tracks.get_mut(index) else {
             return false;
         };
         if track.dropped {
@@ -1060,57 +1244,68 @@ impl RtspSource {
             },
             fatal: false,
         });
-        self.tracks.iter().any(|t| !t.dropped)
+        let _ = now;
+        self.tracks().iter().any(|t| !t.dropped)
     }
 
     /// Send the next media section's `SETUP`, or `PLAY` when none is left.
-    fn advance_setup(&mut self, index: usize) -> bool {
+    fn advance_setup(&mut self, index: usize, now: Instant) -> bool {
         let next = self.next_undropped(index.saturating_add(1));
-        if next < self.tracks.len() {
-            return self.send(Req::Setup(next));
+        if next < self.tracks().len() {
+            return self.send(Req::Setup(next), now);
         }
-        self.finish_setups()
+        self.finish_setups(now)
     }
 
     /// The next media section at or after `from` that is still expected to set
     /// up, or `self.tracks.len()` when none is.
     fn next_undropped(&self, from: usize) -> usize {
         let mut at = from;
-        while at < self.tracks.len() && self.tracks[at].dropped {
+        let tracks = self.tracks();
+        while at < tracks.len() && tracks[at].dropped {
             at = at.saturating_add(1);
         }
         at
     }
 
-    fn on_setup_ok(&mut self, index: usize) -> bool {
+    fn on_setup_ok(
+        &mut self,
+        index: usize,
+        negotiated: Option<&rtsp_runtime::Transport>,
+        now: Instant,
+    ) -> bool {
         #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
-            return self.on_setup_ok_2_0(index);
+            return self.on_setup_ok_2_0(index, now);
         }
-        let Some(negotiated) = self.client.take_negotiated_transport() else {
+        let Some(negotiated) = negotiated else {
             return false;
         };
-        let Some(plan) = self.plan.as_mut() else {
-            return false;
+        let (channel, rtcp_channel) = {
+            let Some(plan) = self.plan_mut() else {
+                return false;
+            };
+            if plan.accept_setup(index, Some(negotiated)).is_err() {
+                return false;
+            }
+            let Some(channels) = plan.channels(index) else {
+                return false;
+            };
+            channels
         };
-        if plan.accept_setup(index, Some(&negotiated)).is_err() {
-            return false;
-        }
-        let (Some((channel, rtcp_channel)), Some(track)) =
-            (plan.channels(index), self.tracks.get_mut(index))
-        else {
+        let Some(track) = self.tracks_mut().get_mut(index) else {
             return false;
         };
         track.channel = channel;
         track.rtcp_channel = rtcp_channel;
-        self.advance_setup(index)
+        self.advance_setup(index, now)
     }
 
     /// Every section that will set up has: build the demuxer and the aligner
     /// over the tracks that are left and start playing.
-    fn finish_setups(&mut self) -> bool {
+    fn finish_setups(&mut self, now: Instant) -> bool {
         self.depa = Some(RtpStreamDepacketiser::new(
-            self.tracks
+            self.tracks()
                 .iter()
                 .filter(|t| !t.dropped)
                 .map(|t| RtpStreamTrack::new(t.track_id, t.kind, t.config.clone(), t.clock_rate))
@@ -1121,7 +1316,7 @@ impl RtspSource {
         self.provisional_reported = false;
         self.aligner = TrackAligner::new(
             &self
-                .tracks
+                .tracks()
                 .iter()
                 .filter(|t| !t.dropped)
                 .map(|t| {
@@ -1134,26 +1329,17 @@ impl RtspSource {
                 .collect::<Vec<_>>(),
             self.align_held_samples,
         );
-        self.send(Req::Play)
+        self.send(Req::Play, now)
     }
 
-    fn note_rtp_info(&mut self) {
-        #[cfg(feature = "rtsp2")]
-        if self.is_2_0() {
-            return self.note_rtp_info_2_0();
-        }
-        let entries = self.client.take_rtp_info();
-        self.note_rtp_info_entries(&entries);
-    }
-
-    fn note_rtp_info_entries(&mut self, entries: &[rtsp_runtime::RtpInfoEntry]) {
+    fn note_rtp_info(&mut self, entries: &[rtsp_runtime::RtpInfoEntry]) {
         let times: Vec<(TrackId, u32)> = entries
             .iter()
             .filter_map(|entry| {
                 let rtptime = entry.rtptime?;
                 let uri = redirect::request_url(Url::parse(&entry.uri).ok()?);
                 let track = self
-                    .tracks
+                    .tracks()
                     .iter()
                     .find(|t| Url::parse(&t.setup_uri).is_ok_and(|u| u == uri))?;
                 Some((track.track_id, rtptime))
@@ -1162,8 +1348,15 @@ impl RtspSource {
         self.aligner.note_rtp_info(&times);
     }
 
-    fn on_play_ok(&mut self, now: Instant) {
-        self.note_rtp_info();
+    fn on_play_ok(&mut self, now: Instant, rtp_info: &[rtsp_runtime::RtpInfoEntry]) {
+        #[cfg(feature = "rtsp2")]
+        if self.is_2_0() {
+            self.note_rtp_info_2_0();
+        } else {
+            self.note_rtp_info(rtp_info);
+        }
+        #[cfg(not(feature = "rtsp2"))]
+        self.note_rtp_info(rtp_info);
         self.phase = Phase::Playing;
         self.redirects = 0;
         self.tracks_dirty = true;
@@ -1174,7 +1367,7 @@ impl RtspSource {
     }
 
     fn route(&self, channel: u8) -> Option<(TrackId, bool)> {
-        self.tracks.iter().filter(|t| !t.dropped).find_map(|t| {
+        self.tracks().iter().filter(|t| !t.dropped).find_map(|t| {
             if t.channel == channel {
                 Some((t.track_id, false))
             } else if t.rtcp_channel == channel {
@@ -1269,7 +1462,7 @@ impl RtspSource {
     }
 
     fn maybe_update_avc_dims(&mut self, track: TrackId, sample: &Sample) {
-        let Some(track_init) = self.tracks.iter_mut().find(|t| t.track_id == track) else {
+        let Some(track_init) = self.tracks_mut().iter_mut().find(|t| t.track_id == track) else {
             return;
         };
         let is_unknown = matches!(
@@ -1293,7 +1486,7 @@ impl RtspSource {
     }
 
     fn try_complete_video_config(&mut self, track: TrackId, sample: &Sample) -> bool {
-        let Some(track_init) = self.tracks.iter_mut().find(|t| t.track_id == track) else {
+        let Some(track_init) = self.tracks_mut().iter_mut().find(|t| t.track_id == track) else {
             return true;
         };
         if transmux::video_config_is_complete(&track_init.config) {
@@ -1415,7 +1608,8 @@ impl RtspSource {
         self.emit_aligned(placed, now);
     }
 
-    fn run_timers(&mut self, now: Instant) {
+    fn run_timers(&mut self, now: Instant, auth: &AuthState) {
+        let _ = auth;
         #[cfg(feature = "rtsp2")]
         if self.probe_deadline(now) {
             return;
@@ -1434,7 +1628,29 @@ impl RtspSource {
                 return;
             }
         }
-        self.send_keepalive_if_due(now);
+        #[cfg(feature = "rtsp2")]
+        if self.phase == Phase::Playing || self.is_2_0() {
+            self.engine_if_due(now);
+        }
+        #[cfg(not(feature = "rtsp2"))]
+        if self.phase == Phase::Playing {
+            self.engine_if_due(now);
+        }
+    }
+
+    /// Gives the engine its clock when the engine's own timer (keep-alive, session timeout, the
+    /// 2.0 answer timeout) has been reached, and drains what it did.
+    fn engine_if_due(&mut self, now: Instant) {
+        let Some(conn) = self.conn else {
+            return;
+        };
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.conn.next_deadline().is_some_and(|due| now >= due) {
+            live.conn.on_deadline(now);
+        }
+        self.pump(conn, now, None);
     }
 
     fn check_stall(&mut self, now: Instant) -> bool {
@@ -1452,7 +1668,7 @@ impl RtspSource {
         self.notices.rearm_ahead(now);
         if idle >= self.cfg.stall_reconnect {
             self.flush_depacketiser(now);
-            self.drop_connection(true);
+            self.drop_connection(true, now);
             self.backoff_after_played(now);
             return true;
         }
@@ -1465,70 +1681,14 @@ impl RtspSource {
         self.stalled = true;
     }
 
-    fn send_keepalive_if_due(&mut self, now: Instant) {
-        #[cfg(feature = "rtsp2")]
-        if self.is_2_0() {
-            return self.keep_alive_2_0(now);
-        }
-        if self.phase != Phase::Playing {
-            return;
-        }
-        if self.keepalive_wake.is_some_and(|wake| now < wake) {
-            return;
-        }
-        // The engine holds the activity instant as a `Instant`; answer it at the end of that
-        // same reading so it cannot see the request as older than the clock it was due on.
-        match self.client.on_deadline(now) {
-            Ok(Some(bytes)) => {
-                if let Some(conn) = self.conn {
-                    self.actions.push_back(Action::Send { conn, bytes });
-                }
-            }
-            Ok(None) => return,
-            Err(_) => {
-                self.drop_connection(true);
-                self.backoff_after_played(now);
-                return;
-            }
-        }
-        self.arm_keepalive_wake(now);
-    }
-
-    /// Re-reads the engine's keepalive deadline after a request exchange. The
-    /// engine re-arms on the request it builds, so the new deadline is always
-    /// ahead of `now`; `max(now + 1)` keeps a coarse clock from waking in a
-    /// loop. A `now` at the end of the clock has no next instant, so the wake
-    /// never fires (`checked_add`), never a saturated one due forever.
-    fn arm_keepalive_wake(&mut self, now: Instant) {
-        let next = now.checked_add(Duration::from_nanos(1));
-        #[cfg(feature = "rtsp2")]
-        let engine_deadline = if self.is_2_0() {
-            self.deadline_2_0()
-        } else {
-            self.client.next_deadline()
-        };
-        #[cfg(not(feature = "rtsp2"))]
-        let engine_deadline = self.client.next_deadline();
-        self.keepalive_wake = engine_deadline.map(|due| next.map_or(due, |next| due.max(next)));
-    }
-
-    fn note_written(&mut self, now: Instant) {
-        #[cfg(feature = "rtsp2")]
-        if self.is_2_0() {
-            return self.arm_keepalive_wake(now);
-        }
-        self.client.mark_activity(now);
-        self.arm_keepalive_wake(now);
-    }
-
     fn fail_connection(&mut self, now: Instant) {
-        self.drop_connection(true);
+        self.drop_connection(true, now);
         self.fail_before_playing(now);
     }
 
     fn connection_lost(&mut self, now: Instant) {
         self.flush_depacketiser(now);
-        self.drop_connection(false);
+        self.drop_connection(false, now);
         self.after_connection_end(now);
     }
 
@@ -1574,6 +1734,14 @@ impl RtspSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source whose first connection is up under `conn` (a 1.0 engine, connected), in `phase`.
+    fn connected_source(url: &Url) -> RtspSource {
+        let mut source = rtsp_source(url);
+        source.take_actions();
+        source.on_connected(ConnId::new(1), Instant::ZERO);
+        source
+    }
 
     fn rtsp_source(url: &Url) -> RtspSource {
         RtspSource::new(
@@ -1662,7 +1830,7 @@ mod tests {
         source.events.clear();
         let limit = source.limits.max_sdp_bytes;
         let body = vec![b'x'; limit + 1];
-        assert!(source.on_describe_ok(&body));
+        assert!(source.on_describe_ok(&body, None, Instant::ZERO));
         let errors: Vec<_> = source
             .events
             .iter()
@@ -1759,21 +1927,21 @@ mod tests {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
-        source.tracks.push(track_init());
+        if let Some(live) = source.live.as_mut() {
+            live.tracks.push(track_init());
+        }
         source.tracks_dirty = true;
         source.stalled = true;
         let _ = source.notices.due(Instant::ZERO, 1);
-        source.keepalive_wake = Some(Instant::ZERO);
         source.starved_data_fired = true;
         source.starved_nodata_fired = true;
         source.pre_sample.push(Event::Discontinuity);
         source.forget_connection_state();
-        assert!(source.tracks.is_empty());
-        assert!(source.plan.is_none());
+        assert!(source.tracks().is_empty());
+        assert!(source.plan_mut().is_none());
         assert!(!source.tracks_dirty);
         assert!(!source.stalled);
         assert!(!source.notices.armed());
-        assert_eq!(source.keepalive_wake, None);
         assert!(!source.starved_data_fired);
         assert!(!source.starved_nodata_fired);
         assert!(source.pre_sample.is_empty());
@@ -1796,13 +1964,12 @@ mod tests {
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )
         .unwrap_or_else(|_| panic!("the limits are accepted"));
-        source.conn = Some(ConnId::new(1));
-        source
-            .client
-            .set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
-        let uri = source.uri.clone();
-        source.client.describe(&uri).expect("DESCRIBE");
-        source.phase = Phase::Awaiting(Req::Describe);
+        if let Some(live) = source.live.as_mut() {
+            live.conn
+                .authenticate(broadcast_auth::Credentials::new("admin", "s3cret"), None);
+        }
+        let conn = source.conn.expect("a connecting socket");
+        source.on_connected(conn, Instant::ZERO);
         source.take_actions();
         let mut auth = AuthState::new(
             url.clone(),
@@ -1815,27 +1982,13 @@ mod tests {
                 "RTSP/1.0 401 Unauthorized\r\nCSeq: {cseq}\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n{cseq}\", qop=\"auth\", stale=true\r\n\r\n"
             )
         };
-        let events = source.client.handle_data(stale(1).as_bytes()).events;
-        assert!(
-            matches!(events.as_slice(), [ClientEvent::AuthRetry { cseq: 2, .. }]),
-            "{events:?}"
-        );
-        for event in events {
-            source.on_client_event(event, Instant::ZERO, &mut auth);
-        }
+        source.on_data(conn, stale(1).as_bytes(), Instant::ZERO, &mut auth);
         assert_eq!(
             source.take_actions().len(),
             1,
             "the one configured replay is written"
         );
-        let events = source.client.handle_data(stale(2).as_bytes()).events;
-        assert!(
-            matches!(events.as_slice(), [ClientEvent::Response { .. }]),
-            "the engine's cap is spent: {events:?}"
-        );
-        for event in events {
-            source.on_client_event(event, Instant::ZERO, &mut auth);
-        }
+        source.on_data(conn, stale(2).as_bytes(), Instant::ZERO, &mut auth);
         assert!(
             source.take_actions().is_empty(),
             "a spent lineage is not replayed again by the auth state"
@@ -1849,19 +2002,17 @@ mod tests {
     #[test]
     fn a_ping_of_the_camera_is_answered() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = rtsp_source(&url);
-        source.conn = Some(ConnId::new(1));
+        let mut source = connected_source(&url);
         source.phase = Phase::Playing;
         source.take_actions();
+        let conn = source.conn.expect("a connection");
         let mut auth = AuthState::new(
             url.clone(),
             Vec::new(),
             crate::test_support::DEFAULT_AUTH_LIMITS,
         );
         let ping = b"GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\n\r\n";
-        for event in source.client.handle_data(ping).events {
-            source.on_client_event(event, Instant::ZERO, &mut auth);
-        }
+        source.on_data(conn, ping, Instant::ZERO, &mut auth);
         let actions = Vec::from(source.take_actions());
         let [Action::Send { bytes, .. }] = actions.as_slice() else {
             panic!("expected one answer, got {actions:?}");
@@ -1887,8 +2038,9 @@ mod tests {
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
             Req::Describe,
+            None,
             Instant::ZERO,
-            &mut auth,
+            Some(&mut auth),
         );
         assert!(source.stale_replayed);
         assert_eq!(
@@ -1899,8 +2051,9 @@ mod tests {
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
             Req::Describe,
+            None,
             Instant::ZERO,
-            &mut auth,
+            Some(&mut auth),
         );
         assert!(
             source.take_actions().is_empty(),
@@ -1922,7 +2075,13 @@ mod tests {
             crate::test_support::DEFAULT_AUTH_LIMITS,
         );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
-        source.on_unauthorized(STATUS_UNAUTHORIZED, Req::Describe, Instant::ZERO, &mut auth);
+        source.on_unauthorized(
+            STATUS_UNAUTHORIZED,
+            Req::Describe,
+            None,
+            Instant::ZERO,
+            Some(&mut auth),
+        );
         assert!(
             source.take_actions().is_empty(),
             "credentials the server already rejected are not replayed"
@@ -1996,7 +2155,9 @@ mod tests {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
-        source.tracks.push(track_init());
+        if let Some(live) = source.live.as_mut() {
+            live.tracks.push(track_init());
+        }
         let data = test_fixtures::read("ts/h264-aac.ts");
         let media = test_harness::collect::media_from_ts(&data[..]).expect("demux the fixture");
         let sps = media
@@ -2016,7 +2177,7 @@ mod tests {
             !source.try_complete_video_config(TrackId::new(1), &sample),
             "an SPS without a PPS is not a usable config"
         );
-        match &source.tracks[0].config {
+        match &source.tracks()[0].config {
             CodecConfig::Avc { config, .. } => assert!(
                 config.config.sps.is_empty(),
                 "the placeholder must not take the SPS alone"
@@ -2029,7 +2190,9 @@ mod tests {
         let mut source = rtsp_source(url);
         source.take_actions();
         source.phase = Phase::Playing;
-        source.tracks.push(track_init());
+        if let Some(live) = source.live.as_mut() {
+            live.tracks.push(track_init());
+        }
         source.depa = Some(RtpStreamDepacketiser::new(
             vec![RtpStreamTrack::new(
                 TrackId::new(1),

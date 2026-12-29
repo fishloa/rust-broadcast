@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The RTSP 1.0 source runs on `rtsp_runtime::v1::Client` (#5315): each connection is one value that owns the engine (RTSP 1.0, or RTSP 2.0 behind `rtsp2` with its version probe) and dies with it. Keep-alive, the 401 retry, CSeq matching and the session timeout are the engine's; the reconnect, stall, redirect, track and depacketiser policy stays the source's. The bytes sent and events told are unchanged (`tests/it/rtsp_wire_transcript.rs`, `tests/it/engine_sessions.rs`).
 - The RTSP 2.0 source follows `v2::Client` onto the engine contract (#5315): a lost connection is one `Event::Disconnected`, `Action::Send` and `poll(now)` replace the client's own action names; behaviour towards the host is unchanged (a connection the host ended is not answered with `Action::Close`, and a failure in `on_data` or `on_deadline` ends as it did). `v2::Probe`'s outcome is its one event.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 

@@ -250,9 +250,10 @@
 @24000000 send ConnId(3) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @24000000 tracks ids=[1, 2]
 @60000000 send ConnId(3) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@60000000 WakeAt(Instant(90000000000))
+@60000000 WakeAt(Instant(84000000000))
+@84000000 WakeAt(Instant(90000000000))
 @96000000 send ConnId(3) GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@96000000 WakeAt(Instant(126000000000))
+@96000000 WakeAt(Instant(120000000000))
 ## end
 
 ## rtsp 1.0: media stops after a few frames (starve, stall notice, reconnect)
@@ -316,12 +317,11 @@
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 event AuthRequired { scheme: Digest, realm: Some("cam"), origin: Url { scheme: "rtsp", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("cam.test")), port: None, path: "/live/auth2", query: None, fragment: None }, resource_metadata: None }
 @0 event Status(WaitingForCredentials)
-@1100000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2 RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@1100000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2 RTSP/2.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/auth2", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@1100000 send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/2.0\r\nAccept-Ranges: npt\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=1", nonce="*", algorithm=MD5, nc=00000002, cnonce="*", qop=auth, response="*"\r\nCSeq: 4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@1100000 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=2", nonce="*", algorithm=MD5, nc=00000003, cnonce="*", qop=auth, response="*"\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1100000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2 RTSP/2.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/auth2", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1100000 send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/2.0\r\nAccept-Ranges: npt\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=1", nonce="*", algorithm=MD5, nc=00000002, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1100000 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=2", nonce="*", algorithm=MD5, nc=00000003, cnonce="*", qop=auth, response="*"\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @1100000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
-@1100000 send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/2.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000004, cnonce="*", qop=auth, response="*"\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1100000 send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/2.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000004, cnonce="*", qop=auth, response="*"\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @1100000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @1100000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @1100000 tracks ids=[1, 2]
@@ -337,8 +337,8 @@
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 event AuthRequired { scheme: Digest, realm: Some("cam"), origin: Url { scheme: "rtsp", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("cam.test")), port: None, path: "/live/auth2-twice", query: None, fragment: None }, resource_metadata: None }
 @0 event Status(WaitingForCredentials)
-@1000000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2-twice RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
-@1000000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2-twice RTSP/2.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/auth2-twice", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1000000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2-twice RTSP/2.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/auth2-twice", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+@1000000 send ConnId(1) DESCRIBE rtsp://cam.test/live/auth2-twice RTSP/2.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/auth2-twice", nonce="*", algorithm=MD5, nc=00000002, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @1000000 event AuthRejected { status: 401 }
 @1000000 event Status(WaitingForCredentials)
 ## end

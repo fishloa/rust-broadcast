@@ -7,8 +7,8 @@
 
 use crate::support;
 
-use std::fmt::Write as _;
 use core::time::Duration;
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use broadcast_auth::Credentials;
@@ -99,10 +99,7 @@ fn render_action(out: &mut String, now: u64, action: &Action) {
         } => {
             let mut names: Vec<&str> = headers.keys().map(|k| k.as_str()).collect();
             names.sort_unstable();
-            let _ = writeln!(
-                out,
-                "@{now} http {conn:?} {method} {url} headers={names:?}"
-            );
+            let _ = writeln!(out, "@{now} http {conn:?} {method} {url} headers={names:?}");
             for value in headers.get_all(http::header::AUTHORIZATION) {
                 let text = String::from_utf8_lossy(value.as_bytes());
                 let shown = if text.starts_with("Digest ") {
@@ -161,11 +158,7 @@ fn render_event(out: &mut String, now: u64, event: &Event) {
             );
         }
         other => {
-            let _ = writeln!(
-                out,
-                "@{now} event {}",
-                mask_digest(&format!("{other:?}"))
-            );
+            let _ = writeln!(out, "@{now} event {}", mask_digest(&format!("{other:?}")));
         }
     }
 }
@@ -194,7 +187,10 @@ impl From<Vec<u8>> for Reply {
 }
 
 impl Reply {
-    #[expect(dead_code, reason = "a script closes after an answer where one writes it")]
+    #[expect(
+        dead_code,
+        reason = "a script closes after an answer where one writes it"
+    )]
     fn closing(bytes: Vec<u8>) -> Self {
         Self {
             bytes,
@@ -251,7 +247,11 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(url: &str, config: Config, script: impl FnMut(usize, &str, u32) -> Reply + 'static) -> Self {
+    fn new(
+        url: &str,
+        config: Config,
+        script: impl FnMut(usize, &str, u32) -> Reply + 'static,
+    ) -> Self {
         let session = Session::open(Url::parse(url).expect("url"), config, at(0)).expect("open");
         Self {
             session,
@@ -330,11 +330,7 @@ impl Runner {
                 }
                 self.inbound.extend_from_slice(&bytes);
                 let mut answered = false;
-                loop {
-                    let Some(end) = self.inbound.windows(4).position(|w| w == b"\r\n\r\n")
-                    else {
-                        break;
-                    };
+                while let Some(end) = self.inbound.windows(4).position(|w| w == b"\r\n\r\n") {
                     let head = String::from_utf8_lossy(&self.inbound[..end]).into_owned();
                     self.inbound.drain(..end + 4);
                     if head.starts_with("RTSP/") {
@@ -429,7 +425,13 @@ impl Runner {
     }
 }
 
-fn scenario(name: &str, url: &str, config: Config, out: &mut String, run: impl FnOnce(&mut Runner)) {
+fn scenario(
+    name: &str,
+    url: &str,
+    config: Config,
+    out: &mut String,
+    run: impl FnOnce(&mut Runner),
+) {
     let _ = writeln!(out, "## {name}");
     let mut runner = Runner::new(url, config, healthy_script(60));
     run(&mut runner);
@@ -541,11 +543,16 @@ fn healthy_script(timeout: u32) -> impl FnMut(usize, &str, u32) -> Reply + 'stat
     }
 }
 
-
 fn rtsp_play_to_end(out: &mut String) {
-    for (label, config) in [("rtsp 1.0", v1()), ("rtsp 2.0 preferred", preferred()), ("rtsp 2.0 only", only())] {
+    for (label, config) in [
+        ("rtsp 1.0", v1()),
+        ("rtsp 2.0 preferred", preferred()),
+        ("rtsp 2.0 only", only()),
+    ] {
         scenario(
-            &format!("{label}: play to the end; server hangs up in mid-media; reconnect and play again"),
+            &format!(
+                "{label}: play to the end; server hangs up in mid-media; reconnect and play again"
+            ),
             &format!("{BASE_URL}play-to-end"),
             config,
             out,
@@ -675,7 +682,9 @@ fn rtsp_1_0_redirect(out: &mut String) {
                         "RTSP/1.0",
                         200,
                         cseq,
-                        &format!("Transport: RTP/AVP/TCP;unicast;interleaved={channels}\r\nSession: A1B2C3D4\r\n"),
+                        &format!(
+                            "Transport: RTP/AVP/TCP;unicast;interleaved={channels}\r\nSession: A1B2C3D4\r\n"
+                        ),
                         "",
                     )
                 }
@@ -855,11 +864,7 @@ fn rtsp_1_0_one_byte(out: &mut String) {
 }
 
 #[expect(dead_code, reason = "kept for a scripted RTMP server")]
-fn rtmp_script(
-    connects: usize,
-    head: &str,
-    _cseq: u32,
-) -> Reply {
+fn rtmp_script(connects: usize, head: &str, _cseq: u32) -> Reply {
     let _ = (connects, head);
     Reply::silent()
 }
@@ -970,11 +975,9 @@ impl RtmpRunner {
                     self.deliver(&reply, now);
                 }
             }
-            Action::Close { conn } => {
-                if self.conn == Some(conn) {
-                    self.conn = None;
-                    self.peer = None;
-                }
+            Action::Close { conn } if self.conn == Some(conn) => {
+                self.conn = None;
+                self.peer = None;
             }
             _ => {}
         }
@@ -1002,12 +1005,7 @@ impl RtmpRunner {
     }
 
     fn send_user_control(&mut self, ts: u32) {
-        let bytes = self
-            .peer
-            .as_mut()
-            .expect("a peer")
-            .ping(ts)
-            .expect("ping");
+        let bytes = self.peer.as_mut().expect("a peer").ping(ts).expect("ping");
         let now = self.now;
         self.deliver(&bytes, now);
         self.drain();
@@ -1016,8 +1014,11 @@ impl RtmpRunner {
     fn peer_close(&mut self, error: Option<&str>) {
         if let Some(conn) = self.conn.take() {
             self.peer = None;
-            self.session
-                .on_closed(conn, error.map(|e| TransportError::other(e.to_owned())), at(self.now));
+            self.session.on_closed(
+                conn,
+                error.map(|e| TransportError::other(e.to_owned())),
+                at(self.now),
+            );
         }
     }
 }
@@ -1025,7 +1026,10 @@ impl RtmpRunner {
 const RTMP_URL: &str = "rtmp://origin.test/live/cam1";
 
 fn rtmp_play_to_end(out: &mut String) {
-    let _ = writeln!(out, "## rtmp: connect, play to the end, server hangs up in mid-media");
+    let _ = writeln!(
+        out,
+        "## rtmp: connect, play to the end, server hangs up in mid-media"
+    );
     let mut r = RtmpRunner::new(RTMP_URL);
     r.advance_to(0);
     r.send_tags(12);
@@ -1048,7 +1052,10 @@ fn rtmp_ping(out: &mut String) {
 }
 
 fn rtmp_reconnect(out: &mut String) {
-    let _ = writeln!(out, "## rtmp: server hangs up before answering, reconnect with backoff");
+    let _ = writeln!(
+        out,
+        "## rtmp: server hangs up before answering, reconnect with backoff"
+    );
     let mut r = RtmpRunner::new(RTMP_URL);
     r.silent = true;
     r.advance_to(0);
@@ -1068,7 +1075,11 @@ fn rtmp_garbage(out: &mut String) {
     let mut r = RtmpRunner::new(RTMP_URL);
     r.advance_to(0);
     if let Some(conn) = r.conn {
-        r.session.on_data(conn, b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", at(SEC));
+        r.session.on_data(
+            conn,
+            b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+            at(SEC),
+        );
     }
     r.advance_to(SEC + 1);
     r.advance_to(10 * SEC);
@@ -1077,7 +1088,10 @@ fn rtmp_garbage(out: &mut String) {
 }
 
 fn rtmp_media_stops(out: &mut String) {
-    let _ = writeln!(out, "## rtmp: media stops after some tags (starve, stall notice, reconnect)");
+    let _ = writeln!(
+        out,
+        "## rtmp: media stops after some tags (starve, stall notice, reconnect)"
+    );
     let mut r = RtmpRunner::new(RTMP_URL);
     r.advance_to(0);
     r.send_tags(12);
