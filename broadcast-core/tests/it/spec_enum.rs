@@ -3,7 +3,7 @@
 
 const RATE_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Masked 4-bit code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Rate: u8 & RATE_MASK {
@@ -15,7 +15,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Wide: u16 {
         0x0100 => Low "low",
@@ -24,7 +24,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ByValue: u8, name(self) {
         7 => Seven "seven",
@@ -32,7 +32,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub enum Catch: u8 = from_code / pub(crate) to_code {
         #[default]
@@ -92,7 +92,7 @@ fn conversions_are_const() {
     assert_eq!(FROM_IS_CONST, Rate::Fps24);
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Everything: u8 & EVERYTHING_MASK = from_bits / to_bits, name(self) {
         3 => Three "three",
@@ -109,7 +109,7 @@ fn every_header_option_combines() {
     assert_eq!(Everything::Reserved(4).name(), "reserved value");
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Long: u32 {
         0x0001_0000 => Big "big",

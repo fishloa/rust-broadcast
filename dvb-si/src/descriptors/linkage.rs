@@ -236,7 +236,7 @@ impl LinkageType {
 }
 broadcast_core::impl_spec_display!(LinkageType, ExtendedEventLinkage, Reserved);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Hand-over type — ETSI EN 300 468 Table 62.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -249,7 +249,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Link type — ETSI EN 300 468 Table 66.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -268,7 +268,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Target id type — ETSI EN 300 468 Table 67.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

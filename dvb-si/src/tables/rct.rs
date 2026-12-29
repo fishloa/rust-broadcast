@@ -178,7 +178,7 @@ const EARLY_START_WINDOW_MASK: u8 = 0x07;
 /// `late_end_window(5)` mask inside the locator window byte: bits `[4:0]`.
 const LATE_END_WINDOW_MASK: u8 = 0x1F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Link type — ETSI TS 102 323 §10.4.3 Table 111.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

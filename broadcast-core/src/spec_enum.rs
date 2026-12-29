@@ -8,7 +8,7 @@
 /// `Reserved(repr)`, so `from_*` is lossless and `to_*` is its inverse.
 ///
 /// ```
-/// broadcast_common::spec_enum! {
+/// broadcast_core::spec_enum! {
 ///     /// `frame_rate_code`.
 ///     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 ///     pub enum Rate: u8 & RATE_MASK {
@@ -30,8 +30,8 @@
 /// the code and the label (a row may add its own `///` lines), `pub const fn
 /// from_u8(u8) -> Self` and `to_u8(self) -> u8` (`u16`, `u32` likewise),
 /// `pub const fn name(&self)` (the label, `"reserved"` for `Reserved`) and
-/// `Display` through `broadcast_core::impl_spec_display!` (the calling crate
-/// depends on `broadcast-core`). A code listed twice fails the build.
+/// `Display` through [`impl_spec_display!`](crate::impl_spec_display). A code
+/// listed twice fails the build.
 ///
 /// The header says only what differs from that usual case, in this order:
 ///
@@ -47,7 +47,7 @@
 /// A code listed twice does not compile:
 ///
 /// ```compile_fail
-/// broadcast_common::spec_enum! {
+/// broadcast_core::spec_enum! {
 ///     #[derive(Debug)]
 ///     pub enum Twice: u8 {
 ///         1 => A "a",
@@ -136,7 +136,7 @@ macro_rules! spec_enum {
             $crate::spec_enum!(@name $recv $catch [$($clabel)?] $( $variant $label ),+);
         }
 
-        ::broadcast_core::impl_spec_display!($name, $catch);
+        $crate::impl_spec_display!($name, $catch);
 
         const _: () = {
             let codes = [$( $code as u128 ),+];

@@ -60,7 +60,7 @@ const POSITION_FLAG_MASK: u8 = 0x01;
 /// Shift of `coordinate_system`.
 const COORDINATE_SYSTEM_SHIFT: u32 = 2;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Icon transport mode — ETSI EN 300 468 §6.4.8 Table 146
     /// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/146-icon-transport-mode-coding.md`).
     ///

@@ -270,7 +270,7 @@ impl Serialize for CcPinEvent {
 
 // --- SAC protocol datatypes (§6.4.3.3, Tables 9-13) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `datatype_id` of a SAC protocol datatype (§6.4.3.3, Tables 9-13 + the new
     /// multi-stream `LTS_id` = 50). The named values are those referenced by the
     /// TS 103 205 protocol tables; other values are [`DatatypeId::Other`].
@@ -306,7 +306,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `operating_mode` (datatype 38) values (§6.4.3.3.2 prose): the CICAM treats
     /// the programme as unattended when this is `Timeshift` or `UnattendedRecording`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

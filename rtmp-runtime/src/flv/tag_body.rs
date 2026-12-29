@@ -219,7 +219,7 @@ impl CodecId {
 
 broadcast_core::impl_spec_display!(CodecId, Reserved, Unknown);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `AVCPacketType` of an AVC `AVCVIDEOPACKET` (§E.4.3.2).
     #[non_exhaustive]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -663,7 +663,7 @@ impl SoundType {
 
 broadcast_core::impl_spec_display!(SoundType);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `AACPacketType` of an AAC `AACAUDIODATA` (§E.4.2.2).
     #[non_exhaustive]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

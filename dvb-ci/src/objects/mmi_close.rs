@@ -8,7 +8,7 @@ use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use broadcast_core::{Parse, Serialize};
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `close_mmi_cmd_id` values (Table, p. 36).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

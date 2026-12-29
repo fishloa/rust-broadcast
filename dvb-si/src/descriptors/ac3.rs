@@ -29,7 +29,7 @@ const COMPONENT_TYPE_SERVICE_TYPE_SHIFT: u8 = 3;
 const COMPONENT_TYPE_SERVICE_TYPE_MASK: u8 = 0x07;
 const COMPONENT_TYPE_CHANNELS_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// AC-3 / Enhanced AC-3 service type — EN 300 468 Annex D Table D.4.
     ///
     /// 3-bit field `[5:3]` of the component_type byte. Values 0–7 are assigned
@@ -54,7 +54,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// AC-3 / Enhanced AC-3 channel mode — EN 300 468 Annex D Table D.5.
     ///
     /// 3-bit field `[2:0]` of the component_type byte. Values 0–6 are assigned

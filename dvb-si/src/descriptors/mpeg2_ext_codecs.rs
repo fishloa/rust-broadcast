@@ -209,7 +209,7 @@ impl LcevcLinkage {
 
 // ───────────────────────── 0x19 Media_service_kind_descriptor ───────────────
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `media_type_idc` (Table 2-146).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -223,7 +223,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `configuration_type` (Table 2-149).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

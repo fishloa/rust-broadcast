@@ -63,7 +63,7 @@ impl EventType {
 }
 broadcast_core::impl_spec_display!(EventType, Reserved);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `reply` — the event request reply code (Table 60).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

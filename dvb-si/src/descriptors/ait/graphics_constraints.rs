@@ -32,7 +32,7 @@ const HANDLES_EXTERNALLY_CONTROLLED_VIDEO: u8 = 0x01;
 pub const RESERVED_FUTURE_USE_DEFAULT: ReservedOnes<RESERVED_BITS> =
     ReservedOnes::<RESERVED_BITS>::FILL;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `graphics_configuration_byte` (TS 102 809 §5.2.9.2 Table 9).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

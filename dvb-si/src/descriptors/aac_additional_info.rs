@@ -2,7 +2,7 @@
 //!
 //! Indicates whether and how AAC data with Bandwidth Extension is present.
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// MPEG-2_AAC_additional_information field values (Table 2-95).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

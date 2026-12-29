@@ -73,7 +73,7 @@ const RESERVED8_ONES: ReservedOnes<RESERVED_C_BITS> = ReservedOnes::<RESERVED_C_
 
 const CHINA_CAPTION_CHAR_SET_MASK: u8 = 0x3F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `char_set` — GY/T 270-2013 Table 9 (6 bits).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

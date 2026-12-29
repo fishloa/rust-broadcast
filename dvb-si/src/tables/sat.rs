@@ -366,7 +366,7 @@ pub struct CellFragmentBody {
 
 // ── Time Association (Table 11e) ────────────────────────────────────────────
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Association type coding — ETSI EN 300 468 §5.2.11.4 Table 11f.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -422,7 +422,7 @@ pub struct TimeAssociationBody {
 
 // ── Beamhopping Time Plan (Table 11g) ───────────────────────────────────────
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Time plan mode — ETSI EN 300 468 §5.2.11.5 Table 11g
     /// (`private/specs-verified/dvb/dvb-si/tables/en_300_468/11g-beamhopping-time-plan-info.md`).
     ///
@@ -629,7 +629,7 @@ pub struct PositionV3Metadata {
     pub reserved_zero_future_use: ReservedZero<1>,
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Interpolation type coding — ETSI EN 300 468 §5.2.11.6 Table 11i.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

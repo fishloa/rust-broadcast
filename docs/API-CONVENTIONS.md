@@ -127,7 +127,7 @@ A per-crate entry in the same file is a reasoned exception for one dependency in
 ## Surface
 
 
-- Public enums/structs that can grow are `#[non_exhaustive]`; spec enums carry `name()` + `Display`, declared with `spec_enum!` where the codes come from a table.
+- Public enums/structs that can grow are `#[non_exhaustive]`; spec enums carry `name()` + `Display`, declared with `broadcast_core::spec_enum!` where the codes come from a table.
 - A dispatch trait (`TableDef`, `ApduDef`, `CommandDef` and the like: constants that tie a type to a wire identity for a `declare_*!` list) is sealed with a `sealed::Sealed` supertrait unless an outside crate is meant to implement it. An outside crate is meant to when the crate ships a registry that takes the trait as its bound (`DescriptorDef` and `TableDef` through dvb-si's `DescriptorRegistry`/`TableRegistry`, `ExtensionBodyDef` through `ExtensionRegistry`, `PayloadDef` through dvb-t2mi's `PayloadRegistry`, `isobmff::BoxDef` through `BoxRegistry`); that trait stays open and its documentation says so, and a new item on it always has a default. `webrtc-runtime::Profile` is the model for a sealed one. A helper trait whose only users are inside the crate is `pub(crate)`.
 - A library limit, count or window is a required value the caller supplies. "Retry forever" and "never pace" are named choices of an enum the caller picks a variant of (`RetryLimit::Forever`, `ReadAhead::Unlimited`, `TracksHold::Off`), never `None` and never a default.
 - `pub` only what consumers need, and nothing that exists for a test (a test seam is crate-private and `#[cfg(test)]`); no re-export aliases for removed names (delete, don't deprecate).

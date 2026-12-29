@@ -23,7 +23,7 @@ const COMPOSITION_PAGE_ID_OFFSET: usize = SUBTITLING_TYPE_OFFSET + 1;
 /// Offset of `ancillary_page_id` in an entry.
 const ANCILLARY_PAGE_ID_OFFSET: usize = COMPOSITION_PAGE_ID_OFFSET + size_of::<u16>();
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Subtitling type — ETSI EN 300 468 Table 26 (`stream_content = 0x03`).
     ///
     /// Wire values `0x10`–`0x2F` are defined per §6.2.41 / Table 26.

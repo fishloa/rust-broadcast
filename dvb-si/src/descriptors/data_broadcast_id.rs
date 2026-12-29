@@ -55,7 +55,7 @@ use broadcast_core::len::need_out;
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// SSU `update_type` — ETSI TS 102 006 §7.1 Table 5
     /// (`private/specs-verified/dvb/dvb-si/`, Table 5 — Update_type coding).
     ///

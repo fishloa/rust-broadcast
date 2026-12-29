@@ -37,7 +37,7 @@ pub const DVB_IDENTIFIER: u32 = 0x4456_425F;
 /// `break_num` (1) + `breaks_expected` (1) + reserved/equivalent_segmentation_type (1).
 const FIXED_BODY_LEN: usize = 3;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `equivalent_segmentation_type` — §5.3.5.16, Table 2 (4 bits).
     ///
     /// Identifies the `segmentation_type` that would be used for the equivalent

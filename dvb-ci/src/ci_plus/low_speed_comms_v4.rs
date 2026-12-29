@@ -107,7 +107,7 @@ broadcast_core::impl_spec_display!(ConnectionState, Reserved);
 
 // --- IP_protocol_version (Table 86) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `IP_protocol_version` values (Table 86), used in [`MulticastDescriptor`].
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -555,7 +555,7 @@ pub const HYBRID_DESCRIPTOR_TAG: u8 = 0x05;
 /// `descriptor_tag` of the multicast_descriptor (Table 85).
 pub const MULTICAST_DESCRIPTOR_TAG: u8 = 0x06;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `IP_connection_type` values (Table 84), selecting the hybrid_descriptor's
     /// inner connection descriptor.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

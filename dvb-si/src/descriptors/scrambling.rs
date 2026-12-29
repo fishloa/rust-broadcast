@@ -15,7 +15,7 @@ const HEADER_LEN: usize = 2;
 /// Fixed payload length: a single scrambling_mode byte (EN 300 468 Table 86).
 const BODY_LEN: u8 = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Scrambling mode — ETSI EN 300 468 Table 87.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
