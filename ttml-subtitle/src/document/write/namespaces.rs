@@ -1,5 +1,4 @@
 use super::super::*;
-use super::elements::serialize_opt_attr;
 use super::helpers::*;
 
 use alloc::borrow::Cow;
@@ -454,11 +453,6 @@ pub(crate) fn serialize_xml_space(
         push_attr(t, "xml:space", space.name());
     }
     Ok(())
-}
-
-/// Write `xml:base` (TTML2 §7.4, #1110/TT-W1).
-pub(crate) fn serialize_xml_base(t: &mut BytesStart<'_>, base: &Option<String>) -> WriteOutcome {
-    serialize_opt_attr(t, "xml:base", base)
 }
 
 /// Walk the whole document once and plan its declarations: every binding the

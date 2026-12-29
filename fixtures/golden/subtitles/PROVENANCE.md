@@ -23,3 +23,7 @@ The tests (`ttml-subtitle/tests/it/golden.rs`) compare the current output to the
 byte difference. Intended, documented differences from main are listed in the crate
 CHANGELOG `### Changed` section; none of them is exercised by these inputs.
 
+The `.xml` files are still byte-identical to that commit's output. The `parse.txt` files are `Debug` dumps of the
+ttml-subtitle model, which has no counterpart on `b383d298`: they are re-blessed from this crate
+(`GOLDEN_BLESS=<this directory> cargo test -p ttml-subtitle --all-features --locked --test it golden`) when the
+model's fields move (0.12.0, #5349: the attribute groups), and the diff of the `.xml` files in that commit is empty.
