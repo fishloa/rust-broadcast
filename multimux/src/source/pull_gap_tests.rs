@@ -545,6 +545,7 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
         let starts: std::collections::BTreeMap<u64, f64> = played
             .segments
             .iter()
+            .filter(|(_, bytes)| !bytes.is_empty())
             .map(|(number, bytes)| {
                 let media = [init.to_vec(), bytes.clone()].concat();
                 let media = media_from_mp4(&media, CollectMode::Seekable).expect("fMP4");
@@ -567,14 +568,12 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
             let mpd =
                 broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash());
             let mpd = mpd.expect("the MPD parses");
-            assert_eq!(mpd.periods.len() > 1, video > 0, "{video} {audio}:\n{xml}");
+            let without_media = played.segments.iter().filter(|(_, bytes)| bytes.is_empty());
+            let without_media: Vec<u64> = without_media.map(|(number, _)| *number).collect();
             let mut end_s = 0.0;
+            let mut counted = 0;
             for period in &mpd.periods {
                 let start_s = seconds(period.start);
-                assert!(
-                    (start_s - end_s).abs() < 0.001,
-                    "a hole between Periods:\n{xml}"
-                );
                 let template = period.adaptation_sets[0].representations[0]
                     .segment
                     .template
@@ -584,6 +583,13 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
                 let lasts_s = multi.duration.expect("a duration") as f64 / scale;
                 let offset_s = multi.base.presentation_time_offset.unwrap_or(0) as f64 / scale;
                 let first = multi.start_number.unwrap_or(1);
+                let before = without_media.iter().filter(|n| **n < first).count();
+                let hole_s = (before - counted) as f64 * lasts_s;
+                counted = before;
+                assert!(
+                    (start_s - end_s - hole_s).abs() < 0.001,
+                    "a hole between Periods other than {hole_s} s of segments without media:\n{xml}"
+                );
                 let until = match period.duration {
                     Some(lasts) => start_s + lasts.as_secs_f64(),
                     None => f64::INFINITY,

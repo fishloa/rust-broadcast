@@ -1859,8 +1859,8 @@ impl LlHlsSegmenter {
     /// there: its media is lost or late. Parts are cut without it for as long
     /// as a whole part target fits before `until`. Each states the part
     /// target and holds what the other tracks have for that time; the first
-    /// one also holds the anchor's samples not yet in a part, and ends its
-    /// segment. The segments after it hold such parts alone and end at the
+    /// one also holds the anchor's samples not yet in a part, states no more
+    /// than its segment has room for below the target, and ends its segment. The segments after it hold such parts alone and end at the
     /// segment target (RFC 8216bis section 4.4.4.9: no part lasts longer than
     /// the Part Target Duration, and a segment's parts add up to it;
     /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
@@ -1887,11 +1887,11 @@ impl LlHlsSegmenter {
                 .part_base_decode
                 .saturating_add(self.led)
                 .saturating_sub(self.part_gap_ticks);
-            let next = stated_end.saturating_add(self.part_target_ticks);
             let reach = until
                 .saturating_sub(end_dts)
                 .saturating_add(ticks_to_i64(pushed_end));
-            if next <= pushed_end || ticks_to_i64(next) > reach {
+            let silent_from = stated_end.max(pushed_end);
+            if ticks_to_i64(silent_from.saturating_add(self.part_target_ticks)) > reach {
                 return Ok(());
             }
             if self.led == 0 && unparted == 0 && !self.led_segment {
@@ -1902,13 +1902,24 @@ impl LlHlsSegmenter {
                 self.led_segment = true;
             }
             let first = self.led == 0 && !self.led_segment;
+            let step = if first {
+                let parted = self.anchor_seg_dur.saturating_sub(unparted);
+                let room = self.target_ticks.saturating_sub(parted);
+                self.part_target_ticks.min(room).max(unparted)
+            } else {
+                self.part_target_ticks
+            };
+            let next = stated_end.saturating_add(step);
+            if next < pushed_end {
+                return Ok(());
+            }
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
             let independent = self.any_sync(&take_ends);
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
                 .saturating_sub(ticks_to_i64(pushed_end));
-            let duration = ticks_duration(self.part_target_ticks, scale);
+            let duration = ticks_duration(step, scale);
             let led = next.saturating_sub(pushed_end);
             self.anchor_seg_dur = self
                 .anchor_seg_dur

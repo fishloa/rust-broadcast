@@ -69,6 +69,7 @@ impl RouteHandle {
         .with_audio_profiles(self.audio_profiles_for_segmenter())
         .with_subtitles(self.subtitles_enabled())
         .with_trunk_config(*self.trunk_config())
+        .with_live_multiplex(self.live_multiplex())
     }
 }
 

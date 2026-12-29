@@ -147,9 +147,10 @@ pub struct SegmenterLimits {
     pub trunk: crate::trunk::TrunkLimits,
     /// Leader segment durations remembered to size gap placeholders.
     pub leader_duration_history: usize,
-    /// How long the track that times the segments may deliver nothing, while
-    /// another track is further ahead of it than this delivery has had it,
-    /// before LL-HLS parts are cut without it. Chosen at or above a client's
+    /// How long the track that times the segments of a
+    /// [`SegmenterConfig::live_multiplex`] may deliver nothing, while another
+    /// track is further ahead of it than this delivery has had it, before
+    /// LL-HLS parts are cut without it. Chosen at or above a client's
     /// PART-HOLD-BACK, at least three part targets (RFC 8216bis section
     /// 4.4.3.8; `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
     pub anchor_wait: Duration,
@@ -207,6 +208,13 @@ pub struct SegmenterConfig {
     pub subtitles_enabled: bool,
     /// Ring bounds for the trunks this configuration creates.
     pub trunk_config: crate::trunk::TrunkConfig,
+    /// The source delivers its tracks together as they are made (a live
+    /// multiplex), so a track that delivers nothing while another goes on has
+    /// lost its media: LL-HLS parts are then cut without it after
+    /// [`SegmenterLimits::anchor_wait`]. Off for a source that delivers each
+    /// track in pieces of its own, where a silent track may only come later
+    /// and is waited for.
+    pub live_multiplex: bool,
     /// All remaining caller-supplied bounds of the segmenter and its followers.
     pub limits: SegmenterLimits,
 }
@@ -229,6 +237,7 @@ impl SegmenterConfig {
             audio_profiles: Vec::new(),
             subtitles_enabled: true,
             trunk_config: crate::trunk::TrunkConfig::new(limits.trunk),
+            live_multiplex: false,
             limits,
         }
     }
@@ -292,6 +301,11 @@ impl SegmenterConfig {
     /// Sets the ring bounds of the trunks this configuration creates.
     pub fn with_trunk_config(mut self, v: crate::trunk::TrunkConfig) -> Self {
         self.trunk_config = v;
+        self
+    }
+    /// Sets [`Self::live_multiplex`].
+    pub fn with_live_multiplex(mut self, v: bool) -> Self {
+        self.live_multiplex = v;
         self
     }
 
@@ -1988,7 +2002,8 @@ impl ProgramSegmenter {
     /// it: a track that only comes later than the others, as its delivery
     /// has it, is not taken for a silent one.
     fn lead_while_the_anchor_is_silent(&mut self) {
-        let Some(seen) = self.anchor_seen.filter(|_| self.gap.is_none()) else {
+        let leads = self.config.live_multiplex && self.gap.is_none();
+        let Some(seen) = self.anchor_seen.filter(|_| leads) else {
             return;
         };
         if self.now.saturating_duration_since(seen) < self.config.limits.anchor_wait {
@@ -3113,7 +3128,8 @@ impl ProgramSegmenter {
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
-        let short_by = if self.off_grid.remove(&segment.segment_seq.value()) {
+        let off_grid = self.off_grid.remove(&segment.segment_seq.value());
+        let short_by = if off_grid {
             self.config.target_duration.saturating_sub(duration)
         } else {
             Duration::ZERO
@@ -3122,6 +3138,11 @@ impl ProgramSegmenter {
             .without_media
             .remove(&segment.segment_seq.value())
             .unwrap_or_default();
+        let without_media = if off_grid {
+            duration.saturating_sub(self.config.target_duration)
+        } else {
+            without_media
+        };
         let entry = SegmentEntry::new(
             segment.bytes,
             segment.segment_seq,

@@ -2222,6 +2222,9 @@ pub struct RouteHandle {
     /// for the damage metric's `source` label — the admin API's fixed token
     /// set, [`DEFAULT_INPUT_KIND`] until [`Self::with_input_kind`] is called.
     input_kind: &'static str,
+    /// The input delivers its tracks together as they are made (see
+    /// [`Self::with_live_multiplex`]).
+    live_multiplex: bool,
     /// Per-route DVR config — `None` when not configured, passed to every
     /// [`ProgramServing::new`] built by [`Self::publish_program`].
     dvr_config: Option<crate::dvr::DvrConfig>,
@@ -2344,6 +2347,7 @@ impl RouteHandle {
             programs: RwLock::new(BTreeMap::new()),
             name: DEFAULT_ROUTE_NAME.to_string(),
             input_kind: DEFAULT_INPUT_KIND,
+            live_multiplex: false,
             dvr_config: None,
             archive_floors: Mutex::new(crate::dvr::ArchiveFloors::new()),
             archive_predecessors: Mutex::new(BTreeMap::new()),
@@ -2379,6 +2383,23 @@ impl RouteHandle {
     pub fn with_input_kind(mut self, input_kind: &'static str) -> Self {
         self.input_kind = input_kind;
         self
+    }
+
+    /// Says that the input delivers its tracks together as they are made, so
+    /// that video which delivers nothing while the sound goes on is lost and
+    /// not only later: the LL-HLS parts then go on without it. Off until
+    /// called; an input that fetches each track in pieces of its own leaves
+    /// it off.
+    #[must_use]
+    pub fn with_live_multiplex(mut self, live_multiplex: bool) -> Self {
+        self.live_multiplex = live_multiplex;
+        self
+    }
+
+    /// Whether the input delivers its tracks together as they are made.
+    #[must_use]
+    pub fn live_multiplex(&self) -> bool {
+        self.live_multiplex
     }
 
     /// This route's input kind token — [`DEFAULT_INPUT_KIND`] when the route

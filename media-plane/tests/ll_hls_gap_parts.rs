@@ -143,6 +143,8 @@ fn arrivals_without(media: &Collected, lost_video_s: f64, late: bool) -> Vec<(f6
 enum Output {
     Fmp4,
     SplitAudio,
+    /// Muxed fMP4 from a source that delivers each track in pieces of its own.
+    InPieces,
 }
 
 const OUTPUTS: [Output; 2] = [Output::Fmp4, Output::SplitAudio];
@@ -201,10 +203,13 @@ fn config(output: Output) -> SegmenterConfig {
     };
     let config = SegmenterConfig::new(limits, targets);
     match output {
-        Output::Fmp4 => config,
-        Output::SplitAudio => config.with_audio_rendition_sources(vec![
-            transmux::audio_profile::AudioTrackSelector::Index(0),
-        ]),
+        Output::Fmp4 => config.with_live_multiplex(true),
+        Output::InPieces => config,
+        Output::SplitAudio => config
+            .with_live_multiplex(true)
+            .with_audio_rendition_sources(vec![
+                transmux::audio_profile::AudioTrackSelector::Index(0),
+            ]),
     }
 }
 
@@ -469,7 +474,7 @@ fn video_gaps_keep_parts_within_the_part_target_and_the_segments_add_up() {
 fn audio_segments<'a>(served: &'a Served, output: Output) -> &'a [SeenSegment] {
     match output {
         Output::SplitAudio => &served.rendition,
-        Output::Fmp4 => &served.segments,
+        _ => &served.segments,
     }
 }
 
@@ -615,5 +620,25 @@ fn video_that_comes_late_in_a_burst_is_served_whole() {
             lasts(&served),
             lasts(&in_time)
         );
+    }
+}
+
+/// A source that delivers each track in pieces of its own is cut the same
+/// however late its video comes: nothing is taken for lost while it is
+/// silent. (How much sound a segment holds follows the delivery, as ever.)
+#[test]
+fn a_source_in_pieces_is_cut_the_same_however_late_its_video_comes() {
+    let media = source(LENGTH_S);
+    let cuts = |served: &Served| -> Vec<(u32, Duration, Vec<Vec<u8>>)> {
+        let segments = served.segments.iter();
+        segments
+            .map(|s| (s.sequence, s.duration, s.video.clone()))
+            .collect()
+    };
+    let in_time = cuts(&serve(Output::InPieces, &media, 0.0));
+    for late_s in [1.0, 3.0, 6.0] {
+        let late = arrivals_without(&media, late_s, true);
+        let served = serve_arrivals(Output::InPieces, &media, late_s, late);
+        assert!(cuts(&served) == in_time, "video {late_s} s late");
     }
 }
