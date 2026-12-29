@@ -53,6 +53,8 @@ pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
 pub(crate) const MAX_UDP_DATAGRAM: usize = 65_536;
 pub(crate) mod client_host;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+mod operator_recording;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod pull_gap_tests;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod pull_jump_tests;

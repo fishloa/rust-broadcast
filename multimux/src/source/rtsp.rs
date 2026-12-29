@@ -154,7 +154,7 @@ pub(crate) async fn run_rtsp_with(
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::error::{Phase, ProtocolFailure};
     use crate::route::RouteConfig;
@@ -213,7 +213,12 @@ mod tests {
     /// (+ body, with a matching `Content-Length`) — hand-written wire text,
     /// but to the real grammar `rtsp_types::Message::parse` (driven via
     /// `ClientSession::handle_data`) actually parses, not a shortcut.
-    fn rtsp_response(cseq: u32, status: &str, extra_headers: &str, body: &str) -> Vec<u8> {
+    pub(crate) fn rtsp_response(
+        cseq: u32,
+        status: &str,
+        extra_headers: &str,
+        body: &str,
+    ) -> Vec<u8> {
         let content_length = if body.is_empty() {
             String::new()
         } else {
@@ -225,7 +230,7 @@ mod tests {
 
     /// A minimal, valid single-track SDP body (RFC 4566), the same fixture
     /// the pre-5a RTP/RTSP tests used.
-    fn sdp_body() -> String {
+    pub(crate) fn sdp_body() -> String {
         let sprop = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
         format!(
             "v=0\r\n\
@@ -424,7 +429,7 @@ mod tests {
         seen
     }
 
-    fn rtsp1(route: RtspRoute) -> RtspRoute {
+    pub(crate) fn rtsp1(route: RtspRoute) -> RtspRoute {
         route.with_rtsp_version(crate::config::RtspInputVersion::V1)
     }
 

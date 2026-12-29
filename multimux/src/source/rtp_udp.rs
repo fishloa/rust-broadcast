@@ -197,7 +197,7 @@ pub async fn run_rtp_udp(
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::route::RouteConfig;
     use broadcast_net::net::{MulticastJoin, UdpOptions};
@@ -209,7 +209,7 @@ mod tests {
     const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
     const TRUNK_WAIT: Duration = Duration::from_secs(10);
 
-    fn sdp_body() -> String {
+    pub(crate) fn sdp_body() -> String {
         format!(
             "v=0\r\n\
              o=- 0 0 IN IP4 127.0.0.1\r\n\
@@ -221,7 +221,7 @@ mod tests {
         )
     }
 
-    fn h264_rtp_packet(seq: u16, timestamp: u32, marker: bool, nal: &[u8]) -> Vec<u8> {
+    pub(crate) fn h264_rtp_packet(seq: u16, timestamp: u32, marker: bool, nal: &[u8]) -> Vec<u8> {
         const PT_H264_DYNAMIC: u8 = 96;
         const SSRC: u32 = 0xCAFE_BABE;
         let wire = rtp_packet::RtpPacket {
