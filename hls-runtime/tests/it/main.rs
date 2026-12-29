@@ -68,6 +68,7 @@ mod segment_failure;
 mod segment_skips;
 #[cfg(feature = "server")]
 mod send_sync;
+mod session;
 mod streaming_demux;
 #[cfg(feature = "server")]
 mod subtitle_decl;
