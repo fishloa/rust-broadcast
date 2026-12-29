@@ -65,13 +65,13 @@ fn long_short_media() -> Media {
 const LONG_SHORT_MPD: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" minBufferTime="PT2S" mediaPresentationDuration="PT1S">
   <Period id="0" start="PT0S">
-    <AdaptationSet id="0" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">
+    <AdaptationSet id="0" contentType="audio" segmentAlignment="true" startWithSAP="1" mimeType="audio/mp4">
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="320" audioSamplingRate="44100">
+      <Representation id="1" bandwidth="320" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/>
         <SegmentTemplate timescale="1000" duration="1000" startNumber="1" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number$.m4s"/>
       </Representation>
-      <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="640" audioSamplingRate="44100">
+      <Representation id="2" bandwidth="640" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/>
         <SegmentTemplate timescale="1000" duration="300" startNumber="1" endNumber="1" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number$.m4s"/>
       </Representation>
