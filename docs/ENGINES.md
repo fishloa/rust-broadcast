@@ -75,7 +75,7 @@ timer, and neither reads nor writes starve each other. **What has arrived is hea
 that has passed is served only after what is ready on the stream was read and fed (a poll, no wait), and before a
 write that made no progress for `DriverConfig::write` is failed the peer is given the chance to take what is ready
 now; every chunk the stream takes starts the bound again. A read of zero bytes, a read error or a write error calls
-`on_closed` and the step returns the error; after a write error what the peer sent is still read until its end.
+`on_closed` and the step returns the error; after a write error what the peer sent is still read until its end, bounded by the engine's deadline and the write bound.
 Engines arm their timers in `on_connected`, `on_data` and `poll`, never by the driver. After `Close` what came before
 it is written, then the stream is ended gracefully (`close_gracefully`: the write side is shut and what the peer
 sends is read and thrown away until it closes), within the bound. A dropped `step` loses no byte: the write resumes at

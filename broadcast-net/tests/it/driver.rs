@@ -1118,3 +1118,106 @@ async fn a_graceful_end_ends_at_the_bound_when_the_peer_never_closes() {
     assert_eq!(started.elapsed(), Duration::from_secs(2));
     peer.abort();
 }
+
+/// After a failed write the stream is read on until its end, and that wait is bounded: a peer
+/// that stays silent and never closes does not hold the host for ever. The engine's deadline is
+/// served on the way.
+#[tokio::test(start_paused = true)]
+async fn a_failed_write_waits_for_the_engines_deadline_and_a_short_bound() {
+    let stream = Silent { read: None };
+    let mut engine = Echo::new(Duration::from_secs(1), Instant::ZERO);
+    engine.sends.push_back(b"hello\n".to_vec());
+    let mut driver = Driver::new(stream, engine, config(Duration::from_secs(2)));
+    let started = tokio::time::Instant::now();
+    ok(driver.step().await);
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(0),
+        "the write fails at once"
+    );
+    ok(driver.step().await);
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(1),
+        "the engine's deadline was served while the stream stayed silent"
+    );
+    assert!(
+        driver.engine_mut().closing,
+        "the engine's deadline ended the connection"
+    );
+    let error = driver.step().await.expect_err("the write error");
+    assert!(matches!(error, DriverError::Io(_)), "{error:?}");
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(2),
+        "the write bound ends the wait for a silent peer"
+    );
+}
+
+/// After a failed write with no engine deadline the write bound ends the silent wait.
+#[tokio::test(start_paused = true)]
+async fn a_failed_write_waits_at_most_the_write_bound_for_a_silent_peer() {
+    let stream = Silent { read: None };
+    let mut engine = Sink::new();
+    engine.to_send = Some(b"hello".to_vec());
+    let mut driver = Driver::new(stream, engine, config(Duration::from_secs(2)));
+    let started = tokio::time::Instant::now();
+    let mut error = None;
+    for _ in 0..8 {
+        match driver.step().await {
+            Ok(_) => {}
+            Err(fault) => {
+                error = Some(fault);
+                break;
+            }
+        }
+    }
+    let error = error.expect("the write error");
+    assert!(matches!(error, DriverError::Io(_)), "{error:?}");
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(2),
+        "the write bound ends the wait for a silent peer"
+    );
+    assert!(driver.idle());
+}
+
+/// A stream whose writes fail and whose reads stay pending: the peer reset the connection and
+/// then says nothing.
+struct Silent {
+    read: Option<tokio::io::DuplexStream>,
+}
+
+impl AsyncRead for Silent {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.read.as_mut() {
+            Some(io) => Pin::new(io).poll_read(cx, buf),
+            None => Poll::Pending,
+        }
+    }
+}
+
+impl AsyncWrite for Silent {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::ConnectionReset,
+            "reset by peer",
+        )))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}

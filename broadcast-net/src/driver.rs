@@ -20,7 +20,9 @@
 //! - a read of zero bytes, a read error, a write error or a write that made no progress calls
 //!   [`Connection::on_closed`]: the engine tells the end as its last event, then gives
 //!   [`Action::Close`]. After a write error the stream is still read until its end or a read
-//!   error, so what the peer sent last is not lost; the error is returned to the host;
+//!   error, so what the peer sent last is not lost; that wait is bounded by the engine's
+//!   deadline and [`DriverConfig::write`], so a peer that stays silent does not hold the host;
+//!   the error is returned to the host;
 //! - [`Action::Close`] takes what the engine queued before it, writes it, then ends the stream
 //!   gracefully ([`close_gracefully`]: the write side is shut and what the peer sends is read
 //!   and thrown away until it closes), all within [`DriverConfig::write`] from the first byte
@@ -180,6 +182,8 @@ pub struct Driver<S, C: Connection> {
     /// After a write failed the stream is still read until its end; the error waits for the
     /// host.
     failed: Option<DriverError>,
+    /// When the write failed: its bound runs out from here.
+    failed_at: Option<TokioInstant>,
     /// PauseRead or ResumeRead was taken in a step: the host acts on it.
     paused: bool,
     /// Ready reads since the pending write last got a turn without waiting.
@@ -209,6 +213,7 @@ where
             fed: false,
             stalled: None,
             failed: None,
+            failed_at: None,
             paused: false,
             reads_since_write: 0,
         }
@@ -304,7 +309,8 @@ where
     /// # Errors
     /// [`DriverError::Io`] for a stream error, [`DriverError::WriteTimeout`] for a write that
     /// made no progress. After a write error the stream is still read until its end (the bytes
-    /// the peer sent last are fed to the engine); the error is returned once then.
+    /// the peer sent last are fed to the engine), bounded by the engine's deadline and
+    /// [`DriverConfig::write`]; the error is returned once then.
     pub async fn step(&mut self) -> Result<Step, DriverError> {
         self.turn(true).await
     }
@@ -564,25 +570,65 @@ where
     /// A write error: no more writing; what the peer sent is still read until the end.
     fn write_failed(&mut self, error: io::Error) {
         self.failed = Some(DriverError::Io(error));
+        self.failed_at = Some(TokioInstant::now());
         self.waiting.clear();
         self.writing = None;
         self.stalled = None;
     }
 
     /// A write error waits for the stream's end: read on without waiting or waiting, until zero
-    /// bytes or a read error, then tell the engine and return the error.
+    /// bytes or a read error, then tell the engine and return the error. The wait is bounded
+    /// like any other: the engine's deadline is served (an engine that ends tells `on_closed`
+    /// and the error is returned), and the write's no-progress bound runs out from the failed
+    /// write.
     async fn failed_turn(&mut self) -> Result<Step, DriverError> {
         match self.read_now().await {
-            Polled::Bytes(count) => Ok(self.fed(count)),
-            Polled::Ended => Err(self.end_failed()),
-            Polled::None => {
-                let Driver { stream, read, .. } = self;
-                let (mut reader, _) = tokio::io::split(stream);
-                match reader.read(read).await {
-                    Ok(0) | Err(_) => Err(self.end_failed()),
-                    Ok(count) => Ok(self.fed(count)),
-                }
+            Polled::Bytes(count) => return Ok(self.fed(count)),
+            Polled::Ended => return Err(self.end_failed()),
+            Polled::None => {}
+        }
+        let now = self.clock();
+        if self.engine.next_deadline().is_some_and(|due| due <= now) {
+            self.engine.on_deadline(now);
+            return Ok(Step::Progress);
+        }
+        let bound = self.failed_at.map(|at| at + self.config.write);
+        if bound.is_some_and(|bound| TokioInstant::now() >= bound) {
+            return Err(self.end_failed());
+        }
+        let wake = self
+            .engine
+            .next_deadline()
+            .map(|due| self.deadline(due))
+            .into_iter()
+            .chain(bound)
+            .min();
+        let turn = {
+            let Driver { stream, read, .. } = self;
+            let mut reader = std::pin::pin!(stream);
+            let mut buf = ReadBuf::new(read);
+            tokio::select! {
+                biased;
+                result = std::future::poll_fn(|cx| match reader.as_mut().poll_read(cx, &mut buf) {
+                    std::task::Poll::Ready(result) => {
+                        std::task::Poll::Ready(result.map(|()| buf.filled().len()))
+                    }
+                    std::task::Poll::Pending => std::task::Poll::Pending,
+                }) => Some(result),
+                () = sleep_until(wake) => None,
             }
+        };
+        match turn {
+            None => {
+                let now = self.clock();
+                if self.engine.next_deadline().is_some_and(|due| due <= now) {
+                    self.engine.on_deadline(now);
+                    return Ok(Step::Progress);
+                }
+                Err(self.end_failed())
+            }
+            Some(Ok(0)) | Some(Err(_)) => Err(self.end_failed()),
+            Some(Ok(count)) => Ok(self.fed(count)),
         }
     }
 
