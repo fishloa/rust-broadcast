@@ -653,6 +653,33 @@ impl SessionStep {
         stage::Instant::from_micros(self.now_us())
     }
 
+    /// Runs the opened session to its end: `Ok` when it ended on its own, `Err` when it failed,
+    /// stalled or was cancelled.
+    pub(crate) async fn run(
+        mut self,
+        ingest: EventIngest,
+        trunk_config: media_plane::trunk::TrunkConfig,
+        handshake: media_plane::ingress::HandshakePolicy,
+        cancel: tokio_util::sync::CancellationToken,
+        timeouts: broadcast_net::timeouts::Timeouts,
+    ) -> Result<(), MultimuxError> {
+        let route_handle = std::sync::Arc::clone(&self.route_handle);
+        let driver = media_plane::ingress::IngestDriver::new(
+            ingest,
+            crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
+        );
+        crate::source::driver::run_ingest_scaffold(
+            driver,
+            &route_handle,
+            cancel,
+            timeouts,
+            &mut tokio::io::sink(),
+            &mut self,
+            |never: std::convert::Infallible| match never {},
+        )
+        .await
+    }
+
     /// Takes the session's instants from `clock` (monotonic microseconds since the source opened,
     /// and the UTC clock the session's wall-clock anchor is read from).
     pub(crate) fn with_clock(mut self, clock: std::sync::Arc<dyn HostClock>) -> Self {

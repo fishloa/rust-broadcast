@@ -8,13 +8,11 @@
 //! (RFC 6184 H.264 / RFC 7798 H.265 / RFC 3640 AAC); the host binds the socket (with an optional multicast join)
 //! and feeds it datagrams.
 
-use std::convert::Infallible;
-
 use broadcast_client::{Config, SourceKind};
 use tokio::net::UdpSocket;
 
-use crate::error::{ConfigField, MultimuxError};
-use crate::source::client_host::{EventIngest, SessionLabels, SessionStep, UdpHost};
+use crate::error::MultimuxError;
+use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
 use crate::source::sdp::load_sdp;
 use crate::source::{Source, Timeouts};
 
@@ -144,19 +142,10 @@ pub async fn run_rtp_udp(
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> MultimuxError {
-    let prebound = crate::source::udp::take_prebound(&route.prebound);
-    if prebound.is_some()
-        && let Some(join) = &route.socket.join
-    {
-        return crate::config::invalid(
-            ConfigField::RoutesInputMulticastGroup,
-            format!(
-                "a pre-bound socket cannot join multicast group {}; drop the group, \
-                 or let the route bind its own addr",
-                join.group
-            ),
-        );
-    }
+    let udp = match crate::source::udp::udp_host(&route.prebound, &route.socket) {
+        Ok(udp) => udp,
+        Err(e) => return e,
+    };
     let (url, config) = match (
         crate::source::udp::session_url("rtp", &route.addr, route.socket.join.as_ref()),
         route.session_config().await,
@@ -172,33 +161,26 @@ pub async fn run_rtp_udp(
         std::sync::Arc::clone(route_handle),
         false,
     );
-    let mut step = match step {
-        Ok(step) => step.with_udp(UdpHost {
-            prebound,
-            options: route.socket.clone(),
-        }),
+    let step = match step {
+        Ok(step) => step.with_udp(udp),
         Err(e) => return e,
     };
-    let driver = media_plane::ingress::IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         route.timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
     )
     .await
+    .err()
+    .unwrap_or_else(crate::source::driver::session_ended)
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod tests {
     use super::*;
+    use crate::error::ConfigField;
     use crate::route::RouteConfig;
     use broadcast_net::net::{MulticastJoin, UdpOptions};
     use media_plane::trunk::SampleCursorItem;

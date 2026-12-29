@@ -100,6 +100,13 @@ where
     }
 }
 
+/// What a live input returns when its session ends on its own: it is reconnected like a failure.
+pub(crate) fn session_ended() -> MultimuxError {
+    MultimuxError::Connect {
+        reason: "session ended (stream completed)".to_string(),
+    }
+}
+
 /// The drive loop. Takes the driver BY VALUE (the terminal tail consumes it
 /// with `into_health`, exactly as `run_rtsp` does).
 ///
@@ -122,7 +129,7 @@ pub(crate) async fn run_ingest_scaffold<S, W, T>(
     writer: &mut W,
     source: &mut T,
     map_failed: fn(S::Error) -> MultimuxError,
-) -> MultimuxError
+) -> Result<(), MultimuxError>
 where
     S: IngestSession,
     S::Error: Send + Sync,
@@ -140,9 +147,9 @@ where
             driver.finish();
             send_farewell(&mut driver, writer, write_timeout).await;
             source.farewell().await;
-            return MultimuxError::Connect {
+            return Err(MultimuxError::Connect {
                 reason: "cancelled".into(),
-            };
+            });
         }
         let now = ts(start, Instant::now());
         if let Some(deadline) = driver.next_deadline()
@@ -161,18 +168,18 @@ where
                 Ok(Err(e)) => {
                     release_route(&driver, route_handle);
                     driver.finish();
-                    return MultimuxError::Connect {
+                    return Err(MultimuxError::Connect {
                         reason: format!("write: {e}"),
-                    };
+                    });
                 }
                 Err(_) => {
                     release_route(&driver, route_handle);
                     driver.finish();
-                    return MultimuxError::Connect {
+                    return Err(MultimuxError::Connect {
                         reason: format!(
                             "write: one protocol message not accepted within {write_timeout:?}"
                         ),
-                    };
+                    });
                 }
             }
         }
@@ -186,7 +193,7 @@ where
             // publisher.
             release_route(&driver, route_handle);
             driver.finish();
-            return source.stalled(timeouts.read_idle);
+            return Err(source.stalled(timeouts.read_idle));
         }
         let keepalive_wait = driver.next_deadline().map(|d| {
             let now = ts(start, Instant::now());
@@ -204,9 +211,9 @@ where
             driver.finish();
             send_farewell(&mut driver, writer, write_timeout).await;
             source.farewell().await;
-            return MultimuxError::Connect {
+            return Err(MultimuxError::Connect {
                 reason: "cancelled".into(),
-            };
+            });
         };
         match outcome {
             StepOutcome::Received => {
@@ -228,7 +235,7 @@ where
                 // as a second concurrent publisher.
                 release_route(&driver, route_handle);
                 driver.finish();
-                return e;
+                return Err(e);
             }
         }
     }
@@ -241,16 +248,14 @@ where
     // above release before their own return.
     release_route(&driver, route_handle);
     match driver.into_health() {
-        HealthState::Failed(e) => map_failed(e),
-        HealthState::Ended => MultimuxError::Connect {
-            reason: "session ended (stream completed)".to_string(),
-        },
-        HealthState::HandshakeTimedOut { deadline } => MultimuxError::Connect {
+        HealthState::Failed(e) => Err(map_failed(e)),
+        HealthState::Ended => Ok(()),
+        HealthState::HandshakeTimedOut { deadline } => Err(MultimuxError::Connect {
             reason: format!("handshake timed out at {deadline:?}"),
-        },
-        other => MultimuxError::Connect {
-            reason: format!("session ended: {:?}", std::mem::discriminant(&other)),
-        },
+        }),
+        other => Err(MultimuxError::Connect {
+            reason: format!("session stopped: {:?}", std::mem::discriminant(&other)),
+        }),
     }
 }
 
@@ -521,6 +526,7 @@ mod tests {
             MAP,
         )
         .await
+        .expect_err("the scaffold ends in an error")
     }
 
     /// Like `run`, but hands the caller the route so a test can inspect its
@@ -530,7 +536,7 @@ mod tests {
         mut source: T,
         read: Duration,
         pipe: usize,
-    ) -> (MultimuxError, Arc<RouteHandle>) {
+    ) -> (Result<(), MultimuxError>, Arc<RouteHandle>) {
         let (mut w, _peer) = tokio::io::duplex(pipe);
         let route = route();
         let err = run_ingest_scaffold(
@@ -554,7 +560,7 @@ mod tests {
         read: Duration,
         write_timeout: Duration,
         pipe: usize,
-    ) -> (MultimuxError, Arc<RouteHandle>) {
+    ) -> (Result<(), MultimuxError>, Arc<RouteHandle>) {
         let (mut w, _peer) = tokio::io::duplex(pipe);
         let route = route();
         let err = run_ingest_scaffold(
@@ -588,6 +594,7 @@ mod tests {
             1024,
         )
         .await;
+        let err = err.expect_err("the session ends in an error");
         assert!(
             matches!(
                 &err,
@@ -808,6 +815,7 @@ mod tests {
             1024,
         )
         .await;
+        let err = err.expect_err("the session ends in an error");
         assert!(matches!(err, MultimuxError::Connect { .. }), "{err:?}");
         assert_eq!(route.active_publisher_len(), 0);
         assert!(route.publish_program_is_free_for_test(media_plane::ingress::ProgramId::new(0)));
@@ -833,7 +841,7 @@ mod tests {
         )
         .await
         .expect("the write bound must end the scaffold");
-        assert!(matches!(err, MultimuxError::Connect { .. }), "{err:?}");
+        assert!(matches!(err, Err(MultimuxError::Connect { .. })), "{err:?}");
         assert_eq!(route.active_publisher_len(), 0);
     }
 
@@ -860,7 +868,8 @@ mod tests {
             &mut source,
             MAP,
         )
-        .await;
+        .await
+        .expect_err("a cancelled session is an error");
         assert!(matches!(&err, MultimuxError::Connect { reason } if reason == "cancelled"));
         drop(w);
         let mut received = Vec::new();

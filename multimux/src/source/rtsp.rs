@@ -15,10 +15,8 @@
 //! (default-on); with it disabled, an `rtsps://` route fails with a clear error naming the
 //! missing feature, never falling back to an unencrypted socket (issue #804).
 
-use std::convert::Infallible;
-
 use broadcast_client::SourceKind;
-use media_plane::ingress::{HandshakePolicy, IngestDriver};
+use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::TrunkConfig;
 
 use crate::error::MultimuxError;
@@ -132,25 +130,20 @@ pub(crate) async fn run_rtsp_with(
         std::sync::Arc::clone(route_handle),
         false,
     );
-    let mut step = match step {
+    let step = match step {
         Ok(step) => step.with_tls(tls),
         Err(e) => return e,
     };
-    let driver = IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
     )
     .await
+    .err()
+    .unwrap_or_else(crate::source::driver::session_ended)
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]

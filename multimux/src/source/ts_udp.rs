@@ -4,14 +4,13 @@
 //! The session decides the socket (bind, multicast join, `SO_RCVBUF`) and the host performs it;
 //! TS alignment checks, demux and the programme split are the session's and `EventIngest`'s.
 
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use broadcast_client::{Config, SourceKind};
 use tokio::net::UdpSocket;
 
-use crate::error::{ConfigField, MultimuxError};
-use crate::source::client_host::{EventIngest, SessionLabels, SessionStep, UdpHost};
+use crate::error::MultimuxError;
+use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
 use crate::source::{Source, Timeouts};
 
 /// An MPEG-2 TS-over-UDP route: bind address (+ optional multicast group) —
@@ -138,10 +137,6 @@ impl Source for TsUdpRoute {
 }
 
 impl TsUdpRoute {
-    fn take_prebound(&self) -> Option<UdpSocket> {
-        crate::source::udp::take_prebound(&self.prebound)
-    }
-
     fn session_url(&self) -> Result<String, MultimuxError> {
         crate::source::udp::session_url("udp", &self.addr, self.socket.join.as_ref())
     }
@@ -180,19 +175,10 @@ pub async fn run_ts_udp(
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> MultimuxError {
-    let prebound = route.take_prebound();
-    if prebound.is_some()
-        && let Some(join) = &route.socket.join
-    {
-        return crate::config::invalid(
-            ConfigField::RoutesInputMulticastGroup,
-            format!(
-                "a pre-bound socket cannot join multicast group {}; drop the group, \
-                 or let the route bind its own addr",
-                join.group
-            ),
-        );
-    }
+    let udp = match crate::source::udp::udp_host(&route.prebound, &route.socket) {
+        Ok(udp) => udp,
+        Err(e) => return e,
+    };
     let (url, config) = match (route.session_url(), route.session_config()) {
         (Ok(url), Ok(config)) => (url, config),
         (Err(e), _) | (_, Err(e)) => return e,
@@ -205,28 +191,20 @@ pub async fn run_ts_udp(
         std::sync::Arc::clone(route_handle),
         true,
     );
-    let mut step = match step {
-        Ok(step) => step.with_udp(UdpHost {
-            prebound,
-            options: route.socket.clone(),
-        }),
+    let step = match step {
+        Ok(step) => step.with_udp(udp),
         Err(e) => return e,
     };
-    let driver = media_plane::ingress::IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         route.timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
     )
     .await
+    .err()
+    .unwrap_or_else(crate::source::driver::session_ended)
 }
 
 const WHAT: &str = "ts/udp";
@@ -234,6 +212,7 @@ const WHAT: &str = "ts/udp";
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
+    use crate::error::ConfigField;
     use crate::route::RouteConfig;
     use broadcast_core::ids::TrackId;
     use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
@@ -450,9 +429,9 @@ mod tests {
         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
         let addr = socket.local_addr().expect("local addr");
         let route = TsUdpRoute::with_socket("cam-ts", socket);
-        let first = route.take_prebound().expect("the caller's socket");
+        let first = route.prebound.lock().take().expect("the caller's socket");
         assert_eq!(first.local_addr().expect("addr"), addr);
-        assert!(route.take_prebound().is_none());
+        assert!(route.prebound.lock().take().is_none());
     }
 
     #[tokio::test]
