@@ -18,7 +18,7 @@ use std::time::Duration;
 use url::Url;
 
 use broadcast_client::{
-    Action, AttemptFailure, Config, ConnId, Error, Event, RequestPhase, Session, Status,
+    Action, AttemptFailure, Config, ConnId, Error, Event, LossCause, RequestPhase, Session, Status,
     TransportError,
 };
 use broadcast_core::ids::TrackId;
@@ -544,7 +544,6 @@ pub(crate) struct SessionStep {
     route_handle: std::sync::Arc<crate::route::RouteHandle>,
     feed_si: bool,
     media_seen: bool,
-    stalled_seen: bool,
     finite: bool,
     media_watch: MediaWatch,
     quiet: crate::source::quiet_failures::QuietFailures,
@@ -631,7 +630,6 @@ impl SessionStep {
             route_handle,
             feed_si,
             media_seen: false,
-            stalled_seen: false,
             finite: false,
             media_watch: MediaWatch::default(),
             quiet: Default::default(),
@@ -928,10 +926,11 @@ impl SessionStep {
                     driver.feed(event, now);
                 }
                 Event::Discontinuity | Event::Damage(_) => driver.feed(event, now),
-                Event::Status(Status::Stalled { .. }) => self.stalled_seen = true,
-                Event::Status(Status::Reconnecting { .. }) if !self.labels.session_retries => {
-                    verdict = verdict.max(self.reconnect_verdict());
+                Event::ConnectionLost { cause } if !self.labels.session_retries => {
+                    verdict = verdict.max(self.loss_verdict(cause));
                 }
+                Event::Status(Status::Reconnecting { .. }) if !self.labels.session_retries => {}
+                Event::Status(Status::Stalled { .. }) => {}
                 Event::Finite { .. } => self.finite = true,
                 Event::RtspVersion(chosen) if self.labels.reports_version => {
                     self.route_handle
@@ -1027,28 +1026,28 @@ impl SessionStep {
         }
     }
 
-    /// What a session's request to reconnect means for this attempt: a live body that simply
-    /// ends is a clean end, everything else is a failed attempt.
-    fn reconnect_verdict(&self) -> Verdict {
-        let failed = |reason: String| Verdict::Failed(MultimuxError::Connect { reason });
+    /// What a lost connection means for this attempt: a live body that simply ends is a clean
+    /// end, everything else is a failed attempt. A connection whose streams were announced
+    /// before it went quiet counts as one that played.
+    fn loss_verdict(&self, cause: LossCause) -> Verdict {
         let what = self.labels.what;
+        let failed = |reason: String| Verdict::Failed(MultimuxError::Connect { reason });
         let held = self.datagram_errors.values().next();
         if let Some(error) = self.transport_error.as_ref().or(held) {
-            failed(format!("{what} stream read: {error}"))
-        } else if !self.media_seen {
-            failed(format!(
-                "{what} handshake timed out: no media within {:?}",
-                self.labels.connect
-            ))
-        } else if self.stalled_seen {
-            failed(format!(
+            return failed(format!("{what} stream read: {error}"));
+        }
+        match cause {
+            LossCause::Stalled => failed(format!(
                 "{what} stream read: no data within {:?}",
                 self.labels.read
-            ))
-        } else if self.finite {
-            failed(format!("{what} stream read: truncated transfer"))
-        } else {
-            Verdict::Ended
+            )),
+            LossCause::Truncated => failed(format!("{what} stream read: truncated transfer")),
+            LossCause::Ended => Verdict::Ended,
+            _ if self.media_seen => Verdict::Ended,
+            _ => failed(format!(
+                "{what} handshake timed out: no media within {:?}",
+                self.labels.connect
+            )),
         }
     }
 }
@@ -1981,7 +1980,9 @@ mod tests {
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
             Event::Finite { expected_bytes: 10 },
-            Event::Status(Status::Reconnecting { attempt: 1 }),
+            Event::ConnectionLost {
+                cause: LossCause::Truncated,
+            },
         ]);
         let verdict = step.drain_events(&mut driver).await;
         assert!(
@@ -2000,7 +2001,9 @@ mod tests {
             Event::Status(Status::Stalled {
                 stalled: Duration::from_millis(1),
             }),
-            Event::Status(Status::Reconnecting { attempt: 1 }),
+            Event::ConnectionLost {
+                cause: LossCause::Stalled,
+            },
         ]);
         assert!(
             connect_reason(&plain.drain_events(&mut driver).await).is_some(),
@@ -2011,6 +2014,9 @@ mod tests {
         let mut retrying = open_step(true);
         retrying.inject_events([
             Event::Tracks(vec![spec(1, false)]),
+            Event::ConnectionLost {
+                cause: LossCause::Stalled,
+            },
             Event::Status(Status::Reconnecting { attempt: 1 }),
         ]);
         assert!(
@@ -2191,7 +2197,9 @@ mod tests {
         let mut driver = test_driver();
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
-            Event::Status(Status::Reconnecting { attempt: 1 }),
+            Event::ConnectionLost {
+                cause: LossCause::Transport,
+            },
         ]);
         let verdict = step.drain_events(&mut driver).await;
         assert!(
@@ -2245,7 +2253,9 @@ mod tests {
             .expect("the close is performed");
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
-            Event::Status(Status::Reconnecting { attempt: 0 }),
+            Event::ConnectionLost {
+                cause: LossCause::Ended,
+            },
         ]);
         let verdict = step.drain_events(&mut test_driver()).await;
         assert!(
@@ -2263,7 +2273,9 @@ mod tests {
         send_until_refused(&mut step, conn).await;
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
-            Event::Status(Status::Reconnecting { attempt: 0 }),
+            Event::ConnectionLost {
+                cause: LossCause::Ended,
+            },
         ]);
         let verdict = step.drain_events(&mut test_driver()).await;
         assert!(
@@ -2307,7 +2319,9 @@ mod tests {
     async fn verdict_after_reconnect(step: &mut SessionStep) -> Verdict {
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
-            Event::Status(Status::Reconnecting { attempt: 0 }),
+            Event::ConnectionLost {
+                cause: LossCause::Ended,
+            },
         ]);
         step.drain_events(&mut test_driver()).await
     }

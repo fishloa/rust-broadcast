@@ -2,6 +2,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use core::time::Duration;
 
+use crate::LossCause;
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::tshttp::config::Config;
 use crate::tshttp::events::{Action, Event, StarveKind};
@@ -169,9 +170,9 @@ impl TsHttpPolicy {
             self.notices.reset();
         } else if status == StatusCode::NOT_FOUND || status == StatusCode::GONE {
             self.push_event(Event::NotFound);
-            self.fail_before_playing(now);
+            self.fail_before_playing(now, LossCause::Refused);
         } else {
-            self.fail_before_playing(now);
+            self.fail_before_playing(now, LossCause::Refused);
         }
     }
 
@@ -358,15 +359,15 @@ impl TsHttpPolicy {
 
     /// Body ended (T7, T8).
     pub fn on_eof(&mut self, now: Instant) {
-        self.on_eof_inner(now);
+        self.on_eof_inner(now, false);
     }
 
     /// Connect/read failure (T4, T7, T8); handled exactly as a body end.
     pub fn on_failure(&mut self, now: Instant) {
-        self.on_eof_inner(now);
+        self.on_eof_inner(now, true);
     }
 
-    fn on_eof_inner(&mut self, now: Instant) {
+    fn on_eof_inner(&mut self, now: Instant, transport: bool) {
         if matches!(self.phase, Phase::Ended) {
             return;
         }
@@ -375,14 +376,30 @@ impl TsHttpPolicy {
             self.events.push_back(Event::Ended);
             return;
         }
+        let before_media = if transport {
+            LossCause::Transport
+        } else {
+            LossCause::NoMedia
+        };
         match self.phase {
-            Phase::Opening { .. } => self.fail_before_playing(now),
-            Phase::Awaiting { .. } => self.fail_before_playing(now),
+            Phase::Opening { .. } | Phase::Awaiting { .. } => {
+                self.fail_before_playing(now, before_media);
+            }
             Phase::Playing => {
                 if self.finite {
-                    self.fail_before_playing(now);
+                    let cause = if transport {
+                        LossCause::Transport
+                    } else {
+                        LossCause::Truncated
+                    };
+                    self.fail_before_playing(now, cause);
                 } else {
-                    self.played_ended(now);
+                    let cause = if transport {
+                        LossCause::Transport
+                    } else {
+                        LossCause::Ended
+                    };
+                    self.played_ended(now, cause);
                 }
             }
             Phase::Backoff { .. } => {}
@@ -442,7 +459,7 @@ impl TsHttpPolicy {
         if let Phase::Opening { open_at } = self.phase {
             if since(now, open_at) >= self.config.start_timeout {
                 self.actions.push_back(Action::Abort);
-                self.fail_before_playing(now);
+                self.fail_before_playing(now, LossCause::NoMedia);
             }
             return;
         }
@@ -450,10 +467,10 @@ impl TsHttpPolicy {
             self.flush_via(&mut flush, now);
             if matches!(self.phase, Phase::Playing) {
                 self.actions.push_back(Action::Abort);
-                self.played_ended(now);
+                self.played_ended(now, LossCause::Ended);
             } else {
                 self.actions.push_back(Action::Abort);
-                self.fail_before_playing(now);
+                self.fail_before_playing(now, LossCause::NoMedia);
             }
             return;
         }
@@ -476,7 +493,7 @@ impl TsHttpPolicy {
                 if idle >= self.config.stall_reconnect {
                     self.flush_via(&mut flush, now);
                     self.actions.push_back(Action::Abort);
-                    self.played_ended(now);
+                    self.played_ended(now, LossCause::Stalled);
                 }
             }
         }
@@ -562,7 +579,7 @@ impl TsHttpPolicy {
         self.phase = Phase::Backoff { due };
     }
 
-    fn fail_before_playing(&mut self, now: Instant) {
+    fn fail_before_playing(&mut self, now: Instant, cause: LossCause) {
         self.attempt = self.attempt.saturating_add(1);
         if self
             .config
@@ -578,13 +595,15 @@ impl TsHttpPolicy {
         let wait = self.retry.on_disconnected(now);
         let after = wait.max(self.retry_after);
         self.retry_after = Duration::ZERO;
+        self.events.push_back(Event::ConnectionLost { cause });
         self.events.push_back(Event::Reconnecting {
             attempt: self.attempt,
         });
         self.back_off(now, after);
     }
 
-    fn played_ended(&mut self, now: Instant) {
+    fn played_ended(&mut self, now: Instant, cause: LossCause) {
+        self.events.push_back(Event::ConnectionLost { cause });
         // A connection that played and then ended is a healthy one: the
         // failure counter restarts at its floor, and the retry series is
         // rewound rather than charged for this reconnect — its whole wait is

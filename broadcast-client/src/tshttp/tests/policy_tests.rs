@@ -1,4 +1,5 @@
 use super::TsHttpClient;
+use crate::LossCause;
 use crate::tshttp::{Action, Event, StarveKind};
 use broadcast_core::stage::Instant;
 use std::time::Duration;
@@ -138,7 +139,16 @@ fn not_found_then_ok() {
     let _ = c.poll();
     c.on_response(404, &[], ts(0));
     assert!(matches!(c.next_event(), Some(Event::NotFound)));
-    let _ = c.next_event(); // reconnecting
+    assert!(matches!(
+        c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::Refused
+        })
+    ));
+    assert!(matches!(
+        c.next_event(),
+        Some(Event::Reconnecting { attempt: 1 })
+    ));
     let _ = c.poll(); // reconnect
     let dl = c.next_deadline().unwrap();
     c.on_deadline(dl);
