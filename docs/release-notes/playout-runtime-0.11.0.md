@@ -14,7 +14,7 @@ A `Schedule` can now declare the timescale of its start times, so the same insta
 
 ## Upgrading
 
-No API break. A JSON schedule that was silently incomplete is now refused; fix its order in the file.
+The version step comes from `ssai-runtime` 0.11, whose types are part of this crate's use; move both together. This crate's own API only grew. A JSON schedule that was silently incomplete is now refused; fix its order in the file.
 
 ---
 

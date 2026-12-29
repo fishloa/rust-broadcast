@@ -21,10 +21,6 @@ For servers and clients that serve RTMP to this workspace (`broadcast-client`, `
 
 No API break. Raise `read_idle` for publishers that may pause longer than the default.
 
-## Known issues
-
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
-
 ---
 
 Published from tag `rtmp-runtime-v0.14.3`.

@@ -25,7 +25,7 @@ For systems that render SSAI `EXT-X-DATERANGE` tags from ad-server decisions. `I
 
 ## Upgrading
 
-Replace struct literals of `InterstitialDateRange` with `from_decision` or `..` patterns; nothing else changes.
+Replace struct literals of `InterstitialDateRange` with `from_decision`, and add `..` to patterns that name its fields; nothing else changes.
 
 ---
 

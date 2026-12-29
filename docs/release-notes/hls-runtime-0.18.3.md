@@ -36,7 +36,7 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 
 ## Upgrading
 
-No API break. The new `ClientBounds` fields take their values from the profile. An origin that relied on `RECENTLY-REMOVED-DATERANGES` listing all dropped ranges will now see only those that actually left.
+No API break. The new `ClientBounds` fields take their values from the profile. `RECENTLY-REMOVED-DATERANGES` now names the ranges that left the playlist, as clients expect.
 
 ## Known issues
 

@@ -33,8 +33,8 @@ Other security fixes in this release:
 - A configuration that needs a missing feature (`whip`, `whep`, `tls`) is refused naming the feature (#5274).
 - `DispositionConfig` is serialized as `"report"` or `"fail"` (was `"Report"` or `"Fail"`); both old forms are still accepted when reading (#5243).
 - **DASH routes play with sound in browsers**: a `dash` or `ll_dash` route now serves each track as its own `AdaptationSet`; browsers play the audio with the video (#5276).
-- **A WHIP publisher is asked for keyframes**: a Picture Loss Indication is sent when video arrives without a keyframe, after a lost picture, and when none arrived for `target_duration_secs` (#5235).
-- **An SRT source with a passphrase now encrypts**, and a refused SRT caller input logs the peer's reason (`REJ_BADSECRET`, `REJ_UNSECURE`) (#5248).
+- **A WHIP publisher is asked for keyframes** when video arrives without one, after a lost picture, and when none arrived for `target_duration_secs` (#5332). A browser sends one by itself only every few thousand frames, so a viewer of such a route could wait minutes for the first picture (149 s measured); the wait is now about one segment at most. A WHEP viewer starts at a keyframe, and its own requests do not reach the publisher.
+- A refused SRT caller input logs the peer's reason (`REJ_BADSECRET`, `REJ_UNSECURE`) (#5248).
 - **Metrics and admin changes**: every push output shows its state (`multimux_push_output_state`) and counters; damage reports are logged with a limit (`damage_log_interval_secs`, default 10 s); a route's `source_error` and `multimux_source_failures_total` name why a source failed. Operators who scrape metrics should update dashboards. See the CHANGELOG for the full list.
 
 ## What is new

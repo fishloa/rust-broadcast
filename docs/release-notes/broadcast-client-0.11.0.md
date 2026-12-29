@@ -30,7 +30,7 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 
 ## Behaviour changes
 
-- **RTSP 2.0 is available and off by default.** Set `Config::rtsp_version` (`Config::with_rtsp_version`) to one of `RtspVersionPolicy::Rtsp1Only` (the default), `Rtsp2Preferred` or `Rtsp2Only`. With 1.0 only, the bytes sent are those of the build without the feature. `Event::RtspVersion` reports the version chosen, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`. New errors: `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`.
+- **RTSP 2.0 is available and off by default.** Set `Config::rtsp_version` (`Config::with_rtsp_version`) to one of `RtspVersionPolicy::Rtsp1Only` (the default), `Rtsp2Preferred` or `Rtsp2Only`. With `Rtsp1Only` nothing changes on the wire. `Event::RtspVersion` reports the version chosen, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`. New errors: `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`.
 
   ```rust
   // before: RTSP 1.0 only (0.10.3)
@@ -63,7 +63,6 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 
 - An RTSP 1.0 camera that sends a request (`OPTIONS`, `GET_PARAMETER`) gets an answer (#5286).
 - RTSP keepalive: a reply no longer counts as session activity (#5140).
-- An RTSP 1.0 DESCRIBE with a short body that closes is a failed attempt that reconnects with backoff (#5315).
 - HLS: playback no longer starves when an origin renames segments faster than they arrive; an unusable delta is followed by the full playlist at once; alternating edges, an origin restart, delta answers of HTML, and a segment that leaves the window while in flight are all handled (#5222, #5254).
 - TS: one audio timestamp off by 1 s or more no longer pauses playback (#5254).
 - DASH: a live `SegmentTimeline` without `@startNumber` plays on; live playback goes on with one discontinuity when a packager's media time goes back (#5252, #5258).

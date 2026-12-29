@@ -2,7 +2,7 @@
 
 _Released 2026-12-29._
 
-For code that depacketises RTP video and audio: this release adds H.265 (RFC 7798), a typed Picture Loss Indication and a keyframe-request helper for senders, a source selector that keeps a second SSRC from corrupting a stream, and boundary tracking for access units. The H.264 reassembler now emits only complete access units, and the AAC `fmtp` states the real profile and level.
+For code that depacketises RTP video and audio: this release adds H.265 (RFC 7798), a typed Picture Loss Indication and a keyframe-request helper for receivers, a source selector that keeps a second SSRC from corrupting a stream, and boundary tracking for access units. The H.264 reassembler now emits only complete access units, and the AAC `fmtp` states the real profile and level.
 
 ## Behaviour changes
 
@@ -16,8 +16,8 @@ For code that depacketises RTP video and audio: this release adds H.265 (RFC 779
 ## What is new
 
 - **H.265 over RTP** (RFC 7798): `payload::h265` with single NAL unit packets, aggregation packets, fragmentation units and a payload header extension, typed `Payload` with `Parse`/`Serialize`, the builders `ap` and `fu`, access-unit reassembly, and the `a=fmtp` renderer with `sprop-vps`/`sprop-sps`/`sprop-pps`. Decoding-order numbers (`sprop-max-don-diff` above 0) and multi-stream transmission are not supported.
-- **Keyframe requests for senders**: `keyframe_request` (`KeyframeRequester`, `KeyframeEvent`, `KeyframeRequest`, `RequestPolicy`, `RequestReason`): when to send a Picture Loss Indication, at least one second apart and per video SSRC; every number is the caller's.
-- **Typed Picture Loss Indication**: `rtcp::PictureLossIndication` and `rtcp::PayloadFeedback` (with `rtcp::RtcpPacket::PayloadFeedback`, `rtcp::OtherPayloadFeedback`, `FMT_PLI`). Other `FMT` values of PT 206 are `PayloadFeedback::Other`. A malformed PLI is refused.
+- **When a receiver asks for a keyframe**: `keyframe_request` (`KeyframeRequester`, `KeyframeEvent`, `KeyframeRequest`, `RequestPolicy`, `RequestReason`): when to send a Picture Loss Indication: no keyframe yet, a loss, or none for the segment target; with a minimum spacing and one state per track. Every number is the caller's.
+- **Typed Picture Loss Indication**: `rtcp::PictureLossIndication` and `rtcp::PayloadFeedback` (with `rtcp::RtcpPacket::PayloadFeedback`, `rtcp::OtherPayloadFeedback`, `FMT_PLI`). Other `FMT` values of PT 206 are `PayloadFeedback::Other`. A malformed PLI is refused. These packets used to come as `RtcpPacket::Unknown` with packet type 206: code that looked there must match the new variant.
 - **Source selection**: `source` (`SourceSelector<T>`, `SourceLimits`, `Verdict<T>`) decides which SSRC a stream follows: probation per source, takeover after `probation` packets, giving up a silent source after `silence` packets, `bye` applying an RTCP Goodbye. `payload::boundary::UnitBoundaries::marks_ends`, `payload::boundary` (`UnitBoundaries`, `UnitStart`, `UnitHead`), `unit_start` in `h264`, `h265`, `aac` and `reassemble_from` in `h264`, `h265`.
 - **`payload::NAL_UNIT_OVERHEAD`** (56 bytes) and `h264::nal_units` / `h265::nal_units`: the memory an access unit's NAL units take, for a caller that bounds it (#5206).
 - NAL type constants in `payload::h264` and `payload::h265`.
