@@ -115,7 +115,7 @@ fn versions(events: &[Event]) -> Vec<(RtspVersion, RtspVersionReason, bool)> {
 }
 
 #[test]
-fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_asks_again_on_reconnect() {
+fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_remembers_it_on_reconnect() {
     let Some(rig) = rig() else { return };
     let mut host = TcpHost::open(
         &rig.url,
@@ -154,14 +154,14 @@ fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_asks_again_on_reconnect() {
     );
     assert_eq!(
         host.connects,
-        connects + 2,
-        "the probe and the 1.0 connection"
+        connects + 1,
+        "the server is remembered as 1.0 once it has played: the reconnect sends 1.0"
     );
     let all = versions(&host.events);
     assert!(
         matches!(
             all.last(),
-            Some((RtspVersion::V1, RtspVersionReason::NoAnswer(_), true))
+            Some((RtspVersion::V1, RtspVersionReason::Remembered, true))
         ),
         "{all:?}"
     );

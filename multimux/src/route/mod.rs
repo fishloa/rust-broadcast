@@ -2124,6 +2124,17 @@ impl RouteConfig {
         self
     }
 }
+/// The RTSP version an `rtsp` input chose, as `Event::RtspVersion` told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RtspVersionStatus {
+    /// `"RTSP/1.0"` or `"RTSP/2.0"`.
+    pub version: &'static str,
+    /// The reason, as [`broadcast_client::rtsp_version::RtspVersionReason::name`] gives it.
+    pub reason: &'static str,
+    /// Whether the input preferred RTSP 2.0 and the connection plays in 1.0.
+    pub downgrade: bool,
+}
 
 /// Owns **no** `Trunk`/`HlsOrigin`/`DashState` of its own — see this
 /// module's own "No pre-first-program placeholder" doc. Every program's
@@ -2166,6 +2177,9 @@ pub struct RouteHandle {
     /// Set once an `idr_only` classic-TS output has passed its IDR-wait bound
     /// without an IDR ([`TsHlsIdrStatus`]); `None` while IDR-aligned.
     ts_idr_status: Mutex<Option<TsHlsIdrStatus>>,
+    /// The RTSP version an `rtsp` input last chose, why, and whether it is a downgrade
+    /// ([`RtspVersionStatus`]).
+    rtsp_version: Mutex<Option<RtspVersionStatus>>,
     /// Display text of the typed error that failed this route's output (see
     /// [`Self::fail_output`]); `None` while the output is healthy.
     output_error: Mutex<Option<String>>,
@@ -2335,6 +2349,7 @@ impl RouteHandle {
             ts_cut_policy,
             ts_idr_fallback,
             ts_idr_status: Mutex::new(None),
+            rtsp_version: Mutex::new(None),
             output_error: Mutex::new(None),
             source_error: Mutex::new(None),
             source_secrets: Default::default(),
@@ -2596,6 +2611,17 @@ impl RouteHandle {
     /// (`None` while it is, or when there is nothing to report).
     pub fn ts_idr_status(&self) -> Option<TsHlsIdrStatus> {
         *self.ts_idr_status.lock()
+    }
+
+    /// The RTSP version an `rtsp` input last chose for its connection, why, and whether it
+    /// was a downgrade; `None` before the first connection chose and for other inputs.
+    pub fn rtsp_version(&self) -> Option<RtspVersionStatus> {
+        *self.rtsp_version.lock()
+    }
+
+    /// Records the RTSP version the latest connection chose.
+    pub(crate) fn note_rtsp_version(&self, status: RtspVersionStatus) {
+        *self.rtsp_version.lock() = Some(status);
     }
 
     pub(crate) fn fail_output_message(&self, message: String) -> bool {

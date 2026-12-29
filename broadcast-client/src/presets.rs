@@ -1951,6 +1951,9 @@ impl Config {
             buffering_runtime::ControllerConfig::for_profile(profile),
         );
         config.kind = source;
+        config.rtsp_version = crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
+            crate::rtsp_version::Rtsp2Settings::preset(profile),
+        );
         config
     }
 }
@@ -1988,6 +1991,48 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{profile:?} {source:?}: {e}"));
             }
         }
+    }
+
+    #[test]
+    fn the_preset_chooses_the_rtsp_version_and_new_keeps_1_0() {
+        for profile in Profile::ALL {
+            let preset = Config::for_profile(profile, SourceKind::Rtsp);
+            assert_eq!(
+                preset.rtsp_version,
+                crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
+                    crate::rtsp_version::Rtsp2Settings::preset(profile)
+                )
+            );
+            assert_eq!(
+                preset.rtsp_version.settings().map(|s| s.probe_timeout),
+                Some(Duration::from_secs(2))
+            );
+        }
+        let fresh = Config::new(
+            Profile::Device,
+            SessionLimits::for_profile(Profile::Device),
+            SessionTimings::for_profile(Profile::Device),
+            RetryBounds::for_profile(Profile::Device),
+            EngineBounds::for_profile(Profile::Device),
+            SourceTuning::for_profile(Profile::Device),
+            buffering_runtime::ControllerConfig::for_profile(Profile::Device),
+        );
+        assert_eq!(
+            fresh.rtsp_version,
+            crate::rtsp_version::RtspVersionPolicy::Rtsp1Only
+        );
+        let zero = Config::for_profile(Profile::Device, SourceKind::Rtsp).with_rtsp_version(
+            crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
+                crate::rtsp_version::Rtsp2Settings::preset(Profile::Device)
+                    .with_probe_timeout(Duration::ZERO),
+            ),
+        );
+        assert_eq!(
+            zero.validate(),
+            Err(crate::Error::InvalidConfig(
+                crate::error::ConfigField::RtspProbeTimeout
+            ))
+        );
     }
 
     #[test]

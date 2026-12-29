@@ -247,7 +247,7 @@ TCP. A server error status (`NetStream.Publish.BadName`, ...) ends the connectio
 
 ### `rtsp_push`
 
-Push to an RTSP server: `ANNOUNCE` and `RECORD`. `rtsps://` runs over TLS (port 322 when the
+Push to an RTSP server: `ANNOUNCE` and `RECORD`, RTSP 1.0 only (RFC 7826 §13 has no ANNOUNCE or RECORD, `private/specs-verified/rtp/rtsp2/rfc7826-13-methods.md`). `rtsps://` runs over TLS (port 322 when the
 address names none), verified as for `rtmp_push`. PCR-paced; the `pacer` keys override its
 defaults.
 

@@ -282,6 +282,7 @@ fn the_objects_serde_lists_no_keys_for() {
     let InputSpec::Rtsp {
         url: _,
         auth: _,
+        rtsp_version: _,
         tls: _,
     } = read_input(json!({"type": "rtsp", "url": "u"}))
     else {
@@ -289,7 +290,7 @@ fn the_objects_serde_lists_no_keys_for() {
     };
     assert_eq!(
         table("routes[0].input", "rtsp"),
-        &set(&["url", "auth"]) | &tls
+        &set(&["url", "auth", "rtsp_version"]) | &tls
     );
 
     let read_output = |json: Value| serde_json::from_value::<OutputKind>(json).expect("an output");
@@ -1059,6 +1060,7 @@ fn every_path_of_a_route_is_confined() {
         "retention_periods",
         "reuse_address",
         "reuse_port",
+        "rtsp_version",
         "secs",
         "send_interface",
         "send_ttl",
@@ -1435,4 +1437,52 @@ fn every_key_is_in_the_option_table_of_its_place_on_the_pages() {
     }
     assert!(checked > 30, "only {checked} places were compared");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn rtsp_version_takes_only_auto_1_0_2_0_and_names_what_it_refused() {
+    for (text, version) in [
+        ("auto", crate::config::RtspInputVersion::Auto),
+        ("1.0", crate::config::RtspInputVersion::V1),
+        ("2.0", crate::config::RtspInputVersion::V2),
+    ] {
+        let route = load(&format!(
+            r#"{{"name": "a", "input": {{"type": "rtsp", "url": "rtsp://h/s", "rtsp_version": "{text}"}}, "outputs": ["llhls"]}}"#
+        ))
+        .unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert!(matches!(
+            route.routes[0].input,
+            InputSpec::Rtsp {
+                rtsp_version,
+                ..
+            } if rtsp_version == version
+        ));
+        assert_eq!(version.name(), text);
+    }
+    let default = load(
+        r#"{"name": "a", "input": {"type": "rtsp", "url": "rtsp://h/s"}, "outputs": ["llhls"]}"#,
+    )
+    .expect("no rtsp_version is auto");
+    assert!(matches!(
+        default.routes[0].input,
+        InputSpec::Rtsp {
+            rtsp_version: crate::config::RtspInputVersion::Auto,
+            ..
+        }
+    ));
+    for wrong in ["1", "2", "2.0.0", "1.1", "RTSP/2.0", "", "automatic"] {
+        let message = load(&format!(
+            r#"{{"name": "a", "input": {{"type": "rtsp", "url": "rtsp://h/s", "rtsp_version": "{wrong}"}}, "outputs": ["llhls"]}}"#
+        ))
+        .expect_err(wrong);
+        assert!(
+            message.contains("routes[0].input.rtsp_version")
+                && message.contains("`auto`, `1.0`, `2.0`"),
+            "refused {wrong:?} without naming the key and its values: {message}"
+        );
+        assert!(
+            !message.contains("\""),
+            "the refused value is not printed: {message}"
+        );
+    }
 }

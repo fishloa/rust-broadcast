@@ -446,6 +446,7 @@ pub(crate) struct SessionLabels {
     read: Duration,
     not_found_phase: Option<Phase>,
     session_retries: bool,
+    reports_version: bool,
 }
 
 impl SessionLabels {
@@ -457,7 +458,15 @@ impl SessionLabels {
             read: timeouts.read_idle,
             not_found_phase: None,
             session_retries: false,
+            reports_version: false,
         }
+    }
+
+    /// Logs each connection's RTSP version, its reason and a downgrade at info, and records
+    /// them on the route's status.
+    pub(crate) fn reports_rtsp_version(mut self) -> Self {
+        self.reports_version = true;
+        self
     }
 
     /// Reports a "not found" answer as the protocol error of `phase` that the route supervisor
@@ -924,6 +933,21 @@ impl SessionStep {
                     verdict = verdict.max(self.reconnect_verdict());
                 }
                 Event::Finite { .. } => self.finite = true,
+                Event::RtspVersion(chosen) if self.labels.reports_version => {
+                    self.route_handle
+                        .note_rtsp_version(crate::route::RtspVersionStatus {
+                            version: chosen.version.name(),
+                            reason: chosen.reason.name(),
+                            downgrade: chosen.downgrade,
+                        });
+                    tracing::info!(
+                        source = self.labels.what,
+                        version = chosen.version.name(),
+                        reason = chosen.reason.name(),
+                        downgrade = chosen.downgrade,
+                        "rtsp version chosen for this connection",
+                    );
+                }
                 Event::Status(Status::Ended) => verdict = verdict.max(Verdict::Ended),
                 other => {
                     if let Some(class) = other.attempt_failure(self.labels.session_retries) {

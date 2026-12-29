@@ -2376,7 +2376,12 @@ fn spawn_ingest(
     };
 
     Ok(match &route.input {
-        crate::config::InputSpec::Rtsp { url, auth, tls } => {
+        crate::config::InputSpec::Rtsp {
+            url,
+            auth,
+            rtsp_version,
+            tls,
+        } => {
             let route_cfg = pull_route::<crate::source::rtsp::RtspKind>(
                 name,
                 url,
@@ -2385,7 +2390,8 @@ fn spawn_ingest(
                 &ctx,
                 limits,
             )
-            .with_tls(tls.clone());
+            .with_tls(tls.clone())
+            .with_rtsp_version(*rtsp_version);
             spawn_pull(route_cfg, ctx)
         }
         crate::config::InputSpec::Rtp {

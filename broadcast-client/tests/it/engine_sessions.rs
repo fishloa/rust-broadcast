@@ -45,7 +45,7 @@ fn settings() -> Rtsp2Settings {
 }
 
 fn v1() -> Config {
-    quiet_config()
+    quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp1Only)
 }
 fn preferred() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings()))
@@ -1535,15 +1535,15 @@ fn recorded() {
 }
 
 #[test]
-fn the_default_config_sends_the_rtsp_1_0_describe_first() {
+fn the_default_config_asks_the_version_first_and_keeps_1_0_as_the_callers_choice() {
     let config = Config::for_profile(
         broadcast_core::Profile::Device,
         broadcast_client::SourceKind::Auto,
     );
     assert_eq!(
         config.rtsp_version,
-        RtspVersionPolicy::Rtsp1Only,
-        "RTSP 1.0 is what a caller who says nothing plays"
+        RtspVersionPolicy::Rtsp2Preferred(Rtsp2Settings::preset(broadcast_core::Profile::Device)),
+        "the preset chooses the version: 2.0 when the server speaks it, else 1.0"
     );
     let mut session = Session::open(
         Url::parse("rtsp://cam.test/live/").expect("url"),
@@ -1564,6 +1564,31 @@ fn the_default_config_sends_the_rtsp_1_0_describe_first() {
         }
     }
     assert!(conn.is_some());
+    let first = sent.first().expect("the first request goes out");
+    assert!(
+        first.starts_with(b"OPTIONS rtsp://cam.test/live/ RTSP/2.0\r\n"),
+        "{}",
+        String::from_utf8_lossy(first)
+    );
+    let explicit = Config::for_profile(
+        broadcast_core::Profile::Device,
+        broadcast_client::SourceKind::Auto,
+    )
+    .with_rtsp_version(RtspVersionPolicy::Rtsp1Only);
+    let mut session = Session::open(
+        Url::parse("rtsp://cam.test/live/").expect("url"),
+        explicit,
+        at(0),
+    )
+    .expect("open");
+    let mut sent = Vec::new();
+    while let Some(action) = session.poll(at(0)) {
+        match action {
+            Action::TcpConnect { conn: c, .. } => session.on_connected(c),
+            Action::Send { bytes, .. } => sent.push(bytes),
+            _ => {}
+        }
+    }
     let first = sent.first().expect("the first request goes out");
     assert!(
         first.starts_with(b"DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\n"),
