@@ -191,6 +191,9 @@ pub(crate) struct DashSource {
     retry_after: Option<Duration>,
     retries: BTreeMap<ResourceId, Instant>,
     read_paused: bool,
+    /// A read-ahead limit is configured: media requests are paced, one in flight
+    /// per representation at most, so the gate can close before the runtime's
+    /// whole segment list has been requested.
     paced: bool,
     held: VecDeque<DashAction>,
     mpd_retry_at: Option<Instant>,
@@ -233,6 +236,300 @@ impl DashSource {
                 self.fail(req, now, failure);
                 self.retry_after = None;
             }
+        }
+    }
+
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidConfig`] when the configured retry schedule is not one a
+    /// [`crate::source::fetch::retry::RetrySchedule`] can run with; reported, never repaired.
+    pub(crate) fn new(
+        url: &Url,
+        config: &Config,
+        conn_alloc: ConnAlloc,
+        seed: u64,
+    ) -> Result<Self, crate::Error> {
+        let mut limits = config.dash_limits;
+        limits.xml.max_bytes = config.max_manifest_bytes;
+        let pull = PullLimits::for_profile(config.profile)
+            .with_policy(config.variant_policy.clone())
+            .with_preferred_audio_language(config.preferred_audio_language.clone())
+            .with_limits(limits)
+            .with_isobmff_limits(config.isobmff_limits)
+            .with_max_segment_bytes(config.max_segment_bytes)
+            .with_max_inflight_segments(config.max_inflight_segments)
+            .with_max_segment_failures(config.max_segment_failures)
+            .with_max_init_failures(config.max_key_failures);
+        let output_bound = config.output_bound()?;
+        let client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            url.clone(),
+            config.dash,
+            (pull.clone()).with_max_queued_output_bytes(output_bound),
+        ));
+        let backoff = Backoff::new(&config.backoff, seed)
+            .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
+        let settings = Settings::from_config(config);
+        let mut source = Self {
+            client,
+            mpd_url: url.clone(),
+            dash_config: config.dash,
+            max_key_failures: config.max_key_failures,
+            utc_credentials: config.utc_timing_credentials,
+            pull,
+            output_bound,
+            backoff,
+            mpd_failures: Attempts::default(),
+            mpd_accepted: false,
+            retry_after: None,
+            retries: BTreeMap::new(),
+            read_paused: false,
+            paced: matches!(config.ts_http.read_ahead, ReadAhead::Limit { .. }),
+            held: VecDeque::new(),
+            mpd_retry_at: None,
+            wake_pushed: None,
+            reported: BTreeSet::new(),
+            features_reported: BTreeSet::new(),
+            drop_errors: Vec::new(),
+            skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
+            skipped_kind: None,
+            damaged_reported: false,
+            init_undecodable: BTreeSet::new(),
+            encryption_seen: false,
+            tracks: Vec::new(),
+            audio_stopped: false,
+            known: Known::default(),
+            manual_variant: None,
+            pending_variant: None,
+            audio_mode: if config.auto_select_audio {
+                AudioMode::Auto
+            } else {
+                AudioMode::Manual(None)
+            },
+            manual_audio: None,
+            pending_audio: None,
+            announced_audio: None,
+            anchor: None,
+            live: false,
+            ended: false,
+            fatal: false,
+            requests: Requests::new(&settings, conn_alloc),
+        };
+        source.drain_outputs();
+        Ok(source)
+    }
+
+    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
+        core::mem::take(&mut self.requests.actions)
+    }
+
+    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
+        core::mem::take(&mut self.requests.events)
+    }
+
+    pub(crate) fn conns(&self) -> Vec<ConnId> {
+        self.requests.connects()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.ended
+    }
+
+    pub(crate) fn playout_source(&self) -> Source {
+        if self.client.is_static() == Some(true) {
+            Source::Vod
+        } else {
+            Source::Live {
+                target_duration_secs: self
+                    .client
+                    .max_segment_duration_secs()
+                    .map(|s| u32::try_from(s).unwrap_or(u32::MAX)),
+            }
+        }
+    }
+
+    pub(crate) fn set_cmcd(
+        &mut self,
+        session: Option<String>,
+        values: Option<dash_runtime::cmcd::CmcdPayload>,
+    ) {
+        if let Some(sid) = session {
+            self.client.set_cmcd_session(sid);
+        }
+        if let Some(v) = values {
+            self.client.set_cmcd_values(v);
+        }
+    }
+
+    pub(crate) fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
+        self.anchor = Some((now, unix));
+        if self.fatal {
+            return;
+        }
+        self.client.set_wall_clock(unix, now);
+        self.drain_outputs();
+    }
+
+    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
+        if self.fatal || auth.is_waiting() {
+            return;
+        }
+        self.expire(now);
+        self.advance(now, auth);
+    }
+
+    /// Hold or release new segment fetches for the read-ahead gate. A request already in flight
+    /// completes; a held segment is issued once the gate reopens.
+    pub(crate) fn set_read_paused(&mut self, paused: bool) {
+        self.read_paused = paused;
+    }
+
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.requests
+            .media_bytes(|purpose| matches!(purpose, Purpose::Resource(_)))
+    }
+
+    pub(crate) fn select_variant(
+        &mut self,
+        index: usize,
+        now: Instant,
+        auth: &mut AuthState,
+    ) -> Result<(), Error> {
+        let Some(key) = self.known.variants.get(index).cloned() else {
+            return Err(Error::NoSuchVariant(index));
+        };
+        if self.fatal || self.ended {
+            return Ok(());
+        }
+        self.manual_variant = Some(key);
+        self.pending_variant = Some(index);
+        self.try_pending();
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn select_audio(
+        &mut self,
+        choice: Option<usize>,
+        now: Instant,
+        auth: &mut AuthState,
+    ) -> Result<(), Error> {
+        if self.known.audio.is_empty() || choice.is_some_and(|i| i >= self.known.audio.len()) {
+            return Err(Error::NoSuchRendition);
+        }
+        if self.fatal || self.ended {
+            return Ok(());
+        }
+        self.audio_mode = AudioMode::Manual(choice);
+        self.manual_audio = choice.and_then(|i| self.known.audio.get(i).cloned());
+        self.pending_audio = Some(choice);
+        self.try_pending();
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
+        if self.fatal || self.ended {
+            return;
+        }
+        self.reset_in_flight();
+        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            self.mpd_url.clone(),
+            self.dash_config,
+            (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
+        ));
+        if let Some((mono, unix)) = self.anchor {
+            client.set_wall_clock(unix, mono);
+        }
+        self.client = client;
+        self.mpd_accepted = false;
+        self.mpd_failures.reset();
+        self.init_undecodable.clear();
+        self.known = Known::default();
+        self.announced_audio = None;
+        self.pending_variant = None;
+        self.pending_audio = None;
+        self.requests.events.push_back(Event::Discontinuity);
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+    }
+
+    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
+        if self.fatal {
+            return;
+        }
+        let parked = self.requests.take_parked();
+        for req in parked {
+            self.send(req, auth, now);
+        }
+        self.advance(now, auth);
+    }
+
+    pub(crate) fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        now: Instant,
+        wall: Option<&MonoUtc>,
+        auth: &mut AuthState,
+    ) {
+        if self.fatal {
+            return;
+        }
+        match self
+            .requests
+            .on_response(conn, status, headers, now, wall, auth)
+        {
+            Reply::Outcome(outcome) => self.outcome(outcome, now),
+            Reply::Resend(req) => self.send(req, auth, now),
+            Reply::Waiting => {}
+        }
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+    }
+
+    pub(crate) fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        auth: &mut AuthState,
+    ) {
+        if self.fatal {
+            return;
+        }
+        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
+            self.outcome(outcome, now);
+            if !auth.is_waiting() {
+                self.advance(now, auth);
+            }
+        }
+    }
+
+    pub(crate) fn on_closed(
+        &mut self,
+        conn: ConnId,
+        error: Option<&TransportError>,
+        now: Instant,
+        auth: &mut AuthState,
+    ) {
+        if self.fatal {
+            return;
+        }
+        if let Some(outcome) = self.requests.on_closed(conn, error) {
+            self.outcome(outcome, now);
+        }
+        if !auth.is_waiting() {
+            self.advance(now, auth);
         }
     }
 
@@ -454,7 +751,242 @@ impl DashSource {
             .events
             .push_back(Event::Error { kind, fatal: true });
         self.fatal = true;
+        self.reset_in_flight();
+    }
+
+    fn run_due_retries(&mut self, now: Instant) {
+        if let Some(at) = self.mpd_retry_at
+            && now >= at
+        {
+            self.mpd_retry_at = None;
+            self.client.retry_mpd(now);
+        }
+        let due: Vec<ResourceId> = self
+            .retries
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.retries.remove(&id);
+            if !self.client.retry(id, now) {
+                self.requests.discard_stash(&Purpose::Resource(id));
+            }
+        }
+    }
+
+    fn expire(&mut self, now: Instant) {
+        for conn in self.requests.overdue(now) {
+            if let Some(outcome) = self.requests.time_out(conn) {
+                self.outcome(outcome, now);
+            }
+        }
+        for conn in self.requests.stalled(now) {
+            if let Some(outcome) = self.requests.stall(conn) {
+                self.outcome(outcome, now);
+            }
+        }
+    }
+
+    fn advance(&mut self, now: Instant, auth: &mut AuthState) {
+        self.release_held(now, auth);
+        for _ in 0..MAX_ADVANCE_ROUNDS {
+            if self.fatal {
+                return;
+            }
+            self.run_due_retries(now);
+            let mut issued = false;
+            let backlogged = self.client.output_backlogged();
+            while let Some(action) = self.client.poll(now) {
+                if let DashAction::FetchSegment { id, .. } = &action
+                    && (self.read_paused || (self.paced && self.segment_in_flight(*id)))
+                {
+                    self.held.push_back(action);
+                    continue;
+                }
+                issued = true;
+                self.issue(action, now, auth);
+                if self.fatal {
+                    return;
+                }
+            }
+            self.drain_outputs();
+            if !issued && !backlogged {
+                break;
+            }
+        }
+        self.sync_wake(now);
+    }
+
+    /// Issue the held media actions that may go now. None while the read-ahead
+    /// gate is closed, and, for a paced session, never a second segment for a
+    /// representation whose previous one is still in flight: the runtime offers a
+    /// static presentation's whole segment list at once, so without this the gate
+    /// would only close after the last request was already made.
+    fn release_held(&mut self, now: Instant, auth: &mut AuthState) {
+        if self.read_paused {
+            return;
+        }
+        let mut released = Vec::new();
+        let mut index = 0;
+        while index < self.held.len() {
+            let ready = match &self.held[index] {
+                DashAction::FetchSegment { id, .. } => !self.paced || !self.segment_in_flight(*id),
+                _ => true,
+            };
+            if ready {
+                if let Some(action) = self.held.remove(index) {
+                    released.push(action);
+                }
+            } else {
+                index = index.saturating_add(1);
+            }
+        }
+        for action in released {
+            self.issue(action, now, auth);
+        }
+    }
+
+    /// Whether a media segment of the same Representation is still in flight.
+    fn segment_in_flight(&self, id: ResourceId) -> bool {
+        let ResourceId::Segment { rep, .. } = id else {
+            return self
+                .requests
+                .flight
+                .reqs
+                .values()
+                .any(|req| req.purpose == Purpose::Resource(id));
+        };
+        self.requests
+            .flight
+            .reqs
+            .values()
+            .any(|req| match req.purpose {
+                Purpose::Resource(ResourceId::Segment { rep: other, .. }) => other == rep,
+                _ => false,
+            })
+    }
+
+    fn sync_wake(&mut self, now: Instant) {
+        if self.fatal {
+            return;
+        }
+        let Some(wake) = self.client.next_deadline() else {
+            return;
+        };
+        let at = if wake > now {
+            wake
+        } else {
+            match deadline(now, Duration::from_micros(MIN_WAKE_STEP_US)) {
+                Some(at) => at,
+                None => return,
+            }
+        };
+        if self.wake_pushed != Some(at) {
+            self.wake_pushed = Some(at);
+            self.requests.actions.push_back(Action::WakeAt(at));
+        }
+    }
+
+    fn issue(&mut self, action: DashAction, now: Instant, auth: &mut AuthState) {
+        let (purpose, method, url, byte_range, conditional) = match action {
+            DashAction::FetchMpd {
+                url,
+                validators,
+                headers: param_headers,
+            } => {
+                let mut conditional = param_headers;
+                if let Some(etag) = validators.etag {
+                    conditional.push((HEADER_IF_NONE_MATCH.to_string(), etag));
+                }
+                if let Some(modified) = validators.last_modified {
+                    conditional.push((HEADER_IF_MODIFIED_SINCE.to_string(), modified));
+                }
+                (Purpose::Mpd, METHOD_GET, url, None, conditional)
+            }
+            DashAction::FetchImportedMpd {
+                id,
+                url,
+                headers: param_headers,
+            } => (Purpose::Imported(id), METHOD_GET, url, None, param_headers),
+            DashAction::FetchAlternativeMpd {
+                id,
+                url,
+                headers: param_headers,
+            } => (
+                Purpose::Alternative(id),
+                METHOD_GET,
+                url,
+                None,
+                param_headers,
+            ),
+            DashAction::FetchUtcTiming {
+                id, url, method, ..
+            } => {
+                let method = match method {
+                    UtcMethod::Head => METHOD_HEAD,
+                    _ => METHOD_GET,
+                };
+                (Purpose::Utc(id), method, url, None, Vec::new())
+            }
+            DashAction::FetchInit {
+                id,
+                url,
+                byte_range,
+                headers: param_headers,
+            }
+            | DashAction::FetchIndex {
+                id,
+                url,
+                byte_range,
+                headers: param_headers,
+            }
+            | DashAction::FetchSegment {
+                id,
+                url,
+                byte_range,
+                headers: param_headers,
+            } => {
+                let mut all = Vec::new();
+                all.extend(param_headers);
+                (Purpose::Resource(id), METHOD_GET, url, byte_range, all)
+            }
+            _ => return,
+        };
+        let limit = body_limit(
+            self.dash_config.utc_max_body_bytes,
+            self.requests.body_limits(),
+            purpose,
+        );
+        let mut req = new_req(purpose, url, byte_range, limit, self.mpd_accepted);
+        req.method = method;
+        req.extra.conditional = conditional;
+        if let Some(parked) = self
+            .requests
+            .take_stash(&purpose, &req.original_url, byte_range)
+        {
+            req.resume_from = Some(u64::try_from(parked.body.len()).unwrap_or(u64::MAX));
+            req.body = parked.body;
+            req.basis = Some(parked.basis);
+        }
+        self.send(req, auth, now);
+    }
+
+    fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
+        let mut headers = auth.request_headers(&req.url, now);
+        if !self.utc_credentials && matches!(req.purpose, Purpose::Utc(_)) {
+            headers.retain(|(name, _)| !is_credential_header(name));
+        }
+        headers.extend(req.extra.conditional.iter().cloned());
+        let method = req.method.clone();
+        self.requests.send(req, headers, method, now);
+    }
+
+    fn reset_in_flight(&mut self) {
         self.requests.reset();
+        self.retries.clear();
+        self.mpd_retry_at = None;
+        self.held.clear();
     }
 
     fn try_pending(&mut self) {
@@ -773,535 +1305,6 @@ impl DashSource {
                 reason: REASON_UNKNOWN,
             },
         }
-    }
-
-    /// # Errors
-    ///
-    /// [`crate::Error::InvalidConfig`] when the configured retry schedule is not one a
-    /// [`crate::source::fetch::retry::RetrySchedule`] can run with; reported, never repaired.
-    pub(crate) fn new(
-        url: &Url,
-        config: &Config,
-        conn_alloc: ConnAlloc,
-        seed: u64,
-    ) -> Result<Self, crate::Error> {
-        let mut limits = config.dash_limits;
-        limits.xml.max_bytes = config.max_manifest_bytes;
-        let pull = PullLimits::for_profile(config.profile)
-            .with_policy(config.variant_policy.clone())
-            .with_preferred_audio_language(config.preferred_audio_language.clone())
-            .with_limits(limits)
-            .with_isobmff_limits(config.isobmff_limits)
-            .with_max_segment_bytes(config.max_segment_bytes)
-            .with_max_inflight_segments(config.max_inflight_segments)
-            .with_max_segment_failures(config.max_segment_failures)
-            .with_max_init_failures(config.max_key_failures);
-        let output_bound = config.output_bound()?;
-        let client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-            url.clone(),
-            config.dash,
-            (pull.clone()).with_max_queued_output_bytes(output_bound),
-        ));
-        let backoff = Backoff::new(&config.backoff, seed)
-            .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
-        let settings = Settings::from_config(config);
-        let mut source = Self {
-            client,
-            mpd_url: url.clone(),
-            dash_config: config.dash,
-            max_key_failures: config.max_key_failures,
-            utc_credentials: config.utc_timing_credentials,
-            pull,
-            output_bound,
-            backoff,
-            mpd_failures: Attempts::default(),
-            mpd_accepted: false,
-            retry_after: None,
-            retries: BTreeMap::new(),
-            read_paused: false,
-            paced: matches!(config.ts_http.read_ahead, ReadAhead::Limit { .. }),
-            held: VecDeque::new(),
-            mpd_retry_at: None,
-            wake_pushed: None,
-            reported: BTreeSet::new(),
-            features_reported: BTreeSet::new(),
-            drop_errors: Vec::new(),
-            skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
-            skipped_kind: None,
-            damaged_reported: false,
-            init_undecodable: BTreeSet::new(),
-            encryption_seen: false,
-            tracks: Vec::new(),
-            audio_stopped: false,
-            known: Known::default(),
-            manual_variant: None,
-            pending_variant: None,
-            audio_mode: if config.auto_select_audio {
-                AudioMode::Auto
-            } else {
-                AudioMode::Manual(None)
-            },
-            manual_audio: None,
-            pending_audio: None,
-            announced_audio: None,
-            anchor: None,
-            live: false,
-            ended: false,
-            fatal: false,
-            requests: Requests::new(&settings, conn_alloc),
-        };
-        source.drain_outputs();
-        Ok(source)
-    }
-
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.requests.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.requests.events)
-    }
-
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.requests.connects()
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.ended
-    }
-
-    pub(crate) fn playout_source(&self) -> Source {
-        if self.client.is_static() == Some(true) {
-            Source::Vod
-        } else {
-            Source::Live {
-                target_duration_secs: self
-                    .client
-                    .max_segment_duration_secs()
-                    .map(|s| u32::try_from(s).unwrap_or(u32::MAX)),
-            }
-        }
-    }
-
-    pub(crate) fn set_cmcd(
-        &mut self,
-        session: Option<String>,
-        values: Option<dash_runtime::cmcd::CmcdPayload>,
-    ) {
-        if let Some(sid) = session {
-            self.client.set_cmcd_session(sid);
-        }
-        if let Some(v) = values {
-            self.client.set_cmcd_values(v);
-        }
-    }
-
-    pub(crate) fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
-        self.anchor = Some((now, unix));
-        if self.fatal {
-            return;
-        }
-        self.client.set_wall_clock(unix, now);
-        self.drain_outputs();
-    }
-
-    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal || auth.is_waiting() {
-            return;
-        }
-        self.expire(now);
-        self.advance(now, auth);
-    }
-
-    /// Hold or release new segment fetches for the read-ahead gate. A request already in flight
-    /// completes; a held segment is issued once the gate reopens.
-    pub(crate) fn set_read_paused(&mut self, paused: bool) {
-        self.read_paused = paused;
-    }
-
-    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
-        self.requests
-            .media_bytes(|purpose| matches!(purpose, Purpose::Resource(_)))
-    }
-
-    pub(crate) fn select_variant(
-        &mut self,
-        index: usize,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        let Some(key) = self.known.variants.get(index).cloned() else {
-            return Err(Error::NoSuchVariant(index));
-        };
-        if self.fatal || self.ended {
-            return Ok(());
-        }
-        self.manual_variant = Some(key);
-        self.pending_variant = Some(index);
-        self.try_pending();
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn select_audio(
-        &mut self,
-        choice: Option<usize>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        if self.known.audio.is_empty() || choice.is_some_and(|i| i >= self.known.audio.len()) {
-            return Err(Error::NoSuchRendition);
-        }
-        if self.fatal || self.ended {
-            return Ok(());
-        }
-        self.audio_mode = AudioMode::Manual(choice);
-        self.manual_audio = choice.and_then(|i| self.known.audio.get(i).cloned());
-        self.pending_audio = Some(choice);
-        self.try_pending();
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal || self.ended {
-            return;
-        }
-        self.reset_in_flight();
-        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-            self.mpd_url.clone(),
-            self.dash_config,
-            (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
-        ));
-        if let Some((mono, unix)) = self.anchor {
-            client.set_wall_clock(unix, mono);
-        }
-        self.client = client;
-        self.mpd_accepted = false;
-        self.mpd_failures.reset();
-        self.init_undecodable.clear();
-        self.known = Known::default();
-        self.announced_audio = None;
-        self.pending_variant = None;
-        self.pending_audio = None;
-        self.requests.events.push_back(Event::Discontinuity);
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-    }
-
-    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal {
-            return;
-        }
-        let parked = self.requests.take_parked();
-        for req in parked {
-            self.send(req, auth, now);
-        }
-        self.advance(now, auth);
-    }
-
-    pub(crate) fn on_response(
-        &mut self,
-        conn: ConnId,
-        status: StatusCode,
-        headers: &HeaderMap,
-        now: Instant,
-        wall: Option<&MonoUtc>,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        match self
-            .requests
-            .on_response(conn, status, headers, now, wall, auth)
-        {
-            Reply::Outcome(outcome) => self.outcome(outcome, now),
-            Reply::Resend(req) => self.send(req, auth, now),
-            Reply::Waiting => {}
-        }
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-    }
-
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
-            self.outcome(outcome, now);
-            if !auth.is_waiting() {
-                self.advance(now, auth);
-            }
-        }
-    }
-
-    pub(crate) fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        if let Some(outcome) = self.requests.on_closed(conn, error) {
-            self.outcome(outcome, now);
-        }
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-    }
-
-    fn run_due_retries(&mut self, now: Instant) {
-        if let Some(at) = self.mpd_retry_at
-            && now >= at
-        {
-            self.mpd_retry_at = None;
-            self.client.retry_mpd(now);
-        }
-        let due: Vec<ResourceId> = self
-            .retries
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retries.remove(&id);
-            if !self.client.retry(id, now) {
-                self.requests.discard_stash(&Purpose::Resource(id));
-            }
-        }
-    }
-
-    fn expire(&mut self, now: Instant) {
-        for conn in self.requests.overdue(now) {
-            if let Some(outcome) = self.requests.time_out(conn) {
-                self.outcome(outcome, now);
-            }
-        }
-        for conn in self.requests.stalled(now) {
-            if let Some(outcome) = self.requests.stall(conn) {
-                self.outcome(outcome, now);
-            }
-        }
-    }
-
-    fn advance(&mut self, now: Instant, auth: &mut AuthState) {
-        self.release_held(now, auth);
-        for _ in 0..MAX_ADVANCE_ROUNDS {
-            if self.fatal {
-                return;
-            }
-            self.run_due_retries(now);
-            let mut issued = false;
-            let backlogged = self.client.output_backlogged();
-            while let Some(action) = self.client.poll(now) {
-                if let DashAction::FetchSegment { id, .. } = &action
-                    && (self.read_paused || (self.paced && self.segment_in_flight(*id)))
-                {
-                    self.held.push_back(action);
-                    continue;
-                }
-                issued = true;
-                self.issue(action, now, auth);
-                if self.fatal {
-                    return;
-                }
-            }
-            self.drain_outputs();
-            if !issued && !backlogged {
-                break;
-            }
-        }
-        self.sync_wake(now);
-    }
-
-    /// Issue the held media actions that may go now. None while the read-ahead
-    /// gate is closed, and, for a paced session, never a second segment for a
-    /// representation whose previous one is still in flight: the runtime offers a
-    /// static presentation's whole segment list at once, so without this the gate
-    /// would only close after the last request was already made.
-    fn release_held(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.read_paused {
-            return;
-        }
-        let mut released = Vec::new();
-        let mut index = 0;
-        while index < self.held.len() {
-            let ready = match &self.held[index] {
-                DashAction::FetchSegment { id, .. } => !self.paced || !self.segment_in_flight(*id),
-                _ => true,
-            };
-            if ready {
-                if let Some(action) = self.held.remove(index) {
-                    released.push(action);
-                }
-            } else {
-                index = index.saturating_add(1);
-            }
-        }
-        for action in released {
-            self.issue(action, now, auth);
-        }
-    }
-
-    /// Whether a media segment of the same Representation is still in flight.
-    fn segment_in_flight(&self, id: ResourceId) -> bool {
-        let ResourceId::Segment { rep, .. } = id else {
-            return self
-                .requests
-                .flight
-                .reqs
-                .values()
-                .any(|req| req.purpose == Purpose::Resource(id));
-        };
-        self.requests
-            .flight
-            .reqs
-            .values()
-            .any(|req| match req.purpose {
-                Purpose::Resource(ResourceId::Segment { rep: other, .. }) => other == rep,
-                _ => false,
-            })
-    }
-
-    fn sync_wake(&mut self, now: Instant) {
-        if self.fatal {
-            return;
-        }
-        let Some(wake) = self.client.next_deadline() else {
-            return;
-        };
-        let at = if wake > now {
-            wake
-        } else {
-            match deadline(now, Duration::from_micros(MIN_WAKE_STEP_US)) {
-                Some(at) => at,
-                None => return,
-            }
-        };
-        if self.wake_pushed != Some(at) {
-            self.wake_pushed = Some(at);
-            self.requests.actions.push_back(Action::WakeAt(at));
-        }
-    }
-
-    fn issue(&mut self, action: DashAction, now: Instant, auth: &mut AuthState) {
-        let (purpose, method, url, byte_range, conditional) = match action {
-            DashAction::FetchMpd {
-                url,
-                validators,
-                headers: param_headers,
-            } => {
-                let mut conditional = param_headers;
-                if let Some(etag) = validators.etag {
-                    conditional.push((HEADER_IF_NONE_MATCH.to_string(), etag));
-                }
-                if let Some(modified) = validators.last_modified {
-                    conditional.push((HEADER_IF_MODIFIED_SINCE.to_string(), modified));
-                }
-                (Purpose::Mpd, METHOD_GET, url, None, conditional)
-            }
-            DashAction::FetchImportedMpd {
-                id,
-                url,
-                headers: param_headers,
-            } => (Purpose::Imported(id), METHOD_GET, url, None, param_headers),
-            DashAction::FetchAlternativeMpd {
-                id,
-                url,
-                headers: param_headers,
-            } => (
-                Purpose::Alternative(id),
-                METHOD_GET,
-                url,
-                None,
-                param_headers,
-            ),
-            DashAction::FetchUtcTiming {
-                id, url, method, ..
-            } => {
-                let method = match method {
-                    UtcMethod::Head => METHOD_HEAD,
-                    _ => METHOD_GET,
-                };
-                (Purpose::Utc(id), method, url, None, Vec::new())
-            }
-            DashAction::FetchInit {
-                id,
-                url,
-                byte_range,
-                headers: param_headers,
-            }
-            | DashAction::FetchIndex {
-                id,
-                url,
-                byte_range,
-                headers: param_headers,
-            }
-            | DashAction::FetchSegment {
-                id,
-                url,
-                byte_range,
-                headers: param_headers,
-            } => {
-                let mut all = Vec::new();
-                all.extend(param_headers);
-                (Purpose::Resource(id), METHOD_GET, url, byte_range, all)
-            }
-            _ => return,
-        };
-        let limit = body_limit(
-            self.dash_config.utc_max_body_bytes,
-            self.requests.body_limits(),
-            purpose,
-        );
-        let mut req = new_req(purpose, url, byte_range, limit, self.mpd_accepted);
-        req.method = method;
-        req.extra.conditional = conditional;
-        if let Some(parked) = self
-            .requests
-            .take_stash(&purpose, &req.original_url, byte_range)
-        {
-            req.resume_from = Some(u64::try_from(parked.body.len()).unwrap_or(u64::MAX));
-            req.body = parked.body;
-            req.basis = Some(parked.basis);
-        }
-        self.send(req, auth, now);
-    }
-
-    fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
-        let mut headers = auth.request_headers(&req.url, now);
-        if !self.utc_credentials && matches!(req.purpose, Purpose::Utc(_)) {
-            headers.retain(|(name, _)| !is_credential_header(name));
-        }
-        headers.extend(req.extra.conditional.iter().cloned());
-        let method = req.method.clone();
-        self.requests.send(req, headers, method, now);
-    }
-
-    fn reset_in_flight(&mut self) {
-        self.requests.reset();
-        self.retries.clear();
-        self.mpd_retry_at = None;
-        self.held.clear();
     }
 }
 

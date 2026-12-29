@@ -95,220 +95,6 @@ pub(crate) struct HlsSource {
 }
 
 impl HlsSource {
-    fn remap(&self, id: TrackId) -> TrackId {
-        match self.role {
-            Role::Main => id,
-            Role::Audio => TrackId::new(id.value().saturating_add(AUDIO_TRACK_ID_OFFSET)),
-        }
-    }
-
-    fn is_reserved(&self, id: TrackId) -> bool {
-        self.role == Role::Main && id.value() >= AUDIO_TRACK_ID_OFFSET
-    }
-
-    fn outcome(&mut self, outcome: Outcome<FetchId, Role>, now: Instant) {
-        match outcome {
-            Outcome::Body(req) => self.deliver(req, now),
-            Outcome::Unchanged(_) => {}
-            Outcome::Failed {
-                req,
-                failure,
-                retry_after,
-            } => {
-                self.retry_after = retry_after;
-                self.fail(req, now, failure);
-                self.retry_after = None;
-            }
-        }
-    }
-
-    fn deliver(&mut self, req: Req, now: Instant) {
-        let id = req.purpose;
-        let base = (id == FetchId::Playlist).then(|| req.url.clone());
-        self.session.on_body(id, base, req.body.into_bytes(), now);
-        self.drain_session(now);
-    }
-
-    fn fail(&mut self, req: Req, now: Instant, failure: Failure) {
-        self.session.on_failure(req.purpose, failure);
-        self.drain_session(now);
-    }
-
-    fn drain_session(&mut self, now: Instant) {
-        while let Some(notice) = self.session.next_notice() {
-            self.handle_notice(now, notice);
-        }
-    }
-
-    fn handle_notice(&mut self, now: Instant, notice: Notice) {
-        match notice {
-            Notice::Error { error, fatal } => {
-                let kind = error_kind(error);
-                self.requests.events.push_back(Event::Error { kind, fatal });
-            }
-            Notice::Retry { attempt } => self.schedule_retry(now, attempt),
-            Notice::Cancel(id) => {
-                let conns: Vec<ConnId> = self
-                    .requests
-                    .flight
-                    .reqs
-                    .iter()
-                    .filter(|(_, req)| req.purpose == id)
-                    .map(|(conn, _)| *conn)
-                    .collect();
-                for conn in conns {
-                    self.requests.flight.reqs.remove(&conn);
-                    self.requests.actions.push_back(Action::Close { conn });
-                }
-                self.requests.remove_parked(|purpose| *purpose != id);
-                if let FetchId::Resource(_) = id {
-                    let role = self.role;
-                    let _ = role;
-                    self.requests.discard_stash(&id);
-                }
-            }
-            Notice::Progress => self.attempt.reset(),
-            Notice::Output(output) => self.deliver_output(output),
-            _ => {}
-        }
-    }
-
-    fn schedule_retry(&mut self, now: Instant, segment_attempt: Option<u32>) {
-        let attempt = match segment_attempt {
-            Some(count) => count,
-            None => self.attempt.bump(),
-        };
-        let wait = self
-            .backoff
-            .delay(attempt)
-            .max(self.retry_after.unwrap_or_default());
-        let Some(at) = deadline(now, wait) else {
-            return;
-        };
-        self.requests
-            .events
-            .push_back(Event::Status(Status::Reconnecting { attempt }));
-        self.gate.hold_from(at);
-        self.requests.actions.push_back(Action::WakeAt(at));
-    }
-
-    fn deliver_output(&mut self, output: Output) {
-        match output {
-            Output::Master(mut selection) => {
-                for variant in &mut selection.variants {
-                    variant.uri = variant.uri.take().map(crate::redirect::request_url);
-                }
-                for url in selection
-                    .renditions
-                    .iter_mut()
-                    .filter_map(|r| r.url.as_mut())
-                {
-                    *url = crate::redirect::request_uri(url).into_owned();
-                }
-                self.requests.events.push_back(Event::Variants(selection));
-            }
-            Output::Tracks(specs) => {
-                let (kept, rejected): (Vec<_>, Vec<_>) = specs
-                    .into_iter()
-                    .partition(|spec| !self.is_reserved(spec.track_id));
-                if let Some(first) = rejected.first()
-                    && !self.reserved_id_reported
-                {
-                    self.reserved_id_reported = true;
-                    self.requests.events.push_back(Event::Error {
-                        kind: ErrorKind::TrackIdReserved {
-                            track_id: first.track_id,
-                        },
-                        fatal: false,
-                    });
-                }
-                let mut specs = kept;
-                for spec in &mut specs {
-                    spec.track_id = self.remap(spec.track_id);
-                }
-                if specs.is_empty()
-                    && let Some(kind) = self.skipped_kind.clone()
-                {
-                    self.requests
-                        .events
-                        .push_back(Event::Error { kind, fatal: true });
-                    self.session.halt();
-                    return;
-                }
-                self.requests.events.push_back(Event::Tracks(specs));
-            }
-            Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. }
-                if self.is_reserved(track_id) => {}
-            Output::Samples { track_id, samples } => {
-                if !self.live && !samples.is_empty() {
-                    self.live = true;
-                    self.requests.events.push_back(Event::Status(Status::Live));
-                }
-                for sample in samples {
-                    self.requests.events.push_back(Event::Sample {
-                        track: self.remap(track_id),
-                        sample,
-                        join: None,
-                    });
-                }
-            }
-            Output::DisplayChanged {
-                track_id,
-                pts,
-                display,
-            } => self.requests.events.push_back(Event::DisplayChanged {
-                track: self.remap(track_id),
-                pts,
-                display,
-            }),
-            Output::TrackDropped {
-                track_id,
-                stream_type,
-            } => {
-                let track_id = self.remap(track_id);
-                if self.dropped_reported.first(track_id) {
-                    self.requests.events.push_back(Event::Error {
-                        kind: ErrorKind::TrackDropped {
-                            track_id,
-                            stream_type,
-                            fourcc: None,
-                        },
-                        fatal: false,
-                    });
-                }
-            }
-            Output::TrackSkipped {
-                track_id, fourcc, ..
-            } => {
-                let track_id = track_id.map(|id| self.remap(id).value());
-                if self.skipped_reported.first((track_id, fourcc.clone())) {
-                    let kind = skipped_kind(track_id, fourcc);
-                    self.skipped_kind.get_or_insert_with(|| kind.clone());
-                    self.requests
-                        .events
-                        .push_back(Event::Error { kind, fatal: false });
-                }
-            }
-            Output::Damage(damage) => {
-                self.requests.events.push_back(Event::Damage(damage));
-            }
-            Output::FragmentDamaged { .. } if !self.damaged_reported => {
-                self.damaged_reported = true;
-                self.requests.events.push_back(Event::Error {
-                    kind: ErrorKind::UnsupportedContainer {
-                        reason: REASON_DAMAGED_FRAGMENT,
-                    },
-                    fatal: false,
-                });
-            }
-            Output::Discontinuity => self.requests.events.push_back(Event::Discontinuity),
-            Output::EndOfStream => self.requests.events.push_back(Event::Status(Status::Ended)),
-            _ => {}
-        }
-    }
-}
-
-impl HlsSource {
     pub(crate) fn new(
         url: &Url,
         config: &Config,
@@ -521,6 +307,76 @@ impl HlsSource {
         }
     }
 
+    fn deliver(&mut self, req: Req, now: Instant) {
+        let id = req.purpose;
+        let base = (id == FetchId::Playlist).then(|| req.url.clone());
+        self.session.on_body(id, base, req.body.into_bytes(), now);
+        self.drain_session(now);
+    }
+
+    fn fail(&mut self, req: Req, now: Instant, failure: Failure) {
+        self.session.on_failure(req.purpose, failure);
+        self.drain_session(now);
+    }
+
+    fn drain_session(&mut self, now: Instant) {
+        while let Some(notice) = self.session.next_notice() {
+            self.handle_notice(now, notice);
+        }
+    }
+
+    fn handle_notice(&mut self, now: Instant, notice: Notice) {
+        match notice {
+            Notice::Error { error, fatal } => {
+                let kind = error_kind(error);
+                self.requests.events.push_back(Event::Error { kind, fatal });
+            }
+            Notice::Retry { attempt } => self.schedule_retry(now, attempt),
+            Notice::Cancel(id) => {
+                let conns: Vec<ConnId> = self
+                    .requests
+                    .flight
+                    .reqs
+                    .iter()
+                    .filter(|(_, req)| req.purpose == id)
+                    .map(|(conn, _)| *conn)
+                    .collect();
+                for conn in conns {
+                    self.requests.flight.reqs.remove(&conn);
+                    self.requests.actions.push_back(Action::Close { conn });
+                }
+                self.requests.remove_parked(|purpose| *purpose != id);
+                if let FetchId::Resource(_) = id {
+                    let role = self.role;
+                    let _ = role;
+                    self.requests.discard_stash(&id);
+                }
+            }
+            Notice::Progress => self.attempt.reset(),
+            Notice::Output(output) => self.deliver_output(output),
+            _ => {}
+        }
+    }
+
+    fn schedule_retry(&mut self, now: Instant, segment_attempt: Option<u32>) {
+        let attempt = match segment_attempt {
+            Some(count) => count,
+            None => self.attempt.bump(),
+        };
+        let wait = self
+            .backoff
+            .delay(attempt)
+            .max(self.retry_after.unwrap_or_default());
+        let Some(at) = deadline(now, wait) else {
+            return;
+        };
+        self.requests
+            .events
+            .push_back(Event::Status(Status::Reconnecting { attempt }));
+        self.gate.hold_from(at);
+        self.requests.actions.push_back(Action::WakeAt(at));
+    }
+
     fn expire(&mut self, now: Instant) {
         for conn in self.requests.overdue(now) {
             if let Some(outcome) = self.requests.time_out(conn) {
@@ -593,6 +449,148 @@ impl HlsSource {
     fn reset_in_flight(&mut self) {
         self.requests.reset();
         self.gate.clear();
+    }
+
+    fn remap(&self, id: TrackId) -> TrackId {
+        match self.role {
+            Role::Main => id,
+            Role::Audio => TrackId::new(id.value().saturating_add(AUDIO_TRACK_ID_OFFSET)),
+        }
+    }
+
+    fn is_reserved(&self, id: TrackId) -> bool {
+        self.role == Role::Main && id.value() >= AUDIO_TRACK_ID_OFFSET
+    }
+
+    fn outcome(&mut self, outcome: Outcome<FetchId, Role>, now: Instant) {
+        match outcome {
+            Outcome::Body(req) => self.deliver(req, now),
+            Outcome::Unchanged(_) => {}
+            Outcome::Failed {
+                req,
+                failure,
+                retry_after,
+            } => {
+                self.retry_after = retry_after;
+                self.fail(req, now, failure);
+                self.retry_after = None;
+            }
+        }
+    }
+
+    fn deliver_output(&mut self, output: Output) {
+        match output {
+            Output::Master(mut selection) => {
+                for variant in &mut selection.variants {
+                    variant.uri = variant.uri.take().map(crate::redirect::request_url);
+                }
+                for url in selection
+                    .renditions
+                    .iter_mut()
+                    .filter_map(|r| r.url.as_mut())
+                {
+                    *url = crate::redirect::request_uri(url).into_owned();
+                }
+                self.requests.events.push_back(Event::Variants(selection));
+            }
+            Output::Tracks(specs) => {
+                let (kept, rejected): (Vec<_>, Vec<_>) = specs
+                    .into_iter()
+                    .partition(|spec| !self.is_reserved(spec.track_id));
+                if let Some(first) = rejected.first()
+                    && !self.reserved_id_reported
+                {
+                    self.reserved_id_reported = true;
+                    self.requests.events.push_back(Event::Error {
+                        kind: ErrorKind::TrackIdReserved {
+                            track_id: first.track_id,
+                        },
+                        fatal: false,
+                    });
+                }
+                let mut specs = kept;
+                for spec in &mut specs {
+                    spec.track_id = self.remap(spec.track_id);
+                }
+                if specs.is_empty()
+                    && let Some(kind) = self.skipped_kind.clone()
+                {
+                    self.requests
+                        .events
+                        .push_back(Event::Error { kind, fatal: true });
+                    self.session.halt();
+                    return;
+                }
+                self.requests.events.push_back(Event::Tracks(specs));
+            }
+            Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. }
+                if self.is_reserved(track_id) => {}
+            Output::Samples { track_id, samples } => {
+                if !self.live && !samples.is_empty() {
+                    self.live = true;
+                    self.requests.events.push_back(Event::Status(Status::Live));
+                }
+                for sample in samples {
+                    self.requests.events.push_back(Event::Sample {
+                        track: self.remap(track_id),
+                        sample,
+                        join: None,
+                    });
+                }
+            }
+            Output::DisplayChanged {
+                track_id,
+                pts,
+                display,
+            } => self.requests.events.push_back(Event::DisplayChanged {
+                track: self.remap(track_id),
+                pts,
+                display,
+            }),
+            Output::TrackDropped {
+                track_id,
+                stream_type,
+            } => {
+                let track_id = self.remap(track_id);
+                if self.dropped_reported.first(track_id) {
+                    self.requests.events.push_back(Event::Error {
+                        kind: ErrorKind::TrackDropped {
+                            track_id,
+                            stream_type,
+                            fourcc: None,
+                        },
+                        fatal: false,
+                    });
+                }
+            }
+            Output::TrackSkipped {
+                track_id, fourcc, ..
+            } => {
+                let track_id = track_id.map(|id| self.remap(id).value());
+                if self.skipped_reported.first((track_id, fourcc.clone())) {
+                    let kind = skipped_kind(track_id, fourcc);
+                    self.skipped_kind.get_or_insert_with(|| kind.clone());
+                    self.requests
+                        .events
+                        .push_back(Event::Error { kind, fatal: false });
+                }
+            }
+            Output::Damage(damage) => {
+                self.requests.events.push_back(Event::Damage(damage));
+            }
+            Output::FragmentDamaged { .. } if !self.damaged_reported => {
+                self.damaged_reported = true;
+                self.requests.events.push_back(Event::Error {
+                    kind: ErrorKind::UnsupportedContainer {
+                        reason: REASON_DAMAGED_FRAGMENT,
+                    },
+                    fatal: false,
+                });
+            }
+            Output::Discontinuity => self.requests.events.push_back(Event::Discontinuity),
+            Output::EndOfStream => self.requests.events.push_back(Event::Status(Status::Ended)),
+            _ => {}
+        }
     }
 }
 

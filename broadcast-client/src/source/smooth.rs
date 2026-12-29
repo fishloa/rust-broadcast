@@ -118,6 +118,68 @@ pub(crate) struct SmoothSource {
 }
 
 impl SmoothSource {
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] when the configured retry schedule is not one a
+    /// [`crate::source::fetch::retry::Backoff`] can run with; reported, never repaired.
+    pub(crate) fn new(
+        url: &Url,
+        config: &Config,
+        conn_alloc: ConnAlloc,
+        jitter_seed: u64,
+    ) -> Result<Self, Error> {
+        let backoff = Backoff::new(&config.backoff, jitter_seed)
+            .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
+        let mut settings = Settings::from_config(config);
+        settings.body_limits.manifest = config.smooth.manifest.xml.max_bytes;
+        settings.body_limits.segment = config.smooth.max_fragment_bytes;
+        settings.announce_establishing = false;
+        let mut source = Self {
+            client: SmoothClient::new(engine_config(url, config)?),
+            read_paused: false,
+            held: Vec::new(),
+            armed_wake: None,
+            backoff,
+            retry_after: None,
+            retries: Vec::new(),
+            now: Instant::ZERO,
+            requests: Requests::new(&settings, conn_alloc),
+        };
+        source
+            .requests
+            .events
+            .push_back(Event::Status(Status::Establishing));
+        let mut auth = AuthState::new(url.clone(), Vec::new(), config.auth_limits);
+        source.pump(&mut auth, Instant::ZERO);
+        Ok(source)
+    }
+
+    pub(crate) fn take_actions(&mut self) -> VecDeque<HostAction> {
+        core::mem::take(&mut self.requests.actions)
+    }
+
+    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
+        core::mem::take(&mut self.requests.events)
+    }
+
+    pub(crate) fn conns(&self) -> Vec<ConnId> {
+        self.requests.connects()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.client.is_ended()
+    }
+
+    pub(crate) fn playout_source(&self) -> Source {
+        if self.client.is_live() {
+            Source::Live {
+                target_duration_secs: None,
+            }
+        } else {
+            Source::Vod
+        }
+    }
+
     fn run_due_retries(&mut self, now: Instant) {
         let (due, waiting): (Vec<_>, Vec<_>) = core::mem::take(&mut self.retries)
             .into_iter()
@@ -289,68 +351,6 @@ impl SmoothSource {
         }
         self.pump(auth, now);
         self.retry_after = None;
-    }
-
-    /// # Errors
-    ///
-    /// [`Error::InvalidConfig`] when the configured retry schedule is not one a
-    /// [`crate::source::fetch::retry::Backoff`] can run with; reported, never repaired.
-    pub(crate) fn new(
-        url: &Url,
-        config: &Config,
-        conn_alloc: ConnAlloc,
-        jitter_seed: u64,
-    ) -> Result<Self, Error> {
-        let backoff = Backoff::new(&config.backoff, jitter_seed)
-            .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
-        let mut settings = Settings::from_config(config);
-        settings.body_limits.manifest = config.smooth.manifest.xml.max_bytes;
-        settings.body_limits.segment = config.smooth.max_fragment_bytes;
-        settings.announce_establishing = false;
-        let mut source = Self {
-            client: SmoothClient::new(engine_config(url, config)?),
-            read_paused: false,
-            held: Vec::new(),
-            armed_wake: None,
-            backoff,
-            retry_after: None,
-            retries: Vec::new(),
-            now: Instant::ZERO,
-            requests: Requests::new(&settings, conn_alloc),
-        };
-        source
-            .requests
-            .events
-            .push_back(Event::Status(Status::Establishing));
-        let mut auth = AuthState::new(url.clone(), Vec::new(), config.auth_limits);
-        source.pump(&mut auth, Instant::ZERO);
-        Ok(source)
-    }
-
-    pub(crate) fn take_actions(&mut self) -> VecDeque<HostAction> {
-        core::mem::take(&mut self.requests.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.requests.events)
-    }
-
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.requests.connects()
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.client.is_ended()
-    }
-
-    pub(crate) fn playout_source(&self) -> Source {
-        if self.client.is_live() {
-            Source::Live {
-                target_duration_secs: None,
-            }
-        } else {
-            Source::Vod
-        }
     }
 
     pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
