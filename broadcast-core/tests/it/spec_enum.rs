@@ -208,3 +208,17 @@ fn a_hand_built_variant_out_of_range_reads_back_as_the_owner() {
     assert_eq!(odd.to_u8(), 0x05);
     assert_eq!(Segment::from_u8(odd.to_u8()), Segment::Reserved(0x05));
 }
+
+broadcast_core::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Documented: u8 {
+        1 => One "one",
+        _ => Unknown "unknown" ("Outside the table, carried as written."),
+    }
+}
+
+#[test]
+fn the_catch_all_row_may_carry_a_doc_sentence() {
+    assert_eq!(Documented::from_u8(9), Documented::Unknown(9));
+    assert_eq!(Documented::Unknown(9).name(), "unknown");
+}

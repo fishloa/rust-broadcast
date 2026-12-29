@@ -42,7 +42,8 @@
 /// - `, name(self)`: `name()` takes `self` instead of `&self`.
 ///
 /// The last row may name another catch-all variant and its label:
-/// `_ => Other "other"`.
+/// `_ => Other "other"`, and a doc sentence for that variant after the label:
+/// `_ => Other "other" ("Carried as written.")`.
 ///
 /// A row may cover a range of codes, `0x81..=0xEF => PrivateData "private data"`:
 /// its variant carries the code (`PrivateData(u8)`), `from_*` puts the code in,
@@ -159,7 +160,7 @@ macro_rules! spec_enum {
                 $(#[$vmeta:meta])*
                 $lo:literal $(..= $hi:literal)? => $variant:ident $label:literal,
             )+
-            $( _ => $catch:ident $($clabel:literal)? $(,)? )?
+            $( _ => $catch:ident $($clabel:literal)? $(($cdoc:literal))? $(,)? )?
         }
     ) => {
         $(#[$meta])*
@@ -173,6 +174,7 @@ macro_rules! spec_enum {
             )+
             $(
                 /// A code the table leaves unassigned; carries the value.
+                $( #[doc = $cdoc] )?
                 $catch($repr),
             )?
         }
