@@ -57,8 +57,6 @@ const METRIC_HEADER_LEN: usize = SAMPLE_COUNT_OFFSET + 1;
 const DTS_FIELD_LEN: usize = 5;
 /// The literal `'0010'` ahead of `media_DTS[32..30]`.
 const DTS_PREFIX: u8 = 0b0010;
-/// A 33-bit DTS.
-const DTS_BITS: u32 = 33;
 const WHAT: &str = "QualityAccessUnit";
 
 /// One `quality_metric_sample` with its `media_DTS`.
@@ -257,7 +255,7 @@ impl Serialize for QualityAccessUnit<'_> {
                         reason: "length differs from field_size_bytes",
                     });
                 }
-                let dts = broadcast_core::len::fit_bits(s.media_dts, DTS_BITS, "media_DTS")?;
+                let dts = broadcast_core::len::fit_bits(s.media_dts, 33, "media_DTS")?;
                 buf[pos..pos + DTS_FIELD_LEN].copy_from_slice(&pack_marked(dts, DTS_PREFIX));
                 pos += DTS_FIELD_LEN;
                 buf[pos..pos + s.quality_metric_sample.len()]

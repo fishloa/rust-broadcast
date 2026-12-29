@@ -62,7 +62,6 @@ pub const RESERVED_HEAD_BITS: u32 = 3;
 const RESERVED_LINE21_BITS: u32 = 5;
 /// Width of the `reserved` field in the line-21 block.
 pub const RESERVED_B_BITS: u32 = 14;
-const SERVICE_NUMBER_BITS: u32 = 6;
 
 /// The `digital_cc` branch of one service entry (Table 6.26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,7 +277,7 @@ impl Serialize for AtscCaptionServiceDescriptor {
                     DIGITAL_CC_BIT,
                     fit_bits(
                         u64::from(caption_service_number),
-                        SERVICE_NUMBER_BITS,
+                        6,
                         "caption_service_number",
                     )? as u8,
                 ),

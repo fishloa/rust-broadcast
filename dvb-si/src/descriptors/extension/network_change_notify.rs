@@ -107,8 +107,6 @@ const START_TIME_OFFSET: usize = 2;
 const START_TIME_LAST_OFFSET: usize = START_TIME_OFFSET + START_TIME_LEN - 1;
 /// Offset of the 5 bytes within the 8-byte big-endian `u64`.
 const START_TIME_U64_OFFSET: usize = core::mem::size_of::<u64>() - START_TIME_LEN;
-/// Width of `start_time_of_change` in bits.
-const START_TIME_BITS: u32 = 40;
 /// Width of `change_duration` in bytes.
 const DURATION_LEN: usize = 3;
 /// Offset of `change_duration` in a change entry.
@@ -117,18 +115,12 @@ const DURATION_OFFSET: usize = 7;
 const DURATION_LAST_OFFSET: usize = DURATION_OFFSET + DURATION_LEN - 1;
 /// Offset of the 3 bytes within the 4-byte big-endian `u32`.
 const DURATION_U64_OFFSET: usize = core::mem::size_of::<u32>() - DURATION_LEN;
-/// Width of `change_duration` in bits.
-const DURATION_BITS: u32 = 24;
-/// Shift of a high byte into a wider integer.
-const HIGH_BYTE_SHIFT: u32 = 8;
 /// Offset of the packed flags byte in a change entry.
 const PACKED_OFFSET: usize = 10;
 /// Shift of `receiver_category`.
 const RECEIVER_CATEGORY_SHIFT: u32 = 5;
 /// Mask of `receiver_category`.
 const RECEIVER_CATEGORY_MASK: u8 = 0x07;
-/// Width of `receiver_category`.
-const RECEIVER_CATEGORY_BITS: u32 = 3;
 /// Shift of `invariant_ts_present`.
 const INVARIANT_TS_PRESENT_SHIFT: u32 = 4;
 /// Offset of `message_id` in a change entry.
@@ -273,13 +265,13 @@ impl<'a> Parse<'a> for NetworkChangeNotify {
                     sel,
                     pos + START_TIME_OFFSET,
                     "start_time_of_change",
-                )?) << HIGH_BYTE_SHIFT)
+                )?) << 8)
                     | u64::from(sel[pos + START_TIME_LAST_OFFSET]);
                 let change_duration = (u32::from(crate::wire::be_u16(
                     sel,
                     pos + DURATION_OFFSET,
                     "change_duration",
-                )?) << HIGH_BYTE_SHIFT)
+                )?) << 8)
                     | u32::from(sel[pos + DURATION_LAST_OFFSET]);
                 let packed = sel[pos + PACKED_OFFSET];
                 let receiver_category = packed >> RECEIVER_CATEGORY_SHIFT;
@@ -376,17 +368,17 @@ impl Serialize for NetworkChangeNotify {
             for ch in &cell.changes {
                 let st = broadcast_core::len::fit_bits(
                     ch.start_time_of_change,
-                    START_TIME_BITS,
+                    40,
                     "start_time_of_change",
                 )?;
                 let dur = broadcast_core::len::fit_bits(
                     u64::from(ch.change_duration),
-                    DURATION_BITS,
+                    24,
                     "change_duration",
                 )?;
                 let receiver_category = broadcast_core::len::fit_bits(
                     u64::from(ch.receiver_category),
-                    RECEIVER_CATEGORY_BITS,
+                    3,
                     "receiver_category",
                 )? as u8;
                 buf[pos] = ch.network_change_id;

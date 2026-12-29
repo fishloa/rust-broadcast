@@ -24,7 +24,6 @@ use broadcast_core::{Parse, Serialize};
 pub const TAG: u8 = 0x0C;
 const HEADER_LEN: usize = 2;
 const FIXED_LEN: usize = 5;
-const NIBBLE_MASK: u8 = 0x0F;
 const NUMBER_SHIFT: u8 = 4;
 const RESERVED_SHIFT: u8 = 5;
 const MESSAGE_INDEX_MASK: u8 = 0x1F;
@@ -100,7 +99,7 @@ impl<'a> Parse<'a> for EnhancedMessageDescriptor<'a> {
             })?;
         Ok(Self {
             descriptor_number: f[0] >> NUMBER_SHIFT,
-            last_descriptor_number: f[0] & NIBBLE_MASK,
+            last_descriptor_number: f[0] & 0x0F,
             language_code: LangCode::new(
                 f[LANGUAGE_CODE_OFFSET..RESERVED_AND_INDEX_OFFSET]
                     .try_into()
@@ -123,14 +122,11 @@ impl Serialize for EnhancedMessageDescriptor<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "EnhancedMessageDescriptor")?;
-        let number = broadcast_core::len::fit_mask(
-            self.descriptor_number,
-            NIBBLE_MASK,
-            "descriptor_number",
-        )?;
+        let number =
+            broadcast_core::len::fit_mask(self.descriptor_number, 0x0F, "descriptor_number")?;
         let last = broadcast_core::len::fit_mask(
             self.last_descriptor_number,
-            NIBBLE_MASK,
+            0x0F,
             "last_descriptor_number",
         )?;
         let reserved = self.reserved_for_future_use.get() as u8;

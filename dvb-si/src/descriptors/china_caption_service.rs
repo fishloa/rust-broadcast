@@ -52,11 +52,9 @@ const RESERVED_B_OFFSET: usize = RESERVED_A_OFFSET + 1;
 /// Offset of `reserved_c` in a service entry.
 const RESERVED_C_OFFSET: usize = RESERVED_B_OFFSET + 1;
 const RESERVED_A_SHIFT: u8 = 6;
-const CAPTION_SERVICE_NUMBER_BITS: u32 = 6;
 const CAPTION_SERVICE_NUMBER_MASK: u8 = 0x3F;
 const RESERVED_B_SHIFT: u8 = 7;
 const WIDE_ASPECT_RATIO_BIT: u8 = 0x40;
-const CHAR_SET_BITS: u32 = 6;
 const CHAR_SET_MASK: u8 = 0x3F;
 /// Shift of `reserved` in the trailing PID word.
 const RESERVED_PID_SHIFT: u8 = 5;
@@ -237,11 +235,11 @@ impl Serialize for ChinaCaptionServiceDescriptor {
             let ra = s.reserved_a.get() as u8;
             let num = fit_bits(
                 u64::from(s.caption_service_number),
-                CAPTION_SERVICE_NUMBER_BITS,
+                6,
                 "caption_service_number",
             )? as u8;
             let rb = s.reserved_b.get() as u8;
-            let cs = fit_bits(u64::from(s.char_set.to_u8()), CHAR_SET_BITS, "char_set")? as u8;
+            let cs = fit_bits(u64::from(s.char_set.to_u8()), 6, "char_set")? as u8;
             buf[i..i + LANG_CODE_LEN].copy_from_slice(&s.language.get());
             buf[i + RESERVED_A_OFFSET] = (ra << RESERVED_A_SHIFT) | num;
             buf[i + RESERVED_B_OFFSET] =

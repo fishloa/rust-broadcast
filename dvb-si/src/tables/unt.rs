@@ -102,9 +102,6 @@ const OFFSET_COMMON_DESC_LEN: usize = HEADER_LEN + FIXED_BODY_LEN;
 const PLATFORM_LOOP_LEN_FIELD: usize = 2;
 const DESC_LOOP_LEN_FIELD: usize = 2;
 
-/// Width of the OUI and descriptor loop lengths.
-const OUI_BITS: u32 = 24;
-
 /// A target/operational descriptor-loop pair in the UNT platform loop (Table 11),
 /// in the UNT descriptor namespace (ETSI TS 102 006 Table 19).
 pub type UntLoopEntry<'a> = crate::tables::TargetOperationalLoop<'a, UntDescriptorLoop<'a>>;
@@ -438,7 +435,7 @@ impl Serialize for UntSection<'_> {
 
         // 24-bit OUI: the top byte of a wider value used to be dropped
         // silently (audit r03-W3 class).
-        broadcast_core::len::fit_bits(u64::from(self.oui), OUI_BITS, "oui")?;
+        broadcast_core::len::fit_bits(u64::from(self.oui), 24, "oui")?;
         buf[0] = TABLE_ID;
         buf[1] = self.bits.b1()?;
         super::write_section_length(buf, len - HEADER_LEN)?;

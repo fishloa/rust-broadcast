@@ -44,8 +44,6 @@ const CRID_POLICY_MASK: u8 = 0x03;
 /// bits `[7:6]` of the CRID_authority header byte (TS 102 323 §5.2.2).
 const CRID_POLICY_RESERVED_SHIFT: u32 = 6;
 
-/// Width of the packed length fields and the CRID policy nibble.
-const LOOP_LEN_BITS: u32 = 12;
 const CRID_POLICY_SHIFT: u8 = 4;
 
 /// Byte offsets in the RNT section header.
@@ -533,7 +531,7 @@ impl Serialize for RntSection<'_> {
 
         let cdl = broadcast_core::len::fit_bits(
             self.common_descriptors.len() as u64,
-            LOOP_LEN_BITS,
+            12,
             "common_descriptors_length",
         )?;
         let cdl_pos = HEADER_LEN + EXTENSION_HEADER_LEN;
@@ -552,7 +550,7 @@ impl Serialize for RntSection<'_> {
             let rp_body_len = resolution_provider_serialized_len(rp);
             let rp_info_length = broadcast_core::len::fit_bits(
                 rp_body_len as u64,
-                LOOP_LEN_BITS,
+                12,
                 "resolution_provider_loop_length",
             )?;
             super::write_desc_loop_len_r(
@@ -571,7 +569,7 @@ impl Serialize for RntSection<'_> {
 
             let rdl = broadcast_core::len::fit_bits(
                 rp.descriptors.len() as u64,
-                LOOP_LEN_BITS,
+                12,
                 "resolution_provider_descriptors_length",
             )?;
             super::write_desc_loop_len_r(
@@ -593,7 +591,7 @@ impl Serialize for RntSection<'_> {
 
                 let adl = broadcast_core::len::fit_bits(
                     ca.descriptors.len() as u64,
-                    LOOP_LEN_BITS,
+                    12,
                     "crid_authority_descriptors_length",
                 )?;
                 buf[pos] = ((ca.reserved.get() as u8) << CRID_POLICY_RESERVED_SHIFT)

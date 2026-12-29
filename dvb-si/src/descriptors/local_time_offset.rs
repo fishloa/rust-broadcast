@@ -17,8 +17,6 @@ const HEADER_LEN: usize = 2;
 const ENTRY_LEN: usize = 13;
 const POLARITY_MASK: u8 = 0x01;
 const REGION_ID_MASK: u8 = 0xFC;
-/// `country_region_id` is 6 bits.
-const REGION_ID_BITS: u32 = 6;
 const RESERVED_BIT_MASK: u8 = 0x02;
 const RESERVED_BIT_SHIFT: u8 = 1;
 /// Width of the entry's `reserved_future_use` (1 bit).
@@ -318,7 +316,7 @@ impl Serialize for LocalTimeOffsetDescriptor {
             buf[offset..offset + COUNTRY_CODE_LEN].copy_from_slice(&entry.country_code.get());
             let region_id = broadcast_core::len::fit_bits(
                 u64::from(entry.country_region_id),
-                REGION_ID_BITS,
+                6,
                 "country_region_id",
             )? as u8;
             let flags = (broadcast_core::len::fit_mask(

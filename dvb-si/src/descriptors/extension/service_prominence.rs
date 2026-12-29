@@ -9,8 +9,6 @@ impl<'a> ExtensionBodyDef<'a> for ServiceProminence<'a> {
     const NAME: &'static str = "SERVICE_PROMINENCE";
 }
 
-/// `sogi_priority` is 12 bits.
-const SOGI_PRIORITY_BITS: u32 = 12;
 /// Fixed bytes of a SOGI entry before its optional fields.
 const SOGI_ENTRY_FIXED_LEN: usize = 2;
 /// Width of a SOGI `service_id`.
@@ -33,8 +31,6 @@ const SOGI_PRIORITY_NIBBLE_MASK: u16 = 0x000F;
 const SOGI_PRIORITY_HIGH_SHIFT: u16 = 8;
 /// Mask of the high byte of `SOGI_priority` in the flags byte.
 const SOGI_PRIORITY_HIGH_MASK: u8 = 0x0F;
-/// Width of an 8-bit loop length field.
-const LOOP_LENGTH_BITS: u32 = 8;
 /// Width of the per-entry `reserved_future_use` (1 bit).
 pub const SOGI_RESERVED_BITS: u32 = 1;
 /// Spec default of the 1-bit `reserved_future_use` in each SOGI entry (bit 4
@@ -217,16 +213,13 @@ impl Serialize for ServiceProminence<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "ServiceProminence")?;
         let sogi_len = len - 1 - self.private_data.len();
-        let sogi_len =
-            broadcast_core::len::fit_bits(sogi_len as u64, LOOP_LENGTH_BITS, "sogi_list_length")?;
+        let sogi_len = broadcast_core::len::fit_bits(sogi_len as u64, 8, "sogi_list_length")?;
         buf[0] = sogi_len as u8;
         let mut p = 1;
         for e in &self.sogi_list {
-            let priority = broadcast_core::len::fit_bits(
-                u64::from(e.sogi_priority),
-                SOGI_PRIORITY_BITS,
-                "sogi_priority",
-            )? as u16;
+            let priority =
+                broadcast_core::len::fit_bits(u64::from(e.sogi_priority), 12, "sogi_priority")?
+                    as u16;
             buf[p] = ((e.sogi_flag as u8) << SOGI_FLAG_SHIFT)
                 | ((e.target_region_loop.is_some() as u8) << TARGET_REGION_FLAG_SHIFT)
                 | ((e.service_id.is_some() as u8) << SERVICE_FLAG_SHIFT)
@@ -242,7 +235,7 @@ impl Serialize for ServiceProminence<'_> {
                 let entries_len = super::target_region::region_entries_serialized_len(entries);
                 let entries_len = broadcast_core::len::fit_bits(
                     entries_len as u64,
-                    LOOP_LENGTH_BITS,
+                    8,
                     "target_region_loop_length",
                 )? as usize;
                 buf[p] = entries_len as u8;

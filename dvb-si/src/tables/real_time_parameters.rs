@@ -14,8 +14,6 @@ const RTP_TAIL_LO_OFFSET: usize = 3;
 /// Wire width of the `real_time_parameters` block.
 pub(crate) const RTP_LEN: usize = 4;
 
-/// `delta_t` occupies the top 12 bits of the block.
-const DELTA_T_BITS: u32 = 12;
 #[cfg(test)]
 const DELTA_T_MAX: u16 = 0x0FFF;
 /// The boundary flags occupy bits `[19:18]` of the block.
@@ -26,8 +24,6 @@ const TAIL_BITS: u32 = 18;
 #[cfg(test)]
 const TAIL_MASK: u32 = 0x0003_FFFF;
 
-/// Shift of the `delta_t` high nibble and of the tail low bytes.
-const NIBBLE_BITS: u32 = 4;
 const TAIL_HI_SHIFT: u32 = 16;
 const TAIL_HI_MASK: u8 = 0x03;
 const TABLE_BOUNDARY_SHIFT: u32 = 3;
@@ -50,7 +46,7 @@ impl RealTimeParametersBits {
     /// Decode the 4-byte real_time_parameters block.
     pub(crate) fn from_bytes(b: [u8; RTP_LEN]) -> Self {
         // delta_t(12) = b[0] | top 4 bits of b[1]
-        let delta_t = ((u16::from(b[0])) << NIBBLE_BITS) | ((b[1] >> NIBBLE_BITS) as u16);
+        let delta_t = ((u16::from(b[0])) << 4) | ((b[1] >> 4) as u16);
         let boundary = (b[1] & TABLE_BOUNDARY_BIT) != 0;
         let frame_boundary = (b[1] & FRAME_BOUNDARY_BIT) != 0;
         // tail(18) = bottom 2 bits of b[1] | b[2] | b[3]
@@ -75,7 +71,7 @@ impl RealTimeParametersBits {
     ) -> core::result::Result<[u8; RTP_LEN], broadcast_core::error::FieldOverflow> {
         let dt = broadcast_core::len::fit_bits(
             u64::from(self.delta_t),
-            DELTA_T_BITS,
+            12,
             "real_time_parameters.delta_t",
         )? as u16;
         let tail = broadcast_core::len::fit_bits(
@@ -84,8 +80,8 @@ impl RealTimeParametersBits {
             "real_time_parameters.address_or_prev_burst_size",
         )? as u32;
         Ok([
-            (dt >> NIBBLE_BITS) as u8,
-            (((dt & u16::from(crate::tables::LOW_NIBBLE_MASK)) as u8) << NIBBLE_BITS)
+            (dt >> 4) as u8,
+            (((dt & u16::from(crate::tables::LOW_NIBBLE_MASK)) as u8) << 4)
                 | (u8::from(self.boundary) << TABLE_BOUNDARY_SHIFT)
                 | (u8::from(self.frame_boundary) << FRAME_BOUNDARY_SHIFT)
                 | ((tail >> TAIL_HI_SHIFT) as u8 & TAIL_HI_MASK),

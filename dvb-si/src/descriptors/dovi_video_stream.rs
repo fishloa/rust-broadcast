@@ -64,9 +64,6 @@ const RPU_FLAG: u16 = 0b100;
 const EL_FLAG: u16 = 0b010;
 const BL_FLAG: u16 = 0b001;
 const CCID_SHIFT: u32 = 4;
-/// Mask of `dv_bl_signal_compatibility_id` and of the 4 reserved bits that
-/// close the descriptor.
-const NIBBLE_MASK: u8 = 0x0F;
 const DEPENDENCY_RESERVED_MASK: u8 = (1 << PID_SHIFT) - 1;
 
 /// `DOVI_video_stream_descriptor` (Table 3-2). Owned (`extension` is a
@@ -142,7 +139,7 @@ impl Parse<'_> for DoviVideoStreamDescriptor {
             dependency_pid,
             dependency_reserved,
             bl_signal_compatibility_id: body[tail] >> CCID_SHIFT,
-            reserved: body[tail] & NIBBLE_MASK,
+            reserved: body[tail] & 0x0F,
             extension: body[tail + 1..].to_vec(),
         })
     }
@@ -198,7 +195,7 @@ impl Serialize for DoviVideoStreamDescriptor {
                 ));
             }
         };
-        if self.reserved > NIBBLE_MASK {
+        if self.reserved > 0x0F {
             return Err(invalid(
                 "DOVI_video_stream_descriptor.reserved",
                 u64::from(self.reserved),
@@ -207,7 +204,7 @@ impl Serialize for DoviVideoStreamDescriptor {
         }
         let ccid = broadcast_core::len::fit_mask(
             self.bl_signal_compatibility_id,
-            NIBBLE_MASK,
+            0x0F,
             "dv_bl_signal_compatibility_id",
         )?;
         b[tail] = (ccid << CCID_SHIFT) | self.reserved;

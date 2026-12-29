@@ -54,12 +54,9 @@ const COLOUR_PRIMARIES_OFFSET: usize = 4;
 /// Offset of the `reserved` byte after `matrix_coefficients` in the tail.
 const RESERVED_TAIL_OFFSET: usize = 2;
 const MULTIPLE_FRAME_RATE_FLAG_SHIFT: u32 = 7;
-const FRAME_RATE_CODE_BITS: u32 = 4;
 const FRAME_RATE_CODE_SHIFT: u32 = 3;
 const FRAME_RATE_CODE_MASK: u8 = 0x0F;
-const SAMPLE_PRECISION_BITS: u32 = 3;
 const SAMPLE_PRECISION_MASK: u8 = 0x07;
-const CHROMA_FORMAT_BITS: u32 = 2;
 const CHROMA_FORMAT_SHIFT: u32 = 6;
 const TEMPORAL_ID_FLAG_SHIFT: u32 = 5;
 const TD_MODE_FLAG_SHIFT: u32 = 4;
@@ -263,19 +260,11 @@ impl Serialize for Avs3VideoDescriptor {
         need_out(buf, len, "Avs3VideoDescriptor")?;
         let frc = fit_bits(
             u64::from(self.frame_rate_code.to_u8()),
-            FRAME_RATE_CODE_BITS,
+            4,
             "frame_rate_code",
         )? as u8;
-        let sp = fit_bits(
-            u64::from(self.sample_precision),
-            SAMPLE_PRECISION_BITS,
-            "sample_precision",
-        )? as u8;
-        let cf = fit_bits(
-            u64::from(self.chroma_format),
-            CHROMA_FORMAT_BITS,
-            "chroma_format",
-        )? as u8;
+        let sp = fit_bits(u64::from(self.sample_precision), 3, "sample_precision")? as u8;
+        let cf = fit_bits(u64::from(self.chroma_format), 2, "chroma_format")? as u8;
         let rsv = self.reserved.get() as u8;
         let b2 = (u8::from(self.multiple_frame_rate_flag) << MULTIPLE_FRAME_RATE_FLAG_SHIFT)
             | (frc << FRAME_RATE_CODE_SHIFT)
