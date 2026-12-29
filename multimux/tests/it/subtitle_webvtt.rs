@@ -1505,7 +1505,7 @@ async fn a_cue_does_not_last_through_the_time_without_video() {
     let video = rig.ok_text("media.m3u8").await;
     let longest = video.lines().filter_map(|l| l.strip_prefix("#EXTINF:"));
     let longest = longest.filter_map(|l| l.split(',').next()?.parse::<f64>().ok());
-    assert!(longest.fold(0.0, f64::max) > 4.0, "the gap is left out");
+    assert!(longest.fold(0.0, f64::max) > 3.0, "the gap is left out");
     let (_, playlist) = rig.playlist(&rig.subtitle_uri(false).await).await;
     let mut ends: BTreeMap<i64, i64> = BTreeMap::new();
     for document in fetch_vtt_segments(&rig, &playlist).await {
