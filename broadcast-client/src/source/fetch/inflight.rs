@@ -1,7 +1,7 @@
 //! The in-flight request table shared by the HLS and DASH adapters: request records, per-class
 //! timeouts, deadline and inactivity bookkeeping, and the connection-lease dance of sending one.
 
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use std::collections::HashMap;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use url::Url;
 
 use crate::ConnId;
-use crate::events::{Action, ErrorKind, Event, ResumeMode, Status};
+use crate::events::{Action, Event, ResumeMode, Status};
 use crate::redirect;
 use crate::source::fetch::body::BodyAcc;
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
@@ -32,6 +32,15 @@ pub(crate) trait PurposeKind: Copy {
     fn is_media(self) -> bool;
     fn timeout_class(self) -> TimeoutClass;
     fn oversize_field(self) -> Option<&'static str>;
+    /// Whether a `304` to this purpose is an unchanged answer (`Unchanged`) rather than a
+    /// failure.
+    fn not_modified(self) -> bool {
+        false
+    }
+    /// Whether an error status of this purpose is reported as "not found" (`404` or `410`).
+    fn reports_not_found(self, _status: StatusCode) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,47 +223,6 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         self.reqs.clear();
         self.deadlines.clear();
         self.inactivity.clear();
-    }
-
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        refused_captures: &mut BTreeMap<ConnId, RefusedCapture>,
-        oversize_reported: &mut BTreeSet<&'static str>,
-        out: Outbox<'_>,
-    ) -> Option<Req<P, X>> {
-        let Outbox { actions, events } = out;
-        if let Some(cap) = refused_captures.get_mut(&conn) {
-            if cap.push(bytes)
-                && let Some(cap) = refused_captures.remove(&conn)
-            {
-                events.push_back(cap.into_event());
-                actions.push_back(Action::Close { conn });
-            }
-            return None;
-        }
-        let req = self.reqs.get_mut(&conn)?;
-        if !req.responded_ok || bytes.is_empty() {
-            return None;
-        }
-        req.last_activity = now;
-        let field = req.purpose.oversize_field();
-        if req.body.push(bytes).is_ok() {
-            return None;
-        }
-        if let Some(field) = field
-            && oversize_reported.insert(field)
-        {
-            events.push_back(Event::Error {
-                kind: ErrorKind::BodyTooLarge { field },
-                fatal: false,
-            });
-        }
-        let req = self.reqs.remove(&conn)?;
-        actions.push_back(Action::Close { conn });
-        Some(req)
     }
 
     pub(crate) fn stalled_conns(
@@ -515,25 +483,9 @@ mod tests {
             Expired::default(),
             "nothing has a deadline to stall"
         );
-        let mut refused = BTreeMap::new();
-        let mut reported = BTreeSet::new();
-        let mut events = VecDeque::new();
         assert!(
-            flight
-                .on_data(
-                    conn,
-                    b"late",
-                    at(10_000),
-                    &mut refused,
-                    &mut reported,
-                    Outbox {
-                        actions: &mut actions,
-                        events: &mut events,
-                    }
-                )
-                .is_none(),
-            "data for a forgotten request is ignored"
+            flight.reqs.get_mut(&conn).is_none(),
+            "data for a forgotten request has nowhere to go"
         );
-        assert!(events.is_empty());
     }
 }
