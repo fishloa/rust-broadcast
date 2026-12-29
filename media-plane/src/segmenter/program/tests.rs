@@ -148,7 +148,7 @@ pub(crate) mod segmenter_tests {
             anchor_moves: Default::default(),
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
-            rebase: None,
+            rebase: Rebase::at(0),
             stepped: std::collections::VecDeque::new(),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
         };

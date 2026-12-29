@@ -116,8 +116,6 @@ struct Undo {
 struct Track {
     timescale: Timescale,
     is_video: bool,
-    /// Starts as far from the other tracks as the source has it, and not together with them.
-    beside: bool,
     /// Where the last sample ends on the source's timeline; `None` before the first.
     end: Option<i64>,
     /// Whether the last sample states a duration.
@@ -133,19 +131,15 @@ struct Track {
     reported: bool,
     /// `off` when the media clock was last taken from the track.
     anchored_off: i64,
-    /// How much later the track is in the source than the programme's first sample, less how
-    /// much later it is served: a segmenter puts the first samples of its tracks together.
-    early_us: i128,
     /// When the track last had a sample, counted in samples of the programme.
     seen: u64,
 }
 
 impl Track {
-    fn new(timescale: Timescale, is_video: bool, beside: bool) -> Self {
+    fn new(timescale: Timescale, is_video: bool) -> Self {
         Self {
             timescale,
             is_video,
-            beside,
             end: None,
             measured: false,
             base: 0,
@@ -155,7 +149,6 @@ impl Track {
             undo: None,
             reported: false,
             anchored_off: 0,
-            early_us: 0,
             seen: 0,
         }
     }
@@ -184,7 +177,6 @@ impl Track {
     fn stay(&mut self, dev_us: i128) {
         let ticks = self.ticks(dev_us, Rounding::Nearest);
         self.base = self.base.saturating_add(ticks);
-        self.early_us += dev_us;
         self.window.moved(-dev_us);
     }
 
@@ -221,7 +213,6 @@ struct Other {
     source_end_us: i128,
     base: i64,
     timescale: Timescale,
-    early_us: i128,
 }
 
 /// The track has media after the source's time `at_us` without a break of its own there.
@@ -240,10 +231,8 @@ pub(super) struct ProgramClock {
 
 impl ProgramClock {
     /// Learn the audio and video tracks. One that stays keeps its place; one that comes for the
-    /// only one of its kind that left goes on where that one ended. `together` names the tracks
-    /// whose first samples a segmenter puts together, which holds while no track has a place:
-    /// before the programme's first sample, and after it had no tracks.
-    pub(super) fn on_tracks(&mut self, specs: &[TrackSpec], together: &dyn Fn(TrackId) -> bool) {
+    /// only one of its kind that left goes on where that one ended.
+    pub(super) fn on_tracks(&mut self, specs: &[TrackSpec]) {
         let media = |s: &&TrackSpec| s.config.is_video() || s.config.audio_sample_rate().is_some();
         let mut left = std::mem::take(&mut self.tracks);
         let mut came = Vec::new();
@@ -256,7 +245,6 @@ impl ProgramClock {
                 _ => came.push(spec),
             }
         }
-        let fresh = self.samples == 0 || (self.tracks.is_empty() && left.is_empty());
         for spec in &came {
             let is_video = spec.config.is_video();
             let alone = came
@@ -267,11 +255,7 @@ impl ProgramClock {
             let mut gone = left.values().filter(|t| t.is_video == is_video);
             let track = match (gone.next(), gone.next()) {
                 (Some(gone), None) if alone => gone.in_timescale(spec.timescale),
-                _ => Track::new(
-                    spec.timescale,
-                    is_video,
-                    !(fresh && together(spec.track_id)),
-                ),
+                _ => Track::new(spec.timescale, is_video),
             };
             self.tracks.insert(spec.track_id, track);
         }
@@ -324,7 +308,6 @@ impl ProgramClock {
             end_us: track.plain_us(end),
             base: track.base,
             timescale: track.timescale,
-            early_us: track.early_us,
         })
     }
 
@@ -395,30 +378,33 @@ impl ProgramClock {
         })
     }
 
-    /// The first sample of a track: as far from the other one as in the source, or where a
-    /// segmenter puts it.
+    /// The first sample of a track: as far from the other one as in the source.
     fn start(&mut self, track: &mut Track, at: i64, other: Option<Other>) {
         let newest = self.epochs.keys().next_back().copied().unwrap_or(0);
         track.epoch = other.map_or(newest, |o| o.epoch);
         let shift = track.ticks(self.shift_us(track.epoch), Rounding::Nearest);
-        match other.filter(|_| track.beside) {
-            Some(other) => {
-                let base = i128::from(other.base);
-                let base = rescale(base, other.timescale, track.timescale, Rounding::Nearest);
-                track.base = i64::try_from(base).unwrap_or(0);
-                track.off = track.base.saturating_add(shift);
-                track.early_us = other.early_us;
+        let at_us = track.us(at);
+        let base_us = other.map(|o| {
+            let base = rescale(
+                i128::from(o.base),
+                o.timescale,
+                Timescale::MICROS,
+                Rounding::Nearest,
+            );
+            let lead_us = at_us - base - o.end_us;
+            // Further from the other track than a source is fetched ahead: the two are not on one
+            // clock, and the track starts where the other one is.
+            if lead_us.abs() > WINDOW_US {
+                at_us - o.end_us
+            } else {
+                base
             }
-            None => {
-                track.off = at;
-                track.base = track.off.saturating_sub(shift);
-                let first = other.map(|o| {
-                    let base = i128::from(o.base);
-                    rescale(base, o.timescale, Timescale::MICROS, Rounding::Nearest) - o.early_us
-                });
-                track.early_us = first.map_or(0, |first| track.us(track.base) - first);
-            }
-        }
+        });
+        track.base = match base_us {
+            Some(base_us) => track.ticks(base_us, Rounding::Nearest),
+            None => at.saturating_sub(shift),
+        };
+        track.off = track.base.saturating_add(shift);
         self.epochs.entry(track.epoch).or_insert(0);
         track.anchored_off = track.off;
     }
@@ -483,21 +469,14 @@ impl ProgramClock {
             self.epochs.insert(track.epoch, track.served_us());
             return None;
         }
-        self.leave_out(track, other)
+        self.leave_out(track)
     }
 
     /// The time the track is before its place on its epoch.
-    fn leave_out(&mut self, track: &mut Track, other: Option<Other>) -> Option<Gap> {
+    fn leave_out(&mut self, track: &mut Track) -> Option<Gap> {
         let dev_us = track.served_us() - self.shift_us(track.epoch);
         let ticks = track.ticks(dev_us, Rounding::Floor);
         if ticks <= 0 {
-            return None;
-        }
-        // Left as it is when that is nearer to where the source has the track than leaving the
-        // time out: its first sample was put beside the other track's, wherever the source had it.
-        let early_us = other.map_or(0, |o| track.early_us - o.early_us);
-        if early_us.abs() >= (early_us + dev_us).abs() {
-            track.stay(dev_us);
             return None;
         }
         track.off = track.off.saturating_sub(ticks);
@@ -530,7 +509,7 @@ mod tests {
                 aac_track_spec(TrackId::new(AUDIO)),
             ];
             let mut clock = ProgramClock::default();
-            clock.on_tracks(&specs, &|_| true);
+            clock.on_tracks(&specs);
             Self {
                 clock,
                 specs,
@@ -673,7 +652,7 @@ mod tests {
         for (jump, gap_ms) in [(false, 3_000), (true, 0)] {
             let mut rig = Rig::new();
             rig.specs.truncate(1);
-            rig.clock.on_tracks(&rig.specs, &|_| true);
+            rig.clock.on_tracks(&rig.specs);
             assert!(rig.one(VIDEO, 0..100).is_empty());
             rig.jump = jump;
             assert_eq!(rig.at(VIDEO, 130), 0);
@@ -705,7 +684,7 @@ mod tests {
         let mut rig = Rig::playing();
         assert!(rig.one(AUDIO, 100..150).is_empty());
         rig.specs[1] = aac_track_spec(TrackId::new(NEW_AUDIO));
-        rig.clock.on_tracks(&rig.specs, &|_| true);
+        rig.clock.on_tracks(&rig.specs);
         assert!(rig.one(NEW_AUDIO, 150..180).is_empty());
         assert_eq!(rig.one(VIDEO, 170..180), [(171, 7_000)]);
         assert_eq!(rig.placed[&NEW_AUDIO], rig.placed[&VIDEO]);
@@ -716,7 +695,7 @@ mod tests {
         const JOINS: u32 = 7;
         let mut rig = Rig::playing();
         rig.specs.push(aac_track_spec(TrackId::new(JOINS)));
-        rig.clock.on_tracks(&rig.specs, &|_| true);
+        rig.clock.on_tracks(&rig.specs);
         assert_eq!(rig.at(JOINS, 130), 0);
         assert_eq!(rig.at(VIDEO, 100), 0);
         assert_eq!(rig.placed[&JOINS] - rig.placed[&VIDEO], 3_000);

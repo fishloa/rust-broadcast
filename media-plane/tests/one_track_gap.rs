@@ -35,8 +35,6 @@ const LENGTH_S: f64 = 80.0;
 const SETTLED_S: f64 = 8.0;
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
-/// The tracks are left as they are when they are no further apart.
-const NOT_WORTH_IT_S: f64 = 0.4;
 /// A track that lost no whole sample may be this far from the other: less than one video frame.
 const IN_SYNC_S: f64 = 0.045;
 
@@ -581,9 +579,8 @@ const GAPS: [[f64; 2]; 11] = [
     [3.0, 30.0],
 ];
 
-/// How far the audio is from the video at the start of the output, against the source. A segmenter
-/// puts the first samples of its tracks together, and what audio comes before the first key frame
-/// is dropped.
+/// How far the audio is from the video at the start of the output, against the source. What audio
+/// comes before the first key frame is dropped.
 fn apart_at_start(media: &Collected, served: &Served) -> f64 {
     let first = [VIDEO, AUDIO].map(|index| {
         let (track, out) = (&media.tracks[index], &served.out[index]);
@@ -592,10 +589,6 @@ fn apart_at_start(media: &Collected, served: &Served) -> f64 {
     });
     first[AUDIO] - first[VIDEO]
 }
-
-/// Audio that came 2 s early starts 2 s ahead of its place, and half a second without video puts it
-/// nearer to it: nothing is left out then, for that would only bring the 2 s back.
-const NEARER_ITS_PLACE: (&str, [f64; 2]) = ("audio-2s-early", [0.5, 0.0]);
 
 /// Every delivery where a container leaves a gap to the segmenter, and one of the others.
 fn assert_in_sync(output: Output) {
@@ -606,17 +599,13 @@ fn assert_in_sync(output: Output) {
         let received = ingest.receive(&gapped);
         let served = serve(output, &received, delivery);
         let source = zeroed(&received, &gapped);
-        let (before, mut after) = drift(&source, &served, resumed);
-        if ingest == Ingest::Boxes && (name, lost) == NEARER_ITS_PLACE {
-            let start = apart_at_start(&source, &served);
-            assert!(
-                start < -1.5,
-                "{output:?}: starts {start:+.3} s from its place"
-            );
-            after += start;
-            if after.abs() < NOT_WORTH_IT_S {
-                return;
-            }
+        let (before, after) = drift(&source, &served, resumed);
+        let start = apart_at_start(&source, &served);
+        // The RTP streams of this rig each count from a zero of their own.
+        if ingest != Ingest::Rtp && start.abs() > IN_SYNC_S {
+            wrong.push(format!(
+                "{ingest:?} {name}, lost {lost:?} s: starts {start:+.3}"
+            ));
         }
         if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S {
             wrong.push(format!(
