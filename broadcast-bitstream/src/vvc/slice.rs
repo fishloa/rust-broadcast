@@ -34,13 +34,6 @@ const NAL_TYPE_MASK: u8 = 0x1F;
 /// Bits in a byte.
 const BITS_PER_BYTE: usize = 8;
 
-// Field widths of the syntax elements, as their descriptors state.
-const PH_EXTENSION_DATA_BYTE_BITS: usize = 8;
-const PH_LMCS_APS_ID_BITS: usize = 2;
-const PH_SCALING_LIST_APS_ID_BITS: usize = 3;
-const SH_SLICE_HEADER_EXTENSION_DATA_BYTE_BITS: usize = 8;
-const SH_TS_RESIDUAL_CODING_RICE_IDX_MINUS1_BITS: usize = 3;
-
 /// `nal_unit_type` of a picture header NAL unit (H.266 Table 5).
 const PH_NAL_TYPE: u8 = 19;
 /// `nal_unit_type` of an IDR_W_RADL slice header NAL unit (H.266 Table 5).
@@ -287,7 +280,7 @@ impl VvcPictureHeader {
         if sps.sps_lmcs_enabled_flag {
             ph.ph_lmcs_enabled_flag = r.read_flag("ph_lmcs_enabled_flag")?;
             if ph.ph_lmcs_enabled_flag {
-                ph.ph_lmcs_aps_id = r.read_bits(PH_LMCS_APS_ID_BITS, "ph_lmcs_aps_id")? as u8;
+                ph.ph_lmcs_aps_id = r.read_bits(2, "ph_lmcs_aps_id")? as u8;
                 if sps.sps_chroma_format_idc != 0 {
                     ph.ph_chroma_residual_scale_flag =
                         r.read_flag("ph_chroma_residual_scale_flag")?;
@@ -298,8 +291,7 @@ impl VvcPictureHeader {
             ph.ph_explicit_scaling_list_enabled_flag =
                 r.read_flag("ph_explicit_scaling_list_enabled_flag")?;
             if ph.ph_explicit_scaling_list_enabled_flag {
-                ph.ph_scaling_list_aps_id =
-                    r.read_bits(PH_SCALING_LIST_APS_ID_BITS, "ph_scaling_list_aps_id")? as u8;
+                ph.ph_scaling_list_aps_id = r.read_bits(3, "ph_scaling_list_aps_id")? as u8;
             }
         }
         if sps.sps_virtual_boundaries_enabled_flag && !sps.sps_virtual_boundaries_present_flag {
@@ -342,9 +334,8 @@ impl VvcPictureHeader {
         if pps.pps_picture_header_extension_present_flag {
             ph.ph_extension_length = r.read_ue_u32("ph_extension_length")?;
             for _ in 0..ph.ph_extension_length {
-                ph.ph_extension_data_byte.push(
-                    r.read_bits(PH_EXTENSION_DATA_BYTE_BITS, "ph_extension_data_byte")? as u8,
-                );
+                ph.ph_extension_data_byte
+                    .push(r.read_bits(8, "ph_extension_data_byte")? as u8);
             }
         }
         Ok(ph)
@@ -1056,10 +1047,8 @@ impl VvcSliceHeader {
             .as_ref()
             .is_some_and(|ext| ext.sps_ts_residual_coding_rice_present_in_sh_flag);
         if !sh.sh_ts_residual_coding_disabled_flag && rice_present {
-            sh.sh_ts_residual_coding_rice_idx_minus1 = r.read_bits(
-                SH_TS_RESIDUAL_CODING_RICE_IDX_MINUS1_BITS,
-                "sh_ts_residual_coding_rice_idx_minus1",
-            )? as u8;
+            sh.sh_ts_residual_coding_rice_idx_minus1 =
+                r.read_bits(3, "sh_ts_residual_coding_rice_idx_minus1")? as u8;
         }
         let reverse_present = sps
             .sps_range_extension
@@ -1072,10 +1061,8 @@ impl VvcSliceHeader {
             let len = r.read_ue_u32("sh_slice_header_extension_length")?;
             sh.sh_slice_header_extension_length = Some(len);
             for _ in 0..len {
-                sh.sh_slice_header_extension_data_byte.push(r.read_bits(
-                    SH_SLICE_HEADER_EXTENSION_DATA_BYTE_BITS,
-                    "sh_slice_header_extension_data_byte",
-                )? as u8);
+                sh.sh_slice_header_extension_data_byte
+                    .push(r.read_bits(8, "sh_slice_header_extension_data_byte")? as u8);
             }
         }
         let num_entry_points = entry_point_count(r, sps, pps, ph, &sh, &derived, nal_type)?;

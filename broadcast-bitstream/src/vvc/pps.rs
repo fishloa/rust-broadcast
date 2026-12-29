@@ -12,11 +12,6 @@ use broadcast_core::error::InvalidValue;
 /// Number of reference picture lists (list 0 and list 1) (§7.3.2.5).
 const NUM_REF_LISTS: usize = 2;
 
-// Field widths of the syntax elements, as their descriptors state.
-const PPS_LOG2_CTU_SIZE_MINUS5_BITS: usize = 2;
-const PPS_PIC_PARAMETER_SET_ID_BITS: usize = 6;
-const PPS_SEQ_PARAMETER_SET_ID_BITS: usize = 4;
-
 /// `nal_unit_type` of a PPS NAL unit (H.266 Table 5).
 const PPS_NAL_TYPE: u8 = 16;
 
@@ -289,12 +284,8 @@ impl VvcPps {
 impl VvcPps {
     fn parse_reader(r: &mut BitReader, sps: &VvcSequenceParameterSet) -> Result<Self> {
         let mut out = Self {
-            pps_pic_parameter_set_id: r
-                .read_bits(PPS_PIC_PARAMETER_SET_ID_BITS, "pps_pic_parameter_set_id")?
-                as u8,
-            pps_seq_parameter_set_id: r
-                .read_bits(PPS_SEQ_PARAMETER_SET_ID_BITS, "pps_seq_parameter_set_id")?
-                as u8,
+            pps_pic_parameter_set_id: r.read_bits(6, "pps_pic_parameter_set_id")? as u8,
+            pps_seq_parameter_set_id: r.read_bits(4, "pps_seq_parameter_set_id")? as u8,
             pps_mixed_nalu_types_in_pic_flag: r.read_flag("pps_mixed_nalu_types_in_pic_flag")?,
             pps_pic_width_in_luma_samples: r.read_ue_u32("pps_pic_width_in_luma_samples")?,
             pps_pic_height_in_luma_samples: r.read_ue_u32("pps_pic_height_in_luma_samples")?,
@@ -334,8 +325,7 @@ impl VvcPps {
         let mut single_slice_per_subpic = false;
         let mut num_slices_in_pic_minus1 = 0u32;
         if !out.pps_no_pic_partition_flag {
-            out.pps_log2_ctu_size_minus5 =
-                r.read_bits(PPS_LOG2_CTU_SIZE_MINUS5_BITS, "pps_log2_ctu_size_minus5")? as u8;
+            out.pps_log2_ctu_size_minus5 = r.read_bits(2, "pps_log2_ctu_size_minus5")? as u8;
             out.pps_num_exp_tile_columns_minus1 =
                 r.read_ue_u32("pps_num_exp_tile_columns_minus1")?;
             out.pps_num_exp_tile_rows_minus1 = r.read_ue_u32("pps_num_exp_tile_rows_minus1")?;
@@ -577,12 +567,12 @@ impl VvcPps {
     fn write(&self, w: &mut RbspWriter, sps: &VvcSequenceParameterSet) -> Result<()> {
         w.bits(
             u64::from(self.pps_pic_parameter_set_id),
-            PPS_PIC_PARAMETER_SET_ID_BITS as u32,
+            6,
             "pps_pic_parameter_set_id",
         )?;
         w.bits(
             u64::from(self.pps_seq_parameter_set_id),
-            PPS_SEQ_PARAMETER_SET_ID_BITS as u32,
+            4,
             "pps_seq_parameter_set_id",
         )?;
         w.flag(
@@ -676,7 +666,7 @@ impl VvcPps {
         if !self.pps_no_pic_partition_flag {
             w.bits(
                 u64::from(self.pps_log2_ctu_size_minus5),
-                PPS_LOG2_CTU_SIZE_MINUS5_BITS as u32,
+                2,
                 "pps_log2_ctu_size_minus5",
             )?;
             w.ue(

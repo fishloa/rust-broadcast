@@ -10,8 +10,6 @@ use alloc::vec::Vec;
 /// `n_fullband_dmx_signals` of a static downmix (`b_static_dmx == 1`): a fixed
 /// 5.0/5.1 bed (§6.2.1.9).
 pub(super) const N_STATIC_DMX_SIGNALS: u8 = 5;
-const ISF_CONFIG_BITS: u32 = 3;
-const BED_CHAN_ASSIGN_CODE_BITS: u32 = 3;
 const NONSTD_BED_FLAGS_BITS: u32 = 17;
 const STD_BED_FLAGS_BITS: u32 = 10;
 const NONSTD_BED_ASSIGNMENT_BITS: u32 = 4;
@@ -28,9 +26,7 @@ pub(super) enum BedFlags {
 
 pub(super) fn read_bed_flags(c: &mut Cursor<'_>, always_flags: bool) -> Result<BedFlags> {
     if c.flag("b_ch_assign_code")? {
-        return c
-            .u8(BED_CHAN_ASSIGN_CODE_BITS, "bed_chan_assign_code")
-            .map(BedFlags::Code);
+        return c.u8(3, "bed_chan_assign_code").map(BedFlags::Code);
     }
     if !always_flags && !c.flag("b_channel_assignment_flags_present")? {
         return Ok(BedFlags::NoFlags);
@@ -47,11 +43,7 @@ pub(super) fn read_bed_flags(c: &mut Cursor<'_>, always_flags: bool) -> Result<B
 pub(super) fn write_bed_flags(w: &mut Sink, flags: BedFlags, always_flags: bool) -> Result<()> {
     w.flag(matches!(flags, BedFlags::Code(_)), "b_ch_assign_code")?;
     if let BedFlags::Code(code) = flags {
-        return w.bits(
-            u64::from(code),
-            BED_CHAN_ASSIGN_CODE_BITS,
-            "bed_chan_assign_code",
-        );
+        return w.bits(u64::from(code), 3, "bed_chan_assign_code");
     }
     if !always_flags {
         w.flag(
@@ -113,7 +105,7 @@ impl Ac4BedObjectAssignment {
             return Ok(Self::DynamicOnly);
         }
         if c.flag("b_isf")? {
-            return c.u8(ISF_CONFIG_BITS, "isf_config").map(Self::Isf);
+            return c.u8(3, "isf_config").map(Self::Isf);
         }
         Ok(match read_bed_flags(c, false)? {
             BedFlags::Code(code) => Self::ChannelAssignCode(code),
@@ -144,7 +136,7 @@ impl Ac4BedObjectAssignment {
         w.flag(matches!(self, Self::Isf(_)), "b_isf")?;
         match self {
             Self::DynamicOnly => Ok(()),
-            Self::Isf(isf_config) => w.bits(u64::from(*isf_config), ISF_CONFIG_BITS, "isf_config"),
+            Self::Isf(isf_config) => w.bits(u64::from(*isf_config), 3, "isf_config"),
             Self::ChannelAssignCode(code) => write_bed_flags(w, BedFlags::Code(*code), false),
             Self::NonstdFlags(flags) => write_bed_flags(w, BedFlags::Nonstd(*flags), false),
             Self::StdFlags(flags) => write_bed_flags(w, BedFlags::Std(*flags), false),
