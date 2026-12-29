@@ -46,20 +46,14 @@ pub const DROP_FRAME_FLAG: u32 = 0x0001;
 const MINUTES_PER_HOUR: u64 = 60;
 /// Seconds per minute.
 const SECONDS_PER_MINUTE: u64 = 60;
-/// The sign bit of the minutes byte in the record form.
-const NEGATIVE_BIT: u8 = 0x80;
-/// The minutes mask in the record form.
-const MINUTES_MASK: u8 = 0x7F;
-/// The largest valid seconds value in the record form.
-const MAX_SECONDS: u8 = 59;
-/// The largest valid minutes value in the record form.
-const MAX_MINUTES: u8 = 59;
-/// Bytes of one decoded timecode sample.
+/// Minutes in the drop-frame cycle: no frame number is skipped on every tenth minute.
+const DROP_CYCLE_MINUTES: u64 = 10;
+/// Frames of the nominal rate for each frame number skipped at a drop-frame minute.
+const NOMINAL_FRAMES_PER_DROPPED: u64 = 15;
+/// Nominal rates whose drop-frame count is defined: 30 and 60 frames.
+const DROP_FRAME_RATES: [u64; 2] = [30, 60];
+/// Bytes of one timecode sample.
 const TMCD_SAMPLE_LEN: usize = 4;
-/// Byte offset of the seconds field.
-const SECONDS_BYTE_OFFSET: usize = 2;
-/// Byte offset of the frames field.
-const FRAMES_BYTE_OFFSET: usize = 3;
 /// Bytes of a `name` atom's string length prefix.
 const LENGTH_PREFIX_LEN: usize = 2;
 
@@ -99,7 +93,8 @@ impl TimecodeEntry {
         TMCD_FIXED_BODY_LEN + self.reserved_tail.len()
     }
 
-    /// Whether the samples are 32-bit frame counters.
+    /// Whether the `Counter` flag is set: the sample is an unsigned frame number
+    /// instead of a signed one.
     #[must_use]
     pub const fn counter(&self) -> bool {
         self.flags & COUNTER_FLAG != 0
@@ -111,13 +106,21 @@ impl TimecodeEntry {
         self.flags & DROP_FRAME_FLAG != 0
     }
 
-    /// Frames per second, from the time scale and frame duration.
+    /// The frames counted in one timecode second: `number_of_frames`, or, when
+    /// that is zero, the time scale over the frame duration rounded up.
+    /// `None` when neither names a rate.
     #[must_use]
     pub fn frames_per_second(&self) -> Option<u32> {
-        if self.frame_duration == 0 {
+        if self.number_of_frames != 0 {
+            return Some(u32::from(self.number_of_frames));
+        }
+        let duration = u64::from(self.frame_duration);
+        if duration == 0 {
             return None;
         }
-        Some(self.timescale / self.frame_duration)
+        u32::try_from(u64::from(self.timescale).div_ceil(duration))
+            .ok()
+            .filter(|rate| *rate != 0)
     }
 }
 
@@ -231,63 +234,114 @@ pub struct Timecode {
     pub frames: u8,
     /// Whether the value is negative.
     pub negative: bool,
-    /// The entry's drop-frame flag. Drop-frame *numbering* is not applied.
+    /// The entry's drop-frame flag; the fields are then the drop-frame label.
     pub drop_frame: bool,
 }
 
 /// Decode a `tmcd` sample against its sample description.
 ///
-/// ffmpeg writes the counter form while leaving the `Counter` flag clear, so a
-/// four-byte record whose fields are impossible (`seconds > 59` or
-/// `frames >= number_of_frames`) is read as the counter form too. The counter
-/// is a count of frames; `HH:MM:SS:FF` is derived by the entry's frame rate.
-/// Drop-frame renumbering is **not** implemented (the flag is reported and the
-/// value is the non-drop derivation), per the design's no-guessing rule.
+/// The sample is a 32-bit frame number, whether or not the `Counter` flag is
+/// set: the flag-clear form is a signed number (negative values give
+/// `negative`), the counter form unsigned. ffmpeg and Apple's AVAssetWriter
+/// both write the start of a clip this way, with the flag clear, where
+/// `private/specs-verified/apple/isobmff/quicktime-file-format-2001.md`
+/// ("Timecode Sample Data") describes packed hour, minute, second and frame
+/// bytes for that case. A packed value cannot be told from a frame number, so
+/// the frame number is the one reading.
+///
+/// The frame number becomes `HH:MM:SS:FF` at `frames_per_second`. With the
+/// drop-frame flag set and a nominal rate of 30 or 60, the label skips the
+/// numbers the drop-frame count skips (two or four at the start of each
+/// minute except every tenth, ST 12-1 clause 5.2.2); any other rate counts
+/// without dropping.
 pub fn timecode_from_sample(entry: &TimecodeEntry, sample: &[u8]) -> Result<Timecode> {
     need_in(sample, TMCD_SAMPLE_LEN, "tmcd sample")?;
-    let record_is_valid = sample[SECONDS_BYTE_OFFSET] <= MAX_SECONDS
-        && (sample[1] & MINUTES_MASK) <= MAX_MINUTES
-        && (entry.number_of_frames == 0 || sample[FRAMES_BYTE_OFFSET] < entry.number_of_frames);
-    if entry.counter() || !record_is_valid {
-        return counter_timecode(entry, Reader::at(sample, 0).u32("field")?);
-    }
-    Ok(Timecode {
-        hours: sample[0],
-        minutes: sample[1] & MINUTES_MASK,
-        seconds: sample[SECONDS_BYTE_OFFSET],
-        frames: sample[FRAMES_BYTE_OFFSET],
-        negative: sample[1] & NEGATIVE_BIT != 0,
-        drop_frame: entry.drop_frame(),
-    })
-}
-
-fn counter_timecode(entry: &TimecodeEntry, value: u32) -> Result<Timecode> {
-    let fps = entry
-        .frames_per_second()
-        .ok_or(Error::InvalidInput("tmcd frame duration is zero"))?;
-    if fps == 0 {
-        return Err(Error::InvalidInput("tmcd frame rate is zero"));
-    }
-    let fps = u64::from(fps);
-    let total = u64::from(value);
-    let frames = total % fps;
-    let seconds_total = total / fps;
-    let seconds = seconds_total % SECONDS_PER_MINUTE;
+    let word = Reader::at(sample, 0).u32("tmcd sample")?;
+    let (negative, count) = if entry.counter() {
+        (false, u64::from(word))
+    } else {
+        let signed = word.cast_signed();
+        (signed < 0, u64::from(signed.unsigned_abs()))
+    };
+    let rate = nominal_rate(entry)?;
+    let label = if drops(entry, rate) {
+        count + dropped_before(count, rate)
+    } else {
+        count
+    };
+    let frames = label % rate;
+    let seconds_total = label / rate;
     let minutes_total = seconds_total / SECONDS_PER_MINUTE;
-    let minutes = minutes_total % MINUTES_PER_HOUR;
-    let hours = minutes_total / MINUTES_PER_HOUR;
     let field = |value: u64| {
         u8::try_from(value)
             .map_err(|_| Error::InvalidInput("timecode counter leaves the 8-bit time fields"))
     };
     Ok(Timecode {
-        hours: field(hours)?,
-        minutes: field(minutes)?,
-        seconds: field(seconds)?,
+        hours: field(minutes_total / MINUTES_PER_HOUR)?,
+        minutes: field(minutes_total % MINUTES_PER_HOUR)?,
+        seconds: field(seconds_total % SECONDS_PER_MINUTE)?,
         frames: field(frames)?,
-        negative: false,
+        negative,
         drop_frame: entry.drop_frame(),
     })
+}
+
+/// The sample that `timecode_from_sample` reads as `timecode`: a four-byte
+/// frame number. A label the drop-frame count skips, a value past the 32-bit
+/// number, or a negative value under the `Counter` flag is an error.
+pub fn sample_from_timecode(
+    entry: &TimecodeEntry,
+    timecode: &Timecode,
+) -> Result<[u8; TMCD_SAMPLE_LEN]> {
+    let rate = nominal_rate(entry)?;
+    let minutes_total = u64::from(timecode.hours) * MINUTES_PER_HOUR + u64::from(timecode.minutes);
+    let label = (minutes_total * SECONDS_PER_MINUTE + u64::from(timecode.seconds)) * rate
+        + u64::from(timecode.frames);
+    let count = if drops(entry, rate) {
+        let per_minute = rate / NOMINAL_FRAMES_PER_DROPPED;
+        let skipped_label = timecode.seconds == 0
+            && u64::from(timecode.minutes) % DROP_CYCLE_MINUTES != 0
+            && u64::from(timecode.frames) < per_minute;
+        if skipped_label {
+            return Err(Error::InvalidInput("timecode label skipped by drop-frame"));
+        }
+        label - per_minute * (minutes_total - minutes_total / DROP_CYCLE_MINUTES)
+    } else {
+        label
+    };
+    let magnitude = u32::try_from(count)
+        .map_err(|_| Error::InvalidInput("timecode leaves the 32-bit frame number"))?;
+    if !timecode.negative {
+        return Ok(magnitude.to_be_bytes());
+    }
+    if entry.counter() {
+        return Err(Error::InvalidInput("a counter timecode is not negative"));
+    }
+    let signed = i32::try_from(magnitude)
+        .map_err(|_| Error::InvalidInput("timecode leaves the 32-bit frame number"))?;
+    Ok((-signed).to_be_bytes())
+}
+
+fn nominal_rate(entry: &TimecodeEntry) -> Result<u64> {
+    entry
+        .frames_per_second()
+        .map(u64::from)
+        .ok_or(Error::InvalidInput("tmcd frame rate is zero"))
+}
+
+fn drops(entry: &TimecodeEntry, rate: u64) -> bool {
+    entry.drop_frame() && DROP_FRAME_RATES.contains(&rate)
+}
+
+fn dropped_before(count: u64, rate: u64) -> u64 {
+    let per_minute = rate / NOMINAL_FRAMES_PER_DROPPED;
+    let per_ten_minutes =
+        rate * SECONDS_PER_MINUTE * DROP_CYCLE_MINUTES - per_minute * (DROP_CYCLE_MINUTES - 1);
+    let per_minute_counted = rate * SECONDS_PER_MINUTE - per_minute;
+    let cycles = count / per_ten_minutes;
+    let within = count % per_ten_minutes;
+    let extra = within.saturating_sub(per_minute) / per_minute_counted;
+    per_minute * (DROP_CYCLE_MINUTES - 1) * cycles + per_minute * extra
 }
 
 /// A `name` atom string: a 16-bit length then the bytes.
@@ -304,7 +358,7 @@ fn pascal_or_short_string(payload: &[u8]) -> Result<Vec<u8>> {
 
 impl Timecode {
     /// A timecode value; the fields are the entry's own, with no range applied beyond their
-    /// widths (drop-frame numbering is not applied).
+    /// widths.
     #[must_use]
     pub const fn new(
         hours: u8,
