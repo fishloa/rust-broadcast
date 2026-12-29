@@ -1,9 +1,12 @@
 //! Magic-number guard (issue #4051), applied to every table crate.
 //!
-//! Production code may hold no numeric literal other than `0` and `1` outside
-//! a constant/static definition. Everything else must be a named constant (or
-//! an enum), or a std form (`u8::BITS`, `size_of::<T>()`), so a reader sees the
-//! field or role a value belongs to rather than a bare number.
+//! A number gets a name when the name says something the number does not: a
+//! code or limit from a standard, a value used in more than one place. Production
+//! code may write directly, outside a constant/static definition: decimals up
+//! to 64, `100`, `1000`, `1024`, `1_000_000`, `1_000_000_000`, and the masks
+//! `0x0F`, `0xF0`, `0xFF`, `0xFFFF` (see `written_directly`). Any other
+//! hexadecimal (a PID, a `table_id`), larger decimal (`90_000`, `65_535`, a
+//! timeout) or fraction must be a named constant or an enum.
 //!
 //! Exempt, because the number IS the spec token:
 //!
@@ -18,7 +21,8 @@
 //!
 //! A constant whose NAME encodes the value (`BIT3_SHIFT`, `BYTE_2_MASK`,
 //! `WRAP_33BIT_HALF`) is still flagged: the name must say what the field is,
-//! not what the number is.
+//! not what the number is, and a number that reads as well bare needs no
+//! constant.
 //!
 //! **This is a lexical tripwire, not a proof.** A macro, a split expression or
 //! a renamed helper can evade it; code review is the real control. Every
@@ -137,10 +141,10 @@ fn literal_end(b: &[u8], i: usize) -> Option<usize> {
     Some(suffix_end(b, j))
 }
 
-/// The span of the first numeric literal in `line`, if any.
-fn literal_span(line: &str) -> Option<(usize, usize)> {
+/// The span of the first numeric literal in `line` at or after `from`, if any.
+fn literal_span(line: &str, from: usize) -> Option<(usize, usize)> {
     let b = line.as_bytes();
-    for i in 0..b.len() {
+    for i in from..b.len() {
         if !b[i].is_ascii_digit() {
             continue;
         }
@@ -158,8 +162,48 @@ fn literal_span(line: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// Decimal numbers up to this are written directly: field widths, bit and byte
+/// counts, small factors.
+const DIRECT_DECIMAL_MAX: u64 = 64;
+
+/// Units and round numbers that read the same as any name would.
+const DIRECT_UNITS: [u64; 5] = [100, 1000, 1024, 1_000_000, 1_000_000_000];
+
+/// The nibble and byte masks that are plain bit arithmetic.
+const DIRECT_MASKS: [u64; 4] = [0x0F, 0xF0, 0xFF, 0xFFFF];
+
+/// Whether a literal reads at least as well bare as under a name: a small
+/// decimal, a unit, or a byte/nibble mask. Any other hexadecimal (a PID, a
+/// `table_id`), a larger decimal (`90_000`, `65_535`, a timeout) and any
+/// fraction is a spec code or a policy value and needs its name.
+fn written_directly(literal: &str) -> bool {
+    let text: String = literal.chars().filter(|c| *c != '_').collect();
+    if let Some(hex) = text.strip_prefix("0x") {
+        let hex = hex.split(['u', 'i']).next().unwrap_or(hex);
+        return u64::from_str_radix(hex, 16).is_ok_and(|v| DIRECT_MASKS.contains(&v));
+    }
+    let decimal = text.split(['u', 'i', 'f']).next().unwrap_or(&text);
+    decimal
+        .parse::<u64>()
+        .is_ok_and(|v| v <= DIRECT_DECIMAL_MAX || DIRECT_UNITS.contains(&v))
+}
+
+/// Whether `line` holds any numeric literal other than `0` and `1`, however
+/// small (the limit and timeout detectors read this).
 pub fn has_numeric_literal(line: &str) -> bool {
-    literal_span(line).is_some()
+    literal_span(line, 0).is_some()
+}
+
+/// Whether `line` holds a numeric literal that needs a name.
+pub fn needs_a_name(line: &str) -> bool {
+    let mut from = 0;
+    while let Some((start, end)) = literal_span(line, from) {
+        if !written_directly(&line[start..end]) {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
 const NUMBER_WORDS: &[&str] = &[
@@ -431,7 +475,7 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
             {
                 continue;
             }
-            if !has_numeric_literal(code_line) {
+            if !needs_a_name(code_line) {
                 continue;
             }
             match allow_index {
@@ -506,16 +550,54 @@ fn allowlist_entries_are_reasoned_and_pinned() {
 }
 
 #[test]
-fn scanner_flags_a_bare_literal_but_not_zero_or_one() {
-    assert!(has_numeric_literal("let x = 42;"));
-    assert!(has_numeric_literal("let x = 0x10;"));
-    assert!(has_numeric_literal("let x = 1_000u16;"));
-    assert!(has_numeric_literal("let x = 0.5;"));
-    assert!(!has_numeric_literal("let x = 0;"));
-    assert!(!has_numeric_literal("let x = 1;"));
+fn any_literal_other_than_zero_and_one_is_still_seen_by_the_limit_detectors() {
+    assert!(has_numeric_literal("let t = Duration::from_secs(30);"));
     assert!(!has_numeric_literal("let x = 1u8;"));
-    assert!(!has_numeric_literal("let x = 0.0;"));
-    assert!(!has_numeric_literal("let x = u8::BITS;"));
+}
+
+#[test]
+fn literals_that_read_as_well_bare_pass() {
+    for line in [
+        "let x = 0;",
+        "let x = 1u8;",
+        "let x = 0.0;",
+        "let x = u8::BITS;",
+        "let half = n / 2;",
+        "let b = v >> 8;",
+        "let w = r.read_bits(3, \"video_format\");",
+        "let n = len as u64 * 64;",
+        "let s = secs * 60;",
+        "let ms = secs * 1000;",
+        "let pct = n * 100 / total;",
+        "let k = bytes / 1024;",
+        "let us = secs * 1_000_000;",
+        "let ns = secs * 1_000_000_000u64;",
+        "let lo = v & 0x0F;",
+        "let hi = v & 0xF0;",
+        "let b = v & 0xFF;",
+        "let w = v & 0xFFFFu32;",
+    ] {
+        assert!(!needs_a_name(line), "{line}");
+    }
+}
+
+#[test]
+fn literals_that_need_a_name_are_flagged() {
+    for line in [
+        "if pid == 0x1FFF {",
+        "if table_id == 0x42 {",
+        "let clock = pts * 90_000;",
+        "let max = 65_535;",
+        "let max = 65535u16;",
+        "let gain = 0.75;",
+        "let timeout = Duration::from_secs(300);",
+        "let x = 65;",
+        "let m = v & 0x1F;",
+        "let m = v & 0b101;",
+        "let a = 8 + 0x42;",
+    ] {
+        assert!(needs_a_name(line), "{line}");
+    }
 }
 
 #[test]
@@ -526,8 +608,8 @@ fn scanner_ignores_strings_comments_and_test_items() {
     };
     let files = vec![(
         "src/a.rs".to_string(),
-        "fn f() {\n    let s = \"42\";\n    // 42 in a comment\n    let c = '7';\n}\n\
-         #[cfg(test)]\nmod tests {\n    const X: u8 = 42;\n}\n"
+        "fn f() {\n    let s = \"0x42\";\n    // 0x42 in a comment\n    let c = '7';\n}\n\
+         #[cfg(test)]\nmod tests {\n    const X: u8 = 0x42;\n}\n"
             .to_string(),
     )];
     assert!(check(&c, &files).is_empty(), "{:?}", check(&c, &files));
@@ -557,11 +639,11 @@ fn scanner_flags_a_bare_literal_and_a_value_named_constant() {
     };
     let files = vec![(
         "src/a.rs".to_string(),
-        "fn f() -> u8 {\n    let x = 42;\n    x\n}\nconst BYTE_3_MASK: u8 = 7;\n".to_string(),
+        "fn f() -> u8 {\n    let x = 0x42;\n    x\n}\nconst BYTE_3_MASK: u8 = 7;\n".to_string(),
     )];
     let problems = check(&c, &files);
     assert_eq!(problems.len(), 2, "{problems:?}");
-    assert_eq!(problems[0], "synthetic: src/a.rs:2: let x = 42;");
+    assert_eq!(problems[0], "synthetic: src/a.rs:2: let x = 0x42;");
     assert_eq!(
         problems[1],
         "synthetic: src/a.rs:5: const BYTE_3_MASK: u8 = 7;"
@@ -598,16 +680,16 @@ fn value_named_constants_are_recognised() {
 fn an_allowlist_entry_silences_exactly_its_line_and_a_stale_one_fails() {
     let files = vec![(
         "src/a.rs".to_string(),
-        "fn f() {\n    let x = 42;\n}\n".to_string(),
+        "fn f() {\n    let x = 0x42;\n}\n".to_string(),
     )];
     let pinned = Crate {
         name: "synthetic",
-        allow: &[("src/a.rs", "let x = 42;", "synthetic reason")],
+        allow: &[("src/a.rs", "let x = 0x42;", "synthetic reason")],
     };
     assert!(check(&pinned, &files).is_empty());
     let stale = Crate {
         name: "synthetic",
-        allow: &[("src/a.rs", "let x = 43;", "synthetic reason")],
+        allow: &[("src/a.rs", "let x = 0x43;", "synthetic reason")],
     };
     let problems = check(&stale, &files);
     assert_eq!(problems.len(), 2, "{problems:?}");
@@ -622,7 +704,7 @@ fn an_allowlist_entry_silences_exactly_its_line_and_a_stale_one_fails() {
 fn a_test_module_in_the_middle_does_not_hide_the_code_after_it() {
     let files = vec![(
         "src/a.rs".to_string(),
-        "#[cfg(test)]\nmod t {\n    fn f() {}\n}\nfn g() -> u8 {\n    let x = 42;\n    x\n}\n"
+        "#[cfg(test)]\nmod t {\n    fn f() {}\n}\nfn g() -> u8 {\n    let x = 0x42;\n    x\n}\n"
             .to_string(),
     )];
     let c = Crate {
