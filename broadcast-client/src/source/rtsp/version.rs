@@ -1,5 +1,5 @@
 //! RTSP 2.0 (RFC 7826) for the RTSP source: which version a connection plays, under the
-//! caller's [`RtspVersionPolicy`] (feature `rtsp2`).
+//! caller's [`RtspVersionPolicy`].
 //!
 //! What the version changes is the engine a connection runs on ([`super::conn`]); the source's
 //! own policy (tracks, depacketiser, aligner, stall timers, reconnect, redirects, track choice)

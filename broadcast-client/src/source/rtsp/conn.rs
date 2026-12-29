@@ -1,5 +1,5 @@
-//! What one RTSP connection holds: the engine it plays on, RTSP 1.0 or (behind the `rtsp2`
-//! feature) RTSP 2.0 with the version probe that chooses it. Keep-alive, the 401 retry, CSeq
+//! What one RTSP connection holds: the engine it plays on, RTSP 1.0 or RTSP 2.0 with the
+//! version probe that chooses it. Keep-alive, the 401 retry, CSeq
 //! matching, the session timeout and framing come from the engines; the source's own policy
 //! (tracks, depacketiser, aligner, stall timers, redirects, backoff, the version a server was
 //! found to speak) belongs to [`super::RtspSource`]. A new connection is a new [`Conn`].
@@ -25,30 +25,21 @@ pub(super) enum Out {
         data: Vec<u8>,
     },
     Damage(Box<broadcast_core::damage::Damage>),
-    #[cfg(feature = "rtsp2")]
     KeepAliveNotSent,
-    #[cfg(feature = "rtsp2")]
     ConnectionLost,
-    #[cfg(feature = "rtsp2")]
     ConnectionOver,
-    #[cfg(feature = "rtsp2")]
     Notice(crate::rtsp_version::RtspNotice),
     Ended {
-        #[cfg(feature = "rtsp2")]
         notice: Option<crate::rtsp_version::RtspNotice>,
         close: bool,
     },
-    #[cfg(feature = "rtsp2")]
     AnsweredInRtsp1,
-    #[cfg(feature = "rtsp2")]
     ProbeNoAnswer(rtsp_runtime::v2::NoAnswerReason),
-    #[cfg(feature = "rtsp2")]
     ProbeAnswered1 {
         reason: crate::rtsp_version::RtspVersionReason,
         next_cseq: u32,
         leftover: Vec<u8>,
     },
-    #[cfg(feature = "rtsp2")]
     ProbeAnswered2(Box<rtsp_runtime::v2::Client>),
 }
 
@@ -56,34 +47,26 @@ pub(super) enum Out {
 pub(super) struct Build {
     pub(super) limits: rtsp_runtime::RtspLimits,
     pub(super) profile: broadcast_core::Profile,
-    #[cfg(feature = "rtsp2")]
     pub(super) policy: crate::rtsp_version::RtspVersionPolicy,
 }
 
 pub(super) struct Conn {
     engine: Engine,
     authed: bool,
-    #[cfg(feature = "rtsp2")]
     pub(super) closing: bool,
 }
 
 enum Engine {
     V1(rtsp_runtime::v1::Client),
-    #[cfg(feature = "rtsp2")]
     Probing(Box<rtsp_runtime::v2::Probe>),
-    #[cfg(feature = "rtsp2")]
     V2(V2),
 }
-
-#[cfg(feature = "rtsp2")]
 impl V2 {
     fn awaited(&mut self, id: Option<rtsp_runtime::v2::RequestId>) -> bool {
         self.awaited = id;
         id.is_some()
     }
 }
-
-#[cfg(feature = "rtsp2")]
 pub(super) struct V2 {
     pub(super) client: rtsp_runtime::v2::Client,
     pub(super) session: rtsp_runtime::v2::SessionKey,
@@ -91,16 +74,11 @@ pub(super) struct V2 {
     pub(super) location: Option<Url>,
     pub(super) withheld: Option<crate::rtsp_version::RtspWithheld>,
 }
-
-#[cfg(feature = "rtsp2")]
-#[cfg(feature = "rtsp2")]
 const SDP_TYPE: &str = "application/sdp";
 
 /// Outs handed to the source per turn: a read of many interleaved frames is processed in
 /// batches this size so its events are never all held at once.
 pub(super) const DRAIN_BATCH: usize = 64;
-
-#[cfg(feature = "rtsp2")]
 fn apply_v2_credentials(
     client: &mut rtsp_runtime::v2::Client,
     creds: broadcast_auth::Credentials,
@@ -128,8 +106,6 @@ impl Build {
         client.on_connected(now).map_err(|_| ())?;
         Ok(client)
     }
-
-    #[cfg(feature = "rtsp2")]
     fn probe(
         &self,
         server: &Url,
@@ -152,14 +128,10 @@ impl Build {
         );
         rtsp_runtime::v2::Probe::new(probe, patience, now).map_err(|_| ())
     }
-
-    #[cfg(feature = "rtsp2")]
     fn v2_config(&self, server: &Url) -> Option<rtsp_runtime::v2::ClientConfig> {
         let settings = self.policy.settings()?;
         rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings).ok()
     }
-
-    #[cfg(feature = "rtsp2")]
     fn v2(
         &self,
         client: Box<rtsp_runtime::v2::Client>,
@@ -185,21 +157,15 @@ impl Conn {
         Ok(Self {
             engine: Engine::V1(build.v1(now, rtsp_runtime::FIRST_CSEQ)?),
             authed: false,
-            #[cfg(feature = "rtsp2")]
             closing: false,
         })
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) const fn is_2_0(&self) -> bool {
-        #[cfg(feature = "rtsp2")]
         if matches!(self.engine, Engine::V2(_)) {
             return true;
         }
         false
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) const fn is_probing(&self) -> bool {
         matches!(self.engine, Engine::Probing(_))
     }
@@ -207,7 +173,6 @@ impl Conn {
     pub(super) fn v1_mut(&mut self) -> Option<&mut rtsp_runtime::v1::Client> {
         match &mut self.engine {
             Engine::V1(client) => Some(client),
-            #[cfg(feature = "rtsp2")]
             _ => None,
         }
     }
@@ -217,14 +182,10 @@ impl Conn {
         creds: broadcast_auth::Credentials,
         challenge: Option<&str>,
     ) {
-        #[cfg(feature = "rtsp2")]
         if let Engine::V2(v2) = &mut self.engine {
             apply_v2_credentials(&mut v2.client, creds, challenge);
             return;
         }
-        #[cfg(not(feature = "rtsp2"))]
-        let Engine::V1(client) = &mut self.engine;
-        #[cfg(feature = "rtsp2")]
         let Engine::V1(client) = &mut self.engine else {
             return;
         };
@@ -243,8 +204,6 @@ impl Conn {
     pub(super) const fn authed(&self) -> bool {
         self.authed
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) fn start_v2(
         &mut self,
         build: &Build,
@@ -271,8 +230,6 @@ impl Conn {
         self.engine = Engine::V2(v2);
         true
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) fn probe(
         &mut self,
         build: &Build,
@@ -287,8 +244,6 @@ impl Conn {
         self.engine = Engine::Probing(Box::new(probe));
         true
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) fn adopt_v2(
         &mut self,
         build: &Build,
@@ -301,8 +256,6 @@ impl Conn {
         self.engine = Engine::V2(v2);
         true
     }
-
-    #[cfg(feature = "rtsp2")]
     pub(super) fn downgrade(
         &mut self,
         build: &Build,
@@ -330,7 +283,6 @@ impl Conn {
     }
 
     pub(super) fn set_reading(&mut self, reading: bool, now: Instant) {
-        #[cfg(feature = "rtsp2")]
         if let Engine::V2(v2) = &mut self.engine {
             v2.client.set_reading(reading, now);
         }
@@ -340,11 +292,9 @@ impl Conn {
     pub(super) fn next_deadline(&self) -> Option<Instant> {
         match &self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::next_deadline(client),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 broadcast_net::connection::Connection::next_deadline(probe.as_ref())
             }
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => v2.client.next_deadline(),
         }
     }
@@ -352,11 +302,9 @@ impl Conn {
     pub(super) fn on_deadline(&mut self, now: Instant) {
         match &mut self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::on_deadline(client, now),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 broadcast_net::connection::Connection::on_deadline(probe.as_mut(), now)
             }
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => v2.client.on_deadline(now),
         }
     }
@@ -364,11 +312,9 @@ impl Conn {
     pub(super) fn on_closed(&mut self, now: Instant) {
         match &mut self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::on_closed(client, now),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 broadcast_net::connection::Connection::on_closed(probe.as_mut(), now)
             }
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => v2.client.on_closed(now),
         }
     }
@@ -378,11 +324,9 @@ impl Conn {
             Engine::V1(client) => {
                 broadcast_net::connection::Connection::on_data(client, bytes, now);
             }
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 let _ = probe.on_data(bytes, now);
             }
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 let _ = v2.client.on_data(bytes, now);
             }
@@ -392,9 +336,7 @@ impl Conn {
     pub(super) fn send_describe(&mut self, uri: &str, now: Instant) -> bool {
         match &mut self.engine {
             Engine::V1(client) => client.describe(uri, now).is_ok(),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(_) => false,
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 let Ok(uri) = Url::parse(uri) else {
                     return false;
@@ -421,9 +363,7 @@ impl Conn {
                 let _ = client.session_mut().take_negotiated_transport();
                 client.setup(uri, transport, now).is_ok()
             }
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(_) => false,
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 let Ok(uri) = Url::parse(uri) else {
                     return false;
@@ -460,9 +400,7 @@ impl Conn {
         let _ = aggregate;
         match &mut self.engine {
             Engine::V1(client) => client.play(uri, now).is_ok(),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(_) => false,
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 let Ok(uri) = Url::parse(uri) else {
                     return false;
@@ -480,9 +418,7 @@ impl Conn {
         let _ = aggregate;
         match &mut self.engine {
             Engine::V1(client) => client.teardown(uri, now).is_ok(),
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(_) => false,
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 let streams = v2.client.streams(v2.session);
                 v2.client
@@ -516,7 +452,6 @@ impl Conn {
                     v1_event(client, event, &mut emit);
                 }
             }
-            #[cfg(feature = "rtsp2")]
             Engine::Probing(probe) => {
                 while let Some(action) = probe.poll(now) {
                     if let broadcast_net::connection::Action::Send(bytes) = action {
@@ -547,7 +482,6 @@ impl Conn {
                                 emit(Out::ProbeNoAnswer(reason));
                             }
                             _ => emit(Out::Ended {
-                                #[cfg(feature = "rtsp2")]
                                 notice: None,
                                 close: true,
                             }),
@@ -555,7 +489,6 @@ impl Conn {
                     }
                 }
             }
-            #[cfg(feature = "rtsp2")]
             Engine::V2(v2) => {
                 while let Some(action) = v2.client.poll(now) {
                     match action {
@@ -605,11 +538,9 @@ pub(super) struct Answer {
     pub(super) location: Option<alloc::string::String>,
     pub(super) content_base: Option<alloc::string::String>,
     pub(super) challenge: Option<alloc::string::String>,
-    #[cfg(feature = "rtsp2")]
     pub(super) withheld: Option<crate::rtsp_version::RtspWithheld>,
     pub(super) rtp_info: Vec<rtsp_runtime::RtpInfoEntry>,
     pub(super) transport: Option<rtsp_runtime::Transport>,
-    #[cfg(feature = "rtsp2")]
     pub(super) v2: Option<Box<rtsp_runtime::v2::Answer>>,
 }
 
@@ -640,11 +571,9 @@ fn v1_event(
                 .session()
                 .last_challenge()
                 .map(alloc::string::ToString::to_string),
-            #[cfg(feature = "rtsp2")]
             withheld: None,
             rtp_info: client.session_mut().take_rtp_info(),
             transport: client.session_mut().take_negotiated_transport(),
-            #[cfg(feature = "rtsp2")]
             v2: None,
         })),
         ClientEvent::Media { channel, data } => out(Out::Media {
@@ -654,15 +583,12 @@ fn v1_event(
         ClientEvent::Damage(damage) => out(Out::Damage(damage)),
         ClientEvent::KeepAliveRefused { .. } | ClientEvent::ServerRequest { .. } => {}
         ClientEvent::Disconnected(reason) => out(Out::Ended {
-            #[cfg(feature = "rtsp2")]
             notice: None,
             close: !matches!(reason, rtsp_runtime::v1::Disconnect::Closed),
         }),
         _ => {}
     }
 }
-
-#[cfg(feature = "rtsp2")]
 fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut dyn FnMut(Out)) {
     use rtsp_runtime::v2::{Disconnect, Event, NotifyReason, RedirectDue, Withheld};
     match event {

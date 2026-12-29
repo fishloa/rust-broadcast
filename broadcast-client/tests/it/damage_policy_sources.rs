@@ -1,7 +1,7 @@
 //! One damage policy for every source (#5163): the session applies `Config::damage_policy` in one
 //! place to every report, whichever engine made it, and a refused report always reads the same:
 //! the events before it, the report, one fatal `DamageRefused`, and nothing after.
-//! It takes both RTSP versions, so it is built with the feature `rtsp2`.
+//! It takes both RTSP versions.
 
 use std::collections::BTreeMap;
 

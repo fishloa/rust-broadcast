@@ -7,7 +7,7 @@
 //! `on_closed`. The reconnect and stall policy is the TS-over-HTTP one (same [`TsConfig`]).
 //!
 //! One connection is one [`conn::Conn`]: the engine that runs it on the engine contract
-//! (`rtsp_runtime::v1::Client`, or `rtsp_runtime::v2::Client` behind the `rtsp2` feature) and the
+//! (`rtsp_runtime::v1::Client`, or `rtsp_runtime::v2::Client` under `Config::rtsp_version`) and the
 //! tracks, plan and depacketiser built from its description. A new connection is a new value; the
 //! source keeps only what outlives one: the URL, the caller's limits, the stall and reconnect
 //! timers, the aligner's report flags and the version policy.
@@ -40,7 +40,6 @@ use transmux::{
 use url::{Host, Url};
 
 pub(crate) mod conn;
-#[cfg(feature = "rtsp2")]
 mod version;
 
 use conn::{Answer, Build, Conn, Out};
@@ -133,12 +132,9 @@ struct Live {
     /// The plan the tracks came from: each section's control URI and transport.
     plan: Option<PlayPlan>,
     /// The 2.0 control URI of each track, and the aggregate URI of the description.
-    #[cfg(feature = "rtsp2")]
     streams: Vec<Option<Url>>,
-    #[cfg(feature = "rtsp2")]
     aggregate: Url,
     /// The 2.0 answer to DESCRIBE, until the source has read the control URIs out of it.
-    #[cfg(feature = "rtsp2")]
     answer: Option<Box<rtsp_runtime::v2::Answer>>,
 }
 
@@ -204,7 +200,6 @@ pub(crate) struct RtspSource {
     media_bytes: usize,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
-    #[cfg(feature = "rtsp2")]
     version: version::Version,
 }
 
@@ -222,7 +217,7 @@ impl RtspSource {
         limits: rtsp_runtime::RtspLimits,
         max_tracks: usize,
         profile: broadcast_core::Profile,
-        #[cfg(feature = "rtsp2")] policy: crate::rtsp_version::RtspVersionPolicy,
+        policy: crate::rtsp_version::RtspVersionPolicy,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
@@ -290,7 +285,6 @@ impl RtspSource {
             media_bytes: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
-            #[cfg(feature = "rtsp2")]
             version: version::Version::new(policy, now),
         };
         me.start_connect(now, None);
@@ -388,7 +382,6 @@ impl RtspSource {
         self.connected_at = now;
         self.last_byte_at = now;
         self.last_sample_at = now;
-        #[cfg(feature = "rtsp2")]
         if self.begin_version(now) {
             return;
         }
@@ -435,7 +428,6 @@ impl RtspSource {
         if self.conn != Some(conn) {
             return self.discontinuity_pending;
         }
-        #[cfg(feature = "rtsp2")]
         if self.probe_closed(now) {
             return self.discontinuity_pending;
         }
@@ -464,7 +456,6 @@ impl RtspSource {
             .filter(|_| self.credentials_in_scope)
             .cloned()
         {
-            #[cfg(feature = "rtsp2")]
             self.hold_credentials(&creds);
             if let Some(live) = self.live.as_mut() {
                 live.conn.authenticate(creds, self.challenge.as_deref());
@@ -573,7 +564,6 @@ impl RtspSource {
     }
 
     fn backoff_after_played(&mut self, now: Instant) {
-        #[cfg(feature = "rtsp2")]
         if self.redirect_ends_pull() {
             return;
         }
@@ -593,7 +583,6 @@ impl RtspSource {
         if let Phase::Backoff(Some(due)) = self.phase
             && now >= due
         {
-            #[cfg(feature = "rtsp2")]
             if self.version.is_switching() {
                 self.start_connect(now, Some(auth));
                 return;
@@ -620,7 +609,6 @@ impl RtspSource {
             .and_then(AuthState::credentials)
             .filter(|_| self.credentials_in_scope)
         {
-            #[cfg(feature = "rtsp2")]
             self.hold_credentials(creds);
             conn.authenticate(creds.clone(), self.challenge.as_deref());
         }
@@ -628,11 +616,8 @@ impl RtspSource {
             conn,
             tracks: Vec::new(),
             plan: None,
-            #[cfg(feature = "rtsp2")]
             streams: Vec::new(),
-            #[cfg(feature = "rtsp2")]
             aggregate: self.request_url.clone(),
-            #[cfg(feature = "rtsp2")]
             answer: None,
         });
         self.stale_replayed = false;
@@ -653,12 +638,11 @@ impl RtspSource {
         });
     }
 
-    /// The limits and (with `rtsp2`) version policy the engines of a new connection are built from.
+    /// The limits and version policy the engines of a new connection are built from.
     fn build(&self) -> Build {
         Build {
             limits: self.limits,
             profile: self.profile,
-            #[cfg(feature = "rtsp2")]
             policy: self.version.policy(),
         }
     }
@@ -687,7 +671,6 @@ impl RtspSource {
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
         self.waiting_reported.clear();
-        #[cfg(feature = "rtsp2")]
         self.version.forget_connection();
     }
 
@@ -721,12 +704,6 @@ impl RtspSource {
     }
 
     /// Whether the connection's session is ended by the 2.0 engine and its TEARDOWN bytes queued.
-    #[cfg(not(feature = "rtsp2"))]
-    const fn torn_down_2_0(&mut self, _live: &mut Live, _conn: ConnId, _now: Instant) -> bool {
-        false
-    }
-
-    #[cfg(feature = "rtsp2")]
     fn torn_down_2_0(&mut self, live: &mut Live, conn: ConnId, now: Instant) -> bool {
         if !live.conn.is_2_0() {
             return false;
@@ -762,30 +739,21 @@ impl RtspSource {
                     .tracks
                     .get(index)
                     .map_or((0, 1), |t| (t.channel, t.rtcp_channel));
-                #[cfg(feature = "rtsp2")]
                 let target = live
                     .streams
                     .get(index)
                     .and_then(|url| url.as_ref())
                     .map_or_else(|| uri.clone(), Url::to_string);
-                #[cfg(not(feature = "rtsp2"))]
-                let target = uri;
                 let target = redirect::request_uri(&target).into_owned();
                 live.conn.send_setup(&target, &transport, channels, now)
             }
             Req::Play => {
-                #[cfg(feature = "rtsp2")]
                 let target = if live.conn.is_2_0() {
                     live.aggregate.to_string()
                 } else {
                     control_uri(live.plan.as_ref(), &self.uri).into_owned()
                 };
-                #[cfg(not(feature = "rtsp2"))]
-                let target = control_uri(live.plan.as_ref(), &self.uri).into_owned();
-                #[cfg(feature = "rtsp2")]
                 let aggregate = live.aggregate.clone();
-                #[cfg(not(feature = "rtsp2"))]
-                let aggregate = self.request_url.clone();
                 live.conn.send_play(&target, &aggregate, now)
             }
         };
@@ -856,13 +824,11 @@ impl RtspSource {
             Out::Answer(answer) => self.on_answer(answer, now, auth),
             Out::Media { channel, data } => self.on_media(channel, &data, now),
             Out::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
-            #[cfg(feature = "rtsp2")]
             Out::KeepAliveNotSent => {
                 self.drop_connection(true, now);
                 self.after_connection_end(now);
                 *keep = false;
             }
-            #[cfg(feature = "rtsp2")]
             Out::ConnectionLost => {
                 if host_closed {
                     return;
@@ -870,7 +836,6 @@ impl RtspSource {
                 self.connection_lost(now);
                 *keep = false;
             }
-            #[cfg(feature = "rtsp2")]
             Out::ConnectionOver => {
                 if host_closed {
                     return;
@@ -882,19 +847,12 @@ impl RtspSource {
                 }
                 *keep = false;
             }
-            #[cfg(feature = "rtsp2")]
             Out::Notice(notice) => self.on_notice(notice, now),
-            Out::Ended {
-                #[cfg(feature = "rtsp2")]
-                notice,
-                close,
-            } => {
+            Out::Ended { notice, close } => {
                 if host_closed {
-                    #[cfg(feature = "rtsp2")]
                     let _ = notice;
                     return;
                 }
-                #[cfg(feature = "rtsp2")]
                 if let Some(notice) = notice {
                     self.on_notice(notice, now);
                     *keep = false;
@@ -909,11 +867,8 @@ impl RtspSource {
                 }
                 *keep = false;
             }
-            #[cfg(feature = "rtsp2")]
             Out::AnsweredInRtsp1 => self.answered_in_1_x(now),
-            #[cfg(feature = "rtsp2")]
             Out::ProbeNoAnswer(reason) => self.probe_no_answer(reason, now),
-            #[cfg(feature = "rtsp2")]
             Out::ProbeAnswered1 {
                 reason,
                 next_cseq,
@@ -921,7 +876,6 @@ impl RtspSource {
             } => {
                 self.probe_answered_1(reason, next_cseq, &leftover, now, auth);
             }
-            #[cfg(feature = "rtsp2")]
             Out::ProbeAnswered2(client) => {
                 self.probe_answered_2(client, now, auth);
             }
@@ -930,7 +884,6 @@ impl RtspSource {
 
     /// The answer to the request that was out.
     fn on_answer(&mut self, answer: Answer, now: Instant, auth: Option<&mut AuthState>) {
-        #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
             if let Some(reason) = answer.withheld {
                 self.fatal(ErrorKind::RtspCredentialsWithheld { reason });
@@ -1160,7 +1113,6 @@ impl RtspSource {
             live.plan = Some(plan);
             live.tracks = tracks;
         }
-        #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
             let Some(answer) = self.live.as_ref().and_then(|l| l.answer.clone()) else {
                 return false;
@@ -1173,12 +1125,9 @@ impl RtspSource {
     }
 
     fn begin_setups(&mut self, now: Instant) -> bool {
-        #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
             return self.begin_setups_2_0(now);
         }
-        #[cfg(not(feature = "rtsp2"))]
-        let _ = ();
         self.send(Req::Setup(0), now)
     }
 
@@ -1308,7 +1257,6 @@ impl RtspSource {
         negotiated: Option<&rtsp_runtime::Transport>,
         now: Instant,
     ) -> bool {
-        #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
             return self.on_setup_ok_2_0(index, now);
         }
@@ -1383,14 +1331,11 @@ impl RtspSource {
     }
 
     fn on_play_ok(&mut self, now: Instant, rtp_info: &[rtsp_runtime::RtpInfoEntry]) {
-        #[cfg(feature = "rtsp2")]
         if self.is_2_0() {
             self.note_rtp_info_2_0();
         } else {
             self.note_rtp_info(rtp_info);
         }
-        #[cfg(not(feature = "rtsp2"))]
-        self.note_rtp_info(rtp_info);
         self.phase = Phase::Playing;
         self.redirects = 0;
         self.tracks_dirty = true;
@@ -1644,7 +1589,6 @@ impl RtspSource {
 
     fn run_timers(&mut self, now: Instant, auth: &AuthState) {
         let _ = auth;
-        #[cfg(feature = "rtsp2")]
         if self.probe_deadline(now) {
             return;
         }
@@ -1662,12 +1606,7 @@ impl RtspSource {
                 return;
             }
         }
-        #[cfg(feature = "rtsp2")]
         if self.phase == Phase::Playing || self.is_2_0() {
-            self.engine_if_due(now);
-        }
-        #[cfg(not(feature = "rtsp2"))]
-        if self.phase == Phase::Playing {
             self.engine_if_due(now);
         }
     }
@@ -1735,7 +1674,6 @@ impl RtspSource {
     }
 
     fn fail_before_playing(&mut self, now: Instant) {
-        #[cfg(feature = "rtsp2")]
         {
             self.forget_server();
             if self.redirect_ends_pull() {
@@ -1787,7 +1725,6 @@ mod tests {
             crate::test_support::DEFAULT_RTSP_LIMITS,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
             broadcast_core::Profile::Headend,
-            #[cfg(feature = "rtsp2")]
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
@@ -1996,7 +1933,6 @@ mod tests {
             limits,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
             broadcast_core::Profile::Headend,
-            #[cfg(feature = "rtsp2")]
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )
         .unwrap_or_else(|_| panic!("the limits are accepted"));
