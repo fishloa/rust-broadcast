@@ -165,6 +165,8 @@ pub mod pages {
 }
 
 extern crate alloc;
+#[cfg(test)]
+extern crate self as broadcast_client;
 
 pub mod bounds;
 mod buffer;
@@ -188,6 +190,7 @@ pub mod session;
 pub mod source;
 pub mod srt;
 #[cfg(test)]
+#[path = "../../test-harness/src/client.rs"]
 mod test_support;
 pub(crate) mod tshttp;
 pub mod udp;
@@ -195,8 +198,8 @@ pub mod udp;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{
     AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, BufferEvent, BufferStats, Config, ErrorKind,
-    Event, PauseReason, ReadAhead, RequestPhase, ResumeMode, SourceKind, Status, StreamKind,
-    TracksHold,
+    Event, LossCause, PauseReason, ReadAhead, RequestPhase, ResumeMode, SourceKind, Status,
+    StreamKind, TracksHold,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;

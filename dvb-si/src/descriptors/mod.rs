@@ -93,6 +93,8 @@ mod lang_text;
 pub mod linkage;
 pub mod local_time_offset;
 pub mod logical_channel;
+#[cfg(feature = "serde")]
+mod loop_serde;
 pub mod maximum_bitrate;
 pub mod metadata;
 pub mod metadata_format;

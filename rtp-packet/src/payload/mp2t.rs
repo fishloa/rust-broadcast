@@ -105,6 +105,14 @@ impl Packetiser {
         self.seq
     }
 
+    /// Advances the sequence number by `packets` without building bytes: a
+    /// caller that packetised ahead of sending commits a delivered packet
+    /// with `advance(1)`, so a retried send keeps the sequence gapless
+    /// (RFC 3550 §5.1).
+    pub fn advance(&mut self, packets: u16) {
+        self.seq = self.seq.wrapping_add(packets);
+    }
+
     /// The serialised RTP packets carrying `ts_packets` at `timestamp`.
     ///
     /// # Errors

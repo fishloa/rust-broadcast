@@ -178,61 +178,23 @@ const EARLY_START_WINDOW_MASK: u8 = 0x07;
 /// `late_end_window(5)` mask inside the locator window byte: bits `[4:0]`.
 const LATE_END_WINDOW_MASK: u8 = 0x1F;
 
-/// Link type — ETSI TS 102 323 §10.4.3 Table 111.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum LinkType {
-    /// 0x0 — URI string only.
-    UriString,
-    /// 0x1 — Binary locator only.
-    BinaryLocator,
-    /// 0x2 — Both binary locator and URI.
-    Both,
-    /// 0x3 — Through means of a descriptor.
-    Descriptor,
-    /// 0x4..=0xF — DVB reserved.
-    DvbReserved(u8),
-}
-
-impl LinkType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v & LINK_TYPE_VALUE_MASK {
-            0x0 => Self::UriString,
-            0x1 => Self::BinaryLocator,
-            0x2 => Self::Both,
-            0x3 => Self::Descriptor,
-            v => Self::DvbReserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::UriString => 0x0,
-            Self::BinaryLocator => 0x1,
-            Self::Both => 0x2,
-            Self::Descriptor => 0x3,
-            Self::DvbReserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::UriString => "URI String",
-            Self::BinaryLocator => "Binary Locator",
-            Self::Both => "Both",
-            Self::Descriptor => "Descriptor",
-            Self::DvbReserved(_) => "DVB Reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Link type — ETSI TS 102 323 §10.4.3 Table 111.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum LinkType: u8 & LINK_TYPE_VALUE_MASK, name(self) {
+        /// URI string only.
+        0x0 => UriString "URI String",
+        /// Binary locator only.
+        0x1 => BinaryLocator "Binary Locator",
+        /// Both binary locator and URI.
+        0x2 => Both "Both",
+        /// Through means of a descriptor.
+        0x3 => Descriptor "Descriptor",
+        _ => DvbReserved "DVB Reserved",
     }
 }
-broadcast_core::impl_spec_display!(LinkType, DvbReserved);
 
 /// How-related classification scheme ID — ETSI TS 102 323 §10.4.3 Table 112.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

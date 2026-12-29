@@ -156,6 +156,10 @@ pub enum InputSpec {
         /// [`AuthSpec`].
         #[serde(default)]
         auth: Option<AuthSpec>,
+        /// Which RTSP version the pull plays in: `"auto"` (the default) asks the server
+        /// and plays RTSP 2.0 when it answers 2.0, else 1.0; `"1.0"` and `"2.0"` fix it.
+        #[serde(default)]
+        rtsp_version: RtspInputVersion,
         /// How an `rtsps://` server is verified and what is presented to it,
         /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
         #[serde(default, flatten)]
@@ -447,6 +451,62 @@ pub enum InputSpec {
         loop_file: bool,
     },
 }
+
+/// The RTSP version an `rtsp` input plays in (`rtsp_version`): chosen by the pull, RTSP 1.0
+/// only, or RTSP 2.0 only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub enum RtspInputVersion {
+    /// Ask the server with an unauthenticated RTSP 2.0 `OPTIONS`: play 2.0 when it answers in
+    /// 2.0, 1.0 on the same connection when it answers in 1.x or 505, and 1.0 on one more
+    /// connection when the probe goes unanswered (closed, silent or unreadable). A 1.0
+    /// connection that follows an unanswered probe makes its server a 1.0 server for the
+    /// session once it has produced a sample.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// RTSP 1.0 (RFC 2326) only: nothing is probed.
+    #[serde(rename = "1.0")]
+    V1,
+    /// RTSP 2.0 (RFC 7826) only: a server that answers 1.0 or 505, or does not answer the
+    /// probe, is not played.
+    #[serde(rename = "2.0")]
+    V2,
+}
+
+impl RtspInputVersion {
+    /// A short label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::V1 => "1.0",
+            Self::V2 => "2.0",
+        }
+    }
+
+    /// Every value the key `rtsp_version` takes, as it is written.
+    pub const NAMES: [&'static str; 3] = ["auto", "1.0", "2.0"];
+
+    /// The version policy of a pull at `profile` this input asks for:
+    /// [`broadcast_client::rtsp_version::RtspVersionPolicy::Rtsp2Preferred`] with the profile's
+    /// preset for `"auto"`, `Rtsp1Only` for `"1.0"` and `Rtsp2Only` with the preset for `"2.0"`.
+    #[must_use]
+    pub fn policy(
+        &self,
+        profile: broadcast_core::Profile,
+    ) -> broadcast_client::rtsp_version::RtspVersionPolicy {
+        use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
+        let settings = Rtsp2Settings::preset(profile);
+        match self {
+            Self::Auto => RtspVersionPolicy::Rtsp2Preferred(settings),
+            Self::V1 => RtspVersionPolicy::Rtsp1Only,
+            Self::V2 => RtspVersionPolicy::Rtsp2Only(settings),
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(RtspInputVersion);
 
 /// Config-supplied credentials for an [`InputSpec::Rtsp`]/
 /// [`InputSpec::TsHttp`]/[`InputSpec::HlsPull`] route (client-side
@@ -1884,10 +1944,16 @@ impl InputSpec {
 impl std::fmt::Debug for InputSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InputSpec::Rtsp { url, auth, tls } => f
+            InputSpec::Rtsp {
+                url,
+                auth,
+                rtsp_version,
+                tls,
+            } => f
                 .debug_struct("Rtsp")
                 .field("url", &crate::redact::redact_url(url))
                 .field("auth", auth)
+                .field("rtsp_version", rtsp_version)
                 .field("tls", tls)
                 .finish(),
             InputSpec::Rtp {
@@ -2026,7 +2092,7 @@ impl InputSpec {
     /// [`Rtp`]: InputSpec::Rtp
     fn validate(&self) -> Result<()> {
         match self {
-            InputSpec::Rtsp { url, auth, tls } => {
+            InputSpec::Rtsp { url, auth, tls, .. } => {
                 validate_rtsp_url(url)?;
                 tls.validate(url, crate::push::rtsp::RTSPS_SCHEME, input_tls_field)?;
                 validate_auth(auth)

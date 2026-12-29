@@ -48,7 +48,7 @@ The keys of an `auth` (a source's, or a push output's):
 
 ## `rtsp`
 
-Pull an RTSP camera or media server: RTSP 1.0, media over the control connection.
+Pull an RTSP camera or media server: RTSP 1.0 or 2.0, media over the control connection.
 
 ```json fragment
 {
@@ -62,8 +62,11 @@ Pull an RTSP camera or media server: RTSP 1.0, media over the control connection
 |---|---|---|
 | `url` | required | `rtsp://` or `rtsps://` address. |
 | `auth` | from the URL | Login: see `login`. |
+| `rtsp_version` | `"auto"` | `"auto"`, `"1.0"` or `"2.0"`; any other value is refused naming the key. |
 | `ca_certificate_pem_file` | system trust store | CA certificates for `rtsps://`. |
 | `client_certificate` | none | Client certificate for `rtsps://`: an object with `certificate_pem_file` and `private_key_pem_file`. |
+
+`rtsp_version` chooses the RTSP version. `"auto"` (RTSP 2.0 preferred, RFC 7826) first sends an `OPTIONS` in RTSP 2.0 without credentials: a server that answers in 2.0 is played in 2.0, one that answers in 1.x or 505 is played in 1.0 on the same connection, and one that closes or does not answer within 2 seconds (or before `start_timeout` if shorter) is played in 1.0 on one more connection; once that connection has produced a sample the server is taken as a 1.0 server for the session and later reconnects send 1.0 without probing. A party on the path can close or drop the probe and so force 1.0: the route logs the version, the reason and a downgrade at info once per connection, and the status shows them; use `"2.0"` or `rtsps://` where that matters. `"1.0"` sends RTSP 1.0 only and probes nothing. `"2.0"` plays RTSP 2.0 only: a server that answers 1.0 or 505, or does not answer, is not played. Basic credentials are never sent in the clear over 2.0 (RFC 7826 §19.1), only over `rtsps://`. RTSP 2.0 headers and the probe are in `rtsp-runtime` (`private/specs-verified/rtp/rtsp2/`).
 
 For `rtsps://` the server's certificate and name are always verified; a refused certificate ends
 the attempt. The certificate files are read when the configuration is checked and again for each

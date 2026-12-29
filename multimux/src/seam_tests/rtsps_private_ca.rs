@@ -192,7 +192,10 @@ async fn reaches_the_server(route: fn(&str, &Value) -> Route, expected: fn(&str)
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pull_trusts_the_private_ca_and_presents_its_certificate() {
-    reaches_the_server(pull, |request| request.ends_with("RTSP/1.0")).await;
+    reaches_the_server(pull, |request| {
+        request.starts_with("OPTIONS ") && request.ends_with("RTSP/2.0")
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

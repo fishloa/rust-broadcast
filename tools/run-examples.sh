@@ -32,7 +32,10 @@ cd "$(dirname "$0")/.." || exit 1
 # blocks waiting for a real external WHIP publisher to connect. Both failure
 # modes showed up immediately — a 32-minute hang on the first run, then
 # `AddrInUse` on the next because the hung instance still held the port.
-SERVER_EXAMPLES=" rtmp-runtime/capture_publish multimux/serve_rtsp webrtc-runtime/whip_media_smoke "
+#
+# `rtsp-runtime/play` plays from the RTSP server its argument names: there is
+# none here. `tcp_play` runs the network client against a server of its own.
+SERVER_EXAMPLES=" rtmp-runtime/capture_publish multimux/serve_rtsp webrtc-runtime/whip_media_smoke rtsp-runtime/play "
 
 # Crates whose examples cannot be built under this invocation's feature set /
 # toolchain. Empty by default.
@@ -186,7 +189,7 @@ while IFS=$'\t' read -r pkg ex dir; do
     esac
     case "$SERVER_EXAMPLES" in
         *" $pkg/$ex "*)
-            echo "  skip  $pkg/$ex (binds a socket — build-gated only)"
+            echo "  skip  $pkg/$ex (binds a socket or needs a peer — build-gated only)"
             skipped=$((skipped + 1))
             continue
             ;;

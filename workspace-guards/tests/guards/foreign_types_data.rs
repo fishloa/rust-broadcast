@@ -119,7 +119,10 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
         type_allow: &[],
-        facade: &[],
+        facade: &[(
+            "transmux",
+            "`push::rtsp::RTCP_SENDER_REPORT_INTERVAL` re-exports the shared RTP-over-TS sender's report interval (its owner is `transmux::rtp`), as the public path it was before the sender moved there",
+        )],
     },
     plain!("scte35-splice"),
     Crate {
@@ -205,7 +208,15 @@ pub const TABLE: &[Crate] = &[
     },
     plain!("broadcast-loudness"),
     plain!("buffering-runtime"),
-    plain!("broadcast-client"),
+    Crate {
+        name: "broadcast-client",
+        allow: &[],
+        type_allow: &[],
+        facade: &[(
+            "rtsp-runtime",
+            "`broadcast_client::rtsp_version` re-exports the RTSP version policy types of `rtsp_runtime::auto::version` unchanged, as the owner's API; the RTSP source of this crate uses them and the module keeps one home",
+        )],
+    },
     plain!("dvb-csa"),
     plain!("dvb-mabr"),
     plain!("atsc3-route"),

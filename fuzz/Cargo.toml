@@ -51,7 +51,7 @@ broadcast-smooth = { path = "../broadcast-smooth" }
 media-doctor  = { path = "../media-doctor" }
 broadcast-auth = { path = "../broadcast-auth" }
 rtmp-runtime  = { path = "../rtmp-runtime" }
-rtsp-runtime  = { path = "../rtsp-runtime", features = ["test-seams", "rtsp2"] }
+rtsp-runtime  = { path = "../rtsp-runtime", features = ["test-seams"] }
 media-plane   = { path = "../media-plane" }
 ttml-subtitle = { path = "../ttml-subtitle" }
 broadcast-loudness = { path = "../broadcast-loudness" }

@@ -399,8 +399,8 @@ fn the_time_the_server_asked_for_ends_with_its_next_answer() {
             .unwrap();
     };
     options(&mut host);
-    answer_next(&mut host, 503, "Retry-After: 45");
-    let held = host.now.checked_add(Duration::from_secs(45));
+    answer_next(&mut host, 503, "Retry-After: 12");
+    let held = host.now.checked_add(Duration::from_secs(12));
     assert_eq!(host.client.next_deadline(), held);
     options(&mut host);
     answer_next(&mut host, 200, "Public: OPTIONS");

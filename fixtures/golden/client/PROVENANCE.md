@@ -50,3 +50,23 @@ gave the host, `@<microseconds> <event>` for events, and the final datagram coun
 byte count. The packets are synthesized TS packets and RTP packets with H.264 and AAC payloads; the
 RTSP section uses the real `ts/h264-aac.ts` capture through the RTSP test harness. The file is a
 stability record: it must pass unmodified across the move.
+## `pull-sessions.txt`
+
+What the DASH and Smooth pulls of `broadcast-client` did at every step of scripted sessions, before
+the three pulls (HLS, DASH, Smooth) share one response handling (#5338, #5343). Recorded from the
+code at commit `365769eaa` with `REGENERATE_PULL_SESSIONS=1 cargo test -p broadcast-client
+--all-features --locked --test it pull_sessions::recorded` (refuses to write in CI). Each section
+is one session: `@<microseconds> http` for a request the session gave the host, `close`, and `@<microseconds>
+event` for events; runs of samples of one track are one line with the digest of their bodies. The
+media is the real captures under `fixtures/dash/` and `fixtures/smooth/av/`; the answers are the
+recorder's own scripted origin. The file is a stability record: it must pass unmodified across the
+shared handling, except for differences that are improvements, each listed in its change.
+
+### Differences after the shared handling (#5338, #5343)
+
+The DASH sections are unchanged. The Smooth sections change where Smooth gains what HLS and DASH had
+(#5343), in a commit of their own: a refused answer now reports `Event::ServerRefused` with its status
+and wait as HLS and DASH do (two lines added, for the 429 and the 503 of the Smooth sections); a body over
+the caller's limit is refused at its head or as soon as the limit is passed (`BodyTooLarge` once, with
+`manifest.max_bytes` or `max_fragment_bytes`), a stalled body resumes with `Range`, and a 401 after a
+request that carried credentials waits for new ones as in HLS and DASH (tests/it/smooth_pull.rs).

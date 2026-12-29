@@ -12,7 +12,7 @@ use sdp_types::{Media, Session};
 
 use crate::media::SetupRole;
 use crate::media::parse_remote_fingerprint;
-use crate::sdp::{DeclinedMedia, offer_mid};
+use crate::sdp::{DeclinedMedia, offer_allows_pli, offer_mid};
 
 /// Bytes of the ICE ufrag an answer advertises (RFC 8445 §5.3, RFC 8839 §5.1).
 pub const ICE_UFRAG_BYTES: usize = 8;
@@ -101,6 +101,16 @@ pub struct ParsedOffer {
     /// Every other media section of the offer (typically `audio`), which the
     /// answer declines in place (RFC 3264 §6).
     pub declined: Vec<DeclinedMedia>,
+    /// The SSRCs the video section says its sender uses (`a=ssrc`, RFC 5576
+    /// §4.1), in its order, each as often as a line names it.
+    pub ssrcs: Vec<u32>,
+    /// The H.264 clock rate the chosen payload type's `a=rtpmap` names, in
+    /// ticks per second.
+    pub clock_rate: u32,
+    /// Whether the offer offers the Picture Loss Indication for the chosen
+    /// payload type (`a=rtcp-fb:<pt> nack pli`, or the wildcard `*`;
+    /// RFC 4585 §4.2). Nothing may be sent when the offer did not.
+    pub pli_negotiated: bool,
 }
 
 /// Manual `Debug`: the ICE password is a secret and never renders.
@@ -115,6 +125,9 @@ impl core::fmt::Debug for ParsedOffer {
             .field("setup", &self.setup)
             .field("payload_type", &self.payload_type)
             .field("rtpmap", &self.rtpmap)
+            .field("ssrcs", &self.ssrcs)
+            .field("clock_rate", &self.clock_rate)
+            .field("pli_negotiated", &self.pli_negotiated)
             .finish_non_exhaustive()
     }
 }
@@ -153,6 +166,9 @@ impl ParsedOffer {
         let remote_fingerprint = parse_remote_fingerprint(offer).ok_or(Error::NoFingerprint)?;
         let (payload_type, rtpmap) = h264_payload(media).ok_or(Error::NoH264)?;
         let section = media_from_wire(media);
+        let clock_rate = clock_rate_of(rtpmap);
+        let ssrcs = announced_ssrcs(&section).collect();
+        let pli_negotiated = offer_allows_pli(&section, payload_type);
         Ok(Self {
             remote_ufrag,
             remote_pwd,
@@ -178,6 +194,9 @@ impl ParsedOffer {
                 .filter(|(position, _)| *position != video_position)
                 .map(|(position, other)| declined_media(position, other))
                 .collect(),
+            ssrcs,
+            clock_rate,
+            pli_negotiated,
         })
     }
 
@@ -186,12 +205,27 @@ impl ParsedOffer {
     /// [`MediaTransport::announce_ssrcs`](crate::media::MediaTransport::announce_ssrcs)
     /// keeps a place for.
     pub fn announced_ssrcs(&self) -> impl Iterator<Item = u32> + '_ {
-        self.media
-            .attributes
-            .iter()
-            .filter(|a| a.name == SSRC)
-            .filter_map(|a| a.value.as_deref()?.split_whitespace().next()?.parse().ok())
+        announced_ssrcs(&self.media)
     }
+}
+
+/// The `a=ssrc` values of a media section, in order.
+fn announced_ssrcs(media: &SdpMedia) -> impl Iterator<Item = u32> + '_ {
+    media
+        .attributes
+        .iter()
+        .filter(|a| a.name == SSRC)
+        .filter_map(|a| a.value.as_deref()?.split_whitespace().next()?.parse().ok())
+}
+
+/// The clock rate an `a=rtpmap` value names (`"96 H264/90000"` -> 90000).
+fn clock_rate_of(rtpmap: &str) -> u32 {
+    rtpmap
+        .split_whitespace()
+        .nth(1)
+        .and_then(|encoding| encoding.split('/').nth(1))
+        .and_then(|rate| rate.parse().ok())
+        .unwrap_or(0)
 }
 
 /// This side's DTLS role for an offer whose `a=setup` is `offer_setup`

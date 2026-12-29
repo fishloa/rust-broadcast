@@ -60,6 +60,7 @@ mod quicktime;
 mod quicktime_apple;
 mod quicktime_chan_tables;
 mod quicktime_entries;
+mod quicktime_timecode;
 mod quicktime_write;
 mod reader_fragmented;
 mod reader_progressive;

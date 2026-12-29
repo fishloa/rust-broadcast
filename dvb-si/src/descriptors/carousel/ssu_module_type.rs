@@ -16,56 +16,18 @@ pub const TAG: u8 = 0x0A;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: usize = 1;
 
-/// `SSU_module_type` (TS 102 006 Table 10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SsuModuleType {
-    /// 0x00 — executable module type.
-    Executable,
-    /// 0x01 — memory mapped code module type.
-    MemoryMappedCode,
-    /// 0x02 — data module type.
-    Data,
-    /// 0x03..=0xFF — reserved for future use.
-    Reserved(u8),
-}
-
-impl SsuModuleType {
-    /// Decode from the 8-bit wire value.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Executable,
-            0x01 => Self::MemoryMappedCode,
-            0x02 => Self::Data,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the 8-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Executable => 0x00,
-            Self::MemoryMappedCode => 0x01,
-            Self::Data => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Executable => "executable module type",
-            Self::MemoryMappedCode => "memory mapped code module type",
-            Self::Data => "data module type",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `SSU_module_type` (TS 102 006 Table 10).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SsuModuleType: u8 {
+        0x00 => Executable "executable module type",
+        0x01 => MemoryMappedCode "memory mapped code module type",
+        0x02 => Data "data module type",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(SsuModuleType, Reserved);
 
 /// SSU Module Type Descriptor (carousel tag 0x0A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -75,6 +75,8 @@ pub enum ConfigField {
     Backoff,
     /// `rtsp_limits` holds a zero bound.
     RtspLimits,
+    /// `rtsp_version` settings hold a zero probe timeout.
+    RtspProbeTimeout,
     /// `keep_lane_ceiling` is zero.
     KeepLaneCeiling,
     /// `wake_tick` is zero.
@@ -170,6 +172,7 @@ impl ConfigField {
         match self {
             Self::Backoff => "backoff",
             Self::RtspLimits => "rtsp_limits",
+            Self::RtspProbeTimeout => "rtsp_version.probe_timeout",
             Self::KeepLaneCeiling => "keep_lane_ceiling",
             Self::WakeTick => "wake_tick",
             Self::MaxPassesPerInstant => "max_passes_per_instant",

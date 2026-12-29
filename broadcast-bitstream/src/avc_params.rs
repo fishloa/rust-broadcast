@@ -7,9 +7,12 @@
 //! decoder [`crate::slice_header::decode_avc_slice_pps`] read the same model,
 //! so there is one reader of the syntax.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{BitReader, ceil_log2};
 use crate::error::{Error, Result};
 use crate::ps_writer::RbspWriter;
+use crate::vui::{
+    VuiPicture, read_aspect_ratio, read_chroma_sample_loc, read_overscan, read_video_signal,
+};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
@@ -46,32 +49,21 @@ const SCALING_LIST_LEN: usize = 64;
 const SCALING_START_VALUE: i64 = 8;
 /// Modulus of the scaling-list recurrence (§7.3.2.1.1.1).
 const SCALING_MODULUS: i64 = 256;
-/// `aspect_ratio_idc` value of Extended_SAR (§E.1.1).
-const EXTENDED_SAR_IDC: u8 = 255;
 /// Largest `num_ref_frames_in_pic_order_cnt_cycle` (§7.4.2.1).
 const POC_CYCLE_MAX: u32 = 255;
 
 // Field widths of the syntax elements, as their descriptors state.
-const ASPECT_RATIO_IDC_BITS: usize = 8;
 const BIT_RATE_SCALE_BITS: usize = 4;
-const COLOUR_PRIMARIES_BITS: usize = 8;
 const CONSTRAINT_SET_FLAGS_BITS: usize = 8;
 const CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const CPB_SIZE_SCALE_BITS: usize = 4;
-/// Largest `cpb_cnt_minus1` of `hrd_parameters()` (ITU-T H.264 §E.2.2: 0..=31).
-const HRD_CPB_CNT_MINUS1_MAX: u32 = 31;
 const DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const LEVEL_IDC_BITS: usize = 8;
-const MATRIX_COEFFICIENTS_BITS: usize = 8;
 const NUM_UNITS_IN_TICK_BITS: usize = 32;
 const PROFILE_IDC_BITS: usize = 8;
-const SAR_HEIGHT_BITS: usize = 16;
-const SAR_WIDTH_BITS: usize = 16;
 const TIME_OFFSET_LENGTH_BITS: usize = 5;
 const TIME_SCALE_BITS: usize = 32;
-const TRANSFER_CHARACTERISTICS_BITS: usize = 8;
-const VIDEO_FORMAT_BITS: usize = 3;
 const WEIGHTED_BIPRED_IDC_BITS: usize = 2;
 
 /// NAL unit type of an SPS (H.264 Table 7-1).
@@ -119,22 +111,7 @@ pub struct AvcHrdEntry {
 /// `vui_parameters()` (Annex E.1.1), every field.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AvcVui {
-    pub(crate) aspect_ratio_info_present_flag: bool,
-    pub(crate) aspect_ratio_idc: u8,
-    pub(crate) sar_width: u16,
-    pub(crate) sar_height: u16,
-    pub(crate) overscan_info_present_flag: bool,
-    pub(crate) overscan_appropriate_flag: bool,
-    pub(crate) video_signal_type_present_flag: bool,
-    pub(crate) video_format: u8,
-    pub(crate) video_full_range_flag: bool,
-    pub(crate) colour_description_present_flag: bool,
-    pub(crate) colour_primaries: u8,
-    pub(crate) transfer_characteristics: u8,
-    pub(crate) matrix_coefficients: u8,
-    pub(crate) chroma_loc_info_present_flag: bool,
-    pub(crate) chroma_sample_loc_type_top_field: u32,
-    pub(crate) chroma_sample_loc_type_bottom_field: u32,
+    pub(crate) picture: VuiPicture,
     pub(crate) timing_info_present_flag: bool,
     pub(crate) num_units_in_tick: u32,
     pub(crate) time_scale: u32,
@@ -280,10 +257,10 @@ impl AvcSequenceParameterSet {
         out.constraint_flags =
             r.read_bits(CONSTRAINT_SET_FLAGS_BITS, "constraint_set_flags")? as u8;
         out.level_idc = r.read_bits(LEVEL_IDC_BITS, "level_idc")? as u8;
-        out.seq_parameter_set_id = read_ue_u32(r, "seq_parameter_set_id")?;
+        out.seq_parameter_set_id = r.read_ue_u32("seq_parameter_set_id")?;
         out.high_profile = HIGH_PROFILES.contains(&out.profile_idc);
         if out.high_profile {
-            out.chroma_format_idc = read_ue_u32(r, "chroma_format_idc")?;
+            out.chroma_format_idc = r.read_ue_u32("chroma_format_idc")?;
             if out.chroma_format_idc > u32::from(CHROMA_FORMAT_IDC_MAX) {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "chroma_format_idc",
@@ -294,7 +271,7 @@ impl AvcSequenceParameterSet {
             if out.chroma_format_idc == u32::from(CHROMA_FORMAT_IDC_MAX) {
                 out.separate_colour_plane_flag = r.read_flag("separate_colour_plane_flag")?;
             }
-            out.bit_depth_luma_minus8 = read_ue_u32(r, "bit_depth_luma_minus8")?;
+            out.bit_depth_luma_minus8 = r.read_ue_u32("bit_depth_luma_minus8")?;
             if out.bit_depth_luma_minus8 > H264_BIT_DEPTH_MINUS8_MAX {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "bit_depth_luma_minus8",
@@ -302,7 +279,7 @@ impl AvcSequenceParameterSet {
                     "out of range 0..=6 (H.264 §7.4.2.1.1)",
                 )));
             }
-            out.bit_depth_chroma_minus8 = read_ue_u32(r, "bit_depth_chroma_minus8")?;
+            out.bit_depth_chroma_minus8 = r.read_ue_u32("bit_depth_chroma_minus8")?;
             if out.bit_depth_chroma_minus8 > H264_BIT_DEPTH_MINUS8_MAX {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "bit_depth_chroma_minus8",
@@ -335,18 +312,18 @@ impl AvcSequenceParameterSet {
         } else {
             out.chroma_format_idc = 1;
         }
-        out.log2_max_frame_num_minus4 = read_ue_u32(r, "log2_max_frame_num_minus4")?;
-        out.pic_order_cnt_type = read_ue_u32(r, "pic_order_cnt_type")?;
+        out.log2_max_frame_num_minus4 = r.read_ue_u32("log2_max_frame_num_minus4")?;
+        out.pic_order_cnt_type = r.read_ue_u32("pic_order_cnt_type")?;
         if out.pic_order_cnt_type == 0 {
             out.log2_max_pic_order_cnt_lsb_minus4 =
-                read_ue_u32(r, "log2_max_pic_order_cnt_lsb_minus4")?;
+                r.read_ue_u32("log2_max_pic_order_cnt_lsb_minus4")?;
         } else if out.pic_order_cnt_type == 1 {
             out.delta_pic_order_always_zero_flag =
                 r.read_flag("delta_pic_order_always_zero_flag")?;
             out.offset_for_non_ref_pic = r.read_se("offset_for_non_ref_pic")?;
             out.offset_for_top_to_bottom_field = r.read_se("offset_for_top_to_bottom_field")?;
             out.num_ref_frames_in_pic_order_cnt_cycle =
-                read_ue_u32(r, "num_ref_frames_in_pic_order_cnt_cycle")?;
+                r.read_ue_u32("num_ref_frames_in_pic_order_cnt_cycle")?;
             if out.num_ref_frames_in_pic_order_cnt_cycle > POC_CYCLE_MAX {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "num_ref_frames_in_pic_order_cnt_cycle",
@@ -359,11 +336,11 @@ impl AvcSequenceParameterSet {
                     .push(r.read_se("offset_for_ref_frame")?);
             }
         }
-        out.max_num_ref_frames = read_ue_u32(r, "max_num_ref_frames")?;
+        out.max_num_ref_frames = r.read_ue_u32("max_num_ref_frames")?;
         out.gaps_in_frame_num_value_allowed_flag =
             r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
-        out.pic_width_in_mbs_minus1 = read_ue_u32(r, "pic_width_in_mbs_minus1")?;
-        out.pic_height_in_map_units_minus1 = read_ue_u32(r, "pic_height_in_map_units_minus1")?;
+        out.pic_width_in_mbs_minus1 = r.read_ue_u32("pic_width_in_mbs_minus1")?;
+        out.pic_height_in_map_units_minus1 = r.read_ue_u32("pic_height_in_map_units_minus1")?;
         out.frame_mbs_only_flag = r.read_flag("frame_mbs_only_flag")?;
         if !out.frame_mbs_only_flag {
             out.mb_adaptive_frame_field_flag = r.read_flag("mb_adaptive_frame_field_flag")?;
@@ -372,10 +349,10 @@ impl AvcSequenceParameterSet {
         out.geometry_read = true;
         out.frame_cropping_flag = r.read_flag("frame_cropping_flag")?;
         if out.frame_cropping_flag {
-            out.frame_crop_left_offset = read_ue_u32(r, "frame_crop_left_offset")?;
-            out.frame_crop_right_offset = read_ue_u32(r, "frame_crop_right_offset")?;
-            out.frame_crop_top_offset = read_ue_u32(r, "frame_crop_top_offset")?;
-            out.frame_crop_bottom_offset = read_ue_u32(r, "frame_crop_bottom_offset")?;
+            out.frame_crop_left_offset = r.read_ue_u32("frame_crop_left_offset")?;
+            out.frame_crop_right_offset = r.read_ue_u32("frame_crop_right_offset")?;
+            out.frame_crop_top_offset = r.read_ue_u32("frame_crop_top_offset")?;
+            out.frame_crop_bottom_offset = r.read_ue_u32("frame_crop_bottom_offset")?;
         }
         if r.read_flag("vui_parameters_present_flag")? {
             if tolerant {
@@ -629,14 +606,7 @@ fn write_scaling_list(w: &mut RbspWriter, list: &AvcScalingList, size: usize) ->
 
 impl AvcHrd {
     fn parse_reader(r: &mut BitReader) -> Result<Self> {
-        let cpb_cnt_minus1 = read_ue_u32(r, "cpb_cnt_minus1")?;
-        if cpb_cnt_minus1 > HRD_CPB_CNT_MINUS1_MAX {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "cpb_cnt_minus1",
-                u64::from(cpb_cnt_minus1),
-                "out of range 0..=31 (H.264 §E.2.2)",
-            )));
-        }
+        let cpb_cnt_minus1 = r.read_cpb_cnt_minus1("cpb_cnt_minus1")?;
         let mut out = Self {
             cpb_cnt_minus1,
             bit_rate_scale: r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8,
@@ -645,8 +615,8 @@ impl AvcHrd {
         };
         for _ in 0..=out.cpb_cnt_minus1 {
             out.entries.push(AvcHrdEntry {
-                bit_rate_value_minus1: read_ue_u32(r, "bit_rate_value_minus1")?,
-                cpb_size_value_minus1: read_ue_u32(r, "cpb_size_value_minus1")?,
+                bit_rate_value_minus1: r.read_ue_u32("bit_rate_value_minus1")?,
+                cpb_size_value_minus1: r.read_ue_u32("cpb_size_value_minus1")?,
                 cbr_flag: r.read_flag("cbr_flag")?,
             });
         }
@@ -743,24 +713,10 @@ impl AvcVui {
             }
             Ok(())
         };
-        let aspect = (|| -> Result<bool> {
+        let aspect = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("aspect_ratio_info_present_flag")?;
-            let mut idc = 0u8;
-            let mut width = 0u16;
-            let mut height = 0u16;
-            if flag {
-                idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
-                if idc == EXTENDED_SAR_IDC {
-                    width = r.read_bits(SAR_WIDTH_BITS, "sar_width")? as u16;
-                    height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
-                }
-            }
-            out.aspect_ratio_info_present_flag = flag;
-            out.aspect_ratio_idc = idc;
-            out.sar_width = width;
-            out.sar_height = height;
-            Ok(true)
+            out.picture.aspect_ratio = read_aspect_ratio(r)?;
+            Ok(())
         })();
         if aspect.is_err() && tolerant {
             return Ok(());
@@ -768,14 +724,7 @@ impl AvcVui {
         aspect?;
         let overscan = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("overscan_info_present_flag")?;
-            let value = if flag {
-                r.read_flag("overscan_appropriate_flag")?
-            } else {
-                false
-            };
-            out.overscan_info_present_flag = flag;
-            out.overscan_appropriate_flag = value;
+            out.picture.overscan_appropriate = read_overscan(r)?;
             Ok(())
         })();
         if overscan.is_err() && tolerant {
@@ -784,32 +733,7 @@ impl AvcVui {
         overscan?;
         let video_signal = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("video_signal_type_present_flag")?;
-            let mut video_format = 0u8;
-            let mut full_range = false;
-            let mut colour_flag = false;
-            let mut primaries = 0u8;
-            let mut transfer = 0u8;
-            let mut matrix = 0u8;
-            if flag {
-                video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-                full_range = r.read_flag("video_full_range_flag")?;
-                colour_flag = r.read_flag("colour_description_present_flag")?;
-                if colour_flag {
-                    primaries = r.read_bits(COLOUR_PRIMARIES_BITS, "colour_primaries")? as u8;
-                    transfer = r
-                        .read_bits(TRANSFER_CHARACTERISTICS_BITS, "transfer_characteristics")?
-                        as u8;
-                    matrix = r.read_bits(MATRIX_COEFFICIENTS_BITS, "matrix_coefficients")? as u8;
-                }
-            }
-            out.video_signal_type_present_flag = flag;
-            out.video_format = video_format;
-            out.video_full_range_flag = full_range;
-            out.colour_description_present_flag = colour_flag;
-            out.colour_primaries = primaries;
-            out.transfer_characteristics = transfer;
-            out.matrix_coefficients = matrix;
+            out.picture.video_signal = read_video_signal(r)?;
             Ok(())
         })();
         if video_signal.is_err() && tolerant {
@@ -818,16 +742,7 @@ impl AvcVui {
         video_signal?;
         let chroma_loc = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("chroma_loc_info_present_flag")?;
-            let mut top = 0u32;
-            let mut bottom = 0u32;
-            if flag {
-                top = read_ue_u32(r, "chroma_sample_loc_type_top_field")?;
-                bottom = read_ue_u32(r, "chroma_sample_loc_type_bottom_field")?;
-            }
-            out.chroma_loc_info_present_flag = flag;
-            out.chroma_sample_loc_type_top_field = top;
-            out.chroma_sample_loc_type_bottom_field = bottom;
+            out.picture.chroma_sample_loc = read_chroma_sample_loc(r)?;
             Ok(())
         })();
         if chroma_loc.is_err() && tolerant {
@@ -904,12 +819,12 @@ impl AvcVui {
             let mut buffering = 0u32;
             if flag {
                 mv_over = r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
-                max_bytes = read_ue_u32(r, "max_bytes_per_pic_denom")?;
-                max_bits = read_ue_u32(r, "max_bits_per_mb_denom")?;
-                mv_h = read_ue_u32(r, "log2_max_mv_length_horizontal")?;
-                mv_v = read_ue_u32(r, "log2_max_mv_length_vertical")?;
-                reorder = read_ue_u32(r, "max_num_reorder_frames")?;
-                buffering = read_ue_u32(r, "max_dec_frame_buffering")?;
+                max_bytes = r.read_ue_u32("max_bytes_per_pic_denom")?;
+                max_bits = r.read_ue_u32("max_bits_per_mb_denom")?;
+                mv_h = r.read_ue_u32("log2_max_mv_length_horizontal")?;
+                mv_v = r.read_ue_u32("log2_max_mv_length_vertical")?;
+                reorder = r.read_ue_u32("max_num_reorder_frames")?;
+                buffering = r.read_ue_u32("max_dec_frame_buffering")?;
             }
             out.bitstream_restriction_flag = flag;
             out.motion_vectors_over_pic_boundaries_flag = mv_over;
@@ -929,67 +844,7 @@ impl AvcVui {
     }
 
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
-        w.flag(
-            self.aspect_ratio_info_present_flag,
-            "aspect_ratio_info_present_flag",
-        )?;
-        if self.aspect_ratio_info_present_flag {
-            w.byte(self.aspect_ratio_idc, "aspect_ratio_idc")?;
-            if self.aspect_ratio_idc == EXTENDED_SAR_IDC {
-                w.bits(
-                    u64::from(self.sar_width),
-                    SAR_WIDTH_BITS as u32,
-                    "sar_width",
-                )?;
-                w.bits(
-                    u64::from(self.sar_height),
-                    SAR_HEIGHT_BITS as u32,
-                    "sar_height",
-                )?;
-            }
-        }
-        w.flag(
-            self.overscan_info_present_flag,
-            "overscan_info_present_flag",
-        )?;
-        if self.overscan_info_present_flag {
-            w.flag(self.overscan_appropriate_flag, "overscan_appropriate_flag")?;
-        }
-        w.flag(
-            self.video_signal_type_present_flag,
-            "video_signal_type_present_flag",
-        )?;
-        if self.video_signal_type_present_flag {
-            w.bits(
-                u64::from(self.video_format),
-                VIDEO_FORMAT_BITS as u32,
-                "video_format",
-            )?;
-            w.flag(self.video_full_range_flag, "video_full_range_flag")?;
-            w.flag(
-                self.colour_description_present_flag,
-                "colour_description_present_flag",
-            )?;
-            if self.colour_description_present_flag {
-                w.byte(self.colour_primaries, "colour_primaries")?;
-                w.byte(self.transfer_characteristics, "transfer_characteristics")?;
-                w.byte(self.matrix_coefficients, "matrix_coefficients")?;
-            }
-        }
-        w.flag(
-            self.chroma_loc_info_present_flag,
-            "chroma_loc_info_present_flag",
-        )?;
-        if self.chroma_loc_info_present_flag {
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_top_field),
-                "chroma_sample_loc_type_top_field",
-            )?;
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_bottom_field),
-                "chroma_sample_loc_type_bottom_field",
-            )?;
-        }
+        self.picture.write(w)?;
         w.flag(self.timing_info_present_flag, "timing_info_present_flag")?;
         if self.timing_info_present_flag {
             w.bits(
@@ -1096,9 +951,6 @@ pub struct AvcPictureParameterSet {
     /// Whether the `more_rbsp_data()` extension block (8x8 transform and
     /// scaling lists) is present.
     pub(crate) has_extension: bool,
-    /// `slice_group_id` width in bits, from the SPS `chroma_format_idc` and
-    /// `num_slice_groups_minus1` (§7.4.2.2).
-    pub(crate) slice_group_id_bits: u8,
     pub(crate) trailing_zero_bytes: u8,
 }
 
@@ -1145,54 +997,53 @@ impl AvcPictureParameterSet {
     pub(crate) fn parse_reader(r: &mut BitReader, chroma_format_idc: u8) -> Result<Self> {
         let mut out = Self {
             nal_ref_idc: AVC_NAL_REF_IDC_DEFAULT,
-            pic_parameter_set_id: read_ue_u32(r, "pic_parameter_set_id")?,
-            seq_parameter_set_id: read_ue_u32(r, "seq_parameter_set_id")?,
+            pic_parameter_set_id: r.read_ue_u32("pic_parameter_set_id")?,
+            seq_parameter_set_id: r.read_ue_u32("seq_parameter_set_id")?,
             ..Self::default()
         };
         out.entropy_coding_mode_flag = r.read_flag("entropy_coding_mode_flag")?;
         out.bottom_field_pic_order_in_frame_present_flag =
             r.read_flag("bottom_field_pic_order_in_frame_present_flag")?;
-        out.num_slice_groups_minus1 = read_ue_u32(r, "num_slice_groups_minus1")?;
+        out.num_slice_groups_minus1 = r.read_ue_u32("num_slice_groups_minus1")?;
         if out.num_slice_groups_minus1 > 0 {
-            let map_type = read_ue_u32(r, "slice_group_map_type")?;
+            let map_type = r.read_ue_u32("slice_group_map_type")?;
             out.slice_group_map_type = Some(map_type);
             match map_type {
                 0 => {
                     for _ in 0..=out.num_slice_groups_minus1 {
                         out.run_length_minus1
-                            .push(read_ue_u32(r, "run_length_minus1[iGroup]")?);
+                            .push(r.read_ue_u32("run_length_minus1[iGroup]")?);
                     }
                 }
                 2 => {
                     for _ in 0..out.num_slice_groups_minus1 {
-                        out.top_left.push(read_ue_u32(r, "top_left[iGroup]")?);
+                        out.top_left.push(r.read_ue_u32("top_left[iGroup]")?);
                         out.bottom_right
-                            .push(read_ue_u32(r, "bottom_right[iGroup]")?);
+                            .push(r.read_ue_u32("bottom_right[iGroup]")?);
                     }
                 }
                 3..=5 => {
                     out.slice_group_change_direction_flag =
                         r.read_flag("slice_group_change_direction_flag")?;
                     out.slice_group_change_rate_minus1 =
-                        read_ue_u32(r, "slice_group_change_rate_minus1")?;
+                        r.read_ue_u32("slice_group_change_rate_minus1")?;
                 }
                 6 => {
                     out.pic_size_in_map_units_minus1 =
-                        read_ue_u32(r, "pic_size_in_map_units_minus1")?;
+                        r.read_ue_u32("pic_size_in_map_units_minus1")?;
                     let bits = ceil_log2(u64::from(out.num_slice_groups_minus1) + 1);
-                    out.slice_group_id_bits = bits;
                     for _ in 0..=out.pic_size_in_map_units_minus1 {
                         out.slice_group_id
-                            .push(r.read_bits(usize::from(bits), "slice_group_id")? as u32);
+                            .push(r.read_bits(bits, "slice_group_id")? as u32);
                     }
                 }
                 _ => {}
             }
         }
         out.num_ref_idx_l0_default_active_minus1 =
-            read_ue_u32(r, "num_ref_idx_l0_default_active_minus1")?;
+            r.read_ue_u32("num_ref_idx_l0_default_active_minus1")?;
         out.num_ref_idx_l1_default_active_minus1 =
-            read_ue_u32(r, "num_ref_idx_l1_default_active_minus1")?;
+            r.read_ue_u32("num_ref_idx_l1_default_active_minus1")?;
         out.weighted_pred_flag = r.read_flag("weighted_pred_flag")?;
         out.weighted_bipred_idc =
             r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")? as u8;
@@ -1307,7 +1158,7 @@ impl AvcPictureParameterSet {
                         u64::from(self.pic_size_in_map_units_minus1),
                         "pic_size_in_map_units_minus1",
                     )?;
-                    let bits = self.slice_group_id_bits;
+                    let bits = ceil_log2(u64::from(self.num_slice_groups_minus1) + 1);
                     if self.slice_group_id.len() != self.pic_size_in_map_units_minus1 as usize + 1 {
                         return Err(Error::InvalidValue(InvalidValue::new(
                             "slice_group_id",
@@ -1316,7 +1167,7 @@ impl AvcPictureParameterSet {
                         )));
                     }
                     for &id in &self.slice_group_id {
-                        w.dynamic_bits(u64::from(id), u32::from(bits), "slice_group_id")?;
+                        w.dynamic_bits(u64::from(id), bits as u32, "slice_group_id")?;
                     }
                 }
                 _ => {}
@@ -1410,20 +1261,6 @@ impl AvcPictureParameterSet {
 
 /// `Ceil(Log2(n))` for `n >= 1`: the bit width of `slice_group_id[i]`
 /// (§7.4.2.2).
-fn ceil_log2(n: u64) -> u8 {
-    if n <= 1 {
-        return 0;
-    }
-    let bits = u64::BITS - (n - 1).leading_zeros();
-    bits as u8
-}
-
-fn read_ue_u32(r: &mut BitReader, what: &'static str) -> Result<u32> {
-    let value = r.read_ue(what)?;
-    u32::try_from(value)
-        .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "out of the 32-bit range")))
-}
-
 impl AvcSequenceParameterSet {
     /// `profile_idc`.
     pub fn profile_idc(&self) -> u8 {

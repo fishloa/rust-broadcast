@@ -65,10 +65,10 @@ compare the table above with the in-tree versions below.
 | [`cc-data`](#cc-data) | Closed-caption cc_data() carriage: typed CEA-608/708 triplets, 608/708 split, optional decode. | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
 | [`dvb-subtitle`](#dvb-subtitle) | DVB bitmap subtitling segments (page/region/CLUT/object/DDS/disparity) and pixel-data sub-blocks. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | VBI data in DVB PES (VPS, WSS, closed captioning, teletext, monochrome samples) plus the EN 300 706 teletext page decode. | 0.10.1 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
-| [`ttml-subtitle`](#ttml-subtitle) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
+| [`ttml-subtitle`](#ttml-subtitle) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
 | [`broadcast-subtitle`](#broadcast-subtitle) | Timed subtitle events for a player: DVB bitmap and teletext subtitles as Show/Clear events. | 0.1.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-subtitle.svg)](https://crates.io/crates/broadcast-subtitle) | yes | 4 | on crates.io |
 | [`st291`](#st291) | SMPTE ST 291-1 ancillary (ANC) data packets over ST 2038 (TS/PES) and RFC 8331 / ST 2110-40 (RTP). | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
-| [`caption-convert`](#caption-convert) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
+| [`caption-convert`](#caption-convert) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
 | [`scte104`](#scte104) | SCTE 104 automation-to-compression messages: single/multiple operation messages and the DPI operations. | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
 | [`scte35-splice`](#scte35-splice) | SCTE 35 splice_info_section: every splice command and descriptor, segmentation tables, builders. | 9.2.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
 | [`timed-metadata`](#timed-metadata) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) | yes | 4 | on crates.io |
@@ -378,7 +378,7 @@ Parses TTML2 documents into typed structures and validates them, as a separate p
 
 - **Standards:** W3C TTML2 (REC 2018-11-08); W3C IMSC 1.1 (REC 2018-11-08)
 - **Cargo description:** TTML2 / IMSC 1.1 timed-text subtitle parser — W3C TTML2 + IMSC 1.1 profile validation.
-- **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
+- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`caption-convert`](#caption-convert)
 - **Links:** [README](../ttml-subtitle/README.md) · [CHANGELOG](../ttml-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/ttml-subtitle) · [docs.rs](https://docs.rs/ttml-subtitle)
@@ -411,7 +411,7 @@ Converts between caption formats using the decoders already in the workspace rat
 
 - **Standards:** W3C WebVTT (writer and parser); SRT (de facto); CTA-608-E; CTA-708-E; EN 300 706 V1.2.1 Teletext page composition (`teletext`); IMSC
 - **Cargo description:** Convert CEA-608/708, EBU Teletext and TTML/IMSC 1.1 Text captions to WebVTT and SRT, CEA-608/708, Teletext, WebVTT and SRT to IMSC 1.1 Text, and WebVTT <-> SRT. DVB bitmap subtitles and IMSC Image are documented gaps (see crate docs), never silently degraded.
-- **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
+- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`cc-data`](#cc-data), [`dvb-vbi`](#dvb-vbi), [`timed-metadata`](#timed-metadata), [`ttml-subtitle`](#ttml-subtitle)
 - **Used by (workspace):** [`media-plane`](#media-plane)
 - **Links:** [README](../caption-convert/README.md) · [CHANGELOG](../caption-convert/CHANGELOG.md) · [crates.io](https://crates.io/crates/caption-convert) · [docs.rs](https://docs.rs/caption-convert)
@@ -470,7 +470,7 @@ Parses and serializes the EBML element framing (Element IDs, Element Data Sizes 
 
 #### isobmff
 
-Parses and serializes the ISO BMFF box layer below `transmux`: `size`/`type` headers (64-bit `largesize`, `uuid` usertype), the size-driven `BoxIter` walker, `ftyp`/`styp`/`mdat`, the sample-table/timing boxes, the visual-extension and sample-group boxes, the movie-fragment boxes, the CENC boxes, the §8.8.7/§8.8.8 fragment sample-offset resolver, the DASH Event Message Box (`emsg`), typed `udta`/`meta` metadata and the QuickTime atoms a `.mov` carries. On top of it: a sans-IO `Reader` that asks for structure byte ranges and yields every track and one sample descriptor at a time (fragmented files included, seeking through `stss`/`sidx`/`mfra`), a sample plan that is the file's index, fragmented and progressive writers, blocking drivers, and a `BoxRegistry` a third party registers its own private box or sample entry with. A file read and rewritten through it comes back byte for byte. It knows box syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`.
+Parses and serializes the ISO BMFF box layer below `transmux`: `size`/`type` headers (64-bit `largesize`, `uuid` usertype), the size-driven `BoxIter` walker, `ftyp`/`styp`/`mdat`, the sample-table/timing boxes, the visual-extension and sample-group boxes, the movie-fragment boxes, the CENC boxes, the §8.8.7/§8.8.8 fragment sample-offset resolver, the DASH Event Message Box (`emsg`), typed `udta`/`meta` metadata and the QuickTime atoms a `.mov` carries. On top of it: a sans-IO `Reader` that asks for structure byte ranges and yields every track and one sample descriptor at a time (fragmented files included, seeking through `stss`/`sidx`/`mfra`), a sample plan that is the file's index, fragmented and progressive writers, blocking drivers, and a `BoxRegistry` a third party registers its own private box or sample entry with. A file read and rewritten through it comes back byte for byte. It knows box syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`. The box counts the docs quote come from `coverage::TYPED_BOXES`; box four-CCs live here and nowhere else in the workspace.
 
 - **Standards:** ISO/IEC 14496-12:2026, ISO/IEC 23001-7 (CENC boxes), ISO/IEC 23009-1 §5.10.3.3 (emsg), QuickTime File Format, 3GPP TS 26.244 (3GPP metadata atoms); DASH-IF IOP Part 10 V5.0.0
 - **Cargo description:** ISO/IEC 14496-12:2026 (ISO BMFF) box syntax — box/FullBox headers, sample tables, movie fragments, CENC, DASH emsg, still-image items, plus a sans-IO reader and writers. no_std.
@@ -617,7 +617,7 @@ Server-side publish session engine (`connect` -> `createStream` -> `publish`) an
 
 #### srt-runtime
 
-Sans-IO SRT: packet codecs, the HSv5 handshake state machines, an ARQ reliability engine, a TSBPD delivery scheduler, LiveCC pacing and FileCC congestion control, optional payload encryption (`crypto`) and an optional tokio UDP adapter (`tokio`). The core is `no_std`.
+Sans-IO SRT: packet codecs, the HSv5 handshake state machines, an ARQ reliability engine, a TSBPD delivery scheduler, LiveCC pacing and FileCC congestion control, optional payload encryption (`crypto`) and an optional tokio UDP adapter (`tokio`). The core is `no_std`; the UDP adapter binds through `broadcast_net::udp_bind`.
 
 - **Standards:** draft-sharabayko-srt-01
 - **Cargo description:** SRT (Secure Reliable Transport, draft-sharabayko-srt-01) packet codecs, sans-IO HSv5 handshakes, a one-connection link engine, ARQ, TSBPD, LiveCC/FileCC congestion control, optional payload crypto and an optional tokio UDP adapter; no_std core.
@@ -639,7 +639,7 @@ Parses and serializes the HBRMT payload header that carries uncompressed SDI ove
 
 #### rtsp-runtime
 
-Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The `v1` module puts the RTSP 1.0 client and server on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; `v2::Client` is on the same contract. Requires `std`.
+Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The `v1` module puts the RTSP 1.0 client and server on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The optional `tokio` (+ `tls`) feature adds a socket adapter. The `rtsp2` feature (on by default) adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; `v2::Client` is on the same contract. Requires `std`.
 
 - **Standards:** RFC 7826 (RTSP 2.0, feature `rtsp2`); RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth
 - **Cargo description:** Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter.

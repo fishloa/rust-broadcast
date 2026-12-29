@@ -241,53 +241,21 @@ fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
 // VideoSourceId — VSID field, §6.4
 // ---------------------------------------------------------------------------
 
-/// `VSID` — Video source ID / protection profile, 3 bits (§6.4).
-///
-/// Per ST 2022-7 (see `private/specs-verified/smpte/st2022/st2022-7-hitless.md`), this field's value is
-/// expected to be identical across ST 2022-7 datagram copies of the same
-/// content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum VideoSourceId {
-    /// `000` — primary stream.
-    Primary,
-    /// `001` — protect stream.
-    Protect,
-    /// `010`-`111` — reserved.
-    Reserved(u8),
-}
-
-impl VideoSourceId {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Primary => "primary stream",
-            Self::Protect => "protect stream",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0 => Self::Primary,
-            1 => Self::Protect,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::Primary => 0,
-            Self::Protect => 1,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `VSID` — Video source ID / protection profile, 3 bits (§6.4).
+    ///
+    /// Per ST 2022-7 (see `private/specs-verified/smpte/st2022/st2022-7-hitless.md`), this field's value is
+    /// expected to be identical across ST 2022-7 datagram copies of the same
+    /// content.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum VideoSourceId: u8 = from_bits / to_bits {
+        0b000 => Primary "primary stream",
+        0b001 => Protect "protect stream",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(VideoSourceId, Reserved);
 
 // ---------------------------------------------------------------------------
 // TimestampRef — R field, §6.4
@@ -443,71 +411,23 @@ broadcast_core::impl_spec_display!(FecUsage, Reserved);
 // ClockFrequency — CF field, §6.4
 // ---------------------------------------------------------------------------
 
-/// `CF` — Clock Frequency, 4 bits (§6.4). Non-[`ClockFrequency::NoTimestamp`]
-/// requires the sender to include the 32-bit Video Timestamp row;
-/// [`ClockFrequency::NoTimestamp`] requires the sender to omit it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum ClockFrequency {
-    /// `0000` — no timestamp.
-    NoTimestamp,
-    /// `0001` — 27 MHz.
-    Mhz27,
-    /// `0010` — 148.5 MHz.
-    Mhz148_5,
-    /// `0011` — 148.5/1.001 MHz.
-    Mhz148_5Div1001,
-    /// `0100` — 297 MHz.
-    Mhz297,
-    /// `0101` — 297/1.001 MHz.
-    Mhz297Div1001,
-    /// `0110`-`1111` — reserved.
-    Reserved(u8),
-}
-
-impl ClockFrequency {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::NoTimestamp => "no timestamp",
-            Self::Mhz27 => "27 MHz",
-            Self::Mhz148_5 => "148.5 MHz",
-            Self::Mhz148_5Div1001 => "148.5/1.001 MHz",
-            Self::Mhz297 => "297 MHz",
-            Self::Mhz297Div1001 => "297/1.001 MHz",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0 => Self::NoTimestamp,
-            1 => Self::Mhz27,
-            2 => Self::Mhz148_5,
-            3 => Self::Mhz148_5Div1001,
-            4 => Self::Mhz297,
-            5 => Self::Mhz297Div1001,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::NoTimestamp => 0,
-            Self::Mhz27 => 1,
-            Self::Mhz148_5 => 2,
-            Self::Mhz148_5Div1001 => 3,
-            Self::Mhz297 => 4,
-            Self::Mhz297Div1001 => 5,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `CF` — Clock Frequency, 4 bits (§6.4). Non-[`ClockFrequency::NoTimestamp`]
+    /// requires the sender to include the 32-bit Video Timestamp row;
+    /// [`ClockFrequency::NoTimestamp`] requires the sender to omit it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum ClockFrequency: u8 = from_bits / to_bits {
+        0b0000 => NoTimestamp "no timestamp",
+        0b0001 => Mhz27 "27 MHz",
+        0b0010 => Mhz148_5 "148.5 MHz",
+        0b0011 => Mhz148_5Div1001 "148.5/1.001 MHz",
+        0b0100 => Mhz297 "297 MHz",
+        0b0101 => Mhz297Div1001 "297/1.001 MHz",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(ClockFrequency, Reserved);
 
 // ---------------------------------------------------------------------------
 // VideoTimestamp — the Video Timestamp row, §6.4
@@ -554,334 +474,113 @@ impl core::fmt::Display for VideoTimestamp {
 // MapStructure — MAP field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-/// `MAP` — top-level structure of the data stream, 4 bits (§6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum MapStructure {
-    /// `0x00` — Direct sample structure per SMPTE ST 292-1 / SMPTE ST 425-1
-    /// Level A, etc.
-    Direct,
-    /// `0x01` — SMPTE ST 425-1 Level B-DL mapping of ST 372 Dual-Link.
-    LevelBDl,
-    /// `0x02` — SMPTE ST 425-1 Level B-DS mapping of two ST 292-1 streams.
-    LevelBDs,
-    /// `0x03`-`0x0F` — reserved.
-    Reserved(u8),
-}
-
-impl MapStructure {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Direct => "direct sample structure",
-            Self::LevelBDl => "ST 425-1 Level B-DL mapping of ST 372 Dual-Link",
-            Self::LevelBDs => "ST 425-1 Level B-DS mapping of two ST 292-1 streams",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0 => Self::Direct,
-            1 => Self::LevelBDl,
-            2 => Self::LevelBDs,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::Direct => 0,
-            Self::LevelBDl => 1,
-            Self::LevelBDs => 2,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `MAP` — top-level structure of the data stream, 4 bits (§6.4).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum MapStructure: u8 = from_bits / to_bits {
+        /// Direct sample structure per SMPTE ST 292-1 / SMPTE ST 425-1
+        /// Level A, etc.
+        0x00 => Direct "direct sample structure",
+        /// SMPTE ST 425-1 Level B-DL mapping of ST 372 Dual-Link.
+        0x01 => LevelBDl "ST 425-1 Level B-DL mapping of ST 372 Dual-Link",
+        /// SMPTE ST 425-1 Level B-DS mapping of two ST 292-1 streams.
+        0x02 => LevelBDs "ST 425-1 Level B-DS mapping of two ST 292-1 streams",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(MapStructure, Reserved);
 
 // ---------------------------------------------------------------------------
 // FrameStructure — FRAME field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-/// `FRAME` — luminance active pixel structure, 8 bits (§6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum FrameStructure {
-    /// `0x00` — unknown/unspecified frame structure.
-    Unspecified,
-    /// `0x10` — 720x486/525, interlace sampling, interlace transport.
-    Sd525i,
-    /// `0x11` — 720x576/625, interlace sampling, interlace transport.
-    Sd625i,
-    /// `0x20` — 1920x1080/1125, interlace sampling, interlace transport.
-    Hd1080i,
-    /// `0x21` — 1920x1080/1125, progressive sampling, progressive transport.
-    Hd1080p,
-    /// `0x22` — 1920x1080/1125, progressive sampling, interlace
-    /// (segmented-frame) transport.
-    Hd1080psf,
-    /// `0x23` — 2048x1080/1125, progressive sampling, progressive transport.
-    Hd2048x1080p,
-    /// `0x24` — 2048x1080/1125, progressive sampling, interlace
-    /// (segmented-frame) transport.
-    Hd2048x1080psf,
-    /// `0x30` — 1280x720/750, progressive sampling, progressive transport.
-    Hd720p,
-    /// Any other code point (§6.4: `0x01`-`0x0F`, `0x12`-`0x1F`,
-    /// `0x25`-`0x2F`, `0x31`-`0xFF` are reserved).
-    Reserved(u8),
-}
-
-impl FrameStructure {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "unknown/unspecified frame structure",
-            Self::Sd525i => "720x486/525 interlace",
-            Self::Sd625i => "720x576/625 interlace",
-            Self::Hd1080i => "1920x1080/1125 interlace",
-            Self::Hd1080p => "1920x1080/1125 progressive",
-            Self::Hd1080psf => "1920x1080/1125 progressive segmented frame",
-            Self::Hd2048x1080p => "2048x1080/1125 progressive",
-            Self::Hd2048x1080psf => "2048x1080/1125 progressive segmented frame",
-            Self::Hd720p => "1280x720/750 progressive",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0x00 => Self::Unspecified,
-            0x10 => Self::Sd525i,
-            0x11 => Self::Sd625i,
-            0x20 => Self::Hd1080i,
-            0x21 => Self::Hd1080p,
-            0x22 => Self::Hd1080psf,
-            0x23 => Self::Hd2048x1080p,
-            0x24 => Self::Hd2048x1080psf,
-            0x30 => Self::Hd720p,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::Unspecified => 0x00,
-            Self::Sd525i => 0x10,
-            Self::Sd625i => 0x11,
-            Self::Hd1080i => 0x20,
-            Self::Hd1080p => 0x21,
-            Self::Hd1080psf => 0x22,
-            Self::Hd2048x1080p => 0x23,
-            Self::Hd2048x1080psf => 0x24,
-            Self::Hd720p => 0x30,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `FRAME` — luminance active pixel structure, 8 bits (§6.4).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum FrameStructure: u8 = from_bits / to_bits {
+        0x00 => Unspecified "unknown/unspecified frame structure",
+        /// 720x486/525, interlace sampling, interlace transport.
+        0x10 => Sd525i "720x486/525 interlace",
+        /// 720x576/625, interlace sampling, interlace transport.
+        0x11 => Sd625i "720x576/625 interlace",
+        /// 1920x1080/1125, interlace sampling, interlace transport.
+        0x20 => Hd1080i "1920x1080/1125 interlace",
+        /// 1920x1080/1125, progressive sampling, progressive transport.
+        0x21 => Hd1080p "1920x1080/1125 progressive",
+        /// 1920x1080/1125, progressive sampling, interlace
+        /// (segmented-frame) transport.
+        0x22 => Hd1080psf "1920x1080/1125 progressive segmented frame",
+        /// 2048x1080/1125, progressive sampling, progressive transport.
+        0x23 => Hd2048x1080p "2048x1080/1125 progressive",
+        /// 2048x1080/1125, progressive sampling, interlace
+        /// (segmented-frame) transport.
+        0x24 => Hd2048x1080psf "2048x1080/1125 progressive segmented frame",
+        /// 1280x720/750, progressive sampling, progressive transport.
+        0x30 => Hd720p "1280x720/750 progressive",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(FrameStructure, Reserved);
 
 // ---------------------------------------------------------------------------
 // FrameRate — FRATE field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-/// `FRATE` — frame rate of the payload, 8 bits (§6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum FrameRate {
-    /// `0x00` — unknown/unspecified frame rate, 2.970 GHz signal.
-    UnspecifiedAt2970Ghz,
-    /// `0x01` — unknown/unspecified frame rate, 2.970/1.001 GHz signal.
-    UnspecifiedAt2970Div1001Ghz,
-    /// `0x02` — unknown/unspecified frame rate, 1.485 GHz signal.
-    UnspecifiedAt1485Ghz,
-    /// `0x03` — unknown/unspecified frame rate, 1.485/1.001 GHz signal.
-    UnspecifiedAt1485Div1001Ghz,
-    /// `0x04` — unknown/unspecified frame rate, 0.270 GHz signal.
-    UnspecifiedAt0270Ghz,
-    /// `0x10` — 60 Hz.
-    Hz60,
-    /// `0x11` — 60/1.001 Hz.
-    Hz60Div1001,
-    /// `0x12` — 50 Hz.
-    Hz50,
-    /// `0x14` — 48 Hz.
-    Hz48,
-    /// `0x15` — 48/1.001 Hz.
-    Hz48Div1001,
-    /// `0x16` — 30 Hz.
-    Hz30,
-    /// `0x17` — 30/1.001 Hz.
-    Hz30Div1001,
-    /// `0x18` — 25 Hz.
-    Hz25,
-    /// `0x1A` — 24 Hz.
-    Hz24,
-    /// `0x1B` — 24/1.001 Hz.
-    Hz24Div1001,
-    /// Any other code point (§6.4: `0x05`-`0x0F`, `0x13`, `0x19`,
-    /// `0x1C`-`0xFF` are reserved).
-    Reserved(u8),
-}
-
-impl FrameRate {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::UnspecifiedAt2970Ghz => "unspecified frame rate, 2.970 GHz signal",
-            Self::UnspecifiedAt2970Div1001Ghz => "unspecified frame rate, 2.970/1.001 GHz signal",
-            Self::UnspecifiedAt1485Ghz => "unspecified frame rate, 1.485 GHz signal",
-            Self::UnspecifiedAt1485Div1001Ghz => "unspecified frame rate, 1.485/1.001 GHz signal",
-            Self::UnspecifiedAt0270Ghz => "unspecified frame rate, 0.270 GHz signal",
-            Self::Hz60 => "60 Hz",
-            Self::Hz60Div1001 => "60/1.001 Hz",
-            Self::Hz50 => "50 Hz",
-            Self::Hz48 => "48 Hz",
-            Self::Hz48Div1001 => "48/1.001 Hz",
-            Self::Hz30 => "30 Hz",
-            Self::Hz30Div1001 => "30/1.001 Hz",
-            Self::Hz25 => "25 Hz",
-            Self::Hz24 => "24 Hz",
-            Self::Hz24Div1001 => "24/1.001 Hz",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0x00 => Self::UnspecifiedAt2970Ghz,
-            0x01 => Self::UnspecifiedAt2970Div1001Ghz,
-            0x02 => Self::UnspecifiedAt1485Ghz,
-            0x03 => Self::UnspecifiedAt1485Div1001Ghz,
-            0x04 => Self::UnspecifiedAt0270Ghz,
-            0x10 => Self::Hz60,
-            0x11 => Self::Hz60Div1001,
-            0x12 => Self::Hz50,
-            0x14 => Self::Hz48,
-            0x15 => Self::Hz48Div1001,
-            0x16 => Self::Hz30,
-            0x17 => Self::Hz30Div1001,
-            0x18 => Self::Hz25,
-            0x1A => Self::Hz24,
-            0x1B => Self::Hz24Div1001,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::UnspecifiedAt2970Ghz => 0x00,
-            Self::UnspecifiedAt2970Div1001Ghz => 0x01,
-            Self::UnspecifiedAt1485Ghz => 0x02,
-            Self::UnspecifiedAt1485Div1001Ghz => 0x03,
-            Self::UnspecifiedAt0270Ghz => 0x04,
-            Self::Hz60 => 0x10,
-            Self::Hz60Div1001 => 0x11,
-            Self::Hz50 => 0x12,
-            Self::Hz48 => 0x14,
-            Self::Hz48Div1001 => 0x15,
-            Self::Hz30 => 0x16,
-            Self::Hz30Div1001 => 0x17,
-            Self::Hz25 => 0x18,
-            Self::Hz24 => 0x1A,
-            Self::Hz24Div1001 => 0x1B,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `FRATE` — frame rate of the payload, 8 bits (§6.4).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum FrameRate: u8 = from_bits / to_bits {
+        /// unknown/unspecified frame rate, 2.970 GHz signal.
+        0x00 => UnspecifiedAt2970Ghz "unspecified frame rate, 2.970 GHz signal",
+        /// unknown/unspecified frame rate, 2.970/1.001 GHz signal.
+        0x01 => UnspecifiedAt2970Div1001Ghz "unspecified frame rate, 2.970/1.001 GHz signal",
+        /// unknown/unspecified frame rate, 1.485 GHz signal.
+        0x02 => UnspecifiedAt1485Ghz "unspecified frame rate, 1.485 GHz signal",
+        /// unknown/unspecified frame rate, 1.485/1.001 GHz signal.
+        0x03 => UnspecifiedAt1485Div1001Ghz "unspecified frame rate, 1.485/1.001 GHz signal",
+        /// unknown/unspecified frame rate, 0.270 GHz signal.
+        0x04 => UnspecifiedAt0270Ghz "unspecified frame rate, 0.270 GHz signal",
+        0x10 => Hz60 "60 Hz",
+        0x11 => Hz60Div1001 "60/1.001 Hz",
+        0x12 => Hz50 "50 Hz",
+        0x14 => Hz48 "48 Hz",
+        0x15 => Hz48Div1001 "48/1.001 Hz",
+        0x16 => Hz30 "30 Hz",
+        0x17 => Hz30Div1001 "30/1.001 Hz",
+        0x18 => Hz25 "25 Hz",
+        0x1A => Hz24 "24 Hz",
+        0x1B => Hz24Div1001 "24/1.001 Hz",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(FrameRate, Reserved);
 
 // ---------------------------------------------------------------------------
 // SampleStructure — SAMPLE field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-/// `SAMPLE` — component pixel sampling structure and bit depth, 4 bits
-/// (§6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum SampleStructure {
-    /// `0x00` — unknown/unspecified.
-    Unspecified,
-    /// `0x01` — 4:2:2, 10 bits.
-    Yuv422At10Bit,
-    /// `0x02` — 4:4:4, 10 bits.
-    Yuv444At10Bit,
-    /// `0x03` — 4:4:4:4, 10 bits.
-    Yuv4444At10Bit,
-    /// `0x05` — 4:2:2, 12 bits.
-    Yuv422At12Bit,
-    /// `0x06` — 4:4:4, 12 bits.
-    Yuv444At12Bit,
-    /// `0x07` — 4:4:4:4, 12 bits.
-    Yuv4444At12Bit,
-    /// `0x08` — 4:2:2:4, 12 bits.
-    Yuv4224At12Bit,
-    /// Any other code point (§6.4: `0x04`, `0x09`-`0x0F` are reserved).
-    Reserved(u8),
-}
-
-impl SampleStructure {
-    /// The spec token for this value ("reserved" for the reserved code
-    /// points) — see the workspace's #204 label convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::Yuv422At10Bit => "4:2:2, 10 bits",
-            Self::Yuv444At10Bit => "4:4:4, 10 bits",
-            Self::Yuv4444At10Bit => "4:4:4:4, 10 bits",
-            Self::Yuv422At12Bit => "4:2:2, 12 bits",
-            Self::Yuv444At12Bit => "4:4:4, 12 bits",
-            Self::Yuv4444At12Bit => "4:4:4:4, 12 bits",
-            Self::Yuv4224At12Bit => "4:2:2:4, 12 bits",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0x00 => Self::Unspecified,
-            0x01 => Self::Yuv422At10Bit,
-            0x02 => Self::Yuv444At10Bit,
-            0x03 => Self::Yuv4444At10Bit,
-            0x05 => Self::Yuv422At12Bit,
-            0x06 => Self::Yuv444At12Bit,
-            0x07 => Self::Yuv4444At12Bit,
-            0x08 => Self::Yuv4224At12Bit,
-            other => Self::Reserved(other),
-        }
-    }
-
-    fn to_bits(self) -> u8 {
-        match self {
-            Self::Unspecified => 0x00,
-            Self::Yuv422At10Bit => 0x01,
-            Self::Yuv444At10Bit => 0x02,
-            Self::Yuv4444At10Bit => 0x03,
-            Self::Yuv422At12Bit => 0x05,
-            Self::Yuv444At12Bit => 0x06,
-            Self::Yuv4444At12Bit => 0x07,
-            Self::Yuv4224At12Bit => 0x08,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// `SAMPLE` — component pixel sampling structure and bit depth, 4 bits
+    /// (§6.4).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum SampleStructure: u8 = from_bits / to_bits {
+        /// unknown/unspecified.
+        0x00 => Unspecified "unspecified",
+        0x01 => Yuv422At10Bit "4:2:2, 10 bits",
+        0x02 => Yuv444At10Bit "4:4:4, 10 bits",
+        0x03 => Yuv4444At10Bit "4:4:4:4, 10 bits",
+        0x05 => Yuv422At12Bit "4:2:2, 12 bits",
+        0x06 => Yuv444At12Bit "4:4:4, 12 bits",
+        0x07 => Yuv4444At12Bit "4:4:4:4, 12 bits",
+        0x08 => Yuv4224At12Bit "4:2:2:4, 12 bits",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(SampleStructure, Reserved);
 
 // ---------------------------------------------------------------------------
 // VideoSourceFormat — MAP/FRAME/FRATE/SAMPLE/FMT-RESERVE row, §6.4

@@ -120,7 +120,10 @@ const INPUT: Shape = Shape::Tagged {
     variants: &[
         (
             "rtsp",
-            &[&[secret("url"), key("auth", INPUT_AUTH)], TLS_CLIENT],
+            &[
+                &[secret("url"), key("auth", INPUT_AUTH), leaf("rtsp_version")],
+                TLS_CLIENT,
+            ],
         ),
         (
             "rtp",
@@ -405,7 +408,36 @@ pub(super) fn read_config(bytes: &[u8]) -> Result<super::Config, String> {
     let json: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     missing_feature(&json)?;
     CONFIG.check(&json, Place::ROOT)?;
+    named_values(&json)?;
     serde_json::from_slice(bytes).map_err(|e| without_value(&e.to_string()))
+}
+
+/// Refuses a value of a key whose values have names, naming the key and the values it takes.
+/// serde's own message names only the values, at a byte offset.
+fn named_values(json: &Value) -> Result<(), String> {
+    let Some(routes) = json.get("routes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for (index, route) in routes.iter().enumerate() {
+        let Some(value) = route
+            .get("input")
+            .and_then(|input| input.get("rtsp_version"))
+        else {
+            continue;
+        };
+        if value.is_null()
+            || value
+                .as_str()
+                .is_some_and(|v| super::RtspInputVersion::NAMES.contains(&v))
+        {
+            continue;
+        }
+        let takes = listed(super::RtspInputVersion::NAMES.iter().copied());
+        return Err(format!(
+            "`routes[{index}].input.rtsp_version` must be one of {takes}"
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a route this build has no code for, naming the Cargo feature that

@@ -1,4 +1,5 @@
 use super::TsHttpClient;
+use crate::LossCause;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
 use broadcast_core::stage::Instant;
@@ -129,7 +130,12 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
     );
     assert!(matches!(
         events(&mut c).as_slice(),
-        [Event::Reconnecting { attempt: 1 }]
+        [
+            Event::ConnectionLost {
+                cause: LossCause::NoMedia
+            },
+            Event::Reconnecting { attempt: 1 }
+        ]
     ));
     assert_eq!(c.next_deadline(), Some(Instant::from_millis(17_000)));
     c.on_deadline(ts(17_000));

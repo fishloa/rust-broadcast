@@ -90,11 +90,11 @@ use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, Path as AxumPath, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use broadcast_auth::{AuthResult, Verifier};
+use broadcast_auth::Verifier;
 use tokio::sync::watch;
 use tower::Service;
 
@@ -1128,6 +1128,10 @@ pub struct RouteStatus {
     /// ([`crate::route::RouteHandle::ts_idr_status`]); `null` while the output
     /// is IDR-aligned.
     pub ts_hls_idr: Option<&'static str>,
+    /// The RTSP version an `rtsp` input last chose for its connection, why, and whether it is
+    /// a downgrade ([`crate::route::RouteHandle::rtsp_version`]); `null` for other inputs and
+    /// before the first connection chose.
+    pub rtsp_version: Option<RtspVersionReport>,
     /// Unix timestamp (**nanoseconds**) this route's [`RouteHandle`] was
     /// constructed — [`crate::route::RouteHandle::created_at`]. The proof
     /// that `RouteRegistry::reload` left an *unchanged* route's serving
@@ -1146,6 +1150,28 @@ pub struct RouteStatus {
     pub push_outputs: Vec<crate::push::status::PushOutputReport>,
 }
 
+/// The RTSP version an `rtsp` input chose, in [`RouteStatus`].
+#[derive(Debug, serde::Serialize)]
+#[non_exhaustive]
+pub struct RtspVersionReport {
+    /// `"RTSP/1.0"` or `"RTSP/2.0"`.
+    pub version: &'static str,
+    /// Why the connection plays in it.
+    pub reason: &'static str,
+    /// Whether the input preferred RTSP 2.0 and the connection plays in 1.0.
+    pub downgrade: bool,
+}
+
+impl From<crate::route::RtspVersionStatus> for RtspVersionReport {
+    fn from(status: crate::route::RtspVersionStatus) -> Self {
+        Self {
+            version: status.version,
+            reason: status.reason,
+            downgrade: status.downgrade,
+        }
+    }
+}
+
 impl RouteStatus {
     fn from_runtime(rt: &RouteRuntime) -> Self {
         RouteStatus {
@@ -1155,6 +1181,7 @@ impl RouteStatus {
             health: rt.store.health().name().to_string(),
             output_error: rt.store.output_error(),
             ts_hls_idr: rt.store.ts_idr_status().map(|status| status.name()),
+            rtsp_version: rt.store.rtsp_version().map(RtspVersionReport::from),
             created_at_unix_nanos: rt
                 .store
                 .created_at()
@@ -1344,38 +1371,9 @@ async fn admin_auth_gate(
     req: Request,
     next: Next,
 ) -> Response {
-    let method = req.method().as_str().to_string();
-    let uri = req
-        .uri()
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| req.uri().path().to_string());
-    let headers: Vec<(&str, &str)> = req
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.to_str().unwrap_or_default()))
-        .collect();
-    let peer_addr = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0);
-    let mut ctx = broadcast_auth::RequestContext::new(&method, &uri).with_headers(&headers);
-    if let Some(peer_addr) = peer_addr {
-        ctx = ctx.with_peer_addr(peer_addr);
-    }
-    match verifier.verify(&ctx) {
-        AuthResult::Ok => next.run(req).await,
-        AuthResult::BadRequest => StatusCode::BAD_REQUEST.into_response(),
-        _ => {
-            let mut resp = StatusCode::UNAUTHORIZED.into_response();
-            // `challenge_for` (not `challenge`): an expired nonce must be
-            // answered with its own fresh nonce carrying `stale=true` (RFC
-            // 7616 §3.3) — see `super::output_auth_gate`'s identical call.
-            if let Ok(value) = HeaderValue::from_str(&verifier.challenge_for(&ctx)) {
-                resp.headers_mut().insert(header::WWW_AUTHENTICATE, value);
-            }
-            resp
-        }
+    match super::verify_request(&verifier, &req) {
+        None => next.run(req).await,
+        Some(refusal) => refusal,
     }
 }
 
@@ -1800,6 +1798,238 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "whip", feature = "whep"))]
+    mod auth_table {
+        use super::*;
+        use axum::http::header;
+        use broadcast_auth::{Credentials, RequestContext, respond};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tower::ServiceExt;
+
+        type Build = fn(Option<Arc<Verifier>>) -> Router;
+
+        struct Surface {
+            name: &'static str,
+            method: &'static str,
+            path: &'static str,
+            build: Build,
+            optional_verifier: bool,
+        }
+
+        fn media(verifier: Option<Arc<Verifier>>) -> Router {
+            let store = Arc::new(RouteHandle::new(RouteConfig::default()));
+            let outputs: Vec<Arc<dyn Output>> =
+                vec![Arc::new(crate::output::hls::HlsOutput::low_latency(
+                    crate::output::hls::DEFAULT_PLAYLIST_NAME,
+                ))];
+            let mut state = AppState::new(HashMap::from([("cam1".to_string(), (store, outputs))]));
+            if let Some(verifier) = verifier {
+                state = state.with_output_auth(verifier);
+            }
+            crate::origin::router(Arc::new(state))
+        }
+
+        fn admin(verifier: Option<Arc<Verifier>>) -> Router {
+            let registry = RouteRegistry::new(ctx_for_tests(), None);
+            admin_router(registry, verifier.expect("admin always has a verifier"))
+        }
+
+        fn whep(verifier: Option<Arc<Verifier>>) -> Router {
+            crate::output::whep::whep_router_for_test(verifier, 8)
+        }
+
+        const SURFACES: [Surface; 3] = [
+            Surface {
+                name: "media",
+                method: "GET",
+                path: "/cam1/master.m3u8",
+                build: media,
+                optional_verifier: true,
+            },
+            Surface {
+                name: "admin",
+                method: "GET",
+                path: "/admin/routes",
+                build: admin,
+                optional_verifier: false,
+            },
+            Surface {
+                name: "whep",
+                method: "POST",
+                path: "/whep",
+                build: whep,
+                optional_verifier: true,
+            },
+        ];
+
+        fn basic() -> Arc<Verifier> {
+            Arc::new(
+                Verifier::new(
+                    Credentials::Basic {
+                        username: "admin".into(),
+                        password: "hunter2".into(),
+                    },
+                    crate::origin::OUTPUT_AUTH_REALM,
+                )
+                .expect("OS random source"),
+            )
+        }
+
+        fn digest(now: &Arc<AtomicU64>) -> Arc<Verifier> {
+            let clock = Arc::clone(now);
+            Arc::new(
+                Verifier::digest(
+                    "admin",
+                    "hunter2",
+                    crate::origin::OUTPUT_AUTH_REALM,
+                    crate::config::DEFAULT_DIGEST_LIMITS,
+                    move || {
+                        jiff::Timestamp::from_second(
+                            i64::try_from(clock.load(Ordering::SeqCst)).unwrap(),
+                        )
+                        .unwrap()
+                    },
+                )
+                .expect("OS random source"),
+            )
+        }
+
+        async fn probe(
+            router: Router,
+            method: &str,
+            path: &str,
+            authorization: Option<&str>,
+        ) -> String {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(authorization) = authorization {
+                request = request.header(header::AUTHORIZATION, authorization);
+            }
+            let response = router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let challenge = response
+                .headers()
+                .get(header::WWW_AUTHENTICATE)
+                .map(|value| {
+                    let value = value.to_str().unwrap();
+                    let scheme = value.split(' ').next().unwrap();
+                    let stale = if value.ends_with(", stale=true") {
+                        " stale"
+                    } else {
+                        ""
+                    };
+                    format!(" {scheme}{stale}")
+                })
+                .unwrap_or_default();
+            format!("{}{challenge}", response.status().as_u16())
+        }
+
+        fn digest_answer(verifier: &Verifier, method: &str, path: &str) -> String {
+            respond(
+                &verifier.challenge(),
+                &RequestContext::new(method, path),
+                Credentials::new("admin", "hunter2"),
+            )
+            .unwrap()
+        }
+
+        #[tokio::test]
+        async fn every_gate_answers_each_request_the_same_way() {
+            let basic_answer = |password: &str, method: &str, path: &str| {
+                respond(
+                    &basic().challenge(),
+                    &RequestContext::new(method, path),
+                    Credentials::new("admin", password),
+                )
+                .unwrap()
+            };
+            let mut seen = Vec::new();
+            for surface in SURFACES {
+                let build = surface.build;
+                let (method, path) = (surface.method, surface.path);
+                let basic = basic();
+                let mut record = |case: &str, outcome: String| {
+                    seen.push(format!("{}/{case}: {outcome}", surface.name));
+                };
+                record(
+                    "none",
+                    probe(build(Some(basic.clone())), method, path, None).await,
+                );
+                record(
+                    "wrong",
+                    probe(
+                        build(Some(basic.clone())),
+                        method,
+                        path,
+                        Some(&basic_answer("wrong", method, path)),
+                    )
+                    .await,
+                );
+                record(
+                    "right",
+                    probe(
+                        build(Some(basic.clone())),
+                        method,
+                        path,
+                        Some(&basic_answer("hunter2", method, path)),
+                    )
+                    .await,
+                );
+                record(
+                    "options",
+                    probe(build(Some(basic.clone())), "OPTIONS", path, None).await,
+                );
+                let now = Arc::new(AtomicU64::new(1_800_000_000));
+                let digest = digest(&now);
+                let answer = digest_answer(&digest, method, path);
+                record(
+                    "digest",
+                    probe(build(Some(digest.clone())), method, path, Some(&answer)).await,
+                );
+                now.fetch_add(
+                    crate::config::DEFAULT_DIGEST_LIMITS
+                        .nonce_lifetime
+                        .as_secs()
+                        + 1,
+                    Ordering::SeqCst,
+                );
+                record(
+                    "stale",
+                    probe(build(Some(digest)), method, path, Some(&answer)).await,
+                );
+                if surface.optional_verifier {
+                    record("no-verifier", probe(build(None), method, path, None).await);
+                }
+            }
+            let expected: Vec<String> = EXPECTED.iter().map(|line| line.to_string()).collect();
+            assert_eq!(seen, expected, "{seen:#?}");
+        }
+
+        const EXPECTED: [&str; 20] = [
+            "media/none: 401 Basic",
+            "media/wrong: 401 Basic",
+            "media/right: 503",
+            "media/options: 204",
+            "media/digest: 503",
+            "media/stale: 401 Digest stale",
+            "media/no-verifier: 503",
+            "admin/none: 401 Basic",
+            "admin/wrong: 401 Basic",
+            "admin/right: 200",
+            "admin/options: 401 Basic",
+            "admin/digest: 200",
+            "admin/stale: 401 Digest stale",
+            "whep/none: 401 Basic",
+            "whep/wrong: 401 Basic",
+            "whep/right: 400",
+            "whep/options: 204",
+            "whep/digest: 400",
+            "whep/stale: 401 Digest stale",
+            "whep/no-verifier: 400",
+        ];
+    }
+
     fn floors(entries: &[(u16, u32)]) -> crate::dvr::ArchiveFloors {
         entries
             .iter()
@@ -1820,6 +2050,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: url.to_string(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: vec![OutputKind::LlHls],
@@ -2728,6 +2959,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://host/a".to_string(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: Vec::new(),

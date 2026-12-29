@@ -12,47 +12,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
-/// When `err` is a refusal of the peer's DTLS certificate curve, log it with
-/// the curve's name, count it under its own reason and return `true`.
-pub(crate) fn note_unsupported_certificate_curve(
-    protocol: &'static str,
-    err: &webrtc_runtime::Error,
-) -> bool {
-    let webrtc_runtime::Error::Media(
-        webrtc_runtime::error::MediaError::UnsupportedCertificateCurve { curve, .. },
-    ) = err
-    else {
-        return false;
-    };
-    tracing::warn!(
-        protocol,
-        curve = %curve,
-        "{protocol}: peer DTLS certificate key curve is not supported; ending session"
-    );
+/// Count a peer's DTLS certificate curve refusal under its own reason.
+pub(crate) fn count_unsupported_certificate_curve(protocol: &'static str, curve: &str) {
     metrics::counter!(
         crate::prometheus::WEBRTC_DTLS_REFUSED_TOTAL,
         "protocol" => protocol,
         "reason" => crate::prometheus::DTLS_REFUSED_UNSUPPORTED_CURVE,
-        "curve" => curve.clone()
+        "curve" => curve.to_string()
     )
     .increment(1);
-    true
-}
-
-/// Sleep until the transport's next scheduled timer, or forever when it has
-/// none. The instant is the transport's own
-/// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
-/// floored from the real previous fire, so a stuck deadline cannot re-arm
-/// every loop iteration.
-pub(crate) fn sleep_until_timer(
-    media: &webrtc_runtime::media::MediaTransport,
-    deadline: Option<std::time::Instant>,
-    last_fire: Option<broadcast_core::stage::Instant>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    match media.timer_fire_at(deadline, last_fire) {
-        None => Box::pin(std::future::pending()),
-        Some(at) => Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(at))),
-    }
 }
 
 /// RAII capacity slot for a WHIP/WHEP session (issue r07-C11 follow-up):
@@ -130,7 +98,7 @@ const MAX_DTLS_HANDSHAKE_DATAGRAMS: usize = 512;
 
 /// SSRCs a WebRTC peer may use at a time. Three simulcast layers with a retransmission stream each,
 /// FEC, audio and receiver reports are nine, eighteen while all of them change.
-const MAX_SSRCS: usize = 64;
+pub(crate) const MAX_SSRCS: usize = 64;
 
 /// The clock origin, the remote-candidate cap, the replay window and the DTLS and SSRC limits every
 /// multimux WebRTC transport is built with: the real clock read once, RFC 8445 §6.1.2.5's
@@ -147,24 +115,6 @@ pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds 
     .with_max_dtls_handshake_message(MAX_DTLS_HANDSHAKE_MESSAGE)
     .with_max_dtls_handshake_datagrams(MAX_DTLS_HANDSHAKE_DATAGRAMS)
     .with_max_ssrcs(MAX_SSRCS)
-}
-
-/// Log the one [`MediaEvent::SsrcRefused`](webrtc_runtime::media::MediaEvent::SsrcRefused) a
-/// session reports.
-pub(crate) fn note_refused_ssrc(
-    protocol: &'static str,
-    events: &[webrtc_runtime::media::MediaEvent],
-) {
-    for event in events {
-        if let webrtc_runtime::media::MediaEvent::SsrcRefused { ssrc } = event {
-            tracing::warn!(
-                protocol,
-                ssrc,
-                limit = MAX_SSRCS,
-                "{protocol}: the peer uses more SSRCs than a session holds; packets of one without a place are dropped"
-            );
-        }
-    }
 }
 
 /// Inject a default `ConnectInfo`/`LocalAddr` when absent (a `oneshot`-driven
@@ -204,118 +154,15 @@ pub(crate) fn new_resource_id() -> String {
     crate::secure_random::token(RESOURCE_ID_LEN)
 }
 
-/// The channel from the HTTP resource handlers (`PATCH`/`DELETE`) to the one
-/// task that owns the session's `MediaTransport`: that task takes the
-/// transport by value (SP6.3), so a handler never touches it — it leaves a
-/// message here and wakes the task.
-///
-/// `terminated` is sticky (a `DELETE` is never lost, even if it lands before
-/// the media task has started reading); queued candidates are drained by
-/// [`Self::take`].
-#[derive(Debug, Default)]
-pub(crate) struct SessionControl {
-    wake: tokio::sync::Notify,
-    inner: parking_lot::Mutex<ControlInner>,
-}
+/// How a resource handler reaches the session task's transport control: the
+/// shared driver's bounded queue, with one ICE restart and its candidates
+/// counting as one item.
+pub(crate) use webrtc_runtime::session_driver::{Control, ControlSender, Restart};
 
-#[derive(Debug, Default)]
-struct ControlInner {
-    terminated: bool,
-    ops: Vec<IceOp>,
-}
-
-/// One ICE change a `PATCH` asks the media task to make on its transport.
-/// Kept in arrival order: a restart's own candidates and any trickle sent
-/// after it must apply after the new credentials, never before.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum IceOp {
-    /// Add a remote candidate (Trickle ICE).
-    Candidate(String),
-    /// Restart ICE under new credentials (RFC 9725 section 4.3.2).
-    Restart(IceRestart),
-}
-
-/// The four credentials of an ICE restart.
-#[derive(PartialEq, Eq)]
-pub(crate) struct IceRestart {
-    pub local_ufrag: String,
-    pub local_pwd: String,
-    pub remote_ufrag: String,
-    pub remote_pwd: String,
-}
-
-/// Manual `Debug`: the ICE passwords never render (issue #1142).
-impl std::fmt::Debug for IceRestart {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IceRestart")
-            .field("local_ufrag", &self.local_ufrag)
-            .field("local_pwd", &"<redacted>")
-            .field("remote_ufrag", &self.remote_ufrag)
-            .field("remote_pwd", &"<redacted>")
-            .finish()
-    }
-}
-
-/// What a media task finds when it drains its [`SessionControl`].
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ControlTake {
-    /// A `DELETE` ended the session resource.
-    pub terminated: bool,
-    /// ICE changes a `PATCH` queued, in arrival order.
-    pub ops: Vec<IceOp>,
-}
-
-impl SessionControl {
-    pub(crate) fn new() -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self::default())
-    }
-
-    /// Ends the session: sticky, and wakes the media task.
-    pub(crate) fn terminate(&self) {
-        self.inner.lock().terminated = true;
-        self.wake.notify_one();
-    }
-
-    /// Queues trickled remote candidates. `false` (nothing queued) when they
-    /// would push the pending queue past [`MAX_PENDING_CANDIDATES`].
-    pub(crate) fn push_candidates(&self, candidates: Vec<String>) -> bool {
-        self.push_ops(candidates.into_iter().map(IceOp::Candidate).collect())
-    }
-
-    /// Queues an ICE restart followed by the candidates the same `PATCH`
-    /// carried. `false` (nothing queued) when the queue would overflow.
-    pub(crate) fn push_restart(&self, restart: IceRestart, candidates: Vec<String>) -> bool {
-        let mut ops = vec![IceOp::Restart(restart)];
-        ops.extend(candidates.into_iter().map(IceOp::Candidate));
-        self.push_ops(ops)
-    }
-
-    fn push_ops(&self, ops: Vec<IceOp>) -> bool {
-        {
-            let mut inner = self.inner.lock();
-            if inner.ops.len() + ops.len() > MAX_PENDING_CANDIDATES {
-                return false;
-            }
-            inner.ops.extend(ops);
-        }
-        self.wake.notify_one();
-        true
-    }
-
-    /// Drains the queued ICE changes and reports the sticky terminated flag.
-    pub(crate) fn take(&self) -> ControlTake {
-        let mut inner = self.inner.lock();
-        ControlTake {
-            terminated: inner.terminated,
-            ops: std::mem::take(&mut inner.ops),
-        }
-    }
-
-    /// Resolves on the next [`Self::terminate`] / [`Self::push_candidates`]
-    /// (a notification that arrived with no waiter is kept, so none is lost).
-    pub(crate) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.wake.notified()
-    }
+/// A pair of control ends for one session, the handlers' sender and the
+/// driver's receiver, bounded to [`MAX_PENDING_CANDIDATES`].
+pub(crate) fn session_control() -> (ControlSender, webrtc_runtime::session_driver::Control) {
+    webrtc_runtime::session_driver::control_channel(MAX_PENDING_CANDIDATES)
 }
 
 /// One live WHIP/WHEP session resource (`M` is the protocol's sans-IO state
@@ -327,7 +174,7 @@ pub(crate) struct Resource<M> {
     /// restart.
     pub machine: parking_lot::Mutex<M>,
     /// How a handler reaches the media task.
-    pub control: std::sync::Arc<SessionControl>,
+    pub control: ControlSender,
     /// The peer's current ICE `ufrag` (the offer's, then each restart's): a
     /// trickle fragment naming another one belongs to a different ICE
     /// generation.
@@ -397,18 +244,10 @@ impl<M> Drop for ResourceGuard<M> {
 }
 
 /// True when `headers` carries exactly one `Content-Type` whose media type
-/// (parameters ignored, RFC 9110 §8.3.1) is `expected`.
+/// (parameters ignored, RFC 9110 §8.3.1) is `expected`: the runtime's one
+/// check, the same the runtime's own state machines apply.
 pub(crate) fn content_type_is(headers: &axum::http::HeaderMap, expected: &str) -> bool {
-    use headers::HeaderMapExt as _;
-    headers
-        .get_all(axum::http::header::CONTENT_TYPE)
-        .iter()
-        .count()
-        == 1
-        && headers
-            .typed_get::<headers::ContentType>()
-            .map(headers::Mime::from)
-            .is_some_and(|m| m.essence_str().eq_ignore_ascii_case(expected))
+    webrtc_runtime::whip::content_type_is(headers, expected)
 }
 
 /// The error text of a rejected fragment (the state machine reports its
@@ -459,50 +298,18 @@ pub(crate) fn restart_fragment_for_test(
 /// task's pending queue is full.
 pub(crate) fn commit_restart<M>(resource: &Resource<M>, plan: PlannedRestart) -> bool {
     let new_ufrag = plan.plan.restart.remote_ufrag.clone();
-    let restart = IceRestart {
-        local_ufrag: plan.plan.restart.local_ufrag.clone(),
-        local_pwd: plan.plan.restart.local_pwd().to_string(),
-        remote_ufrag: plan.plan.restart.remote_ufrag.clone(),
-        remote_pwd: plan.plan.restart.remote_pwd().to_string(),
+    let candidates = plan.plan.candidates.clone();
+    let restart = Restart {
+        plan: plan.plan,
+        etag: plan.etag,
     };
-    if !resource.control.push_restart(restart, plan.plan.candidates) {
+    if !resource.control.restart(restart, candidates) {
         return false;
     }
     *resource.remote_ufrag.lock() = new_ufrag;
     true
 }
 
-/// What [`apply_ice_ops`] did. `Debug` names the new ufrags but never a
-/// password.
-#[derive(Default, PartialEq, Eq)]
-pub(crate) struct AppliedOps {
-    pub candidates: u64,
-    pub restarts: u64,
-    /// The new local `(ice-ufrag, ice-pwd)` of every restart that was applied.
-    pub restart_credentials: Vec<(String, String)>,
-}
-
-impl std::fmt::Debug for AppliedOps {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppliedOps")
-            .field("candidates", &self.candidates)
-            .field("restarts", &self.restarts)
-            .field(
-                "restart_ufrags",
-                &self
-                    .restart_credentials
-                    .iter()
-                    .map(|(ufrag, _)| ufrag)
-                    .collect::<Vec<_>>(),
-            )
-            .finish()
-    }
-}
-
-/// Applies the queued ICE changes to the transport the calling task owns, in
-/// order. A change the transport refuses (an unparsable or over-cap candidate,
-/// bad restart credentials) is logged and skipped, like the offer's own
-/// candidates.
 /// The top-level domain of the placeholder origin a resource URL is built on (RFC 6761 section 6.4:
 /// it never resolves, so a `Location` carrying it would be unusable).
 const PLACEHOLDER_TLD: &str = "invalid";
@@ -515,36 +322,6 @@ pub(crate) fn resource_url(kind: &str, resource_id: &str) -> url::Url {
     url::Url::parse(&text).unwrap_or_else(|_| {
         url::Url::parse("https://invalid.invalid/").unwrap_or_else(|_| unreachable!())
     })
-}
-
-pub(crate) fn apply_ice_ops(
-    media: &mut webrtc_runtime::media::MediaTransport,
-    ops: Vec<IceOp>,
-    now: broadcast_core::stage::Instant,
-) -> AppliedOps {
-    let mut done = AppliedOps::default();
-    for op in ops {
-        match op {
-            IceOp::Candidate(c) => match media.add_remote_candidate(&c) {
-                Ok(()) => done.candidates += 1,
-                Err(e) => tracing::debug!(error = %e, "webrtc: trickled candidate rejected"),
-            },
-            IceOp::Restart(r) => match media.restart_ice(
-                &r.local_ufrag,
-                &r.local_pwd,
-                &r.remote_ufrag,
-                &r.remote_pwd,
-                now,
-            ) {
-                Ok(()) => {
-                    done.restarts += 1;
-                    done.restart_credentials.push((r.local_ufrag, r.local_pwd));
-                }
-                Err(e) => tracing::warn!(error = %e, "webrtc: ICE restart refused"),
-            },
-        }
-    }
-    done
 }
 
 /// The HTTP status for a state-machine error raised by a `PATCH`.
@@ -564,6 +341,37 @@ pub(crate) enum PatchEvent {
     TrickleIce(Vec<u8>),
     IceRestart(Vec<u8>),
     Other,
+}
+
+/// The layers every WHIP/WHEP signalling router shares, outermost last: ONE
+/// concurrency pool across all its routes (`GlobalConcurrencyLimitLayer`
+/// owns the `Arc<Semaphore>` and every clone shares it, where
+/// `ConcurrencyLimitLayer` would build one per route), the body cap, the
+/// request timeout, and [`add_cors`] so a refusal from any layer inside it
+/// still carries the CORS headers.
+///
+/// CORS is a middleware rather than `tower_http::cors::CorsLayer` because that
+/// layer answers every `OPTIONS` preflight itself with `200`, and the route's
+/// own `204` handler (the WHIP/WHEP `OPTIONS` contract) would never run.
+pub(crate) fn signalling_layers<S>(
+    router: axum::Router<S>,
+    limits: &crate::config::SignallingLimits,
+) -> axum::Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router
+        .layer(tower::limit::GlobalConcurrencyLimitLayer::new(
+            limits.max_pending_requests,
+        ))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(
+            limits.max_body_bytes,
+        ))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            limits.read_timeout,
+        ))
+        .layer(axum::middleware::from_fn(add_cors))
 }
 
 /// Adds the permissive CORS headers the WHIP/WHEP signalling endpoints need to
@@ -606,18 +414,22 @@ pub(crate) fn register_session<M>(
     machine: M,
     remote_ufrag: String,
     local_candidates: Vec<String>,
-) -> (std::sync::Arc<SessionControl>, ResourceGuard<M>) {
-    let control = SessionControl::new();
+) -> (
+    ControlSender,
+    webrtc_runtime::session_driver::Control,
+    ResourceGuard<M>,
+) {
+    let (control, receiver) = session_control();
     let guard = resources.insert(
         resource_id,
         Resource {
             machine: parking_lot::Mutex::new(machine),
-            control: std::sync::Arc::clone(&control),
+            control: control.clone(),
             remote_ufrag: parking_lot::Mutex::new(remote_ufrag),
             local_candidates,
         },
     );
-    (control, guard)
+    (control, receiver, guard)
 }
 
 /// [`register_session`] against a fresh private table, so a test can build a
@@ -629,7 +441,7 @@ pub(crate) fn register_session_for_test<M>(
     resource_id: &str,
     machine: M,
     remote_ufrag: String,
-) -> (std::sync::Arc<SessionControl>, ResourceGuard<M>) {
+) -> (ControlSender, Control, ResourceGuard<M>) {
     let resources = std::sync::Arc::new(ResourceTable::new());
     register_session(
         &resources,
@@ -740,7 +552,7 @@ pub(crate) fn patch_resource<M: SignallingMachine>(
                     return StatusCode::BAD_REQUEST.into_response();
                 }
             };
-            if !resource.control.push_candidates(fragment.candidates) {
+            if !resource.control.candidates(fragment.candidates) {
                 return StatusCode::BAD_REQUEST.into_response();
             }
             to_axum(resource.machine.lock().ack_trickle())
@@ -828,36 +640,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use webrtc_runtime::ice_fragment::IceFragment;
-
-    /// ICE passwords never reach `{:?}` (#1142).
-    #[test]
-    fn ice_restart_and_fragment_debug_hide_the_passwords() {
-        let restart = IceRestart {
-            local_ufrag: "lu".into(),
-            local_pwd: "local-pwd-secret-0123456789".into(),
-            remote_ufrag: "ru".into(),
-            remote_pwd: "remote-pwd-secret-0123456789".into(),
-        };
-        let text = format!("{restart:?}");
-        assert!(!text.contains("pwd-secret"), "{text}");
-        assert!(text.contains("lu") && text.contains("ru"), "{text}");
-    }
-
-    /// The applied-restart record names the new ufrags but never a password.
-    #[test]
-    fn applied_ops_debug_hides_restart_passwords() {
-        let ops = AppliedOps {
-            candidates: 0,
-            restarts: 1,
-            restart_credentials: vec![(
-                "new-ufrag".to_string(),
-                "new-pwd-secret-0123456789".to_string(),
-            )],
-        };
-        let text = format!("{ops:?}");
-        assert!(!text.contains("pwd-secret"), "{text}");
-        assert!(text.contains("new-ufrag"), "{text}");
-    }
 
     /// Resource ids are unguessable: long, drawn from the OS CSPRNG, and
     /// never repeat (RFC 9725 §8).
@@ -965,27 +747,23 @@ mod tests {
         assert_eq!(patch_error_status(&other).as_u16(), 400);
     }
 
-    /// The offer's candidate bodies reach the transport verbatim, in order;
-    /// no other attribute may be mistaken for a candidate.
     /// The pending queue accepts exactly its cap and judges a later batch
     /// against what is already queued.
     #[test]
     fn pending_candidates_accept_exactly_the_cap() {
-        let control = SessionControl::new();
-        assert!(control.push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES]));
+        let (control, _receiver) = session_control();
+        assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES]));
         assert!(
-            !control.push_candidates(vec![String::new(); 1]),
+            !control.candidates(vec![String::new(); 1]),
             "one over the cap is refused"
         );
-        assert_eq!(control.take().ops.len(), MAX_PENDING_CANDIDATES);
 
-        let control = SessionControl::new();
-        assert!(control.push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
+        let (control, _receiver) = session_control();
+        assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
         assert!(
-            !control.push_candidates(vec![String::new(); 3]),
+            !control.candidates(vec![String::new(); 3]),
             "the second batch is counted with the queued one"
         );
-        assert_eq!(control.take().ops.len(), MAX_PENDING_CANDIDATES - 2);
     }
 
     fn restart_plan(fragment: &[u8], current_ufrag: &str) -> PlannedRestart {
@@ -998,34 +776,38 @@ mod tests {
     #[test]
     fn commit_restart_is_all_or_nothing() {
         let fragment = b"a=ice-ufrag:newufrag\r\na=ice-pwd:newpwd0123456789abcdefghijk\r\n";
+        let (control, _receiver) = session_control();
         let resource = Resource::<()> {
             machine: parking_lot::Mutex::new(()),
-            control: SessionControl::new(),
+            control,
             remote_ufrag: parking_lot::Mutex::new("oldufrag".to_string()),
             local_candidates: Vec::new(),
         };
         let plan = restart_plan(fragment, "oldufrag");
         assert!(commit_restart(&resource, plan));
         assert_eq!(*resource.remote_ufrag.lock(), "newufrag");
-        assert_eq!(resource.control.take().ops.len(), 1);
 
-        let next = b"a=ice-ufrag:thirdufrag\r\na=ice-pwd:thirdpwd0123456789abcdefghi\r\n";
-        let plan = restart_plan(next, "newufrag");
+        let (control, _receiver) = session_control();
+        let full = Resource::<()> {
+            machine: parking_lot::Mutex::new(()),
+            control,
+            remote_ufrag: parking_lot::Mutex::new("oldufrag".to_string()),
+            local_candidates: Vec::new(),
+        };
         assert!(
-            resource
-                .control
-                .push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES])
+            full.control
+                .candidates(vec![String::new(); MAX_PENDING_CANDIDATES])
         );
+        let plan = restart_plan(fragment, "oldufrag");
         assert!(
-            !commit_restart(&resource, plan),
+            !commit_restart(&full, plan),
             "a full queue refuses the restart"
         );
         assert_eq!(
-            *resource.remote_ufrag.lock(),
-            "newufrag",
+            *full.remote_ufrag.lock(),
+            "oldufrag",
             "the recorded generation is unchanged"
         );
-        assert_eq!(resource.control.take().ops.len(), MAX_PENDING_CANDIDATES);
     }
 
     #[test]
@@ -1135,62 +917,19 @@ mod tests {
         );
     }
 
-    /// Applied ICE changes are counted only when the transport accepts them.
-    #[tokio::test]
-    async fn apply_ice_ops_counts_only_applied_changes() {
-        let start = std_now();
-        let mut media = test_transport(start);
-        let now = media.stamp_of(start);
-        let good = "1 1 udp 2130706431 127.0.0.1 5000 typ host".to_string();
-        let done = apply_ice_ops(
-            &mut media,
-            vec![
-                IceOp::Candidate(good),
-                IceOp::Candidate("not a candidate".to_string()),
-            ],
-            now,
-        );
-        assert_eq!(done.candidates, 1);
-        assert_eq!(done.restarts, 0);
-        assert!(done.restart_credentials.is_empty());
-
-        let restart = IceRestart {
-            local_ufrag: "localu".to_string(),
-            local_pwd: "localpwd0123456789abcdefg".to_string(),
-            remote_ufrag: "remoteu".to_string(),
-            remote_pwd: "remotepwd0123456789abcde".to_string(),
-        };
-        let done = apply_ice_ops(&mut media, vec![IceOp::Restart(restart)], now);
-        assert_eq!(done.candidates, 0);
-        assert_eq!(done.restarts, 1);
-        assert_eq!(
-            done.restart_credentials,
-            [(
-                "localu".to_string(),
-                "localpwd0123456789abcdefg".to_string()
-            )]
-        );
-    }
-
     #[test]
     fn control_termination_is_sticky_and_candidates_drain_once() {
-        let c = SessionControl::new();
-        assert!(c.push_candidates(vec!["a".into(), "b".into()]));
-        c.terminate();
-        let first = c.take();
-        assert!(first.terminated);
-        assert_eq!(
-            first.ops,
-            [IceOp::Candidate("a".into()), IceOp::Candidate("b".into())]
-        );
-        let second = c.take();
-        assert!(second.terminated, "DELETE is never forgotten");
-        assert!(second.ops.is_empty(), "ops drain exactly once");
-        let over = vec![String::new(); MAX_PENDING_CANDIDATES + 1];
+        let (c, _receiver) = session_control();
+        assert!(c.candidates(vec!["a".into(), "b".into()]));
+        assert!(c.terminate());
         assert!(
-            !SessionControl::new().push_candidates(over),
-            "bounded queue"
+            !c.candidates(vec!["c".into()]),
+            "a DELETE ends the queue: nothing is accepted after it"
         );
+        assert!(!c.terminate(), "the queue is already ended");
+        let over = vec![String::new(); MAX_PENDING_CANDIDATES + 1];
+        let (c2, _r2) = session_control();
+        assert!(!c2.candidates(over), "bounded queue");
     }
 
     #[test]
@@ -1200,7 +939,7 @@ mod tests {
             "id".into(),
             Resource {
                 machine: parking_lot::Mutex::new(0),
-                control: SessionControl::new(),
+                control: session_control().0,
                 remote_ufrag: parking_lot::Mutex::new("u".into()),
                 local_candidates: Vec::new(),
             },
@@ -1286,73 +1025,5 @@ mod tests {
 
     fn std_now() -> std::time::Instant {
         tokio::time::Instant::now().into_std()
-    }
-
-    /// K1: the sleep is absolute. A deadline 500 ms out with the previous fire
-    /// 10 s ago fires at +500 ms, not +10.5 s.
-    #[tokio::test(start_paused = true)]
-    async fn a_real_deadline_fires_on_time_regardless_of_the_last_fire() {
-        let start = tokio::time::Instant::now();
-        let media = test_transport(std_now());
-        let last_fire = Some(media.stamp_of(std_now() - Duration::from_secs(10)));
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            sleep_until_timer(
-                &media,
-                Some(std_now() + Duration::from_millis(500)),
-                last_fire,
-            ),
-        )
-        .await
-        .expect("the timer must fire");
-        assert_eq!(start.elapsed(), Duration::from_millis(500));
-    }
-
-    /// K1: the sleep is rebuilt every loop iteration (once per inbound
-    /// datagram); a datagram every 10 ms must not delay a timer due at +500 ms.
-    #[tokio::test(start_paused = true)]
-    async fn steady_inbound_datagrams_do_not_starve_the_transport_timer() {
-        let start = tokio::time::Instant::now();
-        let media = test_transport(std_now());
-        let last_fire = Some(media.stamp_of(std_now() - Duration::from_secs(10)));
-        let deadline = std_now() + Duration::from_millis(500);
-        let mut datagrams = tokio::time::interval(Duration::from_millis(10));
-        datagrams.tick().await;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                tokio::select! {
-                    _ = datagrams.tick() => {}
-                    () = sleep_until_timer(&media, Some(deadline), last_fire) => break,
-                }
-                assert!(start.elapsed() < Duration::from_secs(2), "timer starved");
-            }
-        })
-        .await
-        .expect("the timer must not be starved");
-        assert_eq!(start.elapsed(), Duration::from_millis(500));
-    }
-
-    /// An overdue deadline is floored to `last_fire + the transport's floor`.
-    #[tokio::test(start_paused = true)]
-    async fn an_overdue_deadline_is_floored_from_the_last_fire() {
-        let media = test_transport(std_now());
-        // The last fire sits a clear second in the past on the transport's own clock; the
-        // deadline is already overdue, so the fire must be floored to `last_fire + floor`, which
-        // this test reads back through the converter the sleep uses.
-        let now = std_now();
-        let fired_at =
-            broadcast_core::stage::Instant::from_instant(now, now - Duration::from_secs(1));
-        let fire_at = media
-            .timer_fire_at(Some(now), Some(fired_at))
-            .expect("a deadline");
-        assert_eq!(fire_at, media.now_at(fired_at) + media.timer_floor());
-        let start = tokio::time::Instant::now();
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            sleep_until_timer(&media, Some(now), Some(fired_at)),
-        )
-        .await
-        .expect("the floored timer must fire");
-        assert!(start.elapsed() >= media.timer_floor());
     }
 }

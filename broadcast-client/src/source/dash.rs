@@ -32,26 +32,16 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, Status};
 use crate::playout::Source;
-use crate::source::fetch::BodyLimits;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
-use crate::source::fetch::inflight::{
-    self, HeadRoute, InFlight, Outbox, PurposeKind, ResponseHead, TimeoutClass, Timeouts,
-};
-use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
-use crate::source::fetch::retry::{Backoff, RefusedCapture, retry_after};
-use crate::source::fetch::whole_micros;
+use crate::source::fetch::inflight::{PurposeKind, TimeoutClass};
+use crate::source::fetch::requests::{Outcome, Reply, Requests, Settings};
+use crate::source::fetch::retry::Backoff;
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_MILLI;
 use broadcast_net::failures::{Attempts, Verdict, verdict};
 use broadcast_net::mono_utc::MonoUtc;
-
-const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
-const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
-const STATUS_GONE: StatusCode = StatusCode::GONE;
-const STATUS_NOT_MODIFIED: StatusCode = StatusCode::NOT_MODIFIED;
-const STATUS_RANGE_NOT_SATISFIABLE: StatusCode = StatusCode::RANGE_NOT_SATISFIABLE;
 
 const METHOD_GET: http::Method = http::Method::GET;
 const METHOD_HEAD: http::Method = http::Method::HEAD;
@@ -95,6 +85,8 @@ enum Purpose {
 }
 
 impl PurposeKind for Purpose {
+    type Facts = DashExtra;
+
     fn is_media(self) -> bool {
         matches!(self, Self::Resource(_))
     }
@@ -119,42 +111,32 @@ impl PurposeKind for Purpose {
             Self::Utc(_) => TimeoutClass::Aux,
         }
     }
-}
 
-#[derive(Debug, Clone, Default)]
-struct Head {
-    date: Option<jiff::Timestamp>,
-    etag: Option<String>,
-    last_modified: Option<String>,
-}
+    fn not_modified(self) -> bool {
+        matches!(self, Self::Mpd)
+    }
 
-impl Head {
-    fn of(headers: &HeaderMap) -> Self {
-        let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
-        Self {
-            date: text(http::header::DATE)
-                .and_then(|t| broadcast_net::http_date::parse_http_date(t).ok()),
-            etag: text(http::header::ETAG).map(str::to_owned),
-            last_modified: text(http::header::LAST_MODIFIED).map(str::to_owned),
-        }
+    fn reports_not_found(self, status: StatusCode, extra: &Self::Facts) -> bool {
+        matches!(self, Self::Mpd)
+            && !extra.mpd_accepted
+            && matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE)
     }
 }
 
 struct DashExtra {
-    method: http::Method,
     conditional: Vec<(String, String)>,
-    received: Instant,
-    head: Head,
+    mpd_accepted: bool,
 }
 
-type Req = inflight::Req<Purpose, DashExtra>;
+type Req = crate::source::fetch::inflight::Req<Purpose, DashExtra>;
+type Flight = Requests<Purpose, DashExtra>;
 
 fn new_req(
     purpose: Purpose,
-    method: http::Method,
     url: Url,
     byte_range: Option<broadcast_core::range::ByteRange>,
     body_limit: usize,
+    mpd_accepted: bool,
 ) -> Req {
     Req::new(
         purpose,
@@ -162,10 +144,8 @@ fn new_req(
         byte_range,
         body_limit,
         DashExtra {
-            method,
             conditional: Vec::new(),
-            received: Instant::ZERO,
-            head: Head::default(),
+            mpd_accepted,
         },
     )
 }
@@ -201,24 +181,14 @@ pub(crate) struct DashSource {
     client: DashClient,
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
-    max_retry_after: Duration,
-    max_refused_reason_bytes: usize,
     pull: PullLimits,
     output_bound: core::num::NonZeroUsize,
-    body_limits: BodyLimits,
-    /// The session's damage policy, carried across a Representation rebuild
-    /// of the engine.
     backoff: Backoff,
-    max_redirects: u32,
     max_key_failures: u32,
     utc_credentials: bool,
     mpd_failures: Attempts,
     mpd_accepted: bool,
     retry_after: Option<Duration>,
-    refused_captures: BTreeMap<ConnId, RefusedCapture>,
-    flight: InFlight<Purpose, DashExtra>,
-    stash: Stash<Purpose>,
-    parked: Vec<Req>,
     retries: BTreeMap<ResourceId, Instant>,
     read_paused: bool,
     /// A read-ahead limit is configured: media requests are paced, one in flight
@@ -234,7 +204,6 @@ pub(crate) struct DashSource {
     skipped_reported: crate::report_once::ReportOnce<(Option<u32>, String)>,
     skipped_kind: Option<ErrorKind>,
     damaged_reported: bool,
-    oversize_reported: BTreeSet<&'static str>,
     init_undecodable: BTreeSet<ResourceId>,
     encryption_seen: bool,
     tracks: Vec<TrackSpec>,
@@ -247,15 +216,29 @@ pub(crate) struct DashSource {
     pending_audio: Option<Option<usize>>,
     announced_audio: Option<usize>,
     anchor: Option<(Instant, jiff::Timestamp)>,
-    established: bool,
     live: bool,
     ended: bool,
     fatal: bool,
-    actions: VecDeque<Action>,
-    events: VecDeque<Event>,
+    requests: Flight,
 }
 
 impl DashSource {
+    fn outcome(&mut self, outcome: Outcome<Purpose, DashExtra>, now: Instant) {
+        match outcome {
+            Outcome::Body(req) => self.deliver(req, now),
+            Outcome::Unchanged(req) => self.deliver_unchanged(&req, now),
+            Outcome::Failed {
+                req,
+                failure,
+                retry_after,
+            } => {
+                self.retry_after = retry_after;
+                self.fail(req, now, failure);
+                self.retry_after = None;
+            }
+        }
+    }
+
     /// # Errors
     ///
     /// [`crate::Error::InvalidConfig`] when the configured retry schedule is not one a
@@ -285,38 +268,19 @@ impl DashSource {
         ));
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
+        let settings = Settings::from_config(config);
         let mut source = Self {
             client,
             mpd_url: url.clone(),
             dash_config: config.dash,
-            max_retry_after: config.ts_http.max_retry_after,
-            max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
-            pull,
-            output_bound,
-            body_limits: BodyLimits::from_config(config),
-            backoff,
-            max_redirects: config.max_redirects,
             max_key_failures: config.max_key_failures,
             utc_credentials: config.utc_timing_credentials,
+            pull,
+            output_bound,
+            backoff,
             mpd_failures: Attempts::default(),
             mpd_accepted: false,
             retry_after: None,
-            refused_captures: BTreeMap::new(),
-            flight: InFlight::new(
-                Timeouts {
-                    manifest: whole_micros(config.request_timeout),
-                    segment: whole_micros(config.segment_timeout),
-                    aux: whole_micros(config.dash.utc_timeout),
-                },
-                config.segment_inactivity_timeout,
-                conn_alloc,
-            ),
-            stash: Stash::with_segment_budget(
-                config.max_segment_bytes,
-                config.parked_segments,
-                config.max_parked_prefixes,
-            ),
-            parked: Vec::new(),
             retries: BTreeMap::new(),
             read_paused: false,
             paced: matches!(config.ts_http.read_ahead, ReadAhead::Limit { .. }),
@@ -329,7 +293,6 @@ impl DashSource {
             skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_kind: None,
             damaged_reported: false,
-            oversize_reported: BTreeSet::new(),
             init_undecodable: BTreeSet::new(),
             encryption_seen: false,
             tracks: Vec::new(),
@@ -346,32 +309,25 @@ impl DashSource {
             pending_audio: None,
             announced_audio: None,
             anchor: None,
-            established: false,
             live: false,
             ended: false,
             fatal: false,
-            actions: VecDeque::new(),
-            events: VecDeque::new(),
+            requests: Requests::new(&settings, conn_alloc),
         };
         source.drain_outputs();
         Ok(source)
     }
 
     pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
+        core::mem::take(&mut self.requests.actions)
     }
 
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
+        core::mem::take(&mut self.requests.events)
     }
 
     pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.flight
-            .reqs
-            .keys()
-            .chain(self.refused_captures.keys())
-            .copied()
-            .collect()
+        self.requests.connects()
     }
 
     pub(crate) fn is_ended(&self) -> bool {
@@ -428,9 +384,8 @@ impl DashSource {
     }
 
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
-        self.flight
-            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
-            .unwrap_or(0) as u64
+        self.requests
+            .media_bytes(|purpose| matches!(purpose, Purpose::Resource(_)))
     }
 
     pub(crate) fn select_variant(
@@ -499,7 +454,7 @@ impl DashSource {
         self.announced_audio = None;
         self.pending_variant = None;
         self.pending_audio = None;
-        self.events.push_back(Event::Discontinuity);
+        self.requests.events.push_back(Event::Discontinuity);
         self.drain_outputs();
         if !auth.is_waiting() {
             self.advance(now, auth);
@@ -510,7 +465,7 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        let parked: Vec<Req> = core::mem::take(&mut self.parked);
+        let parked = self.requests.take_parked();
         for req in parked {
             self.send(req, auth, now);
         }
@@ -529,122 +484,16 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        let Some(req) = self.flight.reqs.remove(&conn) else {
-            return;
-        };
-        auth.receive_cookies(&req.url, headers, now);
-        let head = ResponseHead {
-            conn,
-            status,
-            headers,
-        };
-        match inflight::route_head(
-            req,
-            head,
-            self.max_redirects,
-            auth,
-            Outbox {
-                actions: &mut self.actions,
-                events: &mut self.events,
-            },
-            &mut self.parked,
-        ) {
-            HeadRoute::Send(req) => self.send(req, auth, now),
-            HeadRoute::RedirectsExhausted(req) => self.fail(req, now, CoreFailure::Transport),
-            HeadRoute::Parked => {}
-            HeadRoute::Other(req) => self.on_head(req, head, now, wall, auth),
+        match self
+            .requests
+            .on_response(conn, status, headers, now, wall, auth)
+        {
+            Reply::Outcome(outcome) => self.outcome(outcome, now),
+            Reply::Resend(req) => self.send(req, auth, now),
+            Reply::Waiting => {}
         }
         if !auth.is_waiting() {
             self.advance(now, auth);
-        }
-    }
-
-    fn on_head(
-        &mut self,
-        mut req: Req,
-        head: ResponseHead<'_>,
-        now: Instant,
-        wall: Option<&MonoUtc>,
-        auth: &mut AuthState,
-    ) {
-        let ResponseHead {
-            conn,
-            status,
-            headers,
-        } = head;
-        if status.is_success() {
-            match accept_head(
-                &mut req.body,
-                &mut req.basis,
-                &mut req.resume_from,
-                status,
-                headers,
-                req.byte_range,
-            ) {
-                HeadOutcome::Refused => {
-                    self.actions.push_back(Action::Close { conn });
-                    self.fail(req, now, CoreFailure::Status(status.as_u16()));
-                }
-                HeadOutcome::Fallback => {
-                    self.actions.push_back(Action::Close { conn });
-                    self.send(req, auth, now);
-                }
-                HeadOutcome::Oversize => {
-                    self.actions.push_back(Action::Close { conn });
-                    if let Some(field) = req.purpose.oversize_field()
-                        && self.oversize_reported.insert(field)
-                    {
-                        self.events.push_back(Event::Error {
-                            kind: ErrorKind::BodyTooLarge { field },
-                            fatal: false,
-                        });
-                    }
-                    self.fail(req, now, CoreFailure::TooLarge);
-                }
-                HeadOutcome::Accepted => {
-                    req.responded_ok = true;
-                    req.extra.received = now;
-                    req.last_activity = now;
-                    req.extra.head = Head::of(headers);
-                    if !self.established {
-                        self.established = true;
-                        self.events.push_back(Event::Status(Status::Establishing));
-                    }
-                    self.flight.reqs.insert(conn, req);
-                }
-            }
-        } else if status == STATUS_RANGE_NOT_SATISFIABLE && req.resume_from.is_some() {
-            self.actions.push_back(Action::Close { conn });
-            req.resume_from = None;
-            self.send(req, auth, now);
-        } else if status == STATUS_NOT_MODIFIED && req.purpose == Purpose::Mpd {
-            self.actions.push_back(Action::Close { conn });
-            req.extra.received = now;
-            self.deliver_unchanged(&req, now);
-        } else {
-            if status == STATUS_FORBIDDEN {
-                self.events.push_back(Event::Forbidden { status });
-            }
-            if req.purpose == Purpose::Mpd
-                && !self.mpd_accepted
-                && (status == STATUS_NOT_FOUND || status == STATUS_GONE)
-            {
-                self.events.push_back(Event::Status(Status::NotFound));
-            }
-            let ra = retry_after(status, headers, now, wall, self.max_retry_after);
-            self.retry_after = ra;
-            inflight::record_refusal(
-                head,
-                ra,
-                &mut self.refused_captures,
-                self.max_refused_reason_bytes,
-                Outbox {
-                    actions: &mut self.actions,
-                    events: &mut self.events,
-                },
-            );
-            self.fail(req, now, CoreFailure::Status(status.as_u16()));
-            self.retry_after = None;
         }
     }
 
@@ -658,19 +507,8 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        let failed = self.flight.on_data(
-            conn,
-            bytes,
-            now,
-            &mut self.refused_captures,
-            &mut self.oversize_reported,
-            Outbox {
-                actions: &mut self.actions,
-                events: &mut self.events,
-            },
-        );
-        if let Some(req) = failed {
-            self.fail(req, now, CoreFailure::TooLarge);
+        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
+            self.outcome(outcome, now);
             if !auth.is_waiting() {
                 self.advance(now, auth);
             }
@@ -687,33 +525,11 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        if let Some(cap) = self.refused_captures.remove(&conn) {
-            self.events.push_back(cap.into_event());
-        }
-        let Some(mut req) = self.flight.reqs.remove(&conn) else {
-            return;
-        };
-        let head_request = req.extra.method == METHOD_HEAD;
-        let truncated = !head_request && req.body.is_truncated();
-        if error.is_some() || !req.responded_ok || truncated {
-            self.fail(req, now, CoreFailure::Transport);
-        } else if req.body.finish() {
-            self.deliver(req, now);
-        } else {
-            self.fail(req, now, CoreFailure::Transport);
+        if let Some(outcome) = self.requests.on_closed(conn, error) {
+            self.outcome(outcome, now);
         }
         if !auth.is_waiting() {
             self.advance(now, auth);
-        }
-    }
-
-    fn body_limit(&self, purpose: Purpose) -> usize {
-        match purpose {
-            Purpose::Mpd | Purpose::Imported(_) | Purpose::Alternative(_) => {
-                self.body_limits.manifest
-            }
-            Purpose::Utc(_) => self.dash_config.utc_max_body_bytes,
-            Purpose::Resource(_) => self.body_limits.segment,
         }
     }
 
@@ -746,14 +562,15 @@ impl DashSource {
     }
 
     fn meta<'r>(req: &'r Req, final_url: Option<&'r str>) -> ResponseMeta<'r> {
-        let mut meta = ResponseMeta::new(req.started, req.extra.received);
-        if let Some(date) = req.extra.head.date {
+        let head = req.head.clone().unwrap_or_default();
+        let mut meta = ResponseMeta::new(req.started, head.at);
+        if let Some(date) = head.date {
             meta = meta.with_date(date);
         }
-        if let Some(etag) = req.extra.head.etag.clone() {
+        if let Some(etag) = head.etag.clone() {
             meta = meta.with_etag(etag);
         }
-        if let Some(last_modified) = req.extra.head.last_modified.clone() {
+        if let Some(last_modified) = head.last_modified.clone() {
             meta = meta.with_last_modified(last_modified);
         }
         if let Some(url) = final_url {
@@ -803,14 +620,17 @@ impl DashSource {
             return;
         }
         if self.reported.insert(kind.name()) {
-            self.events.push_back(Event::Error { kind, fatal: false });
+            self.requests
+                .events
+                .push_back(Event::Error { kind, fatal: false });
         }
         self.schedule_mpd_retry(now, attempt);
     }
 
     fn deliver_utc(&mut self, id: UtcId, req: &Req, now: Instant) {
-        let mut response = UtcResponse::new(req.started, req.extra.received, req.body.as_slice());
-        if let Some(date) = req.extra.head.date {
+        let head = req.head.clone().unwrap_or_default();
+        let mut response = UtcResponse::new(req.started, head.at, req.body.as_slice());
+        if let Some(date) = head.date {
             response = response.with_date(date);
         }
         let _ = self.client.on_utc_response(id, &response, now);
@@ -838,19 +658,12 @@ impl DashSource {
     fn rejected(&mut self, id: ResourceId, reason: Rejection, class: FailureClass, now: Instant) {
         match reason {
             Rejection::TooLarge => {
-                if self.oversize_reported.insert(FIELD_MAX_SEGMENT_BYTES) {
-                    self.events.push_back(Event::Error {
-                        kind: ErrorKind::BodyTooLarge {
-                            field: FIELD_MAX_SEGMENT_BYTES,
-                        },
-                        fatal: false,
-                    });
-                }
+                self.requests.report_oversize(FIELD_MAX_SEGMENT_BYTES);
             }
             Rejection::InitUndecodable => {
                 self.init_undecodable.insert(id);
                 if self.reported.insert(ErrorKind::InitDecodeFailed.name()) {
-                    self.events.push_back(Event::Error {
+                    self.requests.events.push_back(Event::Error {
                         kind: ErrorKind::InitDecodeFailed,
                         fatal: false,
                     });
@@ -899,7 +712,7 @@ impl DashSource {
 
     fn after_class(&mut self, id: ResourceId, class: FailureClass, now: Instant) {
         if !keeps_parked_prefix(class) {
-            self.stash.discard(&Purpose::Resource(id));
+            self.requests.discard_stash(&Purpose::Resource(id));
         }
         if let FailureClass::Retry { attempt, .. } = class {
             let wait = self
@@ -909,9 +722,10 @@ impl DashSource {
             // A deadline past the end of the clock can never be reached: the retry never fires.
             if let Some(at) = deadline(now, wait) {
                 self.retries.insert(id, at);
-                self.events
+                self.requests
+                    .events
                     .push_back(Event::Status(Status::Reconnecting { attempt }));
-                self.actions.push_back(Action::WakeAt(at));
+                self.requests.actions.push_back(Action::WakeAt(at));
             }
         }
     }
@@ -926,13 +740,16 @@ impl DashSource {
             return;
         };
         self.mpd_retry_at = Some(at);
-        self.events
+        self.requests
+            .events
             .push_back(Event::Status(Status::Reconnecting { attempt }));
-        self.actions.push_back(Action::WakeAt(at));
+        self.requests.actions.push_back(Action::WakeAt(at));
     }
 
     fn go_fatal(&mut self, kind: ErrorKind) {
-        self.events.push_back(Event::Error { kind, fatal: true });
+        self.requests
+            .events
+            .push_back(Event::Error { kind, fatal: true });
         self.fatal = true;
         self.reset_in_flight();
     }
@@ -953,33 +770,20 @@ impl DashSource {
         for id in due {
             self.retries.remove(&id);
             if !self.client.retry(id, now) {
-                self.stash.discard(&Purpose::Resource(id));
+                self.requests.discard_stash(&Purpose::Resource(id));
             }
         }
     }
 
     fn expire(&mut self, now: Instant) {
-        for conn in self.flight.overdue(now) {
-            if let Some(req) = self.flight.reqs.remove(&conn) {
-                self.actions.push_back(Action::Close { conn });
-                self.fail(req, now, CoreFailure::Timeout);
+        for conn in self.requests.overdue(now) {
+            if let Some(outcome) = self.requests.time_out(conn) {
+                self.outcome(outcome, now);
             }
         }
-        self.expire_inactive(now);
-    }
-
-    fn expire_inactive(&mut self, now: Instant) {
-        for conn in self.flight.stalled_conns(now, &mut self.actions) {
-            let stalled = self.flight.stall(
-                conn,
-                &mut self.stash,
-                Outbox {
-                    actions: &mut self.actions,
-                    events: &mut self.events,
-                },
-            );
-            if let Some(req) = stalled {
-                self.fail(req, now, CoreFailure::Timeout);
+        for conn in self.requests.stalled(now) {
+            if let Some(outcome) = self.requests.stall(conn) {
+                self.outcome(outcome, now);
             }
         }
     }
@@ -1047,15 +851,20 @@ impl DashSource {
     fn segment_in_flight(&self, id: ResourceId) -> bool {
         let ResourceId::Segment { rep, .. } = id else {
             return self
+                .requests
                 .flight
                 .reqs
                 .values()
                 .any(|req| req.purpose == Purpose::Resource(id));
         };
-        self.flight.reqs.values().any(|req| match req.purpose {
-            Purpose::Resource(ResourceId::Segment { rep: other, .. }) => other == rep,
-            _ => false,
-        })
+        self.requests
+            .flight
+            .reqs
+            .values()
+            .any(|req| match req.purpose {
+                Purpose::Resource(ResourceId::Segment { rep: other, .. }) => other == rep,
+                _ => false,
+            })
     }
 
     fn sync_wake(&mut self, now: Instant) {
@@ -1075,7 +884,7 @@ impl DashSource {
         };
         if self.wake_pushed != Some(at) {
             self.wake_pushed = Some(at);
-            self.actions.push_back(Action::WakeAt(at));
+            self.requests.actions.push_back(Action::WakeAt(at));
         }
     }
 
@@ -1144,9 +953,18 @@ impl DashSource {
             }
             _ => return,
         };
-        let mut req = new_req(purpose, method, url, byte_range, self.body_limit(purpose));
+        let limit = body_limit(
+            self.dash_config.utc_max_body_bytes,
+            self.requests.body_limits(),
+            purpose,
+        );
+        let mut req = new_req(purpose, url, byte_range, limit, self.mpd_accepted);
+        req.method = method;
         req.extra.conditional = conditional;
-        if let Some(parked) = self.stash.take(&purpose, &req.original_url, byte_range) {
+        if let Some(parked) = self
+            .requests
+            .take_stash(&purpose, &req.original_url, byte_range)
+        {
             req.resume_from = Some(u64::try_from(parked.body.len()).unwrap_or(u64::MAX));
             req.body = parked.body;
             req.basis = Some(parked.basis);
@@ -1154,35 +972,18 @@ impl DashSource {
         self.send(req, auth, now);
     }
 
-    fn flush_refused(&mut self) {
-        for (conn, cap) in core::mem::take(&mut self.refused_captures) {
-            self.events.push_back(cap.into_event());
-            self.actions.push_back(Action::Close { conn });
-        }
-    }
-
-    fn send(&mut self, mut req: Req, auth: &mut AuthState, now: Instant) {
-        self.flush_refused();
+    fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
         let mut headers = auth.request_headers(&req.url, now);
         if !self.utc_credentials && matches!(req.purpose, Purpose::Utc(_)) {
             headers.retain(|(name, _)| !is_credential_header(name));
         }
-        req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         headers.extend(req.extra.conditional.iter().cloned());
-        let method = req.extra.method.clone();
-        self.flight
-            .start(req, headers, method, now, &mut self.actions);
+        let method = req.method.clone();
+        self.requests.send(req, headers, method, now);
     }
 
     fn reset_in_flight(&mut self) {
-        let mut conns: Vec<ConnId> = self.flight.reqs.keys().copied().collect();
-        conns.sort_unstable();
-        for conn in conns {
-            self.actions.push_back(Action::Close { conn });
-        }
-        self.flight.clear();
-        self.stash.clear();
-        self.parked.clear();
+        self.requests.reset();
         self.retries.clear();
         self.mpd_retry_at = None;
         self.held.clear();
@@ -1217,7 +1018,7 @@ impl DashSource {
         if stopped != self.audio_stopped {
             self.audio_stopped = stopped;
             let specs = self.visible_tracks();
-            self.events.push_back(Event::Tracks(specs));
+            self.requests.events.push_back(Event::Tracks(specs));
         }
         self.announce_audio();
     }
@@ -1231,7 +1032,7 @@ impl DashSource {
             .known
             .chosen_audio
             .and_then(|i| self.known.audio.get(i));
-        self.events.push_back(Event::AudioRendition {
+        self.requests.events.push_back(Event::AudioRendition {
             index: self.known.chosen_audio,
             name: active.map(|a| a.name.clone()),
             language: active.and_then(|a| a.language.clone()),
@@ -1286,7 +1087,8 @@ impl DashSource {
             self.pending_audio = Some(choice);
         }
         self.known.chosen_audio = desired.unwrap_or(selection.chosen_audio);
-        self.events
+        self.requests
+            .events
             .push_back(Event::Variants(master_selection(selection)));
         self.announce_audio();
     }
@@ -1322,14 +1124,16 @@ impl DashSource {
                     self.go_fatal(kind);
                     return;
                 }
-                self.events.push_back(Event::Tracks(visible));
+                self.requests.events.push_back(Event::Tracks(visible));
             }
             Output::Samples { track_id, samples } => self.on_samples(track_id, samples),
-            Output::Discontinuity => self.events.push_back(Event::Discontinuity),
-            Output::PresentFrom { track_id, pts } => self.events.push_back(Event::PresentFrom {
-                track: track_id,
-                pts,
-            }),
+            Output::Discontinuity => self.requests.events.push_back(Event::Discontinuity),
+            Output::PresentFrom { track_id, pts } => {
+                self.requests.events.push_back(Event::PresentFrom {
+                    track: track_id,
+                    pts,
+                })
+            }
             Output::TrackDropped { cause, .. } => self.on_dropped(cause),
             Output::TrackSkipped {
                 track_id, fourcc, ..
@@ -1338,15 +1142,17 @@ impl DashSource {
                 if self.skipped_reported.first((track_id, fourcc.clone())) {
                     let kind = skipped_kind(track_id, fourcc);
                     self.skipped_kind.get_or_insert_with(|| kind.clone());
-                    self.events.push_back(Event::Error { kind, fatal: false });
+                    self.requests
+                        .events
+                        .push_back(Event::Error { kind, fatal: false });
                 }
             }
             Output::Damage(damage) => {
-                self.events.push_back(Event::Damage(damage));
+                self.requests.events.push_back(Event::Damage(damage));
             }
             Output::FragmentDamaged { .. } if !self.damaged_reported => {
                 self.damaged_reported = true;
-                self.events.push_back(Event::Error {
+                self.requests.events.push_back(Event::Error {
                     kind: ErrorKind::UnsupportedContainer {
                         reason: REASON_DAMAGED_FRAGMENT,
                     },
@@ -1357,11 +1163,11 @@ impl DashSource {
             Output::ClockSynced {
                 source,
                 uncertainty,
-            } => self.events.push_back(Event::ClockSynced {
+            } => self.requests.events.push_back(Event::ClockSynced {
                 source,
                 uncertainty_us: u64::try_from(uncertainty.as_micros()).unwrap_or(u64::MAX),
             }),
-            Output::SegmentLost { status, .. } => self.events.push_back(Event::Error {
+            Output::SegmentLost { status, .. } => self.requests.events.push_back(Event::Error {
                 kind: ErrorKind::SegmentFetchFailed { status },
                 fatal: false,
             }),
@@ -1371,7 +1177,7 @@ impl DashSource {
             }
             Output::EndOfStream => {
                 self.ended = true;
-                self.events.push_back(Event::Status(Status::Ended));
+                self.requests.events.push_back(Event::Status(Status::Ended));
             }
             Output::NonLinearSelection { .. } => self.report_feature(FEATURE_NONLINEAR_PLAYBACK),
             Output::SupplementaryVideo { .. } => self.report_feature(FEATURE_SUPPLEMENTARY_VIDEO),
@@ -1394,10 +1200,10 @@ impl DashSource {
         self.reported.clear();
         if !self.live {
             self.live = true;
-            self.events.push_back(Event::Status(Status::Live));
+            self.requests.events.push_back(Event::Status(Status::Live));
         }
         for sample in samples {
-            self.events.push_back(Event::Sample {
+            self.requests.events.push_back(Event::Sample {
                 track: track_id,
                 sample,
                 join: None,
@@ -1429,7 +1235,9 @@ impl DashSource {
             return;
         }
         self.drop_errors.push(kind.clone());
-        self.events.push_back(Event::Error { kind, fatal: false });
+        self.requests
+            .events
+            .push_back(Event::Error { kind, fatal: false });
     }
 
     fn on_notice(&mut self, notice: Notice) {
@@ -1443,7 +1251,7 @@ impl DashSource {
             Notice::UtcCrossOrigin => FEATURE_UTC_CROSS_ORIGIN,
             Notice::FellBehind => {
                 if self.reported.insert(ErrorKind::LiveEdgeLost.name()) {
-                    self.events.push_back(Event::Error {
+                    self.requests.events.push_back(Event::Error {
                         kind: ErrorKind::LiveEdgeLost,
                         fatal: false,
                     });
@@ -1458,7 +1266,7 @@ impl DashSource {
     /// A DASH feature this session leaves to the application, once.
     fn report_feature(&mut self, feature: &'static str) {
         if self.features_reported.insert(feature) {
-            self.events.push_back(Event::Error {
+            self.requests.events.push_back(Event::Error {
                 kind: ErrorKind::UnsupportedFeature { feature },
                 fatal: false,
             });
@@ -1497,6 +1305,14 @@ impl DashSource {
                 reason: REASON_UNKNOWN,
             },
         }
+    }
+}
+
+fn body_limit(utc_max: usize, limits: crate::source::fetch::BodyLimits, purpose: Purpose) -> usize {
+    match purpose {
+        Purpose::Mpd | Purpose::Imported(_) | Purpose::Alternative(_) => limits.manifest,
+        Purpose::Utc(_) => utc_max,
+        Purpose::Resource(_) => limits.segment,
     }
 }
 

@@ -361,7 +361,7 @@ lifecycle = "active"
 domain = "containers"
 summary = "ISO/IEC 14496-12:2026 (ISO BMFF) box syntax plus the sans-IO MP4 reader and writers: sample tables, fragments, CENC boxes, emsg, typed metadata, private-box registry."
 standards = "ISO/IEC 14496-12:2026, ISO/IEC 23001-7 (CENC boxes), ISO/IEC 23009-1 §5.10.3.3 (emsg), QuickTime File Format, 3GPP TS 26.244 (3GPP metadata atoms); DASH-IF IOP Part 10 V5.0.0"
-what = "Parses and serializes the ISO BMFF box layer below `transmux`: `size`/`type` headers (64-bit `largesize`, `uuid` usertype), the size-driven `BoxIter` walker, `ftyp`/`styp`/`mdat`, the sample-table/timing boxes, the visual-extension and sample-group boxes, the movie-fragment boxes, the CENC boxes, the §8.8.7/§8.8.8 fragment sample-offset resolver, the DASH Event Message Box (`emsg`), typed `udta`/`meta` metadata and the QuickTime atoms a `.mov` carries. On top of it: a sans-IO `Reader` that asks for structure byte ranges and yields every track and one sample descriptor at a time (fragmented files included, seeking through `stss`/`sidx`/`mfra`), a sample plan that is the file's index, fragmented and progressive writers, blocking drivers, and a `BoxRegistry` a third party registers its own private box or sample entry with. A file read and rewritten through it comes back byte for byte. It knows box syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`."
+what = "Parses and serializes the ISO BMFF box layer below `transmux`: `size`/`type` headers (64-bit `largesize`, `uuid` usertype), the size-driven `BoxIter` walker, `ftyp`/`styp`/`mdat`, the sample-table/timing boxes, the visual-extension and sample-group boxes, the movie-fragment boxes, the CENC boxes, the §8.8.7/§8.8.8 fragment sample-offset resolver, the DASH Event Message Box (`emsg`), typed `udta`/`meta` metadata and the QuickTime atoms a `.mov` carries. On top of it: a sans-IO `Reader` that asks for structure byte ranges and yields every track and one sample descriptor at a time (fragmented files included, seeking through `stss`/`sidx`/`mfra`), a sample plan that is the file's index, fragmented and progressive writers, blocking drivers, and a `BoxRegistry` a third party registers its own private box or sample entry with. A file read and rewritten through it comes back byte for byte. It knows box syntax only, never the media IR or a codec bitstream, so it depends only on `broadcast-core`. The box counts the docs quote come from `coverage::TYPED_BOXES`; box four-CCs live here and nowhere else in the workspace."
 crates_io = true
 lifecycle = "active"
 
@@ -419,7 +419,7 @@ lifecycle = "active"
 domain = "live"
 summary = "Sans-IO RTSP 1.0 and 2.0 client and server engines, interleaved RTP/RTCP, Basic/Digest/Bearer client auth."
 standards = "RFC 7826 (RTSP 2.0, feature `rtsp2`); RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth"
-what = "Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The `v1` module puts the RTSP 1.0 client and server on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The optional `tokio` (+ `tls`) feature adds a socket adapter. The optional `rtsp2` feature adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; `v2::Client` is on the same contract. Requires `std`."
+what = "Driveable client and server state machines with CSeq correlation, Transport negotiation and interleaved framing over the `rtsp-types` codec, with auth through `broadcast-auth`. The `v1` module puts the RTSP 1.0 client and server on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`). The optional `tokio` (+ `tls`) feature adds a socket adapter. The `rtsp2` feature (on by default) adds sans-IO RTSP 2.0 (RFC 7826) client and server engines and its typed headers; `v2::Client` is on the same contract. Requires `std`."
 crates_io = true
 lifecycle = "active"
 
@@ -435,7 +435,7 @@ lifecycle = "active"
 domain = "live"
 summary = "SRT packet codecs, HSv5 handshake (caller/listener/rendezvous), ARQ, TSBPD, LiveCC/FileCC, optional crypto."
 standards = "draft-sharabayko-srt-01"
-what = "Sans-IO SRT: packet codecs, the HSv5 handshake state machines, an ARQ reliability engine, a TSBPD delivery scheduler, LiveCC pacing and FileCC congestion control, optional payload encryption (`crypto`) and an optional tokio UDP adapter (`tokio`). The core is `no_std`."
+what = "Sans-IO SRT: packet codecs, the HSv5 handshake state machines, an ARQ reliability engine, a TSBPD delivery scheduler, LiveCC pacing and FileCC congestion control, optional payload encryption (`crypto`) and an optional tokio UDP adapter (`tokio`). The core is `no_std`; the UDP adapter binds through `broadcast_net::udp_bind`."
 crates_io = true
 lifecycle = "active"
 

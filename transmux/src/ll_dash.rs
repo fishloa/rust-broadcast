@@ -234,7 +234,6 @@ impl LlSegmenter {
         if target_duration.is_zero() {
             return Err(Error::invalid_config("target_duration", "must be positive"));
         }
-        let target_duration_secs = target_duration.as_secs_f64();
         if chunk_samples == 0 {
             return Err(Error::invalid_config(
                 "chunk_samples",
@@ -265,8 +264,8 @@ impl LlSegmenter {
         // the *audio* track and its segments did not begin on an IRAP.
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
 
-        let anchor_timescale = tracks[anchor].timescale.get() as f64;
-        let target_ticks = ((target_duration_secs * anchor_timescale) as u64).max(1);
+        let target_ticks =
+            crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
         let tracks = tracks
             .into_iter()
@@ -545,7 +544,8 @@ impl LlSegmenter {
 /// count: a chunk that takes 3 video AUs also takes every audio frame inside
 /// those 3 AUs, so audio accompanies the video in each chunk (audit r05-W27)
 /// instead of waiting for the segment's final chunk. Always takes at least one
-/// sample when one is available, so an over-target first sample cannot stall.
+/// sample that adds time when one is available, so an over-target first sample
+/// cannot stall; leading samples that add no time ride with it.
 fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.pending.is_empty() {
         return 0;
@@ -555,13 +555,13 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     let mut end = 0usize;
     for s in &*t.pending {
         let next = clock.tick(s);
-        if end > 0 && span + next > target_ticks {
+        if span > 0 && span + next > target_ticks {
             break;
         }
         span += next;
         end += 1;
     }
-    end.max(1).min(t.pending.len())
+    end
 }
 
 /// [`Stage`] adoption: `In = MuxInput`, `Out = MuxOutput` — the same muxer
@@ -623,3 +623,51 @@ impl Stage for LlSegmenter {
 mod mpd;
 #[cfg(feature = "std")]
 pub use mpd::*;
+
+#[cfg(test)]
+mod target_ticks_tests {
+    use super::*;
+    use crate::units::{avc_track_spec, target_ticks_cases as case};
+
+    #[test]
+    fn the_target_is_the_exact_tick_count_of_the_duration() {
+        let seg = LlSegmenter::new(
+            alloc::vec![avc_track_spec(case::TIMESCALE)],
+            test_harness::values::timescale(case::TIMESCALE),
+            case::target(),
+            1,
+            crate::segment_log::LogCapacity::Unbounded,
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("segmenter");
+        assert_eq!(seg.target_ticks, case::TICKS);
+    }
+}
+
+#[cfg(test)]
+mod take_span_tests {
+    use super::*;
+    use crate::units::avc_track_spec;
+
+    fn sample(dts: i64, duration: Option<u32>) -> Sample {
+        Sample::new(alloc::vec![0u8; 4], Some(dts), Some(dts), duration, true)
+            .expect("valid timing")
+    }
+
+    #[test]
+    fn a_leading_sample_without_duration_does_not_make_a_chunk_alone() {
+        const SAMPLE_TICKS: u32 = 1000;
+        let mut pending = PendingBuf::new();
+        pending.push(sample(0, None));
+        pending.push(sample(i64::from(SAMPLE_TICKS), Some(SAMPLE_TICKS)));
+        let track = TrackState {
+            spec: avc_track_spec(SAMPLE_TICKS),
+            pending,
+            segment_start: 0,
+            segment_samples: 0,
+            base_decode: 0,
+            flush_clock: MediaClock::new(),
+        };
+        assert_eq!(take_span(&track, u64::from(SAMPLE_TICKS) / 2), 2);
+    }
+}

@@ -238,20 +238,163 @@ impl Default for Document {
     }
 }
 
+// ─── Attribute groups ──────────────────────────────────────────────
+//
+// Each group is the set of attributes that TTML2's element syntax boxes list
+// together (`private/specs-verified/w3c/ttml-subtitle/ttml2-syntax.md` §3.3,
+// §3.4, §3.6, §3.7). An element holds a group exactly when its box lists all of
+// the group's attributes.
+
+/// `xml:id`, `xml:lang`, `xml:space`, `xml:base` — listed by every element box
+/// except `chunk` (ttml2-syntax.md §3.3 `tt`, `head`, `body`, …).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct CoreAttributes {
+    /// XML id.
+    pub xml_id: Option<String>,
+    /// XML language, e.g. "en".
+    pub xml_lang: Option<String>,
+    /// XML space: "default" or "preserve".
+    pub xml_space: Option<XmlSpace>,
+    /// `xml:base` — TTML2 §7.4.
+    pub xml_base: Option<String>,
+}
+
+impl CoreAttributes {
+    /// Set `xml:id`.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.xml_id = Some(id.into());
+        self
+    }
+    /// Set `xml:lang`.
+    pub fn with_lang(mut self, lang: impl Into<String>) -> Self {
+        self.xml_lang = Some(lang.into());
+        self
+    }
+    /// Set `xml:space`.
+    pub fn with_space(mut self, space: XmlSpace) -> Self {
+        self.xml_space = Some(space);
+        self
+    }
+    /// Set `xml:base`.
+    pub fn with_base(mut self, base: impl Into<String>) -> Self {
+        self.xml_base = Some(base.into());
+        self
+    }
+}
+
+/// `begin`, `dur`, `end`, `timeContainer` — the timing attributes of the timed
+/// elements `body`, `div`, `p`, `span`, `image`, `audio` and `region`
+/// (ttml2-syntax.md §3.7; `set` has no `timeContainer`, so it carries its own
+/// `begin`/`dur`/`end`).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct TimingAttributes {
+    /// `begin` time expression.
+    pub begin: Option<String>,
+    /// `dur` time expression.
+    pub dur: Option<String>,
+    /// `end` time expression.
+    pub end: Option<String>,
+    /// `timeContainer`: "par" or "seq".
+    pub time_container: Option<String>,
+}
+
+impl TimingAttributes {
+    /// Set `begin`.
+    pub fn with_begin(mut self, begin: impl Into<String>) -> Self {
+        self.begin = Some(begin.into());
+        self
+    }
+    /// Set `dur`.
+    pub fn with_dur(mut self, dur: impl Into<String>) -> Self {
+        self.dur = Some(dur.into());
+        self
+    }
+    /// Set `end`.
+    pub fn with_end(mut self, end: impl Into<String>) -> Self {
+        self.end = Some(end.into());
+        self
+    }
+    /// Set `timeContainer`.
+    pub fn with_time_container(mut self, container: impl Into<String>) -> Self {
+        self.time_container = Some(container.into());
+        self
+    }
+}
+
+/// `region`, `style`, `animate`, `condition` — what ties `body`, `div`, `p`,
+/// `span`, `image` and `audio` to a region, to styles, to animations and to a
+/// condition (ttml2-syntax.md §3.3, §3.4). `br` has only `style` and
+/// `condition`, `region` (the element) lacks `region`: they hold their own.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct BindingAttributes {
+    /// `region` IDREF.
+    pub region: Option<String>,
+    /// `style` IDREFS.
+    pub style: Option<String>,
+    /// `animate` IDREFS.
+    pub animate: Option<String>,
+    /// `condition` expression.
+    pub condition: Option<String>,
+}
+
+impl BindingAttributes {
+    /// Set `region`.
+    pub fn with_region(mut self, region: impl Into<String>) -> Self {
+        self.region = Some(region.into());
+        self
+    }
+    /// Set `style`.
+    pub fn with_style(mut self, style: impl Into<String>) -> Self {
+        self.style = Some(style.into());
+        self
+    }
+    /// Set `animate`.
+    pub fn with_animate(mut self, animate: impl Into<String>) -> Self {
+        self.animate = Some(animate.into());
+        self
+    }
+    /// Set `condition`.
+    pub fn with_condition(mut self, condition: impl Into<String>) -> Self {
+        self.condition = Some(condition.into());
+        self
+    }
+}
+
+/// `ttm:role`, `ttm:roleSource` — the TT Metadata Namespace attributes
+/// (TTML2 §14.6.1, §14.6.2) on the elements this crate models them for.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct TtmAttributes {
+    /// `ttm:role`.
+    pub role: Option<String>,
+    /// `ttm:roleSource`.
+    pub role_source: Option<String>,
+}
+
+impl TtmAttributes {
+    /// Set `ttm:role`.
+    pub fn with_role(mut self, role: impl Into<String>) -> Self {
+        self.role = Some(role.into());
+        self
+    }
+    /// Set `ttm:roleSource`.
+    pub fn with_role_source(mut self, source: impl Into<String>) -> Self {
+        self.role_source = Some(source.into());
+        self
+    }
+}
+
 // ─── Element types ─────────────────────────────────────────────────
 
 /// The root `<tt>` element — TTML2 §8.1.1.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TtElement {
-    /// XML language, e.g. "en".
-    pub xml_lang: Option<String>,
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML space: "default" or "preserve".
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `ttp:timeBase` — default "media".
     pub ttp_time_base: Option<String>,
     /// `ttp:frameRate` — default 30.
@@ -304,17 +447,14 @@ pub struct TtElement {
     pub ittp_aspect_ratio: Option<String>,
     /// `ittp:progressivelyDecodable` — IMSC extension (IMSC 1.1 §7.8.2).
     pub ittp_progressively_decodable: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Optional `<head>` child.
     pub head: Option<HeadElement>,
     /// Optional `<body>` child.
     pub body: Option<BodyElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// Vendor `xmlns:` declarations written on `<tt>` itself. The XML reader
     /// consumes every namespace declaration, so a vendor binding that only a
@@ -401,16 +541,9 @@ impl TtElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct HeadElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -420,10 +553,8 @@ pub struct HeadElement {
     pub layout: Option<LayoutElement>,
     /// `<resources>` container (TTML2 §9.1.6).
     pub resources: Option<ResourcesElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -431,34 +562,15 @@ pub struct HeadElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BodyElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`: "par" or "seq".
-    pub time_container: Option<String>,
-    /// `region` binding.
-    pub region: Option<String>,
-    /// `style` IDREFS binding.
-    pub style: Option<String>,
-    /// `animate` IDREFS binding.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
     /// Style attributes on the body.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child `<div>` elements.
     pub divs: Vec<DivElement>,
@@ -466,10 +578,8 @@ pub struct BodyElement {
     pub metadata: Vec<MetadataChild>,
     /// Animation children.
     pub animations: Vec<AnimationChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -477,34 +587,15 @@ pub struct BodyElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct DivElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`.
-    pub time_container: Option<String>,
-    /// `region` IDREF.
-    pub region: Option<String>,
-    /// `style` IDREFS.
-    pub style: Option<String>,
-    /// `animate` IDREFS.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// SMPTE-TT `smpte:backgroundImage` attribute (IMSC 1.1 §9.4.5).
     pub smpte_background_image: Option<String>,
@@ -518,10 +609,8 @@ pub struct DivElement {
     pub metadata: Vec<MetadataChild>,
     /// Animation children.
     pub animations: Vec<AnimationChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -529,34 +618,15 @@ pub struct DivElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct PElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`.
-    pub time_container: Option<String>,
-    /// `region` IDREF.
-    pub region: Option<String>,
-    /// `style` IDREFS.
-    pub style: Option<String>,
-    /// `animate` IDREFS.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child content: text nodes, `<span>`, `<br>`, `<image>`, `<audio>`
     /// (Embedded.class is legal in `<p>` per TTML2 §8.1.5).
@@ -565,10 +635,8 @@ pub struct PElement {
     pub metadata: Vec<MetadataChild>,
     /// Animation children.
     pub animations: Vec<AnimationChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -576,34 +644,15 @@ pub struct PElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SpanElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`.
-    pub time_container: Option<String>,
-    /// `region` IDREF.
-    pub region: Option<String>,
-    /// `style` IDREFS.
-    pub style: Option<String>,
-    /// `animate` IDREFS.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child content: text nodes, nested `<span>`, `<br>`, `<image>`, `<audio>`
     /// (TTML2 §8.1.6 allows Embedded.class in `<span>` too).
@@ -612,10 +661,8 @@ pub struct SpanElement {
     pub metadata: Vec<MetadataChild>,
     /// Animation children.
     pub animations: Vec<AnimationChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -623,26 +670,17 @@ pub struct SpanElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BrElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `style` IDREFS.
     pub style: Option<String>,
     /// `condition` expression.
     pub condition: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§8.1.7 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
 }
 
@@ -650,14 +688,8 @@ pub struct BrElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SetElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `begin` time expression.
     pub begin: Option<String>,
     /// `dur` time expression.
@@ -670,21 +702,16 @@ pub struct SetElement {
     pub repeat_count: Option<String>,
     /// `condition` expression.
     pub condition: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1.
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child `<metadata>` elements (TTML2 §13.1.3 content model).
     pub metadata: Vec<MetadataChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -692,40 +719,18 @@ pub struct SetElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct ImageElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`.
-    pub time_container: Option<String>,
-    /// `region` IDREF.
-    pub region: Option<String>,
-    /// `style` IDREFS.
-    pub style: Option<String>,
-    /// `animate` IDREFS.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§9.1.5 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// `src` URI.
     pub src: Option<String>,
     /// `type` MIME type.
     pub type_: Option<String>,
-    /// `tts:extent` on the image.
-    pub tts_extent: Option<String>,
     /// `xlink:href` (TTML2 §9.1.5).
     pub xlink_href: Option<String>,
     /// `xlink:role` (TTML2 §9.1.5).
@@ -736,10 +741,9 @@ pub struct ImageElement {
     pub xlink_title: Option<String>,
     /// `xlink:show` (TTML2 §9.1.5, default "new").
     pub xlink_show: Option<String>,
-    /// Other style attributes.
+    /// Style attributes, including `tts:extent`.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -747,10 +751,8 @@ pub struct ImageElement {
     pub animations: Vec<AnimationChild>,
     /// Child `<source>` elements (TTML2 §9.1.7).
     pub sources: Vec<SourceElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -815,25 +817,16 @@ pub enum MetadataChild {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct MetadataElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition` expression.
     pub condition: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child metadata items.
     pub children: Vec<MetadataChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -905,25 +898,16 @@ impl Drop for EbuttmElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TtmTextElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition` expression.
     pub condition: Option<String>,
     /// Text content.
     pub text: String,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -934,27 +918,18 @@ pub struct TtmTextElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TtmAgentElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition`.
     pub condition: Option<String>,
     /// `type`: person, character, group, organization, other.
     pub type_: Option<String>,
     /// Child `<ttm:name>` elements.
     pub names: Vec<TtmNameElement>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -965,27 +940,18 @@ pub struct TtmAgentElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TtmNameElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition`.
     pub condition: Option<String>,
     /// `type`: full, family, given, alias, other.
     pub type_: Option<String>,
     /// Text content.
     pub text: String,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -996,14 +962,8 @@ pub struct TtmNameElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TtmItemElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition`.
     pub condition: Option<String>,
     /// `name` — either a named-item or QName.
@@ -1012,13 +972,10 @@ pub struct TtmItemElement {
     pub text: Option<String>,
     /// Nested `<ttm:item>` elements.
     pub items: Vec<TtmItemElement>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -1029,15 +986,12 @@ pub struct TtmItemElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct EbuttmElement {
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Children within the EBU-TT-M element.
     pub children: Vec<MetadataChild>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// `xmlns:` declarations in scope on this element; re-emitted on `<tt>`
     /// (TTML2 §7.2, #1110/TT-W1). Always set by `parse_str`.
@@ -1048,8 +1002,7 @@ pub struct EbuttmElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct EbuttmTextElement {
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Text content.
     pub text: String,
@@ -1062,21 +1015,12 @@ pub struct EbuttmTextElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct IttmAltTextElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// Text content.
     pub text: String,
@@ -1091,21 +1035,12 @@ pub struct IttmAltTextElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct LayoutElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
     /// Child `<region>` elements.
     pub regions: Vec<RegionElement>,
@@ -1115,36 +1050,21 @@ pub struct LayoutElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct RegionElement {
-    /// XML id (required for referential binding).
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
-    /// `timeContainer`.
-    pub time_container: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
     /// `style` IDREFS.
     pub style: Option<String>,
     /// `animate` IDREFS.
     pub animate: Option<String>,
     /// `condition` expression.
     pub condition: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1.
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// Style attributes on the region.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Child `<metadata>` elements (§11.1.2 content model).
     pub metadata: Vec<MetadataChild>,
@@ -1152,10 +1072,8 @@ pub struct RegionElement {
     pub animations: Vec<AnimationChild>,
     /// Child `<style>` elements (§11.1.2 content model).
     pub styles: Vec<StyleElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1165,25 +1083,16 @@ pub struct RegionElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct StylingElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `<initial>` elements.
     pub initials: Vec<InitialElement>,
     /// `<style>` elements.
     pub styles: Vec<StyleElement>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1191,25 +1100,16 @@ pub struct StylingElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct InitialElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition`.
     pub condition: Option<String>,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1217,27 +1117,18 @@ pub struct InitialElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct StyleElement {
-    /// XML id (required for referential binding).
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition`.
     pub condition: Option<String>,
     /// `style` (IDREFS, for chaining).
     pub style: Option<String>,
     /// Style attributes.
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1398,46 +1289,25 @@ broadcast_core::impl_spec_display!(XmlSpace);
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct AudioElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// `begin` time expression.
-    pub begin: Option<String>,
-    /// `dur` time expression.
-    pub dur: Option<String>,
-    /// `end` time expression.
-    pub end: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// `begin`, `dur`, `end`, `timeContainer`.
+    pub timing: TimingAttributes,
     /// `clipBegin` time expression (§9.1.1).
     pub clip_begin: Option<String>,
     /// `clipEnd` time expression (§9.1.1).
     pub clip_end: Option<String>,
-    /// `timeContainer`: "par" or "seq".
-    pub time_container: Option<String>,
-    /// `region` IDREF.
-    pub region: Option<String>,
-    /// `style` IDREFS.
-    pub style: Option<String>,
-    /// `animate` IDREFS.
-    pub animate: Option<String>,
-    /// `condition` expression.
-    pub condition: Option<String>,
+    /// `region`, `style`, `animate`, `condition`.
+    pub binding: BindingAttributes,
     /// `src` URI (§9.1.1).
     pub src: Option<String>,
     /// `type` MIME type (§9.1.1).
     pub type_: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§9.1.1 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// Style attributes (§9.1.1 allows any TT Style Namespace attributes).
     pub style_attributes: StyleAttributes,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -1445,14 +1315,11 @@ pub struct AudioElement {
     pub animations: Vec<AnimationChild>,
     /// Child `<source>` elements (§9.1.7).
     pub sources: Vec<SourceElement>,
-
     /// Character data directly inside `<audio>` (TTML2 §9.3 allows
     /// Character.class content; IMSC audio is usually empty).
     pub text: Option<String>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1473,8 +1340,7 @@ pub struct ChunkElement {
     pub xml_base: Option<String>,
     /// Character data of the chunk.
     pub text: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
 }
 
@@ -1483,14 +1349,8 @@ pub struct ChunkElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct DataElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition` expression.
     pub condition: Option<String>,
     /// `encoding`: base16/base32/base32hex/base64/base64url (§9.1.3).
@@ -1503,14 +1363,11 @@ pub struct DataElement {
     pub src: Option<String>,
     /// `type` MIME type.
     pub type_: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§9.1.3 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
     /// Character data (when content is #PCDATA).
     pub text: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -1518,10 +1375,8 @@ pub struct DataElement {
     pub chunks: Vec<ChunkElement>,
     /// Child `<source>` elements (when content is `(Metadata.class*, source+)`).
     pub sources: Vec<SourceElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1529,14 +1384,8 @@ pub struct DataElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct FontElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition` expression.
     pub condition: Option<String>,
     /// `family` name.
@@ -1552,12 +1401,9 @@ pub struct FontElement {
     pub type_: Option<String>,
     /// `weight`: normal/bold (§9.1.4).
     pub weight: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§9.1.4 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -1565,10 +1411,8 @@ pub struct FontElement {
     pub animations: Vec<AnimationChild>,
     /// Child `<source>` elements (§9.1.7).
     pub sources: Vec<SourceElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1576,16 +1420,9 @@ pub struct FontElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct ResourcesElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
@@ -1597,10 +1434,8 @@ pub struct ResourcesElement {
     pub audio: Vec<AudioElement>,
     /// Child `<font>` elements (§9.1.4).
     pub fonts: Vec<FontElement>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }
 
@@ -1609,14 +1444,8 @@ pub struct ResourcesElement {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SourceElement {
-    /// XML id.
-    pub xml_id: Option<String>,
-    /// XML language.
-    pub xml_lang: Option<String>,
-    /// XML space.
-    pub xml_space: Option<XmlSpace>,
-    /// `xml:base` — TTML2 §7.4.
-    pub xml_base: Option<String>,
+    /// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+    pub core: CoreAttributes,
     /// `condition` expression.
     pub condition: Option<String>,
     /// `format` (data format — NCName or URI).
@@ -1625,20 +1454,15 @@ pub struct SourceElement {
     pub src: Option<String>,
     /// `type` MIME type.
     pub type_: Option<String>,
-    /// `ttm:role` — TTML2 §14.6.1 (§9.1.7 allows TT Metadata Namespace attributes).
-    pub ttm_role: Option<String>,
-    /// `ttm:roleSource` — TTML2 §14.6.2.
-    pub ttm_role_source: Option<String>,
-    /// Attributes in namespaces this crate does not model, preserved with
-    /// their original `xmlns:` prefix bindings (TTML2 §7.2, #1110/TT-W1).
+    /// `ttm:role`, `ttm:roleSource`.
+    pub ttm: TtmAttributes,
+    /// Attributes this crate does not model, with their `xmlns:` prefixes (TTML2 §7.2, #1110/TT-W1).
     pub foreign_attributes: Vec<ForeignAttribute>,
     /// Metadata children.
     pub metadata: Vec<MetadataChild>,
     /// Optional nested `<data>` (§9.1.7 content model: `Metadata.class*, data?`).
     pub data: Option<Box<DataElement>>,
-    /// Unmodeled child elements, in document order relative to each other (their
-    /// position among the modeled/metadata/animation children is not tracked;
-    /// TTML2 §7.2/§7.3,
-    /// #1110/TT-W1).
+    /// Unmodeled child elements; their position among the modeled children is
+    /// not tracked (TTML2 §7.2/§7.3, #1110/TT-W1).
     pub unknown_children: Vec<UnknownElement>,
 }

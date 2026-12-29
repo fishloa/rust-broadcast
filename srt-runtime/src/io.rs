@@ -97,8 +97,7 @@ use crate::link::{CallerParams, Link, LinkCadence, LinkSetup, LinkTimers, shutdo
 use crate::listener::{ListenerHandshake, ListenerHandshakeState};
 use crate::livecc::MaxBwConfig;
 use crate::packet::{
-    ControlPacket, EncryptionField, HandshakeExtensionFlags, HandshakeExtensions, HandshakePacket,
-    HandshakeType, SEQ_NUMBER_MASK, SrtPacket,
+    ControlPacket, EncryptionField, HandshakePacket, HandshakeType, SEQ_NUMBER_MASK, SrtPacket,
 };
 
 // ===========================================================================
@@ -846,22 +845,12 @@ fn build_encryption_rejection(
     own_socket_id: u32,
     config: &HandshakeConfig,
 ) -> Result<Vec<u8>> {
-    let hp_out = HandshakePacket {
-        timestamp: crate::packet::SrtTimestamp::ZERO,
-        dest_socket_id: crate::packet::SocketId::from_wire(hp.srt_socket_id),
-        version: handshake_sm::HANDSHAKE_VERSION_5,
-        encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags::new(0),
-        initial_seq_number: 0,
-        mtu: config.mtu,
-        max_flow_window_size: config.max_flow_window_size,
-        handshake_type: RejectionReason::Unsecure.to_handshake_type(),
-        srt_socket_id: own_socket_id,
-        syn_cookie: 0,
-        peer_ip: config.local_ip,
-        extensions: HandshakeExtensions(Vec::new()),
-    };
-    handshake_sm::build_bytes(hp_out)
+    handshake_sm::build_bytes(config.rejection(
+        &handshake_sm::WireClock::default(),
+        own_socket_id,
+        hp.srt_socket_id,
+        RejectionReason::Unsecure,
+    ))
 }
 
 /// Runs `fut` for at most `limit`; expiry is `Error::Io { kind: TimedOut, context }`.

@@ -16,8 +16,8 @@ Each item is tagged with how it is enforced:
   (`round_trip.rs`, `serde_round_trip.rs`, `yoke.rs`).
 - [AUDIT] An **in-module** round-trip test exists (per the project convention),
   exercising each conditional branch where the layout is conditional.
-- [REVIEW] No magic numbers: every hex literal outside `#[cfg(test)]` is a named
-  const, enum discriminant, or an idiomatic bit-mask. (clippy + review.)
+- [REVIEW] Numbers: every hex code and large number outside `#[cfg(test)]` is a named
+  const or enum discriminant; small decimals, units and byte masks are written directly. (clippy + review.)
 
 ## 2. Dispatch & drift
 - [CI] Wired into the generating macro (`declare_descriptors!` /
@@ -35,7 +35,7 @@ Each item is tagged with how it is enforced:
 - [REVIEW] Public **structs** stay bare/constructable (matches the existing set —
   downstream builds them for the serialize path); do NOT add `#[non_exhaustive]`
   to a descriptor struct unless the spec genuinely reserves growth there.
-- [CI] Every public enum has `name()` + `impl_spec_display!` (`workspace-guards` `label` table);
+- [CI] Every public enum has `name()` + `Display` (`spec_enum!` or `impl_spec_display!`) (`workspace-guards` `label` table);
   data-carrying ADTs go in its SKIP list.
 
 ## 4. Typing (minimise untyped surface)

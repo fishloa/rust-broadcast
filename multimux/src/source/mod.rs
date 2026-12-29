@@ -45,7 +45,15 @@ mod segment_tests;
 /// Default demand (in bytes) a source asks the pipeline to feed per
 /// iteration.
 pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
+
+/// The largest UDP datagram read in one receive: the largest a UDP
+/// datagram can be (65,535 payload bytes plus header). Shared by the WebRTC
+/// media sockets.
+#[cfg(any(feature = "whip", feature = "whep"))]
+pub(crate) const MAX_UDP_DATAGRAM: usize = 65_536;
 pub(crate) mod client_host;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod operator_recording;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod pull_gap_tests;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -230,6 +238,9 @@ impl PullLimits {
 /// next arriving.
 const SEGMENTED_QUEUE_BODIES: usize = 2;
 
+/// How many ways the in-flight budget is shared: the segments' share is one of these.
+const SEGMENT_WINDOW_SHARE: usize = 2;
+
 impl PullLimits {
     /// Sample bytes a segmented pull input's session may hold queued for the
     /// host: one whole [`Self::max_http_body_bytes`] segment being delivered
@@ -237,6 +248,13 @@ impl PullLimits {
     pub(crate) fn segmented_event_queue_bytes(&self) -> usize {
         self.max_http_body_bytes
             .saturating_mul(SEGMENTED_QUEUE_BODIES)
+    }
+
+    /// Segment requests a DASH or Smooth session keeps outstanding: half of
+    /// [`Self::max_inflight_fetches`], which leaves room for the manifest, the
+    /// inits and the clock requests.
+    pub(crate) fn segment_window(&self) -> usize {
+        self.max_inflight_fetches.div_ceil(SEGMENT_WINDOW_SHARE)
     }
 }
 

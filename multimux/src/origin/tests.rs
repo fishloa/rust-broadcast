@@ -2214,6 +2214,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::Custom {
@@ -2256,6 +2257,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::LlHls],
@@ -2560,15 +2562,13 @@ mod origin_tests {
 
         // A TCP port nothing listens on: every HTTP/RTSP-based puller gets a
         // connection refused practically instantly.
-        let refused = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve tcp port");
-        let refused_addr = refused.local_addr().expect("local addr");
-        drop(refused);
+        let refused_addr = std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            test_fixtures::process::refusing_tcp_port(),
+        ));
 
         let reserve_udp = || {
-            let s = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve udp port");
-            let addr = s.local_addr().expect("local addr");
-            drop(s);
-            addr
+            std::net::SocketAddr::from(([127, 0, 0, 1], test_fixtures::process::free_udp_port()))
         };
         let quiet_rtp_addr = reserve_udp();
         let quiet_ts_udp_addr = reserve_udp();
@@ -2587,6 +2587,7 @@ mod origin_tests {
             crate::config::InputSpec::Rtsp {
                 url: format!("rtsp://{refused_addr}/x"),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             crate::config::InputSpec::Rtp {

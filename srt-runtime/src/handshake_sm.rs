@@ -40,8 +40,8 @@ use crate::packet::handshake::{HS_EXT_FLAG_CONFIG, HS_EXT_FLAG_HSREQ};
 use crate::packet::{Cipher, KmAuth, KmKeyFlag, StreamEncapsulation};
 use crate::packet::{
     ControlPacket, EncryptionField, GroupMembershipExtension, HandshakeExtensionBlock,
-    HandshakeExtensionMessageFlags, HandshakeExtensions, HandshakePacket, HandshakeType,
-    HsExtMessage,
+    HandshakeExtensionFlags, HandshakeExtensionMessageFlags, HandshakeExtensions, HandshakePacket,
+    HandshakeType, HsExtMessage, SocketId, SrtTimestamp,
 };
 
 /// A base protocol version number of `4` — the value the Caller's INDUCTION
@@ -76,120 +76,51 @@ pub const REJECTION_CODE_BASE: u32 = 1000;
 /// [`RejectionReason::from_handshake_type`]).
 pub const REJECTION_CODE_LIMIT: u32 = 0x8000_0000;
 
-/// Handshake Rejection Reason (`draft-sharabayko-srt-01` §4.3, Table 7). Sent
-/// in place of a normal `Handshake Type` value (`1000 + code`, decoded via
-/// [`HandshakeType::Reserved`]) when a connection attempt is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum RejectionReason {
-    /// `1000`: unknown reason.
-    Unknown,
-    /// `1001`: system function error.
-    System,
-    /// `1002`: rejected by peer.
-    Peer,
-    /// `1003`: resource allocation problem.
-    Resource,
-    /// `1004`: incorrect data in handshake.
-    Rogue,
-    /// `1005`: listener's backlog exceeded.
-    Backlog,
-    /// `1006`: internal program error.
-    Ipe,
-    /// `1007`: socket is closing.
-    Close,
-    /// `1008`: peer is an older version than the agent's minimum.
-    Version,
-    /// `1009`: rendezvous cookie collision.
-    RdvCookie,
-    /// `1010`: wrong password.
-    BadSecret,
-    /// `1011`: password required or unexpected.
-    Unsecure,
-    /// `1012`: stream flag collision.
-    MessageApi,
-    /// `1013`: incompatible congestion-controller type.
-    Congestion,
-    /// `1014`: incompatible packet filter.
-    Filter,
-    /// `1015`: incompatible group.
-    Group,
-    /// A `1000 + code` value Table 7 does not define.
-    Reserved(u32),
+broadcast_common::spec_enum! {
+    /// Handshake Rejection Reason (`draft-sharabayko-srt-01` §4.3, Table 7). Sent
+    /// in place of a normal `Handshake Type` value (`1000 + code`, decoded via
+    /// [`HandshakeType::Reserved`]) when a connection attempt is refused.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum RejectionReason: u32 = pub from_bits / pub to_bits {
+        /// unknown reason.
+        1000 => Unknown "REJ_UNKNOWN",
+        /// system function error.
+        1001 => System "REJ_SYSTEM",
+        /// rejected by peer.
+        1002 => Peer "REJ_PEER",
+        /// resource allocation problem.
+        1003 => Resource "REJ_RESOURCE",
+        /// incorrect data in handshake.
+        1004 => Rogue "REJ_ROGUE",
+        /// listener's backlog exceeded.
+        1005 => Backlog "REJ_BACKLOG",
+        /// internal program error.
+        1006 => Ipe "REJ_IPE",
+        /// socket is closing.
+        1007 => Close "REJ_CLOSE",
+        /// peer is an older version than the agent's minimum.
+        1008 => Version "REJ_VERSION",
+        /// rendezvous cookie collision.
+        1009 => RdvCookie "REJ_RDVCOOKIE",
+        /// wrong password.
+        1010 => BadSecret "REJ_BADSECRET",
+        /// password required or unexpected.
+        1011 => Unsecure "REJ_UNSECURE",
+        /// stream flag collision.
+        1012 => MessageApi "REJ_MESSAGEAPI",
+        /// incompatible congestion-controller type.
+        1013 => Congestion "REJ_CONGESTION",
+        /// incompatible packet filter.
+        1014 => Filter "REJ_FILTER",
+        /// incompatible group.
+        1015 => Group "REJ_GROUP",
+        _ => Reserved,
+    }
 }
 
 impl RejectionReason {
-    /// Decode a Table 7 wire code (the value carried in `Handshake Type`,
-    /// i.e. already `1000 + code`).
-    pub fn from_bits(v: u32) -> Self {
-        match v {
-            1000 => RejectionReason::Unknown,
-            1001 => RejectionReason::System,
-            1002 => RejectionReason::Peer,
-            1003 => RejectionReason::Resource,
-            1004 => RejectionReason::Rogue,
-            1005 => RejectionReason::Backlog,
-            1006 => RejectionReason::Ipe,
-            1007 => RejectionReason::Close,
-            1008 => RejectionReason::Version,
-            1009 => RejectionReason::RdvCookie,
-            1010 => RejectionReason::BadSecret,
-            1011 => RejectionReason::Unsecure,
-            1012 => RejectionReason::MessageApi,
-            1013 => RejectionReason::Congestion,
-            1014 => RejectionReason::Filter,
-            1015 => RejectionReason::Group,
-            other => RejectionReason::Reserved(other),
-        }
-    }
-
-    /// The wire code (`1000 + code`), as carried in `Handshake Type`.
-    pub fn to_bits(self) -> u32 {
-        match self {
-            RejectionReason::Unknown => 1000,
-            RejectionReason::System => 1001,
-            RejectionReason::Peer => 1002,
-            RejectionReason::Resource => 1003,
-            RejectionReason::Rogue => 1004,
-            RejectionReason::Backlog => 1005,
-            RejectionReason::Ipe => 1006,
-            RejectionReason::Close => 1007,
-            RejectionReason::Version => 1008,
-            RejectionReason::RdvCookie => 1009,
-            RejectionReason::BadSecret => 1010,
-            RejectionReason::Unsecure => 1011,
-            RejectionReason::MessageApi => 1012,
-            RejectionReason::Congestion => 1013,
-            RejectionReason::Filter => 1014,
-            RejectionReason::Group => 1015,
-            RejectionReason::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 7).
-    pub fn name(&self) -> &'static str {
-        match self {
-            RejectionReason::Unknown => "REJ_UNKNOWN",
-            RejectionReason::System => "REJ_SYSTEM",
-            RejectionReason::Peer => "REJ_PEER",
-            RejectionReason::Resource => "REJ_RESOURCE",
-            RejectionReason::Rogue => "REJ_ROGUE",
-            RejectionReason::Backlog => "REJ_BACKLOG",
-            RejectionReason::Ipe => "REJ_IPE",
-            RejectionReason::Close => "REJ_CLOSE",
-            RejectionReason::Version => "REJ_VERSION",
-            RejectionReason::RdvCookie => "REJ_RDVCOOKIE",
-            RejectionReason::BadSecret => "REJ_BADSECRET",
-            RejectionReason::Unsecure => "REJ_UNSECURE",
-            RejectionReason::MessageApi => "REJ_MESSAGEAPI",
-            RejectionReason::Congestion => "REJ_CONGESTION",
-            RejectionReason::Filter => "REJ_FILTER",
-            RejectionReason::Group => "REJ_GROUP",
-            RejectionReason::Reserved(_) => "reserved",
-        }
-    }
-
     /// Recover the [`RejectionReason`] a peer sent back as a `Handshake
     /// Type`, or `None` if `ht` is a normal (non-rejection) handshake type.
     ///
@@ -214,8 +145,6 @@ impl RejectionReason {
         HandshakeType::from_bits(self.to_bits())
     }
 }
-
-broadcast_core::impl_spec_display!(RejectionReason, Reserved);
 
 /// Opt-in §6 payload-encryption config for one side of a handshake
 /// (`draft-sharabayko-srt-01` §6.1.5, Key Material Exchange — curated at
@@ -751,6 +680,54 @@ impl WireClock {
 
     pub(crate) fn now(&self) -> u32 {
         self.us
+    }
+}
+
+impl HandshakeConfig {
+    /// The handshake packet every role starts from: HSv5, this side's limits and address, no
+    /// cookie and no extensions. A role writes only the fields that differ.
+    pub(crate) fn packet(
+        &self,
+        clock: &WireClock,
+        own_socket_id: u32,
+        dest_socket_id: SocketId,
+        handshake_type: HandshakeType,
+    ) -> HandshakePacket<'static> {
+        HandshakePacket {
+            timestamp: SrtTimestamp::from_wire(clock.now()),
+            dest_socket_id,
+            version: HANDSHAKE_VERSION_5,
+            encryption_field: self.encryption_field,
+            extension_field: HandshakeExtensionFlags::new(0),
+            initial_seq_number: self.initial_seq_number,
+            mtu: self.mtu,
+            max_flow_window_size: self.max_flow_window_size,
+            handshake_type,
+            srt_socket_id: own_socket_id,
+            syn_cookie: 0,
+            peer_ip: self.local_ip,
+            extensions: HandshakeExtensions(Vec::new()),
+        }
+    }
+
+    /// The refusal of the peer whose Socket ID is `peer_socket_id` (§4.3, Table 7).
+    pub(crate) fn rejection(
+        &self,
+        clock: &WireClock,
+        own_socket_id: u32,
+        peer_socket_id: u32,
+        reason: RejectionReason,
+    ) -> HandshakePacket<'static> {
+        HandshakePacket {
+            encryption_field: EncryptionField::NoEncryption,
+            initial_seq_number: 0,
+            ..self.packet(
+                clock,
+                own_socket_id,
+                SocketId::from_wire(peer_socket_id),
+                reason.to_handshake_type(),
+            )
+        }
     }
 }
 

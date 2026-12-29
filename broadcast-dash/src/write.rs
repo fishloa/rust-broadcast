@@ -289,7 +289,7 @@ fn write_content_steering(w: &mut Writer<Vec<u8>>, c: &ContentSteering) -> Resul
         e.push_attribute(("queryBeforeStart", "true"));
     }
     if let Some(v) = c.client_requirement {
-        e.push_attribute(("clientRequirement", if v { "true" } else { "false" }));
+        e.push_attribute(("clientRequirement", bool_token(v)));
     }
     write_text_element(w, e, "ContentSteering", &c.url)
 }
@@ -403,9 +403,7 @@ fn write_alternative_mpd(
         return w.write_event(Event::Empty(e)).map_err(io_err);
     }
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    for d in &a.supplemental_properties {
-        write_descriptor(w, "SupplementalProperty", d)?;
-    }
+    write_descriptors(w, "SupplementalProperty", &a.supplemental_properties)?;
     w.write_event(Event::End(BytesEnd::new(name)))
         .map_err(io_err)
 }
@@ -548,36 +546,7 @@ fn write_preselection(w: &mut Writer<Vec<u8>>, p: &Preselection) -> Result<(), M
     if let Some(v) = p.order {
         e.push_attribute(("order", v.name()));
     }
-    if let Some(v) = &p.common.profiles {
-        e.push_attribute(("profiles", v.as_str()));
-    }
-    if let Some(v) = p.common.width {
-        e.push_attribute(("width", v.to_string().as_str()));
-    }
-    if let Some(v) = p.common.height {
-        e.push_attribute(("height", v.to_string().as_str()));
-    }
-    if let Some(v) = &p.common.sar {
-        e.push_attribute(("sar", v.as_str()));
-    }
-    if let Some(v) = &p.common.frame_rate {
-        e.push_attribute(("frameRate", v.as_str()));
-    }
-    if let Some(v) = &p.common.audio_sampling_rate {
-        e.push_attribute(("audioSamplingRate", v.as_str()));
-    }
-    if let Some(v) = &p.common.mime_type {
-        e.push_attribute(("mimeType", v.as_str()));
-    }
-    if let Some(v) = &p.common.codecs {
-        e.push_attribute(("codecs", v.as_str()));
-    }
-    if let Some(v) = p.common.max_playout_rate {
-        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = p.common.coding_dependency {
-        e.push_attribute(("codingDependency", if v { "true" } else { "false" }));
-    }
+    write_common_attributes(&mut e, &p.common);
     if let Some(v) = &p.segment_profiles {
         e.push_attribute(("segmentProfiles", v.as_str()));
     }
@@ -600,27 +569,19 @@ fn write_preselection(w: &mut Writer<Vec<u8>>, p: &Preselection) -> Result<(), M
         e.push_attribute(("tag", v.as_str()));
     }
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    for d in &p.frame_packings {
-        write_descriptor(w, "FramePacking", d)?;
-    }
-    for d in &p.audio_channel_configurations {
-        write_descriptor(w, "AudioChannelConfiguration", d)?;
-    }
-    for d in &p.content_protections {
-        write_descriptor(w, "ContentProtection", d)?;
-    }
+    write_descriptors(w, "FramePacking", &p.frame_packings)?;
+    write_descriptors(
+        w,
+        "AudioChannelConfiguration",
+        &p.audio_channel_configurations,
+    )?;
+    write_descriptors(w, "ContentProtection", &p.content_protections)?;
     if let Some(d) = &p.output_protection {
         write_descriptor(w, "OutputProtection", d)?;
     }
-    for d in &p.essential_properties {
-        write_descriptor(w, "EssentialProperty", d)?;
-    }
-    for d in &p.supplemental_properties {
-        write_descriptor(w, "SupplementalProperty", d)?;
-    }
-    for d in &p.inband_event_streams {
-        write_descriptor(w, "InbandEventStream", d)?;
-    }
+    write_descriptors(w, "EssentialProperty", &p.essential_properties)?;
+    write_descriptors(w, "SupplementalProperty", &p.supplemental_properties)?;
+    write_descriptors(w, "InbandEventStream", &p.inband_event_streams)?;
     for l in &p.group_labels {
         write_label(w, "GroupLabel", l)?;
     }
@@ -634,18 +595,10 @@ fn write_preselection(w: &mut Writer<Vec<u8>>, p: &Preselection) -> Result<(), M
         write_resync(w, r)?;
     }
     write_segment_sequence_properties(w, &p.segment_sequence_properties)?;
-    for d in &p.accessibilities {
-        write_descriptor(w, "Accessibility", d)?;
-    }
-    for d in &p.roles {
-        write_descriptor(w, "Role", d)?;
-    }
-    for d in &p.ratings {
-        write_descriptor(w, "Rating", d)?;
-    }
-    for d in &p.viewpoints {
-        write_descriptor(w, "Viewpoint", d)?;
-    }
+    write_descriptors(w, "Accessibility", &p.accessibilities)?;
+    write_descriptors(w, "Role", &p.roles)?;
+    write_descriptors(w, "Rating", &p.ratings)?;
+    write_descriptors(w, "Viewpoint", &p.viewpoints)?;
     w.write_event(Event::End(BytesEnd::new("Preselection")))
         .map_err(io_err)
 }
@@ -820,7 +773,7 @@ fn write_base_url(w: &mut Writer<Vec<u8>>, b: &BaseUrl) -> Result<(), MpdError> 
         e.push_attribute(("availabilityTimeOffset", format_xs_double(v).as_str()));
     }
     if let Some(v) = b.availability_time_complete {
-        e.push_attribute(("availabilityTimeComplete", if v { "true" } else { "false" }));
+        e.push_attribute(("availabilityTimeComplete", bool_token(v)));
     }
     if let Some(v) = b.time_shift_buffer_depth {
         e.push_attribute(("timeShiftBufferDepth", xs_duration(v).as_str()));
@@ -829,7 +782,7 @@ fn write_base_url(w: &mut Writer<Vec<u8>>, b: &BaseUrl) -> Result<(), MpdError> 
         e.push_attribute(("byteRange", v.as_str()));
     }
     if let Some(v) = b.range_access {
-        e.push_attribute(("rangeAccess", if v { "true" } else { "false" }));
+        e.push_attribute(("rangeAccess", bool_token(v)));
     }
     if b.url.is_empty() && e.attributes().count() == 0 {
         w.write_event(Event::Empty(e)).map_err(io_err)?;
@@ -874,11 +827,7 @@ fn write_url_type(w: &mut Writer<Vec<u8>>, name: &str, u: &UrlType) -> Result<()
     Ok(())
 }
 
-fn write_base_info(
-    _w: &mut Writer<Vec<u8>>,
-    e: &mut BytesStart<'_>,
-    info: &BaseInfo,
-) -> Result<(), MpdError> {
+fn write_base_info(e: &mut BytesStart<'_>, info: &BaseInfo) {
     if let Some(v) = info.timescale {
         e.push_attribute(("timescale", v.get().to_string().as_str()));
     }
@@ -901,20 +850,19 @@ fn write_base_info(
         e.push_attribute(("indexRange", write_range(v).as_str()));
     }
     if let Some(v) = info.index_range_exact {
-        e.push_attribute(("indexRangeExact", if v { "true" } else { "false" }));
+        e.push_attribute(("indexRangeExact", bool_token(v)));
     }
-    Ok(())
+    if let Some(v) = info.availability_time_offset {
+        e.push_attribute(("availabilityTimeOffset", format_xs_double(v).as_str()));
+    }
+    if let Some(v) = info.availability_time_complete {
+        e.push_attribute(("availabilityTimeComplete", bool_token(v)));
+    }
 }
 
 fn write_segment_base(w: &mut Writer<Vec<u8>>, sb: &SegmentBase) -> Result<(), MpdError> {
     let mut e = BytesStart::new("SegmentBase");
-    write_base_info(w, &mut e, &sb.info)?;
-    if let Some(v) = sb.info.availability_time_offset {
-        e.push_attribute(("availabilityTimeOffset", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = sb.info.availability_time_complete {
-        e.push_attribute(("availabilityTimeComplete", if v { "true" } else { "false" }));
-    }
+    write_base_info(&mut e, &sb.info);
     let has_init = sb.info.initialization.is_some();
     let has_ri = sb.info.representation_index.is_some();
     if !has_init && !has_ri {
@@ -1011,7 +959,17 @@ fn write_segment_sequence_properties(
     Ok(())
 }
 
-fn write_multi_extras(e: &mut BytesStart<'_>, m: &MultiInfo) {
+fn write_multi_attributes(e: &mut BytesStart<'_>, m: &MultiInfo) {
+    write_base_info(e, &m.base);
+    for (name, value) in [
+        ("duration", m.duration),
+        ("startNumber", m.start_number),
+        ("endNumber", m.end_number),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.to_string().as_str()));
+        }
+    }
     if let Some(v) = m.k {
         e.push_attribute(("k", v.to_string().as_str()));
     }
@@ -1021,6 +979,29 @@ fn write_multi_extras(e: &mut BytesStart<'_>, m: &MultiInfo) {
     if let Some(v) = m.end_sub_number {
         e.push_attribute(("endSubNumber", v.to_string().as_str()));
     }
+}
+
+fn has_multi_children(m: &MultiInfo) -> bool {
+    m.base.initialization.is_some()
+        || m.base.representation_index.is_some()
+        || m.timeline.is_some()
+        || m.bitstream_switching.is_some()
+}
+
+fn write_multi_children(w: &mut Writer<Vec<u8>>, m: &MultiInfo) -> Result<(), MpdError> {
+    if let Some(u) = &m.base.initialization {
+        write_url_type(w, "Initialization", u)?;
+    }
+    if let Some(u) = &m.base.representation_index {
+        write_url_type(w, "RepresentationIndex", u)?;
+    }
+    if let Some(t) = &m.timeline {
+        write_timeline(w, t)?;
+    }
+    if let Some(u) = &m.bitstream_switching {
+        write_url_type(w, "BitstreamSwitching", u)?;
+    }
+    Ok(())
 }
 
 fn write_timeline(w: &mut Writer<Vec<u8>>, t: &SegmentTimeline) -> Result<(), MpdError> {
@@ -1039,51 +1020,20 @@ fn write_timeline(w: &mut Writer<Vec<u8>>, t: &SegmentTimeline) -> Result<(), Mp
 
 fn write_segment_list(w: &mut Writer<Vec<u8>>, sl: &SegmentList) -> Result<(), MpdError> {
     let mut e = BytesStart::new("SegmentList");
-    write_base_info(w, &mut e, &sl.multi.base)?;
-    if let Some(v) = sl.multi.base.availability_time_offset {
-        e.push_attribute(("availabilityTimeOffset", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = sl.multi.base.availability_time_complete {
-        e.push_attribute(("availabilityTimeComplete", if v { "true" } else { "false" }));
-    }
-    if let Some(v) = sl.multi.duration {
-        e.push_attribute(("duration", v.to_string().as_str()));
-    }
-    if let Some(v) = sl.multi.start_number {
-        e.push_attribute(("startNumber", v.to_string().as_str()));
-    }
-    if let Some(v) = sl.multi.end_number {
-        e.push_attribute(("endNumber", v.to_string().as_str()));
-    }
-    write_multi_extras(&mut e, &sl.multi);
+    write_multi_attributes(&mut e, &sl.multi);
     if let Some(x) = &sl.xlink {
         e.push_attribute(("xlink:href", x.href.as_str()));
         if x.actuate != Actuate::OnRequest {
             e.push_attribute(("xlink:actuate", x.actuate.name()));
         }
     }
-    let has_children = sl.multi.base.initialization.is_some()
-        || sl.multi.base.representation_index.is_some()
-        || sl.multi.timeline.is_some()
-        || sl.multi.bitstream_switching.is_some()
-        || !sl.urls.is_empty();
+    let has_children = has_multi_children(&sl.multi) || !sl.urls.is_empty();
     if !has_children {
         w.write_event(Event::Empty(e)).map_err(io_err)?;
         return Ok(());
     }
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    if let Some(u) = &sl.multi.base.initialization {
-        write_url_type(w, "Initialization", u)?;
-    }
-    if let Some(u) = &sl.multi.base.representation_index {
-        write_url_type(w, "RepresentationIndex", u)?;
-    }
-    if let Some(t) = &sl.multi.timeline {
-        write_timeline(w, t)?;
-    }
-    if let Some(u) = &sl.multi.bitstream_switching {
-        write_url_type(w, "BitstreamSwitching", u)?;
-    }
+    write_multi_children(w, &sl.multi)?;
     for u in &sl.urls {
         write_segment_url(w, u)?;
     }
@@ -1112,17 +1062,7 @@ fn write_segment_url(w: &mut Writer<Vec<u8>>, u: &SegmentUrl) -> Result<(), MpdE
 
 fn write_segment_template(w: &mut Writer<Vec<u8>>, st: &SegmentTemplate) -> Result<(), MpdError> {
     let mut e = BytesStart::new("SegmentTemplate");
-    write_base_info(w, &mut e, &st.multi.base)?;
-    if let Some(v) = st.multi.duration {
-        e.push_attribute(("duration", v.to_string().as_str()));
-    }
-    if let Some(v) = st.multi.start_number {
-        e.push_attribute(("startNumber", v.to_string().as_str()));
-    }
-    if let Some(v) = st.multi.end_number {
-        e.push_attribute(("endNumber", v.to_string().as_str()));
-    }
-    write_multi_extras(&mut e, &st.multi);
+    write_multi_attributes(&mut e, &st.multi);
     if let Some(v) = &st.initialization {
         e.push_attribute(("initialization", v.as_str()));
     }
@@ -1135,33 +1075,12 @@ fn write_segment_template(w: &mut Writer<Vec<u8>>, st: &SegmentTemplate) -> Resu
     if let Some(v) = &st.bitstream_switching {
         e.push_attribute(("bitstreamSwitching", v.as_str()));
     }
-    if let Some(v) = st.multi.base.availability_time_offset {
-        e.push_attribute(("availabilityTimeOffset", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = st.multi.base.availability_time_complete {
-        e.push_attribute(("availabilityTimeComplete", if v { "true" } else { "false" }));
-    }
-    let has_children = st.multi.base.initialization.is_some()
-        || st.multi.base.representation_index.is_some()
-        || st.multi.timeline.is_some()
-        || st.multi.bitstream_switching.is_some();
-    if !has_children {
+    if !has_multi_children(&st.multi) {
         w.write_event(Event::Empty(e)).map_err(io_err)?;
         return Ok(());
     }
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    if let Some(u) = &st.multi.base.initialization {
-        write_url_type(w, "Initialization", u)?;
-    }
-    if let Some(u) = &st.multi.base.representation_index {
-        write_url_type(w, "RepresentationIndex", u)?;
-    }
-    if let Some(t) = &st.multi.timeline {
-        write_timeline(w, t)?;
-    }
-    if let Some(u) = &st.multi.bitstream_switching {
-        write_url_type(w, "BitstreamSwitching", u)?;
-    }
+    write_multi_children(w, &st.multi)?;
     w.write_event(Event::End(BytesEnd::new("SegmentTemplate")))
         .map_err(io_err)?;
     Ok(())
@@ -1178,6 +1097,40 @@ fn write_segment_layer(w: &mut Writer<Vec<u8>>, layer: &SegmentLayer) -> Result<
         write_segment_template(w, t)?;
     }
     Ok(())
+}
+
+fn write_common_attributes(e: &mut BytesStart<'_>, c: &CommonAttributes) {
+    for (name, value) in [
+        ("profiles", &c.profiles),
+        ("sar", &c.sar),
+        ("frameRate", &c.frame_rate),
+        ("audioSamplingRate", &c.audio_sampling_rate),
+        ("mimeType", &c.mime_type),
+        ("codecs", &c.codecs),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.as_str()));
+        }
+    }
+    for (name, value) in [("width", c.width), ("height", c.height)] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.to_string().as_str()));
+        }
+    }
+    if let Some(v) = c.max_playout_rate {
+        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
+    }
+    if let Some(v) = c.coding_dependency {
+        e.push_attribute(("codingDependency", bool_token(v)));
+    }
+}
+
+fn write_descriptors(
+    w: &mut Writer<Vec<u8>>,
+    name: &str,
+    list: &[Descriptor],
+) -> Result<(), MpdError> {
+    list.iter().try_for_each(|d| write_descriptor(w, name, d))
 }
 
 fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Result<(), MpdError> {
@@ -1224,7 +1177,7 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
                 pe.push_attribute(("headerParamSource", v.as_str()));
             }
             if let Some(v) = param.same_origin_only {
-                pe.push_attribute(("sameOriginOnly", if v { "true" } else { "false" }));
+                pe.push_attribute(("sameOriginOnly", bool_token(v)));
             }
             w.write_event(Event::Empty(pe)).map_err(io_err)?;
         }
@@ -1238,10 +1191,7 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
         }
         if let Some(q) = &d.url_query {
             let mut qe = BytesStart::new("urlparam:UrlQueryInfo");
-            qe.push_attribute((
-                "useMPDUrlQuery",
-                if q.use_mpd_url_query { "true" } else { "false" },
-            ));
+            qe.push_attribute(("useMPDUrlQuery", bool_token(q.use_mpd_url_query)));
             push_query_attrs(&mut qe, q);
             w.write_event(Event::Empty(qe)).map_err(io_err)?;
         }
@@ -1285,7 +1235,7 @@ fn write_request_param(w: &mut Writer<Vec<u8>>, r: &RequestParam) -> Result<(), 
         e.push_attribute(("headerParamSource", v.as_str()));
     }
     if let Some(v) = r.same_origin_only {
-        e.push_attribute(("sameOriginOnly", if v { "true" } else { "false" }));
+        e.push_attribute(("sameOriginOnly", bool_token(v)));
     }
     if let Some(v) = &r.header {
         e.push_attribute(("header", v.as_str()));
@@ -1351,12 +1301,8 @@ fn write_period(w: &mut Writer<Vec<u8>>, p: &Period) -> Result<(), MpdError> {
     for a in &p.adaptation_sets {
         write_adaptation_set(w, a)?;
     }
-    for d in &p.essential_properties {
-        write_descriptor(w, "EssentialProperty", d)?;
-    }
-    for d in &p.supplemental_properties {
-        write_descriptor(w, "SupplementalProperty", d)?;
-    }
+    write_descriptors(w, "EssentialProperty", &p.essential_properties)?;
+    write_descriptors(w, "SupplementalProperty", &p.supplemental_properties)?;
     for pre in &p.preselections {
         write_preselection(w, pre)?;
     }
@@ -1372,15 +1318,6 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     }
     if let Some(v) = &a.content_type {
         e.push_attribute(("contentType", v.as_str()));
-    }
-    if let Some(v) = &a.common.mime_type {
-        e.push_attribute(("mimeType", v.as_str()));
-    }
-    if let Some(v) = a.common.max_playout_rate {
-        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = a.common.coding_dependency {
-        e.push_attribute(("codingDependency", if v { "true" } else { "false" }));
     }
     if a.segment_alignment {
         e.push_attribute(("segmentAlignment", "true"));
@@ -1427,49 +1364,23 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
         e.push_attribute(("group", v.to_string().as_str()));
     }
     if let Some(v) = a.bitstream_switching {
-        e.push_attribute(("bitstreamSwitching", if v { "true" } else { "false" }));
+        e.push_attribute(("bitstreamSwitching", bool_token(v)));
     }
-    if let Some(v) = &a.common.profiles {
-        e.push_attribute(("profiles", v.as_str()));
-    }
-    if let Some(v) = a.common.width {
-        e.push_attribute(("width", v.to_string().as_str()));
-    }
-    if let Some(v) = a.common.height {
-        e.push_attribute(("height", v.to_string().as_str()));
-    }
-    if let Some(v) = &a.common.sar {
-        e.push_attribute(("sar", v.as_str()));
-    }
-    if let Some(v) = &a.common.frame_rate {
-        e.push_attribute(("frameRate", v.as_str()));
-    }
-    if let Some(v) = &a.common.audio_sampling_rate {
-        e.push_attribute(("audioSamplingRate", v.as_str()));
-    }
-    if let Some(v) = &a.common.codecs {
-        e.push_attribute(("codecs", v.as_str()));
-    }
+    write_common_attributes(&mut e, &a.common);
     if let Some(x) = &a.xlink {
         write_xlink_attrs(&mut e, x);
     }
 
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    for d in &a.audio_channel_configurations {
-        write_descriptor(w, "AudioChannelConfiguration", d)?;
-    }
-    for d in &a.content_protections {
-        write_descriptor(w, "ContentProtection", d)?;
-    }
-    for d in &a.essential_properties {
-        write_descriptor(w, "EssentialProperty", d)?;
-    }
-    for d in &a.supplemental_properties {
-        write_descriptor(w, "SupplementalProperty", d)?;
-    }
-    for d in &a.inband_event_streams {
-        write_descriptor(w, "InbandEventStream", d)?;
-    }
+    write_descriptors(
+        w,
+        "AudioChannelConfiguration",
+        &a.audio_channel_configurations,
+    )?;
+    write_descriptors(w, "ContentProtection", &a.content_protections)?;
+    write_descriptors(w, "EssentialProperty", &a.essential_properties)?;
+    write_descriptors(w, "SupplementalProperty", &a.supplemental_properties)?;
+    write_descriptors(w, "InbandEventStream", &a.inband_event_streams)?;
     for l in &a.labels {
         write_label(w, "Label", l)?;
     }
@@ -1480,12 +1391,8 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
         write_resync(w, r)?;
     }
     write_segment_sequence_properties(w, &a.segment_sequence_properties)?;
-    for d in &a.accessibilities {
-        write_descriptor(w, "Accessibility", d)?;
-    }
-    for d in &a.roles {
-        write_descriptor(w, "Role", d)?;
-    }
+    write_descriptors(w, "Accessibility", &a.accessibilities)?;
+    write_descriptors(w, "Role", &a.roles)?;
     for b in &a.base_urls {
         write_base_url(w, b)?;
     }
@@ -1505,60 +1412,25 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
 fn write_representation(w: &mut Writer<Vec<u8>>, r: &Representation) -> Result<(), MpdError> {
     let mut e = BytesStart::new("Representation");
     e.push_attribute(("id", r.id.as_str()));
-    if let Some(v) = &r.common.mime_type {
-        e.push_attribute(("mimeType", v.as_str()));
-    }
-    if let Some(v) = &r.common.codecs {
-        e.push_attribute(("codecs", v.as_str()));
-    }
     e.push_attribute(("bandwidth", r.bandwidth.to_string().as_str()));
-    if let Some(v) = r.common.width {
-        e.push_attribute(("width", v.to_string().as_str()));
-    }
-    if let Some(v) = r.common.height {
-        e.push_attribute(("height", v.to_string().as_str()));
-    }
-    if let Some(v) = &r.common.frame_rate {
-        e.push_attribute(("frameRate", v.as_str()));
-    }
-    if let Some(v) = &r.common.sar {
-        e.push_attribute(("sar", v.as_str()));
-    }
-    if let Some(v) = &r.common.audio_sampling_rate {
-        e.push_attribute(("audioSamplingRate", v.as_str()));
-    }
+    write_common_attributes(&mut e, &r.common);
     if let Some(v) = r.quality_ranking {
         e.push_attribute(("qualityRanking", v.to_string().as_str()));
     }
     if !r.dependency_ids.is_empty() {
         e.push_attribute(("dependencyId", r.dependency_ids.join(" ").as_str()));
     }
-    if let Some(v) = &r.common.profiles {
-        e.push_attribute(("profiles", v.as_str()));
-    }
-    if let Some(v) = r.common.max_playout_rate {
-        e.push_attribute(("maxPlayoutRate", format_xs_double(v).as_str()));
-    }
-    if let Some(v) = r.common.coding_dependency {
-        e.push_attribute(("codingDependency", if v { "true" } else { "false" }));
-    }
 
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    for d in &r.audio_channel_configurations {
-        write_descriptor(w, "AudioChannelConfiguration", d)?;
-    }
-    for d in &r.content_protections {
-        write_descriptor(w, "ContentProtection", d)?;
-    }
-    for d in &r.essential_properties {
-        write_descriptor(w, "EssentialProperty", d)?;
-    }
-    for d in &r.supplemental_properties {
-        write_descriptor(w, "SupplementalProperty", d)?;
-    }
-    for d in &r.inband_event_streams {
-        write_descriptor(w, "InbandEventStream", d)?;
-    }
+    write_descriptors(
+        w,
+        "AudioChannelConfiguration",
+        &r.audio_channel_configurations,
+    )?;
+    write_descriptors(w, "ContentProtection", &r.content_protections)?;
+    write_descriptors(w, "EssentialProperty", &r.essential_properties)?;
+    write_descriptors(w, "SupplementalProperty", &r.supplemental_properties)?;
+    write_descriptors(w, "InbandEventStream", &r.inband_event_streams)?;
     for p in &r.producer_reference_times {
         write_producer_reference_time(w, p)?;
     }

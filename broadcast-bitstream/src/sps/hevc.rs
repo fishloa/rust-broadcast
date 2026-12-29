@@ -1036,33 +1036,35 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         });
 
     // Walk the remaining HEVC SPS syntax (§7.3.2.2.1) up to and including
-    // vui_parameters() in order to reach vui_timing_info.
-    // frame_field_info_present_flag defaults to its §E.3.1 inference; the VUI
-    // overwrites it when present.
-    let mut interlace = HevcInterlaceSps {
-        field_seq: false,
-        frame_field_info_present: general_constraint_indicator_flags & PTL_PROGRESSIVE_SOURCE_BIT
+    // vui_parameters(). frame_field_info_present_flag defaults to its §E.3.1
+    // inference; the VUI overwrites it when it is read.
+    let mut vui = HevcVui {
+        frame_field_info_present_flag: general_constraint_indicator_flags
+            & PTL_PROGRESSIVE_SOURCE_BIT
             != 0
             && general_constraint_indicator_flags & PTL_INTERLACED_SOURCE_BIT != 0,
+        ..HevcVui::default()
     };
-    let mut vui_colour = HevcVuiColour::default();
     let mut slice_facts = HevcSliceFacts::default();
+    if let Ok((log2_max_poc_lsb, _)) = &ordering {
+        walk_hevc_sps_to_vui(
+            &mut r,
+            *log2_max_poc_lsb,
+            sps_max_sub_layers_minus1,
+            &mut vui,
+            &mut slice_facts,
+        );
+    }
+    let interlace = HevcInterlaceSps {
+        field_seq: vui.field_seq_flag,
+        frame_field_info_present: vui.frame_field_info_present_flag,
+    };
     let HevcWalkTiming {
         num_units_in_tick,
         time_scale,
         fps,
         hrd_fixed_pic_rate,
-    } = match &ordering {
-        Ok((log2_max_poc_lsb, _)) => parse_hevc_sps_to_vui_timing(
-            &mut r,
-            *log2_max_poc_lsb,
-            sps_max_sub_layers_minus1,
-            &mut interlace,
-            &mut vui_colour,
-            &mut slice_facts,
-        ),
-        Err(_) => HevcWalkTiming::default(),
-    };
+    } = HevcWalkTiming::of(&vui);
     let log2_max_poc_lsb = ordering
         .as_ref()
         .ok()
@@ -1080,30 +1082,32 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
 
     // default display window: conformance offsets PLUS def_disp offsets (E-78..E-81)
-    let default_display_rect = vui_colour
-        .default_display_offsets
-        .and_then(|(dl, dr, dt, db)| {
-            crop_rect(
-                (coded_width, coded_height),
-                (sub_width_c, sub_height_c),
-                (
-                    conf_win_left.saturating_add(dl),
-                    conf_win_right.saturating_add(dr),
-                    conf_win_top.saturating_add(dt),
-                    conf_win_bottom.saturating_add(db),
-                ),
-            )
-        });
+    let default_display_rect = vui.default_display_window.as_ref().and_then(|window| {
+        crop_rect(
+            (coded_width, coded_height),
+            (sub_width_c, sub_height_c),
+            (
+                conf_win_left.saturating_add(u64::from(window.left)),
+                conf_win_right.saturating_add(u64::from(window.right)),
+                conf_win_top.saturating_add(u64::from(window.top)),
+                conf_win_bottom.saturating_add(u64::from(window.bottom)),
+            ),
+        )
+    });
 
     let display = SpsDisplayFacts {
         coded_width: clamp_u32(coded_width),
         coded_height: clamp_u32(coded_height),
         output_rect,
         default_display_rect,
-        aspect_ratio: vui_colour.aspect_ratio,
-        overscan_appropriate: vui_colour.overscan_appropriate,
-        video_signal: vui_colour.video_signal,
-        hrd: vui_colour.hrd.take(),
+        aspect_ratio: vui.picture.aspect_ratio,
+        overscan_appropriate: vui.picture.overscan_appropriate,
+        video_signal: vui.picture.video_signal,
+        hrd: vui
+            .timing
+            .as_ref()
+            .and_then(|timing| timing.hrd.as_ref())
+            .map(|hrd| hevc_hrd_facts(hrd).1),
     };
 
     Ok((
@@ -1129,181 +1133,88 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     ))
 }
 
-/// Parse `hrd_parameters(1, max_sub_layers_minus1)` (ITU-T H.265 §E.2.1) and
-/// return the fixed-rate value for `HighestTid` (index `max_sub_layers_minus1`):
-/// `Some(elemental_duration_in_tc_minus1[HighestTid] + 1)` when
-/// `fixed_pic_rate_within_cvs_flag[HighestTid]` is 1 (inferred from
-/// `fixed_pic_rate_general_flag`), else `None`, with the CPBs of `HighestTid`.
+/// The facts of `hrd_parameters(1, maxNumSubLayersMinus1)` (ITU-T H.265 §E.2.2)
+/// for `HighestTid`, the last sub-layer: `Some(elemental_duration_in_tc_minus1 + 1)`
+/// when `fixed_pic_rate_within_cvs_flag[HighestTid]` is 1 (inferred from
+/// `fixed_pic_rate_general_flag`), else `None`, and its CPBs.
 #[cfg(feature = "hevc")]
-pub(super) fn parse_hevc_hrd(
-    r: &mut BitReader,
-    max_sub_layers_minus1: u8,
-) -> Result<(Option<u32>, HrdParameters)> {
-    // commonInfPresentFlag == 1
-    let nal_hrd = r.read_flag("nal_hrd_parameters_present_flag")?;
-    let vcl_hrd = r.read_flag("vcl_hrd_parameters_present_flag")?;
-    let mut sub_pic = false;
-    let mut bit_rate_scale = 0;
-    let mut cpb_size_scale = 0;
-    if nal_hrd || vcl_hrd {
-        sub_pic = r.read_flag("sub_pic_hrd_params_present_flag")?;
-        if sub_pic {
-            let _ = r.read_bits(u8::BITS as usize, "tick_divisor_minus2")?;
-            let _ = r.read_bits(U5_BITS, "du_cpb_removal_delay_increment_length_minus1")?;
-            let _ = r.read_flag("sub_pic_cpb_params_in_pic_timing_sei_flag")?;
-            let _ = r.read_bits(U5_BITS, "dpb_output_delay_du_length_minus1")?;
-        }
-        bit_rate_scale = r.read_bits(U4_BITS, "bit_rate_scale")?;
-        cpb_size_scale = r.read_bits(U4_BITS, "cpb_size_scale")?;
-        if sub_pic {
-            let _ = r.read_bits(U4_BITS, "cpb_size_du_scale")?;
-        }
-        let _ = r.read_bits(U5_BITS, "initial_cpb_removal_delay_length_minus1")?;
-        let _ = r.read_bits(U5_BITS, "au_cpb_removal_delay_length_minus1")?;
-        let _ = r.read_bits(U5_BITS, "dpb_output_delay_length_minus1")?;
-    }
-
-    let max_idx = max_sub_layers_minus1 as usize;
-    let mut result: Option<u32> = None;
-    let mut hrd = HrdParameters::default();
-    for i in 0..=max_idx {
-        let general = r.read_flag("fixed_pic_rate_general_flag")?;
-        let within = if general {
-            true
-        } else {
-            r.read_flag("fixed_pic_rate_within_cvs_flag")?
-        };
-        let low_delay = if within {
-            false
-        } else {
-            r.read_flag("low_delay_hrd_flag")?
-        };
-        let mut cpb_cnt: u64 = 1;
-        if within {
-            let ed = r.read_ue("elemental_duration_in_tc_minus1")?;
-            if i == max_idx {
-                // ed range 0..=2047 per spec; +1 fits u32.
-                result = Some((ed as u32).saturating_add(1));
-            }
-        } else {
-            // low_delay already read above
-        }
-        if !low_delay {
-            let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
-            if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    "cpb_cnt_minus1",
-                    cpb_cnt_minus1,
-                    "out of range 0..=31 (H.265 §7.4.8)",
-                )));
-            }
-            cpb_cnt = cpb_cnt_minus1 + 1;
-        }
-        let scales = (bit_rate_scale, cpb_size_scale);
-        let nal = if nal_hrd {
-            Some(parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic, scales)?)
-        } else {
-            None
-        };
-        let vcl = if vcl_hrd {
-            Some(parse_hevc_sub_layer_hrd(r, cpb_cnt, sub_pic, scales)?)
-        } else {
-            None
-        };
-        if i == max_idx {
-            hrd = HrdParameters { nal, vcl };
-        }
-    }
-    Ok((result, hrd))
-}
-
-#[cfg(feature = "hevc")]
-pub(super) fn parse_hevc_sub_layer_hrd(
-    r: &mut BitReader,
-    cpb_cnt: u64,
-    sub_pic: bool,
-    (bit_rate_scale, cpb_size_scale): (u64, u64),
-) -> Result<Vec<CpbSpec>> {
-    let mut cpbs = Vec::new();
-    for _ in 0..cpb_cnt {
-        let bit_rate_value_minus1 = r.read_ue("bit_rate_value_minus1")?;
-        let cpb_size_value_minus1 = r.read_ue("cpb_size_value_minus1")?;
-        if sub_pic {
-            let _ = r.read_ue("cpb_size_du_value_minus1")?;
-            let _ = r.read_ue("bit_rate_du_value_minus1")?;
-        }
-        let cbr = r.read_flag("cbr_flag")?;
-        cpbs.extend(CpbSpec::from_syntax(
-            bit_rate_value_minus1,
-            bit_rate_scale,
-            cpb_size_value_minus1,
-            cpb_size_scale,
-            cbr,
-        ));
-    }
-    Ok(cpbs)
+fn hevc_hrd_facts(hrd: &HevcHrd) -> (Option<u32>, HrdParameters) {
+    let Some(highest) = hrd.sub_layers.last() else {
+        return (None, HrdParameters::default());
+    };
+    let cpbs = |cpbs: &[HevcHrdCpb]| -> Vec<CpbSpec> {
+        cpbs.iter()
+            .filter_map(|cpb| {
+                CpbSpec::from_syntax(
+                    u64::from(cpb.bit_rate_value_minus1),
+                    u64::from(hrd.bit_rate_scale),
+                    u64::from(cpb.cpb_size_value_minus1),
+                    u64::from(hrd.cpb_size_scale),
+                    cpb.cbr_flag,
+                )
+            })
+            .collect()
+    };
+    let fixed = highest
+        .fixed_pic_rate_within_cvs_flag
+        .then(|| highest.elemental_duration_in_tc_minus1.saturating_add(1));
+    let parameters = HrdParameters {
+        nal: hrd
+            .nal_hrd_parameters_present_flag
+            .then(|| cpbs(&highest.nal)),
+        vcl: hrd
+            .vcl_hrd_parameters_present_flag
+            .then(|| cpbs(&highest.vcl)),
+    };
+    (fixed, parameters)
 }
 
 /// Walk the H.265 SPS syntax (ITU-T H.265 §7.3.2.2.1) from
-/// `log2_max_pic_order_cnt_lsb_minus4` through `vui_parameters()` (§E.2.1) to
-/// extract `vui_num_units_in_tick` and `vui_time_scale`.
-///
-/// Returns `(num_units_in_tick, time_scale, fps)`.  All three are `None` when
-/// VUI is absent, `vui_timing_info_present_flag` is 0, or the bit-reader runs
-/// out of data before reaching the timing fields.  Errors are silently swallowed
-/// because VUI is optional and its absence must not prevent the caller from using
-/// the already-decoded mandatory fields.
+/// `log2_min_luma_coding_block_size_minus3` through `vui_parameters()`
+/// (§E.2.1) and the extension flags, filling `slice` and `vui` as far as the
+/// bit stream goes. The first fault ends the walk without an error: VUI is
+/// optional, and what was read before it is still valid.
 #[cfg(feature = "hevc")]
-pub(super) fn parse_hevc_sps_to_vui_timing(
+pub(super) fn walk_hevc_sps_to_vui(
     r: &mut BitReader,
     log2_max_poc_lsb: u64,
     sps_max_sub_layers_minus1: u8,
-    interlace: &mut HevcInterlaceSps,
-    colour: &mut HevcVuiColour,
+    vui: &mut HevcVui,
     slice: &mut HevcSliceFacts,
-) -> HevcWalkTiming {
-    parse_hevc_sps_to_vui_timing_inner(
-        r,
-        log2_max_poc_lsb,
-        sps_max_sub_layers_minus1,
-        interlace,
-        colour,
-        slice,
-    )
-    .unwrap_or_default()
+) {
+    let _ = walk_hevc_sps_to_vui_inner(r, log2_max_poc_lsb, sps_max_sub_layers_minus1, vui, slice);
 }
 
-/// The VUI display facts the H.265 walk collects (each stays at its default
-/// when the VUI or the governing `_present_flag` is absent).
-#[cfg(feature = "hevc")]
-#[derive(Default)]
-pub(super) struct HevcVuiColour {
-    /// `hrd_parameters()` of the VUI, when complete.
-    hrd: Option<HrdParameters>,
-    /// `aspect_ratio_idc` (+ `sar_*` when `EXTENDED_SAR`).
-    aspect_ratio: Option<AspectRatioIdc>,
-    /// `overscan_appropriate_flag`, `None` when its flag is 0.
-    overscan_appropriate: Option<bool>,
-    /// `video_signal_type()`, `None` when its flag is 0.
-    video_signal: Option<VideoSignalType>,
-    /// Default display window offsets (left,right,top,bottom) when signalled.
-    default_display_offsets: Option<(u64, u64, u64, u64)>,
-}
-
-/// The VUI timing facts the H.265 walk returns: `vui_num_units_in_tick`,
+/// The VUI timing facts of an H.265 SPS: `vui_num_units_in_tick`,
 /// `vui_time_scale`, the convention-tier frame rate they imply (f32, the
-/// legacy field) and the normative tier's `fixed_pic_rate` HRD flag.
+/// legacy field) and the normative tier's `fixed_pic_rate` HRD value.
 #[cfg(feature = "hevc")]
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub(super) struct HevcWalkTiming {
-    /// `vui_num_units_in_tick` (§E.2.1).
     num_units_in_tick: Option<u32>,
-    /// `vui_time_scale` (§E.2.1).
     time_scale: Option<u32>,
-    /// `time_scale / num_units_in_tick` as the convention-tier frame rate.
     fps: Option<f32>,
-    /// The HRD `fixed_pic_rate_*_flag` of the normative tier, when present.
     hrd_fixed_pic_rate: Option<u32>,
+}
+
+#[cfg(feature = "hevc")]
+impl HevcWalkTiming {
+    /// HEVC: the clock tick rate is the convention-tier frame rate only; the
+    /// normative tier comes from the HRD `fixed_pic_rate` path (see
+    /// `private/specs-verified/mpeg/transmux/codec/vui-timing-frame-rate.md`
+    /// §2.7).
+    fn of(vui: &HevcVui) -> Self {
+        let Some(timing) = &vui.timing else {
+            return Self::default();
+        };
+        Self {
+            num_units_in_tick: Some(timing.num_units_in_tick),
+            time_scale: Some(timing.time_scale),
+            fps: (timing.num_units_in_tick > 0)
+                .then(|| timing.time_scale as f32 / timing.num_units_in_tick as f32),
+            hrd_fixed_pic_rate: timing.hrd.as_ref().and_then(|hrd| hevc_hrd_facts(hrd).0),
+        }
+    }
 }
 
 /// Largest `num_negative_pics`/`num_positive_pics` (H.265 §7.4.8: at most
@@ -1313,14 +1224,13 @@ pub(super) struct HevcWalkTiming {
 pub(super) const HEVC_MAX_RPS_PICS: u64 = 16;
 
 #[cfg(feature = "hevc")]
-pub(super) fn parse_hevc_sps_to_vui_timing_inner(
+fn walk_hevc_sps_to_vui_inner(
     r: &mut BitReader,
     log2_max_poc_lsb: u64,
     sps_max_sub_layers_minus1: u8,
-    interlace: &mut HevcInterlaceSps,
-    colour: &mut HevcVuiColour,
+    vui: &mut HevcVui,
     slice: &mut HevcSliceFacts,
-) -> Result<HevcWalkTiming> {
+) -> Result<()> {
     let log2_min_cb_minus3 = r.read_ue("log2_min_luma_coding_block_size_minus3")?;
     let log2_diff_max_min_cb = r.read_ue("log2_diff_max_min_luma_coding_block_size")?;
     slice.ctb_log2_size = log2_min_cb_minus3
@@ -1404,114 +1314,10 @@ pub(super) fn parse_hevc_sps_to_vui_timing_inner(
     // strong_intra_smoothing_enabled_flag  u(1)
     let _ = r.read_flag("strong_intra_smoothing_enabled_flag")?;
 
-    let vui_present = r.read_flag("vui_parameters_present_flag")?;
-    let (timing, vui_complete) = if vui_present {
-        read_hevc_vui(r, sps_max_sub_layers_minus1, interlace, colour)?
-    } else {
-        (HevcWalkTiming::default(), true)
-    };
-    if vui_complete {
-        read_hevc_sps_extension_flags(r, slice);
+    if r.read_flag("vui_parameters_present_flag")? {
+        vui.parse_into(r, sps_max_sub_layers_minus1)?;
     }
-    Ok(timing)
-}
-
-/// `vui_parameters()` (ITU-T H.265 §E.2.1) through `bitstream_restriction`: the timing
-/// facts, and whether the walk reached the end of the VUI (a truncated
-/// `bitstream_restriction` leaves the timing usable).
-#[cfg(feature = "hevc")]
-pub(super) fn read_hevc_vui(
-    r: &mut BitReader,
-    sps_max_sub_layers_minus1: u8,
-    interlace: &mut HevcInterlaceSps,
-    colour: &mut HevcVuiColour,
-) -> Result<(HevcWalkTiming, bool)> {
-    // vui_parameters() — ITU-T H.265 §E.2.1.  Walk in syntax order to reach
-    // vui_timing_info_present_flag; stop after reading vui_time_scale.
-
-    read_vui_picture(
-        r,
-        &mut colour.aspect_ratio,
-        &mut colour.overscan_appropriate,
-        &mut colour.video_signal,
-    )?;
-
-    // neutral_chroma_indication_flag  u(1)
-    let _ = r.read_flag("neutral_chroma_indication_flag")?;
-    // field_seq_flag  u(1)
-    interlace.field_seq = r.read_flag("field_seq_flag")?;
-    // frame_field_info_present_flag  u(1)
-    interlace.frame_field_info_present = r.read_flag("frame_field_info_present_flag")?;
-
-    // default_display_window_flag  u(1)
-    let ddw_present = r.read_flag("default_display_window_flag")?;
-    if ddw_present {
-        let l = r.read_ue("def_disp_win_left_offset")?;
-        let rr = r.read_ue("def_disp_win_right_offset")?;
-        let t = r.read_ue("def_disp_win_top_offset")?;
-        let b = r.read_ue("def_disp_win_bottom_offset")?;
-        colour.default_display_offsets = Some((l, rr, t, b));
-    } else {
-        colour.default_display_offsets = None;
-    }
-
-    // vui_timing_info_present_flag  u(1)
-    let timing_present = r.read_flag("vui_timing_info_present_flag")?;
-    let mut timing = HevcWalkTiming::default();
-    if timing_present {
-        let num_units = r.read_bits(u32::BITS as usize, "vui_num_units_in_tick")? as u32;
-        let ts = r.read_bits(u32::BITS as usize, "vui_time_scale")? as u32;
-
-        // vui_poc_proportional_to_timing_flag  u(1) — parsed past, not used for
-        // frame rate (private/specs-verified/mpeg/transmux/codec/vui-timing-frame-rate.md §2.7).
-        let poc_prop = r.read_flag("vui_poc_proportional_to_timing_flag")?;
-        if poc_prop {
-            let _ = r.read_ue("vui_num_ticks_poc_diff_one_minus1")?;
-        }
-
-        // vui_hrd_parameters_present_flag  u(1)
-        let hrd_present = r.read_flag("vui_hrd_parameters_present_flag")?;
-        let hrd_fixed = if hrd_present {
-            let (fixed, hrd) = parse_hevc_hrd(r, sps_max_sub_layers_minus1)?;
-            colour.hrd = Some(hrd);
-            fixed
-        } else {
-            None
-        };
-
-        // HEVC: the clock tick rate is the convention-tier frame rate only; the
-        // normative tier comes from the HRD fixed_pic_rate path. Keep the legacy
-        // f32 as the convention value.
-        let fps = if num_units > 0 {
-            Some(ts as f32 / num_units as f32)
-        } else {
-            None
-        };
-
-        timing = HevcWalkTiming {
-            num_units_in_tick: Some(num_units),
-            time_scale: Some(ts),
-            fps,
-            hrd_fixed_pic_rate: hrd_fixed,
-        };
-    }
-    Ok((timing, read_hevc_vui_restriction(r).is_ok()))
-}
-
-/// `bitstream_restriction_flag` and its fields (ITU-T H.265 §E.2.1), read only
-/// to reach what follows the VUI.
-#[cfg(feature = "hevc")]
-pub(super) fn read_hevc_vui_restriction(r: &mut BitReader) -> Result<()> {
-    if r.read_flag("bitstream_restriction_flag")? {
-        r.read_flag("tiles_fixed_structure_flag")?;
-        r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
-        r.read_flag("restricted_ref_pic_lists_flag")?;
-        r.read_ue("min_spatial_segmentation_idc")?;
-        r.read_ue("max_bytes_per_pic_denom")?;
-        r.read_ue("max_bits_per_min_cu_denom")?;
-        r.read_ue("log2_max_mv_length_horizontal")?;
-        r.read_ue("log2_max_mv_length_vertical")?;
-    }
+    read_hevc_sps_extension_flags(r, slice);
     Ok(())
 }
 

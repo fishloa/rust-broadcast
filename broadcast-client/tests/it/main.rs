@@ -63,6 +63,7 @@ mod opening_burst;
 #[cfg(feature = "test-seams")]
 mod playout;
 mod pts_wrap_session;
+mod pull_sessions;
 mod r5_hls_dropped;
 mod r5_hls_join;
 mod r5_ts_http_tracks;
@@ -99,6 +100,7 @@ mod rtsp2_gstreamer;
 mod rtsp2_mediamtx;
 mod rtsp2_pause;
 mod rtsp2_session;
+mod rtsp_auto_measure;
 mod rtsp_avsync;
 mod rtsp_chunking;
 mod rtsp_clock_offset;

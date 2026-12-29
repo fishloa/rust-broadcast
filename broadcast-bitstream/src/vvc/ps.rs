@@ -9,7 +9,7 @@
 //! (H.274 text not held; the bytes are kept), §7.3.2.22
 //! `sps_range_extension()`.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{BitReader, ceil_log2};
 use crate::error::{Error, Result};
 use crate::ps_writer::RbspWriter;
 use alloc::vec::Vec;
@@ -635,11 +635,7 @@ impl VvcGeneralHrd {
                 out.cpb_size_du_scale =
                     r.read_bits(CPB_SIZE_DU_SCALE_BITS, "cpb_size_du_scale")? as u8;
             }
-            let cnt = r.read_ue("hrd_cpb_cnt_minus1")?;
-            if cnt > u64::from(u32::MAX) {
-                return Err(invalid_count("hrd_cpb_cnt_minus1", cnt));
-            }
-            out.hrd_cpb_cnt_minus1 = cnt as u32;
+            out.hrd_cpb_cnt_minus1 = r.read_cpb_cnt_minus1("hrd_cpb_cnt_minus1")?;
         }
         Ok(out)
     }
@@ -2510,14 +2506,6 @@ impl VvcSequenceParameterSet {
 const SPS_NAL_TYPE: u8 = 15;
 
 /// `Ceil(Log2(n))` for a positive count; 0 when `n <= 1`.
-pub(crate) fn ceil_log2(n: u64) -> usize {
-    if n <= 1 {
-        return 0;
-    }
-    let bits = u64::BITS - (n - 1).leading_zeros();
-    bits as usize
-}
-
 impl VvcSequenceParameterSet {
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
         w.bits(
@@ -3388,5 +3376,32 @@ impl VvcSequenceParameterSet {
     /// The profile, tier and level record, when the SPS carries one.
     pub fn profile_tier_level(&self) -> Option<&VvcProfileTierLevel> {
         self.ptl.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod hrd_cpb_cnt_tests {
+    use super::*;
+
+    const LAST_ALLOWED: u32 = 31;
+    const FIRST_REFUSED: u32 = 32;
+
+    fn parse_written(hrd_cpb_cnt_minus1: u32) -> Result<VvcGeneralHrd> {
+        let hrd = VvcGeneralHrd {
+            general_nal_hrd_params_present_flag: true,
+            hrd_cpb_cnt_minus1,
+            ..VvcGeneralHrd::default()
+        };
+        let mut w = RbspWriter::new();
+        hrd.write(&mut w).expect("write");
+        w.trailing_bits().expect("trailing bits");
+        let mut r = BitReader::from_rbsp(w.rbsp_bytes(), "hrd").expect("reader");
+        VvcGeneralHrd::parse(&mut r)
+    }
+
+    #[test]
+    fn a_cpb_count_past_the_standard_bound_is_refused() {
+        assert!(parse_written(LAST_ALLOWED).is_ok());
+        assert!(parse_written(FIRST_REFUSED).is_err());
     }
 }

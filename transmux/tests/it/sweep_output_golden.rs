@@ -917,6 +917,7 @@ fn dash_mpd_output_is_unchanged() {
     assert!(bad.is_empty(), "output changed: {bad:?}");
 }
 
+// Re-captured for #5349: the common attributes are written in one order, no other byte moves.
 // Intentionally re-captured in W1-T: `xs:duration` attributes are written by
 // jiff in their shortest form (`PT2.0S` -> `PT2S`, `PT0.0S` -> `PT0S`,
 // `PT3.0S` -> `PT3S`). Which spellings occur differs per fixture (ac3 has
@@ -933,7 +934,7 @@ fn dash_mpd_output_is_unchanged() {
 // (the video, one 3 s segment against a 3.042 s presentation), so a reader
 // deriving the count from the Period duration does not derive a segment that
 // was never written.
-const DASH_GOLDEN: &[u64] = &[0xe0dcc7d9218bb2b5, 0xe6e9e31487c71f4e, 0xd2907d4327c5e319];
+const DASH_GOLDEN: &[u64] = &[0x5f86526471b7869f, 0x46481b68ae0b4f92, 0xc766c94cca35629d];
 
 #[cfg(feature = "cenc")]
 #[test]

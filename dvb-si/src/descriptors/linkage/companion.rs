@@ -38,58 +38,20 @@ const BOOTSTRAP_TYPE_MASK: u8 = 0x80;
 /// Width of the `reserved_zero_future_use` after `BootstrapType`.
 pub const BOOTSTRAP_RESERVED_BITS: u32 = 7;
 
-/// `table_type` of a scan linkage: which table on the linked transport stream
-/// holds the detailed signalling (TS 102 006 Table 3 for `linkage_type` 0x0A,
-/// EN 301 192 Table 11 for 0x0C; the two are identical).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ScanTableType {
-    /// 0x00: not defined.
-    NotDefined,
-    /// 0x01: NIT.
-    Nit,
-    /// 0x02: BAT.
-    Bat,
-    /// 0x03..=0xFF: reserved for future use, preserved verbatim.
-    Reserved(u8),
-}
-
-impl ScanTableType {
-    /// Decode the wire value; every value maps.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::NotDefined,
-            0x01 => Self::Nit,
-            0x02 => Self::Bat,
-            v => Self::Reserved(v),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::NotDefined => 0x00,
-            Self::Nit => 0x01,
-            Self::Bat => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// The spec token.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::NotDefined => "not defined",
-            Self::Nit => "NIT",
-            Self::Bat => "BAT",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `table_type` of a scan linkage: which table on the linked transport stream
+    /// holds the detailed signalling (TS 102 006 Table 3 for `linkage_type` 0x0A,
+    /// EN 301 192 Table 11 for 0x0C; the two are identical).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ScanTableType: u8, name(self) {
+        0x00 => NotDefined "not defined",
+        0x01 => Nit "NIT",
+        0x02 => Bat "BAT",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ScanTableType, Reserved);
 
 /// One organisation of an [`SsuLinkage`].
 #[derive(Debug, Clone, PartialEq, Eq)]

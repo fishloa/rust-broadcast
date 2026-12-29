@@ -30,6 +30,7 @@
 @0 wake_at +15000001
 @0 event Status(Establishing)
 @8000 wake_at +2000001
+@8000 event ConnectionLost { cause: Transport }
 @8000 event Status(Reconnecting { attempt: 1 })
 @2008000 bind 239.1.1.1:6000 options=UdpOptions { recv_buffer_bytes: None, reuse_address: false, reuse_port: false, join: Some(MulticastJoin { group: 239.1.1.1, interface: Any, source: None }), send_ttl: None, send_interface: None }
 @2008000 wake_at +15000001
@@ -190,6 +191,7 @@
 @4000 damage kind=MediaUnitDropped severity=Degraded what="RTP packets held for reordering when the socket was replaced" location=DamageLocation { byte_range: None, track: None, media_time: None, ordinal: Some(2), count: None }
 @4000 event Discontinuity
 @4000 event Status(Establishing)
+@9000 event ConnectionLost { cause: NoMedia }
 @9000 event Status(Reconnecting { attempt: 1 })
 @2009000 bind 127.0.0.1:5004 options=UdpOptions { recv_buffer_bytes: None, reuse_address: false, reuse_port: false, join: None, send_ttl: None, send_interface: None }
 @2009000 wake_at +15000001
@@ -221,6 +223,7 @@
 @9000 sample track=1 dts=Some(7000) pts=Some(7000) fnv=6a6cbdfb09defe28 sync=true
 @10000 sample track=2 dts=Some(2048) pts=Some(2048) fnv=bbaa9317ca558770 sync=true
 @11000 wake_at +989001
+@11000 event ConnectionLost { cause: Transport }
 @11000 event Status(Reconnecting { attempt: 0 })
 @11000 final stats=DatagramStats { datagrams: 10, malformed: 0, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=164 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end
@@ -231,6 +234,7 @@
 @0 event Status(Establishing)
 @0 tracks ["1:90000:\"Hevc { config: HEVCConfigurationBox { config: HEVCDecoderConfigurationRecord { configuration_version: 1, general_profile_space: 0, general_tier_flag: false, general_profile_idc: 1, general_profile_compatibility_flags: 1610612736, general_constraint_indicator_flags: 140737488355328, general_level_idc: 120, min_spatial_segmentation_idc: 0, parallelism_type: 0, chroma_format_idc: 1, bit_depth_luma_minus8: 0, bit_depth_chroma_minus8: 1, avg_frame_rate: 0, constant_frame_rate: 0, num_temporal_layers: 1, temporal_id_nested: true, length_size_minus_one: 3, arrays: [HevcNalArray { array_completeness: true, nal_unit_type: 32, nalus: [HevcNalUnit([64, 1, 12, 1, 255, 255, 1, 96, 0, 0, 3, 0, 128, 0, 0, 3, 0, 0, 3, 0, 120, 44, 5, 32])] }, HevcNalArray { array_completeness: true, nal_unit_type: 33, nalus: [HevcNalUnit([66, 1, 1, 1, 96, 0, 0, 3, 0, 128, 0, 0, 3, 0, 0, 3, 0, 120, 160, 3, 0, 128, 1, 2, 69, 64])] }, HevcNalArray { array_completeness: true, nal_unit_type: 34, nalus: [HevcNalUnit([68, 1, 193, 114, 180, 98, 64])] }], reserved: HvcCReserved { min_spatial_segmentation: 15, parallelism: 63, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 } }, trailing: [] }, width: 1536, height: 16528 }\""]
 @7000 wake_at +2000001
+@7000 event ConnectionLost { cause: Transport }
 @7000 event Status(Reconnecting { attempt: 1 })
 @7000 final stats=DatagramStats { datagrams: 6, malformed: 0, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=93 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end
@@ -247,6 +251,7 @@
 @3000 sample track=3 dts=Some(6000) pts=Some(6000) len=7 sync=false
 @4000 damage kind=MediaUnitDropped severity=Degraded what="RTP packet of a payload type no SDP media section declares on its port" location=DamageLocation { byte_range: None, track: None, media_time: None, ordinal: Some(99), count: None }
 @5000 wake_at +995001
+@5000 event ConnectionLost { cause: Transport }
 @5000 event Status(Reconnecting { attempt: 0 })
 @5000 final stats=DatagramStats { datagrams: 4, malformed: 1, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=45 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end
@@ -262,6 +267,7 @@ open-error InvalidConfig(UdpSdp)
 @0 tracks ["1:90000:\"Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 66, profile_compatibility: 0, level_indication: 41, length_size_minus_one: 3, sps: [AvcSps([103, 66, 0, 41, 226, 144, 20, 7, 182, 2, 220, 4, 4, 6, 144, 120, 145, 21])], pps: [AvcPps([104, 206, 60, 128])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, trailing: [] }, width: 640, height: 480 }\"", "2:90000:\"Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 66, profile_compatibility: 0, level_indication: 41, length_size_minus_one: 3, sps: [AvcSps([103, 66, 0, 41, 226, 144, 20, 7, 182, 2, 220, 4, 4, 6, 144, 120, 145, 21])], pps: [AvcPps([104, 206, 60, 128])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, trailing: [] }, width: 640, height: 480 }\"", "3:90000:\"Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 66, profile_compatibility: 0, level_indication: 41, length_size_minus_one: 3, sps: [AvcSps([103, 66, 0, 41, 226, 144, 20, 7, 182, 2, 220, 4, 4, 6, 144, 120, 145, 21])], pps: [AvcPps([104, 206, 60, 128])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, trailing: [] }, width: 640, height: 480 }\"", "4:90000:\"Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 66, profile_compatibility: 0, level_indication: 41, length_size_minus_one: 3, sps: [AvcSps([103, 66, 0, 41, 226, 144, 20, 7, 182, 2, 220, 4, 4, 6, 144, 120, 145, 21])], pps: [AvcPps([104, 206, 60, 128])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, trailing: [] }, width: 640, height: 480 }\""]
 @1000 damage kind=MediaUnitDropped severity=Degraded what="RTP packet of a payload type no SDP media section declares on its port" location=DamageLocation { byte_range: None, track: None, media_time: None, ordinal: Some(96), count: None }
 @2000 wake_at +2000001
+@2000 event ConnectionLost { cause: Transport }
 @2000 event Status(Reconnecting { attempt: 1 })
 @2000 final stats=DatagramStats { datagrams: 1, malformed: 1, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=0 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end
@@ -275,6 +281,7 @@ open-error InvalidConfig(UdpSdp)
 @0 wake_at +15000001
 @0 event Status(Establishing)
 @6000 wake_at +2000001
+@6000 event ConnectionLost { cause: Transport }
 @6000 event Status(Reconnecting { attempt: 1 })
 @6000 final stats=DatagramStats { datagrams: 5, malformed: 0, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=73 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end
@@ -303,6 +310,7 @@ open-error InvalidConfig(UdpSdp)
 @9000 event Status(Establishing)
 @9000 tracks ["1:90000:\"Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 66, profile_compatibility: 0, level_indication: 41, length_size_minus_one: 3, sps: [AvcSps([103, 66, 0, 41, 226, 144, 20, 7, 182, 2, 220, 4, 4, 6, 144, 120, 145, 21])], pps: [AvcPps([104, 206, 60, 128])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, trailing: [] }, width: 640, height: 480 }\"", "2:44100:\"Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 16], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 2, sample_rate: 44100, sample_size: 16 }\""]
 @10000 damage kind=MediaUnitDropped severity=Degraded what="access unit (incomplete)" location=DamageLocation { byte_range: None, track: Some(1), media_time: Some(MediaTimeRange { timescale: 90000, start: 3000, end: 3000 }), ordinal: None, count: None }
+@11000 event ConnectionLost { cause: Transport }
 @11000 event Status(Reconnecting { attempt: 1 })
 @11000 final stats=DatagramStats { datagrams: 9, malformed: 3, lost: 0, reordered: 0, duplicates: 0, late: 0, undecryptable: 0, resyncs: 0 } payload_bytes=90 rtp_loss=0 rtp_malformed=0 rtcp=0 rtcp_rejected=0
 ## end

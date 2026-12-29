@@ -153,11 +153,13 @@ async fn rtsp_pull_golden() {
             serve_one_session(sock).await
         });
 
-        let route = RtspRoute::new("golden", format!("rtsp://{addr}/test")).with_timeouts(
-            multimux::source::default_timeouts()
-                .with_connect(TEST_TIMEOUT)
-                .with_read_idle(TEST_TIMEOUT),
-        );
+        let route = RtspRoute::new("golden", format!("rtsp://{addr}/test"))
+            .with_rtsp_version(multimux::config::RtspInputVersion::V1)
+            .with_timeouts(
+                multimux::source::default_timeouts()
+                    .with_connect(TEST_TIMEOUT)
+                    .with_read_idle(TEST_TIMEOUT),
+            );
         let route_handle = Arc::new(RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(Duration::from_secs(4))

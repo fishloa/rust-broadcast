@@ -560,6 +560,107 @@ fn write_biop_header(buf: &mut [u8], message_size: u32) {
     buf[BIOP_MESSAGE_SIZE_OFFSET..BIOP_HEADER_LEN].copy_from_slice(&message_size.to_be_bytes());
 }
 
+/// `objectInfo_length` at `cur` and the span of the `objectInfo_data` after it.
+fn parse_object_info(bytes: &[u8], cur: usize, end: usize) -> Result<core::ops::Range<usize>> {
+    let (len, _) = bytes[cur..end]
+        .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
+        .ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(
+                cur + OBJECT_INFO_LEN_FIELD,
+                end,
+                "BIOP objectInfo_length",
+            ),
+        ))?;
+    super::span(
+        cur + OBJECT_INFO_LEN_FIELD,
+        u32::from(u16::from_be_bytes(*len)),
+        end,
+    )
+}
+
+/// The `serviceContextList` at `cur`, then `messageBody_length` and the span
+/// of the message body after it.
+fn parse_context_and_body<'a>(
+    bytes: &'a [u8],
+    cur: usize,
+    end: usize,
+) -> Result<(Vec<ServiceContext<'a>>, core::ops::Range<usize>)> {
+    let (service_context, cur) = parse_service_context_list(bytes, cur, end)?;
+    let (len, _) = bytes[cur..end]
+        .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
+        .ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(
+                cur + MESSAGE_BODY_LEN_FIELD,
+                end,
+                "BIOP messageBody_length",
+            ),
+        ))?;
+    let body = super::span(cur + MESSAGE_BODY_LEN_FIELD, u32::from_be_bytes(*len), end)?;
+    Ok((service_context, body))
+}
+
+/// Serialized length of everything a message holds outside its own object
+/// info and body: `objectKey`, `objectKind`, the two length fields and the
+/// `serviceContextList`.
+fn envelope_len(
+    object_key: &[u8],
+    service_context: &[ServiceContext],
+    object_info_len: usize,
+    body_len: usize,
+) -> usize {
+    OBJECT_KEY_LEN_FIELD
+        + object_key.len()
+        + OBJECT_KIND_LEN_FIELD
+        + OBJECT_KIND_DATA_LEN
+        + OBJECT_INFO_LEN_FIELD
+        + object_info_len
+        + service_context_list_len(service_context)
+        + MESSAGE_BODY_LEN_FIELD
+        + body_len
+}
+
+/// The BIOP header, `objectKey`, `objectKind` and `objectInfo_length`, from
+/// offset 0. Returns the bytes written.
+fn write_prefix(
+    buf: &mut [u8],
+    message_size: usize,
+    object_key: &[u8],
+    object_kind: &[u8; OBJECT_KIND_DATA_LEN],
+    object_info_len: usize,
+) -> Result<usize> {
+    write_biop_header(
+        buf,
+        broadcast_core::len::fit_u32(message_size, "messageSize")?,
+    );
+    let mut pos = BIOP_HEADER_LEN;
+    buf[pos] = broadcast_core::len::fit_u8(object_key.len(), "objectKey_length")?;
+    pos += OBJECT_KEY_LEN_FIELD;
+    buf[pos..pos + object_key.len()].copy_from_slice(object_key);
+    pos += object_key.len();
+    buf[pos..pos + OBJECT_KIND_LEN_FIELD]
+        .copy_from_slice(&(OBJECT_KIND_DATA_LEN as u32).to_be_bytes());
+    pos += OBJECT_KIND_LEN_FIELD;
+    buf[pos..pos + OBJECT_KIND_DATA_LEN].copy_from_slice(object_kind);
+    pos += OBJECT_KIND_DATA_LEN;
+    let info_len = broadcast_core::len::fit_u16(object_info_len, "objectInfo_length")?;
+    buf[pos..pos + OBJECT_INFO_LEN_FIELD].copy_from_slice(&info_len.to_be_bytes());
+    Ok(pos + OBJECT_INFO_LEN_FIELD)
+}
+
+/// The `serviceContextList` and `messageBody_length` at the start of `buf`.
+/// Returns the bytes written.
+fn write_context_and_body_len(
+    buf: &mut [u8],
+    service_context: &[ServiceContext],
+    body_len: usize,
+) -> Result<usize> {
+    let mut pos = write_service_context_list(buf, service_context)?;
+    let body_len = broadcast_core::len::fit_u32(body_len, "messageBody_length")?;
+    buf[pos..pos + MESSAGE_BODY_LEN_FIELD].copy_from_slice(&body_len.to_be_bytes());
+    pos += MESSAGE_BODY_LEN_FIELD;
+    Ok(pos)
+}
+
 // ── DirectoryMessage ──────────────────────────────────────────────────────────
 
 /// BIOP::DirectoryMessage — or ServiceGatewayMessage (same wire format, kind differs).
@@ -595,46 +696,10 @@ impl<'a> DirectoryMessage<'a> {
         pos: usize,
         end: usize,
     ) -> Result<Self> {
-        let mut cur = pos;
-
-        // objectInfo_length (2 bytes) + objectInfo_data
-        let (bdoi, _) = bytes[cur..end]
-            .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + OBJECT_INFO_LEN_FIELD,
-                    end,
-                    "DirectoryMessage objectInfo_length",
-                ),
-            ))?;
-        let obj_info_len = u16::from_be_bytes(*bdoi) as usize;
-        cur += OBJECT_INFO_LEN_FIELD;
-        if cur + obj_info_len > end {
-            return Err(Error::SectionLengthOverflow {
-                declared: obj_info_len,
-                available: end - cur,
-            });
-        }
-        let object_info = &bytes[cur..cur + obj_info_len];
-        cur += obj_info_len;
-
-        // serviceContextList (raw)
-        let (service_context, next) = parse_service_context_list(bytes, cur, end)?;
-        cur = next;
-
-        // messageBody_length (4 bytes)
-        let (bbl, _) = bytes[cur..end]
-            .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + MESSAGE_BODY_LEN_FIELD,
-                    end,
-                    "DirectoryMessage messageBody_length",
-                ),
-            ))?;
-        let body_len_wire = u32::from_be_bytes(*bbl);
-        cur += MESSAGE_BODY_LEN_FIELD;
-        let body_end = super::span(cur, body_len_wire, end)?.end;
+        let info = parse_object_info(bytes, pos, end)?;
+        let object_info = &bytes[info.clone()];
+        let (service_context, body) = parse_context_and_body(bytes, info.end, end)?;
+        let (mut cur, body_end) = (body.start, body.end);
 
         // bindings_count (2 bytes)
         let (bbc, _) = bytes[cur..body_end]
@@ -671,15 +736,12 @@ impl<'a> DirectoryMessage<'a> {
     }
 
     fn serialized_len_inner(&self) -> usize {
-        // after the header: objectKey + objectKind + objectInfo + serviceContext + messageBody
-        let key_part = OBJECT_KEY_LEN_FIELD
-            + self.object_key.len()
-            + OBJECT_KIND_LEN_FIELD
-            + OBJECT_KIND_DATA_LEN;
-        let info_part = OBJECT_INFO_LEN_FIELD + self.object_info.len();
-        let svc_ctx_part = service_context_list_len(&self.service_context);
-        let body_part = MESSAGE_BODY_LEN_FIELD + self.body_len();
-        key_part + info_part + svc_ctx_part + body_part
+        envelope_len(
+            self.object_key,
+            &self.service_context,
+            self.object_info.len(),
+            self.body_len(),
+        )
     }
 
     /// Total serialized length including the 12-byte BIOP header.
@@ -691,45 +753,16 @@ impl<'a> DirectoryMessage<'a> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
         need_out(buf, total, "DirectoryMessage")?;
-        write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
-        let mut pos = BIOP_HEADER_LEN;
-
-        // objectKey
-        buf[pos] = broadcast_core::len::fit_u8(self.object_key.len(), "self.object_key")?;
-        pos += OBJECT_KEY_LEN_FIELD;
-        buf[pos..pos + self.object_key.len()].copy_from_slice(self.object_key);
-        pos += self.object_key.len();
-
-        // objectKind
-        buf[pos..pos + OBJECT_KIND_LEN_FIELD]
-            .copy_from_slice(&(OBJECT_KIND_DATA_LEN as u32).to_be_bytes());
-        pos += OBJECT_KIND_LEN_FIELD;
-        buf[pos..pos + OBJECT_KIND_DATA_LEN].copy_from_slice(&self.object_kind);
-        pos += OBJECT_KIND_DATA_LEN;
-
-        // objectInfo
-        if self.object_info.len() > u16::MAX as usize {
-            return Err(Error::SectionLengthOverflow {
-                declared: self.object_info.len(),
-                available: u16::MAX as usize,
-            });
-        }
-        buf[pos..pos + OBJECT_INFO_LEN_FIELD].copy_from_slice(
-            &broadcast_core::len::fit_u16(self.object_info.len(), "self.object_info")?
-                .to_be_bytes(),
-        );
-        pos += OBJECT_INFO_LEN_FIELD;
+        let mut pos = write_prefix(
+            buf,
+            inner_len,
+            self.object_key,
+            &self.object_kind,
+            self.object_info.len(),
+        )?;
         buf[pos..pos + self.object_info.len()].copy_from_slice(self.object_info);
         pos += self.object_info.len();
-
-        // serviceContextList
-        pos += write_service_context_list(&mut buf[pos..], &self.service_context)?;
-
-        // messageBody
-        let body_len = self.body_len();
-        let body_len = broadcast_core::len::fit_u32(body_len, "messageBody_length")?;
-        buf[pos..pos + MESSAGE_BODY_LEN_FIELD].copy_from_slice(&body_len.to_be_bytes());
-        pos += MESSAGE_BODY_LEN_FIELD;
+        pos += write_context_and_body_len(&mut buf[pos..], &self.service_context, self.body_len())?;
 
         // bindings_count
         buf[pos..pos + BINDINGS_COUNT_FIELD].copy_from_slice(
@@ -773,59 +806,19 @@ pub struct FileMessage<'a> {
 
 impl<'a> FileMessage<'a> {
     fn parse_from(bytes: &'a [u8], object_key: &'a [u8], pos: usize, end: usize) -> Result<Self> {
-        let mut cur = pos;
-
-        // objectInfo_length (2 bytes)
-        let (bfoi, _) = bytes[cur..end]
-            .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + OBJECT_INFO_LEN_FIELD,
-                    end,
-                    "FileMessage objectInfo_length",
-                ),
-            ))?;
-        let obj_info_len = u16::from_be_bytes(*bfoi) as usize;
-        cur += OBJECT_INFO_LEN_FIELD;
-        if obj_info_len < FILE_CONTENT_SIZE_LEN {
+        let info = parse_object_info(bytes, pos, end)?;
+        if info.len() < FILE_CONTENT_SIZE_LEN {
             return Err(Error::ValueOutOfRange {
                 field: "FileMessage.objectInfo_length",
                 reason: "FileMessage objectInfo must be at least 8 bytes (ContentSize)",
             });
         }
-        if cur + obj_info_len > end {
-            return Err(Error::SectionLengthOverflow {
-                declared: obj_info_len,
-                available: end - cur,
-            });
-        }
-        let (bcs, _) = bytes[cur..end]
-            .split_first_chunk::<{ FILE_CONTENT_SIZE_LEN }>()
-            .ok_or(Error::SectionLengthOverflow {
-                declared: obj_info_len,
-                available: end - cur,
-            })?;
-        let content_size = u64::from_be_bytes(*bcs);
-        let object_info_extra = &bytes[cur + FILE_CONTENT_SIZE_LEN..cur + obj_info_len];
-        cur += obj_info_len;
-
-        // serviceContextList
-        let (service_context, next) = parse_service_context_list(bytes, cur, end)?;
-        cur = next;
-
-        // messageBody_length (4 bytes)
-        let (bfbl, _) = bytes[cur..end]
-            .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + MESSAGE_BODY_LEN_FIELD,
-                    end,
-                    "FileMessage messageBody_length",
-                ),
-            ))?;
-        let body_len_wire = u32::from_be_bytes(*bfbl);
-        cur += MESSAGE_BODY_LEN_FIELD;
-        let body_end = super::span(cur, body_len_wire, end)?.end;
+        let (size, object_info_extra) = bytes[info.clone()].split_at(FILE_CONTENT_SIZE_LEN);
+        let mut content_size = [0u8; FILE_CONTENT_SIZE_LEN];
+        content_size.copy_from_slice(size);
+        let content_size = u64::from_be_bytes(content_size);
+        let (service_context, body) = parse_context_and_body(bytes, info.end, end)?;
+        let (mut cur, body_end) = (body.start, body.end);
 
         // content_length (4 bytes) + content_data
         let (bfcl, _) = bytes[cur..body_end]
@@ -852,17 +845,12 @@ impl<'a> FileMessage<'a> {
     }
 
     fn serialized_len_inner(&self) -> usize {
-        let obj_info_total = FILE_CONTENT_SIZE_LEN + self.object_info_extra.len();
-        OBJECT_KEY_LEN_FIELD
-            + self.object_key.len()
-            + OBJECT_KIND_LEN_FIELD
-            + OBJECT_KIND_DATA_LEN
-            + OBJECT_INFO_LEN_FIELD
-            + obj_info_total
-            + service_context_list_len(&self.service_context)
-            + MESSAGE_BODY_LEN_FIELD
-            + FILE_CONTENT_LEN_FIELD
-            + self.content.len()
+        envelope_len(
+            self.object_key,
+            &self.service_context,
+            FILE_CONTENT_SIZE_LEN + self.object_info_extra.len(),
+            FILE_CONTENT_LEN_FIELD + self.content.len(),
+        )
     }
 
     /// Total serialized length including the 12-byte BIOP header.
@@ -874,39 +862,22 @@ impl<'a> FileMessage<'a> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
         need_out(buf, total, "FileMessage")?;
-        write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
-        let mut pos = BIOP_HEADER_LEN;
-
-        buf[pos] = broadcast_core::len::fit_u8(self.object_key.len(), "objectKey_length")?;
-        pos += OBJECT_KEY_LEN_FIELD;
-        buf[pos..pos + self.object_key.len()].copy_from_slice(self.object_key);
-        pos += self.object_key.len();
-
-        // objectKind = "fil\0"
-        buf[pos..pos + OBJECT_KIND_LEN_FIELD]
-            .copy_from_slice(&(OBJECT_KIND_DATA_LEN as u32).to_be_bytes());
-        pos += OBJECT_KIND_LEN_FIELD;
-        buf[pos..pos + OBJECT_KIND_DATA_LEN].copy_from_slice(b"fil\0");
-        pos += OBJECT_KIND_DATA_LEN;
-
-        // objectInfo: ContentSize(8) + extra
-        let obj_info_total = FILE_CONTENT_SIZE_LEN + self.object_info_extra.len();
-        let obj_info_total = broadcast_core::len::fit_u16(obj_info_total, "objectInfo_length")?;
-        buf[pos..pos + OBJECT_INFO_LEN_FIELD].copy_from_slice(&obj_info_total.to_be_bytes());
-        pos += OBJECT_INFO_LEN_FIELD;
+        let mut pos = write_prefix(
+            buf,
+            inner_len,
+            self.object_key,
+            b"fil\0",
+            FILE_CONTENT_SIZE_LEN + self.object_info_extra.len(),
+        )?;
         buf[pos..pos + FILE_CONTENT_SIZE_LEN].copy_from_slice(&self.content_size.to_be_bytes());
         pos += FILE_CONTENT_SIZE_LEN;
         buf[pos..pos + self.object_info_extra.len()].copy_from_slice(self.object_info_extra);
         pos += self.object_info_extra.len();
-
-        // serviceContextList
-        pos += write_service_context_list(&mut buf[pos..], &self.service_context)?;
-
-        // messageBody
-        let body_len = FILE_CONTENT_LEN_FIELD + self.content.len();
-        let body_len = broadcast_core::len::fit_u32(body_len, "messageBody_length")?;
-        buf[pos..pos + MESSAGE_BODY_LEN_FIELD].copy_from_slice(&body_len.to_be_bytes());
-        pos += MESSAGE_BODY_LEN_FIELD;
+        pos += write_context_and_body_len(
+            &mut buf[pos..],
+            &self.service_context,
+            FILE_CONTENT_LEN_FIELD + self.content.len(),
+        )?;
         let content_len = broadcast_core::len::fit_u32(self.content.len(), "File_content_length")?;
         buf[pos..pos + FILE_CONTENT_LEN_FIELD].copy_from_slice(&content_len.to_be_bytes());
         pos += FILE_CONTENT_LEN_FIELD;
@@ -1057,28 +1028,10 @@ pub struct StreamMessage<'a> {
 
 impl<'a> StreamMessage<'a> {
     fn parse_from(bytes: &'a [u8], object_key: &'a [u8], pos: usize, end: usize) -> Result<Self> {
-        let mut cur = pos;
-
-        // objectInfo_length (2 bytes)
-        let (bsmoi, _) = bytes[cur..end]
-            .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + OBJECT_INFO_LEN_FIELD,
-                    end,
-                    "StreamMessage objectInfo_length",
-                ),
-            ))?;
-        let obj_info_len = u16::from_be_bytes(*bsmoi) as usize;
-        cur += OBJECT_INFO_LEN_FIELD;
-        if cur + obj_info_len > end {
-            return Err(Error::SectionLengthOverflow {
-                declared: obj_info_len,
-                available: end - cur,
-            });
-        }
-        let obj_info_start = cur;
-        let obj_info_end = cur + obj_info_len;
+        let info = parse_object_info(bytes, pos, end)?;
+        let (obj_info_start, obj_info_end) = (info.start, info.end);
+        let obj_info_len = info.len();
+        let cur = obj_info_start;
 
         // DSM::Stream::Info_T
         let (stream_info, _) = DsmStreamInfo::parse_from(bytes, cur, obj_info_end)?;
@@ -1090,25 +1043,8 @@ impl<'a> StreamMessage<'a> {
             });
         }
         let object_info_extra = &bytes[obj_info_start + info_len..obj_info_end];
-        cur = obj_info_end;
-
-        // serviceContextList
-        let (service_context, next) = parse_service_context_list(bytes, cur, end)?;
-        cur = next;
-
-        // messageBody_length (4 bytes)
-        let (bsmbl, _) = bytes[cur..end]
-            .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + MESSAGE_BODY_LEN_FIELD,
-                    end,
-                    "StreamMessage messageBody_length",
-                ),
-            ))?;
-        let body_len_wire = u32::from_be_bytes(*bsmbl);
-        cur += MESSAGE_BODY_LEN_FIELD;
-        let body_end = super::span(cur, body_len_wire, end)?.end;
+        let (service_context, body) = parse_context_and_body(bytes, obj_info_end, end)?;
+        let (mut cur, body_end) = (body.start, body.end);
 
         // taps_count (1 byte)
         if cur + STREAM_TAPS_COUNT_FIELD > body_end {
@@ -1149,15 +1085,12 @@ impl<'a> StreamMessage<'a> {
     }
 
     fn serialized_len_inner(&self) -> usize {
-        OBJECT_KEY_LEN_FIELD
-            + self.object_key.len()
-            + OBJECT_KIND_LEN_FIELD
-            + OBJECT_KIND_DATA_LEN
-            + OBJECT_INFO_LEN_FIELD
-            + self.obj_info_len()
-            + service_context_list_len(&self.service_context)
-            + MESSAGE_BODY_LEN_FIELD
-            + self.body_len()
+        envelope_len(
+            self.object_key,
+            &self.service_context,
+            self.obj_info_len(),
+            self.body_len(),
+        )
     }
 
     /// Total serialized length including the 12-byte BIOP header.
@@ -1169,42 +1102,17 @@ impl<'a> StreamMessage<'a> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
         need_out(buf, total, "StreamMessage")?;
-        write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
-        let mut pos = BIOP_HEADER_LEN;
-
-        // objectKey
-        buf[pos] = broadcast_core::len::fit_u8(self.object_key.len(), "self.object_key")?;
-        pos += OBJECT_KEY_LEN_FIELD;
-        buf[pos..pos + self.object_key.len()].copy_from_slice(self.object_key);
-        pos += self.object_key.len();
-
-        // objectKind = "str\0"
-        buf[pos..pos + OBJECT_KIND_LEN_FIELD]
-            .copy_from_slice(&(OBJECT_KIND_DATA_LEN as u32).to_be_bytes());
-        pos += OBJECT_KIND_LEN_FIELD;
-        buf[pos..pos + OBJECT_KIND_DATA_LEN].copy_from_slice(b"str\0");
-        pos += OBJECT_KIND_DATA_LEN;
-
-        // objectInfo_length
-        let oi_len = broadcast_core::len::fit_u16(self.obj_info_len(), "objectInfo_length")?;
-        buf[pos..pos + OBJECT_INFO_LEN_FIELD].copy_from_slice(&oi_len.to_be_bytes());
-        pos += OBJECT_INFO_LEN_FIELD;
-
-        // Info_T
-        let written = self.stream_info.serialize_into_buf(&mut buf[pos..])?;
-        pos += written;
-
-        // object_info_extra
+        let mut pos = write_prefix(
+            buf,
+            inner_len,
+            self.object_key,
+            b"str\0",
+            self.obj_info_len(),
+        )?;
+        pos += self.stream_info.serialize_into_buf(&mut buf[pos..])?;
         buf[pos..pos + self.object_info_extra.len()].copy_from_slice(self.object_info_extra);
         pos += self.object_info_extra.len();
-
-        // serviceContextList
-        pos += write_service_context_list(&mut buf[pos..], &self.service_context)?;
-
-        // messageBody_length
-        let bl = broadcast_core::len::fit_u32(self.body_len(), "messageBody_length")?;
-        buf[pos..pos + MESSAGE_BODY_LEN_FIELD].copy_from_slice(&bl.to_be_bytes());
-        pos += MESSAGE_BODY_LEN_FIELD;
+        pos += write_context_and_body_len(&mut buf[pos..], &self.service_context, self.body_len())?;
 
         // taps_count
         if self.taps.len() > u8::MAX as usize {
@@ -1253,27 +1161,9 @@ pub struct StreamEventMessage<'a> {
 
 impl<'a> StreamEventMessage<'a> {
     fn parse_from(bytes: &'a [u8], object_key: &'a [u8], pos: usize, end: usize) -> Result<Self> {
-        let mut cur = pos;
-
-        // objectInfo_length (2 bytes)
-        let (bseoi, _) = bytes[cur..end]
-            .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + OBJECT_INFO_LEN_FIELD,
-                    end,
-                    "StreamEventMessage objectInfo_length",
-                ),
-            ))?;
-        let obj_info_len = u16::from_be_bytes(*bseoi) as usize;
-        cur += OBJECT_INFO_LEN_FIELD;
-        if cur + obj_info_len > end {
-            return Err(Error::SectionLengthOverflow {
-                declared: obj_info_len,
-                available: end - cur,
-            });
-        }
-        let obj_info_end = cur + obj_info_len;
+        let info = parse_object_info(bytes, pos, end)?;
+        let obj_info_end = info.end;
+        let mut cur = info.start;
 
         // DSM::Stream::Info_T
         let (stream_info, next_cur) = DsmStreamInfo::parse_from(bytes, cur, obj_info_end)?;
@@ -1317,25 +1207,8 @@ impl<'a> StreamEventMessage<'a> {
 
         // trailing objectInfo extra
         let object_info_extra = &bytes[cur..obj_info_end];
-        cur = obj_info_end;
-
-        // serviceContextList
-        let (service_context, next) = parse_service_context_list(bytes, cur, end)?;
-        cur = next;
-
-        // messageBody_length (4 bytes)
-        let (bsebl, _) = bytes[cur..end]
-            .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
-            .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    cur + MESSAGE_BODY_LEN_FIELD,
-                    end,
-                    "StreamEventMessage messageBody_length",
-                ),
-            ))?;
-        let body_len_wire = u32::from_be_bytes(*bsebl);
-        cur += MESSAGE_BODY_LEN_FIELD;
-        let body_end = super::span(cur, body_len_wire, end)?.end;
+        let (service_context, body) = parse_context_and_body(bytes, obj_info_end, end)?;
+        let (mut cur, body_end) = (body.start, body.end);
 
         // taps_count (1 byte)
         if cur + STREAM_TAPS_COUNT_FIELD > body_end {
@@ -1428,15 +1301,12 @@ impl<'a> StreamEventMessage<'a> {
     }
 
     fn serialized_len_inner(&self) -> usize {
-        OBJECT_KEY_LEN_FIELD
-            + self.object_key.len()
-            + OBJECT_KIND_LEN_FIELD
-            + OBJECT_KIND_DATA_LEN
-            + OBJECT_INFO_LEN_FIELD
-            + self.obj_info_len()
-            + service_context_list_len(&self.service_context)
-            + MESSAGE_BODY_LEN_FIELD
-            + self.body_len()
+        envelope_len(
+            self.object_key,
+            &self.service_context,
+            self.obj_info_len(),
+            self.body_len(),
+        )
     }
 
     /// Total serialized length including the 12-byte BIOP header.
@@ -1448,27 +1318,13 @@ impl<'a> StreamEventMessage<'a> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
         need_out(buf, total, "StreamEventMessage")?;
-        write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
-        let mut pos = BIOP_HEADER_LEN;
-
-        // objectKey
-        buf[pos] = broadcast_core::len::fit_u8(self.object_key.len(), "self.object_key")?;
-        pos += OBJECT_KEY_LEN_FIELD;
-        buf[pos..pos + self.object_key.len()].copy_from_slice(self.object_key);
-        pos += self.object_key.len();
-
-        // objectKind = "ste\0"
-        buf[pos..pos + OBJECT_KIND_LEN_FIELD]
-            .copy_from_slice(&(OBJECT_KIND_DATA_LEN as u32).to_be_bytes());
-        pos += OBJECT_KIND_LEN_FIELD;
-        buf[pos..pos + OBJECT_KIND_DATA_LEN].copy_from_slice(b"ste\0");
-        pos += OBJECT_KIND_DATA_LEN;
-
-        // objectInfo_length
-        let oi_len = broadcast_core::len::fit_u16(self.obj_info_len(), "objectInfo_length")?;
-        buf[pos..pos + OBJECT_INFO_LEN_FIELD].copy_from_slice(&oi_len.to_be_bytes());
-        pos += OBJECT_INFO_LEN_FIELD;
-
+        let mut pos = write_prefix(
+            buf,
+            inner_len,
+            self.object_key,
+            b"ste\0",
+            self.obj_info_len(),
+        )?;
         // Info_T
         let written = self.stream_info.serialize_into_buf(&mut buf[pos..])?;
         pos += written;
@@ -1502,14 +1358,7 @@ impl<'a> StreamEventMessage<'a> {
         buf[pos..pos + self.object_info_extra.len()].copy_from_slice(self.object_info_extra);
         pos += self.object_info_extra.len();
 
-        // serviceContextList
-        pos += write_service_context_list(&mut buf[pos..], &self.service_context)?;
-
-        // messageBody_length
-        let bl = broadcast_core::len::fit_u32(self.body_len(), "messageBody_length")?;
-        buf[pos..pos + MESSAGE_BODY_LEN_FIELD].copy_from_slice(&bl.to_be_bytes());
-        pos += MESSAGE_BODY_LEN_FIELD;
-
+        pos += write_context_and_body_len(&mut buf[pos..], &self.service_context, self.body_len())?;
         // taps_count
         if self.taps.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {

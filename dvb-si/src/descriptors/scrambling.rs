@@ -15,62 +15,20 @@ const HEADER_LEN: usize = 2;
 /// Fixed payload length: a single scrambling_mode byte (EN 300 468 Table 86).
 const BODY_LEN: u8 = 1;
 
-/// Scrambling mode — ETSI EN 300 468 Table 87.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ScramblingMode {
-    /// 0x01 — DVB-CSA1.
-    DvbCsa1,
-    /// 0x02 — DVB-CSA2.
-    DvbCsa2,
-    /// 0x03 — DVB-CSA3 standard.
-    DvbCsa3,
-    /// 0x10 — DVB-CISSA v1.
-    DvbCissaV1,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl ScramblingMode {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::DvbCsa1,
-            0x02 => Self::DvbCsa2,
-            0x03 => Self::DvbCsa3,
-            0x10 => Self::DvbCissaV1,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DvbCsa1 => 0x01,
-            Self::DvbCsa2 => 0x02,
-            Self::DvbCsa3 => 0x03,
-            Self::DvbCissaV1 => 0x10,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DvbCsa1 => "DVB-CSA1",
-            Self::DvbCsa2 => "DVB-CSA2",
-            Self::DvbCsa3 => "DVB-CSA3 (standard)",
-            Self::DvbCissaV1 => "DVB-CISSA v1",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Scrambling mode — ETSI EN 300 468 Table 87.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ScramblingMode: u8, name(self) {
+        0x01 => DvbCsa1 "DVB-CSA1",
+        0x02 => DvbCsa2 "DVB-CSA2",
+        /// DVB-CSA3 standard.
+        0x03 => DvbCsa3 "DVB-CSA3 (standard)",
+        0x10 => DvbCissaV1 "DVB-CISSA v1",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ScramblingMode, Reserved);
 
 /// Scrambling Descriptor (tag 0x65).
 #[derive(Debug, Clone, PartialEq, Eq)]

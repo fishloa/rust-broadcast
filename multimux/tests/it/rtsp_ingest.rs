@@ -167,6 +167,7 @@ struct Pull {
 fn start_pull(url: String, auth: Option<Credentials>) -> Pull {
     let route = RtspRoute::new("rtsp-ingest", url)
         .with_auth(auth)
+        .with_rtsp_version(multimux::config::RtspInputVersion::V1)
         .with_timeouts(
             multimux::source::default_timeouts()
                 .with_connect(TEST_TIMEOUT)

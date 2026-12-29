@@ -71,49 +71,17 @@ impl ActivationState {
 }
 broadcast_core::impl_spec_display!(ActivationState, Reserved);
 
-/// `reply_code` — the module's response to a state-change request (Table 55).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ReplyCode {
-    /// `0` — OK to change state.
-    Ok,
-    /// `1` — Module busy, don't change state.
-    Busy,
-    /// `2`-`255` — reserved for future use.
-    Reserved(u8),
-}
-
-impl ReplyCode {
-    /// Decode the `reply_code` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Ok,
-            1 => Self::Busy,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0,
-            Self::Busy => 1,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "OK to change state",
-            Self::Busy => "Module busy, don't change state",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `reply_code` — the module's response to a state-change request (Table 55).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ReplyCode: u8 {
+        0 => Ok "OK to change state",
+        1 => Busy "Module busy, don't change state",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ReplyCode, Reserved);
 
 /// `activation_state_change_request()` (Table 52): host → module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

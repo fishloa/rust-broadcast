@@ -1,24 +1,24 @@
 //! The RTSP 2.0 engine of one connection, on the shared `Connection` contract, and what the
 //! source keeps beside it for the answers it asked for.
 
-use alloc::string::ToString;
-use alloc::vec::Vec;
+use std::string::ToString;
+use std::vec::Vec;
 
-use broadcast_core::stage::Instant;
-use rtsp_runtime::v2::{
+use crate::v2::{
     Client, Disconnect, Event, NotifyReason, RedirectDue, RequestId, SessionKey, Withheld,
 };
+use broadcast_core::stage::Instant;
 use url::Url;
 
-use super::{Answer, Out};
+use super::{AutoAnswer, Out, RtspNotice, RtspWithheld};
 
-/// What the source keeps beside the 2.0 client for the connection: its session and the request
-/// it waits for.
-pub(in crate::source::rtsp) struct State {
+/// What the source keeps beside the 2.0 client for the connection: its session and the request it
+/// waits for.
+pub(crate) struct State {
     pub(super) session: SessionKey,
     /// The request the source waits for.
     awaiting: Option<RequestId>,
-    withheld: Option<crate::rtsp_version::RtspWithheld>,
+    withheld: Option<RtspWithheld>,
 }
 
 impl State {
@@ -26,7 +26,7 @@ impl State {
         mut client: Client,
         creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
     ) -> Option<(Client, Self)> {
-        let session = client.open(rtsp_runtime::v2::Startup::Sequential).ok()?;
+        let session = client.open(crate::v2::Startup::Sequential).ok()?;
         if let Some((creds, challenge)) = creds {
             apply_credentials(&mut client, creds.clone(), challenge);
         }
@@ -62,21 +62,34 @@ impl State {
                 let body = answer.body().to_vec();
                 let location = answer.location().map(|location| location.url().to_string());
                 let challenge = answer.www_authenticate().map(ToString::to_string);
-                let rtp_info: Vec<rtsp_runtime::RtpInfoEntry> = match answer.rtp_info() {
-                    Some(_) => Vec::new(),
-                    None => answer.rtp_info_1_0().to_vec(),
-                };
-                let withheld = if status == rtsp_runtime::StatusCode::Unauthorized {
+                let withheld = if status == crate::StatusCode::Unauthorized {
                     self.withheld.take()
                 } else {
                     None
                 };
-                out.push(Out::Answer(Box::new(Answer {
+                let content_base = answer.control_uri(None).map(|url| url.to_string());
+                let rtp_info = match answer.rtp_info() {
+                    Some(info) => info
+                        .streams()
+                        .iter()
+                        .filter_map(|stream| {
+                            let uri = stream.resolve(answer.request_uri()).ok()?;
+                            let rtptime = stream.ssrcs().iter().find_map(|ssrc| ssrc.rtptime());
+                            Some(crate::RtpInfoEntry {
+                                uri: uri.to_string(),
+                                seq: None,
+                                rtptime,
+                            })
+                        })
+                        .collect(),
+                    None => answer.rtp_info_1_0().to_vec(),
+                };
+                out.push(Out::Answer(Box::new(AutoAnswer {
                     method: method.clone(),
                     status,
                     body,
                     location,
-                    content_base: answer.control_uri(None).map(|url| url.to_string()),
+                    content_base,
                     challenge,
                     withheld,
                     rtp_info,
@@ -86,10 +99,8 @@ impl State {
             }
             Event::CredentialsWithheld { reason, .. } => {
                 self.withheld = Some(match reason {
-                    Withheld::InsecureConnection => {
-                        crate::rtsp_version::RtspWithheld::InsecureConnection
-                    }
-                    _ => crate::rtsp_version::RtspWithheld::UnusableChallenge,
+                    Withheld::InsecureConnection => RtspWithheld::InsecureConnection,
+                    _ => RtspWithheld::UnusableChallenge,
                 });
             }
             Event::Media { frame, .. } => out.push(Out::Media(frame)),
@@ -97,11 +108,9 @@ impl State {
             Event::AnsweredInRtsp1 { .. } => out.push(Out::AnsweredInRtsp1),
             Event::Notified { notification, .. } => {
                 let notice = match notification.reason() {
-                    NotifyReason::EndOfStream => crate::rtsp_version::RtspNotice::EndOfStream,
-                    NotifyReason::MediaPropertiesUpdate => {
-                        crate::rtsp_version::RtspNotice::MediaPropertiesChanged
-                    }
-                    NotifyReason::ScaleChange => crate::rtsp_version::RtspNotice::ScaleChanged,
+                    NotifyReason::EndOfStream => RtspNotice::EndOfStream,
+                    NotifyReason::MediaPropertiesUpdate => RtspNotice::MediaPropertiesChanged,
+                    NotifyReason::ScaleChange => RtspNotice::ScaleChanged,
                     _ => return,
                 };
                 out.push(Out::Notice(notice));
@@ -111,16 +120,14 @@ impl State {
                     RedirectDue::At(due) => Some(due.saturating_duration_since(Instant::ZERO)),
                     _ => None,
                 };
-                let location = redirect
-                    .location()
-                    .map(|location| crate::redirect::request_url(location.url().clone()));
-                out.push(Out::Notice(crate::rtsp_version::RtspNotice::Redirect {
-                    location,
-                    after,
-                }));
+                let location = redirect.location().map(|location| {
+                    broadcast_auth::strip_userinfo(location.url())
+                        .unwrap_or_else(|_| location.url().clone())
+                });
+                out.push(Out::Notice(RtspNotice::Redirect { location, after }));
             }
             Event::TornDownByServer { .. } => {
-                out.push(Out::Notice(crate::rtsp_version::RtspNotice::TornDown));
+                out.push(Out::Notice(RtspNotice::TornDown));
             }
             Event::SessionEnded { .. } => out.push(Out::ConnectionOver),
             Event::KeepAliveNotSent { .. } => out.push(Out::KeepAliveNotSent),
@@ -140,7 +147,7 @@ pub(super) fn describe(client: &mut Client, state: &mut State, uri: &str, now: I
     let Ok(uri) = Url::parse(uri) else {
         return false;
     };
-    let sent = rtsp_runtime::v2::DescribeRequest::new()
+    let sent = crate::v2::DescribeRequest::new()
         .with_accept(super::SDP_TYPE)
         .ok()
         .and_then(|request| client.describe(&uri, request, now).ok());
@@ -157,17 +164,17 @@ pub(super) fn setup(
     let Ok(uri) = Url::parse(uri) else {
         return false;
     };
-    let offer = rtsp_runtime::v2::InterleavedChannels::new(channels.0, channels.1)
+    let offer = crate::v2::InterleavedChannels::new(channels.0, channels.1)
         .ok()
-        .map(|c| rtsp_runtime::v2::TransportSpec::interleaved(rtsp_runtime::v2::RtpProfile::Avp, c))
-        .and_then(|spec| rtsp_runtime::v2::TransportOffer::new([spec]).ok());
-    let ranges = rtsp_runtime::v2::AcceptRanges::new([rtsp_runtime::v2::RangeFormat::Npt]).ok();
+        .map(|c| crate::v2::TransportSpec::interleaved(crate::v2::RtpProfile::Avp, c))
+        .and_then(|spec| crate::v2::TransportOffer::new([spec]).ok());
+    let ranges = crate::v2::AcceptRanges::new([crate::v2::RangeFormat::Npt]).ok();
     let sent = match (offer, ranges) {
         (Some(offer), Some(ranges)) => client
             .setup(
                 state.session,
                 &uri,
-                rtsp_runtime::v2::SetupRequest::new(offer, ranges),
+                crate::v2::SetupRequest::new(offer, ranges),
                 now,
             )
             .ok(),
@@ -181,12 +188,7 @@ pub(super) fn play(client: &mut Client, state: &mut State, uri: &str, now: Insta
         return false;
     };
     let sent = client
-        .play(
-            state.session,
-            &uri,
-            rtsp_runtime::v2::PlayRequest::new(),
-            now,
-        )
+        .play(state.session, &uri, crate::v2::PlayRequest::new(), now)
         .ok();
     state.awaited(sent)
 }

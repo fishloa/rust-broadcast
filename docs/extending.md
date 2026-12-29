@@ -54,7 +54,7 @@ inherent `downcast_ref` on the `dyn` object.
 
 Every registered type still owes the project's hard invariants: a symmetric
 `Serialize` for its `Parse`, a byte-identical round-trip test, a spec citation in
-its module doc, no magic numbers outside `#[cfg(test)]`, and a clean
+its module doc, spec codes named outside `#[cfg(test)]`, and a clean
 `--no-default-features` build.
 
 ## Worked examples live next to the registries

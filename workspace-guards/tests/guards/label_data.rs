@@ -329,7 +329,8 @@ pub const TABLE: &[Crate] = &[
         // `HttpDateError` and `InterfaceError`: `thiserror` errors whose
         // `#[error]` text carries the offending input; `name()` is the reason
         // without it. `Step` and `DriverError`: the driver's outcomes and
-        // errors, not wire fields.
+        // errors, not wire fields. `Phase`: where an engine's connection is in
+        // its life, state and not a label.
         skip: &[
             "HttpDateError",
             "MulticastInterface",
@@ -341,6 +342,7 @@ pub const TABLE: &[Crate] = &[
             "InterfaceError",
             "Step",
             "DriverError",
+            "Phase",
         ],
         expected: None,
         min_enums: None,
@@ -1196,6 +1198,9 @@ pub const TABLE: &[Crate] = &[
             // not a field value the protocol defines.
             "ResourceFile",
             "InitFile",
+            // `AudioMode`: whose hand picks the audio rendition (the master's or the host's),
+            // not a field value the protocol defines.
+            "AudioMode",
         ],
         expected: None,
         min_enums: None,
@@ -1806,6 +1811,11 @@ pub const TABLE: &[Crate] = &[
             // A request of `v2::Server` that cannot be built, and `text/parameters` that cannot be read:
             // structured thiserror errors.
             "ServerRequestError",
+            // The automatic version client's events and the error its constructor returns:
+            // data-carrying ADT and a structured thiserror error.
+            "AutoEvent",
+            "AutoError",
+            "DriveError",
             "ParameterError",
             "ParameterFault",
             "SdpParseError",
@@ -2500,6 +2510,13 @@ pub const TABLE: &[Crate] = &[
             "Whip",
             "Whep",
             "MediaError",
+            // The token-free session driver's dispatch types (src/session_driver.rs):
+            // what the driver reports and asks of its handler, not spec tokens.
+            "EndReason",
+            "Trigger",
+            "LivenessRule",
+            "IceOp",
+            "ControlCommand",
         ],
         expected: Some(&[
             "SetupRole",
