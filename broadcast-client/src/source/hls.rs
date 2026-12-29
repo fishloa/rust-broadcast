@@ -1,5 +1,5 @@
-//! Adapter over [`hls_runtime::client::HlsClient`]: per-request connection table, bounded body
-//! accumulation, timeouts, retry backoff, and Output-to-Event mapping.
+//! Host over [`hls_runtime::client::HlsSession`]: per-request connection table, bounded body
+//! accumulation, timeouts, retry pacing, and Output-to-Event mapping.
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
@@ -10,8 +10,8 @@ use http::{HeaderMap, StatusCode};
 
 use broadcast_core::ids::TrackId;
 use hls_runtime::client::{
-    Action as HlsAction, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
-    HlsClientConfig, KeyId, Output, ResourceId,
+    Error as CoreError, FetchId, HlsClientConfig, HlsSession, Notice, Output,
+    Request as HlsRequest, ResourceId, SessionError, SessionLimits,
 };
 use url::Url;
 
@@ -27,10 +27,9 @@ use crate::source::fetch::inflight::{
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_after};
 use crate::source::fetch::whole_micros;
-use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
-use broadcast_net::failures::{Attempts, Failure, Verdict, verdict};
+use broadcast_net::failures::{Attempts, Failure};
 use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -44,8 +43,8 @@ const ENCRYPTED_SAMPLE_ENTRIES: [&str; 2] = ["encv", "enca"];
 const UNNAMED_TRACK_ID: TrackId = TrackId::new(0);
 const FIELD_MAX_MANIFEST_BYTES: &str = "max_manifest_bytes";
 const FIELD_MAX_SEGMENT_BYTES: &str = "max_segment_bytes";
-const REASON_NON_FRAGMENTED_MP4: &str = "non_fragmented_mp4";
 const REASON_DAMAGED_FRAGMENT: &str = "damaged_fragment";
+const REASON_NON_FRAGMENTED_MP4: &str = "non_fragmented_mp4";
 const REASON_TOO_LARGE: &str = "too_large";
 
 /// Which playlist an adapter plays.
@@ -55,14 +54,7 @@ pub(crate) enum Role {
     Audio,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
-    Playlist,
-    Resource(ResourceId),
-    Key(KeyId),
-}
-
-impl PurposeKind for Purpose {
+impl PurposeKind for FetchId {
     fn is_media(self) -> bool {
         !matches!(self, Self::Playlist)
     }
@@ -71,7 +63,7 @@ impl PurposeKind for Purpose {
         match self {
             Self::Playlist => Some(FIELD_MAX_MANIFEST_BYTES),
             Self::Resource(_) => Some(FIELD_MAX_SEGMENT_BYTES),
-            Self::Key(_) => None,
+            Self::Key(_) | _ => None,
         }
     }
 
@@ -79,46 +71,34 @@ impl PurposeKind for Purpose {
         match self {
             Self::Playlist | Self::Resource(ResourceId::Init) => TimeoutClass::Manifest,
             Self::Resource(_) => TimeoutClass::Segment,
-            Self::Key(_) => TimeoutClass::Aux,
+            Self::Key(_) | _ => TimeoutClass::Aux,
         }
     }
 }
 
-type Req = inflight::Req<Purpose, ()>;
+type Req = inflight::Req<FetchId, ()>;
 
 pub(crate) struct HlsSource {
-    client: HlsClient,
+    session: HlsSession,
     max_retry_after: Duration,
     max_refused_reason_bytes: usize,
     max_passes: u32,
     body_limits: BodyLimits,
-    max_key_failures: u32,
-    key_failures: Attempts,
-    seg_retry: BTreeSet<ResourceId>,
-    skip_error: Option<ErrorKind>,
     retry_after: Option<Duration>,
-    reported: BTreeSet<&'static str>,
-    fatal: bool,
     reserved_id_reported: bool,
-    /// The last playlist was a delta the core refused, and the full one it asked for has not come.
-    delta_refused: bool,
     dropped_reported: crate::report_once::ReportOnce<TrackId>,
     skipped_reported: crate::report_once::ReportOnce<(Option<u32>, String)>,
     skipped_kind: Option<ErrorKind>,
     damaged_reported: bool,
     oversize_reported: BTreeSet<&'static str>,
     backoff: Backoff,
-    max_redirects: u32,
-    flight: InFlight<Purpose, ()>,
-    stash: Stash<Purpose>,
-    parked: Vec<Req>,
-    lanes: Lanes<HlsAction>,
-    window: Window<ResourceId>,
-    gate: RetryGate,
-    retry_refetch: Option<(Instant, Url)>,
-    refused_captures: BTreeMap<ConnId, RefusedCapture>,
-    init_retry: bool,
     attempt: Attempts,
+    max_redirects: u32,
+    flight: InFlight<FetchId, ()>,
+    stash: Stash<FetchId>,
+    parked: Vec<Req>,
+    gate: RetryGate,
+    refused_captures: BTreeMap<ConnId, RefusedCapture>,
     established: bool,
     live: bool,
     role: Role,
@@ -135,7 +115,14 @@ impl HlsSource {
         role: Role,
         seed: u64,
     ) -> Result<Self, Error> {
-        let client = HlsClient::new(
+        let limits = SessionLimits::for_profile(config.profile)
+            .with_max_in_flight(
+                core::num::NonZeroUsize::new(config.max_inflight_segments).ok_or(
+                    Error::InvalidConfig(crate::error::ConfigField::MaxInflightSegments),
+                )?,
+            )
+            .with_max_failures(config.max_key_failures);
+        let session = HlsSession::new(
             HlsClientConfig::new(
                 url.clone(),
                 config.ts_http.ts_demux,
@@ -147,30 +134,25 @@ impl HlsSource {
             )
             .with_max_queued_output_bytes(config.output_bound()?)
             .with_variant_policy(config.variant_policy.clone()),
+            limits,
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
-        let mut source = Self {
-            client,
+        Ok(Self {
+            session,
             max_retry_after: config.ts_http.max_retry_after,
             max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             max_passes: config.max_passes_per_instant,
             body_limits: BodyLimits::from_config(config),
-            max_key_failures: config.max_key_failures,
-            key_failures: Attempts::default(),
-            seg_retry: BTreeSet::new(),
-            skip_error: None,
             retry_after: None,
-            reported: BTreeSet::new(),
-            fatal: false,
             reserved_id_reported: false,
-            delta_refused: false,
             dropped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_kind: None,
             damaged_reported: false,
             oversize_reported: BTreeSet::new(),
             backoff,
+            attempt: Attempts::default(),
             max_redirects: config.max_redirects,
             flight: InFlight::new(
                 Timeouts {
@@ -187,26 +169,15 @@ impl HlsSource {
                 config.max_parked_prefixes,
             ),
             parked: Vec::new(),
-            lanes: Lanes::new(),
-            window: Window::new(
-                core::num::NonZeroUsize::new(config.max_inflight_segments).ok_or(
-                    Error::InvalidConfig(crate::error::ConfigField::MaxInflightSegments),
-                )?,
-            ),
             gate: RetryGate::default(),
-            retry_refetch: None,
             refused_captures: BTreeMap::new(),
-            init_retry: false,
-            attempt: Attempts::default(),
             established: false,
             live: false,
             role,
             read_paused: false,
             actions: VecDeque::new(),
             events: VecDeque::new(),
-        };
-        source.pump_core();
-        Ok(source)
+        })
     }
 
     pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
@@ -231,19 +202,20 @@ impl HlsSource {
     }
 
     pub(crate) fn endlist_seen(&self) -> bool {
-        self.client.endlist_seen()
+        self.session.endlist_seen()
     }
 
     pub(crate) fn target_duration_secs(&self) -> Option<u32> {
-        self.client.target_duration_secs()
+        self.session.target_duration_secs()
     }
 
     pub(crate) fn is_fatal(&self) -> bool {
-        self.fatal
+        self.session.is_fatal()
     }
 
     pub(crate) fn halt(&mut self) {
-        self.fatal = true;
+        self.session.halt();
+        self.drain_session(Instant::ZERO);
         self.reset_in_flight();
     }
 
@@ -255,14 +227,14 @@ impl HlsSource {
 
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         self.flight
-            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
+            .bytes_of(|purpose| matches!(purpose, FetchId::Resource(_)))
             .map_or(0, |bytes| {
-                bytes.saturating_add(self.window.held_bytes()) as u64
+                bytes.saturating_add(self.session.held_bytes()) as u64
             })
     }
 
     pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal || auth.is_waiting() {
+        if self.session.is_fatal() || auth.is_waiting() {
             return;
         }
         self.expire(now);
@@ -275,16 +247,15 @@ impl HlsSource {
         now: Instant,
         auth: &mut AuthState,
     ) -> Result<(), Error> {
-        self.client
+        self.session
             .select_variant(index)
             .map_err(|_| Error::NoSuchVariant(index))?;
-        if self.fatal {
+        if self.session.is_fatal() {
             return Ok(());
         }
         self.reset_in_flight();
         self.attempt.reset();
-        self.pump_core();
-        self.drain_outputs();
+        self.drain_session(now);
         if !auth.is_waiting() {
             self.advance(now, auth);
         }
@@ -292,26 +263,20 @@ impl HlsSource {
     }
 
     pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
         }
-        let in_flight: Vec<Purpose> = self.flight.reqs.values().map(|r| r.purpose).collect();
-        for purpose in in_flight {
-            self.init_retry |= purpose == Purpose::Resource(ResourceId::Init);
-            self.release_fetch(purpose);
-        }
+        self.session.reconnect();
         self.reset_in_flight();
         self.attempt.reset();
-        self.retry_refetch = Some((now, self.client.playlist_url().clone()));
-        self.pump_core();
-        self.drain_outputs();
+        self.drain_session(now);
         if !auth.is_waiting() {
             self.advance(now, auth);
         }
     }
 
     pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
         }
         self.attempt.reset();
@@ -331,7 +296,7 @@ impl HlsSource {
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
         }
         let Some(req) = self.flight.reqs.remove(&conn) else {
@@ -425,7 +390,7 @@ impl HlsSource {
                 self.events.push_back(Event::Forbidden { status });
             }
             if self.role == Role::Main
-                && req.purpose == Purpose::Playlist
+                && req.purpose == FetchId::Playlist
                 && (status == STATUS_NOT_FOUND || status == STATUS_GONE)
             {
                 self.events.push_back(Event::Status(Status::NotFound));
@@ -454,7 +419,7 @@ impl HlsSource {
         now: Instant,
         auth: &mut AuthState,
     ) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
         }
         let failed = self.flight.on_data(
@@ -483,7 +448,7 @@ impl HlsSource {
         now: Instant,
         auth: &mut AuthState,
     ) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
         }
         if let Some(cap) = self.refused_captures.remove(&conn) {
@@ -507,386 +472,63 @@ impl HlsSource {
         }
     }
 
-    fn body_limit(&self, purpose: Purpose) -> usize {
+    fn body_limit(&self, purpose: FetchId) -> usize {
         match purpose {
-            Purpose::Playlist => self.body_limits.manifest,
-            Purpose::Resource(_) => self.body_limits.segment,
-            Purpose::Key(_) => self.body_limits.key,
+            FetchId::Playlist => self.body_limits.manifest,
+            FetchId::Resource(_) => self.body_limits.segment,
+            FetchId::Key(_) | _ => self.body_limits.key,
         }
     }
 
     fn deliver(&mut self, req: Req, now: Instant) {
-        match req.purpose {
-            Purpose::Resource(id) if id != ResourceId::Init => {
-                self.window.hold(id, req.body.into_bytes());
-                self.release_ready(now);
-            }
-            Purpose::Key(id) => self.deliver_key(id, req.body.as_slice(), now),
-            Purpose::Playlist => {
-                self.client.set_playlist_base(req.url.clone());
-                self.deliver_now(
-                    Purpose::Playlist,
-                    req.body.as_slice(),
-                    Some(req.original_url),
-                    now,
-                );
-            }
-            purpose => self.deliver_now(purpose, req.body.as_slice(), Some(req.original_url), now),
-        }
-    }
-
-    fn deliver_key(&mut self, id: KeyId, body: &[u8], now: Instant) {
-        match self.client.on_key(id, body) {
-            Ok(()) => {
-                self.attempt.reset();
-                self.pump_core();
-                self.drain_outputs();
-            }
-            Err(CoreError::UnrequestedKey { .. }) => {}
-            Err(CoreError::InitUndecodable) => {
-                self.pump_core();
-                self.drain_outputs();
-                if !self.report(ErrorKind::InitDecodeFailed) {
-                    self.retry_init_later(now);
-                }
-            }
-            Err(e) => {
-                self.pump_core();
-                self.drain_outputs();
-                if let Some(waited) = undecodable(&e) {
-                    self.fail_waiting(waited, &e, now);
-                    return;
-                }
-                if self.core_error(&e) {
-                    return;
-                }
-                if matches!(
-                    e,
-                    CoreError::DecryptFailed {
-                        id: ResourceId::Init,
-                        ..
-                    }
-                ) {
-                    self.retry_init_later(now);
-                    return;
-                }
-                self.fail_purpose(Purpose::Key(id), None, now, Failure::Transport);
-            }
-        }
-    }
-
-    /// Fetch a segment again that waited for its key and did not decode.
-    fn fail_waiting(&mut self, id: ResourceId, error: &CoreError, now: Instant) {
-        self.window.requeue(id);
-        if !self.core_error(error) {
-            self.fail_purpose(Purpose::Resource(id), None, now, Failure::Transport);
-        }
-    }
-
-    fn core_error(&mut self, error: &CoreError) -> bool {
-        match classify(error) {
-            Some((kind, true)) => {
-                self.go_fatal(kind);
-                true
-            }
-            Some((kind, false)) => self.report(kind),
-            None => false,
-        }
-    }
-
-    fn report(&mut self, kind: ErrorKind) -> bool {
-        if verdict(self.key_failures.bump(), self.max_key_failures) == Verdict::GiveUp {
-            self.go_fatal(kind);
-            return true;
-        }
-        if self.reported.insert(kind.name()) {
-            self.events.push_back(Event::Error { kind, fatal: false });
-        }
-        false
-    }
-
-    fn go_fatal(&mut self, kind: ErrorKind) {
-        self.events.push_back(Event::Error { kind, fatal: true });
-        self.fatal = true;
-        self.reset_in_flight();
-    }
-
-    fn release_ready(&mut self, now: Instant) {
-        while let Some((id, body)) = self.window.pop_ready() {
-            self.deliver_now(Purpose::Resource(id), &body, None, now);
-        }
-    }
-
-    /// Drop the media fetches the core no longer waits for, queued, held or in flight, as after
-    /// an origin restart: a request window full of them would keep the new ones out. One the
-    /// core asked for again by the same number stays on its way.
-    fn drop_unawaited(&mut self) {
-        let client = &self.client;
-        let unawaited = |purpose: Purpose| match purpose {
-            Purpose::Resource(id) => id != ResourceId::Init && !client.awaits(id),
-            _ => false,
-        };
-        let conns: Vec<ConnId> = self
-            .flight
-            .reqs
-            .iter()
-            .filter(|(_, req)| unawaited(req.purpose))
-            .map(|(conn, _)| *conn)
-            .collect();
-        for conn in conns {
-            self.flight.reqs.remove(&conn);
-            self.actions.push_back(Action::Close { conn });
-        }
-        self.parked.retain(|req| !unawaited(req.purpose));
-        self.lanes.retain_resources(|action| match action {
-            HlsAction::FetchResource { id, .. } => client.awaits(*id),
-            _ => true,
-        });
-        for id in self.window.pending() {
-            if !self.client.awaits(id) {
-                self.retire_resource(id);
-                self.seg_retry.remove(&id);
-            }
-        }
-    }
-
-    fn deliver_now(
-        &mut self,
-        purpose: Purpose,
-        body: &[u8],
-        retry_url: Option<String>,
-        now: Instant,
-    ) {
-        let result = match purpose {
-            Purpose::Playlist => self.client.on_playlist_at(body, now),
-            Purpose::Resource(id) => self.client.on_resource(id, body),
-            Purpose::Key(_) => Ok(()),
-        };
-        if purpose == Purpose::Playlist {
-            self.drop_unawaited();
-        }
-        let waited = result
-            .as_ref()
-            .err()
-            .and_then(undecodable)
-            .filter(|id| purpose != Purpose::Resource(*id));
-        if let (Some(waited), Err(error)) = (waited, &result) {
-            self.pump_core();
-            self.drain_outputs();
-            self.fail_waiting(waited, error, now);
-            return;
-        }
-        let delivered = result.is_ok();
-        if delivered {
-            if self.key_failures.is_zero() {
-                self.attempt.reset();
-            }
-        } else if let Purpose::Resource(id) = purpose
-            && id != ResourceId::Init
-        {
-            self.window.requeue(id);
-        }
-        self.pump_core();
-        self.drain_outputs();
-        if delivered {
-            if purpose == Purpose::Playlist {
-                self.delta_refused = false;
-                self.purge_unrequested();
-                self.release_ready(now);
-            }
-        } else {
-            if matches!(&result, Err(CoreError::DeltaNotMergeable { .. }))
-                && !core::mem::replace(&mut self.delta_refused, true)
-            {
-                return;
-            }
-            if purpose == Purpose::Resource(ResourceId::Init)
-                && matches!(&result, Err(CoreError::InitUndecodable))
-            {
-                if !self.report(ErrorKind::InitDecodeFailed) {
-                    self.retry_init_later(now);
-                }
-                return;
-            }
-            if let Err(e) = &result
-                && self.core_error(e)
-            {
-                return;
-            }
-            if purpose == Purpose::Resource(ResourceId::Init) {
-                self.retry_init_later(now);
-                return;
-            }
-            self.fail_purpose(purpose, retry_url, now, Failure::Transport);
-        }
-    }
-
-    fn purge_unrequested(&mut self) {
-        let failed = self.window.failed();
-        if failed.is_empty() {
-            return;
-        }
-        let requested: BTreeSet<ResourceId> = self
-            .lanes
-            .resource_actions()
-            .filter_map(|action| match action {
-                HlsAction::FetchResource { id, .. } => Some(*id),
-                _ => None,
-            })
-            .collect();
-        for id in failed {
-            if !requested.contains(&id) {
-                self.retire_resource(id);
-                self.seg_retry.remove(&id);
-            }
-        }
-    }
-
-    fn retire_resource(&mut self, id: ResourceId) {
-        self.window.retire(&id);
-        self.stash.discard(&Purpose::Resource(id));
-    }
-
-    fn release_fetch(&mut self, purpose: Purpose) {
-        match purpose {
-            Purpose::Playlist => self.client.on_abandoned(None),
-            Purpose::Resource(id) => self.client.on_abandoned(Some(id)),
-            Purpose::Key(id) => self.client.on_key_failure(id),
-        }
+        let base = (req.purpose == FetchId::Playlist).then(|| req.url.clone());
+        self.session
+            .on_body(req.purpose, base, req.body.into_bytes(), now);
+        self.drain_session(now);
     }
 
     fn fail(&mut self, req: Req, now: Instant, failure: Failure) {
-        let status = status_of(failure);
-        if let Purpose::Key(_) = req.purpose
-            && status != Some(STATUS_FORBIDDEN)
-            && self.report(ErrorKind::KeyFetchFailed { status })
-        {
-            return;
-        }
-        if req.purpose == Purpose::Resource(ResourceId::Init) {
-            if !self.report(ErrorKind::InitFetchFailed { status }) {
-                self.fail_init_fetch(now);
-            }
-            return;
-        }
-        if let Purpose::Resource(id) = req.purpose {
-            self.window.fail(id);
-        }
-        self.fail_purpose(req.purpose, Some(req.original_url), now, failure);
+        self.session.on_failure(req.purpose, failure);
+        self.drain_session(now);
     }
 
-    fn fail_init_fetch(&mut self, now: Instant) {
-        self.release_fetch(Purpose::Resource(ResourceId::Init));
-        self.pump_core();
-        self.drain_outputs();
-        self.retry_init_later(now);
-    }
-
-    fn retry_init_later(&mut self, now: Instant) {
-        self.init_retry = true;
-        let refetch = (!self.chain_alive() && !self.client.endlist_seen())
-            .then(|| self.client.playlist_url().to_string());
-        self.schedule_retry(now, refetch, None);
-    }
-
-    fn fail_purpose(
-        &mut self,
-        purpose: Purpose,
-        retry_url: Option<String>,
-        now: Instant,
-        failure: Failure,
-    ) {
-        let verdict = match purpose {
-            Purpose::Key(id) => {
-                self.client.on_key_failure(id);
-                None
-            }
-            Purpose::Playlist => Some(self.client.on_failure(FailedFetch::Playlist, failure)),
-            Purpose::Resource(id) => {
-                Some(self.client.on_failure(FailedFetch::Resource(id), failure))
-            }
-        };
-        if let Some(Ok(FailureVerdict::Skipped { last })) = &verdict {
-            self.skip_error = Some(ErrorKind::SegmentFetchFailed {
-                status: status_of(*last),
-            });
+    fn drain_session(&mut self, now: Instant) {
+        while let Some(notice) = self.session.next_notice() {
+            self.handle_notice(now, notice);
         }
-        self.pump_core();
-        self.drain_outputs();
-        match verdict {
-            Some(Ok(FailureVerdict::GiveUp { last })) => {
-                self.give_up(purpose, last);
-                return;
+    }
+
+    fn handle_notice(&mut self, now: Instant, notice: Notice) {
+        match notice {
+            Notice::Error { error, fatal } => {
+                let kind = crate_error_kind(error, self.role);
+                self.events.push_back(Event::Error { kind, fatal });
             }
-            Some(Ok(FailureVerdict::Skipped { .. })) => {
-                if let Purpose::Resource(id) = purpose {
-                    self.segment_skipped(id, now);
+            Notice::Retry { attempt } => self.schedule_retry(now, attempt),
+            Notice::Cancel(id) => {
+                let conns: Vec<ConnId> = self
+                    .flight
+                    .reqs
+                    .iter()
+                    .filter(|(_, req)| req.purpose == id)
+                    .map(|(conn, _)| *conn)
+                    .collect();
+                for conn in conns {
+                    self.flight.reqs.remove(&conn);
+                    self.actions.push_back(Action::Close { conn });
                 }
-                return;
-            }
-            Some(Ok(FailureVerdict::Retry { attempt })) => {
-                if let Purpose::Resource(id) = purpose
-                    && id != ResourceId::Init
-                {
-                    self.retry_segment(id, attempt, now);
-                    return;
+                self.parked.retain(|req| req.purpose != id);
+                if let FetchId::Resource(_) = id {
+                    self.stash.discard(&id);
                 }
             }
-            Some(Ok(_)) | Some(Err(_)) | None => {}
+            Notice::Progress => self.attempt.reset(),
+            Notice::Output(output) => self.deliver_output(output),
+            _ => {}
         }
-        let refetch = match purpose {
-            _ if self.chain_alive() => None,
-            Purpose::Playlist => retry_url,
-            Purpose::Resource(_) | Purpose::Key(_) => Some(self.client.playlist_url().to_string()),
-        };
-        self.schedule_retry(now, refetch, None);
     }
 
-    fn segment_skipped(&mut self, id: ResourceId, now: Instant) {
-        self.retire_resource(id);
-        self.seg_retry.remove(&id);
-        self.release_ready(now);
-    }
-
-    fn retry_segment(&mut self, id: ResourceId, attempt: u32, now: Instant) {
-        let refetch = if self.client.endlist_seen() {
-            self.seg_retry.insert(id);
-            None
-        } else if self.chain_alive() {
-            None
-        } else {
-            Some(self.client.playlist_url().to_string())
-        };
-        self.schedule_retry(now, refetch, Some(attempt));
-    }
-
-    fn give_up(&mut self, purpose: Purpose, last: Failure) {
-        let status = status_of(last);
-        let kind = match purpose {
-            Purpose::Playlist => ErrorKind::PlaylistFetchFailed { status },
-            Purpose::Resource(_) | Purpose::Key(_) => ErrorKind::SegmentFetchFailed { status },
-        };
-        self.go_fatal(kind);
-    }
-
-    fn chain_alive(&self) -> bool {
-        self.retry_refetch.is_some()
-            || self
-                .lanes
-                .any_other(|a| matches!(a, HlsAction::FetchPlaylist { .. }))
-            || self
-                .flight
-                .reqs
-                .values()
-                .any(|r| r.purpose == Purpose::Playlist)
-    }
-
-    fn schedule_retry(
-        &mut self,
-        now: Instant,
-        refetch: Option<String>,
-        segment_attempt: Option<u32>,
-    ) {
+    fn schedule_retry(&mut self, now: Instant, segment_attempt: Option<u32>) {
         let attempt = match segment_attempt {
             Some(count) => count,
             None => self.attempt.bump(),
@@ -895,21 +537,12 @@ impl HlsSource {
             .backoff
             .delay(attempt)
             .max(self.retry_after.unwrap_or_default());
-        // A deadline past the end of the clock can never be reached: the retry never fires.
         let Some(at) = deadline(now, wait) else {
             return;
         };
         self.events
             .push_back(Event::Status(Status::Reconnecting { attempt }));
-        // A zero delay is no hold: the retry lands on this pass, which the
-        // loop's pass bound lets happen once.
         self.gate.hold_from(at);
-        if let Some(url) = refetch
-            && self.retry_refetch.is_none()
-            && let Ok(url) = Url::parse(&url)
-        {
-            self.retry_refetch = Some((at, url));
-        }
         self.actions.push_back(Action::WakeAt(at));
     }
 
@@ -939,19 +572,9 @@ impl HlsSource {
         }
     }
 
-    fn next_action(&mut self) -> Option<HlsAction> {
-        self.lanes.next(self.window.is_open(), !self.read_paused)
-    }
-
     fn advance(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal {
+        if self.session.is_fatal() {
             return;
-        }
-        if let Some((at, _)) = &self.retry_refetch
-            && now >= *at
-            && let Some((_, url)) = self.retry_refetch.take()
-        {
-            self.issue(Purpose::Playlist, &url, None, now, auth);
         }
         // A zero retry delay is no hold, so the request it armed lands in this
         // very pass; the loop must still come back to the caller before a
@@ -963,59 +586,43 @@ impl HlsSource {
                 return;
             }
             passes = passes.saturating_add(1);
-
-            if core::mem::take(&mut self.init_retry) && self.client.retry_init() {
-                self.pump_core();
-            }
-            if !self.seg_retry.is_empty() {
-                for id in core::mem::take(&mut self.seg_retry) {
-                    self.client.retry_resource(id);
-                }
-                self.pump_core();
-            }
-            let Some(action) = self.next_action() else {
+            let Some(request) = self.session.next_request(!self.read_paused) else {
                 return;
             };
-            match action {
-                HlsAction::FetchPlaylist { .. } => {
-                    if let Some(url) = action.playlist_request_url() {
-                        self.issue(Purpose::Playlist, &url, None, now, auth);
-                    }
-                }
-                HlsAction::FetchResource {
+            match request {
+                HlsRequest::Fetch {
                     id,
                     url,
                     byte_range,
-                } => self.issue(Purpose::Resource(id), &url, byte_range, now, auth),
-                HlsAction::FetchKey { id, url } => {
-                    self.issue(Purpose::Key(id), &url, None, now, auth);
+                } => {
+                    self.issue(id, &url, byte_range, now, auth);
                 }
-                HlsAction::Wait(wait) => {
-                    // A wait past the end of the clock can never end: no wake is armed for it.
+                HlsRequest::Wait(wait) => {
                     let Some(at) = deadline(now, wait) else {
                         return;
                     };
                     self.gate.hold_from(at);
                     self.actions.push_back(Action::WakeAt(at));
                 }
-                _ => {}
+                _ => return,
             }
         }
     }
 
     fn issue(
         &mut self,
-        purpose: Purpose,
+        id: FetchId,
         url: &Url,
         byte_range: Option<broadcast_core::range::ByteRange>,
         now: Instant,
         auth: &mut AuthState,
     ) {
-        if let Purpose::Resource(id) = purpose
-            && id != ResourceId::Init
-        {
-            self.window.issue(id);
-        }
+        let purpose = match id {
+            FetchId::Playlist => FetchId::Playlist,
+            FetchId::Resource(resource) => FetchId::Resource(resource),
+            FetchId::Key(key) => FetchId::Key(key),
+            _ => return,
+        };
         let mut req = Req::new(
             purpose,
             url.clone(),
@@ -1055,9 +662,6 @@ impl HlsSource {
         self.flight.clear();
         self.stash.clear();
         self.parked.clear();
-        self.lanes.clear();
-        self.window.clear();
-        self.retry_refetch = None;
         self.gate.clear();
     }
 
@@ -1072,166 +676,115 @@ impl HlsSource {
         self.role == Role::Main && id.value() >= AUDIO_TRACK_ID_OFFSET
     }
 
-    fn pump_core(&mut self) {
-        while let Some(action) = self.client.poll() {
-            let lane = match &action {
-                HlsAction::FetchResource { id, .. } if *id != ResourceId::Init => {
-                    if self.window.pending().contains(id) {
-                        continue;
-                    }
-                    self.lanes.retain_resources(|queued| {
-                        !matches!(queued, HlsAction::FetchResource { id: other, .. } if other == id)
-                    });
-                    if self.window.contains(id) {
-                        Lane::Retry
-                    } else {
-                        Lane::Fresh
-                    }
+    fn deliver_output(&mut self, output: Output) {
+        match output {
+            Output::Master(mut selection) => {
+                for variant in &mut selection.variants {
+                    variant.uri = variant.uri.take().map(crate::redirect::request_url);
                 }
-                _ => Lane::Other,
-            };
-            self.lanes.push(lane, action);
-        }
-    }
-
-    fn drain_outputs(&mut self) {
-        let backlogged = self.client.output_backlogged();
-        self.drain_queued_outputs();
-        if backlogged {
-            self.pump_core();
-            self.drain_outputs();
-        }
-    }
-
-    fn drain_queued_outputs(&mut self) {
-        while let Some(output) = self.client.next_output() {
-            match output {
-                Output::Master(mut selection) => {
-                    for variant in &mut selection.variants {
-                        variant.uri = variant.uri.take().map(crate::redirect::request_url);
-                    }
-                    for url in selection
-                        .renditions
-                        .iter_mut()
-                        .filter_map(|r| r.url.as_mut())
-                    {
-                        *url = crate::redirect::request_uri(url).into_owned();
-                    }
-                    self.events.push_back(Event::Variants(selection));
+                for url in selection
+                    .renditions
+                    .iter_mut()
+                    .filter_map(|r| r.url.as_mut())
+                {
+                    *url = crate::redirect::request_uri(url).into_owned();
                 }
-                Output::Tracks(specs) => {
-                    let (kept, rejected): (Vec<_>, Vec<_>) = specs
-                        .into_iter()
-                        .partition(|spec| !self.is_reserved(spec.track_id));
-                    if let Some(first) = rejected.first()
-                        && !self.reserved_id_reported
-                    {
-                        self.reserved_id_reported = true;
-                        self.events.push_back(Event::Error {
-                            kind: ErrorKind::TrackIdReserved {
-                                track_id: first.track_id,
-                            },
-                            fatal: false,
-                        });
-                    }
-                    let mut specs = kept;
-                    for spec in &mut specs {
-                        spec.track_id = self.remap(spec.track_id);
-                    }
-                    if specs.is_empty()
-                        && let Some(kind) = self.skipped_kind.clone()
-                    {
-                        self.go_fatal(kind);
-                        return;
-                    }
-                    self.events.push_back(Event::Tracks(specs));
-                }
-                Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. }
-                    if self.is_reserved(track_id) => {}
-                Output::Samples { track_id, samples } => {
-                    if !samples.is_empty() {
-                        self.key_failures.reset();
-                        self.reported.clear();
-                    }
-                    if !self.live && !samples.is_empty() {
-                        self.live = true;
-                        self.events.push_back(Event::Status(Status::Live));
-                    }
-                    for sample in samples {
-                        self.events.push_back(Event::Sample {
-                            track: self.remap(track_id),
-                            sample,
-                            join: None,
-                        });
-                    }
-                }
-                Output::DisplayChanged {
-                    track_id,
-                    pts,
-                    display,
-                } => self.events.push_back(Event::DisplayChanged {
-                    track: self.remap(track_id),
-                    pts,
-                    display,
-                }),
-                Output::TrackDropped {
-                    track_id,
-                    stream_type,
-                } => {
-                    let track_id = self.remap(track_id);
-                    if self.dropped_reported.first(track_id) {
-                        self.events.push_back(Event::Error {
-                            kind: ErrorKind::TrackDropped {
-                                track_id,
-                                stream_type,
-                                fourcc: None,
-                            },
-                            fatal: false,
-                        });
-                    }
-                }
-                Output::TrackSkipped {
-                    track_id, fourcc, ..
-                } => {
-                    let track_id = track_id.map(|id| self.remap(id).value());
-                    if self.skipped_reported.first((track_id, fourcc.clone())) {
-                        let kind = skipped_kind(track_id, fourcc);
-                        self.skipped_kind.get_or_insert_with(|| kind.clone());
-                        self.events.push_back(Event::Error { kind, fatal: false });
-                    }
-                }
-                Output::Damage(damage) => {
-                    self.events.push_back(Event::Damage(damage));
-                }
-                Output::FragmentDamaged { .. } if !self.damaged_reported => {
-                    self.damaged_reported = true;
+                self.events.push_back(Event::Variants(selection));
+            }
+            Output::Tracks(specs) => {
+                let (kept, rejected): (Vec<_>, Vec<_>) = specs
+                    .into_iter()
+                    .partition(|spec| !self.is_reserved(spec.track_id));
+                if let Some(first) = rejected.first()
+                    && !self.reserved_id_reported
+                {
+                    self.reserved_id_reported = true;
                     self.events.push_back(Event::Error {
-                        kind: ErrorKind::UnsupportedContainer {
-                            reason: REASON_DAMAGED_FRAGMENT,
+                        kind: ErrorKind::TrackIdReserved {
+                            track_id: first.track_id,
                         },
                         fatal: false,
                     });
                 }
-                Output::Discontinuity => {
-                    if let Some(kind) = self.skip_error.take() {
-                        self.events.push_back(Event::Error { kind, fatal: false });
-                    }
-                    self.events.push_back(Event::Discontinuity);
+                let mut specs = kept;
+                for spec in &mut specs {
+                    spec.track_id = self.remap(spec.track_id);
                 }
-                Output::EndOfStream => self.events.push_back(Event::Status(Status::Ended)),
-                _ => {}
+                if specs.is_empty()
+                    && let Some(kind) = self.skipped_kind.clone()
+                {
+                    self.events.push_back(Event::Error { kind, fatal: true });
+                    self.session.halt();
+                    return;
+                }
+                self.events.push_back(Event::Tracks(specs));
             }
+            Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. }
+                if self.is_reserved(track_id) => {}
+            Output::Samples { track_id, samples } => {
+                if !self.live && !samples.is_empty() {
+                    self.live = true;
+                    self.events.push_back(Event::Status(Status::Live));
+                }
+                for sample in samples {
+                    self.events.push_back(Event::Sample {
+                        track: self.remap(track_id),
+                        sample,
+                        join: None,
+                    });
+                }
+            }
+            Output::DisplayChanged {
+                track_id,
+                pts,
+                display,
+            } => self.events.push_back(Event::DisplayChanged {
+                track: self.remap(track_id),
+                pts,
+                display,
+            }),
+            Output::TrackDropped {
+                track_id,
+                stream_type,
+            } => {
+                let track_id = self.remap(track_id);
+                if self.dropped_reported.first(track_id) {
+                    self.events.push_back(Event::Error {
+                        kind: ErrorKind::TrackDropped {
+                            track_id,
+                            stream_type,
+                            fourcc: None,
+                        },
+                        fatal: false,
+                    });
+                }
+            }
+            Output::TrackSkipped {
+                track_id, fourcc, ..
+            } => {
+                let track_id = track_id.map(|id| self.remap(id).value());
+                if self.skipped_reported.first((track_id, fourcc.clone())) {
+                    let kind = skipped_kind(track_id, fourcc);
+                    self.skipped_kind.get_or_insert_with(|| kind.clone());
+                    self.events.push_back(Event::Error { kind, fatal: false });
+                }
+            }
+            Output::Damage(damage) => {
+                self.events.push_back(Event::Damage(damage));
+            }
+            Output::FragmentDamaged { .. } if !self.damaged_reported => {
+                self.damaged_reported = true;
+                self.events.push_back(Event::Error {
+                    kind: ErrorKind::UnsupportedContainer {
+                        reason: REASON_DAMAGED_FRAGMENT,
+                    },
+                    fatal: false,
+                });
+            }
+            Output::Discontinuity => self.events.push_back(Event::Discontinuity),
+            Output::EndOfStream => self.events.push_back(Event::Status(Status::Ended)),
+            _ => {}
         }
-    }
-}
-
-/// The segment whose bytes `error` says do not decode.
-fn undecodable(error: &CoreError) -> Option<ResourceId> {
-    match error {
-        CoreError::DecryptFailed { id, .. } | CoreError::NotMedia { id, .. } => {
-            Some(*id).filter(|id| *id != ResourceId::Init)
-        }
-        _ => None,
     }
 }
 
@@ -1247,52 +800,51 @@ fn skipped_kind(track_id: Option<u32>, fourcc: String) -> ErrorKind {
     }
 }
 
-/// The reason a lost segment or part is reported with, from the HTTP status
-/// the caller saw: no status means the fetch never completed.
-fn status_of(failure: Failure) -> Option<StatusCode> {
-    match failure {
+/// The one place the session's errors become the client's.
+fn crate_error_kind(error: SessionError, role: Role) -> ErrorKind {
+    let _ = role;
+    let status = |failure: Failure| match failure {
         Failure::Status(code) => StatusCode::from_u16(code).ok(),
         _ => None,
-    }
-}
-
-fn classify(error: &CoreError) -> Option<(ErrorKind, bool)> {
+    };
     match error {
-        CoreError::NotFragmented { .. } => Some((
-            ErrorKind::UnsupportedContainer {
-                reason: REASON_NON_FRAGMENTED_MP4,
-            },
-            true,
-        )),
-        CoreError::DecryptFailed { .. } => Some((ErrorKind::DecryptFailed, false)),
-        CoreError::BadKeyLength { .. } => Some((ErrorKind::BadKey, false)),
-        CoreError::UnsupportedEncryption { method, .. } => Some((
+        SessionError::KeyFetch(failure) => ErrorKind::KeyFetchFailed {
+            status: status(failure),
+        },
+        SessionError::InitFetch(failure) => ErrorKind::InitFetchFailed {
+            status: status(failure),
+        },
+        SessionError::InitUndecodable => ErrorKind::InitDecodeFailed,
+        SessionError::PlaylistFetch(failure) => ErrorKind::PlaylistFetchFailed {
+            status: status(failure),
+        },
+        SessionError::ResourceFetch(failure) => ErrorKind::SegmentFetchFailed {
+            status: status(failure),
+        },
+        SessionError::Client(CoreError::NotFragmented { .. }) => ErrorKind::UnsupportedContainer {
+            reason: REASON_NON_FRAGMENTED_MP4,
+        },
+        SessionError::Client(CoreError::DecryptFailed { .. }) => ErrorKind::DecryptFailed,
+        SessionError::Client(CoreError::BadKeyLength { .. }) => ErrorKind::BadKey,
+        SessionError::Client(CoreError::UnsupportedEncryption { method, .. }) => {
             ErrorKind::UnsupportedEncryption {
-                method: method.to_string(),
-            },
-            true,
-        )),
-        CoreError::PlaylistParse(broadcast_hls::Error::UnsupportedKeyFormat {
-            keyformat, ..
-        }) => Some((
-            ErrorKind::UnsupportedEncryption {
-                method: keyformat.to_string(),
-            },
-            true,
-        )),
-        CoreError::PlaylistParse(broadcast_hls::Error::KeyWithoutUri { method, .. }) => Some((
-            ErrorKind::UnsupportedEncryption {
-                method: method.to_string(),
-            },
-            true,
-        )),
-        CoreError::PlaylistTooLarge { .. } => Some((
-            ErrorKind::PlaylistParse {
-                reason: REASON_TOO_LARGE,
-            },
-            true,
-        )),
-        _ => None,
+                method: method.name().to_string(),
+            }
+        }
+        SessionError::Client(CoreError::PlaylistParse(
+            broadcast_hls::Error::UnsupportedKeyFormat { keyformat, .. },
+        )) => ErrorKind::UnsupportedEncryption {
+            method: keyformat.to_string(),
+        },
+        SessionError::Client(CoreError::PlaylistParse(broadcast_hls::Error::KeyWithoutUri {
+            method,
+            ..
+        })) => ErrorKind::UnsupportedEncryption {
+            method: method.name().to_string(),
+        },
+        _ => ErrorKind::PlaylistParse {
+            reason: REASON_TOO_LARGE,
+        },
     }
 }
 
@@ -1302,13 +854,6 @@ mod tests {
 
     /// A fixed jitter seed, so a test asserting an exact retry delay is reproducible.
     const TEST_SEED: u64 = 0x5EED;
-    use crate::source::fetch::body::BodyAcc;
-    use crate::source::fetch::resume::{Basis, Parked};
-
-    fn at(us: u64) -> Instant {
-        Instant::from_micros(us)
-    }
-
     const MAX_TEST_BODY: usize = 1024;
     use crate::source::fetch::deadlines::{SLACK_FACTOR, SLACK_FLOOR};
 
@@ -1330,74 +875,8 @@ mod tests {
         (source, auth, url)
     }
 
-    fn parked_prefix(url: &Url) -> Parked {
-        let mut headers = HeaderMap::new();
-        headers.insert(http::header::ETAG, http::HeaderValue::from_static("\"v1\""));
-        headers.insert(
-            http::header::ACCEPT_RANGES,
-            http::HeaderValue::from_static("bytes"),
-        );
-        headers.insert(
-            http::header::CONTENT_LENGTH,
-            http::HeaderValue::from_static("100"),
-        );
-        let mut body = BodyAcc::new(MAX_TEST_BODY);
-        body.push(&[0u8; 10]).unwrap();
-        Parked {
-            url: url.to_string(),
-            byte_range: None,
-            body,
-            basis: Basis::of(StatusCode::OK, &headers).unwrap(),
-        }
-    }
-
-    #[test]
-    fn a_failed_segment_that_left_the_window_drops_its_parked_prefix() {
-        let (mut source, _auth, url) = source_with_auth();
-        let id = ResourceId::Part {
-            msn: broadcast_hls::MediaSequence::new(7),
-            part: broadcast_hls::PartIndex::new(0),
-        };
-        let neighbour = ResourceId::Part {
-            msn: broadcast_hls::MediaSequence::new(8),
-            part: broadcast_hls::PartIndex::new(0),
-        };
-        source.stash.put(Purpose::Resource(id), parked_prefix(&url));
-        source
-            .stash
-            .put(Purpose::Resource(neighbour), parked_prefix(&url));
-        source.window.fail(id);
-        source.purge_unrequested();
-        assert!(
-            source
-                .stash
-                .take(&Purpose::Resource(id), url.as_str(), None)
-                .is_none()
-        );
-        assert!(
-            source
-                .stash
-                .take(&Purpose::Resource(neighbour), url.as_str(), None)
-                .is_some(),
-            "only the abandoned resource is dropped"
-        );
-    }
-
-    #[test]
-    fn a_given_up_segment_drops_its_parked_prefix() {
-        let (mut source, _auth, url) = source_with_auth();
-        let id = ResourceId::Part {
-            msn: broadcast_hls::MediaSequence::new(7),
-            part: broadcast_hls::PartIndex::new(0),
-        };
-        source.stash.put(Purpose::Resource(id), parked_prefix(&url));
-        source.segment_skipped(id, at(0));
-        assert!(
-            source
-                .stash
-                .take(&Purpose::Resource(id), url.as_str(), None)
-                .is_none()
-        );
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
     }
 
     #[test]
@@ -1405,7 +884,7 @@ mod tests {
         let (mut source, mut auth, url) = source_with_auth();
         for now in 0..10_000u64 {
             source.send(
-                Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
+                Req::new(FetchId::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
                 &mut auth,
                 at(now),
             );
@@ -1425,13 +904,13 @@ mod tests {
         let timeout = source.flight.timeouts.manifest;
         let deadline = at(0).checked_add(timeout).unwrap();
         source.send(
-            Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
+            Req::new(FetchId::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
             at(0),
         );
         let overdue = source.flight.reqs.keys().next().copied().unwrap();
         source.send(
-            Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
+            Req::new(FetchId::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
             at(10),
         );
@@ -1474,13 +953,13 @@ mod tests {
         let (mut source, mut auth, url) = source_with_auth();
         let timeout = source.flight.timeouts.manifest;
         source.send(
-            Req::new(Purpose::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
+            Req::new(FetchId::Playlist, url.clone(), None, MAX_TEST_BODY, ()),
             &mut auth,
             at(0),
         );
         let conn = source.flight.reqs.keys().next().copied().unwrap();
         source.flight.reqs.remove(&conn);
-        let mut newer = Req::new(Purpose::Playlist, url, None, MAX_TEST_BODY, ());
+        let mut newer = Req::new(FetchId::Playlist, url, None, MAX_TEST_BODY, ());
         newer.started = at(0).checked_add(timeout / 2).unwrap();
         source.flight.reqs.insert(conn, newer);
         source.take_actions();
