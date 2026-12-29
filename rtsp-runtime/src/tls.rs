@@ -136,9 +136,9 @@ impl TlsClientConfig {
     fn build(&self) -> Result<rustls::ClientConfig> {
         use rustls_platform_verifier::BuilderVerifierExt;
 
-        let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
+        let builder = rustls::ClientConfig::builder_with_provider(
+            crate::tls_provider::crypto_provider(),
+        )
         .with_safe_default_protocol_versions()
         .map_err(config_error)?;
         let with_roots = match &self.roots {
@@ -196,9 +196,9 @@ impl TlsServerConfig {
 
     fn build(&self) -> Result<rustls::ServerConfig> {
         let (chain, key) = self.identity.parts();
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
+        let mut config = rustls::ServerConfig::builder_with_provider(
+            crate::tls_provider::crypto_provider(),
+        )
         .with_safe_default_protocol_versions()
         .map_err(config_error)?
         .with_no_client_auth()

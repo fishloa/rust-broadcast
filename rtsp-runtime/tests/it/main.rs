@@ -25,6 +25,8 @@ mod send_sync;
 mod session_edge_cases;
 mod support;
 mod transport_session;
+#[cfg(feature = "tls")]
+mod tls_provider;
 mod v1_engine;
 #[cfg(feature = "tokio")]
 mod v1_engine_async;

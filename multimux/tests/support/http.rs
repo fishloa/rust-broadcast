@@ -6,7 +6,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 
 #[doc = "Test-only item."]
 pub fn client_builder() -> reqwest::ClientBuilder {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = rtsp_runtime::tls_provider::crypto_provider();
     let tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("ring provider supports the safe default protocol versions")
