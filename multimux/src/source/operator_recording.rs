@@ -536,6 +536,15 @@ async fn free_udp_addr() -> std::net::SocketAddr {
     socket.local_addr().expect("addr")
 }
 
+/// `run` with a peer that starts to send to `addr` when the run starts, not while the other cases
+/// are still being set up.
+fn fed(addr: std::net::SocketAddr, datagrams: Vec<Vec<u8>>, run: Run) -> Run {
+    Box::new(move |name, handle, cancel| {
+        send_for_a_while(addr, datagrams);
+        run(name, handle, cancel)
+    })
+}
+
 fn send_for_a_while(addr: std::net::SocketAddr, datagrams: Vec<Vec<u8>>) {
     tokio::spawn(async move {
         let sender = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
@@ -558,17 +567,14 @@ async fn udp_cases() -> Vec<Case> {
         ts_udp(addr.to_string(), SHORT_CONNECT, LONG_READ),
     ));
     let addr = free_udp_addr().await;
-    send_for_a_while(
-        addr,
-        ts_media()
-            .chunks(TS_DATAGRAM_PACKETS * TS_PACKET)
-            .map(<[u8]>::to_vec)
-            .collect(),
-    );
+    let datagrams = ts_media()
+        .chunks(TS_DATAGRAM_PACKETS * TS_PACKET)
+        .map(<[u8]>::to_vec)
+        .collect();
     lines.push(Case::Run(
         "ts_udp",
         "stalled after media",
-        ts_udp(addr.to_string(), CONNECT, READ),
+        fed(addr, datagrams, ts_udp(addr.to_string(), CONNECT, READ)),
     ));
     let addr = free_udp_addr().await;
     lines.push(Case::Run(
@@ -587,11 +593,10 @@ async fn udp_cases() -> Vec<Case> {
         .enumerate()
         .map(|(i, (ts, nal))| h264_rtp_packet(1 + u16::try_from(i).unwrap_or(0), ts, true, nal))
         .collect();
-    send_for_a_while(addr, packets);
     lines.push(Case::Run(
         "rtp_udp",
         "stalled after media",
-        rtp_udp(addr.to_string(), CONNECT, READ),
+        fed(addr, packets, rtp_udp(addr.to_string(), CONNECT, READ)),
     ));
     for kind in ["ts_udp", "rtp_udp"] {
         for cause in [
