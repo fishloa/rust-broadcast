@@ -165,6 +165,8 @@ pub mod pages {
 }
 
 extern crate alloc;
+#[cfg(test)]
+extern crate self as broadcast_client;
 
 pub mod bounds;
 mod buffer;
@@ -188,6 +190,7 @@ pub mod session;
 pub mod source;
 pub mod srt;
 #[cfg(test)]
+#[path = "../../test-harness/src/client.rs"]
 mod test_support;
 pub(crate) mod tshttp;
 pub mod udp;

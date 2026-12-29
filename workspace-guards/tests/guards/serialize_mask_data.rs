@@ -341,7 +341,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "isobmff",
         min_files: 100,
-        allow: &[],
+        allow: &[(
+            "location.rs",
+            "letter.wrapping_sub(LANGUAGE_ASCII_BASE) as u16 & LANGUAGE_SUBFIELD_MASK",
+            "packed_language is infallible and public: a non-letter must fill only its own 5-bit subfield, so the mask is the rule, not a wrap (ISO/IEC 14496-12:2026 8.4.2.3)",
+        )],
     },
     Crate {
         name: "dvr-runtime",
