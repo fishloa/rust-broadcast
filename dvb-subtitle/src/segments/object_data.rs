@@ -227,14 +227,19 @@ fn fixed_data_len(data_type: DataType) -> Option<usize> {
 /// including its end-of-string signal (Tables 22-26). `None` for a reserved
 /// type, whose length is unknown.
 fn expected_data_len(data_type: DataType, data: &[u8]) -> Option<usize> {
-    if let Some(len) = fixed_data_len(data_type) {
-        return Some(len);
+    match pixel_depth(data_type) {
+        Some(depth) => Some(PixelRunIter::new(data, depth).frame().0),
+        None => fixed_data_len(data_type),
     }
+}
+
+/// The pixel depth of a code-string `data_type` (Table 21); `None` for a map
+/// table, an end-of-line code or a reserved type.
+fn pixel_depth(data_type: DataType) -> Option<PixelDepth> {
     match data_type {
-        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data).0),
-        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data).0),
-        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data).0),
-        DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => Some(0),
+        DataType::CodeString2Bit => Some(PixelDepth::Two),
+        DataType::CodeString4Bit => Some(PixelDepth::Four),
+        DataType::CodeString8Bit => Some(PixelDepth::Eight),
         _ => None,
     }
 }
@@ -329,25 +334,13 @@ impl<'a> PixelDataSubBlock<'a> {
     /// segment byte-exact depends on preserving it verbatim.
     #[must_use]
     pub fn runs(&self) -> Option<PixelRunIter<'a>> {
-        let depth = self.depth()?;
-        Some(PixelRunIter {
-            data: self.data,
-            bitpos: 0,
-            depth,
-            done: false,
-            reserved_runs: 0,
-        })
+        Some(PixelRunIter::new(self.data, self.depth()?))
     }
 
     /// The pixel depth of this sub-block, if it is a 2/4/8-bit code string.
     #[must_use]
     pub fn depth(&self) -> Option<PixelDepth> {
-        match self.data_type {
-            DataType::CodeString2Bit => Some(PixelDepth::Two),
-            DataType::CodeString4Bit => Some(PixelDepth::Four),
-            DataType::CodeString8Bit => Some(PixelDepth::Eight),
-            _ => None,
-        }
+        pixel_depth(self.data_type)
     }
 
     fn serialized_len(&self) -> usize {
@@ -598,12 +591,40 @@ pub struct PixelRunIter<'a> {
     bitpos: usize,
     depth: PixelDepth,
     done: bool,
+    terminated: bool,
     reserved_runs: u32,
 }
+
+/// Bits in one byte of a code string.
+const BITS_PER_BYTE: usize = u8::BITS as usize;
 
 /// Fewest pixels an 8-bit code string's coloured run may carry (Table 26:
 /// `run_length_3-127`, "shall not have a value of less than three").
 const RUN_LENGTH_8BIT_COLOURED_MIN: u32 = 3;
+
+impl<'a> PixelRunIter<'a> {
+    pub(crate) fn new(data: &'a [u8], depth: PixelDepth) -> Self {
+        Self {
+            data,
+            bitpos: 0,
+            depth,
+            done: false,
+            terminated: false,
+            reserved_runs: 0,
+        }
+    }
+
+    /// Walk the whole code string and report its framing: the bytes it takes
+    /// (clamped to the data, including trailing stuffing bits) and whether its
+    /// `end_of_string_signal` lay inside the data (Tables 22, 24, 26).
+    pub(crate) fn frame(mut self) -> (usize, bool) {
+        while self.token().is_some() {}
+        (
+            self.bitpos.div_ceil(BITS_PER_BYTE).min(self.data.len()),
+            self.terminated,
+        )
+    }
+}
 
 impl PixelRunIter<'_> {
     /// How many runs the iterator has decoded that the spec forbids: an
@@ -618,23 +639,35 @@ impl PixelRunIter<'_> {
     /// Read `n` (<= 8) bits starting at bit offset `bp`, big-endian,
     /// zero-padded past the end of `data` (never panics/reads out of bounds).
     fn bits(&self, bp: usize, n: usize) -> u8 {
-        let byte_idx = bp / u8::BITS as usize;
-        let bit_idx = bp % u8::BITS as usize;
+        let byte_idx = bp / BITS_PER_BYTE;
+        let bit_idx = bp % BITS_PER_BYTE;
         if byte_idx >= self.data.len() {
             return 0;
         }
-        if bit_idx + n <= u8::BITS as usize {
-            (self.data[byte_idx] >> (u8::BITS as usize - bit_idx - n)) & ((1u16 << n) - 1) as u8
+        if bit_idx + n <= BITS_PER_BYTE {
+            (self.data[byte_idx] >> (BITS_PER_BYTE - bit_idx - n)) & ((1u16 << n) - 1) as u8
         } else {
-            let first_bits = u8::BITS as usize - bit_idx;
+            let first_bits = BITS_PER_BYTE - bit_idx;
             let v1 = ((self.data[byte_idx] & ((1u8 << first_bits) - 1)) as u16) << (n - first_bits);
             let v2 = if byte_idx + 1 < self.data.len() {
-                (self.data[byte_idx + 1] >> (u8::BITS as usize - (n - first_bits))) as u16
+                (self.data[byte_idx + 1] >> (BITS_PER_BYTE - (n - first_bits))) as u16
             } else {
                 0
             };
             (v1 | v2) as u8
         }
+    }
+
+    fn end_of_string(&mut self) -> Option<PixelRun> {
+        self.done = true;
+        self.terminated = self.bitpos <= self.data.len() * BITS_PER_BYTE;
+        None
+    }
+
+    fn ran_out(&mut self) -> Option<PixelRun> {
+        self.done = true;
+        self.bitpos = self.data.len() * BITS_PER_BYTE;
+        None
     }
 
     /// Table 22/23.
@@ -694,11 +727,7 @@ impl PixelRunIter<'_> {
                     run_length: u32::from(n) + RUN_LENGTH_2BIT_LONG,
                 })
             }
-            _ => {
-                // 0b00: end_of_string.
-                self.done = true;
-                None
-            }
+            _ => self.end_of_string(),
         }
     }
 
@@ -721,8 +750,7 @@ impl PixelRunIter<'_> {
             let n3 = self.bits(self.bitpos, RUN_COUNT_NARROW_BITS);
             self.bitpos += RUN_COUNT_NARROW_BITS;
             if n3 == 0 {
-                self.done = true;
-                return None;
+                return self.end_of_string();
             }
             return Some(PixelRun {
                 pixel_code: 0,
@@ -777,14 +805,14 @@ impl PixelRunIter<'_> {
     }
 
     /// Table 26. Always byte-aligned, so this indexes `data` directly rather
-    /// than going through the bit reader.
+    /// than going through the bit reader. A coloured run whose `run_length`
+    /// is 0 comes back as a run of 0 pixels: [`Iterator::next`] stops there,
+    /// [`Self::frame`] walks on to the string's real end.
     fn next_8bit(&mut self) -> Option<PixelRun> {
-        let pos = self.bitpos / u8::BITS as usize;
-        if pos >= self.data.len() {
-            self.done = true;
-            return None;
-        }
-        let b0 = self.data[pos];
+        let pos = self.bitpos / BITS_PER_BYTE;
+        let Some(&b0) = self.data.get(pos) else {
+            return self.ran_out();
+        };
         if b0 != 0 {
             self.bitpos += BYTE_CODE_BITS;
             return Some(PixelRun {
@@ -792,48 +820,34 @@ impl PixelRunIter<'_> {
                 run_length: 1,
             });
         }
-        if pos + 1 >= self.data.len() {
-            self.done = true;
-            return None;
-        }
-        let b1 = self.data[pos + 1];
+        let Some(&b1) = self.data.get(pos + 1) else {
+            return self.ran_out();
+        };
+        let rl = u32::from(b1 & RUN_LENGTH_7BIT_MASK);
         if (b1 >> SWITCH_SHIFT) & 1 == 0 {
-            let rl = b1 & RUN_LENGTH_7BIT_MASK;
-            self.bitpos += RUN_HEADER_BYTES * u8::BITS as usize;
+            self.bitpos += RUN_HEADER_BYTES * BITS_PER_BYTE;
             if rl == 0 {
-                self.done = true;
-                return None;
+                return self.end_of_string();
             }
             return Some(PixelRun {
                 pixel_code: 0,
-                run_length: u32::from(rl),
+                run_length: rl,
             });
         }
-        // switch_1 == 1: run_length_3-127 + 8-bit pixel-code.
-        if pos + RUN_HEADER_BYTES >= self.data.len() {
-            self.done = true;
-            return None;
-        }
-        let rl = u32::from(b1 & RUN_LENGTH_7BIT_MASK);
-        let code = self.data[pos + RUN_HEADER_BYTES];
-        self.bitpos += COLOURED_RUN_BYTES * u8::BITS as usize;
+        let Some(&code) = self.data.get(pos + RUN_HEADER_BYTES) else {
+            return self.ran_out();
+        };
+        self.bitpos += COLOURED_RUN_BYTES * BITS_PER_BYTE;
         if rl < RUN_LENGTH_8BIT_COLOURED_MIN {
             self.reserved_runs += 1;
-            if rl == 0 {
-                return None;
-            }
         }
         Some(PixelRun {
             pixel_code: code,
             run_length: rl,
         })
     }
-}
 
-impl Iterator for PixelRunIter<'_> {
-    type Item = PixelRun;
-
-    fn next(&mut self) -> Option<PixelRun> {
+    fn token(&mut self) -> Option<PixelRun> {
         if self.done {
             return None;
         }
@@ -845,219 +859,12 @@ impl Iterator for PixelRunIter<'_> {
     }
 }
 
-/// Scan a 2-bit/pixel_code_string to find its end marker and total byte
-/// length. Returns the number of bytes consumed INCLUDING any trailing 2-bit
-/// stuffing, and whether the `end_of_string_signal` (`switch_3` = 00) was
-/// seen before the data ended. Table 22, 23.
-fn scan_2bit_code_string(data: &[u8]) -> (usize, bool) {
-    let mut bitpos: usize = 0;
-    let bits = |bp: usize, n: usize| -> u8 {
-        let byte_idx = bp / u8::BITS as usize;
-        let bit_idx = bp % u8::BITS as usize;
-        if byte_idx >= data.len() {
-            return 0;
-        }
-        if bit_idx + n <= u8::BITS as usize {
-            (data[byte_idx] >> (u8::BITS as usize - bit_idx - n)) & ((1u16 << n) - 1) as u8
-        } else {
-            let first_bits = u8::BITS as usize - bit_idx;
-            let v1 = ((data[byte_idx] & ((1u8 << first_bits) - 1)) as u16) << (n - first_bits);
-            let v2 = if byte_idx + 1 < data.len() {
-                (data[byte_idx + 1] >> (u8::BITS as usize - (n - first_bits))) as u16
-            } else {
-                0
-            };
-            (v1 | v2) as u8
-        }
-    };
-    let mut terminated = false;
-    loop {
-        let b2 = bits(bitpos, NARROW_CODE_BITS);
-        bitpos += NARROW_CODE_BITS;
-        if bitpos > data.len() * u8::BITS as usize {
-            break;
-        }
-        if b2 != 0 {
-            continue;
-        }
-        // 2-bit_zero, check switch_1
-        let s1 = bits(bitpos, SWITCH_BITS);
-        bitpos += SWITCH_BITS;
-        if bitpos > data.len() * u8::BITS as usize {
-            break;
-        }
-        if s1 == 1 {
-            // run_length_3-10 (3 bits) + 2-bitpixel-code (2 bits)
-            bitpos += RUN_COUNT_NARROW_BITS + NARROW_CODE_BITS;
-            if bitpos > data.len() * u8::BITS as usize {
-                break;
-            }
-            continue;
-        }
-        let s2 = bits(bitpos, SWITCH_BITS);
-        bitpos += SWITCH_BITS;
-        if bitpos > data.len() * u8::BITS as usize {
-            break;
-        }
-        if s2 == 1 {
-            // 1 pixel in colour 0
-            continue;
-        }
-        let s3 = bits(bitpos, NARROW_CODE_BITS);
-        bitpos += NARROW_CODE_BITS;
-        if bitpos > data.len() * u8::BITS as usize {
-            break;
-        }
-        match s3 {
-            0b00 => {
-                terminated = true;
-                break;
-            }
-            0b01 => continue, // 2 pixels in colour 0
-            0b10 => {
-                bitpos += WIDE_CODE_BITS + NARROW_CODE_BITS; // run_length_12-27 + pixel-code
-            }
-            0b11 => {
-                bitpos += BYTE_CODE_BITS + NARROW_CODE_BITS; // run_length_29-284 + pixel-code
-            }
-            _ => {}
-        }
-    }
-    // Byte-align: the sub-block includes 2_stuff_bits if not byte-aligned
-    let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    (byte_len.min(data.len()), terminated)
-}
+impl Iterator for PixelRunIter<'_> {
+    type Item = PixelRun;
 
-/// Scan a 4-bit/pixel_code_string: total byte length including any trailing
-/// 4-bit stuffing, and whether the end_of_string_signal was seen. Table 24,
-/// 25.
-fn scan_4bit_code_string(data: &[u8]) -> (usize, bool) {
-    let mut bitpos: usize = 0;
-    let bits = |bp: usize, n: usize| -> u8 {
-        let byte_idx = bp / u8::BITS as usize;
-        let bit_idx = bp % u8::BITS as usize;
-        if byte_idx >= data.len() {
-            return 0;
-        }
-        if bit_idx + n <= u8::BITS as usize {
-            (data[byte_idx] >> (u8::BITS as usize - bit_idx - n)) & ((1u16 << n) - 1) as u8
-        } else {
-            let first_bits = u8::BITS as usize - bit_idx;
-            let v1 = ((data[byte_idx] & ((1u8 << first_bits) - 1)) as u16) << (n - first_bits);
-            let v2 = if byte_idx + 1 < data.len() {
-                (data[byte_idx + 1] >> (u8::BITS as usize - (n - first_bits))) as u16
-            } else {
-                0
-            };
-            (v1 | v2) as u8
-        }
-    };
-    let total_bits = data.len() * u8::BITS as usize;
-    let mut terminated = false;
-    loop {
-        let b4 = bits(bitpos, WIDE_CODE_BITS);
-        bitpos += WIDE_CODE_BITS;
-        if bitpos > total_bits {
-            break;
-        }
-        if b4 != 0 {
-            continue;
-        }
-        // 4-bit_zero
-        let s1 = bits(bitpos, SWITCH_BITS);
-        bitpos += SWITCH_BITS;
-        if bitpos > total_bits {
-            break;
-        }
-        if s1 == 0 {
-            let n3 = bits(bitpos, RUN_COUNT_NARROW_BITS);
-            bitpos += RUN_COUNT_NARROW_BITS;
-            if bitpos > total_bits {
-                break;
-            }
-            if n3 == 0 {
-                // end_of_string_signal
-                terminated = true;
-                break;
-            }
-            // run_length_3-9 in colour 0
-            continue;
-        }
-        let s2 = bits(bitpos, SWITCH_BITS);
-        bitpos += SWITCH_BITS;
-        if bitpos > total_bits {
-            break;
-        }
-        if s2 == 0 {
-            // run_length_4-7 (2 bits) + 4-bit_pixel-code
-            bitpos += NARROW_CODE_BITS + WIDE_CODE_BITS;
-            if bitpos > total_bits {
-                break;
-            }
-            continue;
-        }
-        let s3 = bits(bitpos, NARROW_CODE_BITS);
-        bitpos += NARROW_CODE_BITS;
-        if bitpos > total_bits {
-            break;
-        }
-        match s3 {
-            0b00 | 0b01 => continue, // 1 or 2 pixels in colour 0
-            0b10 => {
-                bitpos += WIDE_CODE_BITS + WIDE_CODE_BITS; // run_length_9-24 + pixel-code
-                if bitpos > total_bits {
-                    break;
-                }
-            }
-            0b11 => {
-                bitpos += BYTE_CODE_BITS + WIDE_CODE_BITS; // run_length_25-280 + pixel-code
-                if bitpos > total_bits {
-                    break;
-                }
-            }
-            _ => {}
-        }
+    fn next(&mut self) -> Option<PixelRun> {
+        self.token().filter(|run| run.run_length != 0)
     }
-    // Byte-align: if not byte-aligned, 4_stuff_bits are implied
-    let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    (byte_len.min(data.len()), terminated)
-}
-
-/// Scan an 8-bit/pixel_code_string: total byte length and whether the
-/// end_of_string_signal was seen before the data ended. Table 26.
-fn scan_8bit_code_string(data: &[u8]) -> (usize, bool) {
-    let mut pos: usize = 0;
-    let mut terminated = false;
-    loop {
-        if pos >= data.len() {
-            break;
-        }
-        if data[pos] != 0 {
-            pos += 1;
-            continue;
-        }
-        if pos + 1 >= data.len() {
-            pos += 1;
-            break;
-        }
-        let b = data[pos + 1];
-        let s1 = (b >> SWITCH_SHIFT) & 1;
-        if s1 == 0 {
-            let rl = b & RUN_LENGTH_7BIT_MASK;
-            if rl == 0 {
-                // end_of_string_signal
-                pos += RUN_HEADER_BYTES;
-                terminated = true;
-                break;
-            }
-            // run_length_1-127 in colour 0
-            pos += RUN_HEADER_BYTES;
-        } else {
-            // run_length_3-127 + 8-bitpixel-code
-            pos += COLOURED_RUN_BYTES;
-        }
-    }
-    (pos.min(data.len()), terminated)
 }
 
 /// Parse pixel-data sub-blocks from raw bytes, bounded by the given field length.
@@ -1077,30 +884,16 @@ fn parse_pixel_sub_blocks<'a>(
         let data_type = DataType::from_u8(field[pos]);
         pos += 1; // consume data_type byte
 
-        let (data_len, terminated) = match data_type {
-            DataType::CodeString2Bit => {
-                let (len, done) = scan_2bit_code_string(&field[pos..]);
-                (len, done)
-            }
-            DataType::CodeString4Bit => {
-                let (len, done) = scan_4bit_code_string(&field[pos..]);
-                (len, done)
-            }
-            DataType::CodeString8Bit => {
-                let (len, done) = scan_8bit_code_string(&field[pos..]);
-                (len, done)
-            }
-            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
-                (fixed_data_len(data_type).unwrap_or_default(), true)
-            }
-            DataType::EndOfLine => (0, true),
-            DataType::Reserved(_) => {
-                return Err(Error::SubBlockLength {
-                    data_type,
-                    expected: 0,
-                    actual: field.len() - pos,
-                });
-            }
+        let (data_len, terminated) = if let Some(depth) = pixel_depth(data_type) {
+            PixelRunIter::new(&field[pos..], depth).frame()
+        } else if let Some(len) = fixed_data_len(data_type) {
+            (len, true)
+        } else {
+            return Err(Error::SubBlockLength {
+                data_type,
+                expected: 0,
+                actual: field.len() - pos,
+            });
         };
 
         let block_end = pos + data_len;
@@ -1580,20 +1373,17 @@ mod tests {
                 assert_eq!(ip.top_sub_blocks[2].data_type(), DataType::CodeString4Bit);
                 assert_eq!(ip.top_sub_blocks[2].data().len(), 4);
                 // DS-W5 (#1108): the pixel data is also available as typed
-                // runs, not just the raw RLE bytes. Cross-check that the
-                // decoder consumes exactly as many bits as the (separately
-                // tested, framing-critical) scanner does, on the same real
-                // fixture bytes: the two must never disagree about where the
-                // code string ends.
+                // runs, not just the raw RLE bytes, and the decoder consumes
+                // exactly the sub-block's bytes on the same real fixture
+                // bytes.
                 let sub = &ip.top_sub_blocks[2];
-                let (scanned_len, _) = scan_4bit_code_string(sub.data());
                 let mut it = sub.runs().expect("code string sub-block has runs()");
                 let mut iterations = 0;
                 while it.next().is_some() {
                     iterations += 1;
                     assert!(iterations < 1_000, "runaway iterator");
                 }
-                assert_eq!(it.bitpos.div_ceil(8), scanned_len);
+                assert_eq!(it.bitpos.div_ceil(8), sub.data().len());
             }
             _ => panic!("expected InterlacedPixels"),
         }
@@ -1673,8 +1463,7 @@ mod tests {
             })
         );
         assert_eq!(it.next(), None);
-        // scan_8bit_code_string must agree on the consumed length.
-        assert_eq!(scan_8bit_code_string(&data).0, it.bitpos.div_ceil(8));
+        assert_eq!(it.bitpos.div_ceil(8), data.len());
     }
 
     #[test]
