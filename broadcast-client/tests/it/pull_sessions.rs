@@ -546,7 +546,7 @@ const VIDEO1: &str = "http://origin.test/QualityLevels(64528)/Fragments(video=10
 const AUDIO0: &str = "http://origin.test/QualityLevels(98429)/Fragments(audio=0)";
 
 fn dash_vod_manifest() -> String {
-    let text = String::from(
+    String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT3.0S\" minBufferTime=\"PT2S\">\n\
          <Period id=\"0\" start=\"PT0S\">\n\
@@ -558,8 +558,7 @@ fn dash_vod_manifest() -> String {
          <Representation id=\"1\" mimeType=\"audio/mp4\" codecs=\"mp4a.40.2\" bandwidth=\"96014\" audioSamplingRate=\"44100\">\n\
          <SegmentTemplate timescale=\"44100\" duration=\"44100\" startNumber=\"1\" initialization=\"init-stream$RepresentationID$.m4s\" media=\"chunk-stream$RepresentationID$-$Number%05d$.m4s\"/>\n\
          </Representation></AdaptationSet></Period></MPD>\n",
-    );
-    text
+    )
 }
 
 fn dash_vod_setup(w: &mut World) {
@@ -595,7 +594,7 @@ const LIVE_EDGE: u64 = 25;
 const TIMELINE_SEGMENTS: u64 = 8;
 
 fn live_manifest(addressing: Addressing, utc: Option<(&str, &str)>) -> String {
-    let mut text = format!(
+    let mut text = String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"2023-11-14T22:13:20Z\" minimumUpdatePeriod=\"PT2S\" timeShiftBufferDepth=\"PT30S\" minBufferTime=\"PT2S\" suggestedPresentationDelay=\"PT6S\">\n",
     );
@@ -793,7 +792,7 @@ fn dash_scenarios() -> Vec<String> {
         DASH_LIVE,
         dash(),
         true,
-        |w| live_setup_timeline(w),
+        live_setup_timeline,
         |w, s| {
             w.run_until(s, |w| w.now >= 6 * SEC, 60);
             s.close(w.now_instant());

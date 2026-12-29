@@ -43,6 +43,11 @@ pub(crate) enum Outcome<P, X> {
     },
 }
 
+/// Where a finished request goes: the pull's handling of its outcome, told inline in the order
+/// the responses were decided.
+pub(crate) type OutcomeSink<'a, P, X> =
+    dyn FnMut(&mut Requests<P, X>, Outcome<P, X>, Instant, &mut AuthState) + 'a;
+
 /// The settings of one [`Requests`].
 pub(crate) struct Settings {
     pub(crate) body_limits: BodyLimits,
@@ -300,7 +305,6 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn on_head<C: Conduct<P, X>>(
         &mut self,
         mut req: Req<P, X>,
@@ -464,7 +468,7 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         &mut self,
         now: Instant,
         auth: &mut AuthState,
-        on_outcome: &mut dyn FnMut(&mut Self, Outcome<P, X>, Instant, &mut AuthState),
+        on_outcome: &mut OutcomeSink<'_, P, X>,
     ) {
         for conn in self.flight.overdue(now) {
             if let Some(req) = self.flight.reqs.remove(&conn) {
@@ -489,7 +493,7 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         &mut self,
         now: Instant,
         auth: &mut AuthState,
-        on_outcome: &mut dyn FnMut(&mut Self, Outcome<P, X>, Instant, &mut AuthState),
+        on_outcome: &mut OutcomeSink<'_, P, X>,
     ) {
         for conn in self.flight.stalled_conns(now, &mut self.actions) {
             let stalled = self.flight.stall(

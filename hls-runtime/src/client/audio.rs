@@ -12,6 +12,7 @@ use super::output::{MasterSelection, RenditionInfo};
 /// Whether the audio rendition is picked by the master's flags and the preferred language, or by
 /// the host (`None` stops separate audio).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AudioMode {
     /// Picked from the master playlist: the preferred language, else `DEFAULT`, else a rendition
     /// with a URL of its own.

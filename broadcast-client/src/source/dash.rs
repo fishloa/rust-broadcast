@@ -130,10 +130,18 @@ impl PartialEq for DashPurpose {
 }
 
 impl PurposeKind for DashPurpose {
-    fn is_media(self) -> bool { self.purpose.is_media() }
-    fn oversize_field(self) -> Option<&'static str> { self.purpose.oversize_field() }
-    fn timeout_class(self) -> TimeoutClass { self.purpose.timeout_class() }
-    fn not_modified(self) -> bool { self.purpose.not_modified() }
+    fn is_media(self) -> bool {
+        self.purpose.is_media()
+    }
+    fn oversize_field(self) -> Option<&'static str> {
+        self.purpose.oversize_field()
+    }
+    fn timeout_class(self) -> TimeoutClass {
+        self.purpose.timeout_class()
+    }
+    fn not_modified(self) -> bool {
+        self.purpose.not_modified()
+    }
     fn reports_not_found(self, status: StatusCode) -> bool {
         matches!(self.purpose, Purpose::Mpd)
             && !self.mpd_accepted
@@ -829,7 +837,6 @@ impl DashCore {
     }
 
     /// A DASH feature this session leaves to the application, once.
-
     fn report_feature(&mut self, rq: &mut Flight, feature: &'static str) {
         if self.features_reported.insert(feature) {
             rq.events.push_back(Event::Error {

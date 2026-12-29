@@ -1196,6 +1196,9 @@ pub const TABLE: &[Crate] = &[
             // not a field value the protocol defines.
             "ResourceFile",
             "InitFile",
+            // `AudioMode`: whose hand picks the audio rendition (the master's or the host's),
+            // not a field value the protocol defines.
+            "AudioMode",
         ],
         expected: None,
         min_enums: None,
