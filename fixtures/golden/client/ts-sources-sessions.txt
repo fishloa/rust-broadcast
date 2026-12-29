@@ -214,6 +214,7 @@
 @0 WakeAt(Instant(1000000000))
 @0 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @0 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@0 event ConnectionLost { cause: Ended }
 @0 event Status(Reconnecting { attempt: 0 })
 @5000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @5000000 http-accept-encoding identity
@@ -431,6 +432,7 @@
 @5000000 WakeAt(Instant(6000000000))
 @5000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @5000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@5000000 event ConnectionLost { cause: Ended }
 @5000000 event Status(Reconnecting { attempt: 0 })
 @5000000 counters payload_bytes=165064 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -1255,6 +1257,7 @@
 @11900000 sample track=1 dts=Some(1206489) pts=Some(1213689) fnv=8e96a187bdb16312 sync=false
 @11900000 damage kind=MediaUnitDropped severity=Degraded what="PES packet: short unit"
 @11900000 sample track=1 dts=Some(1210089) pts=Some(1210089) fnv=58d13fd1f7137a41 sync=false
+@11900000 event ConnectionLost { cause: Ended }
 @11900000 event Status(Reconnecting { attempt: 0 })
 @11900000 event Discontinuity
 @11900000 event Status(Establishing)
@@ -1477,6 +1480,7 @@
 @0 Close { conn: ConnId(1) }
 @0 WakeAt(Instant(2000000000))
 @0 event Status(NotFound)
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @3000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @3000000 http-accept-encoding identity
@@ -1484,6 +1488,7 @@
 @3000000 Close { conn: ConnId(2) }
 @3000000 WakeAt(Instant(6333333333))
 @3000000 event Status(NotFound)
+@3000000 event ConnectionLost { cause: Refused }
 @3000000 event Status(Reconnecting { attempt: 2 })
 @5000000 counters payload_bytes=0 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -1709,6 +1714,7 @@
 @3000000 sample track=2 dts=Some(197363) pts=Some(197363) fnv=342c7ff3d17f7fbb sync=true
 @3000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @3000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @4000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding", "authorization"] range=None
 @4000000 http-accept-encoding identity
@@ -1927,6 +1933,7 @@
 @4000000 WakeAt(Instant(5000000000))
 @4000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @4000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@4000000 event ConnectionLost { cause: Ended }
 @4000000 event Status(Reconnecting { attempt: 0 })
 @6000000 http ConnId(4) GET http://example.test/live.ts headers=["accept-encoding", "authorization"] range=None
 @6000000 http-accept-encoding identity
@@ -2145,6 +2152,7 @@
 @6000000 WakeAt(Instant(7000000000))
 @6000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @6000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@6000000 event ConnectionLost { cause: Ended }
 @6000000 event Status(Reconnecting { attempt: 0 })
 @6000000 counters payload_bytes=247596 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -2370,6 +2378,7 @@
 @0 sample track=2 dts=Some(197363) pts=Some(197363) fnv=342c7ff3d17f7fbb sync=true
 @0 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @0 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@0 event ConnectionLost { cause: Ended }
 @0 event Status(Reconnecting { attempt: 0 })
 @3000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding", "authorization"] range=None
 @3000000 http-accept-encoding identity
@@ -2588,6 +2597,7 @@
 @3000000 WakeAt(Instant(4000000000))
 @3000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @3000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @4000000 http ConnId(4) GET http://example.test/live.ts headers=["accept-encoding", "authorization"] range=None
 @4000000 http-accept-encoding identity
@@ -2806,6 +2816,7 @@
 @4000000 WakeAt(Instant(5000000000))
 @4000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @4000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@4000000 event ConnectionLost { cause: Ended }
 @4000000 event Status(Reconnecting { attempt: 0 })
 @4000000 counters payload_bytes=247596 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -2815,6 +2826,7 @@
 @0 http-accept-encoding identity
 @0 WakeAt(Instant(15000000000))
 @0 WakeAt(Instant(3000000000))
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @0 Close { conn: ConnId(1) }
 @0 event ServerRefused { status: 429, retry_after: Some(3s), reason: Some("slow down!") }
@@ -3033,6 +3045,7 @@
 @4000000 WakeAt(Instant(5000000000))
 @4000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @4000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@4000000 event ConnectionLost { cause: Ended }
 @4000000 event Status(Reconnecting { attempt: 0 })
 @6000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @6000000 http-accept-encoding identity
@@ -3250,6 +3263,7 @@
 @6000000 WakeAt(Instant(7000000000))
 @6000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @6000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@6000000 event ConnectionLost { cause: Ended }
 @6000000 event Status(Reconnecting { attempt: 0 })
 @6000000 counters payload_bytes=165064 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -3259,6 +3273,7 @@
 @0 http-accept-encoding identity
 @0 WakeAt(Instant(15000000000))
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @0 Close { conn: ConnId(1) }
 @0 event ServerRefused { status: 503, retry_after: None, reason: Some("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") }
@@ -3477,6 +3492,7 @@
 @4000000 WakeAt(Instant(5000000000))
 @4000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @4000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@4000000 event ConnectionLost { cause: Ended }
 @4000000 event Status(Reconnecting { attempt: 0 })
 @8000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @8000000 http-accept-encoding identity
@@ -3694,6 +3710,7 @@
 @8000000 WakeAt(Instant(9000000000))
 @8000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @8000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@8000000 event ConnectionLost { cause: Ended }
 @8000000 event Status(Reconnecting { attempt: 0 })
 @10000000 http ConnId(4) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @10000000 http-accept-encoding identity
@@ -3911,6 +3928,7 @@
 @10000000 WakeAt(Instant(11000000000))
 @10000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @10000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@10000000 event ConnectionLost { cause: Ended }
 @10000000 event Status(Reconnecting { attempt: 0 })
 @10000000 counters payload_bytes=247596 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -4134,6 +4152,7 @@
 @0 WakeAt(Instant(1000000000))
 @0 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @0 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@0 event ConnectionLost { cause: Ended }
 @0 event Status(Reconnecting { attempt: 0 })
 @2000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @2000000 http-accept-encoding identity
@@ -4141,6 +4160,7 @@
 @2000000 Close { conn: ConnId(3) }
 @2000000 WakeAt(Instant(4000000000))
 @2000000 event Status(NotFound)
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 1 })
 @2000000 counters payload_bytes=82532 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -4152,12 +4172,14 @@
 @0 Close { conn: ConnId(1) }
 @0 WakeAt(Instant(2000000000))
 @0 error kind=content_encoding fatal=false detail="ContentEncoding { encoding: \"gzip\" }"
+@0 event ConnectionLost { cause: Transport }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @2000000 http-accept-encoding identity
 @2000000 WakeAt(Instant(17000000000))
 @2000000 Close { conn: ConnId(2) }
 @2000000 WakeAt(Instant(5333333333))
+@2000000 event ConnectionLost { cause: Transport }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @4000000 counters payload_bytes=0 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -4378,6 +4400,7 @@
 @0 WakeAt(Instant(1000000000))
 @0 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @0 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@0 event ConnectionLost { cause: Ended }
 @0 event Status(Reconnecting { attempt: 0 })
 @2000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @2000000 http-accept-encoding identity
@@ -4595,6 +4618,7 @@
 @2000000 WakeAt(Instant(3000000000))
 @2000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @2000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@2000000 event ConnectionLost { cause: Ended }
 @2000000 event Status(Reconnecting { attempt: 0 })
 @4000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @4000000 http-accept-encoding identity
@@ -4812,6 +4836,7 @@
 @4000000 WakeAt(Instant(5000000000))
 @4000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @4000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@4000000 event ConnectionLost { cause: Ended }
 @4000000 event Status(Reconnecting { attempt: 0 })
 @4000000 counters payload_bytes=247596 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -4822,6 +4847,7 @@
 @0 WakeAt(Instant(15000000000))
 @0 event Status(Establishing)
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @2000000 http-accept-encoding identity
@@ -4829,6 +4855,7 @@
 @2000000 event Discontinuity
 @2000000 event Status(Establishing)
 @2000000 WakeAt(Instant(5333333333))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @4000000 counters payload_bytes=54 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -4932,6 +4959,7 @@
 @100000 sample track=1 dts=Some(252000) pts=Some(259200) fnv=9902e97af5e610ff sync=false
 @100000 damage kind=MediaUnitDropped severity=Degraded what="PES packet: short unit"
 @100000 sample track=1 dts=Some(255600) pts=Some(255600) fnv=97490965ff194c30 sync=false
+@100000 event ConnectionLost { cause: Transport }
 @100000 event Status(Reconnecting { attempt: 0 })
 @3000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @3000000 http-accept-encoding identity
@@ -5149,6 +5177,7 @@
 @3000000 WakeAt(Instant(4000000000))
 @3000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @3000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @5000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @5000000 http-accept-encoding identity
@@ -5366,6 +5395,7 @@
 @5000000 WakeAt(Instant(6000000000))
 @5000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @5000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@5000000 event ConnectionLost { cause: Ended }
 @5000000 event Status(Reconnecting { attempt: 0 })
 @5000000 counters payload_bytes=206330 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -5386,6 +5416,7 @@
 @0 WakeAt(Instant(15000000000))
 @15000000 Close { conn: ConnId(1) }
 @15000000 WakeAt(Instant(17000000000))
+@15000000 event ConnectionLost { cause: NoMedia }
 @15000000 event Status(Reconnecting { attempt: 1 })
 @20000000 http ConnId(2) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @20000000 http-accept-encoding identity
@@ -5417,6 +5448,7 @@
 @5000000 sample track=1 dts=Some(129600) pts=Some(147600) fnv=a230b6639930fa05 sync=false
 @5000000 damage kind=TrackDropped severity=Degraded what="elementary stream"
 @5000000 sample track=1 dts=Some(133200) pts=Some(140400) fnv=2166e105b5cd730e sync=false
+@5000000 event ConnectionLost { cause: Stalled }
 @5000000 event Status(Reconnecting { attempt: 0 })
 @5000000 event Discontinuity
 @5000000 event Status(Establishing)
@@ -5630,6 +5662,7 @@
 @5000000 sample track=2 dts=Some(197363) pts=Some(197363) fnv=342c7ff3d17f7fbb sync=true
 @5000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @5000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@5000000 event ConnectionLost { cause: Ended }
 @5000000 event Status(Reconnecting { attempt: 0 })
 @6000000 http ConnId(3) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @6000000 http-accept-encoding identity
@@ -5847,6 +5880,7 @@
 @6000000 WakeAt(Instant(7000000000))
 @6000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @6000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@6000000 event ConnectionLost { cause: Ended }
 @6000000 event Status(Reconnecting { attempt: 0 })
 @7000000 http ConnId(4) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @7000000 http-accept-encoding identity
@@ -6064,6 +6098,7 @@
 @7000000 WakeAt(Instant(8000000000))
 @7000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @7000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@7000000 event ConnectionLost { cause: Ended }
 @7000000 event Status(Reconnecting { attempt: 0 })
 @8000000 http ConnId(5) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @8000000 http-accept-encoding identity
@@ -6281,6 +6316,7 @@
 @8000000 WakeAt(Instant(9000000000))
 @8000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @8000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@8000000 event ConnectionLost { cause: Ended }
 @8000000 event Status(Reconnecting { attempt: 0 })
 @9000000 http ConnId(6) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @9000000 http-accept-encoding identity
@@ -6498,6 +6534,7 @@
 @9000000 WakeAt(Instant(10000000000))
 @9000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @9000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@9000000 event ConnectionLost { cause: Ended }
 @9000000 event Status(Reconnecting { attempt: 0 })
 @10000000 http ConnId(7) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @10000000 http-accept-encoding identity
@@ -6715,6 +6752,7 @@
 @10000000 WakeAt(Instant(11000000000))
 @10000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @10000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@10000000 event ConnectionLost { cause: Ended }
 @10000000 event Status(Reconnecting { attempt: 0 })
 @14000000 http ConnId(8) GET http://example.test/live.ts headers=["accept-encoding"] range=None
 @14000000 http-accept-encoding identity
@@ -6932,6 +6970,7 @@
 @14000000 WakeAt(Instant(15000000000))
 @14000000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @14000000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@14000000 event ConnectionLost { cause: Ended }
 @14000000 event Status(Reconnecting { attempt: 0 })
 @14000000 counters payload_bytes=583364 stale=0 dropped_events=0 datagrams=0 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
@@ -8947,6 +8986,7 @@
 @1228000 UdpConnect { conn: ConnId(2), host: Domain("127.0.0.1"), port: 9000, join: false }
 @1228000 sample track=1 dts=Some(388800) pts=Some(388800) fnv=58d13fd1f7137a41 sync=false
 @1228000 sample track=1 dts=Some(392400) pts=Some(396000) fnv=974ab7c5e33e23ad sync=false
+@1228000 event ConnectionLost { cause: Ended }
 @1228000 event Status(Reconnecting { attempt: 0 })
 @1228000 send ConnId(2) len=64 fnv=e0d8a49406ca0141
 @1228000 WakeAt(Instant(1478000000))
@@ -8972,6 +9012,7 @@
 @4000 send ConnId(1) len=140 fnv=f1a7b6eea8cc7457
 @8000 Close { conn: ConnId(1) }
 @8000 error kind=srt_rejected fatal=false detail="SrtRejected { reason: \"REJ_BADSECRET\" }"
+@8000 event ConnectionLost { cause: Transport }
 @8000 event Status(Reconnecting { attempt: 1 })
 @250000 WakeAt(Instant(500000000))
 @500000 WakeAt(Instant(750000000))
@@ -9013,6 +9054,7 @@
 @5008000 WakeAt(Instant(8341333333))
 @5008000 WakeAt(Instant(6008000000))
 @5008000 error kind=srt_handshake_timeout fatal=false detail="SrtHandshakeTimeout"
+@5008000 event ConnectionLost { cause: Transport }
 @5008000 event Status(Reconnecting { attempt: 2 })
 @6008000 WakeAt(Instant(7008000000))
 @7008000 WakeAt(Instant(8008000000))
@@ -9106,6 +9148,7 @@
 @3000000 WakeAt(Instant(5000000000))
 @3000000 WakeAt(Instant(4000000000))
 @3000000 error kind=srt_handshake_timeout fatal=false detail="SrtHandshakeTimeout"
+@3000000 event ConnectionLost { cause: Transport }
 @3000000 event Status(Reconnecting { attempt: 1 })
 @3300000 counters payload_bytes=0 stale=0 dropped_events=0 datagrams=1 malformed=0 lost=0 late=0 duplicates=0 reordered=0 resyncs=0
 ## end
