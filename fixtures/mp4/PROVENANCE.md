@@ -478,6 +478,24 @@ Own work, MIT OR Apache-2.0, made 2026-11-29/30 with ffmpeg 8.1.2 and GPAC
 | `hevc-vexu-stereo.mov` | `ffmpeg -f lavfi -i testsrc=size=64x32:rate=10:duration=0.2 -c:v libx265 -tag:v hvc1 -metadata:s:v stereo_mode=left_right -bitexact st.mkv`, then `ffmpeg -i st.mkv -c copy -tag:v hvc1 -strict experimental st.mov` | an `hvc1` entry with `vexu` > `eyes` > `stri` (left and right eye views) |
 | `mp4box-chpl.mp4` | `MP4Box -add src.mp4 -chap ch.txt -new` (`src.mp4`: libx264 `testsrc=size=32x16`, 1 s; `ch.txt`: `00:00:00.000 One` / `00:00:00.700 Second chapter`) | a version 1 Nero `chpl` with two chapters |
 
+### `tmcd-*.mov`: timecode start values (#5356)
+Own work, MIT OR Apache-2.0, made 2026-12-29 (ffmpeg 8.1.2, macOS AVFoundation). Each is two frames of
+`testsrc2=size=64x48`; the `tmcd` sample holds the start as a frame number (checked: `ffprobe` shows the
+`timecode` tag in the second column). `ff-*`: `ffmpeg -f lavfi -i testsrc2=size=64x48:rate=<rate> -frames:v 2
+-c:v mpeg4 -q:v 31 -timecode <tc> -fflags +bitexact <name>.mov`. `av-*`: `tools/gen-tmcd-avassetwriter.swift
+<out> <fps> <frame number> [df]` (AVAssetWriter, `kCMTimeCodeFormatType_TimeCode32`; the frame number is the
+one the program was given).
+| File | rate, `-timecode` | Sample (frame number) / flags |
+|---|---|---|
+| `tmcd-ff-24-10h.mov` | 24, `10:00:00:00` | 864000, flags 0, 24 frames |
+| `tmcd-ff-2398-1h.mov` | 24000/1001, `01:00:00:00` | 86400, flags 0, 24 frames, 24000/1001 |
+| `tmcd-ff-2997-1h.mov` | 30000/1001, `01:00:00:00` | 108000, flags 0, 30 frames, 30000/1001 |
+| `tmcd-ff-25-1h.mov`, `-50-1h`, `-60-1h` | 25, 50, 60, `01:00:00:00` | 90000, 180000, 216000, flags 0 |
+| `tmcd-ff-25-zero.mov`, `-25-last` | 25, `00:00:00:00`, `23:59:59:24` | 0, 2159999 |
+| `tmcd-ff-2997df-0059/0100/0959/1000/1h/last.mov` | 30000/1001, `00:00:59;29`, `00:01:00;02`, `00:09:59;29`, `00:10:00;00`, `01:00:00;00`, `23:59:59;29` | 1799, 1800, 17981, 17982, 107892, 2589407; flags 1 |
+| `tmcd-ff-5994df-0100.mov`, `-1000` | 60000/1001, `00:01:00;04`, `00:10:00;00` | 3600, 35964; flags 1 |
+| `tmcd-av-24-10h.mov`, `-25-1h`, `-2997df-1h` | AVAssetWriter 24/864000, 25/90000, 30 drop/107892 | flags 0 (1 for drop); `ffprobe` shows `10:00:00:00`, `01:00:00:00`, `01:00:00;00` |
+
 No installed tool writes `v216`/`sgbt`, `chrm`, `must`, `hero` or `alis`; those
 are covered by constructed-bytes tests and, for `alis` and `tapt`, by the
 private Apple-authored `private/fixtures/mp4/quicktime/iphone-x-live-photo.mov`.
