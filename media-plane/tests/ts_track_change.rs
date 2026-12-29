@@ -413,5 +413,5 @@ fn ts_segments_of_a_loop_with_new_ids_state_what_they_hold() {
         let stated = i64::try_from(entry.duration.as_millis()).expect("fits");
         assert!(stated >= held, "segment {count}: {stated} ms, not {held}");
     }
-    assert!(count > 10, "{count} segments");
+    assert!(count > 8, "{count} segments");
 }

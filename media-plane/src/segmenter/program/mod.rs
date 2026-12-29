@@ -1925,8 +1925,7 @@ impl ProgramSegmenter {
         findings
     }
 
-    /// Segment `sample`, after the time its track has to leave out to be in
-    /// step with the others again ([`track_gaps`]).
+    /// Segment `sample` where the programme's clock puts it ([`clock`]).
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let reached = self.clock.frontier_us();
         let placed = self.clock.before(track_id, &sample);
