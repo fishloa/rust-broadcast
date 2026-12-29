@@ -2396,7 +2396,8 @@ impl ProgramSegmenter {
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
             let before = self.seg.open_segment();
             if let Some(resumes) = resumes.map(declared) {
-                self.seg.lead_until_anchor(resumes, u64::try_from(ticks).unwrap_or(0))?;
+                self.seg
+                    .lead_until_anchor(resumes, u64::try_from(ticks).unwrap_or(0))?;
             }
             let open = self.seg.open_segment();
             if open > before {

@@ -40,9 +40,6 @@ const PART_TARGET: Duration = Duration::from_millis(250);
 const ANCHOR_WAIT: Duration = Duration::from_millis(750);
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
-/// By when the tracks are back in step after a gap, in seconds of media.
-/// Sound against picture in the output, less what it is in the source, within
-/// this, after the gap as before it: less than two audio frames.
 
 fn dts(sample: &Sample) -> i64 {
     sample.timing.and_then(|t| t.dts()).expect("a decode time")
@@ -311,10 +308,7 @@ fn serve_arrivals(
         };
         if let Some(open) = carrier.open_segment() {
             for part in carrier.parts_in_segment(open) {
-                let key = (
-                    u32::try_from(part.segment_number.value()).unwrap_or(u32::MAX),
-                    part.part_index.value(),
-                );
+                let key = (part.segment_number.value(), part.part_index.value());
                 if seen_part_keys.contains(&key) {
                     continue;
                 }
@@ -330,7 +324,7 @@ fn serve_arrivals(
         if let SegmentCursorItem::Segment(entry) = item {
             let (video, audio) = payloads(&entry.bytes, &init);
             closed.push(SeenSegment {
-                sequence: u32::try_from(entry.sequence_number.value()).unwrap_or(u32::MAX),
+                sequence: entry.sequence_number.value(),
                 duration: entry.duration,
                 video,
                 audio,
@@ -366,7 +360,7 @@ fn serve_arrivals(
         }
         out.into_iter()
             .map(|entry| SeenSegment {
-                sequence: u32::try_from(entry.sequence_number.value()).unwrap_or(u32::MAX),
+                sequence: entry.sequence_number.value(),
                 duration: entry.duration,
                 video: Vec::new(),
                 audio: payloads(&entry.bytes, audio_init.as_deref().unwrap_or(&[])).1,
@@ -471,7 +465,7 @@ fn video_gaps_keep_parts_within_the_part_target_and_the_segments_add_up() {
 
 /// The segments that carry the output's audio: the audio trunk's for a
 /// split-audio route, the leader's own for a muxed one.
-fn audio_segments<'a>(served: &'a Served, output: Output) -> &'a [SeenSegment] {
+fn audio_segments(served: &Served, output: Output) -> &[SeenSegment] {
     match output {
         Output::SplitAudio => &served.rendition,
         _ => &served.segments,
