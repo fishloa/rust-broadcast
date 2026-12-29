@@ -244,9 +244,13 @@ pub mod au;
 pub mod av1;
 #[cfg(feature = "h264")]
 pub mod avc_params;
+#[cfg(any(feature = "av1", feature = "vp9"))]
+mod bit_fields;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
 pub mod codec_config_ext;
+#[cfg(any(feature = "ac3", feature = "ac4"))]
+mod crc;
 #[cfg(feature = "dts")]
 pub mod dts_core;
 #[cfg(feature = "dts")]
