@@ -126,9 +126,12 @@ impl RtspSource {
 
     pub(super) fn fatal(&mut self, kind: ErrorKind) {
         self.events.push_back(Event::Error { kind, fatal: true });
-        let now = self.last_byte_at;
+        let now = self
+            .live
+            .as_ref()
+            .map_or(Instant::ZERO, |live| live.last_byte_at);
         self.drop_connection(false, now);
-        self.phase = Phase::Closed;
+        self.standby = super::Standby::Closed;
     }
 
     fn remember(&mut self, version: RtspVersion) {
@@ -152,7 +155,7 @@ impl RtspSource {
     }
 
     fn invalid_limits(&mut self) {
-        self.phase = Phase::Closed;
+        self.standby = super::Standby::Closed;
         self.events.push_back(Event::Error {
             kind: ErrorKind::RtspLimitsInvalid,
             fatal: true,
@@ -213,8 +216,10 @@ impl RtspSource {
     }
 
     fn probe_sent(&mut self, now: Instant) {
-        self.phase = Phase::Awaiting(Req::Describe);
-        if let Some(conn) = self.conn {
+        if let Some(live) = self.live.as_mut() {
+            live.phase = Phase::Awaiting(Req::Describe);
+        }
+        if let Some(conn) = self.conn() {
             self.pump(conn, now, None);
         }
     }
@@ -231,7 +236,7 @@ impl RtspSource {
             if let Some(live) = self.live.as_mut() {
                 live.conn.on_deadline(now);
             }
-            if let Some(conn) = self.conn {
+            if let Some(conn) = self.conn() {
                 self.pump(conn, now, None);
             }
         }
@@ -245,7 +250,7 @@ impl RtspSource {
         if !live.conn.is_probing() {
             return false;
         }
-        if let Some(conn) = self.conn {
+        if let Some(conn) = self.conn() {
             self.pump(conn, now, None);
         }
         true
@@ -265,7 +270,7 @@ impl RtspSource {
             self.version.switch = Some(reason);
             self.events
                 .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
-            self.phase = Phase::Backoff(Some(now));
+            self.standby = super::Standby::Backoff(Some(now));
         }
     }
 
@@ -296,17 +301,21 @@ impl RtspSource {
         }
         self.version.two = false;
         if !leftover.is_empty()
-            && let Some(conn) = self.conn
+            && let Some(conn) = self.conn()
         {
             if let Some(live) = self.live.as_mut() {
                 live.conn.on_data(leftover, now);
             }
             self.pump(conn, now, auth);
-            if self.conn.is_none() {
+            if self.conn().is_none() {
                 return;
             }
         }
-        if self.phase == Phase::Awaiting(Req::Describe) && !self.send(Req::Describe, now) {
+        let awaiting = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.phase == Phase::Awaiting(Req::Describe));
+        if awaiting && !self.send(Req::Describe, now) {
             self.fail_connection(now);
         }
     }
@@ -331,10 +340,10 @@ impl RtspSource {
         }
         self.version.two = true;
         self.chosen(RtspVersion::V2, RtspVersionReason::Answered2);
-        if let Some(conn) = self.conn {
+        if let Some(conn) = self.conn() {
             self.pump(conn, now, auth);
         }
-        if self.conn.is_some() && !self.send(Req::Describe, now) {
+        if self.conn().is_some() && !self.send(Req::Describe, now) {
             self.fail_connection(now);
         }
     }
@@ -351,7 +360,7 @@ impl RtspSource {
         self.version.switch = Some(RtspVersionReason::Answered1);
         self.events
             .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
-        self.phase = Phase::Backoff(Some(now));
+        self.standby = super::Standby::Backoff(Some(now));
     }
 
     pub(super) fn on_notice(&mut self, notice: RtspNotice, now: Instant) {
@@ -360,10 +369,15 @@ impl RtspSource {
             self.version.redirected = true;
         }
         self.events.push_back(Event::RtspNotice(notice));
-        if ends_the_stream && self.phase == Phase::Playing {
+        let playing = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.phase == Phase::Playing);
+        if ends_the_stream && playing {
             self.flush_depacketiser(now);
+            let ended = self.end_of();
             self.drop_connection(true, now);
-            self.after_connection_end(now);
+            self.after_connection_end(ended, now);
         }
     }
 
@@ -506,6 +520,8 @@ impl RtspSource {
                 Some((track.track_id, *rtptime))
             })
             .collect();
-        self.aligner.note_rtp_info(&times);
+        if let Some(live) = self.live.as_mut() {
+            live.aligner.note_rtp_info(&times);
+        }
     }
 }
