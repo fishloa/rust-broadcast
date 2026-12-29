@@ -357,6 +357,33 @@ fn silence_allows_1_0_once_and_once_it_plays_the_server_is_remembered() {
     );
 }
 
+/// The probe never waits past the start timeout, whatever bound of its own it is given: a server
+/// that says nothing to 2.0 plays in 1.0.
+#[test]
+fn a_probe_longer_than_the_start_timeout_ends_with_it() {
+    let (sdp, frames) = fixture();
+    let mut server = |r: &Request| {
+        let version = if r.is_2_0() { V2 } else { V1 };
+        let answer = ok(version, r, &sdp);
+        Reply::from(if r.is_2_0() { Vec::new() } else { answer })
+    };
+    let mut config = quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(
+        settings().with_probe_timeout(std::time::Duration::from_secs(60)),
+    ));
+    config.ts_http.start_timeout = std::time::Duration::from_secs(5);
+    let mut player = Player::new(config, URL);
+    player.run(8 * SEC, &mut server);
+    player.play(&frames[..10], &mut server);
+    let seen = versions(&player);
+    assert!(
+        matches!(
+            seen[..],
+            [(RtspVersion::V1, RtspVersionReason::NoAnswer(_))]
+        ),
+        "{seen:?}"
+    );
+}
+
 fn paused(config: Config, server: &mut dyn FnMut(&Request) -> Reply) -> Player {
     let (_, frames) = fixture();
     let mut config = config;

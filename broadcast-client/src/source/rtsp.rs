@@ -339,7 +339,7 @@ impl RtspSource {
                     .unwrap_or_default()
                     .saturating_add(1),
             ),
-            version: version::Version::new(policy),
+            version: version::Version::new(policy, cfg.start_timeout),
         };
         me.start_connect(now, None);
         Ok(me)

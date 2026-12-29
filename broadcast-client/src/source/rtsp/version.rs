@@ -3,6 +3,8 @@
 //! pull to move. The choice itself, the engine switch and what a server answered live in
 //! `rtsp_runtime::auto`; the source keeps what the host's policy needs on top of it.
 
+use core::time::Duration;
+
 use broadcast_core::stage::Instant;
 
 use super::RtspSource;
@@ -16,7 +18,13 @@ pub(super) struct Version {
 }
 
 impl Version {
-    pub(super) const fn new(policy: RtspVersionPolicy) -> Self {
+    /// The probe waits no longer than `start_timeout`, after which the pull gives the connection up.
+    pub(super) fn new(mut policy: RtspVersionPolicy, start_timeout: Duration) -> Self {
+        if let RtspVersionPolicy::Rtsp2Preferred(settings)
+        | RtspVersionPolicy::Rtsp2Only(settings) = &mut policy
+        {
+            settings.probe_timeout = settings.probe_timeout.min(start_timeout);
+        }
         Self {
             policy,
             switch: None,
