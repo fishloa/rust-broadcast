@@ -50,6 +50,7 @@ mod hls_keys;
 mod hls_live_silent;
 mod hls_playlist_give_up;
 mod hls_renditions;
+mod hls_sessions;
 mod hold_early_release;
 mod hold_transparency;
 mod input_log;
