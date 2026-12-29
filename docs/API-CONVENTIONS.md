@@ -131,7 +131,7 @@ A per-crate entry in the same file is a reasoned exception for one dependency in
 - A dispatch trait (`TableDef`, `ApduDef`, `CommandDef` and the like: constants that tie a type to a wire identity for a `declare_*!` list) is sealed with a `sealed::Sealed` supertrait unless an outside crate is meant to implement it. An outside crate is meant to when the crate ships a registry that takes the trait as its bound (`DescriptorDef` and `TableDef` through dvb-si's `DescriptorRegistry`/`TableRegistry`, `ExtensionBodyDef` through `ExtensionRegistry`, `PayloadDef` through dvb-t2mi's `PayloadRegistry`, `isobmff::BoxDef` through `BoxRegistry`); that trait stays open and its documentation says so, and a new item on it always has a default. `webrtc-runtime::Profile` is the model for a sealed one. A helper trait whose only users are inside the crate is `pub(crate)`.
 - A library limit, count or window is a required value the caller supplies. "Retry forever" and "never pace" are named choices of an enum the caller picks a variant of (`RetryLimit::Forever`, `ReadAhead::Unlimited`, `TracksHold::Off`), never `None` and never a default.
 - `pub` only what consumers need, and nothing that exists for a test (a test seam is crate-private and `#[cfg(test)]`); no re-export aliases for removed names (delete, don't deprecate).
-- One implementation per job; no lint suppressions (`unsafe_code` excepted, pinned with `SAFETY`).
+- One implementation per job; a lint is suppressed only by `#[expect(lint, reason = "…")]` on one item, never at crate or module level, never `warnings`, `unused`, `dead_code` or a group; `deprecated` needs a tracking issue in the reason; `unsafe_code` is pinned with `SAFETY`.
 
 ## Source layout
 

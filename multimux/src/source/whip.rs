@@ -903,64 +903,38 @@ struct WhipServeState {
 /// 10 s request timeout and the `CorsLayer` the raw reader used to hand-roll
 /// (SP2.1).
 fn whip_router(state: Arc<WhipServeState>) -> axum::Router {
-    let max_pending = state.signalling.max_pending_requests;
-    whip_router_with_cap(state, max_pending)
-}
-
-/// [`whip_router`] with an explicit concurrency cap (test-only): the shared
-/// pool across this router's routes is what a test dials low to observe the
-/// `GlobalConcurrencyLimitLayer` property through the production router.
-fn whip_router_with_cap(state: Arc<WhipServeState>, max_pending: usize) -> axum::Router {
     use axum::routing::{patch, post};
-    let signalling = state.signalling;
-
-    axum::Router::new()
+    let limits = state.signalling;
+    let router = axum::Router::new()
         .route("/whip", post(whip_post).options(whip_options))
         .route(
             "/whip/session/{id}",
             patch(whip_patch).delete(whip_delete).options(whip_options),
         )
-        .layer(axum::middleware::from_fn(ensure_connect_info))
-        // ONE shared concurrency pool across every route on this listener (not
-        // one semaphore per route/method, which `ConcurrencyLimitLayer` would
-        // build): `GlobalConcurrencyLimitLayer` owns the `Arc<Semaphore>` and
-        // every `layer()` clone shares it.
-        .layer(tower::limit::GlobalConcurrencyLimitLayer::new(max_pending))
-        .layer(tower_http::limit::RequestBodyLimitLayer::new(
-            signalling.max_body_bytes,
-        ))
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            signalling.read_timeout,
-        ))
-        // DEVIATION: `tower_http::cors::CorsLayer` intercepts EVERY `OPTIONS`
-        // preflight itself and answers `200 OK`, so the route's own 204
-        // handler would never run; the WHIP OPTIONS contract (and the golden)
-        // is `204 No Content`. CORS headers are therefore added by this
-        // middleware, mirroring `origin::add_response_headers`, and the
-        // handler stays reachable.
-        .layer(axum::middleware::from_fn(crate::webrtc_session::add_cors))
-        .with_state(state)
+        .layer(axum::middleware::from_fn(ensure_connect_info));
+    crate::webrtc_session::signalling_layers(router, &limits).with_state(state)
 }
 
 /// The production [`whip_router`] built through its real [`WhipServeState`]
 /// (test-only): a test that drives BOTH the WHIP and WHEP routers through the
 /// shared-pool property must call the same `whip_router` production code, not
 /// hand-build a `Router` with `GlobalConcurrencyLimitLayer` (N2b). `max_pending`
-/// overrides [`whip_router_with_cap`]'s concurrency cap so the test can dial it
-/// low and observe the shared pool.
+/// overrides the router's concurrency cap so the test can dial it low and
+/// observe the shared pool.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Router {
     let (tx, _rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
+    let mut signalling = SignallingLimits::for_profile(broadcast_core::Profile::Server);
+    signalling.max_pending_requests = max_pending;
     let state = Arc::new(WhipServeState {
         tx,
         active_sessions: Arc::new(AtomicUsize::new(0)),
         max_sessions,
         admit_notify: Arc::new(Notify::new()),
         resources: ResourceTable::new(),
-        signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
+        signalling,
     });
-    whip_router_with_cap(state, max_pending)
+    whip_router(state)
 }
 
 /// Which IP [`whip_post_inner`] binds this session's media socket on: the
