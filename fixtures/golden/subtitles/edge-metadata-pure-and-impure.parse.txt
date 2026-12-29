@@ -1,11 +1,13 @@
 Document {
     tt: TtElement {
-        xml_lang: Some(
-            "en",
-        ),
-        xml_id: None,
-        xml_space: None,
-        xml_base: None,
+        core: CoreAttributes {
+            xml_id: None,
+            xml_lang: Some(
+                "en",
+            ),
+            xml_space: None,
+            xml_base: None,
+        },
         ttp_time_base: None,
         ttp_frame_rate: None,
         ttp_frame_rate_multiplier: None,
@@ -35,27 +37,33 @@ Document {
         foreign_attributes: [],
         head: Some(
             HeadElement {
-                xml_id: None,
-                xml_lang: None,
-                xml_space: None,
-                xml_base: None,
+                core: CoreAttributes {
+                    xml_id: None,
+                    xml_lang: None,
+                    xml_space: None,
+                    xml_base: None,
+                },
                 foreign_attributes: [],
                 metadata: [
                     Metadata(
                         MetadataElement {
-                            xml_id: None,
-                            xml_lang: None,
-                            xml_space: None,
-                            xml_base: None,
+                            core: CoreAttributes {
+                                xml_id: None,
+                                xml_lang: None,
+                                xml_space: None,
+                                xml_base: None,
+                            },
                             condition: None,
                             foreign_attributes: [],
                             children: [
                                 TtmTitle(
                                     TtmTextElement {
-                                        xml_id: None,
-                                        xml_lang: None,
-                                        xml_space: None,
-                                        xml_base: None,
+                                        core: CoreAttributes {
+                                            xml_id: None,
+                                            xml_lang: None,
+                                            xml_space: None,
+                                            xml_base: None,
+                                        },
                                         condition: None,
                                         text: "T & U",
                                         foreign_attributes: [],
@@ -149,18 +157,24 @@ Document {
         ),
         body: Some(
             BodyElement {
-                xml_id: None,
-                xml_lang: None,
-                xml_space: None,
-                xml_base: None,
-                begin: None,
-                dur: None,
-                end: None,
-                time_container: None,
-                region: None,
-                style: None,
-                animate: None,
-                condition: None,
+                core: CoreAttributes {
+                    xml_id: None,
+                    xml_lang: None,
+                    xml_space: None,
+                    xml_base: None,
+                },
+                timing: TimingAttributes {
+                    begin: None,
+                    dur: None,
+                    end: None,
+                    time_container: None,
+                },
+                binding: BindingAttributes {
+                    region: None,
+                    style: None,
+                    animate: None,
+                    condition: None,
+                },
                 style_attributes: StyleAttributes {
                     tts_background_color: None,
                     tts_background_clip: None,

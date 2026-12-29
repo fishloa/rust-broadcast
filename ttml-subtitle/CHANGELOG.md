@@ -6,11 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Breaking
+
+- The attributes that TTML2's element syntax boxes list together are structs held by the elements whose box lists them: `CoreAttributes` (`xml:id`, `xml:lang`, `xml:space`, `xml:base`), `TimingAttributes` (`begin`, `dur`, `end`, `timeContainer`), `BindingAttributes` (`region`, `style`, `animate`, `condition`) and `TtmAttributes` (`ttm:role`, `ttm:roleSource`). Each is read by one function and written by one, so an element's reader and writer show only what is special to it. The groups are `#[non_exhaustive]`, implement `Default` and have `with_*` setters. Convert by search and replace, `x` being the element:
+
+  | Old field | New field | Elements |
+  |---|---|---|
+  | `x.xml_id`, `x.xml_lang`, `x.xml_space`, `x.xml_base` | `x.core.xml_id`, `x.core.xml_lang`, `x.core.xml_space`, `x.core.xml_base` | every element but `ChunkElement` (it keeps `xml_id` and `xml_base`) and the two EBU-TT-M elements (none) |
+  | `x.begin`, `x.dur`, `x.end`, `x.time_container` | `x.timing.begin`, `x.timing.dur`, `x.timing.end`, `x.timing.time_container` | `BodyElement`, `DivElement`, `PElement`, `SpanElement`, `ImageElement`, `AudioElement`, `RegionElement` (`SetElement` keeps `begin`, `dur`, `end`: it has no `timeContainer`) |
+  | `x.region`, `x.style`, `x.animate`, `x.condition` | `x.binding.region`, `x.binding.style`, `x.binding.animate`, `x.binding.condition` | `BodyElement`, `DivElement`, `PElement`, `SpanElement`, `ImageElement`, `AudioElement` (`RegionElement`, `BrElement`, `SetElement`, `StyleElement` and the others keep the ones their box lists) |
+  | `x.ttm_role`, `x.ttm_role_source` | `x.ttm.role`, `x.ttm.role_source` | `BrElement`, `SetElement`, `ImageElement`, `AudioElement`, `RegionElement`, `DataElement`, `FontElement`, `SourceElement` |
+  | `image.tts_extent` | `image.style_attributes.tts_extent` | `ImageElement` (the parser used to fill both; there is one place now) |
+
 ### Fixed
 
 - `Document::to_xml` writes a modelled attribute whose value is empty (`style=""`, `tts:color=""`, …) instead of omitting it, so it reads back as the empty value the parser kept and not as absent (#5254). A document without an empty attribute is written byte for byte as before.
 
 ### Changed
+- `Document::to_xml` writes `xml:id` before `xml:lang` on `<tt>` (it wrote `xml:lang` first), and an `<image>`'s `tts:extent` with its other style attributes instead of before them. Attribute order is not significant in XML; what a document says, what `flatten` returns and what `Validator` finds are unchanged, and a document without both an `xml:id` and an `xml:lang` on `<tt>` or a `tts:extent` on an `<image>` is written byte for byte as before.
+- Internal: `serialize_style_attrs_skip_extent`, the five-argument timing writer and the per-element copies of the attribute lists are gone; the crate is about 550 lines shorter.
 - Dependencies: `quick-xml` 0.43; the parsed documents and written bytes are unchanged.
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

@@ -3,6 +3,10 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
+### Breaking
+
+- Builds on `ttml-subtitle` 0.12, whose model groups the shared attributes (`core`, `timing`, `binding`, `ttm`); `ttml_subtitle::Error`, which `Error::Ttml` and the TTML source's error carry, is a type of that crate, so this crate takes the next breaking version. Nothing this crate produces changes: its golden files are the same.
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).

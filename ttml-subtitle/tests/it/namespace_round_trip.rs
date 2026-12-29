@@ -21,7 +21,7 @@ fn span_by_id<'a>(doc: &'a Document, id: &str) -> &'a SpanElement {
     p.content
         .iter()
         .find_map(|c| match c {
-            InlineContent::Span(s) if s.xml_id.as_deref() == Some(id) => Some(s.as_ref()),
+            InlineContent::Span(s) if s.core.xml_id.as_deref() == Some(id) => Some(s.as_ref()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("span {id} not found"))
@@ -527,7 +527,7 @@ fn a_tree_no_document_can_carry_is_refused() {
     ];
     for attributes in attributes {
         let mut doc = Document::default();
-        doc.tt.xml_lang = Some("en".into());
+        doc.tt.core.xml_lang = Some("en".into());
         doc.tt.foreign_attributes = attributes;
         assert!(
             matches!(doc.to_xml(), Err(WriteRefusal::Write(_))),
@@ -551,7 +551,7 @@ fn a_tree_no_document_can_carry_is_refused() {
         );
     }
     let mut doc = Document::default();
-    doc.tt.xml_lang = Some("\u{1}".into());
+    doc.tt.core.xml_lang = Some("\u{1}".into());
     assert_eq!(doc.to_xml(), Err(WriteRefusal::InvalidChar));
 }
 

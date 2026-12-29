@@ -152,7 +152,7 @@ fn free_parse_matches_document_parse_str() {
     let free = ttml_subtitle::parse(&xml, crate::test_limits()).expect("free parse");
     let method = Document::parse_str(&xml, crate::test_limits()).expect("method parse");
     assert_eq!(free, method);
-    assert_eq!(free.tt.xml_lang.as_deref(), Some("en"));
+    assert_eq!(free.tt.core.xml_lang.as_deref(), Some("en"));
 
     assert_eq!(
         ttml_subtitle::parse("<tt/>", crate::test_limits()),
