@@ -2634,7 +2634,13 @@ impl ProgramSegmenter {
         let sample = on_programme_time(sample);
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let pushed = self.seg.push_held(track_id, sample);
+        let clocked = |t: &TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
+        let beside = |t: &TrackSpec| t.track_id != track_id && clocked(t);
+        let pushed = if self.published_tracks.iter().any(beside) {
+            self.seg.push_held(track_id, sample)
+        } else {
+            self.seg.push(track_id, sample).map(|()| 0)
+        };
         if let Ok(held) = pushed
             && held > 0
         {

@@ -169,6 +169,8 @@ struct Segment {
     duration: Duration,
     parts: Vec<Part>,
     video_samples: usize,
+    /// The longest time a picture in it is written to last.
+    longest_picture: Duration,
 }
 
 struct Served {
@@ -281,17 +283,27 @@ fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
             })
             .collect();
         let whole = [&init[..], &entry.bytes[..]].concat();
-        let video_samples = if entry.bytes.is_empty() {
-            0
+        let (video_samples, longest_picture) = if entry.bytes.is_empty() {
+            (0, Duration::ZERO)
         } else {
             let media = media_from_mp4(&whole, CollectMode::Seekable).expect("fMP4");
-            let video = media.tracks.iter().filter(|t| t.spec.config.is_video());
-            video.map(|t| t.samples.len()).sum()
+            let video = media.tracks.iter().find(|t| t.spec.config.is_video());
+            let lasts = |t: &test_harness::collect::CollectedTrack| {
+                let ticks = t.samples.iter().filter_map(|s| s.timing?.duration()).max();
+                Duration::from_secs_f64(
+                    f64::from(ticks.unwrap_or(0)) / f64::from(t.spec.timescale.get()),
+                )
+            };
+            (
+                video.map_or(0, |t| t.samples.len()),
+                video.map_or(Duration::ZERO, lasts),
+            )
         };
         segments.push(Segment {
             duration: entry.duration,
             parts,
             video_samples,
+            longest_picture,
         });
     }
     Served {
@@ -348,6 +360,12 @@ fn a_file_that_lost_video_has_no_part_longer_than_the_part_target() {
     let healthy = serve(&whole(), false);
     let lossy = serve(&without_video(&whole(), LOST_FROM_S, LOST_TO_S), false);
     assert_parts_fit(&lossy, &healthy, "file");
+    let held = lossy.segments.iter().map(|s| s.longest_picture).max();
+    let lost = Duration::from_secs_f64(LOST_TO_S - LOST_FROM_S);
+    assert!(
+        held >= Some(lost),
+        "the last picture before the loss is written to last {held:?}, the video is gone for {lost:?}"
+    );
 }
 
 #[test]

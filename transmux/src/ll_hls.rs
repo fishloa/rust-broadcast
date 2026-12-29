@@ -3476,6 +3476,73 @@ mod discontinuity_tests {
         .expect("two-track segmenter")
     }
 
+    fn lasting(dts: i64, lasts: u32, sync: bool) -> Sample {
+        Sample::new(alloc::vec![0u8; 4], Some(dts), Some(dts), Some(lasts), sync)
+            .expect("valid timing")
+    }
+
+    /// Two tracks of 100 ms samples up to `until` ms, a key frame of the
+    /// first every second.
+    fn settled_two_tracks(until: i64) -> LlHlsSegmenter {
+        let mut seg = two_track_segmenter();
+        for dts in (0..until).step_by(100) {
+            seg.push(TrackId::new(1), lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg
+    }
+
+    #[test]
+    fn a_picture_longer_than_a_part_is_led_in_parts_of_the_part_target() {
+        let mut seg = settled_two_tracks(4000);
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        let held = seg
+            .push_held(video, lasting(4000, 3000, true))
+            .expect("push");
+        assert_eq!(held, 2999, "all but the tick the parts count for it");
+        for dts in (4000..7000).step_by(100) {
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.lead_until_anchor(7000, held).expect("lead");
+        seg.leave_gap(video, held).expect("gap");
+        for dts in (7000..9000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let mut parts = Vec::new();
+        let mut stated = Duration::ZERO;
+        while let Some(item) = seg.poll() {
+            match item {
+                LlHlsStageOutput::Part(part) => parts.push(part.duration),
+                LlHlsStageOutput::Segment(segment) => stated += segment.duration,
+            }
+        }
+        let longest = parts.iter().max().expect("parts");
+        assert!(
+            *longest <= Duration::from_millis(500),
+            "a part states {longest:?}: {parts:?}"
+        );
+        assert_eq!(stated, Duration::from_secs(9), "the segments state all of it");
+        assert_eq!(parts.iter().sum::<Duration>(), stated, "and so do the parts");
+    }
+
+    #[test]
+    fn only_a_settled_anchor_sample_longer_than_a_part_is_held() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        let first = seg.push_held(video, lasting(0, 3000, true)).expect("push");
+        assert_eq!(first, 0, "before the part target is settled");
+        let mut seg = settled_two_tracks(4000);
+        let fits = seg.push_held(video, lasting(4000, 500, true)).expect("push");
+        assert_eq!(fits, 0, "a sample that fits a part");
+        let other = seg.push_held(sound, lasting(4000, 3000, true)).expect("push");
+        assert_eq!(other, 0, "a track the parts are not cut by");
+    }
+
     #[test]
     fn named_breaks_at_one_join_close_only_one_segment() {
         let mut seg = two_track_segmenter();
