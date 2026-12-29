@@ -41,6 +41,7 @@ mod dash_muxed;
 mod dash_select;
 mod dash_source_kind;
 mod dash_static;
+mod engine_sessions;
 mod extra_headers;
 mod g6_restart_clears_seg_failures;
 mod hevc_rtsp;
