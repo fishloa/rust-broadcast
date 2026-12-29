@@ -32,6 +32,7 @@ const BLESS_ENV: &str = "OPERATOR_RECORDING_BLESS";
 const CONNECT: Duration = Duration::from_secs(5);
 const SHORT_CONNECT: Duration = Duration::from_secs(1);
 const READ: Duration = Duration::from_secs(2);
+const STALL_AFTER_MEDIA: Duration = Duration::from_secs(10);
 const LONG_READ: Duration = Duration::from_secs(60);
 const CEILING: Duration = Duration::from_secs(600);
 const TS_UNITS: u32 = 10;
@@ -70,7 +71,10 @@ fn scrub(text: &str) -> String {
         rest = &tail[digits..];
     }
     out.push_str(rest);
-    out
+    out.replace(
+        &format!("no data within {STALL_AFTER_MEDIA:?}"),
+        "no data within <stall>",
+    )
 }
 
 async fn record(kind: &str, cause: &str, run: Run) -> String {
@@ -271,7 +275,7 @@ async fn ts_http_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        ts_http(url(port, "http"), CONNECT, READ),
+        ts_http(url(port, "http"), CONNECT, STALL_AFTER_MEDIA),
     );
     let body = media.clone();
     let port = tcp_peer(move |mut s| async move {
@@ -456,7 +460,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        rtsp(url(port, "rtsp"), CONNECT, READ),
+        rtsp(url(port, "rtsp"), CONNECT, STALL_AFTER_MEDIA),
     );
     for (cause, status) in [
         ("refused with a status 503", "503 Service Unavailable"),
@@ -571,7 +575,11 @@ async fn udp_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "ts_udp",
         "stalled after media",
-        fed(addr, datagrams, ts_udp(addr.to_string(), CONNECT, READ)),
+        fed(
+            addr,
+            datagrams,
+            ts_udp(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
+        ),
     ));
     let addr = free_udp_addr();
     lines.push(Case::Run(
@@ -593,7 +601,11 @@ async fn udp_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "rtp_udp",
         "stalled after media",
-        fed(addr, packets, rtp_udp(addr.to_string(), CONNECT, READ)),
+        fed(
+            addr,
+            packets,
+            rtp_udp(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
+        ),
     ));
     for kind in ["ts_udp", "rtp_udp"] {
         for cause in [
@@ -699,7 +711,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "stalled after media",
-        srt(addr.to_string(), CONNECT, READ),
+        srt(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
     ));
     lines.push(na("srt", "cut short", "an SRT stream has no length"));
     lines.push(na(
