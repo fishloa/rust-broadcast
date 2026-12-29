@@ -47,62 +47,23 @@ pub const EVENT_TYPE_REFERENCE: u8 = 1;
 /// `timeline_type` value selecting a TEMI timeline; gates the two `temi_*` bytes.
 pub const TIMELINE_TYPE_TEMI: u8 = 0x2;
 
-/// `timeline_type` — §6.3.1, Table 4 (4 bits).
-///
-/// Identifies the timeline that PTS values in the SCTE 35 section reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TimelineType {
-    /// `0x0` — no timeline used.
-    None,
-    /// `0x1` — PTS in the SCTE 35 message references video PTS.
-    VideoPts,
-    /// `0x2` — PTS references the time in a TEMI timeline associated with the
-    /// service.
-    Temi,
-    /// `0x3`–`0xF` — reserved for future use, carried verbatim.
-    Reserved(u8),
-}
-
-impl TimelineType {
-    /// Decode the 4-bit `timeline_type` field (only the low nibble is used).
-    #[must_use]
-    pub fn from_bits(v: u8) -> Self {
-        match v & NIBBLE_MASK {
-            0x0 => Self::None,
-            0x1 => Self::VideoPts,
-            0x2 => Self::Temi,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value. A [`TimelineType::Reserved`] value is returned
-    /// verbatim, *not* masked: [`StreamEventPayload`]'s serializer rejects a
-    /// value above `0xF` rather than writing it as a different (valid-looking)
-    /// timeline.
-    #[must_use]
-    pub const fn bits(self) -> u8 {
-        match self {
-            Self::None => 0x0,
-            Self::VideoPts => 0x1,
-            Self::Temi => 0x2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec label (ETSI TS 103 752-1 Table 4).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::None => "no timeline used",
-            Self::VideoPts => "PTS references video PTS",
-            Self::Temi => "PTS references TEMI timeline",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `timeline_type` — §6.3.1, Table 4 (4 bits).
+    ///
+    /// Identifies the timeline that PTS values in the SCTE 35 section reference.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TimelineType: u8 = pub from_bits & NIBBLE_MASK / pub bits {
+        0x0 => None "no timeline used",
+        /// PTS in the SCTE 35 message references video PTS.
+        0x1 => VideoPts "PTS references video PTS",
+        /// PTS references the time in a TEMI timeline associated with the
+        /// service.
+        0x2 => Temi "PTS references TEMI timeline",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TimelineType, Reserved);
 
 /// The SCTE 35 carriage body of a stream-event payload (`event_type`-selected).
 #[derive(Debug, Clone, PartialEq, Eq)]

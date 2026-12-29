@@ -37,77 +37,28 @@ pub const DVB_IDENTIFIER: u32 = 0x4456_425F;
 /// `break_num` (1) + `breaks_expected` (1) + reserved/equivalent_segmentation_type (1).
 const FIXED_BODY_LEN: usize = 3;
 
-/// `equivalent_segmentation_type` — §5.3.5.16, Table 2 (4 bits).
-///
-/// Identifies the `segmentation_type` that would be used for the equivalent
-/// `segmentation_descriptor` in a `time_signal()` command. Unrecognised /
-/// reserved values (0x5–0xF) are carried as [`EquivalentSegmentationType::Reserved`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum EquivalentSegmentationType {
-    /// `0x0` — no equivalent.
-    NoEquivalent,
-    /// `0x1` — Distributor Placement Opportunity (DPO).
-    DistributorPlacementOpportunity,
-    /// `0x2` — Provider Placement Opportunity (PPO).
-    ProviderPlacementOpportunity,
-    /// `0x3` — Distributor Advertisement (DA).
-    DistributorAdvertisement,
-    /// `0x4` — Provider Advertisement (PA).
-    ProviderAdvertisement,
-    /// Any reserved value (`0x5`–`0xF`), carried verbatim.
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `equivalent_segmentation_type` — §5.3.5.16, Table 2 (4 bits).
+    ///
+    /// Identifies the `segmentation_type` that would be used for the equivalent
+    /// `segmentation_descriptor` in a `time_signal()` command. Unrecognised /
+    /// reserved values (0x5–0xF) are carried as [`EquivalentSegmentationType::Reserved`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum EquivalentSegmentationType: u8 = pub from_bits & NIBBLE_MASK / pub bits {
+        0x0 => NoEquivalent "no equivalent",
+        0x1 => DistributorPlacementOpportunity "Distributor Placement Opportunity (DPO)",
+        0x2 => ProviderPlacementOpportunity "Provider Placement Opportunity (PPO)",
+        0x3 => DistributorAdvertisement "Distributor Advertisement (DA)",
+        0x4 => ProviderAdvertisement "Provider Advertisement (PA)",
+        _ => Reserved,
+    }
 }
 
 const NIBBLE_SHIFT: u32 = 4;
 const DAS_TYPE_NIBBLE_OFFSET: usize = 2;
 const MAX_DAS_BODY_LEN: usize = u8::MAX as usize - 1 - core::mem::size_of::<u32>();
-
-impl EquivalentSegmentationType {
-    /// Decode the 4-bit `equivalent_segmentation_type` field (only the low
-    /// nibble is used).
-    #[must_use]
-    pub fn from_bits(v: u8) -> Self {
-        match v & NIBBLE_MASK {
-            0x0 => Self::NoEquivalent,
-            0x1 => Self::DistributorPlacementOpportunity,
-            0x2 => Self::ProviderPlacementOpportunity,
-            0x3 => Self::DistributorAdvertisement,
-            0x4 => Self::ProviderAdvertisement,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value. A [`EquivalentSegmentationType::Reserved`] value is
-    /// returned verbatim, *not* masked: the serializers reject one above `0xF`
-    /// rather than writing it as a different (valid-looking) type.
-    #[must_use]
-    pub const fn bits(self) -> u8 {
-        match self {
-            Self::NoEquivalent => 0x0,
-            Self::DistributorPlacementOpportunity => 0x1,
-            Self::ProviderPlacementOpportunity => 0x2,
-            Self::DistributorAdvertisement => 0x3,
-            Self::ProviderAdvertisement => 0x4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec label (ETSI TS 103 752-1 Table 2).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::NoEquivalent => "no equivalent",
-            Self::DistributorPlacementOpportunity => "Distributor Placement Opportunity (DPO)",
-            Self::ProviderPlacementOpportunity => "Provider Placement Opportunity (PPO)",
-            Self::DistributorAdvertisement => "Distributor Advertisement (DA)",
-            Self::ProviderAdvertisement => "Provider Advertisement (PA)",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(EquivalentSegmentationType, Reserved);
 
 /// Which nibble of the byte after `breaks_expected` carries
 /// `equivalent_segmentation_type` (the other carries `reserved`).
