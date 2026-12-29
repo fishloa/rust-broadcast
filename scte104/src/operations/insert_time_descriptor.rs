@@ -20,8 +20,6 @@ const TAI_SECONDS_OFFSET: usize = 0;
 const TAI_SECONDS_LEN: usize = 6;
 const TAI_NS_OFFSET: usize = TAI_SECONDS_OFFSET + TAI_SECONDS_LEN;
 const UTC_OFFSET_OFFSET: usize = TAI_NS_OFFSET + core::mem::size_of::<u32>();
-/// Bits per byte, used to derive the 48-bit `TAI_seconds` bound.
-const BYTE_SHIFT: u32 = u8::BITS;
 
 /// insert_time_descriptor() — §9.8.10, Table 9-32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,12 +61,12 @@ impl Serialize for InsertTimeDescriptor {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, LEN, "InsertTimeDescriptor")?;
-        if self.tai_seconds >> (TAI_SECONDS_LEN as u32 * BYTE_SHIFT) != 0 {
+        if self.tai_seconds >> (TAI_SECONDS_LEN as u32 * 8) != 0 {
             return Err(Error::FieldOverflow(
                 broadcast_core::error::FieldOverflow::new(
                     "insert_time_descriptor.TAI_seconds",
                     self.tai_seconds,
-                    (1 << (TAI_SECONDS_LEN as u32 * BYTE_SHIFT)) - 1,
+                    (1 << (TAI_SECONDS_LEN as u32 * 8)) - 1,
                 ),
             ));
         }
