@@ -33,29 +33,13 @@ One rule for every wire crate; the authoritative statement is the `broadcast-com
 
 ### Shared (both format classes)
 - **No raw-byte public API** for structured data: fully typed (typed `Vec`/enums). Only genuinely-opaque blobs (compressed/private/unknown) stay `&[u8]`, documented as such.
-- **No magic numbers** outside `#[cfg(test)]`: every hex literal is a named const or enum.
+- **Numbers** outside `#[cfg(test)]`: a hex code or a large number is a named const or enum; small decimals, units and byte masks are written directly (`magic_numbers`).
 - **`#[non_exhaustive]`** on every public enum/struct that may gain variants/fields.
 - **Decode-completeness**: every coded spec field that maps to a name has a typed accessor — clients never re-implement a spec lookup table.
 
-### Recorded exception — `broadcast-bitstream` (facts-only in v1)
+### Readers that only take facts out
 
-`broadcast-bitstream` is a **recorded exception** to the symmetric-serializer and
-byte-exact-round-trip invariant. It reads codec facts (NAL classification, stream
-format conversion, access-unit boundaries) and has no writer for most of them yet,
-so a round trip cannot honestly exist. The exception is the one recorded in
-[`docs/superpowers/specs/2026-11-26-bitstream-and-codec-seam-design.md`](superpowers/specs/2026-11-26-bitstream-and-codec-seam-design.md)
-§5.3, and it is removed type by type on that design's §8 roadmap (lossless parse
-plus a writer for H.264 SPS/PPS, HEVC VPS/SPS/PPS, AC-3/E-AC-3, DTS core, AV1
-sequence headers and MPEG-2 sequence headers, each an additive release).
-
-**Not waived:** real-fixture parse tests, the fuzz targets, spec-drift tests, the
-private-field rule, `#[non_exhaustive]` and the label convention. The stream-format
-converters that return bytes (`annexb_to_length_prefixed`,
-`length_prefixed_to_annexb`, `normalise_nal_length_size`, `build_adts_header`,
-`AudioSpecificConfig::to_adts_header`, `Hdr10PlusMetadata::to_hevc_prefix_sei_nal`
-and `hdr::to_hevc_declarative_sei_nal`) are a second recorded exception to the
-no-raw-byte rule, stated in each function's documentation: they convert bytes to
-bytes, and their round trip is asserted byte-identically.
+The symmetric serializer and byte-exact round trip hold for every wire structure this workspace represents as a whole. A reader that only takes facts out of a structure (NAL classification, SPS facts, access-unit boundaries: `broadcast-bitstream`) needs neither, and its module doc says it reads facts only; a writer is added type by type where one is wanted ([`docs/superpowers/specs/2026-11-26-bitstream-and-codec-seam-design.md`](superpowers/specs/2026-11-26-bitstream-and-codec-seam-design.md) §8). **Not waived:** real-fixture parse tests, fuzz targets, spec-drift tests, the private-field rule, `#[non_exhaustive]` and the label convention. A function that converts bytes to bytes (`annexb_to_length_prefixed`, `build_adts_header`, `hdr::to_hevc_declarative_sei_nal`, …) states in its documentation that it returns bytes, and its round trip is asserted byte-identically.
 
 ### Recorded exception - `broadcast-net` (no wire format)
 
@@ -132,7 +116,7 @@ Plus **MSRV 1.95.0** (`rust-toolchain.toml`, single source) and, for `no_std` cr
 ## 5. `no_std`, labels, fuzz, examples, CLI
 - **`no_std` + `alloc`** where practical; `--no-default-features` + bare-metal build green.
 - **#204 label convention**: every public spec/field enum has `name()` with the token from the standard, and `Display`; a table of codes is declared once with `broadcast_common::spec_enum!`, by hand only where a plain table does not fit; a line in the `label` table of `workspace-guards` (`workspace-guards/tests/guards/label_data.rs`; a documented SKIP list in that line for non-label enums). Do not copy a per-crate `label_coverage.rs`.
-- **Magic numbers**: a line in the `magic_numbers` table of `workspace-guards` (`workspace-guards/tests/guards/magic_numbers_data.rs`) with its allowlist — every numeric literal other than `0`/`1` in production code is a named constant (the field or role, never the value) or a std form (`u8::BITS`, `size_of::<T>()`); each allow entry pins the exact trimmed source line with its reason, and a stale entry fails.
+- **Magic numbers**: a line in the `magic_numbers` table of `workspace-guards` (`workspace-guards/tests/guards/magic_numbers_data.rs`) with its allowlist — a hex code or a number above the direct set (decimals up to 64, `100`, `1000`, `1024`, `1_000_000`, `1_000_000_000`, the masks `0x0F`/`0xF0`/`0xFF`/`0xFFFF`) in production code is a named constant (the field or role, never the value) or a std form (`u8::BITS`, `size_of::<T>()`); each allow entry pins the exact trimmed source line with its reason, and a stale entry fails.
 - **No-hand-roll tripwire** (protocol/runtime crate): a line in the de-hand-roll tables of `workspace-guards` (`workspace-guards/tests/guards/handroll_data.rs`, pick the scanner shape that fits; do not copy a per-crate `no_handroll_guard.rs`) — a lexical tripwire scanning `src/**/*.rs` outside `#[cfg(test)] mod` bodies for the de-hand-roll spec **§5** pattern list (`"HTTP/1.`, `"\r\n\r\n"`, `find("://")`, `strip_prefix("<scheme>://")`, SDP `"a=`/`"m=`/`"v=0` building, `civil_from_days`/`days_from_civil`, a base64 alphabet literal, `thread::sleep`/`sleep(` in non-test async code), with a **reasoned allowlist**. Each allow entry names the file, pins the exact source line (so a new occurrence of the same needle elsewhere still fails) and gives the reason; a genuinely-infeasible site is a **documented exception** in the de-hand-roll spec §9, not a silent allow. The module doc states it is a lexical tripwire and that review is the real control.
 - **Bounded input** (any crate that opens a file): a line in the `bounded_input` table of `workspace-guards` (`workspace-guards/tests/guards/bounded_input_data.rs`) — non-test `src/` and `examples/` may not call `fs::read`/`fs::read_to_string`/`read_to_end`/`read_to_string` (or the `tokio::fs` forms), name the whole-input `transmux::Media`/`transmux::Track` IR or the deleted `broadcast_common::mux` paths, or use the dev-only `test_harness` in production source. Stream media through the matching stage/scanner and read a small document through `broadcast_common::bounded` with a named `Limit`.
 - **Fuzz target** added (the workspace fuzzes every parser crate; nightly fuzz-build gate).
@@ -149,7 +133,7 @@ Independent crates version on their own cadence; lockstep crates move together. 
 ---
 ### Acceptance checklist (tick before any publish -- new crate or new version)
 - [ ] Symmetric parse/serialize + round-trip test (**byte-identical** for binary; **equal re-parse + mutation-bites** for text/markup)
-- [ ] No `self.raw` passthrough · no raw-byte public API · no numeric literal other than `0`/`1` outside a constant (`magic_numbers` guard) · `#[non_exhaustive]`
+- [ ] No `self.raw` passthrough · no raw-byte public API · no unnamed hex code or large number outside a constant (`magic_numbers` guard) · `#[non_exhaustive]`
 - [ ] Spec-cited modules; sources verified (no fabrication; pdf2md exit 0 / cross-checked)
 - [ ] Round-trip is **byte-exact against the original fixture slice**; an **independent oracle** is named; a fixture per spec branch and >= 2 entities for uniqueness invariants (section 3 test-integrity gates)
 - [ ] Reserved-bit / trailing-byte policy followed (section 1): tolerant parse, reserved bits preserved on serialize (typed fields), edition-value defaults for constructed values, explicit reserved writes

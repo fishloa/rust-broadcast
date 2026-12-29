@@ -287,16 +287,18 @@ fn totals() -> Totals {
 /// (`fixtures/mp4/one-frame.mp4`, #5191) adds 1 file, 1 track and 1 sample; no
 /// existing file's result changed. The SVT-AV1 HDR10 clip
 /// (`fixtures/video/av1-hdr10/svtav1-hdr10-64x64.mp4`, #5283) adds 1 file,
-/// 1 track and 5 samples.
+/// 1 track and 5 samples. The 19 `mp4/quicktime/tmcd-*.mov` start-timecode
+/// clips (#5356; two video samples and one timecode sample each) add 19
+/// files, 38 tracks and 57 samples; no existing file's result changed.
 const EXPECTED: Totals = Totals {
-    files: 611,
-    movie_reads: 611,
+    files: 630,
+    movie_reads: 630,
     item_reads: 27,
-    tracks: 489,
-    samples: 276_913,
+    tracks: 527,
+    samples: 276_970,
     items: 179,
     properties: 573,
-    digest: 716_015_740_864_940_563,
+    digest: 12_837_363_137_226_560_853,
 };
 
 #[test]

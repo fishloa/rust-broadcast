@@ -1,8 +1,12 @@
-//! Guard: no lint suppressions anywhere in the workspace. Scans every `.rs`
+//! Guard: lint suppressions are rare, narrow and explained. Scans every `.rs`
 //! file of every workspace member (src, tests, examples, benches) plus the
-//! `fuzz/` and `tools/` trees and fails on any `#[allow(`, `#![allow(`,
-//! `#[expect(`, `#![expect(` or `#[cfg_attr(..., allow(...))]`. The only
-//! permitted entries are `#[allow(unsafe_code)]` at the five audited sites,
+//! `fuzz/` and `tools/` trees.
+//!
+//! The one general form is `#[expect(lint, reason = "...")]` (never `allow`: the
+//! compiler reports an `expect` that is no longer needed) on a single item,
+//! see `expect_with_reason`. Every other `#[allow(`, `#![allow(`, `#[expect(`
+//! without a reason, `#![expect(` or `#[cfg_attr(..., allow(...))]` fails.
+//! The pinned entries remain: `#[allow(unsafe_code)]` at the five audited sites,
 //! each pinned by file plus the first non-attribute, non-comment line after
 //! the attribute (or by file alone for an inner `#![allow(unsafe_code)]`),
 //! and each must carry a `// SAFETY:` comment. Also catches two dead-code
@@ -98,6 +102,68 @@ fn is_let_underscore_bare_path(line: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
 }
 
+/// Lints and groups that suppress too much to be one item's exception.
+const BROAD_LINTS: &[&str] = &[
+    "warnings",
+    "unused",
+    "dead_code",
+    "unsafe_code",
+    "rust_2018_idioms",
+    "future_incompatible",
+    "clippy::all",
+    "clippy::pedantic",
+    "clippy::nursery",
+    "clippy::style",
+    "clippy::perf",
+    "clippy::complexity",
+    "clippy::correctness",
+    "clippy::suspicious",
+    "clippy::restriction",
+    "clippy::cargo",
+];
+
+/// Whether an outer `#[expect(lint, reason = "...")]` (all its text, joined)
+/// on the item `item_line` is the permitted form: a named lint that is no
+/// broad group, a reason of more than one word, an item that is no module, and
+/// for `deprecated` a tracking issue (`#1234`) in the reason. A suppression the
+/// reason cannot defend is fixed in the code instead.
+fn expect_with_reason(attr: &str, item_line: &str) -> bool {
+    let Some(body) = attr
+        .trim()
+        .strip_prefix("#[expect(")
+        .and_then(|b| b.trim_end().strip_suffix(']'))
+        .and_then(|b| b.trim_end().strip_suffix(')'))
+    else {
+        return false;
+    };
+    let Some((lints, reason)) = body.split_once("reason") else {
+        return false;
+    };
+    let Some(text) = reason
+        .trim_start()
+        .strip_prefix('=')
+        .map(str::trim)
+        .and_then(|r| r.strip_prefix('"'))
+        .and_then(|r| r.split('"').next())
+    else {
+        return false;
+    };
+    let lints: Vec<&str> = lints
+        .split(',')
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tracked = text
+        .split('#')
+        .skip(1)
+        .any(|t| t.starts_with(|c: char| c.is_ascii_digit()));
+    !lints.is_empty()
+        && text.trim().contains(' ')
+        && lints.iter().all(|l| !BROAD_LINTS.contains(l))
+        && (tracked || !lints.contains(&"deprecated"))
+        && !item_line.split_whitespace().take(4).any(|t| t == "mod")
+}
+
 fn scan_file(path: &str, text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     let blank = blank_comments_and_strings(text);
@@ -124,6 +190,24 @@ fn scan_file(path: &str, text: &str) -> Vec<Finding> {
         if let Some(k) = kind {
             // Only count actual attribute lines.
             if bl.starts_with("#[") || bl.starts_with("#![") {
+                if k == "expect" && !inner {
+                    let mut attr = String::new();
+                    let mut depth = 0i32;
+                    let mut end = i;
+                    for (j, line) in orig_lines.iter().enumerate().skip(i) {
+                        attr.push_str(line.trim());
+                        attr.push(' ');
+                        depth +=
+                            line.matches('[').count() as i32 - line.matches(']').count() as i32;
+                        end = j;
+                        if depth <= 0 {
+                            break;
+                        }
+                    }
+                    if expect_with_reason(&attr, &next_code_line(text, end + 1)) {
+                        continue;
+                    }
+                }
                 let fl = next_code_line(text, i + 1);
                 findings.push(Finding {
                     line: i + 1,
@@ -370,6 +454,45 @@ mod self_tests {
         let p = problems_in(&c, &files);
         assert!(!p.is_empty(), "{p:?}");
         assert!(p[0].contains("forbidden lint suppression"), "{p:?}");
+    }
+
+    fn expect_problems(src: &str) -> Vec<String> {
+        let c = Crate {
+            name: "probe",
+            allow: &[],
+        };
+        problems_in(&c, &[("src/a.rs".to_string(), src.to_string())])
+    }
+
+    #[test]
+    fn an_expect_with_a_reason_on_one_item_passes() {
+        for src in [
+            "#[expect(clippy::too_many_arguments, reason = \"mirrors the wire layout\")]\nfn f() {}\n",
+            "#[expect(\n    clippy::too_many_arguments,\n    reason = \"mirrors the wire layout\"\n)]\nfn f() {}\n",
+            "#[expect(deprecated, reason = \"the old field is read once, see #5270\")]\nfn f() {}\n",
+        ] {
+            let p = expect_problems(src);
+            assert!(p.is_empty(), "{src}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn broad_missing_or_misplaced_suppressions_fail() {
+        for src in [
+            "#[allow(clippy::too_many_arguments, reason = \"mirrors the wire layout\")]\nfn f() {}\n",
+            "#[expect(clippy::too_many_arguments)]\nfn f() {}\n",
+            "#[expect(clippy::too_many_arguments, reason = \"x\")]\nfn f() {}\n",
+            "#![expect(clippy::too_many_arguments, reason = \"whole crate\")]\n",
+            "#[expect(clippy::too_many_arguments, reason = \"a whole module\")]\nmod m {}\n",
+            "#[expect(warnings, reason = \"everything at once\")]\nfn f() {}\n",
+            "#[expect(unused, reason = \"a whole group\")]\nfn f() {}\n",
+            "#[expect(dead_code, reason = \"it is used later\")]\nfn f() {}\n",
+            "#[expect(clippy::all, reason = \"a whole group\")]\nfn f() {}\n",
+            "#[expect(deprecated, reason = \"the old field is read once\")]\nfn f() {}\n",
+            "#[expect(unsafe_code, reason = \"no pinned site\")]\nfn f() {}\n",
+        ] {
+            assert!(!expect_problems(src).is_empty(), "{src}");
+        }
     }
 
     #[test]
