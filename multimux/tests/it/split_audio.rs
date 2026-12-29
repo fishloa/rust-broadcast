@@ -1188,6 +1188,10 @@ const TOLERATED: &[(&str, &str)] = &[
         "Playlist vs partial segment duration mismatch",
         "#1602: validator measures part duration from presentation times of a B-frame stream",
     ),
+    (
+        "Framerate change without discontinuity tag detected",
+        "#5355: a part cut inside a reorder group presents a span other than the sum of its samples",
+    ),
 ];
 
 #[tokio::test]
@@ -1967,7 +1971,7 @@ async fn split_audio_blocking_reload_returns_when_the_matching_audio_part_exists
 
 // Issue #1597: the former 18 parts included one `DURATION=0` part per segment
 // (the audio left at each cut), which is now merged into the part before it.
-const NON_SPLIT_PARTS: usize = 18;
+const NON_SPLIT_PARTS: usize = 15;
 const NON_SPLIT_SEGMENTS: usize = 3;
 // Re-pinned for #4651: `h264-aac.ts` carries B-frames, so its parts are now cut on
 // reorder-closed boundaries, a segment's tail is now cut into closed parts rather
@@ -1976,7 +1980,9 @@ const NON_SPLIT_SEGMENTS: usize = 3;
 // served init+parts+segment digest without changing the part/segment counts.
 // Re-pinned for #5339: the sound of `h264-aac.ts` starts 57 ms after the picture's
 // first decode time, and is now served there.
-const NON_SPLIT_DIGEST: u32 = 3_627_496_434;
+// Re-pinned for #5355: parts are cut inside a reorder group, so they last 85% to
+// 100% of the part target and there are fewer of them.
+const NON_SPLIT_DIGEST: u32 = 1_443_805_638;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {
