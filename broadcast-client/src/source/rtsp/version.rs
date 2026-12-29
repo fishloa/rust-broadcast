@@ -187,7 +187,13 @@ impl RtspSource {
             None => {
                 let build = self.build();
                 let (server, tls) = (self.request_url.clone(), self.tls());
-                let patience = self.cfg.start_timeout;
+                let patience = self
+                    .version
+                    .policy
+                    .settings()
+                    .map_or(self.cfg.start_timeout, |settings| {
+                        settings.probe_timeout.min(self.cfg.start_timeout)
+                    });
                 let probed = self.start_engine(build.probe(&server, tls, patience, now));
                 if !probed {
                     self.invalid_limits();

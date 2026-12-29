@@ -1366,8 +1366,12 @@ pub struct Config {
     pub isobmff_limits: isobmff::Limits,
     /// RTSP pull: the size, queue and keepalive bounds of the `rtsp-runtime` session.
     pub rtsp_limits: rtsp_runtime::RtspLimits,
-    /// RTSP pull: which version to play in. [`crate::rtsp_version::RtspVersionPolicy::Rtsp1Only`] unless the caller says
-    /// otherwise, and then nothing differs from a build without the feature, byte for byte.
+    /// RTSP pull: which version to play in. [`Config::for_profile`] sets
+    /// [`crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred`] with the profile's
+    /// [`crate::rtsp_version::Rtsp2Settings::preset`], so the session asks the server and plays
+    /// whichever of RTSP 1.0 and 2.0 it speaks, while [`Config::new`] sets
+    /// [`crate::rtsp_version::RtspVersionPolicy::Rtsp1Only`]: nothing is probed and nothing differs
+    /// from a build without RTSP 2.0, byte for byte.
     pub rtsp_version: crate::rtsp_version::RtspVersionPolicy,
     /// RTMP pull: the chunk and AMF0 bounds the session holds the server to, and the chunk size,
     /// window and playback buffer it announces.
@@ -1794,6 +1798,11 @@ impl Config {
             && settings.limits.validate().is_err()
         {
             return invalid(ConfigField::RtspLimits);
+        }
+        if let Some(settings) = self.rtsp_version.settings()
+            && settings.probe_timeout.is_zero()
+        {
+            return invalid(ConfigField::RtspProbeTimeout);
         }
         if self.keep_lane_ceiling == 0 {
             return invalid(ConfigField::KeepLaneCeiling);
