@@ -29,4 +29,3 @@ broadcast_core::spec_enum! {
         _ => Reserved "reserved" ("Reserved for future use (Table 7: `0x17 - 0x7F`, and all other values)."),
     }
 }
-

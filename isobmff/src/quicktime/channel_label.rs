@@ -350,4 +350,3 @@ impl ChannelLabel {
         ("EndReserved", Self::from_value(0xFFFFFFFE)),
     ];
 }
-
