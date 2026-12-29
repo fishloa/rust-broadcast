@@ -151,16 +151,6 @@ fn na(kind: &str, cause: &str, why: &str) -> Case {
     Case::Na(format!("[{kind}] {cause}\n  not applicable: {why}\n"))
 }
 
-async fn closed_tcp_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    listener.local_addr().expect("addr").port()
-}
-
-async fn closed_udp_port() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
-    socket.local_addr().expect("addr").port()
-}
-
 async fn tcp_peer<F, Fut>(script: F) -> u16
 where
     F: FnOnce(TcpStream) -> Fut + Send + 'static,
@@ -225,7 +215,11 @@ async fn ts_http_cases() -> Vec<Case> {
 
     add(
         "connect refused",
-        ts_http(url(closed_tcp_port().await, "http"), CONNECT, READ),
+        ts_http(
+            url(test_fixtures::process::refusing_tcp_port(), "http"),
+            CONNECT,
+            READ,
+        ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
@@ -417,7 +411,11 @@ async fn rtsp_cases() -> Vec<Case> {
 
     add(
         "connect refused",
-        rtsp(url(closed_tcp_port().await, "rtsp"), CONNECT, READ),
+        rtsp(
+            url(test_fixtures::process::refusing_tcp_port(), "rtsp"),
+            CONNECT,
+            READ,
+        ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
@@ -531,9 +529,8 @@ fn rtp_udp(addr: String, connect: Duration, read: Duration) -> Run {
     })
 }
 
-async fn free_udp_addr() -> std::net::SocketAddr {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
-    socket.local_addr().expect("addr")
+fn free_udp_addr() -> std::net::SocketAddr {
+    ([127, 0, 0, 1], test_fixtures::process::free_udp_port()).into()
 }
 
 /// `run` with a peer that starts to send to `addr` when the run starts, not while the other cases
@@ -560,13 +557,13 @@ fn send_for_a_while(addr: std::net::SocketAddr, datagrams: Vec<Vec<u8>>) {
 async fn udp_cases() -> Vec<Case> {
     use crate::source::rtp_udp::tests::h264_rtp_packet;
     let mut lines = Vec::new();
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     lines.push(Case::Run(
         "ts_udp",
         "no media within the connect timeout",
         ts_udp(addr.to_string(), SHORT_CONNECT, LONG_READ),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     let datagrams = ts_media()
         .chunks(TS_DATAGRAM_PACKETS * TS_PACKET)
         .map(<[u8]>::to_vec)
@@ -576,13 +573,13 @@ async fn udp_cases() -> Vec<Case> {
         "stalled after media",
         fed(addr, datagrams, ts_udp(addr.to_string(), CONNECT, READ)),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     lines.push(Case::Run(
         "rtp_udp",
         "no media within the connect timeout",
         rtp_udp(addr.to_string(), SHORT_CONNECT, LONG_READ),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     let (idr, non1, non2) = (
         [0x65u8, 0xAA, 0xBB],
         [0x41u8, 0xAA, 0xBB],
@@ -664,7 +661,7 @@ async fn srt_send_media(socket: &mut srt_runtime::io::SrtSocket) {
 
 async fn srt_cases() -> Vec<Case> {
     let mut lines = Vec::new();
-    let refused = closed_udp_port().await;
+    let refused = test_fixtures::process::free_udp_port();
     lines.push(Case::Run(
         "srt",
         "connect refused",

@@ -738,11 +738,23 @@ pub fn free_udp_port() -> u16 {
         let step = UDP_NEXT.fetch_add(1, Ordering::Relaxed);
         let slot = u16::try_from((seed + step) % slots).expect("below slots");
         let port = UDP_RANGE_START + slot * 2;
-        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok()
+            && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+        {
             return port;
         }
     }
     panic!("no free UDP port in {UDP_RANGE_START}..+{UDP_RANGE_LEN}");
+}
+
+/// A loopback TCP port nothing listens on, so a connect to it is refused. It is
+/// [`free_udp_port`]'s: outside every OS ephemeral range and never handed out
+/// twice, so no sibling's `bind(0)` can be given it and answer with an accept.
+/// (A socket bound but not listening is no substitute: macOS drops the
+/// connect instead of resetting it.)
+#[must_use]
+pub fn refusing_tcp_port() -> u16 {
+    free_udp_port()
 }
 
 /// The first port of the range [`free_udp_port_pair`] hands out: the even
@@ -872,6 +884,18 @@ pub fn free_tcp_port() -> u16 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refusing_port_refuses_and_is_below_every_ephemeral_range() {
+        let port = super::refusing_tcp_port();
+        const LOWEST_EPHEMERAL: u16 = 32_768;
+        assert!(port < LOWEST_EPHEMERAL, "{port} is in an ephemeral range");
+        let refused = std::net::TcpStream::connect(("127.0.0.1", port));
+        assert_eq!(
+            refused.expect_err("refused").kind(),
+            std::io::ErrorKind::ConnectionRefused
+        );
+    }
+
     #[test]
     fn no_single_port_is_handed_out_next_to_another() {
         let ports: Vec<u16> = (0..50).map(|_| super::free_udp_port()).collect();
