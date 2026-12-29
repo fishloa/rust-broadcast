@@ -16,6 +16,7 @@
 @3000000 sample track=2 dts=Some(1024) pts=Some(1024) fnv=40e5bf5f337ef8eb sync=true
 @3000000 sample track=2 dts=Some(2048) pts=Some(2048) fnv=bf49627e58bf5d29 sync=true
 @3000000 sample track=2 dts=Some(3072) pts=Some(3072) fnv=d1319ca1d8db960b sync=true
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @3000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/play-to-end RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @3000000 WakeAt(Instant(86403000000000))
@@ -51,6 +52,7 @@
 @3000000 sample track=2 dts=Some(1024) pts=Some(1024) fnv=40e5bf5f337ef8eb sync=true
 @3000000 sample track=2 dts=Some(2048) pts=Some(2048) fnv=bf49627e58bf5d29 sync=true
 @3000000 sample track=2 dts=Some(3072) pts=Some(3072) fnv=d1319ca1d8db960b sync=true
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @3000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/play-to-end RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @3000000 WakeAt(Instant(13000000000))
@@ -89,6 +91,7 @@
 @3000000 sample track=2 dts=Some(1024) pts=Some(1024) fnv=40e5bf5f337ef8eb sync=true
 @3000000 sample track=2 dts=Some(2048) pts=Some(2048) fnv=bf49627e58bf5d29 sync=true
 @3000000 sample track=2 dts=Some(3072) pts=Some(3072) fnv=d1319ca1d8db960b sync=true
+@3000000 event ConnectionLost { cause: Ended }
 @3000000 event Status(Reconnecting { attempt: 0 })
 @3000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/play-to-end RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @3000000 WakeAt(Instant(13000000000))
@@ -120,6 +123,7 @@
 @1200000 sample track=1 dts=Some(-7200) pts=Some(0) fnv=fb83ae6f15b8a146 sync=false
 @1200000 sample track=2 dts=Some(0) pts=Some(0) fnv=851b5cc2d285bd63 sync=true
 @1200000 sample track=2 dts=Some(1024) pts=Some(1024) fnv=40e5bf5f337ef8eb sync=true
+@1200000 event ConnectionLost { cause: Ended }
 @1200000 event Status(Reconnecting { attempt: 0 })
 @1200000 send ConnId(2) DESCRIBE rtsp://cam.test/live/hangup RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @1200000 WakeAt(Instant(86401200000000))
@@ -202,6 +206,7 @@
 @0 event Status(Establishing)
 @15000000 Close { conn: ConnId(1) }
 @15000000 WakeAt(Instant(17000000000))
+@15000000 event ConnectionLost { cause: NoMedia }
 @15000000 event Status(Reconnecting { attempt: 1 })
 @18000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @18000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/silent RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -215,6 +220,7 @@
 @0 WakeAt(Instant(86400000000000))
 @0 event Status(Establishing)
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @3000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @3000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/hangup-before-answer RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -233,12 +239,14 @@
 @0 WakeAt(Instant(86400000000000))
 @0 event Status(Establishing)
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @12000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @12000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/backoff RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @12000000 WakeAt(Instant(86412000000000))
 @12000000 event Status(Establishing)
 @12000000 WakeAt(Instant(15485855381))
+@12000000 event ConnectionLost { cause: NoMedia }
 @12000000 event Status(Reconnecting { attempt: 2 })
 @24000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @24000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/backoff RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -295,6 +303,7 @@
 @0 event Status(Establishing)
 @0 Close { conn: ConnId(1) }
 @0 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 0 })
 @0 send ConnId(2) DESCRIBE rtsp://cam.test/live/probe-hangup RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(86400000000000))
@@ -374,6 +383,7 @@
 @10000000 Close { conn: ConnId(1) }
 @10000000 WakeAt(Instant(12000000000))
 @10000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 1 })
 @13000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @13000000 send ConnId(2) OPTIONS rtsp://cam.test/live/silent2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -382,6 +392,7 @@
 @20000000 Close { conn: ConnId(2) }
 @20000000 WakeAt(Instant(23485855381))
 @20000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 2 })
 @30000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @30000000 send ConnId(3) OPTIONS rtsp://cam.test/live/silent2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -396,6 +407,7 @@
 @0 event Status(Establishing)
 @0 Close { conn: ConnId(1) }
 @0 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(Closed) }"
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @3000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @3000000 send ConnId(2) OPTIONS rtsp://cam.test/live/hangup2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -438,6 +450,7 @@
 @10000000 Close { conn: ConnId(1) }
 @10000000 WakeAt(Instant(12000000000))
 @10000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 1 })
 ## end
 
@@ -483,6 +496,7 @@
 @2000000 send ConnId(2) len=67 head=[02, 00, 00, 00, 00, 00, 0a, 04, 00, 00, 00, 00, 00, 03, 00, 00]
 @2000000 sample track=1 dts=Some(120) pts=Some(120) fnv=a765b5f9845b2153 sync=false
 @2000000 sample track=2 dts=Some(127) pts=Some(127) fnv=d1319ca1d8db960b sync=true
+@2000000 event ConnectionLost { cause: Ended }
 @2000000 event Status(Reconnecting { attempt: 0 })
 @2000000 event Discontinuity
 @2000000 event Status(Establishing)
@@ -508,7 +522,9 @@
 @5000000 WakeAt(Instant(20000000000))
 @5000000 WakeAt(Instant(8868230000))
 @5000000 WakeAt(Instant(8868229628))
+@5000000 event ConnectionLost { cause: Transport }
 @5000000 event Status(Reconnecting { attempt: 1 })
+@5000000 event ConnectionLost { cause: Transport }
 @5000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "origin.test", port: 1935, tls: false, identity: None }
 @10000000 WakeAt(Instant(25000000000))
@@ -521,6 +537,7 @@
 @25000000 Close { conn: ConnId(3) }
 @25000000 WakeAt(Instant(31701523000))
 @25000000 WakeAt(Instant(31701522112))
+@25000000 event ConnectionLost { cause: NoMedia }
 @25000000 event Status(Reconnecting { attempt: 3 })
 ## end
 
@@ -535,6 +552,7 @@
 @1000001 Close { conn: ConnId(1) }
 @1000001 WakeAt(Instant(3000000000))
 @1000001 WakeAt(Instant(3000000000))
+@1000001 event ConnectionLost { cause: Transport }
 @1000001 event Status(Reconnecting { attempt: 1 })
 @10000000 TcpConnect { conn: ConnId(2), host: "origin.test", port: 1935, tls: false, identity: None }
 @10000000 WakeAt(Instant(25000000000))
@@ -584,12 +602,14 @@
 @30000000 event Status(Live)
 @30000000 sample track=1 dts=Some(120) pts=Some(120) fnv=a765b5f9845b2153 sync=false
 @30000000 sample track=2 dts=Some(127) pts=Some(127) fnv=d1319ca1d8db960b sync=true
+@30000000 event ConnectionLost { cause: Stalled }
 @30000000 event Status(Reconnecting { attempt: 0 })
 @30000000 event Discontinuity
 @30000000 event Status(Establishing)
 @60000000 Close { conn: ConnId(2) }
 @60000000 WakeAt(Instant(62000000000))
 @60000000 WakeAt(Instant(62000000000))
+@60000000 event ConnectionLost { cause: NoMedia }
 @60000000 event Status(Reconnecting { attempt: 1 })
 ## end
 
@@ -608,6 +628,7 @@
 @0 tracks ids=[1]
 @0 event Status(Live)
 @0 sample track=1 dts=Some(0) pts=Some(80) fnv=bbc41f73e561020c sync=true
+@0 event ConnectionLost { cause: Transport }
 @0 event Status(Reconnecting { attempt: 0 })
 @1000000 TcpConnect { conn: ConnId(2), host: "origin.test", port: 1935, tls: false, identity: None }
 @1000000 WakeAt(Instant(16000000000))
@@ -634,6 +655,7 @@
 @0 tracks ids=[1]
 @0 event Status(Live)
 @0 sample track=1 dts=Some(0) pts=Some(80) fnv=bbc41f73e561020c sync=true
+@0 event ConnectionLost { cause: Transport }
 @0 event Status(Reconnecting { attempt: 0 })
 @1000001 TcpConnect { conn: ConnId(2), host: "origin.test", port: 1935, tls: false, identity: None }
 @1000001 WakeAt(Instant(16000001000))
@@ -652,6 +674,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -659,6 +682,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -666,6 +690,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -673,6 +698,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -683,6 +709,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -690,6 +717,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -697,6 +725,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -704,6 +733,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -724,6 +754,7 @@
 @0 Close { conn: ConnId(1) }
 @0 WakeAt(Instant(2000000000))
 @0 event Status(NotFound)
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -732,6 +763,7 @@
 @2000000 Close { conn: ConnId(2) }
 @2000000 WakeAt(Instant(5485855381))
 @2000000 event Status(NotFound)
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -740,6 +772,7 @@
 @10000000 Close { conn: ConnId(3) }
 @10000000 WakeAt(Instant(17794240554))
 @10000000 event Status(NotFound)
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -748,6 +781,7 @@
 @20000000 Close { conn: ConnId(4) }
 @20000000 WakeAt(Instant(29829446375))
 @20000000 event Status(NotFound)
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -778,6 +812,7 @@
 @0 event Status(Establishing)
 @0 Close { conn: ConnId(6) }
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(7), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(7) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -805,6 +840,7 @@
 @2000000 event Status(Establishing)
 @2000000 Close { conn: ConnId(12) }
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(13), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(13) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -832,6 +868,7 @@
 @10000000 event Status(Establishing)
 @10000000 Close { conn: ConnId(18) }
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(19), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(19) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -859,6 +896,7 @@
 @20000000 event Status(Establishing)
 @20000000 Close { conn: ConnId(24) }
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -868,24 +906,28 @@
 @0 WakeAt(Instant(86400000000000))
 @0 event Status(Establishing)
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(86402000000000))
 @2000000 event Status(Establishing)
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(86410000000000))
 @10000000 event Status(Establishing)
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(86420000000000))
 @20000000 event Status(Establishing)
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -898,6 +940,7 @@
 @0 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(30000000000))
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -907,6 +950,7 @@
 @2000000 send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(32000000000))
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -916,6 +960,7 @@
 @10000000 send ConnId(3) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(40000000000))
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -925,6 +970,7 @@
 @20000000 send ConnId(4) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(50000000000))
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -939,6 +985,7 @@
 @0 send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
 @0 tracks ids=[1, 2]
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -950,6 +997,7 @@
 @2000000 send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
 @2000000 tracks ids=[1, 2]
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -961,6 +1009,7 @@
 @10000000 send ConnId(3) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
 @10000000 tracks ids=[1, 2]
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -972,6 +1021,7 @@
 @20000000 send ConnId(4) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
 @20000000 tracks ids=[1, 2]
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -982,6 +1032,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -989,6 +1040,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -996,6 +1048,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1003,6 +1056,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1013,6 +1067,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1020,6 +1075,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1027,6 +1083,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1034,6 +1091,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1044,6 +1102,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1051,6 +1110,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1058,6 +1118,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1065,6 +1126,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1077,6 +1139,7 @@
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 Close { conn: ConnId(1) }
 @0 event Status(NotFound)
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1086,6 +1149,7 @@
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @2000000 Close { conn: ConnId(2) }
 @2000000 event Status(NotFound)
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1095,6 +1159,7 @@
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @10000000 Close { conn: ConnId(3) }
 @10000000 event Status(NotFound)
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1104,6 +1169,7 @@
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @20000000 Close { conn: ConnId(4) }
 @20000000 event Status(NotFound)
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1141,6 +1207,7 @@
 @0 event Status(Establishing)
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @0 Close { conn: ConnId(6) }
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(7), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(7) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1175,6 +1242,7 @@
 @2000000 event Status(Establishing)
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @2000000 Close { conn: ConnId(12) }
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(13), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(13) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1209,6 +1277,7 @@
 @10000000 event Status(Establishing)
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @10000000 Close { conn: ConnId(18) }
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(19), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(19) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1243,6 +1312,7 @@
 @20000000 event Status(Establishing)
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @20000000 Close { conn: ConnId(24) }
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1254,6 +1324,7 @@
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1262,6 +1333,7 @@
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @2000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1270,6 +1342,7 @@
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @10000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1278,6 +1351,7 @@
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @20000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1292,6 +1366,7 @@
 @0 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @0 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1303,6 +1378,7 @@
 @2000000 send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @2000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1314,6 +1390,7 @@
 @10000000 send ConnId(3) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @10000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1325,6 +1402,7 @@
 @20000000 send ConnId(4) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @20000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1342,6 +1420,7 @@
 @0 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @0 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @0 tracks ids=[1, 2]
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1356,6 +1435,7 @@
 @2000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @2000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @2000000 tracks ids=[1, 2]
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1370,6 +1450,7 @@
 @10000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @10000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @10000000 tracks ids=[1, 2]
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1384,6 +1465,7 @@
 @20000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @20000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @20000000 tracks ids=[1, 2]
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1394,6 +1476,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1401,6 +1484,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1408,6 +1492,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1415,6 +1500,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1425,6 +1511,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1432,6 +1519,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1439,6 +1527,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1446,6 +1535,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1466,6 +1556,7 @@
 @0 Close { conn: ConnId(1) }
 @0 WakeAt(Instant(2000000000))
 @0 event Status(NotFound)
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1474,6 +1565,7 @@
 @2000000 Close { conn: ConnId(2) }
 @2000000 WakeAt(Instant(5485855381))
 @2000000 event Status(NotFound)
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1482,6 +1574,7 @@
 @10000000 Close { conn: ConnId(3) }
 @10000000 WakeAt(Instant(17794240554))
 @10000000 event Status(NotFound)
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1490,6 +1583,7 @@
 @20000000 Close { conn: ConnId(4) }
 @20000000 WakeAt(Instant(29829446375))
 @20000000 event Status(NotFound)
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1520,6 +1614,7 @@
 @0 event Status(Establishing)
 @0 Close { conn: ConnId(6) }
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(7), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(7) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1547,6 +1642,7 @@
 @2000000 event Status(Establishing)
 @2000000 Close { conn: ConnId(12) }
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(13), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(13) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1574,6 +1670,7 @@
 @10000000 event Status(Establishing)
 @10000000 Close { conn: ConnId(18) }
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(19), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(19) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1601,6 +1698,7 @@
 @20000000 event Status(Establishing)
 @20000000 Close { conn: ConnId(24) }
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1610,24 +1708,28 @@
 @0 WakeAt(Instant(86400000000000))
 @0 event Status(Establishing)
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(86402000000000))
 @2000000 event Status(Establishing)
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(86410000000000))
 @10000000 event Status(Establishing)
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(86420000000000))
 @20000000 event Status(Establishing)
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1640,6 +1742,7 @@
 @0 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(30000000000))
 @0 WakeAt(Instant(2000000000))
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1649,6 +1752,7 @@
 @2000000 send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(32000000000))
 @2000000 WakeAt(Instant(5485855381))
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1658,6 +1762,7 @@
 @10000000 send ConnId(3) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(40000000000))
 @10000000 WakeAt(Instant(17794240554))
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1667,6 +1772,7 @@
 @20000000 send ConnId(4) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(50000000000))
 @20000000 WakeAt(Instant(29829446375))
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1681,6 +1787,7 @@
 @0 send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
 @0 tracks ids=[1, 2]
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1692,6 +1799,7 @@
 @2000000 send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 WakeAt(Instant(5485855381))
 @2000000 tracks ids=[1, 2]
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1703,6 +1811,7 @@
 @10000000 send ConnId(3) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 WakeAt(Instant(17794240554))
 @10000000 tracks ids=[1, 2]
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1714,6 +1823,7 @@
 @20000000 send ConnId(4) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 WakeAt(Instant(29829446375))
 @20000000 tracks ids=[1, 2]
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1724,6 +1834,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1731,6 +1842,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1738,6 +1850,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1745,6 +1858,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1755,6 +1869,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1762,6 +1877,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1769,6 +1885,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1776,6 +1893,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1786,6 +1904,7 @@
 @0 event Status(Establishing)
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1793,6 +1912,7 @@
 @2000000 event Status(Establishing)
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1800,6 +1920,7 @@
 @10000000 event Status(Establishing)
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1807,6 +1928,7 @@
 @20000000 event Status(Establishing)
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1819,6 +1941,7 @@
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 Close { conn: ConnId(1) }
 @0 event Status(NotFound)
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1828,6 +1951,7 @@
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @2000000 Close { conn: ConnId(2) }
 @2000000 event Status(NotFound)
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1837,6 +1961,7 @@
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @10000000 Close { conn: ConnId(3) }
 @10000000 event Status(NotFound)
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1846,6 +1971,7 @@
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @20000000 Close { conn: ConnId(4) }
 @20000000 event Status(NotFound)
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1883,6 +2009,7 @@
 @0 event Status(Establishing)
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @0 Close { conn: ConnId(6) }
+@0 event ConnectionLost { cause: Refused }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(7), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(7) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1917,6 +2044,7 @@
 @2000000 event Status(Establishing)
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @2000000 Close { conn: ConnId(12) }
+@2000000 event ConnectionLost { cause: Refused }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(13), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(13) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1951,6 +2079,7 @@
 @10000000 event Status(Establishing)
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @10000000 Close { conn: ConnId(18) }
+@10000000 event ConnectionLost { cause: Refused }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(19), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(19) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -1985,6 +2114,7 @@
 @20000000 event Status(Establishing)
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Remembered, downgrade: false })
 @20000000 Close { conn: ConnId(24) }
+@20000000 event ConnectionLost { cause: Refused }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -1996,6 +2126,7 @@
 @0 send ConnId(1) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @0 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2004,6 +2135,7 @@
 @2000000 send ConnId(2) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @2000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2012,6 +2144,7 @@
 @10000000 send ConnId(3) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @10000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2020,6 +2153,7 @@
 @20000000 send ConnId(4) DESCRIBE rtsp://cam.test/live/close RTSP/2.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 event RtspVersion(RtspVersionChosen { version: V2, reason: Answered2, downgrade: false })
 @20000000 damage kind=InputTruncated severity=Degraded what="RTSP message"
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -2034,6 +2168,7 @@
 @0 send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @0 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2045,6 +2180,7 @@
 @2000000 send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @2000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @2000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2056,6 +2192,7 @@
 @10000000 send ConnId(3) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @10000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @10000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2067,6 +2204,7 @@
 @20000000 send ConnId(4) SETUP rtsp://cam.test/live/trackID=2 RTSP/2.0\r\nAccept-Ranges: npt\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @20000000 damage kind=MetadataSkipped severity=Informational what="Accept-Ranges"
 @20000000 damage kind=MetadataSkipped severity=Informational what="Media-Properties"
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
@@ -2084,6 +2222,7 @@
 @0 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @0 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @0 tracks ids=[1, 2]
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @2000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @2000000 send ConnId(2) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2098,6 +2237,7 @@
 @2000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @2000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @2000000 tracks ids=[1, 2]
+@2000000 event ConnectionLost { cause: NoMedia }
 @2000000 event Status(Reconnecting { attempt: 2 })
 @10000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @10000000 send ConnId(3) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2112,6 +2252,7 @@
 @10000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @10000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @10000000 tracks ids=[1, 2]
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 3 })
 @20000000 TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
 @20000000 send ConnId(4) OPTIONS rtsp://cam.test/live/close RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -2126,6 +2267,7 @@
 @20000000 damage kind=MetadataSkipped severity=Informational what="Media-Range"
 @20000000 damage kind=MetadataSkipped severity=Informational what="Seek-Style"
 @20000000 tracks ids=[1, 2]
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 4 })
 ## end
 
