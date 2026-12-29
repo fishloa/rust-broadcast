@@ -359,15 +359,15 @@ impl TsHttpPolicy {
 
     /// Body ended (T7, T8).
     pub fn on_eof(&mut self, now: Instant) {
-        self.on_eof_inner(now, false);
+        self.end_connection(now, None);
     }
 
     /// Connect/read failure (T4, T7, T8); handled exactly as a body end.
     pub fn on_failure(&mut self, now: Instant) {
-        self.on_eof_inner(now, true);
+        self.end_connection(now, Some(LossCause::Transport));
     }
 
-    fn on_eof_inner(&mut self, now: Instant, transport: bool) {
+    fn end_connection(&mut self, now: Instant, error: Option<LossCause>) {
         if matches!(self.phase, Phase::Ended) {
             return;
         }
@@ -376,34 +376,15 @@ impl TsHttpPolicy {
             self.events.push_back(Event::Ended);
             return;
         }
-        let before_media = if transport {
-            LossCause::Transport
-        } else {
-            LossCause::NoMedia
-        };
         match self.phase {
             Phase::Opening { .. } | Phase::Awaiting { .. } => {
-                self.fail_before_playing(now, before_media);
+                self.fail_before_playing(now, error.unwrap_or(LossCause::NoMedia));
             }
-            Phase::Playing => {
-                if self.finite {
-                    let cause = if transport {
-                        LossCause::Transport
-                    } else {
-                        LossCause::Truncated
-                    };
-                    self.fail_before_playing(now, cause);
-                } else {
-                    let cause = if transport {
-                        LossCause::Transport
-                    } else {
-                        LossCause::Ended
-                    };
-                    self.played_ended(now, cause);
-                }
+            Phase::Playing if self.finite => {
+                self.fail_before_playing(now, error.unwrap_or(LossCause::Truncated));
             }
-            Phase::Backoff { .. } => {}
-            Phase::Ended => {}
+            Phase::Playing => self.played_ended(now, error.unwrap_or(LossCause::Ended)),
+            Phase::Backoff { .. } | Phase::Ended => {}
         }
     }
 
