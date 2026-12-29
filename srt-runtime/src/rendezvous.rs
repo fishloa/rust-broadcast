@@ -107,7 +107,7 @@ use crate::handshake_sm::{
     self, HANDSHAKE_VERSION_5, HandshakeConfig, HandshakeOutput, NegotiatedParams, RejectionReason,
     Retransmit, RetransmitStep, WireClock,
 };
-use crate::packet::number::{SocketId, SrtTimestamp};
+use crate::packet::number::SocketId;
 use crate::packet::{
     ControlPacket, EncryptionField, ExtensionType, HandshakeExtensionFlags,
     HandshakeExtensionMessageFlags, HandshakeExtensions, HandshakePacket, HandshakeType,
@@ -415,19 +415,13 @@ impl RendezvousHandshake {
             });
         }
         let hp = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::CONNECTION_REQUEST, // Unknown yet — mirrors CallerHandshake::start's INDUCTION.
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: self.config.encryption_field,
-            extension_field: HandshakeExtensionFlags::new(0),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Wavehand,
-            srt_socket_id: self.own_socket_id,
             syn_cookie: self.own_cookie,
-            peer_ip: self.config.local_ip,
-            extensions: HandshakeExtensions(Vec::new()),
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::CONNECTION_REQUEST, // Unknown yet — mirrors CallerHandshake::start's INDUCTION.
+                HandshakeType::Wavehand,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp)?;
         self.retransmit.arm(&bytes);
@@ -888,19 +882,15 @@ impl RendezvousHandshake {
             _ => (HandshakeExtensions(Vec::new()), 0),
         };
         let hp = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::from_wire(self.peer_socket_id),
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: self.config.encryption_field,
             extension_field: HandshakeExtensionFlags::new(ext_flags),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Conclusion,
-            srt_socket_id: self.own_socket_id,
             syn_cookie: self.own_cookie,
-            peer_ip: self.config.local_ip,
             extensions,
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::from_wire(self.peer_socket_id),
+                HandshakeType::Conclusion,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp)?;
         self.retransmit.arm_fresh(&bytes);
@@ -910,19 +900,14 @@ impl RendezvousHandshake {
     /// Builds and sends an AGREEMENT: no extensions (§4.3.2.1, L2224-2230).
     fn send_agreement(&mut self) -> Result<Vec<HandshakeOutput>> {
         let hp = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::from_wire(self.peer_socket_id),
-            version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags::new(0),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Agreement,
-            srt_socket_id: self.own_socket_id,
             syn_cookie: self.own_cookie,
-            peer_ip: self.config.local_ip,
-            extensions: HandshakeExtensions(Vec::new()),
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::from_wire(self.peer_socket_id),
+                HandshakeType::Agreement,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp)?;
         self.retransmit.arm_fresh(&bytes);
@@ -1018,6 +1003,7 @@ impl RendezvousHandshake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packet::SrtTimestamp;
     use crate::packet::handshake::HS_EXT_FLAG_HSREQ;
 
     #[test]
