@@ -234,10 +234,9 @@ pub(super) struct ProgramClock {
 impl ProgramClock {
     /// Learn the audio and video tracks. One that stays keeps its place; one that comes for the
     /// only one of its kind that left goes on where that one ended. `together` names the tracks
-    /// whose first samples a segmenter puts together, which holds before the programme's first
-    /// sample only.
+    /// whose first samples a segmenter puts together, which holds while no track has a place:
+    /// before the programme's first sample, and after it had no tracks.
     pub(super) fn on_tracks(&mut self, specs: &[TrackSpec], together: &dyn Fn(TrackId) -> bool) {
-        let fresh = self.samples == 0;
         let media = |s: &&TrackSpec| s.config.is_video() || s.config.audio_sample_rate().is_some();
         let mut left = std::mem::take(&mut self.tracks);
         let mut came = Vec::new();
@@ -250,6 +249,7 @@ impl ProgramClock {
                 _ => came.push(spec),
             }
         }
+        let fresh = self.samples == 0 || (self.tracks.is_empty() && left.is_empty());
         for spec in &came {
             let is_video = spec.config.is_video();
             let alone = came

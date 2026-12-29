@@ -1449,6 +1449,8 @@ impl ProgramSegmenter {
         self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
         self.idr_hold.clear();
         self.idr_hold_bytes = 0;
+        // What the gate drops is no gap of the source.
+        self.clock.break_reported();
     }
 
     /// Start this run's media timeline where `route_handle` says `program`'s
