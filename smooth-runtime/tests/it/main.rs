@@ -10,5 +10,6 @@ mod no_clock_guard;
 mod outage_recovery;
 mod send_sync;
 mod stream_limits;
+mod tfrf_lie;
 mod tfxd_lie;
 mod url_control_chars;
