@@ -3469,7 +3469,6 @@ dependencies = [
  "rtsp-types",
  "rustls",
  "rustls-platform-verifier",
- "rustls-webpki",
  "sdp-types",
  "serde",
  "sha2 0.11.3",
@@ -3482,7 +3481,6 @@ dependencies = [
  "tokio-util",
  "url",
  "workspace-guards",
- "zeroize",
 ]
 
 [[package]]

@@ -26,8 +26,6 @@ mod session_edge_cases;
 mod support;
 #[cfg(feature = "tls")]
 mod tls_openssl_peers;
-#[cfg(feature = "tls")]
-mod tls_provider;
 mod transport_session;
 mod v1_engine;
 #[cfg(feature = "tokio")]

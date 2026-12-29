@@ -1,15 +1,12 @@
-//! Lexical tripwire: one rustls crypto provider, built in one place.
+//! Lexical tripwire: one rustls crypto provider, taken in one place.
 //!
-//! `rtsp_runtime::tls_provider::crypto_provider` is the only constructor of a `CryptoProvider`.
-//! The process-default builders (`ClientConfig::builder()`, `ServerConfig::builder()`,
-//! `WebPkiServerVerifier::builder(`, `WebPkiClientVerifier::builder(`) take the process default,
-//! which panics whenever more than one provider is linked, and rustls 0.23.49 deprecates them with
-//! `rustls::crypto::ring::default_provider`. All of it is banned in every Rust file of a crate
-//! that depends on the rustls stack, tests and examples included. A tripwire is lexical, not a
-//! proof: a call split across lines, or reached through a wrapper, can evade it.
-//!
-//! The provider's signature-algorithm table is a copy of rustls' own private one; a test compares
-//! it with the source of the rustls version in the lock, so an update that changes it fails here.
+//! `rtsp_runtime::tls_provider::crypto_provider` is the only caller of a rustls
+//! `default_provider`. The process-default builders (`ClientConfig::builder()`,
+//! `ServerConfig::builder()`, `WebPkiServerVerifier::builder(`, `WebPkiClientVerifier::builder(`)
+//! take the process default, which panics whenever more than one provider is linked, and rustls
+//! 0.23.49 deprecates them. Both are banned in every Rust file of a crate that depends on the
+//! rustls stack, tests and examples included. A tripwire is lexical, not a proof: a call split
+//! across lines, or reached through a wrapper, can evade it.
 
 use workspace_guards::scan::blank_comments_and_strings;
 use workspace_guards::{crate_dir, rs_files, workspace_root};
@@ -18,20 +15,16 @@ pub struct Crate {
     pub name: &'static str,
 }
 
-const BANNED: [&str; 6] = [
+const BANNED: [&str; 4] = [
     "ClientConfig::builder()",
     "ServerConfig::builder()",
     "WebPkiServerVerifier::builder(",
     "WebPkiClientVerifier::builder(",
-    "ring::default_provider",
-    "aws_lc_rs::default_provider",
 ];
 
+const HOME_ONLY: [&str; 2] = ["ring::default_provider", "aws_lc_rs::default_provider"];
+
 const PROVIDER_HOME: &str = "rtsp-runtime/src/tls_provider.rs";
-
-const PROVIDER_LITERAL: &str = "CryptoProvider {";
-
-const SIG_ALGS_ITEM: &str = "static SUPPORTED_SIG_ALGS";
 
 const RUSTLS_STACK: [&str; 4] = ["rustls", "tokio-rustls", "hyper-rustls", "reqwest"];
 
@@ -62,61 +55,17 @@ fn problems_in(files: &[(String, String)]) -> Vec<String> {
                     no + 1
                 ));
             }
-            if line.contains(PROVIDER_LITERAL) && path != PROVIDER_HOME {
-                hits.push(format!(
-                    "{path}:{}: a `CryptoProvider` is built only in {PROVIDER_HOME}",
-                    no + 1
-                ));
+            if let Some(call) = HOME_ONLY.iter().find(|b| line.contains(*b)) {
+                if path != PROVIDER_HOME {
+                    hits.push(format!(
+                        "{path}:{}: `{call}` is taken only in {PROVIDER_HOME}",
+                        no + 1
+                    ));
+                }
             }
         }
     }
     hits
-}
-
-fn sig_algs_item(text: &str) -> String {
-    let code = blank_comments_and_strings(text);
-    let from = code.find(SIG_ALGS_ITEM).expect("a SUPPORTED_SIG_ALGS item");
-    let item = &code[from..];
-    let to = item.find("\n};").expect("the end of the item");
-    item[..to].split_whitespace().collect()
-}
-
-fn rustls_source_dir() -> std::path::PathBuf {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let out = std::process::Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-        .arg("--manifest-path")
-        .arg(workspace_root().join("Cargo.toml"))
-        .output()
-        .expect("run cargo metadata");
-    assert!(
-        out.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata");
-    let manifest = meta["packages"]
-        .as_array()
-        .expect("packages")
-        .iter()
-        .filter(|p| {
-            p["name"] == "rustls"
-                && p["version"]
-                    .as_str()
-                    .is_some_and(|v| v.starts_with("0.23."))
-        })
-        .max_by_key(|p| {
-            p["version"]
-                .as_str()
-                .and_then(|v| v.rsplit('.').next())
-                .and_then(|patch| patch.parse::<u32>().ok())
-        })
-        .and_then(|p| p["manifest_path"].as_str())
-        .expect("a rustls 0.23 package in the lock");
-    std::path::Path::new(manifest)
-        .parent()
-        .expect("manifest dir")
-        .to_path_buf()
 }
 
 /// The dependency key a manifest line declares (`rustls = ...`, or the
@@ -160,19 +109,6 @@ fn no_deprecated_provider_call_and_one_provider_home() {
 }
 
 #[test]
-fn signature_algorithms_match_the_rustls_ring_provider() {
-    let rustls = std::fs::read_to_string(rustls_source_dir().join("src/crypto/ring/mod.rs"))
-        .expect("the rustls ring provider source");
-    let ours =
-        std::fs::read_to_string(workspace_root().join(PROVIDER_HOME)).expect("the provider home");
-    assert_eq!(
-        sig_algs_item(&ours),
-        sig_algs_item(&rustls),
-        "rustls changed its signature algorithms: update {PROVIDER_HOME}"
-    );
-}
-
-#[test]
 fn table_names_are_workspace_members() {
     let names: Vec<&str> = crate::tls_provider_data::TABLE
         .iter()
@@ -209,7 +145,7 @@ fn table_covers_every_rustls_dependent() {
 fn detector_flags_deprecated_calls_in_any_file_and_allows_an_explicit_provider() {
     let files = vec![(
         "tests/a.rs".to_string(),
-        "fn a() {\n    let c = rustls::ClientConfig::builder().with_no_client_auth();\n    let s = rustls::ServerConfig::builder_with_provider(p()).with_no_client_auth();\n    let t = rustls::ServerConfig::builder();\n    let p = rustls::crypto::ring::default_provider();\n    let v = WebPkiClientVerifier::builder(roots);\n}\n"
+        "fn a() {\n    let c = rustls::ClientConfig::builder().with_no_client_auth();\n    let s = rustls::ServerConfig::builder_with_provider(p()).with_no_client_auth();\n    let t = rustls::ServerConfig::builder();\n    let v = WebPkiClientVerifier::builder(roots);\n}\n"
             .to_string(),
     )];
     let hits = problems_in(&files).join("\n");
@@ -217,12 +153,11 @@ fn detector_flags_deprecated_calls_in_any_file_and_allows_an_explicit_provider()
     assert!(!hits.contains("tests/a.rs:3"), "{hits}");
     assert!(hits.contains("tests/a.rs:4"), "{hits}");
     assert!(hits.contains("tests/a.rs:5"), "{hits}");
-    assert!(hits.contains("tests/a.rs:6"), "{hits}");
 }
 
 #[test]
-fn detector_allows_a_provider_literal_only_in_its_home() {
-    let literal = "fn p() { CryptoProvider { cipher_suites: v() } }\n".to_string();
+fn detector_allows_the_default_provider_only_in_its_home() {
+    let literal = "fn p() { rustls::crypto::ring::default_provider() }\n".to_string();
     let elsewhere = vec![("multimux/src/a.rs".to_string(), literal.clone())];
     assert!(
         problems_in(&elsewhere)
@@ -231,15 +166,6 @@ fn detector_allows_a_provider_literal_only_in_its_home() {
     );
     let home = vec![(PROVIDER_HOME.to_string(), literal)];
     assert!(problems_in(&home).is_empty());
-}
-
-#[test]
-fn sig_algs_item_ignores_whitespace_and_comments_and_sees_a_changed_entry() {
-    let a = "static SUPPORTED_SIG_ALGS: T = T {\n    all: &[x::A, // note\n        x::B]\n};\n";
-    let b = "static SUPPORTED_SIG_ALGS: T = T {\n all: &[x::A, x::B] \n};\n";
-    let c = "static SUPPORTED_SIG_ALGS: T = T {\n all: &[x::A, x::C] \n};\n";
-    assert_eq!(sig_algs_item(a), sig_algs_item(b));
-    assert_ne!(sig_algs_item(b), sig_algs_item(c));
 }
 
 #[test]
