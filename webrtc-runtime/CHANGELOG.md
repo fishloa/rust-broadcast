@@ -5,6 +5,11 @@ All notable changes to this crate will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `session_driver` (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket — resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle/silence bounds, and the session ends (DTLS close from the peer, refused certificate curve, fatal timer, a stray datagram skipped before and after the handshake, cancellation by one future). The protocol is a `SessionHandler` (one trait, default no-op methods); `DatagramIo` is the socket seam (a datagram flood in tests). WHIP ingest and WHEP egress both run it.
+- `session_driver::EndReason::UnsupportedCertificateCurve` (the curve's name) and `plan_restart`.
+- `offer::ParsedOffer` now carries `ssrcs`, `clock_rate` and `pli_negotiated` (read from `a=ssrc`, `a=rtpmap` and `a=rtcp-fb`, reusing `sdp::offer_allows_pli`).
+- `whip::content_type_is` (and `whep::`): the runtime's `Content-Type` essence check, public for the hosts that gate `PATCH`.
+
 - `MediaTransport::queue_rtcp`: encrypts a compound RTCP packet for the selected remote address and queues it for `poll_transmit`, which sends it ahead of anything ICE or DTLS queued; `false` and nothing queued before the handshake or a selected pair. The WHIP ingest sends its keyframe requests (Picture Loss Indications) through it.
 - `sdp::offer_allows_pli`: whether an offer's `a=rtcp-fb` lines offer the Picture Loss Indication (`nack pli`) for the chosen payload type, or the wildcard `*` (RFC 4585 §4.2).
 - `whip::check_offer_content_type` (and `whep::`) and `Session::on_post_with_headers`: a `POST` that states a content type other than `application/sdp` is refused with `Error::UnsupportedMediaType`, as RFC 9725 §4.2 demands. Parameters (`charset`) and letter case do not matter, and a missing header or `text/plain`, which `fetch` puts on a string body by itself, counts as not stated. `on_post` is as before (#5286).

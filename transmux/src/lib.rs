@@ -403,6 +403,10 @@ pub use rtp::{
 };
 #[cfg(all(feature = "std", feature = "rtp"))]
 pub use rtp::{Mp2tRtpRow, Mp2tTransmissionClock};
+#[cfg(all(feature = "std", feature = "rtp"))]
+pub use rtp::{
+    NotTsAligned, RTCP_SENDER_REPORT_INTERVAL, TsRtpPacket, TsRtpSender, TsRtpSenderConfig,
+};
 #[cfg(feature = "rtp")]
 pub use rtp::{
     RtpPacket, RtpPacketiserStage, depacketise_klv, packetise_klv, packetise_video_sample,
@@ -413,7 +417,7 @@ pub use rtp_align::{AlignOut, AvSync, SR_SWITCH_TOLERANCE_US, TrackAligner};
 pub use rtp_sdp::{
     MediaSections, NotServed, SdpTrack, ServedSection, SkippedSection, UnsupportedRtpMode,
     attribute_of_payload, first_encoding_name, is_played_encoding, media_sections,
-    rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
+    pending_avc_config, rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
 };
 pub use rtp_sdp::{
     aac_config_from_asc_bytes, aac_config_from_asc_hex, aac_config_from_fmtp, avc_config_from_fmtp,
