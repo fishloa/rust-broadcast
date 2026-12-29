@@ -1113,12 +1113,15 @@ pause. A real-time source never reaches the cap in normal operation.
 
 ## BC-4b RTSP 2.0 (#5136)
 
-`Config::rtsp_version` is `Rtsp1Only` unless the caller says otherwise, and with it the
-bytes sent are those of RTSP 1.0 (`tests/it/rtsp_wire_transcript.rs` compares them with a transcript
-recorded from the earlier release). RTSP 2.0 needs no cargo feature: `rtsp-runtime`'s `rtsp2` is always built.
+`Config::for_profile` sets `Config::rtsp_version` to `Rtsp2Preferred(Rtsp2Settings::preset(profile))`, so
+the session asks the server and plays 2.0 or 1.0; `Config::new` sets `Rtsp1Only`, and with it the bytes
+sent are those of RTSP 1.0 (`tests/it/rtsp_wire_transcript.rs` compares them with a transcript recorded from
+the earlier release). RTSP 2.0 needs no cargo feature: `broadcast-client` always builds `rtsp-runtime`'s
+`rtsp2`, which is also `rtsp-runtime`'s default feature (`--no-default-features` there builds 1.0 only).
 
 - **Wire states.** `Wire::{V1, Probing(Probe), V2(Engine)}` per connection. The probe
-  is the `Awaiting(Describe)` phase, bounded by `ts_http.start_timeout` (no new number).
+  is the `Awaiting(Describe)` phase, bounded by `Rtsp2Settings::probe_timeout` (2 s in every profile, never
+  longer than `ts_http.start_timeout`): an answer later than that only means the pull plays in 1.0.
 - **Version policy.** Table, downgrade warning and the re-probe rule are in the module docs of `rtsp_version`. Credentials are
   held until the version is known; `v2::Client` answers Digest itself and refuses Basic on a plain connection (reported,
   not sent).
@@ -1142,7 +1145,11 @@ recorded from the earlier release). RTSP 2.0 needs no cargo feature: `rtsp-runti
   (`RtspNotice::Redirect`, userinfo removed) and ends the pull with `ErrorKind::RtspRedirected` once it is due or the
   connection ends, whichever is first; a server
   `TEARDOWN` is reported and reconnects.
-- **Not done.** UDP transport (the 1.0 source has none), session resumption on reconnect, pipelined startup, multimux
-  support: `multimux` builds its configuration with `Config::new`, so it plays 1.0 as before; to offer the policy it would need
-  a field in its RTSP input configuration, passed to `Config::with_rtsp_version`, and its own reading of `Event::RtspVersion`
-  and `Event::RtspNotice` for metrics.
+- **`NoAnswer` remembered once it plays.** A 1.0 connection that followed a probe nobody answered makes its server a 1.0
+  server for the session once the connection has produced a sample: every reconnect then sends 1.0 and reports
+  `RtspVersionReason::Remembered`. A server that closes on a 2.0 request (mediamtx) costs one probe and one more
+  connection once, a silent one one `probe_timeout` once; a connection that fails before a sample forgets it, as before.
+- **multimux.** The `rtsp_version` input key (`auto`, `1.0`, `2.0`) sets the policy (`auto` is `Rtsp2Preferred` with the
+  server profile's preset); the host logs each choice at info and reports it in the route status (`rtsp_version`).
+- **Not done.** UDP transport (the 1.0 source has none), session resumption on reconnect, pipelined startup, metrics
+  for `RtspNotice`.

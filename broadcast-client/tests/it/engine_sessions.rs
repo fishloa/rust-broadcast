@@ -45,7 +45,7 @@ fn settings() -> Rtsp2Settings {
 }
 
 fn v1() -> Config {
-    quiet_config()
+    quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp1Only)
 }
 fn preferred() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings()))

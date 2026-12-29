@@ -202,8 +202,10 @@ defines as "use 1.0".
   `Event::RtspVersion` with the reason, `Rtsp2Only` turns them into `ErrorKind::RtspVersionUnavailable` (fatal for an
   answer, retried by the reconnect rules for `NoAnswer`).
 - **Memory.** What a server answered is kept for that server (scheme, host, port), until a connection to it fails before
-  a sample. `NoAnswer` is not kept, since silence proves nothing: the next reconnect probes again, at the price of one more
-  connection for each reconnect to a server such as mediamtx. The written rule is in `broadcast_client::rtsp_version`.
+  a sample. `NoAnswer` is not kept by the probe itself, since silence proves nothing; the client keeps the server as 1.0
+  once the 1.0 connection that followed has produced a sample, so a server such as mediamtx costs one probe and one more
+  connection once rather than at each reconnect. The probe waits `Rtsp2Settings::probe_timeout` (2 s, at most
+  `start_timeout`). The written rule is in `broadcast_client::rtsp_version`.
 - **Reuse.** One engine per connection, sequential startup. Track selection, SETUP channels, the depacketiser, the
   aligner and the timers are the 1.0 source's; only the requests and the reading of answers differ. RTP-Info is matched
   by the resolved stream URI. REDIRECT is never followed, it ends the pull with `ErrorKind::RtspRedirected`.
