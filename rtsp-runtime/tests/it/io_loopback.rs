@@ -605,14 +605,10 @@ async fn answer_then_burst(listener: TcpListener) -> std::io::Result<usize> {
                 .trim()
                 .to_string();
             let response = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\r\n");
-            if let Err(error) = sock.write_all(response.as_bytes()).await {
-                return Err(error);
-            }
+            sock.write_all(response.as_bytes()).await?;
             if head.starts_with("TEARDOWN ") {
                 for _ in 0..64 {
-                    if let Err(error) = sock.write_all(&[b'a'; 4096]).await {
-                        return Err(error);
-                    }
+                    sock.write_all(&[b'a'; 4096]).await?;
                 }
                 burst_sent = true;
             }

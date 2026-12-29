@@ -1071,9 +1071,7 @@ async fn a_graceful_end_reads_the_peers_answers_and_the_peer_reads_to_eof() {
         let chunk = vec![b'a'; 64 * 1024];
         let mut sent = 0;
         while sent < ANSWERS {
-            if let Err(error) = sock.write_all(&chunk).await {
-                return Err(error);
-            }
+            sock.write_all(&chunk).await?;
             sent += chunk.len();
         }
         sock.shutdown().await.unwrap();
