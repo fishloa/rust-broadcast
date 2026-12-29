@@ -1951,7 +1951,9 @@ impl ProgramSegmenter {
     /// behind it.
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let reached = self.clock.frontier_us();
-        let placed = self.clock.before(track_id, &sample);
+        let jump = self.leads(track_id)
+            && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
+        let placed = self.clock.before(track_id, &sample, jump);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2194,8 +2196,7 @@ impl ProgramSegmenter {
                 .map(|t| t.timescale)
             && timescale.get() > 0
         {
-            let elapsed = self.now.saturating_duration_since(self.ingest_origin);
-            let now_us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+            let now_us = self.since_origin_us();
             let leads = self.leads(track_id);
             let reported = leads && std::mem::take(&mut self.reported_break);
             let re_anchor = match self.anchor {
@@ -2250,6 +2251,11 @@ impl ProgramSegmenter {
             let earliest = self.segment_earliest_pts.entry(open).or_insert(pts);
             *earliest = (*earliest).min(pts);
         }
+    }
+
+    fn since_origin_us(&self) -> u64 {
+        let elapsed = self.now.saturating_duration_since(self.ingest_origin);
+        u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
     }
 
     /// Whether `track_id` decides for the programme that the timeline jumps:
