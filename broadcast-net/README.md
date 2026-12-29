@@ -35,7 +35,7 @@ assert_eq!((reply.first, reply.last, reply.complete_length), (240, 255, Some(256
 ## What it does
 
 - Holds the policy and vocabulary that more than one runtime needs and no wire format needs: `backoff` (the one jittered retry and reconnect owner), `failures` (the one consecutive-failure counter), `timeouts`, `abr`, `net` (`UdpOptions`, `MulticastJoin`), `range`, `range_request`, `content_range`, `weighted_queue`.
-- `connection`: the engine contract (`docs/ENGINES.md`): `Connection` and `Action` name how a host drives a protocol engine over one byte-stream connection (the shape RTSP 2.0's client and RTMP's sessions implement).
+- `connection`: the engine contract (`docs/ENGINES.md`): `Connection` and `Action` name how a host drives a protocol engine over one byte-stream connection (the shape RTSP 2.0's client and RTMP's sessions implement), and `Outbox` is the queue of sends and events with the life of the connection that those engines share.
 - Behind features: `http_date`, `url_ref`, `mono_utc`, `range_conv`, and `udp_bind`, the one applier of `UdpOptions` to a real socket.
 - It moved out of `broadcast-common` so a change to a retry schedule or an HTTP helper no longer forces a major release on every parser crate.
 

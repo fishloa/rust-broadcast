@@ -67,7 +67,8 @@
 //!   `examples/byte_range.rs`.
 //! - Drive a protocol engine over one connection: [`connection::Connection`],
 //!   [`connection::Action`]; its module documentation has a small engine and
-//!   the loop that drives it.
+//!   the loop that drives it. Queue its sends and events and end it in one
+//!   order: [`connection::Outbox`].
 //! - Write the `Range: bytes=` header for a pull: [`range::range_header`];
 //!   no example yet.
 //! - Schedule jittered reconnect delays and decide when to give up:
@@ -97,7 +98,7 @@
 //! give-up verdict), [`timeouts`] (per-I/O bounds).
 //!
 //! Driving a protocol engine: [`connection`] (`Connection`, `Action`: the
-//! engine contract of `docs/ENGINES.md`).
+//! engine contract of `docs/ENGINES.md`; `Outbox`: what an engine has queued).
 //!
 //! Choosing what to fetch: [`abr`] (variant model and choice),
 //! [`weighted_queue`] (a FIFO that tracks its byte weight).

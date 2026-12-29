@@ -8,8 +8,8 @@ use broadcast_net::connection::{Action, Connection};
 use bytes::{Buf, BytesMut};
 
 use super::{
-    Bounds, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, Phase, ServerEvent, Timings,
-    arm, fits,
+    Bounds, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, ServerEvent, Timings, arm,
+    fits,
 };
 use crate::RequestBytes;
 use crate::error::Error;
@@ -91,12 +91,11 @@ impl Server {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.outbox.phase() != Phase::Idle {
+        if !self.outbox.open() {
             return Err(EngineError::NotAllowed {
                 what: "on_connected needs a connection this engine has not used",
             });
         }
-        self.outbox.set_phase(Phase::Open);
         self.handshake_due = arm(now, self.timings.handshake);
         Ok(())
     }
@@ -134,7 +133,7 @@ impl Server {
         let frame = InterleavedFrame::new(channel, bytes::Bytes::copy_from_slice(payload));
         let bytes = frame.to_bytes()?;
         fits(self.outbox.queued(), bytes.len(), self.bounds)?;
-        self.outbox.push_send(bytes);
+        self.outbox.push_send(RequestBytes::new(bytes));
         Ok(())
     }
 
@@ -207,7 +206,7 @@ impl Server {
                     let message = self.backlog.split_to(len);
                     match self.session.handle_request(&message) {
                         Ok((reply, events)) => {
-                            self.outbox.push_send(reply);
+                            self.outbox.push_send(RequestBytes::new(reply));
                             for event in events {
                                 self.outbox.push_event(ServerEvent::Session(event));
                             }
@@ -241,25 +240,20 @@ impl Connection for Server {
 
     fn on_closed(&mut self, now: Instant) {
         let _ = now;
-        match self.outbox.phase() {
-            Phase::Closed | Phase::Idle => {}
-            Phase::Open | Phase::Ended { .. } => {
-                if !self.backlog.is_empty() {
-                    let damage = Damage::new(
-                        DamageKind::InputTruncated,
-                        Severity::Degraded,
-                        "RTSP message",
-                    );
-                    self.outbox
-                        .push_event(ServerEvent::Damage(Box::new(damage)));
-                }
-                self.handshake_due = None;
-                self.idle_due = None;
-                self.session_due = None;
-                self.outbox
-                    .end_by_host(|| ServerEvent::Disconnected(Disconnect::Closed));
-            }
+        if !self.backlog.is_empty() {
+            let damage = Damage::new(
+                DamageKind::InputTruncated,
+                Severity::Degraded,
+                "RTSP message",
+            );
+            self.outbox
+                .push_event(ServerEvent::Damage(Box::new(damage)));
         }
+        self.handshake_due = None;
+        self.idle_due = None;
+        self.session_due = None;
+        self.outbox
+            .end_by_host(|| ServerEvent::Disconnected(Disconnect::Closed));
     }
 
     fn on_deadline(&mut self, now: Instant) {

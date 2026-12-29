@@ -7,8 +7,8 @@ use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 
 use super::{
-    Bounds, ClientEvent, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, Phase,
-    RequestId, Response, Timings, arm, fits,
+    Bounds, ClientEvent, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, RequestId,
+    Response, Timings, arm, fits,
 };
 use crate::RequestBytes;
 use crate::client::{ClientEvent as SessionEvent, ClientSession};
@@ -125,12 +125,11 @@ impl Client {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, _now: Instant) -> Result<(), EngineError> {
-        if self.outbox.phase() != Phase::Idle {
+        if !self.outbox.open() {
             return Err(EngineError::NotAllowed {
                 what: "on_connected needs a connection this engine has not used",
             });
         }
-        self.outbox.set_phase(Phase::Open);
         Ok(())
     }
 
@@ -291,7 +290,7 @@ impl Client {
         };
         self.next_request += 1;
         self.requests.insert(cseq, id);
-        self.outbox.push_send(bytes);
+        self.outbox.push_send(RequestBytes::new(bytes));
         self.session.mark_activity(now);
         self.arm_read(now);
         Ok(id)
@@ -300,7 +299,7 @@ impl Client {
     /// Queues one `$` frame, or refuses it over the bound.
     fn queue_frame(&mut self, bytes: Vec<u8>) -> Result<(), EngineError> {
         fits(self.outbox.queued(), bytes.len(), self.bounds)?;
-        self.outbox.push_send(bytes);
+        self.outbox.push_send(RequestBytes::new(bytes));
         Ok(())
     }
 
@@ -420,7 +419,8 @@ impl Client {
                     self.requests.insert(cseq, id);
                     retried = Some(id);
                 }
-                self.outbox.push_send(request.into_bytes());
+                self.outbox
+                    .push_send(RequestBytes::new(request.into_bytes()));
                 if let Some(id) = retried {
                     self.outbox
                         .push_event(ClientEvent::AuthRetry { request: id, cseq });
@@ -433,7 +433,7 @@ impl Client {
                 status,
                 response,
             } => {
-                self.outbox.push_send(response);
+                self.outbox.push_send(RequestBytes::new(response));
                 self.outbox
                     .push_event(ClientEvent::ServerRequest { method, status });
             }
@@ -481,12 +481,6 @@ impl Connection for Client {
 
     fn on_closed(&mut self, now: Instant) {
         let _ = now;
-        if self.outbox.phase().is_closed() {
-            return;
-        }
-        if self.outbox.phase() == Phase::Idle {
-            return;
-        }
         self.read_due = None;
         self.session_due = None;
         self.outbox
@@ -510,7 +504,7 @@ impl Connection for Client {
             Ok(Some(bytes)) => {
                 // The engine's own keep-alive: its answer is not a host event.
                 self.keepalives.insert(cseq);
-                self.outbox.push_send(bytes);
+                self.outbox.push_send(RequestBytes::new(bytes));
             }
             Ok(None) => {}
             Err(error) => self.end(Disconnect::Protocol(error)),
