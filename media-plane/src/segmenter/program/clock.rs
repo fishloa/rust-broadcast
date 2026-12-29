@@ -346,6 +346,13 @@ impl ProgramClock {
         beside.filter_map(|(_, t)| at_us(t)).max()
     }
 
+    /// How far the track furthest ahead beside `id` is behind `at`, a time of the samples of
+    /// `id` in its ticks, in microseconds.
+    pub(super) fn others_behind_us(&self, id: TrackId, at: i64) -> Option<i128> {
+        let own = self.tracks.get(&id)?;
+        Some(own.us(at.saturating_sub(own.off)) - self.beside_us(id)?)
+    }
+
     /// The track that `id` is compared with: one of the other kind, else of its own; among them
     /// the one that had a sample last.
     fn other(&self, id: TrackId) -> Option<Other> {

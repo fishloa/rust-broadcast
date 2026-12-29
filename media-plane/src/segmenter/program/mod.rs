@@ -2347,7 +2347,8 @@ impl ProgramSegmenter {
     /// ([`Self::held_over`]): the time it went on lasting is time without the
     /// track's media before this one, as after a loss. Before a sample that
     /// starts a new timeline, found or reported, it is no time of the programme's: the sample
-    /// held lasts as the source has it.
+    /// held lasts as the source has it. So it does where the other tracks stopped with it:
+    /// they are further behind the sample than the jump rule's forward slack.
     fn after_held(&mut self, waiting: &mut Waiting) {
         let Some((track_id, held)) = self
             .held_over
@@ -2355,7 +2356,12 @@ impl ProgramSegmenter {
         else {
             return;
         };
-        if waiting.jump || self.reported_break {
+        let slack = self.config.timeline_jump.map(|rule| rule.forward_slack);
+        let next = waiting.sample.timing.and_then(|t| t.dts());
+        let behind = next.and_then(|at| self.clock.others_behind_us(track_id, at));
+        let alone = matches!((slack, behind), (Some(slack), Some(behind))
+            if behind > i128::try_from(slack.as_micros()).unwrap_or(i128::MAX));
+        if waiting.jump || self.reported_break || alone {
             if let Err(e) = self.seg.leave_gap(track_id, held) {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a sample's duration");
             }
