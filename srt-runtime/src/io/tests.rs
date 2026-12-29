@@ -152,3 +152,41 @@ mod cookie_binding_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod encryption_rejection_tests {
+    use super::*;
+    use crate::packet::{
+        EncryptionField, HandshakeExtensionFlags, HandshakeExtensions, HandshakePacket,
+        HandshakeType,
+    };
+
+    #[test]
+    fn encryption_rejection_bytes_are_pinned() {
+        let request = HandshakePacket {
+            timestamp: crate::packet::SrtTimestamp::ZERO,
+            dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
+            version: 5,
+            encryption_field: EncryptionField::Aes256,
+            extension_field: HandshakeExtensionFlags::new(0),
+            initial_seq_number: 7,
+            mtu: 1500,
+            max_flow_window_size: 8192,
+            handshake_type: HandshakeType::Conclusion,
+            srt_socket_id: 0xAAAA_0001,
+            syn_cookie: 0xC0FF_EE42,
+            peer_ip: [0; 4],
+            extensions: HandshakeExtensions(Vec::new()),
+        };
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
+            .with_mtu(1400)
+            .with_max_flow_window_size(4096)
+            .with_local_ip([0, 0, 0, 9]);
+        let bytes = build_encryption_rejection(&request, 0xBBBB_0002, &config).unwrap();
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "800000000000000000000000aaaa00010000000500000000000000000000057800001000000003f3bbbb00020000000000000000000000000000000000000009"
+        );
+    }
+}
