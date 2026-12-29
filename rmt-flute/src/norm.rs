@@ -542,53 +542,19 @@ broadcast_core::spec_enum! {
     }
 }
 
-/// NORM ack_type (RFC 5740 §4.2.3, shared by NORM_CMD(ACK_REQ) and NORM_ACK).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum NormAckType {
-    /// NORM_ACK(CC) (1).
-    Cc,
-    /// NORM_ACK(FLUSH) (2).
-    Flush,
-    /// Reserved for future NORM use (3..=15).
-    Reserved(u8),
-    /// Application discretion (16..=255).
-    Application(u8),
-}
-
-impl NormAckType {
-    /// Decode an ack_type byte.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => NormAckType::Cc,
-            2 => NormAckType::Flush,
-            3..=15 => NormAckType::Reserved(v),
-            _ => NormAckType::Application(v),
-        }
-    }
-
-    /// The wire byte.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            NormAckType::Cc => 1,
-            NormAckType::Flush => 2,
-            NormAckType::Reserved(v) | NormAckType::Application(v) => v,
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            NormAckType::Cc => "NORM_ACK(CC)",
-            NormAckType::Flush => "NORM_ACK(FLUSH)",
-            NormAckType::Reserved(_) => "reserved",
-            NormAckType::Application(_) => "application",
-        }
+broadcast_core::spec_enum! {
+    /// NORM ack_type (RFC 5740 §4.2.3, shared by NORM_CMD(ACK_REQ) and NORM_ACK).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum NormAckType: u8 {
+        1 => Cc "NORM_ACK(CC)",
+        2 => Flush "NORM_ACK(FLUSH)",
+        /// Reserved for future NORM use (3..=15).
+        3..=15 => Reserved "reserved",
+        _ => Application "application" ("Application discretion (16..=255)."),
     }
 }
-
-broadcast_core::impl_spec_display!(NormAckType, Reserved, Application);
 
 /// The sub-type-specific **fixed** body of a NORM_CMD message (RFC 5740
 /// §4.2.3, Figures 10-16): the bytes between the sub-type word and the
