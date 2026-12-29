@@ -7,7 +7,7 @@
 //! connection's SSRC and RTP clock origin, its initial timestamp offset, its
 //! running sequence number, the rows of up to seven TS packets and their
 //! transmission-time stamps
-//! ([`rtp_packet::payload::mp2t::Mp2tTransmissionClock`]), the packet and
+//! ([`transmux::rtp::Mp2tTransmissionClock`]), the packet and
 //! octet counts, and when a sender report is due.
 //!
 //! Sans-IO: the pacer's release instants and the wall clock are the caller's.
