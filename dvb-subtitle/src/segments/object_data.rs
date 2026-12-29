@@ -595,9 +595,6 @@ pub struct PixelRunIter<'a> {
     reserved_runs: u32,
 }
 
-/// Bits in one byte of a code string.
-const BITS_PER_BYTE: usize = u8::BITS as usize;
-
 /// Fewest pixels an 8-bit code string's coloured run may carry (Table 26:
 /// `run_length_3-127`, "shall not have a value of less than three").
 const RUN_LENGTH_8BIT_COLOURED_MIN: u32 = 3;
@@ -620,7 +617,7 @@ impl<'a> PixelRunIter<'a> {
     pub(crate) fn frame(mut self) -> (usize, bool) {
         while self.token().is_some() {}
         (
-            self.bitpos.div_ceil(BITS_PER_BYTE).min(self.data.len()),
+            self.bitpos.div_ceil(8).min(self.data.len()),
             self.terminated,
         )
     }
@@ -639,18 +636,18 @@ impl PixelRunIter<'_> {
     /// Read `n` (<= 8) bits starting at bit offset `bp`, big-endian,
     /// zero-padded past the end of `data` (never panics/reads out of bounds).
     fn bits(&self, bp: usize, n: usize) -> u8 {
-        let byte_idx = bp / BITS_PER_BYTE;
-        let bit_idx = bp % BITS_PER_BYTE;
+        let byte_idx = bp / 8;
+        let bit_idx = bp % 8;
         if byte_idx >= self.data.len() {
             return 0;
         }
-        if bit_idx + n <= BITS_PER_BYTE {
-            (self.data[byte_idx] >> (BITS_PER_BYTE - bit_idx - n)) & ((1u16 << n) - 1) as u8
+        if bit_idx + n <= 8 {
+            (self.data[byte_idx] >> (8 - bit_idx - n)) & ((1u16 << n) - 1) as u8
         } else {
-            let first_bits = BITS_PER_BYTE - bit_idx;
+            let first_bits = 8 - bit_idx;
             let v1 = ((self.data[byte_idx] & ((1u8 << first_bits) - 1)) as u16) << (n - first_bits);
             let v2 = if byte_idx + 1 < self.data.len() {
-                (self.data[byte_idx + 1] >> (BITS_PER_BYTE - (n - first_bits))) as u16
+                (self.data[byte_idx + 1] >> (8 - (n - first_bits))) as u16
             } else {
                 0
             };
@@ -660,13 +657,13 @@ impl PixelRunIter<'_> {
 
     fn end_of_string(&mut self) -> Option<PixelRun> {
         self.done = true;
-        self.terminated = self.bitpos <= self.data.len() * BITS_PER_BYTE;
+        self.terminated = self.bitpos <= self.data.len() * 8;
         None
     }
 
     fn ran_out(&mut self) -> Option<PixelRun> {
         self.done = true;
-        self.bitpos = self.data.len() * BITS_PER_BYTE;
+        self.bitpos = self.data.len() * 8;
         None
     }
 
@@ -809,7 +806,7 @@ impl PixelRunIter<'_> {
     /// is 0 comes back as a run of 0 pixels: [`Iterator::next`] stops there,
     /// [`Self::frame`] walks on to the string's real end.
     fn next_8bit(&mut self) -> Option<PixelRun> {
-        let pos = self.bitpos / BITS_PER_BYTE;
+        let pos = self.bitpos / 8;
         let Some(&b0) = self.data.get(pos) else {
             return self.ran_out();
         };
@@ -825,7 +822,7 @@ impl PixelRunIter<'_> {
         };
         let rl = u32::from(b1 & RUN_LENGTH_7BIT_MASK);
         if (b1 >> SWITCH_SHIFT) & 1 == 0 {
-            self.bitpos += RUN_HEADER_BYTES * BITS_PER_BYTE;
+            self.bitpos += RUN_HEADER_BYTES * 8;
             if rl == 0 {
                 return self.end_of_string();
             }
@@ -837,7 +834,7 @@ impl PixelRunIter<'_> {
         let Some(&code) = self.data.get(pos + RUN_HEADER_BYTES) else {
             return self.ran_out();
         };
-        self.bitpos += COLOURED_RUN_BYTES * BITS_PER_BYTE;
+        self.bitpos += COLOURED_RUN_BYTES * 8;
         if rl < RUN_LENGTH_8BIT_COLOURED_MIN {
             self.reserved_runs += 1;
         }

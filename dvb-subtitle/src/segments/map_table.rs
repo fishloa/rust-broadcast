@@ -41,10 +41,6 @@ pub const MAP_TABLE_2_TO_8_BYTES: usize = 4;
 /// Bytes of one 4-to-8 bit map table (Table 20).
 pub const MAP_TABLE_4_TO_8_BYTES: usize = 16;
 
-/// Mask of a 4-bit entry number inside a byte.
-const NIBBLE_MASK: u8 = 0x0F;
-/// Shift placing the first of the two entry numbers in a byte.
-const HIGH_NIBBLE_SHIFT: u32 = 4;
 /// Default 2-to-4 bit map table (Table 39): `00` maps to `0000`, `01` to
 /// `0111`, `10` to `1000` and `11` to `1111`.
 const DEFAULT_2_TO_4: [u8; MAP_TABLE_2_TO_4_ENTRIES] = [0b0000, 0b0111, 0b1000, 0b1111];
@@ -58,7 +54,7 @@ const fn default_4_to_8() -> [u8; MAP_TABLE_4_TO_8_ENTRIES] {
     let mut table = [0u8; MAP_TABLE_4_TO_8_ENTRIES];
     let mut i = 0;
     while i < MAP_TABLE_4_TO_8_ENTRIES {
-        table[i] = (i as u8) << HIGH_NIBBLE_SHIFT | i as u8;
+        table[i] = (i as u8) << 4 | i as u8;
         i += 1;
     }
     table
@@ -105,8 +101,8 @@ impl MapTable2To4 {
     #[must_use]
     pub const fn to_bytes(&self) -> [u8; MAP_TABLE_2_TO_4_BYTES] {
         [
-            self.entries[0] << HIGH_NIBBLE_SHIFT | self.entries[1],
-            self.entries[2] << HIGH_NIBBLE_SHIFT | self.entries[3],
+            self.entries[0] << 4 | self.entries[1],
+            self.entries[2] << 4 | self.entries[3],
         ]
     }
 }
@@ -217,7 +213,7 @@ pub const fn reduce_8_to_2(code: u8) -> u8 {
 /// first received): `bo1..bo4 = bi1..bi4`.
 #[must_use]
 pub const fn reduce_8_to_4(code: u8) -> u8 {
-    code >> HIGH_NIBBLE_SHIFT
+    code >> 4
 }
 
 /// Parse a 2-to-4 bit map table from its 2 payload bytes (Table 20).
@@ -227,10 +223,10 @@ pub const fn reduce_8_to_4(code: u8) -> u8 {
 pub fn parse_2_to_4(bytes: &[u8]) -> Result<MapTable2To4> {
     need_in(bytes, MAP_TABLE_2_TO_4_BYTES, "2_to_4-bit_map-table")?;
     let entries = [
-        bytes[0] >> HIGH_NIBBLE_SHIFT,
-        bytes[0] & NIBBLE_MASK,
-        bytes[1] >> HIGH_NIBBLE_SHIFT,
-        bytes[1] & NIBBLE_MASK,
+        bytes[0] >> 4,
+        bytes[0] & 0x0F,
+        bytes[1] >> 4,
+        bytes[1] & 0x0F,
     ];
     Ok(MapTable2To4::from_entries(entries))
 }

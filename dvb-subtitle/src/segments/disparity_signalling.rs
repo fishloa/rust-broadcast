@@ -27,8 +27,6 @@ pub const FIXED_LEN: usize = 2;
 const UPDATE_SEQUENCE_HEADER_LEN: usize = 5;
 /// Bytes of one interval entry.
 const INTERVAL_LEN: usize = 2;
-/// Bit width of `interval_duration`.
-const INTERVAL_DURATION_BITS: u32 = 24;
 /// Offset of `interval_duration` within the update sequence.
 const INTERVAL_DURATION_OFFSET: usize = INTERVAL_DURATION_HIGH_OFFSET;
 /// Offset of `division_period_count` within the update sequence.
@@ -114,11 +112,7 @@ impl DisparityShiftUpdateSequence {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<()> {
         let body_len = self.serialized_len() - 1;
         buf[0] = broadcast_core::len::fit_u8(body_len, "disparity_shift_update_sequence_length")?;
-        broadcast_core::len::fit_bits(
-            u64::from(self.interval_duration),
-            INTERVAL_DURATION_BITS,
-            "interval_duration",
-        )?;
+        broadcast_core::len::fit_bits(u64::from(self.interval_duration), 24, "interval_duration")?;
         buf[INTERVAL_DURATION_OFFSET] =
             (self.interval_duration >> INTERVAL_DURATION_SHIFT_HIGH) as u8;
         buf[INTERVAL_DURATION_MID_OFFSET] =
