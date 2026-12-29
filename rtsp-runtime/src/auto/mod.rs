@@ -158,6 +158,8 @@ pub struct AutoClient {
     ended: bool,
     /// A `DESCRIBE` is already out on the 1.0 engine (after the probe answered in 1.0): the host does not send a second one.
     described: bool,
+    /// The clock of the last call that drove the engine: the engine still has events to hand over in later batches.
+    at: Instant,
 }
 
 /// The engine one connection runs on, with what this client keeps beside the 2.0 client.
@@ -311,6 +313,9 @@ impl KnownServers {
     }
 }
 
+/// Outs taken from the engine per turn: a read of many interleaved frames is handed over in batches this size, so its events are never all held at once.
+const DRAIN_BATCH: usize = 64;
+
 fn take_polled<E: Connection>(
     engine: &mut E,
     now: Instant,
@@ -325,7 +330,10 @@ fn take_polled<E: Connection>(
             pending.push_back(Action::Send(bytes.into()));
         }
     }
-    while let Some(event) = engine.next_event() {
+    while out.len() < DRAIN_BATCH {
+        let Some(event) = engine.next_event() else {
+            break;
+        };
         take(event, out);
     }
 }
@@ -347,6 +355,7 @@ impl AutoClient {
             leftover: None,
             ended: false,
             described: false,
+            at: now,
         };
         client.begin(now)?;
         Ok(client)
@@ -498,13 +507,14 @@ impl AutoClient {
 
     /// Drains what the engine has: sends queued, events turned into [`AutoEvent`]s, and the switch of engine when the probe answered or a 2.0 server answered in 1.0.
     fn drive(&mut self, now: Instant) {
+        self.at = now;
         while !self.ended {
             if let Some(bytes) = self.leftover.take()
                 && let Engine::V1(client) = &mut self.engine
             {
                 client.on_data(&bytes, now);
             }
-            let mut moved = self.poll_engine(now);
+            let polled = self.poll_engine(now);
             let mut out = Vec::new();
             match &mut self.engine {
                 Engine::V1(client) => {
@@ -523,13 +533,11 @@ impl AutoClient {
                     })
                 }
             }
-            if !out.is_empty() {
-                moved = true;
-            }
+            let full = out.len() >= DRAIN_BATCH;
             for o in out {
                 self.on_out(o, now);
             }
-            if !moved {
+            if full || !polled {
                 break;
             }
         }
@@ -739,11 +747,15 @@ impl Connection for AutoClient {
     }
 
     fn poll(&mut self, now: Instant) -> Option<Action<Self::Bytes>> {
+        self.at = now;
         self.poll_engine(now);
         self.pending.pop_front()
     }
 
     fn next_event(&mut self) -> Option<Self::Event> {
+        if self.events.is_empty() {
+            self.drive(self.at);
+        }
         self.events.pop_front()
     }
 
