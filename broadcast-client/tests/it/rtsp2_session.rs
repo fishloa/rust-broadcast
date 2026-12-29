@@ -568,56 +568,80 @@ fn a_1_0_connection_after_an_unanswered_probe_remembers_its_server_once_it_has_a
     host.run_for(SEC / 2);
     host.drain();
     host.run_for(SEC);
+    assert_eq!(host.peer.count("OPTIONS"), 1, "{:?}", host.peer.methods());
     assert_eq!(host.peer.count("PLAY"), 1, "{:?}", host.peer.methods());
     assert_eq!(samples(&host), 0);
-    let mut probe_connects = 0;
-    let mut last_options = host.peer.count("OPTIONS");
-    for _ in 0..10 * 30 {
-        host.run_for(SEC / 10);
-        let options = host.peer.count("OPTIONS");
-        if options > last_options {
-            probe_connects += options - last_options;
-            last_options = options;
-            assert_eq!(samples(&host), 0, "{:?}", host.peer.methods());
-            host.peer.script.insert("OPTIONS".into(), Act::Close);
-            host.peer_closes();
-            host.drain();
-            host.peer.script.clear();
-            host.run_for(10 * SEC);
-        }
-    }
-    assert!(
-        probe_connects >= 3,
-        "every connection without a sample probes again: {probe_connects}"
-    );
+    assert!(matches!(
+        versions(&host).last(),
+        Some((RtspVersion::V1, RtspVersionReason::NoAnswer(_)))
+    ));
+    host.peer_closes();
+    host.peer.script.insert("OPTIONS".into(), Act::Close);
+    host.run_for(10 * SEC);
+    assert_eq!(host.peer.count("OPTIONS"), 2, "{:?}", host.peer.methods());
+    assert_eq!(samples(&host), 0);
+    assert!(matches!(
+        versions(&host).last(),
+        Some((RtspVersion::V1, RtspVersionReason::NoAnswer(_)))
+    ));
+    host.peer_closes();
+    host.peer.script.clear();
+    host.run_for(10 * SEC);
+    assert_eq!(host.peer.count("OPTIONS"), 3, "{:?}", host.peer.methods());
     play_frames(&mut host, &fixture);
     assert!(samples(&host) > 0);
+    assert_eq!(
+        versions(&host).last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Answered2))
+    );
     let probes = host.peer.count("OPTIONS");
-    for round in 0..3 {
-        host.peer_closes();
-        let before = versions(&host).len();
-        host.run_for(10 * SEC);
-        assert_eq!(versions(&host).len(), before + 1, "round {round}");
-        assert_eq!(
-            versions(&host).last(),
-            Some(&(RtspVersion::V1, RtspVersionReason::Remembered)),
-            "round {round}"
-        );
-        assert_eq!(
-            host.peer.count("OPTIONS"),
-            probes,
-            "round {round}: the server is remembered as 1.0"
-        );
-        let descr = host
-            .peer
-            .log
+    host.peer_closes();
+    host.run_for(10 * SEC);
+    assert_eq!(
+        versions(&host).last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Remembered))
+    );
+    assert_eq!(host.peer.count("OPTIONS"), probes);
+}
+
+#[test]
+fn a_1_0_connection_that_never_reached_a_sample_does_not_confirm_its_server() {
+    let (mut host, fixture) = started(preferred());
+    host.peer.script.insert("OPTIONS".into(), Act::Close);
+    host.peer.script.insert("PLAY".into(), Act::Close);
+    host.drain();
+    host.peer.script.clear();
+    host.run_for(SEC / 2);
+    host.drain();
+    host.run_for(SEC);
+    assert_eq!(host.peer.count("PLAY"), 1, "{:?}", host.peer.methods());
+    assert_eq!(samples(&host), 0);
+    host.peer_closes();
+    host.peer.script.clear();
+    host.drain();
+    host.run_for(20 * SEC);
+    let seen = versions(&host);
+    assert!(
+        seen.last() == Some(&(RtspVersion::V2, RtspVersionReason::Answered2)),
+        "{seen:?} {:?}",
+        host.peer.methods()
+    );
+    let before = samples(&host);
+    play_frames(&mut host, &fixture);
+    assert!(samples(&host) > before);
+    host.peer_closes();
+    host.run_for(10 * SEC);
+    assert_eq!(
+        versions(&host).last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Remembered)),
+        "{:?}",
+        versions(&host)
+    );
+    assert!(
+        !versions(&host)
             .iter()
-            .rev()
-            .find(|r| r.method == "DESCRIBE")
-            .unwrap();
-        assert!(descr.head.contains("RTSP/1.0"), "round {round}");
-        let played_before = samples(&host);
-        play_frames(&mut host, &fixture);
-        assert!(samples(&host) > played_before, "round {round}");
-    }
+            .any(|(v, r)| *v == RtspVersion::V1 && matches!(r, RtspVersionReason::Remembered)),
+        "the 2.0 connection must not remember the server as 1.0: {:?}",
+        versions(&host)
+    );
 }

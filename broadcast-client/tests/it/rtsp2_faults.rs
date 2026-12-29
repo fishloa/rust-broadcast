@@ -1021,3 +1021,46 @@ fn a_response_time_that_runs_out_drops_the_connection_as_on_main() {
         player.connects
     );
 }
+
+#[test]
+fn a_redirected_1_0_connection_without_a_sample_does_not_confirm_any_server() {
+    let (sdp, frames) = fixture();
+    let origin = std::cell::Cell::new(true);
+    let mut server = |r: &Request| {
+        if origin.get() {
+            if r.is("OPTIONS") {
+                return closing(Vec::new());
+            }
+            if r.is("DESCRIBE") {
+                return status(V1, 302, r, TO_B).into();
+            }
+        }
+        if r.is("PLAY") && r.host == "b.test" {
+            return closing(Vec::new());
+        }
+        ok(if r.is_2_0() { V2 } else { V1 }, r, &sdp).into()
+    };
+    let mut player = Player::new(preferred(), URL);
+    player.run(SEC, &mut server);
+    origin.set(false);
+    player.run(60 * SEC, &mut server);
+    let before = player.samples();
+    player.play(&frames[..100], &mut server);
+    assert!(player.samples() > before, "{:?}", player.connects);
+    player.server_closes();
+    player.run(10 * SEC, &mut server);
+    let seen = versions(&player);
+    let wrong = seen.iter().enumerate().any(|(i, (v, r))| {
+        *v == RtspVersion::V1
+            && matches!(r, RtspVersionReason::Remembered)
+            && seen[..i].iter().any(|(v2, r2)| {
+                *v2 == RtspVersion::V2 && matches!(r2, RtspVersionReason::Answered2)
+            })
+    });
+    assert!(!wrong, "{seen:?}");
+    assert_eq!(
+        seen.last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Remembered)),
+        "{seen:?}"
+    );
+}

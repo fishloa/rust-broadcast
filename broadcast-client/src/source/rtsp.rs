@@ -1665,7 +1665,6 @@ impl RtspSource {
     fn emit_sample(&mut self, track: TrackId, sample: Sample, now: Instant) {
         self.announce_discontinuity();
         self.announce_tracks();
-        let confirms_v1 = self.confirms_v1();
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -1673,9 +1672,8 @@ impl RtspSource {
             self.events.push_back(Event::Status(Status::Live));
             live.seen_first_sample = true;
             self.attempt = 0;
-            live.confirms_v1 = confirms_v1;
         }
-        let confirmed = live.seen_first_sample && live.confirms_v1;
+        let confirmed = live.confirms_v1;
         live.last_sample_at = now;
         live.starved_data_fired = false;
         live.starved_nodata_fired = false;
