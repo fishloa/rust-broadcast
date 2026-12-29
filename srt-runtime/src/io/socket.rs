@@ -92,157 +92,42 @@ impl SrtSocket {
         remote_addr: A,
         config: SrtSocketConfig,
     ) -> Result<Self> {
-        let SrtSocketConfig {
-            handshake: config,
-            io,
-            damage_policy,
-            ..
-        } = config;
-        io.validate()?;
-        let max_datagram = io.max_datagram;
-        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
-        let peer = bounded(
-            io.timeouts.connect,
-            "resolve",
-            resolve_one(remote_addr, Some(local_addr)),
-        )
-        .await?;
-        let socket = Arc::new(socket);
-
-        // Both this Caller's own Socket ID and its ISN must be freshly
-        // generated per connection, not carried over from `config` (whose
-        // `initial_seq_number` a caller may leave at its `0` default) —
-        // `draft-sharabayko-srt-01` §3/§4.3.1.1 expects both random, and a
-        // fixed or predictable pair lets an off-path party that knows the
-        // 4-tuple guess a live connection's wire identifiers outright.
-        let own_socket_id = random_socket_id()?;
-        let mut config = config;
-        config.initial_seq_number = random_isn()?;
-        let mut hs =
-            CallerHandshake::new(own_socket_id, config.clone(), random_connection_nonce()?);
-
-        let epoch = Instant::now();
-        hs.set_elapsed(epoch.elapsed());
+        let mut link = HandshakeIo::open(socket, remote_addr, config, CALLER_STAGES).await?;
+        let mut hs = CallerHandshake::new(
+            link.own_socket_id,
+            link.handshake.clone(),
+            random_connection_nonce()?,
+        );
+        hs.set_elapsed(link.elapsed());
         let induction = hs.start().map_err(|e| handshake_err("caller start", e))?;
-        send_bounded(
-            &socket,
-            &induction,
-            peer,
-            io.timeouts.write,
-            "send induction",
-        )
-        .await?;
+        link.send(&induction, "send induction").await?;
 
-        // Re-send an unanswered request every `IoConfig::cadence`
-        // (each tick hands the engine its own elapsed time), and give up at
-        // `IoConfig::handshake` whatever the retry budget says.
-        let tick_period = io.cadence.handshake_retransmit;
-        let mut ticker = tokio::time::interval_at(Instant::now() + tick_period, tick_period);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let deadline = Instant::now() + io.timeouts.handshake;
-        let mut scratch = vec![0u8; max_datagram + 1];
-        // The handshake loop has no `SocketStats` yet; oversize datagrams are
-        // simply ignored (the real peer retransmits).
-        let hs_oversize = AtomicU64::new(0);
-
+        let mut peer_hs = None;
         loop {
-            enum Event {
-                Datagram(Bytes, std::net::SocketAddr),
-                Oversize,
-                Tick,
-                Deadline,
-            }
-            let event = tokio::select! {
-                r = recv_datagram(&socket, &mut scratch, max_datagram, &hs_oversize) => {
-                    match r.map_err(|e| io_err("recv hs", e))? {
-                        Some((bytes, src)) => Event::Datagram(bytes, src),
-                        None => Event::Oversize,
-                    }
+            let outputs = match link.next().await? {
+                Heard::Tick => {
+                    hs.set_elapsed(link.elapsed());
+                    hs.tick(link.tick_period)
                 }
-                _ = ticker.tick() => Event::Tick,
-                _ = tokio::time::sleep_until(deadline) => Event::Deadline,
-            };
-
-            let (outputs, received) = match event {
-                Event::Deadline => {
-                    return Err(Error::HandshakeTimedOut {
-                        stage: "caller connect",
-                    });
-                }
-                Event::Oversize => continue,
-                Event::Tick => {
-                    hs.set_elapsed(epoch.elapsed());
-                    (hs.tick(tick_period), None)
-                }
-                Event::Datagram(bytes, src) => {
-                    // A packet from anyone but the peer we're connecting to
-                    // (some unrelated traffic that happened to land on this
-                    // freshly bound port) must not fail the connect — ignore
-                    // it and keep waiting for the real peer.
-                    if src != peer {
-                        continue;
-                    }
-                    // Likewise, a packet that isn't a well-formed Handshake
-                    // control packet right now (a stray Keep-Alive, a
-                    // resent/duplicate reply, garbage) must not fail the
-                    // connect either — only a genuine handshake rejection or
-                    // timeout does that.
-                    hs.set_elapsed(epoch.elapsed());
-                    let Ok(outputs) = hs.feed_bytes(&bytes) else {
+                Heard::Datagram(bytes) => {
+                    // A stray Keep-Alive, a resent reply or garbage must not
+                    // fail the connect; only a handshake rejection or timeout does.
+                    let Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) =
+                        SrtPacket::parse(&bytes)
+                    else {
                         continue;
                     };
-                    (outputs, Some(bytes))
+                    let heard = PeerHandshake::of(&hp);
+                    hs.set_elapsed(link.elapsed());
+                    let Ok(outputs) = hs.feed(&ControlPacket::Handshake(hp)) else {
+                        continue;
+                    };
+                    peer_hs = Some(heard);
+                    outputs
                 }
             };
-
-            for outcome in outputs {
-                match outcome {
-                    HandshakeOutput::Send(bytes) => {
-                        send_bounded(&socket, &bytes, peer, io.timeouts.write, "send hs").await?;
-                    }
-                    HandshakeOutput::Connected(params) => {
-                        // `Connected` only ever comes out of `feed_bytes`, so
-                        // the datagram that completed the handshake is still
-                        // in `buf`. The peer's ISN (seeds ARQ/TSBPD sequence
-                        // tracking) and handshake timestamp (seeds the TSBPD
-                        // time base, rule 12) are carried in those bytes; the
-                        // peer's SRT Socket ID (the wire `dest_socket_id`
-                        // for every outgoing packet) is the negotiated
-                        // `params.peer_socket_id` — the two ids are unrelated
-                        // values (§3).
-                        //
-                        // `peer_handshake` errors (rather than defaulting to
-                        // 0) if the very bytes that just drove the handshake
-                        // state machine to `Connected` fail to re-parse as a
-                        // Handshake control packet — an internal
-                        // inconsistency. A silent `0` fallback would be
-                        // indistinguishable from a genuine ISN of 0 and would
-                        // seed ARQ/TSBPD sequence tracking wrong for the life
-                        // of the connection.
-                        let received = received.ok_or(Error::InvalidField(InvalidField::new(
-                            "handshake",
-                            "Connected without a received datagram",
-                        )))?;
-                        let peer_hs = peer_handshake(&received)?;
-                        return Self::established(
-                            socket,
-                            peer,
-                            config.initial_seq_number,
-                            &params,
-                            peer_hs,
-                            epoch,
-                            max_datagram,
-                            &io,
-                            damage_policy,
-                        );
-                    }
-                    HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
-                    HandshakeOutput::TimedOut => {
-                        return Err(Error::HandshakeTimedOut {
-                            stage: "caller retransmit budget",
-                        });
-                    }
-                }
+            if let Some(params) = link.act(outputs).await? {
+                return link.into_socket(&params, peer_hs);
             }
         }
     }
@@ -339,153 +224,63 @@ impl SrtSocket {
         remote_addr: A,
         config: SrtSocketConfig,
     ) -> Result<Self> {
-        let SrtSocketConfig {
-            handshake: config,
-            io,
-            damage_policy,
-            ..
-        } = config;
-        io.validate()?;
-        let max_datagram = io.max_datagram;
-        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
-        let peer = bounded(
-            io.timeouts.connect,
-            "resolve",
-            resolve_one(remote_addr, Some(local_addr)),
-        )
-        .await?;
-        let socket = Arc::new(socket);
+        let mut link = HandshakeIo::open(socket, remote_addr, config, RENDEZVOUS_STAGES).await?;
 
-        // Fresh per-connection Socket ID, ISN and cookie (a zero cookie is
-        // never drawn: it is the "no cookie yet" value on the wire).
-        let own_socket_id = random_socket_id()?;
-        let mut config = config;
-        config.initial_seq_number = random_isn()?;
+        // A zero cookie is never drawn: it is the "no cookie yet" value on the wire.
         let mut own_cookie = random_u32()?;
         while own_cookie == 0 {
             own_cookie = random_u32()?;
         }
         let mut hs = crate::rendezvous::RendezvousHandshake::new(
-            own_socket_id,
+            link.own_socket_id,
             own_cookie,
-            config.clone(),
+            link.handshake.clone(),
             random_connection_nonce()?,
         );
-        let epoch = Instant::now();
-        hs.set_elapsed(epoch.elapsed());
+        hs.set_elapsed(link.elapsed());
         let first = hs
             .start()
             .map_err(|e| handshake_err("rendezvous start", e))?;
-        send_bounded(&socket, &first, peer, io.timeouts.write, "send waveahand").await?;
+        link.send(&first, "send waveahand").await?;
 
-        let tick_period = io.cadence.handshake_retransmit;
-        let mut ticker = tokio::time::interval_at(Instant::now() + tick_period, tick_period);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let deadline = Instant::now() + io.timeouts.handshake;
-        let mut scratch = vec![0u8; max_datagram + 1];
-        let hs_oversize = AtomicU64::new(0);
         // The newest Handshake packet the peer sent: every one carries the
         // peer's ISN, and the freshest timestamp seeds the TSBPD time base.
         // (A Responder promoted to Connected by a data packet, recovery
         // rule 3, completes on a non-handshake datagram.)
-        let mut last_peer_hs: Option<PeerHandshake> = None;
-
+        let mut peer_hs = None;
         loop {
-            enum Event {
-                Datagram(Bytes, std::net::SocketAddr),
-                Oversize,
-                Tick,
-                Deadline,
-            }
-            let event = tokio::select! {
-                r = recv_datagram(&socket, &mut scratch, max_datagram, &hs_oversize) => {
-                    match r.map_err(|e| io_err("recv hs", e))? {
-                        Some((bytes, src)) => Event::Datagram(bytes, src),
-                        None => Event::Oversize,
-                    }
+            let outputs = match link.next().await? {
+                Heard::Tick => {
+                    hs.set_elapsed(link.elapsed());
+                    hs.tick(link.tick_period)
                 }
-                _ = ticker.tick() => Event::Tick,
-                _ = tokio::time::sleep_until(deadline) => Event::Deadline,
-            };
-
-            let outputs = match event {
-                Event::Deadline => {
-                    return Err(Error::HandshakeTimedOut {
-                        stage: "rendezvous connect",
-                    });
-                }
-                Event::Oversize => continue,
-                Event::Tick => {
-                    hs.set_elapsed(epoch.elapsed());
-                    hs.tick(tick_period)
-                }
-                Event::Datagram(bytes, src) => {
-                    if src != peer {
-                        continue;
-                    }
-                    hs.set_elapsed(epoch.elapsed());
-                    match SrtPacket::parse(&bytes) {
+                Heard::Datagram(bytes) => {
+                    hs.set_elapsed(link.elapsed());
+                    let fed = match SrtPacket::parse(&bytes) {
                         Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) => {
-                            let fed = hs.feed_bytes(&bytes);
-                            if hs.peer_socket_id() == Some(hp.srt_socket_id) {
-                                last_peer_hs = Some(PeerHandshake {
-                                    initial_seq_number: hp.initial_seq_number,
-                                    timestamp_us: hp.timestamp.value(),
-                                });
+                            let heard = PeerHandshake::of(&hp);
+                            let their_id = hp.srt_socket_id;
+                            let fed = hs.feed(&ControlPacket::Handshake(hp));
+                            if hs.peer_socket_id() == Some(their_id) {
+                                peer_hs = Some(heard);
                             }
-                            match fed {
-                                Ok(o) => o,
-                                Err(_) => continue,
-                            }
+                            fed
                         }
                         // A data packet before we are Connected: missing-
                         // packet recovery rule 3 (a Responder stuck in
                         // Initiated is promoted; anything else is a no-op).
-                        Ok(SrtPacket::Data(_)) => match hs.on_recovery_trigger() {
-                            Ok(o) => o,
-                            Err(_) => continue,
-                        },
+                        Ok(SrtPacket::Data(_)) => hs.on_recovery_trigger(),
                         // Any other control packet is fed straight to the
                         // engine, which applies the same recovery rule.
-                        Ok(SrtPacket::Control(c)) => match hs.feed(&c) {
-                            Ok(o) => o,
-                            Err(_) => continue,
-                        },
+                        Ok(SrtPacket::Control(c)) => hs.feed(&c),
                         Err(_) => continue,
-                    }
+                    };
+                    let Ok(outputs) = fed else { continue };
+                    outputs
                 }
             };
-
-            for outcome in outputs {
-                match outcome {
-                    HandshakeOutput::Send(bytes) => {
-                        send_bounded(&socket, &bytes, peer, io.timeouts.write, "send hs").await?;
-                    }
-                    HandshakeOutput::Connected(params) => {
-                        let peer_hs =
-                            last_peer_hs.ok_or(Error::InvalidField(InvalidField::new(
-                                "handshake",
-                                "Connected without having received a peer Handshake packet",
-                            )))?;
-                        return Self::established(
-                            socket,
-                            peer,
-                            config.initial_seq_number,
-                            &params,
-                            peer_hs,
-                            epoch,
-                            max_datagram,
-                            &io,
-                            damage_policy,
-                        );
-                    }
-                    HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
-                    HandshakeOutput::TimedOut => {
-                        return Err(Error::HandshakeTimedOut {
-                            stage: "rendezvous retransmit budget",
-                        });
-                    }
-                }
+            if let Some(params) = link.act(outputs).await? {
+                return link.into_socket(&params, peer_hs);
             }
         }
     }
@@ -1080,5 +875,177 @@ impl Driver {
             .await?;
         }
         Ok(())
+    }
+}
+
+/// What a handshake that runs out of time reports as its stage.
+struct Stages {
+    deadline: &'static str,
+    retransmit_budget: &'static str,
+}
+
+const CALLER_STAGES: Stages = Stages {
+    deadline: "caller connect",
+    retransmit_budget: "caller retransmit budget",
+};
+
+const RENDEZVOUS_STAGES: Stages = Stages {
+    deadline: "rendezvous connect",
+    retransmit_budget: "rendezvous retransmit budget",
+};
+
+enum Heard {
+    Datagram(Bytes),
+    Tick,
+}
+
+/// The socket side of a Caller or Rendezvous handshake: everything the two have in common
+/// around their engine.
+struct HandshakeIo {
+    socket: Arc<UdpSocket>,
+    peer: std::net::SocketAddr,
+    epoch: Instant,
+    io: IoConfig,
+    damage_policy: DamagePolicy,
+    /// The configuration with this connection's fresh ISN.
+    handshake: HandshakeConfig,
+    own_socket_id: u32,
+    stages: Stages,
+    tick_period: Duration,
+    ticker: tokio::time::Interval,
+    deadline: Instant,
+    scratch: Vec<u8>,
+    /// Oversize datagrams are ignored here (the real peer retransmits); there are no `SocketStats` yet.
+    oversize: AtomicU64,
+}
+
+impl HandshakeIo {
+    async fn open<A: tokio::net::ToSocketAddrs>(
+        socket: tokio::net::UdpSocket,
+        remote_addr: A,
+        config: SrtSocketConfig,
+        stages: Stages,
+    ) -> Result<Self> {
+        let SrtSocketConfig {
+            handshake,
+            io,
+            damage_policy,
+            ..
+        } = config;
+        io.validate()?;
+        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
+        let peer = bounded(
+            io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, Some(local_addr)),
+        )
+        .await?;
+
+        // Fresh per connection, never carried over from the caller's config:
+        // `draft-sharabayko-srt-01` §3/§4.3.1.1 expects the Socket ID and the ISN random, and a
+        // fixed or predictable pair lets an off-path party that knows the 4-tuple guess a live
+        // connection's wire identifiers outright.
+        let own_socket_id = random_socket_id()?;
+        let mut handshake = handshake;
+        handshake.initial_seq_number = random_isn()?;
+
+        // An unanswered request is re-sent every `IoConfig::cadence` (each tick hands the engine
+        // its own elapsed time), and the handshake ends at `IoConfig::handshake` whatever the
+        // retry budget says.
+        let tick_period = io.cadence.handshake_retransmit;
+        let mut ticker = tokio::time::interval_at(Instant::now() + tick_period, tick_period);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Ok(HandshakeIo {
+            socket: Arc::new(socket),
+            peer,
+            epoch: Instant::now(),
+            handshake,
+            own_socket_id,
+            stages,
+            tick_period,
+            ticker,
+            deadline: Instant::now() + io.timeouts.handshake,
+            scratch: vec![0u8; io.max_datagram + 1],
+            oversize: AtomicU64::new(0),
+            io,
+            damage_policy,
+        })
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.epoch.elapsed()
+    }
+
+    async fn send(&self, bytes: &[u8], context: &'static str) -> Result<()> {
+        send_bounded(
+            &self.socket,
+            bytes,
+            self.peer,
+            self.io.timeouts.write,
+            context,
+        )
+        .await
+    }
+
+    /// The next datagram from the peer, or the next tick. Traffic from anyone else (unrelated
+    /// packets that landed on this freshly bound port) and oversize datagrams are skipped.
+    async fn next(&mut self) -> Result<Heard> {
+        loop {
+            tokio::select! {
+                r = recv_datagram(&self.socket, &mut self.scratch, self.io.max_datagram, &self.oversize) => {
+                    if let Some((bytes, src)) = r.map_err(|e| io_err("recv hs", e))?
+                        && src == self.peer
+                    {
+                        return Ok(Heard::Datagram(bytes));
+                    }
+                }
+                _ = self.ticker.tick() => return Ok(Heard::Tick),
+                _ = tokio::time::sleep_until(self.deadline) => {
+                    return Err(Error::HandshakeTimedOut { stage: self.stages.deadline });
+                }
+            }
+        }
+    }
+
+    /// Sends what the engine asked to send; `Some` once it reports `Connected`.
+    async fn act(
+        &self,
+        outputs: Vec<HandshakeOutput>,
+    ) -> Result<Option<handshake_sm::NegotiatedParams>> {
+        for outcome in outputs {
+            match outcome {
+                HandshakeOutput::Send(bytes) => self.send(&bytes, "send hs").await?,
+                HandshakeOutput::Connected(params) => return Ok(Some(params)),
+                HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
+                HandshakeOutput::TimedOut => {
+                    return Err(Error::HandshakeTimedOut {
+                        stage: self.stages.retransmit_budget,
+                    });
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn into_socket(
+        self,
+        params: &handshake_sm::NegotiatedParams,
+        peer_hs: Option<PeerHandshake>,
+    ) -> Result<SrtSocket> {
+        let peer_hs = peer_hs.ok_or(Error::InvalidField(InvalidField::new(
+            "handshake",
+            "Connected without having received a peer Handshake packet",
+        )))?;
+        SrtSocket::established(
+            self.socket,
+            self.peer,
+            self.handshake.initial_seq_number,
+            params,
+            peer_hs,
+            self.epoch,
+            self.io.max_datagram,
+            &self.io,
+            self.damage_policy,
+        )
     }
 }

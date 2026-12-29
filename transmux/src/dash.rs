@@ -338,7 +338,7 @@ impl MediaKind {
     }
 
     fn of(config: &CodecConfig) -> Self {
-        if is_audio(config) {
+        if config.is_audio() {
             MediaKind::Audio
         } else if matches!(config, CodecConfig::Subtitle { .. }) {
             MediaKind::Text
@@ -349,24 +349,6 @@ impl MediaKind {
 }
 
 broadcast_core::impl_spec_display!(MediaKind);
-
-/// True if `config` is an audio codec (mirrors `CodecConfig::is_audio`, which is
-/// private to the pipeline module).
-fn is_audio(config: &CodecConfig) -> bool {
-    matches!(
-        config,
-        CodecConfig::Aac { .. }
-            | CodecConfig::Ac3 { .. }
-            | CodecConfig::Eac3 { .. }
-            | CodecConfig::Opus { .. }
-            | CodecConfig::Flac { .. }
-            | CodecConfig::Ac4 { .. }
-            | CodecConfig::MpegH { .. }
-            | CodecConfig::Dts { .. }
-            | CodecConfig::MpegAudio { .. }
-            | CodecConfig::Vorbis { .. }
-    )
-}
 
 /// A DASH trick-mode `AdaptationSet` descriptor — ISO/IEC 23009-1 §5.8.5.8.
 ///

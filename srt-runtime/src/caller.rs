@@ -32,10 +32,10 @@ use crate::handshake_sm::{
     HandshakeOutput, INDUCTION_LEGACY_SOCKET_TYPE, NegotiatedParams, RejectionReason, Retransmit,
     RetransmitStep, SRT_MAGIC_CODE, WireClock,
 };
-use crate::packet::number::{SocketId, SrtTimestamp};
+use crate::packet::number::SocketId;
 use crate::packet::{
-    ControlPacket, EncryptionField, ExtensionType, HandshakeExtensionFlags, HandshakeExtensions,
-    HandshakePacket, HandshakeType, HsExtMessage,
+    ControlPacket, EncryptionField, ExtensionType, HandshakeExtensionFlags, HandshakePacket,
+    HandshakeType, HsExtMessage,
 };
 
 /// Caller-side handshake lifecycle state (`draft-sharabayko-srt-01` §4.3.1).
@@ -145,19 +145,15 @@ impl CallerHandshake {
             });
         }
         let hp = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::CONNECTION_REQUEST, // §4.3.1.1: 0 is interpreted as a connection request.
             version: HANDSHAKE_VERSION_4,
             encryption_field: EncryptionField::NoEncryption,
             extension_field: HandshakeExtensionFlags::new(INDUCTION_LEGACY_SOCKET_TYPE),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Induction,
-            srt_socket_id: self.own_socket_id,
-            syn_cookie: 0,
-            peer_ip: self.config.local_ip,
-            extensions: HandshakeExtensions(Vec::new()),
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::CONNECTION_REQUEST, // §4.3.1.1: 0 is interpreted as a connection request.
+                HandshakeType::Induction,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp)?;
         self.retransmit.arm(&bytes);
@@ -286,20 +282,16 @@ impl CallerHandshake {
             handshake_sm::build_conclusion_extensions(ExtensionType::HsReq, &ext_contents);
 
         let hp_out = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            // 0, not the captured Listener Socket ID: draft §4.3.1, and a real SRT listener only accepts it (`tests/it/libsrt_*`).
-            dest_socket_id: SocketId::CONNECTION_REQUEST,
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: self.config.encryption_field,
             extension_field: HandshakeExtensionFlags::new(ext_flags),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Conclusion,
-            srt_socket_id: self.own_socket_id,
             syn_cookie: self.syn_cookie,
-            peer_ip: self.config.local_ip,
             extensions,
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                // 0, not the captured Listener Socket ID: draft §4.3.1, and a real SRT listener only accepts it (`tests/it/libsrt_*`).
+                SocketId::CONNECTION_REQUEST,
+                HandshakeType::Conclusion,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp_out)?;
         self.retransmit.arm_fresh(&bytes);
@@ -414,6 +406,7 @@ impl CallerHandshake {
 mod tests {
     use super::*;
     use crate::packet::handshake::{HS_EXT_FLAG_HSREQ, HandshakeType};
+    use crate::packet::{HandshakeExtensions, SrtTimestamp};
 
     #[test]
     fn start_is_idempotent_guard() {

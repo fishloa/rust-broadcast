@@ -18,14 +18,12 @@
 //! phone or a `faststart` remux produces. The demo is handed the whole file
 //! in browser memory, so it drives the seekable stage over that image.
 
-use broadcast_bitstream::AudioSpecificConfig;
-use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecInfo};
-use broadcast_bitstream::rfc6381::rfc6381_avc1;
-use broadcast_core::Parse;
 use serde::Serialize;
 use transmux::DemuxEvent;
-use transmux::ir::{AbandonReason, CodecConfig, SkippedTrack, TrackSpec};
+use transmux::dash::rfc6381_codec_string;
+use transmux::ir::{CodecConfig, SkippedTrack, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
+use transmux::segment_demux::skipped_from_reason;
 
 /// One track's codec identity + coarse throughput stats.
 #[derive(Serialize)]
@@ -97,17 +95,7 @@ fn track_kind(config: &CodecConfig) -> &'static str {
     match config {
         _ if config.is_video() => "video",
         CodecConfig::Subtitle { .. } => "subtitle",
-        CodecConfig::Data { .. } => "data",
-        CodecConfig::Aac { .. }
-        | CodecConfig::Ac3 { .. }
-        | CodecConfig::Eac3 { .. }
-        | CodecConfig::Opus { .. }
-        | CodecConfig::Flac { .. }
-        | CodecConfig::Ac4 { .. }
-        | CodecConfig::MpegH { .. }
-        | CodecConfig::Dts { .. }
-        | CodecConfig::MpegAudio { .. }
-        | CodecConfig::Vorbis { .. } => "audio",
+        _ if config.is_audio() => "audio",
         _ => "data",
     }
 }
@@ -122,64 +110,6 @@ fn codec_label(config: &CodecConfig) -> &'static str {
         CodecConfig::Subtitle { format, .. } => format.name(),
         CodecConfig::Data { .. } => "opaque (unrecognised stream_type)",
         other => other.name(),
-    }
-}
-
-/// The `objectTypeIndication` carried in an `esds` (`0` if the DecoderConfig
-/// is absent) — used to build the RFC 6381 `mp4v.<OTI>` / `mp4a.<OTI>` codec
-/// string (ISO/IEC 14496-1 §7.2.6.6), mirroring `transmux::dash`'s own
-/// private `oti_of` helper (not reachable from outside the crate) via the
-/// same public fields it reads.
-fn esds_oti(esds: &isobmff::mp4esds::EsdsBox) -> u8 {
-    esds.es_descriptor
-        .decoder_config
-        .as_ref()
-        .map_or(0, |dc| dc.object_type_indication.get())
-}
-
-/// Resolve the RFC 6381 codec string for a track, via the crate's own
-/// `rfc6381()` builders on each decoder-config box — never a hand-rolled
-/// literal. `None` for the two carriage kinds with no fMP4 sample-entry
-/// mapping in this crate ([`CodecConfig::Data`], [`CodecConfig::Subtitle`]).
-fn codec_string(config: &CodecConfig) -> Option<String> {
-    match config {
-        CodecConfig::Avc { config, .. } => Some(rfc6381_avc1(
-            config.config.profile_indication,
-            config.config.profile_compatibility,
-            config.config.level_indication,
-        )),
-        CodecConfig::Hevc { config, .. } => Some(config.config.rfc6381()),
-        CodecConfig::Vvc { config, .. } => Some(config.config.rfc6381()),
-        CodecConfig::Av1 { config, .. } => Some(config.rfc6381()),
-        CodecConfig::Vp9 { config, .. } => Some(config.rfc6381()),
-        CodecConfig::Ac3 { config, .. } => Some(config.rfc6381().to_string()),
-        CodecConfig::Eac3 { config, .. } => Some(config.rfc6381().to_string()),
-        CodecConfig::Opus { config, .. } => Some(config.rfc6381().to_string()),
-        CodecConfig::Flac { config, .. } => Some(config.rfc6381().to_string()),
-        CodecConfig::Ac4 { config, .. } => Some(config.rfc6381().to_string()),
-        CodecConfig::MpegH { config, .. } => Some(config.rfc6381()),
-        CodecConfig::Dts { codec_fourcc, .. } => {
-            Some(isobmff::DtsSpecificBox::rfc6381(codec_fourcc).to_string())
-        }
-        CodecConfig::Aac { esds, .. } => esds
-            .es_descriptor
-            .decoder_config
-            .as_ref()
-            .and_then(|dc| dc.decoder_specific_info.as_ref())
-            .and_then(|dsi| AudioSpecificConfig::parse(&dsi.data).ok())
-            .map(|asc| asc.rfc6381()),
-        // RFC 6381 §3.3: MP4 registration uses the sample-entry FourCC plus
-        // the ObjectTypeIndication (e.g. `mp4v.61`, `mp4a.6B`).
-        CodecConfig::Mpeg2Video { esds, .. } => Some(format!("mp4v.{:02X}", esds_oti(esds))),
-        CodecConfig::MpegAudio { esds, .. } => Some(format!("mp4a.{:02X}", esds_oti(esds))),
-        // WebM-native codecs (RFC 6386 VP8 / Vorbis I): no ISOBMFF sample
-        // entry in this crate, but the bare codec-name token is still the
-        // correct WebM-side codecs identifier.
-        CodecConfig::Vp8 { .. } => Some("vp8".to_string()),
-        CodecConfig::Vorbis { .. } => Some("vorbis".to_string()),
-        CodecConfig::Data { .. } | CodecConfig::Subtitle { .. } => None,
-        // See the matching wildcard arm in `track_kind` above.
-        _ => None,
     }
 }
 
@@ -292,7 +222,7 @@ fn describe_track(stats: &TrackStats) -> Mp4Track {
         timescale,
         kind: track_kind(config),
         codec: codec_label(config),
-        codec_string: codec_string(config),
+        codec_string: rfc6381_codec_string(config).ok(),
         width,
         height,
         channel_count,
@@ -397,36 +327,6 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
         tracks: stats.iter().map(describe_track).collect(),
         skipped_tracks,
     })
-}
-
-fn skipped_from_reason(
-    reason: AbandonReason,
-    track_id: Option<broadcast_core::ids::TrackId>,
-) -> SkippedTrack {
-    let (fourcc, text) = match reason {
-        AbandonReason::UnsupportedSampleEntry { fourcc, detail } => {
-            let fourcc = String::from_utf8_lossy(&fourcc).into_owned();
-            let text = match detail {
-                Some(detail) => format!("sample entry '{fourcc}' rejected: {detail}"),
-                None => format!(
-                    "sample entry '{fourcc}' has no CodecConfig reconstruction in this crate"
-                ),
-            };
-            (fourcc, text)
-        }
-        AbandonReason::UnsupportedCodec => (
-            String::from("unknown"),
-            "sample entry 'unknown' has no CodecConfig reconstruction in this crate".into(),
-        ),
-        AbandonReason::MalformedTrack { expected } => (
-            String::from("unknown"),
-            format!("unexpected box: expected {expected}"),
-        ),
-        other => (String::from("unknown"), other.name().into()),
-    };
-    let mut skipped = SkippedTrack::new(fourcc, text);
-    skipped.track_id = track_id;
-    skipped
 }
 
 /// Run the MP4/CMAF codec-identity pass over a raw ISO-BMFF byte buffer.
