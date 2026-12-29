@@ -24,8 +24,18 @@ fn preferred() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings()))
 }
 
+fn only_1_0() -> Config {
+    quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp1Only)
+}
+
 fn only() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(settings()))
+}
+
+fn only_long_probe() -> Config {
+    quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(
+        settings().with_probe_timeout(std::time::Duration::from_secs(3600)),
+    ))
 }
 
 fn settings() -> Rtsp2Settings {
@@ -34,7 +44,7 @@ fn settings() -> Rtsp2Settings {
 
 /// The two versions side by side: what 1.0 does is what 2.0 is held to.
 fn both() -> [(&'static str, Config); 2] {
-    [(V1, quiet_config()), (V2, only())]
+    [(V1, only_1_0()), (V2, only())]
 }
 
 fn versions(player: &Player) -> Vec<(RtspVersion, RtspVersionReason)> {
@@ -160,7 +170,7 @@ fn no_server_makes_the_source_connect_without_the_backoff() {
     let (sdp, _) = fixture();
     for (name, server) in SERVERS {
         for (policy, mut config) in [
-            ("1.0", quiet_config()),
+            ("1.0", only_1_0()),
             ("preferred", preferred()),
             ("only", only()),
         ] {
@@ -297,7 +307,10 @@ fn the_version_is_remembered_for_the_server_that_answered_and_no_other() {
         player.run(20 * SEC, &mut server);
         assert!(player.count("PLAY") >= 2);
         let probes = player.count("OPTIONS") - asked;
-        assert_eq!(probes, usize::from(closes), "only silence is asked again");
+        assert_eq!(
+            probes, 0,
+            "once the 1.0 connection has played, the server is remembered: {closes}"
+        );
     }
 }
 
@@ -319,7 +332,7 @@ fn the_scheme_and_the_port_are_part_of_the_server() {
 }
 
 #[test]
-fn silence_allows_1_0_once_and_the_next_reconnect_asks_again() {
+fn silence_allows_1_0_once_and_once_it_plays_the_server_is_remembered() {
     let (sdp, frames) = fixture();
     let mut server = |r: &Request| {
         let version = if r.is_2_0() { V2 } else { V1 };
@@ -335,8 +348,13 @@ fn silence_allows_1_0_once_and_the_next_reconnect_asks_again() {
         matches!(seen[0], (RtspVersion::V1, RtspVersionReason::NoAnswer(_))),
         "{seen:?}"
     );
-    assert_eq!(seen[1], (RtspVersion::V2, RtspVersionReason::Answered2));
+    assert_eq!(seen[1], (RtspVersion::V1, RtspVersionReason::Remembered));
     assert_eq!(seen.len(), 2);
+    assert_eq!(
+        player.count("OPTIONS"),
+        1,
+        "the 1.0 connection that played remembers its server"
+    );
 }
 
 fn paused(config: Config, server: &mut dyn FnMut(&Request) -> Reply) -> Player {
@@ -873,7 +891,7 @@ fn a_connection_ended_by_the_host_is_handled_as_on_main() {
     ];
     for (name, scenario) in scenarios {
         let mut shapes = Vec::new();
-        for config in [quiet_config(), only()] {
+        for config in [only_1_0(), only_long_probe()] {
             let mut server = |r: &Request| -> Reply {
                 let version = if r.is_2_0() { V2 } else { V1 };
                 match name {
@@ -920,7 +938,7 @@ fn a_failure_in_on_data_ends_the_connection_as_on_main() {
     let (sdp, frames) = fixture();
     for waiting_credentials in [false, true] {
         let mut shapes = Vec::new();
-        for config in [quiet_config(), only()] {
+        for config in [only_1_0(), only_long_probe()] {
             let mut server = |r: &Request| -> Reply {
                 let version = if r.is_2_0() { V2 } else { V1 };
                 if waiting_credentials && r.header("Authorization").is_none() {
