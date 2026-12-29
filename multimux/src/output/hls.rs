@@ -11,13 +11,15 @@ use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hls_runtime::server::{BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsRequest, SkipDirective};
+use hls_runtime::server::{
+    BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsRequest, HttpPriority, SkipDirective,
+};
 use serde::Deserialize;
 
 use crate::http;
 use crate::origin::resource::{BlockingRequestGuard, cors_preflight};
 use crate::output::{Output, OutputKind};
-use crate::route::{MAX_SUBTITLE_RENDITIONS, RouteHandle};
+use crate::route::{MAX_SUBTITLE_RENDITIONS, ProgramServing, RouteHandle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HlsFlavour {
@@ -42,22 +44,44 @@ pub(crate) async fn media_playlist_inner(
             Err(resp) => return *resp,
         }
     };
-    let trunk = serving.trunk();
     let origin = serving.ll_hls();
     let request = HlsRequest::Playlist {
         track_id: DEFAULT_TRACK_ID,
         query: q.into(),
     };
-    let priority = origin.http_priority(&request);
-    let playlist_timeout =
-        hls_runtime::server::playlist_reload_timeout(&origin, route.blocking_wait());
-    let remaining = playlist_timeout.saturating_sub(started.elapsed());
-    let (resp, timed_out) = http::resolve_blocking_timed(
-        &trunk,
-        serving.warms(),
+    let priority = (flavour == HlsFlavour::LowLatency).then(|| origin.http_priority(&request));
+    serve_playlist(
+        &route,
+        &serving,
+        &serving.trunk(),
         &origin,
         request,
-        remaining,
+        priority,
+        started,
+    )
+    .await
+}
+
+/// The blocking-reload answer for `request` against one rendition's `trunk` and `origin`: it
+/// waits only for what is left of the route's blocking wait after `started`, the instant the
+/// handler began and so before any hold on the route.
+async fn serve_playlist(
+    route: &RouteHandle,
+    serving: &ProgramServing,
+    trunk: &Arc<media_plane::Trunk>,
+    origin: &Arc<hls_runtime::server::HlsOrigin>,
+    request: HlsRequest,
+    priority: Option<HttpPriority>,
+    started: tokio::time::Instant,
+) -> Response {
+    let timeout = hls_runtime::server::playlist_reload_timeout(origin, route.blocking_wait())
+        .saturating_sub(started.elapsed());
+    let (resp, timed_out) = http::resolve_blocking_timed(
+        trunk,
+        serving.warms(),
+        origin,
+        request,
+        timeout,
         BlockingRequestGuard::new,
     )
     .await;
@@ -65,14 +89,13 @@ pub(crate) async fn media_playlist_inner(
         HlsBody::Playlist(m) => {
             let mut resp =
                 ([(header::CONTENT_TYPE, http::PLAYLIST_CONTENT_TYPE)], m).into_response();
-            if flavour == HlsFlavour::LowLatency
+            if let Some(priority) = priority
                 && let Ok(value) = header::HeaderValue::from_str(&format!("u={}", priority.urgency))
             {
                 resp.headers_mut().insert("priority", value);
             }
             resp
         }
-        HlsBody::Resource(_) => StatusCode::NOT_FOUND.into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     })
 }
@@ -316,6 +339,7 @@ pub(crate) async fn audio_playlist(
     State(state): State<HlsState>,
     Query(q): Query<BlockingReloadQuery>,
 ) -> Response {
+    let started = tokio::time::Instant::now();
     let serving = match http::resolve_route_program_held(&state.route).await {
         Ok(serving) => serving,
         Err(resp) => return *resp,
@@ -324,13 +348,19 @@ pub(crate) async fn audio_playlist(
     let Some(audio) = serving.audio_servings().get(idx) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    sibling_playlist(
-        serving.warms(),
+    let request = HlsRequest::Playlist {
+        track_id: audio.track_id,
+        query: q.into(),
+    };
+    let priority = Some(audio.origin.http_priority(&request));
+    serve_playlist(
+        &state.route,
+        &serving,
         &audio.trunk,
         &audio.origin,
-        audio.track_id,
-        q,
-        state.route.blocking_wait(),
+        request,
+        priority,
+        started,
     )
     .await
 }
@@ -341,6 +371,7 @@ pub(crate) async fn subtitle_playlist(
     State(state): State<HlsState>,
     Query(q): Query<BlockingReloadQuery>,
 ) -> Response {
+    let started = tokio::time::Instant::now();
     let serving = match http::resolve_route_program_held(&state.route).await {
         Ok(serving) => serving,
         Err(resp) => return *resp,
@@ -349,51 +380,21 @@ pub(crate) async fn subtitle_playlist(
     let Some(subtitle) = serving.subtitle_servings().into_iter().nth(slot) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    sibling_playlist(
-        serving.warms(),
-        &subtitle.trunk,
-        &subtitle.origin,
-        subtitle.track_id,
-        q,
-        state.route.blocking_wait(),
-    )
-    .await
-}
-
-async fn sibling_playlist(
-    warms: &tokio::sync::Semaphore,
-    trunk: &Arc<media_plane::Trunk>,
-    origin: &Arc<hls_runtime::server::HlsOrigin>,
-    track_id: broadcast_core::ids::TrackId,
-    q: BlockingReloadQuery,
-    wait: std::time::Duration,
-) -> Response {
     let request = HlsRequest::Playlist {
-        track_id,
+        track_id: subtitle.track_id,
         query: q.into(),
     };
-    let priority = origin.http_priority(&request);
-    let (resp, timed_out) = http::resolve_blocking_timed(
-        trunk,
-        warms,
-        origin,
+    let priority = Some(subtitle.origin.http_priority(&request));
+    serve_playlist(
+        &state.route,
+        &serving,
+        &subtitle.trunk,
+        &subtitle.origin,
         request,
-        hls_runtime::server::playlist_reload_timeout(origin, wait),
-        BlockingRequestGuard::new,
+        priority,
+        started,
     )
-    .await;
-    http::into_playlist_response(resp, timed_out, |body| match body {
-        HlsBody::Playlist(m) => {
-            let mut resp =
-                ([(header::CONTENT_TYPE, http::PLAYLIST_CONTENT_TYPE)], m).into_response();
-            if let Ok(value) = header::HeaderValue::from_str(&format!("u={}", priority.urgency)) {
-                resp.headers_mut().insert("priority", value);
-            }
-            resp
-        }
-        HlsBody::Resource(_) => StatusCode::NOT_FOUND.into_response(),
-        _ => StatusCode::NOT_FOUND.into_response(),
-    })
+    .await
 }
 
 /// `GET /iframe.m3u8` — the LL-HLS I-frame (trick-play) playlist for
@@ -404,39 +405,28 @@ pub(crate) async fn iframe_playlist(
     State(state): State<HlsState>,
     Query(q): Query<BlockingReloadQuery>,
 ) -> Response {
+    let started = tokio::time::Instant::now();
     let serving = match http::resolve_route_program_held(&state.route).await {
         Ok(serving) => serving,
         Err(resp) => return *resp,
     };
-    let trunk = serving.trunk();
     let ll_hls = serving.ll_hls();
     let request = HlsRequest::IFramePlaylist {
         track_id: DEFAULT_TRACK_ID,
         query: q.into(),
         media_playlist_name: state.playlist_name.clone(),
     };
-    let priority = ll_hls.http_priority(&request);
-    let (resp, timed_out) = http::resolve_blocking_timed(
-        &trunk,
-        serving.warms(),
+    let priority = Some(ll_hls.http_priority(&request));
+    serve_playlist(
+        &state.route,
+        &serving,
+        &serving.trunk(),
         &ll_hls,
         request,
-        hls_runtime::server::playlist_reload_timeout(&ll_hls, state.route.blocking_wait()),
-        BlockingRequestGuard::new,
+        priority,
+        started,
     )
-    .await;
-    http::into_playlist_response(resp, timed_out, |body| match body {
-        HlsBody::Playlist(m) => {
-            let mut resp =
-                ([(header::CONTENT_TYPE, http::PLAYLIST_CONTENT_TYPE)], m).into_response();
-            if let Ok(value) = header::HeaderValue::from_str(&format!("u={}", priority.urgency)) {
-                resp.headers_mut().insert("priority", value);
-            }
-            resp
-        }
-        HlsBody::Resource(_) => StatusCode::NOT_FOUND.into_response(),
-        _ => StatusCode::NOT_FOUND.into_response(),
-    })
+    .await
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -715,6 +705,42 @@ mod tests {
             audio_index: None,
             subtitle_slot: None,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_iframe_playlist_counts_the_wait_for_the_route_against_its_blocking_wait() {
+        const BLOCKING_WAIT: Duration = Duration::from_secs(60);
+        const HELD: Duration = Duration::from_secs(50);
+        const SLACK: Duration = Duration::from_secs(1);
+        let route = Arc::new(RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_part_target(Duration::from_millis(500))
+                .with_window_segments(4)
+                .with_blocking_wait(BLOCKING_WAIT),
+        ));
+        let started = tokio::time::Instant::now();
+        let request = tokio::spawn(iframe_playlist(
+            State(state(route.clone())),
+            Query(BlockingReloadQuery {
+                hls_msn: Some(3),
+                ..BlockingReloadQuery::default()
+            }),
+        ));
+        tokio::time::sleep(HELD).await;
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_init(crate::route::SPTS_PROGRAM_ID, vec![0xAA; 8]);
+        route
+            .add_segment(crate::route::SPTS_PROGRAM_ID, seg(1))
+            .expect("add_segment");
+        route.add_part(crate::route::SPTS_PROGRAM_ID, part(2, 0));
+        let resp = request.await.expect("handler");
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            started.elapsed() <= BLOCKING_WAIT + SLACK,
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[tokio::test]

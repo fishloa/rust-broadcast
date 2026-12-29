@@ -11,7 +11,7 @@
 //! `nuh_layer_id`, and a NAL unit type that is not a slice segment (0..=9,
 //! 16..=21) are [`Error::Unsupported`]: their header syntax is not read.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{BitReader, ceil_log2};
 use crate::error::{Error, Result};
 use crate::id_table::IdTable;
 use crate::nal::{HEVC_NAL_HEADER_LEN, HEVC_NAL_TYPE_MASK, HEVC_PPS_NUT, HEVC_SPS_NUT};
@@ -252,14 +252,6 @@ impl HevcSliceHeaderLen {
     pub fn nal_bytes(&self) -> usize {
         self.nal_bytes
     }
-}
-
-fn ceil_log2(n: u64) -> usize {
-    let mut bits = 0usize;
-    while bits < u64::BITS as usize && (1u64 << bits) < n {
-        bits += 1;
-    }
-    bits
 }
 
 /// The length of the slice segment header of one slice segment NAL (2-byte NAL
