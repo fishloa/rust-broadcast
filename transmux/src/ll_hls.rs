@@ -1438,12 +1438,9 @@ impl LlHlsSegmenter {
                 None => Ok(()),
             };
         }
-        if self.held > 0
-            && let Some(end) = self.anchor_end_dts
-        {
+        if self.held > 0 {
             let held = self.held;
             let track_id = self.tracks[self.anchor].spec.track_id;
-            self.lead_until_anchor(end.saturating_add(ticks_to_i64(held)), held)?;
             self.leave_gap(track_id, held)?;
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
@@ -3553,6 +3550,42 @@ mod discontinuity_tests {
             stated,
             "and so do the parts"
         );
+    }
+
+    #[test]
+    fn a_picture_held_at_the_end_of_a_track_alone_makes_no_part_without_it() {
+        let mut seg = LlHlsSegmenter::with_part_target(
+            alloc::vec![spec()],
+            Timescale::try_new(1000).expect("non-zero timescale"),
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("one-track segmenter");
+        let video = TrackId::new(1);
+        for dts in (0..4000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+        }
+        let held = seg
+            .push_held(video, lasting(4000, 3000, true))
+            .expect("push");
+        assert_eq!(held, 2999);
+        seg.flush().expect("flush");
+        let mut parts = Vec::new();
+        let mut stated = Duration::ZERO;
+        while let Some(item) = seg.poll() {
+            match item {
+                LlHlsStageOutput::Part(part) => parts.push((part.duration, part.bytes.len())),
+                LlHlsStageOutput::Segment(segment) => stated += segment.duration,
+            }
+        }
+        assert!(
+            parts.iter().all(|(_, bytes)| *bytes > 0),
+            "a part holds nothing: {parts:?}"
+        );
+        assert_eq!(stated, Duration::from_secs(7));
+        assert_eq!(parts.iter().map(|(d, _)| *d).sum::<Duration>(), stated);
     }
 
     #[test]
