@@ -32,62 +32,19 @@ const HANDLES_EXTERNALLY_CONTROLLED_VIDEO: u8 = 0x01;
 pub const RESERVED_FUTURE_USE_DEFAULT: ReservedOnes<RESERVED_BITS> =
     ReservedOnes::<RESERVED_BITS>::FILL;
 
-/// `graphics_configuration_byte` (TS 102 809 §5.2.9.2 Table 9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum GraphicsConfiguration {
-    /// 1 — full screen standard definition.
-    FullScreenStandardDefinition,
-    /// 2 — full screen 960x540.
-    FullScreen960x540,
-    /// 3 — full screen 1280x720.
-    FullScreen1280x720,
-    /// 4 — full screen 1920x1080.
-    FullScreen1920x1080,
-    /// 0 (reserved), 5..=31 (reserved for future use by the DVB project) and
-    /// 32..=255 (reserved for future use).
-    Reserved(u8),
-}
-
-impl GraphicsConfiguration {
-    /// Decode from the 8-bit wire value.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Self::FullScreenStandardDefinition,
-            2 => Self::FullScreen960x540,
-            3 => Self::FullScreen1280x720,
-            4 => Self::FullScreen1920x1080,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the 8-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::FullScreenStandardDefinition => 1,
-            Self::FullScreen960x540 => 2,
-            Self::FullScreen1280x720 => 3,
-            Self::FullScreen1920x1080 => 4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::FullScreenStandardDefinition => "Full screen standard definition",
-            Self::FullScreen960x540 => "Full screen 960x540",
-            Self::FullScreen1280x720 => "Full screen 1280x720",
-            Self::FullScreen1920x1080 => "Full screen 1920x1080",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `graphics_configuration_byte` (TS 102 809 §5.2.9.2 Table 9).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum GraphicsConfiguration: u8 {
+        1 => FullScreenStandardDefinition "Full screen standard definition",
+        2 => FullScreen960x540 "Full screen 960x540",
+        3 => FullScreen1280x720 "Full screen 1280x720",
+        4 => FullScreen1920x1080 "Full screen 1920x1080",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(GraphicsConfiguration, Reserved);
 
 /// Graphics Constraints Descriptor (AIT tag 0x14).
 #[derive(Debug, Clone, PartialEq, Eq)]

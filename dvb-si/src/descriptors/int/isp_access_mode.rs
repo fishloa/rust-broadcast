@@ -16,51 +16,17 @@ pub const TAG: u8 = 0x14;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: usize = 1;
 
-/// `access_mode` — ETSI EN 301 192 §8.4.5.16 Table 37.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum IspAccessMode {
-    /// 0x00 — not used.
-    NotUsed,
-    /// 0x01 — dialup.
-    Dialup,
-    /// 0x02..=0xFF — reserved for future use.
-    Reserved(u8),
-}
-
-impl IspAccessMode {
-    /// Decode from the wire value. Every value maps (lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::NotUsed,
-            0x01 => Self::Dialup,
-            _ => Self::Reserved(v),
-        }
-    }
-
-    /// Encode to the wire value. Inverse of [`from_u8`](Self::from_u8).
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::NotUsed => 0x00,
-            Self::Dialup => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 37).
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::NotUsed => "not used",
-            Self::Dialup => "dialup",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `access_mode` — ETSI EN 301 192 §8.4.5.16 Table 37.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum IspAccessMode: u8, name(self) {
+        0x00 => NotUsed "not used",
+        0x01 => Dialup "dialup",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(IspAccessMode, Reserved);
 
 /// ISP_access_mode_descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]

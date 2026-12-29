@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Code tables are declared once with `broadcast_common::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 - `SegmentationTypeId::has_sub_segments` stays false for types 0x3C and 0x3E: Table 20's syntax conditional (§10.3.3) lists eight types and leaves them out, though Table 23 (§10.3.3.1) marks them as carrying `sub_segment_num` / `sub_segments_expected`. Reading accepts both wire forms and keeps every byte (the pair on 0x3C/0x3E in `trailing`, re-serialized byte-exactly); writing follows the syntax table (#5294).
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
