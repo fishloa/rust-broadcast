@@ -12,7 +12,7 @@ The [crate-root guide](https://docs.rs/ttml-subtitle) has the quickstart, the
 
 ```toml
 [dependencies]
-ttml-subtitle = "0.11"
+ttml-subtitle = "0.12"
 ```
 
 ## What it does / what it does not
