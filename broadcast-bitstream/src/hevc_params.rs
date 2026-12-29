@@ -10,6 +10,7 @@
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
 use crate::ps_writer::RbspWriter;
+use crate::vui::VuiPicture;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
@@ -35,8 +36,6 @@ const SCALING_COEF_BITS_BASE: u32 = 4;
 const SCALING_COEF_SIZE_STEP_SHIFT: u32 = 1;
 /// The cap of `coefNum` (§7.3.4).
 const SCALING_COEF_MAX: u32 = 64;
-/// `aspect_ratio_idc` value of EXTENDED_SAR (§E.2.1).
-const EXTENDED_SAR_IDC: u8 = 255;
 /// `chroma_format_idc` 3 (4:4:4) (§7.4.3.2.1).
 const HEVC_CHROMA_FORMAT_IDC_MAX: u8 = 3;
 /// `num_long_term_ref_pics_sps` up to 32 (§7.4.3.2.1).
@@ -47,10 +46,8 @@ const POC_LSB_MINUS4_OFFSET: u32 = 4;
 const BIT_DEPTH_OFFSET: u8 = 8;
 
 // Field widths of the syntax elements, as their descriptors state.
-const ASPECT_RATIO_IDC_BITS: usize = 8;
 const AU_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const BIT_RATE_SCALE_BITS: usize = 4;
-const COLOUR_PRIMARIES_BITS: usize = 8;
 const CPB_SIZE_DU_SCALE_BITS: usize = 4;
 const CPB_SIZE_SCALE_BITS: usize = 4;
 const DPB_OUTPUT_DELAY_DU_LENGTH_MINUS1_BITS: usize = 5;
@@ -62,14 +59,11 @@ const GENERAL_PROFILE_COMPATIBILITY_FLAGS_BITS: usize = 32;
 const GENERAL_PROFILE_IDC_BITS: usize = 5;
 const GENERAL_PROFILE_SPACE_BITS: usize = 2;
 const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
-const MATRIX_COEFFS_BITS: usize = 8;
 const NUM_EXTRA_SLICE_HEADER_BITS_BITS: usize = 3;
 const PCM_SAMPLE_BIT_DEPTH_CHROMA_MINUS1_BITS: usize = 4;
 const PCM_SAMPLE_BIT_DEPTH_LUMA_MINUS1_BITS: usize = 4;
 const PPS_EXTENSION_4BITS_BITS: usize = 4;
 const RESERVED_SUBLAYER_BITS: usize = 2;
-const SAR_HEIGHT_BITS: usize = 16;
-const SAR_WIDTH_BITS: usize = 16;
 const SPS_EXTENSION_4BITS_BITS: usize = 4;
 const SPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
 const SPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
@@ -79,8 +73,6 @@ const SUB_LAYER_PROFILE_COMPATIBILITY_FLAGS_BITS: usize = 32;
 const SUB_LAYER_PROFILE_IDC_BITS: usize = 5;
 const SUB_LAYER_PROFILE_SPACE_BITS: usize = 2;
 const TICK_DIVISOR_MINUS2_BITS: usize = 8;
-const TRANSFER_CHARACTERISTICS_BITS: usize = 8;
-const VIDEO_FORMAT_BITS: usize = 3;
 const VPS_MAX_LAYERS_MINUS1_BITS: usize = 6;
 const VPS_MAX_LAYER_ID_BITS: usize = 6;
 const VPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
@@ -576,37 +568,37 @@ impl HevcStRps {
 /// SPS `sps_max_sub_layers_minus1` needed for `hrd_parameters()`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HevcVui {
-    pub(crate) aspect_ratio_info_present_flag: bool,
-    pub(crate) aspect_ratio_idc: u8,
-    pub(crate) sar_width: u16,
-    pub(crate) sar_height: u16,
-    pub(crate) overscan_info_present_flag: bool,
-    pub(crate) overscan_appropriate_flag: bool,
-    pub(crate) video_signal_type_present_flag: bool,
-    pub(crate) video_format: u8,
-    pub(crate) video_full_range_flag: bool,
-    pub(crate) colour_description_present_flag: bool,
-    pub(crate) colour_primaries: u8,
-    pub(crate) transfer_characteristics: u8,
-    pub(crate) matrix_coeffs: u8,
-    pub(crate) chroma_loc_info_present_flag: bool,
-    pub(crate) chroma_sample_loc_type_top_field: u32,
-    pub(crate) chroma_sample_loc_type_bottom_field: u32,
+    pub(crate) picture: VuiPicture,
     pub(crate) neutral_chroma_indication_flag: bool,
     pub(crate) field_seq_flag: bool,
     pub(crate) frame_field_info_present_flag: bool,
-    pub(crate) default_display_window_flag: bool,
-    pub(crate) def_disp_win_left_offset: u32,
-    pub(crate) def_disp_win_right_offset: u32,
-    pub(crate) def_disp_win_top_offset: u32,
-    pub(crate) def_disp_win_bottom_offset: u32,
-    pub(crate) vui_timing_info_present_flag: bool,
-    pub(crate) vui_num_units_in_tick: u32,
-    pub(crate) vui_time_scale: u32,
-    pub(crate) vui_poc_proportional_to_timing_flag: bool,
-    pub(crate) vui_num_ticks_poc_diff_one_minus1: u32,
-    pub(crate) vui_hrd_parameters: Option<HevcHrd>,
-    pub(crate) bitstream_restriction_flag: bool,
+    pub(crate) default_display_window: Option<HevcDefaultDisplayWindow>,
+    pub(crate) timing: Option<HevcVuiTimingInfo>,
+    pub(crate) restriction: Option<HevcBitstreamRestriction>,
+}
+
+/// `def_disp_win_*_offset`, present when `default_display_window_flag` is 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HevcDefaultDisplayWindow {
+    pub(crate) left: u32,
+    pub(crate) right: u32,
+    pub(crate) top: u32,
+    pub(crate) bottom: u32,
+}
+
+/// What `vui_timing_info_present_flag` gates: the tick, the optional POC
+/// proportionality and the optional `hrd_parameters()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HevcVuiTimingInfo {
+    pub(crate) num_units_in_tick: u32,
+    pub(crate) time_scale: u32,
+    pub(crate) num_ticks_poc_diff_one_minus1: Option<u32>,
+    pub(crate) hrd: Option<HevcHrd>,
+}
+
+/// What `bitstream_restriction_flag` gates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HevcBitstreamRestriction {
     pub(crate) tiles_fixed_structure_flag: bool,
     pub(crate) motion_vectors_over_pic_boundaries_flag: bool,
     pub(crate) restricted_ref_pic_lists_flag: bool,
@@ -660,146 +652,172 @@ pub struct HevcHrdCpb {
     pub(crate) cbr_flag: bool,
 }
 
+impl HevcDefaultDisplayWindow {
+    fn parse(r: &mut BitReader) -> Result<Option<Self>> {
+        if !r.read_flag("default_display_window_flag")? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            left: r.read_ue_u32("def_disp_win_left_offset")?,
+            right: r.read_ue_u32("def_disp_win_right_offset")?,
+            top: r.read_ue_u32("def_disp_win_top_offset")?,
+            bottom: r.read_ue_u32("def_disp_win_bottom_offset")?,
+        }))
+    }
+
+    fn write(window: Option<&Self>, w: &mut RbspWriter) -> Result<()> {
+        w.flag(window.is_some(), "default_display_window_flag")?;
+        if let Some(window) = window {
+            w.ue(u64::from(window.left), "def_disp_win_left_offset")?;
+            w.ue(u64::from(window.right), "def_disp_win_right_offset")?;
+            w.ue(u64::from(window.top), "def_disp_win_top_offset")?;
+            w.ue(u64::from(window.bottom), "def_disp_win_bottom_offset")?;
+        }
+        Ok(())
+    }
+}
+
+impl HevcVuiTimingInfo {
+    fn parse(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Option<Self>> {
+        if !r.read_flag("vui_timing_info_present_flag")? {
+            return Ok(None);
+        }
+        let num_units_in_tick =
+            r.read_bits(VUI_NUM_UNITS_IN_TICK_BITS, "vui_num_units_in_tick")? as u32;
+        let time_scale = r.read_bits(VUI_TIME_SCALE_BITS, "vui_time_scale")? as u32;
+        let num_ticks_poc_diff_one_minus1 = if r.read_flag("vui_poc_proportional_to_timing_flag")? {
+            Some(r.read_ue_u32("vui_num_ticks_poc_diff_one_minus1")?)
+        } else {
+            None
+        };
+        let hrd = if r.read_flag("vui_hrd_parameters_present_flag")? {
+            Some(HevcHrd::parse_reader(r, true, max_sub_layers_minus1)?)
+        } else {
+            None
+        };
+        Ok(Some(Self {
+            num_units_in_tick,
+            time_scale,
+            num_ticks_poc_diff_one_minus1,
+            hrd,
+        }))
+    }
+
+    fn write(timing: Option<&Self>, w: &mut RbspWriter, max_sub_layers_minus1: u8) -> Result<()> {
+        w.flag(timing.is_some(), "vui_timing_info_present_flag")?;
+        let Some(timing) = timing else {
+            return Ok(());
+        };
+        w.bits(
+            u64::from(timing.num_units_in_tick),
+            VUI_NUM_UNITS_IN_TICK_BITS as u32,
+            "vui_num_units_in_tick",
+        )?;
+        w.bits(
+            u64::from(timing.time_scale),
+            VUI_TIME_SCALE_BITS as u32,
+            "vui_time_scale",
+        )?;
+        w.flag(
+            timing.num_ticks_poc_diff_one_minus1.is_some(),
+            "vui_poc_proportional_to_timing_flag",
+        )?;
+        if let Some(ticks) = timing.num_ticks_poc_diff_one_minus1 {
+            w.ue(u64::from(ticks), "vui_num_ticks_poc_diff_one_minus1")?;
+        }
+        w.flag(timing.hrd.is_some(), "vui_hrd_parameters_present_flag")?;
+        if let Some(hrd) = &timing.hrd {
+            hrd.write(w, max_sub_layers_minus1)?;
+        }
+        Ok(())
+    }
+}
+
+impl HevcBitstreamRestriction {
+    fn parse(r: &mut BitReader) -> Result<Option<Self>> {
+        if !r.read_flag("bitstream_restriction_flag")? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            tiles_fixed_structure_flag: r.read_flag("tiles_fixed_structure_flag")?,
+            motion_vectors_over_pic_boundaries_flag: r
+                .read_flag("motion_vectors_over_pic_boundaries_flag")?,
+            restricted_ref_pic_lists_flag: r.read_flag("restricted_ref_pic_lists_flag")?,
+            min_spatial_segmentation_idc: r.read_ue_u32("min_spatial_segmentation_idc")?,
+            max_bytes_per_pic_denom: r.read_ue_u32("max_bytes_per_pic_denom")?,
+            max_bits_per_min_cu_denom: r.read_ue_u32("max_bits_per_min_cu_denom")?,
+            log2_max_mv_length_horizontal: r.read_ue_u32("log2_max_mv_length_horizontal")?,
+            log2_max_mv_length_vertical: r.read_ue_u32("log2_max_mv_length_vertical")?,
+        }))
+    }
+
+    fn write(restriction: Option<&Self>, w: &mut RbspWriter) -> Result<()> {
+        w.flag(restriction.is_some(), "bitstream_restriction_flag")?;
+        let Some(restriction) = restriction else {
+            return Ok(());
+        };
+        w.flag(
+            restriction.tiles_fixed_structure_flag,
+            "tiles_fixed_structure_flag",
+        )?;
+        w.flag(
+            restriction.motion_vectors_over_pic_boundaries_flag,
+            "motion_vectors_over_pic_boundaries_flag",
+        )?;
+        w.flag(
+            restriction.restricted_ref_pic_lists_flag,
+            "restricted_ref_pic_lists_flag",
+        )?;
+        w.ue(
+            u64::from(restriction.min_spatial_segmentation_idc),
+            "min_spatial_segmentation_idc",
+        )?;
+        w.ue(
+            u64::from(restriction.max_bytes_per_pic_denom),
+            "max_bytes_per_pic_denom",
+        )?;
+        w.ue(
+            u64::from(restriction.max_bits_per_min_cu_denom),
+            "max_bits_per_min_cu_denom",
+        )?;
+        w.ue(
+            u64::from(restriction.log2_max_mv_length_horizontal),
+            "log2_max_mv_length_horizontal",
+        )?;
+        w.ue(
+            u64::from(restriction.log2_max_mv_length_vertical),
+            "log2_max_mv_length_vertical",
+        )
+    }
+}
+
 impl HevcVui {
     pub(crate) fn parse_reader(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Self> {
-        let mut out = Self {
-            aspect_ratio_info_present_flag: r.read_flag("aspect_ratio_info_present_flag")?,
-            ..Self::default()
-        };
-        if out.aspect_ratio_info_present_flag {
-            out.aspect_ratio_idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
-            if out.aspect_ratio_idc == EXTENDED_SAR_IDC {
-                out.sar_width = r.read_bits(SAR_WIDTH_BITS, "sar_width")? as u16;
-                out.sar_height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
-            }
-        }
-        out.overscan_info_present_flag = r.read_flag("overscan_info_present_flag")?;
-        if out.overscan_info_present_flag {
-            out.overscan_appropriate_flag = r.read_flag("overscan_appropriate_flag")?;
-        }
-        out.video_signal_type_present_flag = r.read_flag("video_signal_type_present_flag")?;
-        if out.video_signal_type_present_flag {
-            out.video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-            out.video_full_range_flag = r.read_flag("video_full_range_flag")?;
-            out.colour_description_present_flag = r.read_flag("colour_description_present_flag")?;
-            if out.colour_description_present_flag {
-                out.colour_primaries =
-                    r.read_bits(COLOUR_PRIMARIES_BITS, "colour_primaries")? as u8;
-                out.transfer_characteristics =
-                    r.read_bits(TRANSFER_CHARACTERISTICS_BITS, "transfer_characteristics")? as u8;
-                out.matrix_coeffs = r.read_bits(MATRIX_COEFFS_BITS, "matrix_coeffs")? as u8;
-            }
-        }
-        out.chroma_loc_info_present_flag = r.read_flag("chroma_loc_info_present_flag")?;
-        if out.chroma_loc_info_present_flag {
-            out.chroma_sample_loc_type_top_field =
-                r.read_ue_u32("chroma_sample_loc_type_top_field")?;
-            out.chroma_sample_loc_type_bottom_field =
-                r.read_ue_u32("chroma_sample_loc_type_bottom_field")?;
-        }
-        out.neutral_chroma_indication_flag = r.read_flag("neutral_chroma_indication_flag")?;
-        out.field_seq_flag = r.read_flag("field_seq_flag")?;
-        out.frame_field_info_present_flag = r.read_flag("frame_field_info_present_flag")?;
-        out.default_display_window_flag = r.read_flag("default_display_window_flag")?;
-        if out.default_display_window_flag {
-            out.def_disp_win_left_offset = r.read_ue_u32("def_disp_win_left_offset")?;
-            out.def_disp_win_right_offset = r.read_ue_u32("def_disp_win_right_offset")?;
-            out.def_disp_win_top_offset = r.read_ue_u32("def_disp_win_top_offset")?;
-            out.def_disp_win_bottom_offset = r.read_ue_u32("def_disp_win_bottom_offset")?;
-        }
-        out.vui_timing_info_present_flag = r.read_flag("vui_timing_info_present_flag")?;
-        if out.vui_timing_info_present_flag {
-            out.vui_num_units_in_tick =
-                r.read_bits(VUI_NUM_UNITS_IN_TICK_BITS, "vui_num_units_in_tick")? as u32;
-            out.vui_time_scale = r.read_bits(VUI_TIME_SCALE_BITS, "vui_time_scale")? as u32;
-            out.vui_poc_proportional_to_timing_flag =
-                r.read_flag("vui_poc_proportional_to_timing_flag")?;
-            if out.vui_poc_proportional_to_timing_flag {
-                out.vui_num_ticks_poc_diff_one_minus1 =
-                    r.read_ue_u32("vui_num_ticks_poc_diff_one_minus1")?;
-            }
-            if r.read_flag("vui_hrd_parameters_present_flag")? {
-                out.vui_hrd_parameters =
-                    Some(HevcHrd::parse_reader(&mut *r, true, max_sub_layers_minus1)?);
-            }
-        }
-        out.bitstream_restriction_flag = r.read_flag("bitstream_restriction_flag")?;
-        if out.bitstream_restriction_flag {
-            out.tiles_fixed_structure_flag = r.read_flag("tiles_fixed_structure_flag")?;
-            out.motion_vectors_over_pic_boundaries_flag =
-                r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
-            out.restricted_ref_pic_lists_flag = r.read_flag("restricted_ref_pic_lists_flag")?;
-            out.min_spatial_segmentation_idc = r.read_ue_u32("min_spatial_segmentation_idc")?;
-            out.max_bytes_per_pic_denom = r.read_ue_u32("max_bytes_per_pic_denom")?;
-            out.max_bits_per_min_cu_denom = r.read_ue_u32("max_bits_per_min_cu_denom")?;
-            out.log2_max_mv_length_horizontal = r.read_ue_u32("log2_max_mv_length_horizontal")?;
-            out.log2_max_mv_length_vertical = r.read_ue_u32("log2_max_mv_length_vertical")?;
-        }
+        let mut out = Self::default();
+        out.parse_into(r, max_sub_layers_minus1)?;
         Ok(out)
     }
 
+    /// Read the VUI in syntax order into `self`. A group is stored once it is
+    /// read to its end, so when an error stops the read, everything before the
+    /// failing group is in `self`; the fields start from whatever `self` held.
+    pub(crate) fn parse_into(
+        &mut self,
+        r: &mut BitReader,
+        max_sub_layers_minus1: u8,
+    ) -> Result<()> {
+        self.picture.parse_into(r)?;
+        self.neutral_chroma_indication_flag = r.read_flag("neutral_chroma_indication_flag")?;
+        self.field_seq_flag = r.read_flag("field_seq_flag")?;
+        self.frame_field_info_present_flag = r.read_flag("frame_field_info_present_flag")?;
+        self.default_display_window = HevcDefaultDisplayWindow::parse(r)?;
+        self.timing = HevcVuiTimingInfo::parse(r, max_sub_layers_minus1)?;
+        self.restriction = HevcBitstreamRestriction::parse(r)?;
+        Ok(())
+    }
+
     pub(crate) fn write(&self, w: &mut RbspWriter, max_sub_layers_minus1: u8) -> Result<()> {
-        w.flag(
-            self.aspect_ratio_info_present_flag,
-            "aspect_ratio_info_present_flag",
-        )?;
-        if self.aspect_ratio_info_present_flag {
-            w.byte(self.aspect_ratio_idc, "aspect_ratio_idc")?;
-            if self.aspect_ratio_idc == EXTENDED_SAR_IDC {
-                w.bits(
-                    u64::from(self.sar_width),
-                    SAR_WIDTH_BITS as u32,
-                    "sar_width",
-                )?;
-                w.bits(
-                    u64::from(self.sar_height),
-                    SAR_HEIGHT_BITS as u32,
-                    "sar_height",
-                )?;
-            }
-        }
-        w.flag(
-            self.overscan_info_present_flag,
-            "overscan_info_present_flag",
-        )?;
-        if self.overscan_info_present_flag {
-            w.flag(self.overscan_appropriate_flag, "overscan_appropriate_flag")?;
-        }
-        w.flag(
-            self.video_signal_type_present_flag,
-            "video_signal_type_present_flag",
-        )?;
-        if self.video_signal_type_present_flag {
-            w.bits(
-                u64::from(self.video_format),
-                VIDEO_FORMAT_BITS as u32,
-                "video_format",
-            )?;
-            w.flag(self.video_full_range_flag, "video_full_range_flag")?;
-            w.flag(
-                self.colour_description_present_flag,
-                "colour_description_present_flag",
-            )?;
-            if self.colour_description_present_flag {
-                w.byte(self.colour_primaries, "colour_primaries")?;
-                w.byte(self.transfer_characteristics, "transfer_characteristics")?;
-                w.byte(self.matrix_coeffs, "matrix_coeffs")?;
-            }
-        }
-        w.flag(
-            self.chroma_loc_info_present_flag,
-            "chroma_loc_info_present_flag",
-        )?;
-        if self.chroma_loc_info_present_flag {
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_top_field),
-                "chroma_sample_loc_type_top_field",
-            )?;
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_bottom_field),
-                "chroma_sample_loc_type_bottom_field",
-            )?;
-        }
+        self.picture.write(w)?;
         w.flag(
             self.neutral_chroma_indication_flag,
             "neutral_chroma_indication_flag",
@@ -809,100 +827,9 @@ impl HevcVui {
             self.frame_field_info_present_flag,
             "frame_field_info_present_flag",
         )?;
-        w.flag(
-            self.default_display_window_flag,
-            "default_display_window_flag",
-        )?;
-        if self.default_display_window_flag {
-            w.ue(
-                u64::from(self.def_disp_win_left_offset),
-                "def_disp_win_left_offset",
-            )?;
-            w.ue(
-                u64::from(self.def_disp_win_right_offset),
-                "def_disp_win_right_offset",
-            )?;
-            w.ue(
-                u64::from(self.def_disp_win_top_offset),
-                "def_disp_win_top_offset",
-            )?;
-            w.ue(
-                u64::from(self.def_disp_win_bottom_offset),
-                "def_disp_win_bottom_offset",
-            )?;
-        }
-        w.flag(
-            self.vui_timing_info_present_flag,
-            "vui_timing_info_present_flag",
-        )?;
-        if self.vui_timing_info_present_flag {
-            w.bits(
-                u64::from(self.vui_num_units_in_tick),
-                VUI_NUM_UNITS_IN_TICK_BITS as u32,
-                "vui_num_units_in_tick",
-            )?;
-            w.bits(
-                u64::from(self.vui_time_scale),
-                VUI_TIME_SCALE_BITS as u32,
-                "vui_time_scale",
-            )?;
-            w.flag(
-                self.vui_poc_proportional_to_timing_flag,
-                "vui_poc_proportional_to_timing_flag",
-            )?;
-            if self.vui_poc_proportional_to_timing_flag {
-                w.ue(
-                    u64::from(self.vui_num_ticks_poc_diff_one_minus1),
-                    "vui_num_ticks_poc_diff_one_minus1",
-                )?;
-            }
-            w.flag(
-                self.vui_hrd_parameters.is_some(),
-                "vui_hrd_parameters_present_flag",
-            )?;
-            if let Some(hrd) = &self.vui_hrd_parameters {
-                hrd.write(w, max_sub_layers_minus1)?;
-            }
-        }
-        w.flag(
-            self.bitstream_restriction_flag,
-            "bitstream_restriction_flag",
-        )?;
-        if self.bitstream_restriction_flag {
-            w.flag(
-                self.tiles_fixed_structure_flag,
-                "tiles_fixed_structure_flag",
-            )?;
-            w.flag(
-                self.motion_vectors_over_pic_boundaries_flag,
-                "motion_vectors_over_pic_boundaries_flag",
-            )?;
-            w.flag(
-                self.restricted_ref_pic_lists_flag,
-                "restricted_ref_pic_lists_flag",
-            )?;
-            w.ue(
-                u64::from(self.min_spatial_segmentation_idc),
-                "min_spatial_segmentation_idc",
-            )?;
-            w.ue(
-                u64::from(self.max_bytes_per_pic_denom),
-                "max_bytes_per_pic_denom",
-            )?;
-            w.ue(
-                u64::from(self.max_bits_per_min_cu_denom),
-                "max_bits_per_min_cu_denom",
-            )?;
-            w.ue(
-                u64::from(self.log2_max_mv_length_horizontal),
-                "log2_max_mv_length_horizontal",
-            )?;
-            w.ue(
-                u64::from(self.log2_max_mv_length_vertical),
-                "log2_max_mv_length_vertical",
-            )?;
-        }
-        Ok(())
+        HevcDefaultDisplayWindow::write(self.default_display_window.as_ref(), w)?;
+        HevcVuiTimingInfo::write(self.timing.as_ref(), w, max_sub_layers_minus1)?;
+        HevcBitstreamRestriction::write(self.restriction.as_ref(), w)
     }
 }
 

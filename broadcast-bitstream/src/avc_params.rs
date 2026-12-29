@@ -10,6 +10,9 @@
 use crate::bitreader::{BitReader, ceil_log2};
 use crate::error::{Error, Result};
 use crate::ps_writer::RbspWriter;
+use crate::vui::{
+    VuiPicture, read_aspect_ratio, read_chroma_sample_loc, read_overscan, read_video_signal,
+};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
@@ -46,30 +49,21 @@ const SCALING_LIST_LEN: usize = 64;
 const SCALING_START_VALUE: i64 = 8;
 /// Modulus of the scaling-list recurrence (§7.3.2.1.1.1).
 const SCALING_MODULUS: i64 = 256;
-/// `aspect_ratio_idc` value of Extended_SAR (§E.1.1).
-const EXTENDED_SAR_IDC: u8 = 255;
 /// Largest `num_ref_frames_in_pic_order_cnt_cycle` (§7.4.2.1).
 const POC_CYCLE_MAX: u32 = 255;
 
 // Field widths of the syntax elements, as their descriptors state.
-const ASPECT_RATIO_IDC_BITS: usize = 8;
 const BIT_RATE_SCALE_BITS: usize = 4;
-const COLOUR_PRIMARIES_BITS: usize = 8;
 const CONSTRAINT_SET_FLAGS_BITS: usize = 8;
 const CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const CPB_SIZE_SCALE_BITS: usize = 4;
 const DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS: usize = 5;
 const LEVEL_IDC_BITS: usize = 8;
-const MATRIX_COEFFICIENTS_BITS: usize = 8;
 const NUM_UNITS_IN_TICK_BITS: usize = 32;
 const PROFILE_IDC_BITS: usize = 8;
-const SAR_HEIGHT_BITS: usize = 16;
-const SAR_WIDTH_BITS: usize = 16;
 const TIME_OFFSET_LENGTH_BITS: usize = 5;
 const TIME_SCALE_BITS: usize = 32;
-const TRANSFER_CHARACTERISTICS_BITS: usize = 8;
-const VIDEO_FORMAT_BITS: usize = 3;
 const WEIGHTED_BIPRED_IDC_BITS: usize = 2;
 
 /// NAL unit type of an SPS (H.264 Table 7-1).
@@ -117,22 +111,7 @@ pub struct AvcHrdEntry {
 /// `vui_parameters()` (Annex E.1.1), every field.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AvcVui {
-    pub(crate) aspect_ratio_info_present_flag: bool,
-    pub(crate) aspect_ratio_idc: u8,
-    pub(crate) sar_width: u16,
-    pub(crate) sar_height: u16,
-    pub(crate) overscan_info_present_flag: bool,
-    pub(crate) overscan_appropriate_flag: bool,
-    pub(crate) video_signal_type_present_flag: bool,
-    pub(crate) video_format: u8,
-    pub(crate) video_full_range_flag: bool,
-    pub(crate) colour_description_present_flag: bool,
-    pub(crate) colour_primaries: u8,
-    pub(crate) transfer_characteristics: u8,
-    pub(crate) matrix_coefficients: u8,
-    pub(crate) chroma_loc_info_present_flag: bool,
-    pub(crate) chroma_sample_loc_type_top_field: u32,
-    pub(crate) chroma_sample_loc_type_bottom_field: u32,
+    pub(crate) picture: VuiPicture,
     pub(crate) timing_info_present_flag: bool,
     pub(crate) num_units_in_tick: u32,
     pub(crate) time_scale: u32,
@@ -734,24 +713,10 @@ impl AvcVui {
             }
             Ok(())
         };
-        let aspect = (|| -> Result<bool> {
+        let aspect = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("aspect_ratio_info_present_flag")?;
-            let mut idc = 0u8;
-            let mut width = 0u16;
-            let mut height = 0u16;
-            if flag {
-                idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
-                if idc == EXTENDED_SAR_IDC {
-                    width = r.read_bits(SAR_WIDTH_BITS, "sar_width")? as u16;
-                    height = r.read_bits(SAR_HEIGHT_BITS, "sar_height")? as u16;
-                }
-            }
-            out.aspect_ratio_info_present_flag = flag;
-            out.aspect_ratio_idc = idc;
-            out.sar_width = width;
-            out.sar_height = height;
-            Ok(true)
+            out.picture.aspect_ratio = read_aspect_ratio(r)?;
+            Ok(())
         })();
         if aspect.is_err() && tolerant {
             return Ok(());
@@ -759,14 +724,7 @@ impl AvcVui {
         aspect?;
         let overscan = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("overscan_info_present_flag")?;
-            let value = if flag {
-                r.read_flag("overscan_appropriate_flag")?
-            } else {
-                false
-            };
-            out.overscan_info_present_flag = flag;
-            out.overscan_appropriate_flag = value;
+            out.picture.overscan_appropriate = read_overscan(r)?;
             Ok(())
         })();
         if overscan.is_err() && tolerant {
@@ -775,32 +733,7 @@ impl AvcVui {
         overscan?;
         let video_signal = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("video_signal_type_present_flag")?;
-            let mut video_format = 0u8;
-            let mut full_range = false;
-            let mut colour_flag = false;
-            let mut primaries = 0u8;
-            let mut transfer = 0u8;
-            let mut matrix = 0u8;
-            if flag {
-                video_format = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-                full_range = r.read_flag("video_full_range_flag")?;
-                colour_flag = r.read_flag("colour_description_present_flag")?;
-                if colour_flag {
-                    primaries = r.read_bits(COLOUR_PRIMARIES_BITS, "colour_primaries")? as u8;
-                    transfer = r
-                        .read_bits(TRANSFER_CHARACTERISTICS_BITS, "transfer_characteristics")?
-                        as u8;
-                    matrix = r.read_bits(MATRIX_COEFFICIENTS_BITS, "matrix_coefficients")? as u8;
-                }
-            }
-            out.video_signal_type_present_flag = flag;
-            out.video_format = video_format;
-            out.video_full_range_flag = full_range;
-            out.colour_description_present_flag = colour_flag;
-            out.colour_primaries = primaries;
-            out.transfer_characteristics = transfer;
-            out.matrix_coefficients = matrix;
+            out.picture.video_signal = read_video_signal(r)?;
             Ok(())
         })();
         if video_signal.is_err() && tolerant {
@@ -809,16 +742,7 @@ impl AvcVui {
         video_signal?;
         let chroma_loc = (|| -> Result<()> {
             next(r)?;
-            let flag = r.read_flag("chroma_loc_info_present_flag")?;
-            let mut top = 0u32;
-            let mut bottom = 0u32;
-            if flag {
-                top = r.read_ue_u32("chroma_sample_loc_type_top_field")?;
-                bottom = r.read_ue_u32("chroma_sample_loc_type_bottom_field")?;
-            }
-            out.chroma_loc_info_present_flag = flag;
-            out.chroma_sample_loc_type_top_field = top;
-            out.chroma_sample_loc_type_bottom_field = bottom;
+            out.picture.chroma_sample_loc = read_chroma_sample_loc(r)?;
             Ok(())
         })();
         if chroma_loc.is_err() && tolerant {
@@ -920,67 +844,7 @@ impl AvcVui {
     }
 
     fn write(&self, w: &mut RbspWriter) -> Result<()> {
-        w.flag(
-            self.aspect_ratio_info_present_flag,
-            "aspect_ratio_info_present_flag",
-        )?;
-        if self.aspect_ratio_info_present_flag {
-            w.byte(self.aspect_ratio_idc, "aspect_ratio_idc")?;
-            if self.aspect_ratio_idc == EXTENDED_SAR_IDC {
-                w.bits(
-                    u64::from(self.sar_width),
-                    SAR_WIDTH_BITS as u32,
-                    "sar_width",
-                )?;
-                w.bits(
-                    u64::from(self.sar_height),
-                    SAR_HEIGHT_BITS as u32,
-                    "sar_height",
-                )?;
-            }
-        }
-        w.flag(
-            self.overscan_info_present_flag,
-            "overscan_info_present_flag",
-        )?;
-        if self.overscan_info_present_flag {
-            w.flag(self.overscan_appropriate_flag, "overscan_appropriate_flag")?;
-        }
-        w.flag(
-            self.video_signal_type_present_flag,
-            "video_signal_type_present_flag",
-        )?;
-        if self.video_signal_type_present_flag {
-            w.bits(
-                u64::from(self.video_format),
-                VIDEO_FORMAT_BITS as u32,
-                "video_format",
-            )?;
-            w.flag(self.video_full_range_flag, "video_full_range_flag")?;
-            w.flag(
-                self.colour_description_present_flag,
-                "colour_description_present_flag",
-            )?;
-            if self.colour_description_present_flag {
-                w.byte(self.colour_primaries, "colour_primaries")?;
-                w.byte(self.transfer_characteristics, "transfer_characteristics")?;
-                w.byte(self.matrix_coefficients, "matrix_coefficients")?;
-            }
-        }
-        w.flag(
-            self.chroma_loc_info_present_flag,
-            "chroma_loc_info_present_flag",
-        )?;
-        if self.chroma_loc_info_present_flag {
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_top_field),
-                "chroma_sample_loc_type_top_field",
-            )?;
-            w.ue(
-                u64::from(self.chroma_sample_loc_type_bottom_field),
-                "chroma_sample_loc_type_bottom_field",
-            )?;
-        }
+        self.picture.write(w)?;
         w.flag(self.timing_info_present_flag, "timing_info_present_flag")?;
         if self.timing_info_present_flag {
             w.bits(

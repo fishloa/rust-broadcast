@@ -299,6 +299,8 @@ pub mod timecode;
 pub mod user_data;
 #[cfg(feature = "vp9")]
 pub mod vp9;
+#[cfg(any(feature = "h264", feature = "hevc"))]
+mod vui;
 #[cfg(feature = "vvc")]
 pub mod vvc;
 
