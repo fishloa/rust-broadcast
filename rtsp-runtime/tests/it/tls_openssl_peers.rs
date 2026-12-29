@@ -21,8 +21,8 @@ const REQUEST: &[u8] = b"GET / HTTP/1.0\r\n\r\n";
 const TOOL_ENV: &str = "RUST_BROADCAST_OPENSSL";
 
 fn openssl(args: &[&str]) {
-    let output = output_bounded(Command::new(tool("openssl")).args(args), DEADLINE)
-        .expect("run openssl");
+    let output =
+        output_bounded(Command::new(tool("openssl")).args(args), DEADLINE).expect("run openssl");
     assert!(
         output.status.success(),
         "openssl {args:?}: {}",

@@ -175,7 +175,16 @@ pub const TABLE: &[Crate] = &[
         )],
         facade: &[],
     },
-    plain!("rtsp-runtime"),
+    Crate {
+        name: "rtsp-runtime",
+        allow: &[],
+        type_allow: &[(
+            "rustls",
+            "crypto::CryptoProvider",
+            "`tls_provider::crypto_provider` (hidden from the docs) is the workspace's one rustls provider, built where `multimux` and the tests can share it without a new crate; no other type from rustls is allowed in this API (#5317)",
+        )],
+        facade: &[],
+    },
     plain!("rtmp-runtime"),
     Crate {
         name: "srt-runtime",

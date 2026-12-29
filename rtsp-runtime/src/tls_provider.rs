@@ -97,7 +97,7 @@ static SUPPORTED_SIG_ALGS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms
 
 /// The crypto provider every TLS configuration of the workspace is built with.
 #[must_use]
-pub fn crypto_provider() -> Arc<CryptoProvider> {
+pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(CryptoProvider {
         cipher_suites: DEFAULT_CIPHER_SUITES.to_vec(),
         kx_groups: DEFAULT_KX_GROUPS.to_vec(),

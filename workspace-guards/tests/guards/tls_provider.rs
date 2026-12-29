@@ -163,8 +163,8 @@ fn no_deprecated_provider_call_and_one_provider_home() {
 fn signature_algorithms_match_the_rustls_ring_provider() {
     let rustls = std::fs::read_to_string(rustls_source_dir().join("src/crypto/ring/mod.rs"))
         .expect("the rustls ring provider source");
-    let ours = std::fs::read_to_string(workspace_root().join(PROVIDER_HOME))
-        .expect("the provider home");
+    let ours =
+        std::fs::read_to_string(workspace_root().join(PROVIDER_HOME)).expect("the provider home");
     assert_eq!(
         sig_algs_item(&ours),
         sig_algs_item(&rustls),

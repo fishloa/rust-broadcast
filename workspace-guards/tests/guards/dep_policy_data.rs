@@ -114,7 +114,12 @@ pub const PURPOSES: &[Purpose] = &[
     ),
     family(
         "rustls TLS (one family)",
-        &["rustls", "tokio-rustls", "rustls-pki-types", "rustls-webpki"],
+        &[
+            "rustls",
+            "tokio-rustls",
+            "rustls-pki-types",
+            "rustls-webpki",
+        ],
     ),
     family("HTTP cookies (one family)", &["cookie", "cookie_store"]),
     family(
