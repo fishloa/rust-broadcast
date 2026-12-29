@@ -159,6 +159,9 @@ struct Live {
     last_byte_at: Instant,
     last_sample_at: Instant,
     seen_first_sample: bool,
+    /// The connection went on in 1.0 after a probe nobody answered: its first sample makes its
+    /// server a 1.0 server for the session.
+    confirms_v1: bool,
     /// The host stopped reading this connection for the read-ahead gate: the
     /// stall timers are held until it resumes.
     read_paused: bool,
@@ -751,6 +754,7 @@ impl RtspSource {
             last_byte_at: now,
             last_sample_at: now,
             seen_first_sample: false,
+            confirms_v1: false,
             read_paused: false,
             stale_replayed: false,
             media_bytes: 0,
@@ -1661,6 +1665,7 @@ impl RtspSource {
     fn emit_sample(&mut self, track: TrackId, sample: Sample, now: Instant) {
         self.announce_discontinuity();
         self.announce_tracks();
+        let confirms_v1 = self.confirms_v1();
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -1668,7 +1673,9 @@ impl RtspSource {
             self.events.push_back(Event::Status(Status::Live));
             live.seen_first_sample = true;
             self.attempt = 0;
+            live.confirms_v1 = confirms_v1;
         }
+        let confirmed = live.seen_first_sample && live.confirms_v1;
         live.last_sample_at = now;
         live.starved_data_fired = false;
         live.starved_nodata_fired = false;
@@ -1679,6 +1686,9 @@ impl RtspSource {
             sample,
             join: None,
         });
+        if confirmed {
+            self.confirm_v1();
+        }
     }
 
     fn flush_depacketiser(&mut self, now: Instant) {

@@ -166,10 +166,10 @@ fn a_probe_met_by_a_closed_connection_downgrades_on_a_new_one() {
 
 #[test]
 fn a_silent_probe_times_out_and_downgrades() {
-    let (mut host, fixture) = started(short_start(preferred()));
+    let (mut host, fixture) = started(preferred());
     host.peer.script.insert("OPTIONS".into(), Act::Silent);
-    host.run_for(4 * SEC);
-    assert_eq!(host.connects, 1);
+    host.run_for(19 * SEC / 10);
+    assert_eq!(host.connects, 1, "the probe's own bound is 2 s");
     host.peer.script.clear();
     host.run_for(2 * SEC);
     assert_eq!(
@@ -556,4 +556,68 @@ fn a_connection_that_fails_before_a_sample_forgets_the_version_and_probes_again(
     host.run_for(30 * SEC);
     assert!(host.peer.count("OPTIONS") >= 2, "{:?}", host.peer.methods());
     assert!(host.connects >= 3);
+}
+
+#[test]
+fn a_1_0_connection_after_an_unanswered_probe_remembers_its_server_once_it_has_a_sample() {
+    let (mut host, fixture) = started(preferred());
+    host.peer.script.insert("OPTIONS".into(), Act::Close);
+    host.peer.script.insert("PLAY".into(), Act::Close);
+    host.drain();
+    host.peer.script.clear();
+    host.run_for(SEC / 2);
+    host.drain();
+    host.run_for(SEC);
+    assert_eq!(host.peer.count("PLAY"), 1, "{:?}", host.peer.methods());
+    assert_eq!(samples(&host), 0);
+    let mut probe_connects = 0;
+    let mut last_options = host.peer.count("OPTIONS");
+    for _ in 0..10 * 30 {
+        host.run_for(SEC / 10);
+        let options = host.peer.count("OPTIONS");
+        if options > last_options {
+            probe_connects += options - last_options;
+            last_options = options;
+            assert_eq!(samples(&host), 0, "{:?}", host.peer.methods());
+            host.peer.script.insert("OPTIONS".into(), Act::Close);
+            host.peer_closes();
+            host.drain();
+            host.peer.script.clear();
+            host.run_for(10 * SEC);
+        }
+    }
+    assert!(
+        probe_connects >= 3,
+        "every connection without a sample probes again: {probe_connects}"
+    );
+    play_frames(&mut host, &fixture);
+    assert!(samples(&host) > 0);
+    let probes = host.peer.count("OPTIONS");
+    for round in 0..3 {
+        host.peer_closes();
+        let before = versions(&host).len();
+        host.run_for(10 * SEC);
+        assert_eq!(versions(&host).len(), before + 1, "round {round}");
+        assert_eq!(
+            versions(&host).last(),
+            Some(&(RtspVersion::V1, RtspVersionReason::Remembered)),
+            "round {round}"
+        );
+        assert_eq!(
+            host.peer.count("OPTIONS"),
+            probes,
+            "round {round}: the server is remembered as 1.0"
+        );
+        let descr = host
+            .peer
+            .log
+            .iter()
+            .rev()
+            .find(|r| r.method == "DESCRIBE")
+            .unwrap();
+        assert!(descr.head.contains("RTSP/1.0"), "round {round}");
+        let played_before = samples(&host);
+        play_frames(&mut host, &fixture);
+        assert!(samples(&host) > played_before, "round {round}");
+    }
 }

@@ -47,6 +47,9 @@ pub(super) struct Version {
     policy: RtspVersionPolicy,
     remembered: VecDeque<(Server, RtspVersion)>,
     switch: Option<RtspVersionReason>,
+    /// The live connection went on in 1.0 after a probe nobody answered: once it produces a
+    /// sample, its server is remembered as a 1.0 server.
+    confirm: bool,
     credentials: Option<Credentials>,
     redirected: bool,
 }
@@ -57,6 +60,7 @@ impl Version {
             policy,
             remembered: VecDeque::new(),
             switch: None,
+            confirm: false,
             credentials: None,
             redirected: false,
         }
@@ -160,6 +164,7 @@ impl RtspSource {
             return false;
         }
         if let Some(reason) = self.version.switch.take() {
+            self.version.confirm = true;
             self.chosen(RtspVersion::V1, reason);
             return false;
         }
@@ -350,6 +355,16 @@ impl RtspSource {
         self.events
             .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
         self.standby = super::Standby::Backoff(Some(now));
+    }
+
+    pub(super) fn confirms_v1(&self) -> bool {
+        self.version.confirm
+    }
+
+    pub(super) fn confirm_v1(&mut self) {
+        if self.live.as_ref().is_some_and(|live| live.confirms_v1) {
+            self.remember(RtspVersion::V1);
+        }
     }
 
     pub(super) fn on_notice(&mut self, notice: RtspNotice, now: Instant) {
