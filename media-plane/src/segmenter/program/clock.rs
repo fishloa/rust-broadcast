@@ -11,10 +11,10 @@
 //! that one is on, the first on a new timeline, or, once the other track has got as far without a
 //! step of its own, back on the one it left. A timeline (an epoch) says where each track is in its
 //! place, whichever way the track came there, so two tracks that end on one epoch are in step. A
-//! track that is before its place leaves the difference out ([`Gap`]) at its next sample that goes
-//! on without a step: one wrong time stamp steps back first and leaves nothing out. A video key
-//! frame alone has its gap before it, where a segment can start; when that was a wrong time stamp,
-//! the other tracks leave the same time out.
+//! track that is before its place leaves the difference out ([`Gap`]), which is known at its next
+//! sample that goes on without a step: one wrong time stamp steps back first and leaves nothing
+//! out. The caller keeps a sample that stepped ([`Placed::stepped`]) until then, so that the gap
+//! goes before it.
 
 use std::collections::BTreeMap;
 
@@ -46,7 +46,10 @@ pub(super) struct Gap {
 pub(super) struct Placed {
     /// What to take from the sample's times, in ticks of the track.
     pub(super) shift: i64,
+    /// Goes before the sample that stepped last, with this sample's `shift` for both.
     pub(super) gap: Option<Gap>,
+    /// The sample is not where its track ended: where it goes is known at the track's next one.
+    pub(super) stepped: bool,
 }
 
 /// The distances of a track from the one it is compared with, lately.
@@ -135,9 +138,6 @@ struct Track {
     early_us: i128,
     /// When the track last had a sample, counted in samples of the programme.
     seen: u64,
-    /// The step of the last sample, when its gap was left out before it: a key frame goes after
-    /// its gap, which no later sample has confirmed yet.
-    unconfirmed: Option<i64>,
 }
 
 impl Track {
@@ -157,7 +157,6 @@ impl Track {
             anchored_off: 0,
             early_us: 0,
             seen: 0,
-            unconfirmed: None,
         }
     }
 
@@ -335,9 +334,14 @@ impl ProgramClock {
     pub(super) fn before(&mut self, id: TrackId, sample: &Sample) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
+        let mut stepped = false;
         let Some(at) = sample.timing.and_then(|t| t.dts()) else {
             let shift = track.off;
-            return Some(Placed { shift, gap });
+            return Some(Placed {
+                shift,
+                gap,
+                stepped,
+            });
         };
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let other = self.other(id);
@@ -345,18 +349,11 @@ impl ProgramClock {
             None => self.start(&mut track, at, other),
             Some(end) if track.measured => {
                 let step = at.saturating_sub(end);
-                let paid = track.unconfirmed.take();
-                let back = |paid: i64| track.us(step.saturating_add(paid)).abs() <= STEP_US;
                 if track.us(step).abs() <= STEP_US {
                     gap = self.settle(&mut track, at, other);
-                } else if paid.is_some_and(back) {
-                    track.off = track.off.saturating_add(step);
                 } else {
                     self.step(&mut track, end, step, other);
-                    if track.is_video && sample.flags.is_sync {
-                        gap = self.leave_out(&mut track, other);
-                        track.unconfirmed = gap.map(|_| step);
-                    }
+                    stepped = true;
                 }
             }
             Some(_) => {}
@@ -376,7 +373,11 @@ impl ProgramClock {
         let shift = track.off;
         self.tracks.insert(id, track);
         self.forget_epochs();
-        Some(Placed { shift, gap })
+        Some(Placed {
+            shift,
+            gap,
+            stepped,
+        })
     }
 
     /// The first sample of a track: as far from the other one as in the source, or where a
@@ -536,18 +537,15 @@ mod tests {
         /// A sample of a tenth of a second at `at` tenths: the time left out before it, in
         /// milliseconds.
         fn at(&mut self, id: u32, at: i32) -> i64 {
-            self.sample(id, at, id != VIDEO || at % 10 == 0)
-        }
-
-        fn sample(&mut self, id: u32, at: i32, key: bool) -> i64 {
             let scale = self.scale(id);
             let dts = i64::from(at) * scale / 10;
             let lasts = u32::try_from(scale / 10).ok();
-            let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, key).expect("timing");
+            let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
                 .before(TrackId::new(id), &sample)
                 .expect("a place");
+            assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);
             placed.gap.map_or(0, |gap| gap.ticks * 1_000 / scale)
         }
@@ -563,32 +561,14 @@ mod tests {
         }
     }
 
-    /// Before a key frame of the video, and else at the sample that goes on after the step.
     #[test]
-    fn a_gap_is_left_out_where_the_track_goes_on() {
-        for (lost, kept, from, at) in [
-            (VIDEO, AUDIO, 180, 180),
-            (VIDEO, AUDIO, 175, 176),
-            (AUDIO, VIDEO, 180, 181),
-        ] {
+    fn a_gap_is_known_at_the_second_sample_after_it() {
+        for (lost, kept) in [(VIDEO, AUDIO), (AUDIO, VIDEO)] {
             let mut rig = Rig::playing();
             assert!(rig.one(kept, 100..200).is_empty());
-            let lost_ms = i64::from(from - 100) * 100;
-            assert_eq!(rig.one(lost, from..200), [(at, lost_ms)], "{lost}");
+            assert_eq!(rig.one(lost, 180..200), [(181, 8_000)], "{lost}");
             assert_eq!(rig.apart_ms(), 0);
         }
-    }
-
-    /// A key frame with a wrong time stamp has had its gap: the audio leaves the same time out.
-    #[test]
-    fn a_wrong_time_stamp_of_a_key_frame_leaves_the_same_out_in_every_track() {
-        let mut rig = Rig::playing();
-        assert!(rig.one(AUDIO, 100..150).is_empty());
-        assert!(rig.one(VIDEO, 100..150).is_empty());
-        assert_eq!(rig.sample(VIDEO, 153, true), 300);
-        assert!(rig.one(VIDEO, 151..160).is_empty());
-        assert_eq!(rig.one(AUDIO, 150..160), [(150, 300)]);
-        assert_eq!(rig.apart_ms(), 0);
     }
 
     #[test]
@@ -616,7 +596,7 @@ mod tests {
     fn an_outage_of_both_tracks_of_different_length() {
         let mut rig = Rig::playing();
         assert!(rig.one(AUDIO, 130..300).is_empty());
-        assert_eq!(rig.one(VIDEO, 200..260), [(200, 7_000)]);
+        assert_eq!(rig.one(VIDEO, 200..260), [(201, 7_000)]);
         assert_eq!(rig.apart_ms(), 4_000);
 
         let mut rig = Rig::playing();
@@ -634,7 +614,7 @@ mod tests {
                 let mut rig = Rig::playing();
                 for at in 100..300 {
                     for track in [VIDEO, AUDIO] {
-                        let wrong = track == id && at == 155;
+                        let wrong = track == id && at == 150;
                         let stamp = at + if wrong { by } else { 0 };
                         assert_eq!(rig.at(track, stamp), 0, "{by} {id} {at}");
                     }
@@ -673,7 +653,7 @@ mod tests {
         rig.specs[1] = aac_track_spec(TrackId::new(NEW_AUDIO));
         rig.clock.on_tracks(&rig.specs, &|_| true);
         assert!(rig.one(NEW_AUDIO, 150..180).is_empty());
-        assert_eq!(rig.one(VIDEO, 170..180), [(170, 7_000)]);
+        assert_eq!(rig.one(VIDEO, 170..180), [(171, 7_000)]);
         assert_eq!(rig.placed[&NEW_AUDIO], rig.placed[&VIDEO]);
     }
 

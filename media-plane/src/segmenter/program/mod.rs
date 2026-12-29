@@ -1051,6 +1051,10 @@ pub struct ProgramSegmenter {
     /// Set when the segmenter was built anew: each track then starts as far
     /// from the others as the programme's timeline has it.
     rebase: Option<Rebase>,
+    /// Per track, the sample whose times stepped, kept until the track's next
+    /// one says where it goes: with what to take from its times, and where the
+    /// programme was before it.
+    stepped: BTreeMap<TrackId, (Sample, i64, Option<i128>)>,
     /// Wall-clock origin for delivery times passed to the detector.
     pub(crate) ingest_origin: stage::Instant,
     /// Start-gate (Apple authoring 7.4 MUST: segments start on a sync/IDR
@@ -1303,6 +1307,7 @@ impl ProgramSegmenter {
         now: stage::Instant,
     ) {
         if generation > self.track_generation {
+            self.release_stepped();
             let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
             let previous_moves = self.timescale_moves.clone();
             match self.apply_track_change(trunk, events, siblings, generation, now) {
@@ -1676,6 +1681,7 @@ impl ProgramSegmenter {
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: None,
+            stepped: BTreeMap::new(),
             ingest_origin: now,
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -1927,15 +1933,47 @@ impl ProgramSegmenter {
         findings
     }
 
-    /// Segment `sample` where the programme's clock puts it ([`clock`]).
+    /// Segment `sample` where the programme's clock puts it ([`clock`]). A
+    /// sample whose times stepped waits for the next one of its track, which
+    /// says whether time is left out before it.
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let reached = self.clock.frontier_us();
-        let placed = self.clock.before(track_id, &sample);
-        let shift = match placed {
-            Some(placed) => placed.shift,
-            None => self.shift_with_lead(track_id),
+        let Some(placed) = self.clock.before(track_id, &sample) else {
+            let shift = self.shift_with_lead(track_id);
+            self.segment_placed(track_id, sample, shift, None, reached);
+            return;
         };
-        let gap = placed.and_then(|placed| placed.gap);
+        if let Some((kept, own, before)) = self.stepped.remove(&track_id) {
+            let shift = placed.gap.map_or(own, |_| placed.shift);
+            self.segment_placed(track_id, kept, shift, placed.gap, before);
+        } else if placed.gap.is_some() {
+            self.segment_placed(track_id, sample, placed.shift, placed.gap, reached);
+            return;
+        }
+        if placed.stepped {
+            self.stepped
+                .insert(track_id, (sample, placed.shift, reached));
+        } else {
+            self.segment_placed(track_id, sample, placed.shift, None, reached);
+        }
+    }
+
+    /// Segment the samples that wait for the next one of their track, where
+    /// their tracks ended: no next one comes before what follows.
+    fn release_stepped(&mut self) {
+        for (track_id, (sample, shift, reached)) in std::mem::take(&mut self.stepped) {
+            self.segment_placed(track_id, sample, shift, None, reached);
+        }
+    }
+
+    fn segment_placed(
+        &mut self,
+        track_id: TrackId,
+        sample: Sample,
+        shift: i64,
+        gap: Option<clock::Gap>,
+        reached: Option<i128>,
+    ) {
         self.place_rebuilt(track_id, &sample, shift, gap, reached);
         if let Some(gap) = gap
             && let Err(e) = self.leave_gap(track_id, gap)
@@ -2566,6 +2604,7 @@ impl ProgramSegmenter {
     /// Returns `(parts_published, segments_published)` from this call.
     pub fn flush(&mut self, now: stage::Instant) -> (usize, usize) {
         self.now = now;
+        self.release_stepped();
         if let Err(e) = self.seg.finish() {
             tracing::warn!(error = %e, "driver-backed segmenter flush failed");
         }
