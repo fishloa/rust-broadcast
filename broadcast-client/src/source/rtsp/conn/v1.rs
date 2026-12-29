@@ -1,8 +1,7 @@
 //! The RTSP 1.0 engine of one connection, on the shared `Connection` contract. What the source
-//! needs of it beyond the contract: the request commands, the credentials, and whether the
-//! engine holds credentials a 401 is answered with (its own retry replays the request).
+//! needs of it beyond the contract: the request commands, the credentials, and the events the
+//! engine tells about its own work (the answer details, the 401 replay).
 
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use broadcast_core::stage::Instant;
@@ -13,15 +12,24 @@ use super::{Answer, Out};
 
 pub(super) struct V1 {
     pub(super) client: Client,
-    /// The engine holds credentials a 401 is answered with: its own retry replays the request.
-    pub(super) authed: bool,
+    /// What the engine read out of the answer whose `Response` has not been told yet.
+    answer: Option<AnswerParts>,
+}
+
+/// The parts of an answer a `401`/`302`/`SETUP`/`PLAY` reply carries besides its status.
+struct AnswerParts {
+    location: Option<alloc::string::String>,
+    content_base: Option<alloc::string::String>,
+    challenge: Option<alloc::string::String>,
+    rtp_info: Vec<rtsp_runtime::RtpInfoEntry>,
+    transport: Option<rtsp_runtime::Transport>,
 }
 
 impl V1 {
     pub(super) fn new(client: Client) -> Self {
         Self {
             client,
-            authed: false,
+            answer: None,
         }
     }
 
@@ -32,7 +40,6 @@ impl V1 {
         creds: broadcast_auth::Credentials,
         challenge: Option<&str>,
     ) {
-        self.authed = true;
         if let Some(challenge) = challenge
             && self
                 .client
@@ -70,35 +77,46 @@ impl V1 {
     /// One event of the 1.0 engine, as one thing the source acts on.
     pub(super) fn take_event(&mut self, event: ClientEvent, out: &mut Vec<Out>) {
         match event {
+            ClientEvent::Answer {
+                location,
+                content_base,
+                challenge,
+                rtp_info,
+                transport,
+                ..
+            } => {
+                self.answer = Some(AnswerParts {
+                    location,
+                    content_base,
+                    challenge,
+                    rtp_info,
+                    transport,
+                });
+            }
             ClientEvent::Response {
                 method,
                 status,
                 body,
                 ..
-            } => out.push(Out::Answer(Answer {
-                method,
-                status,
-                body,
-                location: self
-                    .client
-                    .session()
-                    .redirect_location()
-                    .map(ToString::to_string),
-                content_base: self
-                    .client
-                    .session()
-                    .content_base()
-                    .map(ToString::to_string),
-                challenge: self
-                    .client
-                    .session()
-                    .last_challenge()
-                    .map(ToString::to_string),
-                withheld: None,
-                rtp_info: self.client.session_mut().take_rtp_info(),
-                transport: self.client.session_mut().take_negotiated_transport(),
-                v2: None,
-            })),
+            } => {
+                let parts = self.answer.take();
+                out.push(Out::Answer(Answer {
+                    method,
+                    status,
+                    body,
+                    location: parts.as_ref().and_then(|p| p.location.clone()),
+                    content_base: parts.as_ref().and_then(|p| p.content_base.clone()),
+                    challenge: parts.as_ref().and_then(|p| p.challenge.clone()),
+                    withheld: None,
+                    rtp_info: parts
+                        .as_ref()
+                        .map(|p| p.rtp_info.clone())
+                        .unwrap_or_default(),
+                    transport: parts.and_then(|p| p.transport),
+                    v2: None,
+                }));
+            }
+            ClientEvent::AuthRetry { .. } => out.push(Out::AuthRetry),
             ClientEvent::Media { channel, data } => out.push(Out::Media {
                 channel,
                 data: data.to_vec(),

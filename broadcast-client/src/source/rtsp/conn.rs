@@ -52,6 +52,9 @@ pub(super) enum Out {
     },
     /// The 2.0 engine answered a request in 1.0: the connection goes on as 1.0.
     AnsweredInRtsp1,
+    /// The 1.0 engine sent a request again, with credentials, after a `401`: a second stale
+    /// challenge is not answered again.
+    AuthRetry,
     /// The 2.0 probe found no answer.
     ProbeNoAnswer(rtsp_runtime::v2::NoAnswerReason),
     /// The 2.0 probe was answered in 1.0; the connection goes on as 1.0 at `next_cseq`, with
@@ -191,16 +194,13 @@ impl Conn {
         matches!(self.engine, Engine::V2(_))
     }
 
-    pub(super) fn v1_mut(&mut self) -> Option<&mut rtsp_runtime::v1::Client> {
-        match &mut self.engine {
-            Engine::V1(v1) => Some(&mut v1.client),
-            _ => None,
+    /// Whether the engine has a server session, so a TEARDOWN is worth sending.
+    pub(super) fn has_session(&self) -> bool {
+        match &self.engine {
+            Engine::V1(v1) => v1.client.session_id().is_some(),
+            Engine::V2(_) => true,
+            Engine::Probing(_) => false,
         }
-    }
-
-    /// The 1.0 engine holds credentials a 401 is answered with: its own retry replays the request.
-    pub(super) fn authed(&self) -> bool {
-        matches!(&self.engine, Engine::V1(v1) if v1.authed)
     }
 
     /// The engine is given credentials: the challenge that was shown before first (so the next

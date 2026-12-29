@@ -290,6 +290,31 @@ pub enum ClientEvent {
         /// The body of the answer, possibly empty.
         body: Vec<u8>,
     },
+    /// What the session read out of the answer of a host request, told once just before its
+    /// [`ClientEvent::Response`]: the parts a host would otherwise re-read from the session.
+    Answer {
+        /// The request the answer belongs to.
+        request: RequestId,
+        /// The `Location` of a 3xx answer (RFC 2326 §12.30), if it gave one.
+        location: Option<String>,
+        /// The `Content-Base` of a 200 to DESCRIBE (RFC 2326 §12.5), if the answer gave one.
+        content_base: Option<String>,
+        /// The `WWW-Authenticate` challenge of a 401 (RFC 2326 §12.44), if the answer gave one.
+        challenge: Option<String>,
+        /// The `RTP-Info` entries of a 200 to PLAY (RFC 2326 §12.33).
+        rtp_info: Vec<crate::RtpInfoEntry>,
+        /// The transport a 200 to SETUP negotiated (RFC 2326 §12.39).
+        transport: Option<crate::Transport>,
+    },
+    /// The engine sent a request again by itself, with credentials, after a `401` (RFC 2326
+    /// §14): the bytes are queued for the next [`Connection::poll`]. The answer comes under the
+    /// same [`RequestId`], with a new `CSeq`.
+    AuthRetry {
+        /// The request sent again.
+        request: RequestId,
+        /// The `CSeq` it was sent with this time.
+        cseq: u32,
+    },
     /// A request of the server (`OPTIONS`, `GET_PARAMETER`, `SET_PARAMETER`, `ANNOUNCE`,
     /// `REDIRECT`, ...). It was answered with `status`, and the answer is queued.
     ServerRequest {
@@ -325,6 +350,8 @@ impl ClientEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Response { .. } => "response",
+            Self::Answer { .. } => "answer",
+            Self::AuthRetry { .. } => "auth retry",
             Self::KeepAliveRefused { .. } => "keep-alive refused",
             Self::ServerRequest { .. } => "server request",
             Self::Media { .. } => "media",

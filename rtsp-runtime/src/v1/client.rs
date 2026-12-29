@@ -375,6 +375,19 @@ impl Client {
                     return;
                 }
                 if let Some(id) = self.requests.remove(&cseq) {
+                    let location = self.session.redirect_location().map(str::to_owned);
+                    let content_base = self.session.content_base().map(str::to_owned);
+                    let challenge = self.session.last_challenge().map(str::to_owned);
+                    let rtp_info = self.session.rtp_info().to_vec();
+                    let transport = self.session.negotiated_transport().cloned();
+                    self.outbox.push_event(ClientEvent::Answer {
+                        request: id,
+                        location,
+                        content_base,
+                        challenge,
+                        rtp_info,
+                        transport,
+                    });
                     self.outbox.push_event(ClientEvent::Response {
                         request: id,
                         cseq,
@@ -382,17 +395,26 @@ impl Client {
                         status,
                         body,
                     });
+                    // The keep-alive is armed from the last answer (a request is answered, the
+                    // server's session timeout restarts): RFC 2326 §12.37.
+                    self.session.mark_activity(now);
                     self.session_due = self.session_due_at(now);
                     self.arm_read(now);
                 }
             }
             SessionEvent::AuthRetry { cseq, request, .. } => {
+                let mut retried = None;
                 if let Some(source) = self.session.retried_from(cseq)
                     && let Some(id) = self.requests.remove(&source)
                 {
                     self.requests.insert(cseq, id);
+                    retried = Some(id);
                 }
                 self.outbox.push_send(request.into_bytes());
+                if let Some(id) = retried {
+                    self.outbox
+                        .push_event(ClientEvent::AuthRetry { request: id, cseq });
+                }
                 self.session_due = self.session_due_at(now);
                 self.arm_read(now);
             }

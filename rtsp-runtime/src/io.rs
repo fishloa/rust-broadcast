@@ -435,7 +435,9 @@ where
                 | crate::v1::ClientEvent::ServerRequest { .. }
                 | crate::v1::ClientEvent::Media { .. }
                 | crate::v1::ClientEvent::Damage(_)
-                | crate::v1::ClientEvent::Disconnected(_) => {}
+                | crate::v1::ClientEvent::Disconnected(_)
+                | crate::v1::ClientEvent::Answer { .. }
+                | crate::v1::ClientEvent::AuthRetry { .. } => {}
             }
         }
     }

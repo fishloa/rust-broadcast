@@ -508,6 +508,13 @@ impl ClientSession {
         self.negotiated_transport.as_ref()
     }
 
+    /// The `RTP-Info` entries (RFC 2326 12.33) of the most recent successful PLAY response.
+    /// Empty when the response carried no usable `RTP-Info`.
+    #[must_use]
+    pub fn rtp_info(&self) -> &[RtpInfoEntry] {
+        &self.rtp_info
+    }
+
     /// Takes the `RTP-Info` entries (RFC 2326 12.33) of the most recent successful PLAY response,
     /// leaving none behind. Empty when the response carried no usable `RTP-Info`.
     pub fn take_rtp_info(&mut self) -> Vec<RtpInfoEntry> {

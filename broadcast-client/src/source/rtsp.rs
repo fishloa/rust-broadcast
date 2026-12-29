@@ -16,7 +16,6 @@ use alloc::borrow::Cow;
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::time::Duration;
 
 use crate::ConnId;
 use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
@@ -276,9 +275,7 @@ fn route(tracks: &[TrackInit], channel: u8) -> Option<(TrackId, bool)> {
 }
 
 fn engine_wake(live: &Live) -> Option<Instant> {
-    let due = live.conn.next_deadline()?;
-    let next = live.last_byte_at.checked_add(Duration::from_nanos(1));
-    Some(next.map_or(due, |next| due.max(next)))
+    live.conn.next_deadline()
 }
 
 impl RtspSource {
@@ -748,50 +745,25 @@ impl RtspSource {
     fn drop_connection(&mut self, teardown: bool, now: Instant) {
         if let Some(mut live) = self.live.take() {
             let conn = live.id;
-            if teardown {
-                let ordered = self.torn_down_2_0(&mut live, now);
-                if !ordered
-                    && let Some(client) = live.conn.v1_mut()
-                    && client.session_id().is_some()
-                    && live.conn.teardown(
-                        &control_uri(live.plan.as_ref(), &self.uri),
-                        &self.request_url,
-                        now,
-                    )
-                {
-                    let mut send = |out: Out| {
-                        if let Out::Send(bytes) = out {
-                            self.actions.push_back(Action::Send { conn, bytes });
-                        }
-                    };
-                    live.conn.drain(now, &mut send);
-                }
+            if teardown
+                && live.conn.has_session()
+                && live.conn.teardown(
+                    &control_uri(live.plan.as_ref(), &self.uri),
+                    &live.aggregate.clone(),
+                    now,
+                )
+            {
+                let mut send = |out: Out| {
+                    if let Out::Send(bytes) = out {
+                        self.actions.push_back(Action::Send { conn, bytes });
+                    }
+                };
+                live.conn.drain(now, &mut send);
             }
             self.actions.push_back(Action::Close { conn });
             self.standby = Standby::Closed;
         }
         self.version.forget_connection();
-    }
-
-    /// Whether the connection's session is ended by the 2.0 engine and its TEARDOWN bytes queued.
-    fn torn_down_2_0(&mut self, live: &mut Live, now: Instant) -> bool {
-        if !live.conn.is_2_0() {
-            return false;
-        }
-        let conn = live.id;
-        let aggregate = live.aggregate.clone();
-        if live
-            .conn
-            .teardown(&control_uri(live.plan.as_ref(), &self.uri), &aggregate, now)
-        {
-            let mut send = |out: Out| {
-                if let Out::Send(bytes) = out {
-                    self.actions.push_back(Action::Send { conn, bytes });
-                }
-            };
-            live.conn.drain(now, &mut send);
-        }
-        true
     }
 
     fn send(&mut self, req: Req, now: Instant) -> bool {
@@ -917,6 +889,11 @@ impl RtspSource {
                 *keep = false;
             }
             Out::Notice(notice) => self.on_notice(notice, now),
+            Out::AuthRetry => {
+                if let Some(live) = self.live.as_mut() {
+                    live.stale_replayed = true;
+                }
+            }
             Out::Ended { notice, close } => {
                 if host_closed {
                     let _ = notice;
@@ -1059,9 +1036,6 @@ impl RtspSource {
             return;
         }
         live.stale_replayed = false;
-        if let Some(client) = live.conn.v1_mut() {
-            client.session_mut().mark_activity(now);
-        }
         let proceeded = match req {
             Req::Describe => self.on_describe_ok(&body, content_base.as_deref(), now),
             Req::Setup(index) => self.on_setup_ok(index, transport.as_ref(), now),
@@ -1124,9 +1098,6 @@ impl RtspSource {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        if live.conn.authed() {
-            live.stale_replayed = true;
-        }
         match auth.handle_unauthorized(status, &headers, had_credentials, live.stale_replayed) {
             AuthDecision::Wait(events) => {
                 self.events.extend(events.into_iter().map(Event::from));
@@ -1848,6 +1819,7 @@ impl RtspSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::time::Duration;
 
     /// A source whose first connection is up under `conn` (a 1.0 engine, connected), in `phase`.
     fn connected_source(url: &Url) -> RtspSource {

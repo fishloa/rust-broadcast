@@ -388,7 +388,10 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
         text.contains("Authorization: Digest "),
         "the retry is signed"
     );
-    assert!(events.is_empty(), "no Response for a 401 that is retried");
+    assert!(
+        matches!(events.as_slice(), [ClientEvent::AuthRetry { .. }]),
+        "the replay is told as AuthRetry, no Response for a 401 that is retried: {events:?}"
+    );
 
     let ok = "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\n\r\nv=0\n";
     client.on_data(ok.as_bytes(), now);
@@ -660,7 +663,8 @@ fn a_request_over_the_bound_is_refused_and_leaves_the_session_as_it_was() {
     assert!(
         matches!(
             events.as_slice(),
-            [ClientEvent::Response { request, .. }] if *request == second
+            [ClientEvent::Answer { request, .. }, ClientEvent::Response { request: answered, .. }]
+                if *request == second && *answered == second
         ),
         "{events:?}"
     );
