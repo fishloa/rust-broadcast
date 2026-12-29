@@ -267,6 +267,7 @@ impl Ingest {
 
     /// Hand one datagram's packet, with the sequence number and SSRC it
     /// carries, to the receiver.
+    #[inline]
     pub fn push(&mut self, seq: u16, ssrc: u32, payload: &[u8], now: Instant) -> PushOut {
         self.stats.datagrams = self.stats.datagrams.saturating_add(1);
         let mut out = Vec::new();
@@ -282,6 +283,7 @@ impl Ingest {
     }
 
     /// Release the packets that have waited their reorder wait, up to `now`.
+    #[inline]
     pub fn poll(&mut self, now: Instant) -> PushOut {
         let mut out = Vec::new();
         while let Some((ext, oldest)) = self.buffer.first_held() {
@@ -329,6 +331,7 @@ impl Ingest {
         }
     }
 
+    #[inline]
     fn push_rtp(
         &mut self,
         seq: u16,

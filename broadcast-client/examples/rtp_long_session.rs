@@ -58,13 +58,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     drain(&mut session, now(clock), &mut socket);
     let conn = socket.ok_or("no socket")?;
-    let body = [0u8; TS_PACKET];
+    let mut body = [0u8; TS_PACKET];
+    body[0] = mpeg_ts::ts::TS_SYNC_BYTE;
     let mut times = Vec::new();
     for run in 0..runs {
         let starts = run as u32 * DATAGRAMS;
-            let begin = std::time::Instant::now();
-            for i in 0..DATAGRAMS {
-            clock += 1_000;
+        let begin = std::time::Instant::now();
+        for i in 0..DATAGRAMS {
+            clock += 1;
             let seq = (starts as u16).wrapping_add(i as u16);
             let wire = rtp_datagram(seq, 0xA1A1_A1A1, &body);
             session.on_data(conn, &wire, now(clock));
@@ -77,8 +78,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let elapsed = begin.elapsed().as_nanos();
         times.push(elapsed);
-        clock += 60_000_000;
-        drain(&mut session, now(clock), &mut socket);
     }
     times.sort_unstable();
     let median = times[times.len() / 2];
