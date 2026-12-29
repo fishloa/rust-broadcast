@@ -405,6 +405,11 @@ async fn rtsp_media(stream: &mut TcpStream) {
     }
 }
 
+async fn end_gracefully(mut stream: TcpStream) {
+    let _ = stream.shutdown().await;
+    std::future::pending::<()>().await;
+}
+
 async fn rtsp_cases() -> Vec<Case> {
     let url = |port: u16, scheme: &str| format!("{scheme}://127.0.0.1:{port}/stream");
     let mut out = Vec::new();
@@ -429,7 +434,7 @@ async fn rtsp_cases() -> Vec<Case> {
     );
     let port = tcp_peer(|mut s| async move {
         rtsp_until_play(&mut s).await;
-        tokio::time::sleep(PEER_SETTLE).await;
+        end_gracefully(s).await;
     })
     .await;
     add(
@@ -443,7 +448,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "no media within the connect timeout",
-        rtsp(url(port, "rtsp"), SHORT_CONNECT, LONG_READ),
+        rtsp(url(port, "rtsp"), CONNECT, LONG_READ),
     );
     let port = tcp_peer(|mut s| async move {
         rtsp_until_play(&mut s).await;
@@ -471,7 +476,7 @@ async fn rtsp_cases() -> Vec<Case> {
     let port = tcp_peer(|mut s| async move {
         rtsp_until_play(&mut s).await;
         rtsp_media(&mut s).await;
-        tokio::time::sleep(PEER_SETTLE).await;
+        end_gracefully(s).await;
     })
     .await;
     add(
