@@ -294,3 +294,8 @@ pub mod push_stalled_peer;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod memory_long_run;
+
+#[path = "seam_tests/push_sender_sessions.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod push_sender_sessions;
