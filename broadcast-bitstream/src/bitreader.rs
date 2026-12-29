@@ -16,7 +16,7 @@ use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 use crate::error::{Error, Result};
 
-/// Largest `cpb_cnt_minus1` of an HRD (ITU-T H.264 §E.2.2, H.265 §E.3.2, H.266 §7.4.3.16: 0..=31).
+/// Largest `cpb_cnt_minus1` of an HRD (ITU-T H.264 §E.2.2, H.265 §E.3.2, H.266 §7.4.6.1: 0..=31).
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 const HRD_CPB_CNT_MINUS1_MAX: u32 = 31;
 
@@ -434,7 +434,7 @@ impl BitReader {
     }
 
     /// `cpb_cnt_minus1` of `hrd_parameters()` (H.264 §E.2.2, H.265 §E.3.2) and
-    /// `hrd_cpb_cnt_minus1` of `general_timing_hrd_parameters()` (H.266 §7.4.3.16),
+    /// `hrd_cpb_cnt_minus1` of `general_timing_hrd_parameters()` (H.266 §7.4.6.1),
     /// each 0..=31.
     pub(crate) fn read_cpb_cnt_minus1(&mut self, what: &'static str) -> Result<u32> {
         let value = self.read_ue_u32(what)?;
