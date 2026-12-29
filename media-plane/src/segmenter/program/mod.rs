@@ -1515,8 +1515,6 @@ impl ProgramSegmenter {
         self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
         self.idr_hold.clear();
         self.idr_hold_bytes = 0;
-        // What the gate drops is no gap of the source.
-        self.clock.break_reported();
     }
 
     /// Start this run's media timeline where `route_handle` says `program`'s
@@ -2619,6 +2617,9 @@ impl ProgramSegmenter {
             }
             if admitted && self.seg.awaits_video() && (self.start_gate_open || audio_alone) {
                 self.rearm_start_gate(self.anchor.is_some());
+                // The segmenter places a track that joins by its own rule, which
+                // takes a step for another timeline.
+                self.clock.break_reported();
             }
         }
 
