@@ -930,3 +930,54 @@ fn a_blank_line_on_its_own_does_not_hang_the_server() {
     drain(&mut server, now, &mut out, &mut events);
     assert!(String::from_utf8_lossy(&out).starts_with("RTSP/1.0 200 OK\r\n"));
 }
+
+/// Every answer tells its own details and no other's, also when several arrive in one read: the
+/// session keeps the last `Transport`, `RTP-Info`, `Content-Base` and challenge beyond them.
+#[test]
+fn an_answer_tells_only_what_it_carried() {
+    let now = at(0);
+    let mut client = client();
+    client.on_connected(now).unwrap();
+    let offer = rtsp_runtime::Transport::parse("RTP/AVP/TCP;unicast;interleaved=0-1").unwrap();
+    client.describe(URI, now).unwrap();
+    client.setup(&format!("{URI}/video"), &offer, now).unwrap();
+    client.setup(&format!("{URI}/audio"), &offer, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Base: rtsp://example.test/base/\r\nContent-Length: 0\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 3\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n\r\n",
+        now,
+    );
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.play(URI, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 4\r\nSession: 7\r\nRTP-Info: url=rtsp://example.test/stream/video;seq=1;rtptime=2\r\n\r\n",
+        now,
+    );
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.get_parameter(URI, b"", now).unwrap();
+    client.on_data(b"RTSP/1.0 200 OK\r\nCSeq: 5\r\nSession: 7\r\n\r\n", now);
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    let told: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ClientEvent::Response(r) => Some((
+                r.content_base.as_deref(),
+                r.transport.as_ref().and_then(|t| t.specs[0].interleaved),
+                r.rtp_info.len(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Some("rtsp://example.test/base/"), None, 0),
+            (None, Some((0, 1)), 0),
+            (None, Some((2, 3)), 0),
+            (None, None, 1),
+            (None, None, 0),
+        ]
+    );
+}

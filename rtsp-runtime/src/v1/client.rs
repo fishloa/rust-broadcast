@@ -375,10 +375,23 @@ impl Client {
                 }
                 if let Some(id) = self.requests.remove(&cseq) {
                     let location = self.session.redirect_location().map(str::to_owned);
-                    let content_base = self.session.content_base().map(str::to_owned);
-                    let challenge = self.session.last_challenge().map(str::to_owned);
-                    let rtp_info = self.session.rtp_info().to_vec();
-                    let transport = self.session.negotiated_transport().cloned();
+                    // The session keeps these beyond their answer: each is told only with the
+                    // answer it belongs to.
+                    let ok = status.is_success();
+                    let content_base = (method == crate::Method::Describe && ok)
+                        .then(|| self.session.content_base().map(str::to_owned))
+                        .flatten();
+                    let challenge = (status == crate::StatusCode::Unauthorized)
+                        .then(|| self.session.last_challenge().map(str::to_owned))
+                        .flatten();
+                    let rtp_info = if method == crate::Method::Play && ok {
+                        self.session.rtp_info().to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    let transport = (method == crate::Method::Setup && ok)
+                        .then(|| self.session.negotiated_transport().cloned())
+                        .flatten();
                     self.outbox
                         .push_event(ClientEvent::Response(Box::new(Response {
                             id,
@@ -445,13 +458,21 @@ impl Connection for Client {
         if !self.outbox.phase().is_open() {
             return;
         }
-        let outcome = self.session.handle_data(data);
-        for event in outcome.events {
-            self.on_session_event(event, now);
-        }
-        if let Some(error) = outcome.error {
-            self.end_from_session_error(error);
-            return;
+        self.session.push_input(data);
+        let mut events = Vec::new();
+        loop {
+            let handled = self.session.next_inflow(&mut events);
+            for event in events.drain(..) {
+                self.on_session_event(event, now);
+            }
+            match handled {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    self.end_from_session_error(error);
+                    return;
+                }
+            }
         }
         if self.owes_read() && self.read_due.is_none() {
             self.arm_read(now);

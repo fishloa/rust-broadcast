@@ -200,11 +200,12 @@ impl RtmpSource {
             return;
         }
         self.now = now;
+        // The engine's own timers are off: the start, stall and reconnect timers are the policy's.
         let mut client = Engine::new(
             self.client_config(),
             Timings::for_profile(self.profile)
-                .with_handshake(self.policy_timings().0)
-                .with_read_idle(self.policy_timings().1),
+                .with_handshake(Duration::ZERO)
+                .with_read_idle(Duration::ZERO),
             EngineBounds::for_profile(self.profile),
         )
         .with_mode(ClientMode::Play);
@@ -218,27 +219,16 @@ impl RtmpSource {
         self.pump_policy(now);
     }
 
-    /// The engine's own timers are off: the start, stall and reconnect timers are the policy's
-    /// (the source's, as before the engine).
-    const fn policy_timings(&self) -> (Duration, Duration) {
-        (Duration::ZERO, Duration::ZERO)
-    }
-
     /// Drains the RTMP engine on `conn`: the bytes it queued, then its events.
     fn pump_engine(&mut self, conn: ConnId, now: Instant) {
-        let now_us = now;
         loop {
             let Some(client) = self.client.as_mut() else {
                 return;
             };
-            let mut actions = Vec::new();
-            while let Some(action) = Connection::poll(client, now_us) {
+            while let Some(action) = Connection::poll(client, now) {
                 if let EngineAction::Send(bytes) = action {
-                    actions.push(bytes);
+                    self.actions.push_back(Action::Send { conn, bytes });
                 }
-            }
-            for bytes in actions {
-                self.actions.push_back(Action::Send { conn, bytes });
             }
             let Some(event) = Connection::next_event(client) else {
                 break;

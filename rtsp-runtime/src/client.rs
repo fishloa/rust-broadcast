@@ -746,26 +746,40 @@ impl ClientSession {
     }
 
     fn handle_data_into(&mut self, data: &[u8], events: &mut Vec<ClientEvent>) -> Result<()> {
+        self.push_input(data);
+        while self.next_inflow(events)? {}
+        Ok(())
+    }
+
+    /// Takes inbound bytes for [`next_inflow`](Self::next_inflow).
+    pub(crate) fn push_input(&mut self, data: &[u8]) {
         self.inlet.push(data);
-        while let Some(inflow) = self.inlet.next()? {
-            match inflow {
-                Inflow::Junk(range) => {
-                    let damage = Damage::new(
-                        broadcast_core::damage::DamageKind::Resynchronised,
-                        broadcast_core::damage::Severity::Degraded,
-                        "RTSP interleaved junk",
-                    )
-                    .with_byte_range(range);
-                    self.publish(events, damage)?;
-                }
-                Inflow::Media(frame) => events.push(ClientEvent::MediaData {
-                    channel: frame.channel,
-                    data: frame.payload,
-                }),
-                Inflow::Message(message) => self.process_message(message, events)?,
+    }
+
+    /// Handles one message, frame or run of junk of the input. `false` once nothing whole is
+    /// left. Between two calls the session holds what the last answer carried, and no later one.
+    pub(crate) fn next_inflow(&mut self, events: &mut Vec<ClientEvent>) -> Result<bool> {
+        let Some(inflow) = self.inlet.next()? else {
+            self.inlet.check_backlog()?;
+            return Ok(false);
+        };
+        match inflow {
+            Inflow::Junk(range) => {
+                let damage = Damage::new(
+                    broadcast_core::damage::DamageKind::Resynchronised,
+                    broadcast_core::damage::Severity::Degraded,
+                    "RTSP interleaved junk",
+                )
+                .with_byte_range(range);
+                self.publish(events, damage)?;
             }
+            Inflow::Media(frame) => events.push(ClientEvent::MediaData {
+                channel: frame.channel,
+                data: frame.payload,
+            }),
+            Inflow::Message(message) => self.process_message(message, events)?,
         }
-        self.inlet.check_backlog()
+        Ok(true)
     }
 
     /// Hand one report to the caller's policy: publish it, or end the
