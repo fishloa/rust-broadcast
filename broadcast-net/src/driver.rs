@@ -358,6 +358,7 @@ where
                     match self.read_now().await {
                         Polled::Bytes(count) => return Ok(self.fed(count)),
                         Polled::Ended => return self.read_end(),
+                        Polled::Failed(error) => return self.read_end_error(error),
                         Polled::None => {}
                     }
                 }
@@ -443,7 +444,7 @@ where
             };
             match turn {
                 Turn::Read(Ok(0)) => self.read_end(),
-                Turn::Read(Err(error)) => self.read_end_error(DriverError::Io(error)),
+                Turn::Read(Err(error)) => self.read_end_error(error),
                 Turn::Read(Ok(count)) => {
                     self.reads_since_write = self.reads_since_write.saturating_add(1);
                     if is_writing && self.reads_since_write >= READ_TURNS {
@@ -524,6 +525,7 @@ where
                     return Ok(step);
                 }
                 Polled::Ended => return self.read_end(),
+                Polled::Failed(error) => return self.read_end_error(error),
                 Polled::None => {}
             }
             let now = self.clock();
@@ -584,7 +586,7 @@ where
     async fn failed_turn(&mut self) -> Result<Step, DriverError> {
         match self.read_now().await {
             Polled::Bytes(count) => return Ok(self.fed(count)),
-            Polled::Ended => return Err(self.end_failed()),
+            Polled::Ended | Polled::Failed(_) => return Err(self.end_failed()),
             Polled::None => {}
         }
         let now = self.clock();
@@ -643,12 +645,12 @@ where
     }
 
     /// The read failed with `error`: the error is returned unless a write error waits first.
-    fn read_end_error(&mut self, error: DriverError) -> Result<Step, DriverError> {
+    fn read_end_error(&mut self, error: io::Error) -> Result<Step, DriverError> {
         self.end_read();
         if let Some(error) = self.failed.take() {
             return Err(error);
         }
-        Err(error)
+        Err(DriverError::Io(error))
     }
 
     /// A read of zero bytes after the stream was polled ready: the stream ended.
@@ -690,7 +692,7 @@ where
         match result {
             Ok(()) if buf.filled().is_empty() => Polled::Ended,
             Ok(()) => Polled::Bytes(buf.filled().len()),
-            Err(_) => Polled::Ended,
+            Err(error) => Polled::Failed(error),
         }
     }
 
@@ -786,6 +788,7 @@ where
 enum Polled {
     Bytes(usize),
     Ended,
+    Failed(io::Error),
     None,
 }
 

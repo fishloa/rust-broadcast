@@ -1221,3 +1221,69 @@ impl AsyncWrite for Silent {
         Poll::Ready(Ok(()))
     }
 }
+
+/// A stream whose reads fail with a reset and whose writes are taken.
+struct Resetter {
+    error: Arc<AtomicBool>,
+}
+
+impl AsyncRead for Resetter {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.error.load(Ordering::SeqCst) {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "reset by peer",
+            )));
+        }
+        Poll::Pending
+    }
+}
+
+impl AsyncWrite for Resetter {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// A reset found while serving a deadline that has passed is an error, as the same reset seen
+/// in the select is: it is not a clean end.
+#[tokio::test(start_paused = true)]
+async fn a_reset_found_at_a_deadline_is_an_error() {
+    let error = Arc::new(AtomicBool::new(false));
+    let stream = Resetter {
+        error: Arc::clone(&error),
+    };
+    let engine = Slow::new(0, Instant::ZERO);
+    let mut driver = Driver::new(stream, engine, config(Duration::from_secs(10)));
+    ok(driver.step().await);
+    while driver.engine_mut().next_event().is_some() {}
+    tokio::time::advance(Duration::from_secs(1)).await;
+    error.store(true, Ordering::SeqCst);
+    let outcome = driver.step().await;
+    match outcome {
+        Err(DriverError::Io(fault)) => {
+            assert_eq!(fault.kind(), io::ErrorKind::ConnectionReset);
+        }
+        other => panic!("a reset at the deadline is an error, got {other:?}"),
+    }
+    assert_eq!(
+        driver.engine_mut().next_event(),
+        Some(Event::Disconnected("connection ended"))
+    );
+}
