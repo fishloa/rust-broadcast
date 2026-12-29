@@ -118,11 +118,6 @@ const C3_LENGTH_MASK: u8 = 0x1F;
 /// Variable-length header is `EXT1`, the service-link code and one header byte.
 const SET_DEPTH_HEADER_LEN: usize = 3;
 const HEADER_BYTE_INDEX: usize = 2;
-const CAPTION_WINDOW_ID_BITS: u32 = 3;
-const RESERVED_PAIR_BITS: u32 = 2;
-const RESERVED_TRIPLE_BITS: u32 = 3;
-const SEGMENT_COUNT_BITS: u32 = 4;
-const FRAME_COUNT_BITS: u32 = 6;
 const BODY_LEN_LOWER: usize = 2;
 const BODY_LEN_UPPER: usize = 27;
 /// `caption_disparity_data()`'s two-byte base body.
@@ -350,13 +345,13 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
         .read_bool("all_windows")
         .map_err(BitError::into_error::<crate::Error>)?;
     let caption_window_id = reader
-        .read_bits(CAPTION_WINDOW_ID_BITS, "caption_window_id")
+        .read_bits(3, "caption_window_id")
         .map_err(BitError::into_error::<crate::Error>)? as u8;
     let temporal_extension = reader
         .read_bool("temporal_extension_flag")
         .map_err(BitError::into_error::<crate::Error>)?;
     let reserved = reader
-        .read_bits(RESERVED_PAIR_BITS, "reserved")
+        .read_bits(2, "reserved")
         .map_err(BitError::into_error::<crate::Error>)? as u8;
     if reserved != SPEC_RESERVED_PAIR {
         return Err(crate::Error::InvalidSetDepth {
@@ -368,7 +363,7 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
     if temporal_extension {
         let alternate = signed(&mut reader, DISPARITY_BITS, "alternate_disparity")? as i16;
         let reserved = reader
-            .read_bits(RESERVED_TRIPLE_BITS, "reserved")
+            .read_bits(3, "reserved")
             .map_err(BitError::into_error::<crate::Error>)? as u8;
         if reserved != SPEC_TEMPORAL_RESERVED {
             return Err(crate::Error::InvalidSetDepth {
@@ -377,7 +372,7 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
         }
         let mut segments = Vec::new();
         let segment_count = reader
-            .read_bits(SEGMENT_COUNT_BITS, "segment_count")
+            .read_bits(4, "segment_count")
             .map_err(BitError::into_error::<crate::Error>)? as u8;
         if segment_count == 0 {
             return Err(crate::Error::InvalidSetDepth {
@@ -386,7 +381,7 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
         }
         for _ in 0..segment_count {
             let frame_count = reader
-                .read_bits(FRAME_COUNT_BITS, "frame_count")
+                .read_bits(6, "frame_count")
                 .map_err(BitError::into_error::<crate::Error>)? as u8;
             let reserved = reader
                 .read_bool("reserved")
@@ -484,7 +479,7 @@ impl Serialize for SetDepth {
                     CAPTION_WINDOW_ID_MASK,
                     "caption_window_id",
                 )?),
-                CAPTION_WINDOW_ID_BITS,
+                3,
                 "caption_window_id",
             )
             .map_err(BitError::into_error::<crate::Error>)?;
@@ -492,11 +487,7 @@ impl Serialize for SetDepth {
             .write_bool(data.temporal.is_some(), "temporal_extension_flag")
             .map_err(BitError::into_error::<crate::Error>)?;
         writer
-            .write_bits(
-                u64::from(SPEC_RESERVED_PAIR),
-                RESERVED_PAIR_BITS,
-                "reserved",
-            )
+            .write_bits(u64::from(SPEC_RESERVED_PAIR), 2, "reserved")
             .map_err(BitError::into_error::<crate::Error>)?;
         write_signed(
             &mut writer,
@@ -518,11 +509,7 @@ impl Serialize for SetDepth {
                 "alternate_disparity",
             )?;
             writer
-                .write_bits(
-                    u64::from(SPEC_TEMPORAL_RESERVED),
-                    RESERVED_TRIPLE_BITS,
-                    "reserved",
-                )
+                .write_bits(u64::from(SPEC_TEMPORAL_RESERVED), 3, "reserved")
                 .map_err(BitError::into_error::<crate::Error>)?;
             if !(SEGMENT_COUNT_LOWER..=SEGMENT_COUNT_UPPER).contains(&temporal.segments.len()) {
                 return Err(crate::Error::InvalidSetDepth {
@@ -530,11 +517,7 @@ impl Serialize for SetDepth {
                 });
             }
             writer
-                .write_bits(
-                    temporal.segments.len() as u64,
-                    SEGMENT_COUNT_BITS,
-                    "segment_count",
-                )
+                .write_bits(temporal.segments.len() as u64, 4, "segment_count")
                 .map_err(BitError::into_error::<crate::Error>)?;
             for segment in &temporal.segments {
                 writer
@@ -544,7 +527,7 @@ impl Serialize for SetDepth {
                             FRAME_COUNT_MASK,
                             "frame_count",
                         )?),
-                        FRAME_COUNT_BITS,
+                        6,
                         "frame_count",
                     )
                     .map_err(BitError::into_error::<crate::Error>)?;
