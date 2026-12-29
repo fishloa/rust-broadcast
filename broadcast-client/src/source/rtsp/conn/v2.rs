@@ -140,7 +140,7 @@ impl V2 {
                 } else {
                     None
                 };
-                out.push(Out::Answer(Answer {
+                out.push(Out::Answer(Box::new(Answer {
                     method: method.clone(),
                     status,
                     body,
@@ -151,7 +151,7 @@ impl V2 {
                     rtp_info,
                     transport: None,
                     v2: Some(answer),
-                }));
+                })));
             }
             Event::CredentialsWithheld { reason, .. } => {
                 self.withheld = Some(match reason {
@@ -161,10 +161,7 @@ impl V2 {
                     _ => crate::rtsp_version::RtspWithheld::UnusableChallenge,
                 });
             }
-            Event::Media { frame, .. } => out.push(Out::Media {
-                channel: frame.channel,
-                data: frame.payload.to_vec(),
-            }),
+            Event::Media { frame, .. } => out.push(Out::Media(frame)),
             Event::Damage(damage) => out.push(Out::Damage(damage)),
             Event::AnsweredInRtsp1 { .. } => out.push(Out::AnsweredInRtsp1),
             Event::Notified { notification, .. } => {

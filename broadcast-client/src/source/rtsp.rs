@@ -166,6 +166,9 @@ struct Live {
     stale_replayed: bool,
     /// Bytes of interleaved media since [`RtspSource::take_media_bytes`].
     media_bytes: usize,
+    /// The engine's next deadline, as last reported to the host: the engine's own timers are
+    /// re-read only after it was driven, not on every poll.
+    wake: Option<Instant>,
 }
 
 impl Live {
@@ -243,6 +246,9 @@ pub(crate) struct RtspSource {
     retry: ReconnectTimer,
     /// The wake last given to the session: an earlier one that is still to fire is not repeated.
     wake_pending: Option<Instant>,
+    /// Scratch for the outs of one engine drain, kept between calls to avoid an allocation per
+    /// read.
+    scratch: Vec<Out>,
     /// Cumulative counters the session reports (`rtp_loss_count`, `rtmp`-like statistics).
     loss_events: u64,
     malformed_frames: u64,
@@ -275,7 +281,7 @@ fn route(tracks: &[TrackInit], channel: u8) -> Option<(TrackId, bool)> {
 }
 
 fn engine_wake(live: &Live) -> Option<Instant> {
-    live.conn.next_deadline()
+    live.wake
 }
 
 impl RtspSource {
@@ -329,6 +335,7 @@ impl RtspSource {
             retry: ReconnectTimer::new(&cfg.backoff, cfg.healthy_connection, mix_seed(now_us))
                 .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?,
             wake_pending: None,
+            scratch: Vec::new(),
             loss_events: 0,
             malformed_frames: 0,
             rtcp_frames: 0,
@@ -711,7 +718,9 @@ impl RtspSource {
             read_paused: false,
             stale_replayed: false,
             media_bytes: 0,
+            wake: None,
         });
+        self.refresh_wake();
         self.actions.push_back(Action::TcpConnect {
             conn: id,
             host: self.host.clone(),
@@ -826,31 +835,31 @@ impl RtspSource {
         mut auth: Option<&mut AuthState>,
         host_closed: bool,
     ) {
-        let mut live = self.live.take();
-        let mut batch: Vec<Out> = Vec::new();
+        let mut batch = core::mem::take(&mut self.scratch);
         let mut keep = true;
-        while let Some(current) = live.as_mut() {
+        loop {
             batch.clear();
-            let more = current.conn.drain_batch(now, &mut batch, conn::DRAIN_BATCH);
-            for out in batch.drain(..) {
-                let current_id = live.as_ref().map(|l| l.id);
-                if !keep || current_id != Some(conn) {
-                    keep = false;
+            let more = match self.live.as_mut() {
+                Some(live) if live.id == conn => {
+                    live.conn.drain_batch(now, &mut batch, conn::DRAIN_BATCH)
+                }
+                _ => false,
+            };
+            let mut outs = core::mem::take(&mut batch);
+            let mut done = false;
+            for out in outs.drain(..) {
+                if !keep || self.conn() != Some(conn) {
+                    done = true;
                     break;
                 }
-                self.live = live.take();
                 self.on_out(conn, out, now, auth.as_deref_mut(), host_closed, &mut keep);
-                live = self.live.take();
-                if !keep {
-                    break;
-                }
             }
-            if !keep || !more {
-                break;
+            batch = outs;
+            if done || !keep || !more {
+                self.scratch = batch;
+                self.refresh_wake();
+                return;
             }
-        }
-        if keep && self.live.is_none() {
-            self.live = live;
         }
     }
 
@@ -866,8 +875,8 @@ impl RtspSource {
     ) {
         match out {
             Out::Send(bytes) => self.actions.push_back(Action::Send { conn, bytes }),
-            Out::Answer(answer) => self.on_answer(answer, now, auth),
-            Out::Media { channel, data } => self.on_media(channel, &data, now),
+            Out::Answer(answer) => self.on_answer(*answer, now, auth),
+            Out::Media(frame) => self.on_media(frame.channel, &frame.payload, now),
             Out::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
             Out::KeepAliveNotSent => {
                 let ended = self.end_of();
@@ -1714,7 +1723,7 @@ impl RtspSource {
             return;
         };
         let conn = live.id;
-        if live.conn.next_deadline().is_some_and(|due| now >= due) {
+        if live.wake.is_some_and(|due| now >= due) {
             live.conn.on_deadline(now);
         }
         self.pump(conn, now, None);
@@ -1768,6 +1777,13 @@ impl RtspSource {
             self.backoff_after_played(ended.connected_at, now);
         } else {
             self.fail_before_playing(now);
+        }
+    }
+
+    /// Re-reads the engine's next deadline after it was driven.
+    fn refresh_wake(&mut self) {
+        if let Some(live) = self.live.as_mut() {
+            live.wake = live.conn.next_deadline();
         }
     }
 

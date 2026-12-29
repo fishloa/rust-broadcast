@@ -100,7 +100,7 @@ impl V1 {
                 ..
             } => {
                 let parts = self.answer.take();
-                out.push(Out::Answer(Answer {
+                out.push(Out::Answer(Box::new(Answer {
                     method,
                     status,
                     body,
@@ -114,13 +114,12 @@ impl V1 {
                         .unwrap_or_default(),
                     transport: parts.and_then(|p| p.transport),
                     v2: None,
-                }));
+                })));
             }
             ClientEvent::AuthRetry { .. } => out.push(Out::AuthRetry),
-            ClientEvent::Media { channel, data } => out.push(Out::Media {
-                channel,
-                data: data.to_vec(),
-            }),
+            ClientEvent::Media { channel, data } => out.push(Out::Media(
+                rtsp_runtime::InterleavedFrame::new(channel, data),
+            )),
             ClientEvent::Damage(damage) => out.push(Out::Damage(damage)),
             ClientEvent::KeepAliveRefused { .. } | ClientEvent::ServerRequest { .. } => {}
             ClientEvent::Disconnected(reason) => out.push(Out::Ended {

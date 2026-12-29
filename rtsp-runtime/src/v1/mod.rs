@@ -307,7 +307,7 @@ pub enum ClientEvent {
         transport: Option<crate::Transport>,
     },
     /// The engine sent a request again by itself, with credentials, after a `401` (RFC 2326
-    /// §14): the bytes are queued for the next [`Connection::poll`]. The answer comes under the
+    /// §14): the bytes are queued for the next [`Connection::poll`](broadcast_net::connection::Connection::poll). The answer comes under the
     /// same [`RequestId`], with a new `CSeq`.
     AuthRetry {
         /// The request sent again.

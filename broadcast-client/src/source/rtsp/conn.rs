@@ -31,9 +31,9 @@ pub(super) enum Out {
     /// Bytes for the host connection.
     Send(Vec<u8>),
     /// The answer to the request that was out.
-    Answer(Answer),
+    Answer(Box<Answer>),
     /// Interleaved media.
-    Media { channel: u8, data: Vec<u8> },
+    Media(rtsp_runtime::InterleavedFrame),
     /// A report the engine made about what the peer sent.
     Damage(Box<broadcast_core::damage::Damage>),
     /// The 2.0 engine could not send its keep-alive: the session may be gone on the server.
