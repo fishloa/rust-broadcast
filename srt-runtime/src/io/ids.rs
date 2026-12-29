@@ -149,24 +149,12 @@ pub(super) struct PeerHandshake {
     pub(super) timestamp_us: u32,
 }
 
-/// Extract the peer's `initial_seq_number` and timestamp from a handshake
-/// control packet's bytes. These seed ARQ and TSBPD sequence/time tracking for
-/// the entire connection, so "the bytes didn't parse as a Handshake" must be a
-/// distinct, caller-visible outcome from "the peer's ISN is genuinely 0" — the
-/// two are otherwise indistinguishable to a caller that only sees a `u32`.
-/// Returns [`Error::InvalidField`] rather than defaulting to `0` on any parse
-/// failure.
-pub(super) fn peer_handshake(bytes: &[u8]) -> Result<PeerHandshake> {
-    match SrtPacket::parse(bytes) {
-        Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) => Ok(PeerHandshake {
+impl PeerHandshake {
+    pub(super) fn of(hp: &HandshakePacket<'_>) -> Self {
+        PeerHandshake {
             initial_seq_number: hp.initial_seq_number,
             timestamp_us: hp.timestamp.value(),
-        }),
-        _ => Err(Error::InvalidField(InvalidField::new(
-            "peer handshake",
-            "handshake reached Connected but its final packet did not re-parse as a \
-                     Handshake control packet; refusing to seed ARQ/TSBPD with a fabricated ISN",
-        ))),
+        }
     }
 }
 

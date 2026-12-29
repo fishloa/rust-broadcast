@@ -299,18 +299,6 @@ const WATCH_REPORT_CAP_SERVER: usize = 4096;
 /// Headend: cross-reload findings kept for a full multiplex.
 const WATCH_REPORT_CAP_HEADEND: usize = 16_384;
 
-/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
-/// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
-    .with_confirmations(
-        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-            Some(n) => n,
-            None => core::num::NonZeroUsize::MIN,
-        },
-    )
-    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
-    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
-
 /// Half of the 33-bit PTS/DTS range: the threshold distinguishing a genuine
 /// backward jump from a legal wrap (ISO/IEC 13818-1 §2.4.3.7). The modulus
 /// itself comes from [`broadcast_common::clock33`] — the shared owner of this
@@ -487,7 +475,7 @@ impl WatchState {
     #[must_use]
     pub fn new(limits: WatchLimits) -> Self {
         Self {
-            resync: TsResync::new(RESYNC),
+            resync: TsResync::new(mpeg_ts::resync::ResyncConfig::standard()),
             conformance: ConformanceMonitor::with_config(limits.conformance),
             demux: SiDemux::new(limits.si),
             es_tracks: BTreeMap::new(),
