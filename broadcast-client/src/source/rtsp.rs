@@ -1751,7 +1751,7 @@ impl RtspSource {
             return;
         };
         let conn = live.id;
-        if !live.wake.is_some_and(|due| now >= due) {
+        if live.wake.is_none_or(|due| now < due) {
             return;
         }
         live.conn.on_deadline(now);
