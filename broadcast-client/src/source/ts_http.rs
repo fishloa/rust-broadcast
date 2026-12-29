@@ -192,6 +192,7 @@ impl TsHttpSource {
         }
         let action = self.ts.poll()?;
         if matches!(action, crate::tshttp::Action::Reconnect { .. }) {
+            self.drain_ts_events();
             if self.failure_announced {
                 self.failure_announced = false;
             } else {
@@ -553,6 +554,9 @@ impl TsHttpSource {
                 self.release_hold();
                 self.push(Event::Status(Status::Stalled { stalled }));
                 self.stalled = true;
+            }
+            crate::tshttp::Event::ConnectionLost { cause } => {
+                self.push(Event::ConnectionLost { cause });
             }
             crate::tshttp::Event::Reconnecting { attempt } => {
                 self.release_hold();

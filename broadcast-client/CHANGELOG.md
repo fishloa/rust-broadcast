@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `Event::ConnectionLost { cause: LossCause }`, before the `Status::Reconnecting` of every lost connection of the RTSP, RTMP, TS-over-HTTP, UDP, RTP and SRT sources (#5338). `LossCause` (`#[non_exhaustive]`, with `name()` and `Display`) says what the source knew where it ended the connection: `Transport` (the host reported an error), `NoMedia` (ended or timed out before any media), `Stalled`, `Truncated` (a finite transfer ended short), `Refused` (a status) or `Ended`. `Status::Reconnecting` is unchanged. The retries of a single HLS, DASH or Smooth request are not a lost connection and report nothing. The recorded sessions change only by the new event lines.
 ### Breaking
 
 - `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.

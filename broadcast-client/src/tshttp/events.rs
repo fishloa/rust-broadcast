@@ -86,6 +86,11 @@ pub enum Event {
     /// PTS with no DTS, ISO/IEC 13818-1 §2.4.3.7 leaves the pair open). The
     /// stream is intact otherwise; the affected sample is the one dropped.
     DemuxError(transmux::Error),
+    /// The connection was lost; the reconnect (T9) or the `Reconnect` action follows.
+    ConnectionLost {
+        /// Why.
+        cause: crate::LossCause,
+    },
     /// Reconnecting (T9).
     Reconnecting {
         /// Attempt number.
@@ -108,6 +113,7 @@ enum EventSerde {
     Connected,
     Finite { expected_bytes: u64 },
     Ended,
+    ConnectionLost { cause: &'static str },
     Reconnecting { attempt: u32 },
     GaveUp { attempts: u32 },
     DemuxError { reason: String },
@@ -138,6 +144,10 @@ impl serde::Serialize for Event {
             }
             .serialize(serializer),
             Self::Ended => EventSerde::Ended.serialize(serializer),
+            Self::ConnectionLost { cause } => EventSerde::ConnectionLost {
+                cause: cause.name(),
+            }
+            .serialize(serializer),
             Self::Reconnecting { attempt } => {
                 EventSerde::Reconnecting { attempt: *attempt }.serialize(serializer)
             }

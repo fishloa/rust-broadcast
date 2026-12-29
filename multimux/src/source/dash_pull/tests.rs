@@ -25,9 +25,10 @@ use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::{SampleCursorItem, TrunkConfig};
 use transmux::{CodecConfig, Sample, TrackSpec};
 
-use super::{DashPullRoute, run_with_clock};
+use super::DashPullRoute;
 use crate::clock::{HostClock, SystemHostClock};
 use crate::error::{MultimuxError, Result};
+use crate::source::pull_target::run_segmented;
 use tokio_util::sync::CancellationToken;
 
 const CEILING: Duration = Duration::from_secs(120);
@@ -227,7 +228,7 @@ impl Pull {
             let route_handle = Arc::clone(&route_handle);
             let cancel = cancel.clone();
             async move {
-                run_with_clock(
+                run_segmented(
                     &route,
                     trunk_config(),
                     handshake(),

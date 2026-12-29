@@ -1,4 +1,5 @@
 use super::TsHttpClient;
+use crate::LossCause;
 use crate::tshttp::StarveKind;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
@@ -39,6 +40,12 @@ fn t03_opening_404_notfound_then_backoff() {
     assert!(matches!(c.next_event(), Some(Event::NotFound)));
     assert!(matches!(
         c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::Refused
+        })
+    ));
+    assert!(matches!(
+        c.next_event(),
         Some(Event::Reconnecting { attempt: 1 })
     ));
     assert_eq!(
@@ -57,6 +64,12 @@ fn t04_opening_other_status_or_error_backoff() {
     c.on_response(500, &[], ts(10));
     assert!(matches!(
         c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::Refused
+        })
+    ));
+    assert!(matches!(
+        c.next_event(),
         Some(Event::Reconnecting { attempt: 1 })
     ));
     assert_eq!(
@@ -70,6 +83,12 @@ fn t04_opening_other_status_or_error_backoff() {
     let mut c = TsHttpClient::with_seed("u", cfg(), ts(0), ts(0).as_millis());
     let _ = c.poll();
     c.on_failure(ts(10));
+    assert!(matches!(
+        c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::Transport
+        })
+    ));
     assert!(matches!(
         c.next_event(),
         Some(Event::Reconnecting { attempt: 1 })
@@ -144,6 +163,12 @@ fn t07_awaiting_eof_or_error_before_sample_backoff() {
     c.on_eof(ts(1));
     assert!(matches!(
         c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::NoMedia
+        })
+    ));
+    assert!(matches!(
+        c.next_event(),
         Some(Event::Reconnecting { attempt: 1 })
     ));
     assert_eq!(
@@ -159,6 +184,12 @@ fn t07_awaiting_eof_or_error_before_sample_backoff() {
     c.on_response(200, &[], ts(0));
     let _ = c.next_event();
     c.on_failure(ts(1));
+    assert!(matches!(
+        c.next_event(),
+        Some(Event::ConnectionLost {
+            cause: LossCause::Transport
+        })
+    ));
     assert!(matches!(
         c.next_event(),
         Some(Event::Reconnecting { attempt: 1 })
@@ -196,6 +227,12 @@ fn t09_failure_before_playing_attempt_increments_and_emits_reconnecting() {
     let _ = c.poll();
     for expected in 1u32..=3 {
         c.on_failure(ts(0));
+        assert!(matches!(
+            c.next_event(),
+            Some(Event::ConnectionLost {
+                cause: LossCause::Transport
+            })
+        ));
         assert!(matches!(
             c.next_event(),
             Some(Event::Reconnecting { attempt }) if attempt == expected

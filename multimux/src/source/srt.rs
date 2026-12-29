@@ -489,7 +489,7 @@ pub async fn drive_socket(
     // SRT has no `poll_transmit`; the scaffold still bounds the (unused)
     // write half (defect 4 discipline).
     let mut sink = tokio::io::sink();
-    let err = crate::source::driver::run_ingest_scaffold(
+    crate::source::driver::run_ingest_scaffold(
         driver,
         route_handle,
         tokio_util::sync::CancellationToken::new(),
@@ -500,14 +500,7 @@ pub async fn drive_socket(
         &mut step,
         |never: Infallible| match never {},
     )
-    .await;
-    // A clean peer shutdown ends the session `Ended`; the scaffold reports
-    // that as a `Connect { "session ended .." }` error (there is no
-    // `Ok(())` return path), so map it back to the pre-migration `Ok(())`.
-    match err {
-        MultimuxError::Connect { reason } if reason.starts_with("session ended") => Ok(()),
-        other => Err(other),
-    }
+    .await
 }
 
 /// Caller mode: dial `route`'s remote through a relay-mode [`broadcast_client::Session`] and
@@ -553,7 +546,7 @@ pub async fn run_srt_caller(
     config.srt.entropy_seed = Some(broadcast_client::SrtEntropySeed::new(
         crate::secure_random::entropy_seed(),
     ));
-    let mut step = SessionStep::open(
+    let step = SessionStep::open(
         &format!("srt://{remote}"),
         config,
         None,
@@ -561,25 +554,14 @@ pub async fn run_srt_caller(
         std::sync::Arc::clone(route_handle),
         true,
     )?;
-    let driver = IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    let err = crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         route.timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
     )
-    .await;
-    match err {
-        MultimuxError::Connect { reason } if reason.starts_with("session ended") => Ok(()),
-        other => Err(other),
-    }
+    .await
 }
 
 /// Listener mode: accept **exactly one** inbound Caller and drive it, then

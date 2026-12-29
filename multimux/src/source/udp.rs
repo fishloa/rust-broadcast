@@ -68,9 +68,27 @@ pub(crate) fn apply_socket_options(
     Ok(())
 }
 
-/// Takes the caller-supplied pre-bound socket out of its slot.
-pub(crate) fn take_prebound(slot: &parking_lot::Mutex<Option<UdpSocket>>) -> Option<UdpSocket> {
-    slot.lock().take()
+/// The route's socket as the session's host will bind it: the caller's pre-bound socket taken
+/// out of its slot, which cannot join a multicast group.
+pub(crate) fn udp_host(
+    slot: &parking_lot::Mutex<Option<UdpSocket>>,
+    options: &UdpOptions,
+) -> Result<crate::source::client_host::UdpHost> {
+    let prebound = slot.lock().take();
+    if let (Some(_), Some(join)) = (&prebound, &options.join) {
+        return Err(crate::config::invalid(
+            ConfigField::RoutesInputMulticastGroup,
+            format!(
+                "a pre-bound socket cannot join multicast group {}; drop the group, \
+                 or let the route bind its own addr",
+                join.group
+            ),
+        ));
+    }
+    Ok(crate::source::client_host::UdpHost {
+        prebound,
+        options: options.clone(),
+    })
 }
 
 /// The receive-buffer size requested when a caller does not set one (4 MiB):
