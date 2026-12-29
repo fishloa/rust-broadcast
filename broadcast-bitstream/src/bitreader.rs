@@ -16,6 +16,19 @@ use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 use crate::error::{Error, Result};
 
+/// Largest `cpb_cnt_minus1` of an HRD.
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+const HRD_CPB_CNT_MINUS1_MAX: u32 = 31;
+
+/// `Ceil( Log2( n ) )`: the width of a fixed-length index over `n` values.
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+pub(crate) fn ceil_log2(n: u64) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    (u64::BITS - (n - 1).leading_zeros()) as usize
+}
+
 /// Widest field [`read_bits_at`] and [`BitReader::read_bits`] accept.
 const MAX_READ_BITS: usize = u64::BITS as usize;
 
@@ -407,6 +420,32 @@ impl BitReader {
         } else {
             Ok(((code_num + 1) >> 1) as i64)
         }
+    }
+}
+
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+impl BitReader {
+    /// [`Self::read_ue`] for a syntax element held in 32 bits.
+    pub(crate) fn read_ue_u32(&mut self, what: &'static str) -> Result<u32> {
+        let value = self.read_ue(what)?;
+        u32::try_from(value).map_err(|_| {
+            Error::InvalidValue(InvalidValue::new(what, value, "out of the 32-bit range"))
+        })
+    }
+
+    /// `cpb_cnt_minus1` of `hrd_parameters()` (H.264 §E.2.2, H.265 §E.3.2) and
+    /// `hrd_cpb_cnt_minus1` of `general_timing_hrd_parameters()` (H.266 §7.4.3.16),
+    /// each 0..=31.
+    pub(crate) fn read_cpb_cnt_minus1(&mut self, what: &'static str) -> Result<u32> {
+        let value = self.read_ue_u32(what)?;
+        if value > HRD_CPB_CNT_MINUS1_MAX {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                u64::from(value),
+                "out of range 0..=31",
+            )));
+        }
+        Ok(value)
     }
 }
 

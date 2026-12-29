@@ -2,7 +2,7 @@
 //! with every syntax element kept, the tile and slice derivations of §6.5.1
 //! (equations 14-21), and a byte-exact writer.
 
-use super::ps::{VvcSequenceParameterSet, inconsistent, invalid_count};
+use super::ps::{VvcSequenceParameterSet, inconsistent};
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
 use crate::ps_writer::RbspWriter;
@@ -296,16 +296,16 @@ impl VvcPps {
                 .read_bits(PPS_SEQ_PARAMETER_SET_ID_BITS, "pps_seq_parameter_set_id")?
                 as u8,
             pps_mixed_nalu_types_in_pic_flag: r.read_flag("pps_mixed_nalu_types_in_pic_flag")?,
-            pps_pic_width_in_luma_samples: read_ue_u32(r, "pps_pic_width_in_luma_samples")?,
-            pps_pic_height_in_luma_samples: read_ue_u32(r, "pps_pic_height_in_luma_samples")?,
+            pps_pic_width_in_luma_samples: r.read_ue_u32("pps_pic_width_in_luma_samples")?,
+            pps_pic_height_in_luma_samples: r.read_ue_u32("pps_pic_height_in_luma_samples")?,
             ..Self::default()
         };
         out.pps_conformance_window_flag = r.read_flag("pps_conformance_window_flag")?;
         if out.pps_conformance_window_flag {
-            out.pps_conf_win_left_offset = read_ue_u32(r, "pps_conf_win_left_offset")?;
-            out.pps_conf_win_right_offset = read_ue_u32(r, "pps_conf_win_right_offset")?;
-            out.pps_conf_win_top_offset = read_ue_u32(r, "pps_conf_win_top_offset")?;
-            out.pps_conf_win_bottom_offset = read_ue_u32(r, "pps_conf_win_bottom_offset")?;
+            out.pps_conf_win_left_offset = r.read_ue_u32("pps_conf_win_left_offset")?;
+            out.pps_conf_win_right_offset = r.read_ue_u32("pps_conf_win_right_offset")?;
+            out.pps_conf_win_top_offset = r.read_ue_u32("pps_conf_win_top_offset")?;
+            out.pps_conf_win_bottom_offset = r.read_ue_u32("pps_conf_win_bottom_offset")?;
         }
         out.pps_scaling_window_explicit_signalling_flag =
             r.read_flag("pps_scaling_window_explicit_signalling_flag")?;
@@ -321,9 +321,9 @@ impl VvcPps {
             r.read_flag("pps_subpic_id_mapping_present_flag")?;
         if out.pps_subpic_id_mapping_present_flag {
             if !out.pps_no_pic_partition_flag {
-                out.pps_num_subpics_minus1 = read_ue_u32(r, "pps_num_subpics_minus1")?;
+                out.pps_num_subpics_minus1 = r.read_ue_u32("pps_num_subpics_minus1")?;
             }
-            out.pps_subpic_id_len_minus1 = read_ue_u32(r, "pps_subpic_id_len_minus1")?;
+            out.pps_subpic_id_len_minus1 = r.read_ue_u32("pps_subpic_id_len_minus1")?;
             let id_bits = out.pps_subpic_id_len_minus1 + 1;
             for _ in 0..=out.pps_num_subpics_minus1 {
                 out.pps_subpic_id
@@ -337,15 +337,15 @@ impl VvcPps {
             out.pps_log2_ctu_size_minus5 =
                 r.read_bits(PPS_LOG2_CTU_SIZE_MINUS5_BITS, "pps_log2_ctu_size_minus5")? as u8;
             out.pps_num_exp_tile_columns_minus1 =
-                read_ue_u32(r, "pps_num_exp_tile_columns_minus1")?;
-            out.pps_num_exp_tile_rows_minus1 = read_ue_u32(r, "pps_num_exp_tile_rows_minus1")?;
+                r.read_ue_u32("pps_num_exp_tile_columns_minus1")?;
+            out.pps_num_exp_tile_rows_minus1 = r.read_ue_u32("pps_num_exp_tile_rows_minus1")?;
             for _ in 0..=out.pps_num_exp_tile_columns_minus1 {
                 out.pps_tile_column_width_minus1
-                    .push(read_ue_u32(r, "pps_tile_column_width_minus1")?);
+                    .push(r.read_ue_u32("pps_tile_column_width_minus1")?);
             }
             for _ in 0..=out.pps_num_exp_tile_rows_minus1 {
                 out.pps_tile_row_height_minus1
-                    .push(read_ue_u32(r, "pps_tile_row_height_minus1")?);
+                    .push(r.read_ue_u32("pps_tile_row_height_minus1")?);
             }
             let layout = out.tile_layout(sps);
             let num_tiles = layout.num_tiles_in_pic();
@@ -358,7 +358,7 @@ impl VvcPps {
                 single_slice_per_subpic = r.read_flag("pps_single_slice_per_subpic_flag")?;
             }
             if rect_slice && !single_slice_per_subpic {
-                num_slices_in_pic_minus1 = read_ue_u32(r, "pps_num_slices_in_pic_minus1")?;
+                num_slices_in_pic_minus1 = r.read_ue_u32("pps_num_slices_in_pic_minus1")?;
                 if num_slices_in_pic_minus1 > 1 {
                     out.pps_tile_idx_delta_present_flag =
                         r.read_flag("pps_tile_idx_delta_present_flag")?;
@@ -382,7 +382,7 @@ impl VvcPps {
         out.pps_cabac_init_present_flag = r.read_flag("pps_cabac_init_present_flag")?;
         for i in 0..2 {
             out.pps_num_ref_idx_default_active_minus1[i] =
-                read_ue_u32(r, "pps_num_ref_idx_default_active_minus1")?;
+                r.read_ue_u32("pps_num_ref_idx_default_active_minus1")?;
         }
         out.pps_rpl1_idx_present_flag = r.read_flag("pps_rpl1_idx_present_flag")?;
         out.pps_weighted_pred_flag = r.read_flag("pps_weighted_pred_flag")?;
@@ -390,7 +390,7 @@ impl VvcPps {
         out.pps_ref_wraparound_enabled_flag = r.read_flag("pps_ref_wraparound_enabled_flag")?;
         if out.pps_ref_wraparound_enabled_flag {
             out.pps_pic_width_minus_wraparound_offset =
-                read_ue_u32(r, "pps_pic_width_minus_wraparound_offset")?;
+                r.read_ue_u32("pps_pic_width_minus_wraparound_offset")?;
         }
         out.pps_init_qp_minus26 = r.read_se("pps_init_qp_minus26")?;
         out.pps_cu_qp_delta_enabled_flag = r.read_flag("pps_cu_qp_delta_enabled_flag")?;
@@ -410,7 +410,7 @@ impl VvcPps {
                 r.read_flag("pps_cu_chroma_qp_offset_list_enabled_flag")?;
             if out.pps_cu_chroma_qp_offset_list_enabled_flag {
                 out.pps_chroma_qp_offset_list_len_minus1 =
-                    read_ue_u32(r, "pps_chroma_qp_offset_list_len_minus1")?;
+                    r.read_ue_u32("pps_chroma_qp_offset_list_len_minus1")?;
                 for _ in 0..=out.pps_chroma_qp_offset_list_len_minus1 {
                     out.pps_cb_qp_offset_list
                         .push(r.read_se("pps_cb_qp_offset_list")?);
@@ -503,11 +503,11 @@ impl VvcPps {
             let mut slice = VvcSliceLayout::default();
             if tile_x != num_tile_columns - 1 {
                 slice.pps_slice_width_in_tiles_minus1 =
-                    read_ue_u32(r, "pps_slice_width_in_tiles_minus1")?;
+                    r.read_ue_u32("pps_slice_width_in_tiles_minus1")?;
             }
             if tile_y != num_tile_rows - 1 && (out.pps_tile_idx_delta_present_flag || tile_x == 0) {
                 slice.pps_slice_height_in_tiles_minus1 =
-                    read_ue_u32(r, "pps_slice_height_in_tiles_minus1")?;
+                    r.read_ue_u32("pps_slice_height_in_tiles_minus1")?;
             }
             let slice_width = u64::from(slice.pps_slice_width_in_tiles_minus1) + 1;
             let slice_height = u64::from(slice.pps_slice_height_in_tiles_minus1) + 1;
@@ -517,11 +517,11 @@ impl VvcPps {
                 && slice.pps_slice_height_in_tiles_minus1 == 0
                 && row_height > 1
             {
-                slice.pps_num_exp_slices_in_tile = read_ue_u32(r, "pps_num_exp_slices_in_tile")?;
+                slice.pps_num_exp_slices_in_tile = r.read_ue_u32("pps_num_exp_slices_in_tile")?;
                 for _ in 0..slice.pps_num_exp_slices_in_tile {
                     slice
                         .pps_exp_slice_height_in_ctus_minus1
-                        .push(read_ue_u32(r, "pps_exp_slice_height_in_ctus_minus1")?);
+                        .push(r.read_ue_u32("pps_exp_slice_height_in_ctus_minus1")?);
                 }
                 num_slices_in_tile =
                     count_slices_in_tile(row_height, &slice.pps_exp_slice_height_in_ctus_minus1);
@@ -571,14 +571,6 @@ fn count_slices_in_tile(row_height: u64, explicit: &[u32]) -> u64 {
         count += 1;
     }
     count
-}
-
-fn read_ue_u32(r: &mut BitReader, what: &'static str) -> Result<u32> {
-    let value = r.read_ue(what)?;
-    if value > u64::from(u32::MAX) {
-        return Err(invalid_count(what, value));
-    }
-    Ok(value as u32)
 }
 
 impl VvcPps {
