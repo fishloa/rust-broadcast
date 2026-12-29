@@ -262,22 +262,22 @@ pub struct CoreAttributes {
 
 impl CoreAttributes {
     /// Set `xml:id`.
-    pub fn with_xml_id(mut self, id: impl Into<String>) -> Self {
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
         self.xml_id = Some(id.into());
         self
     }
     /// Set `xml:lang`.
-    pub fn with_xml_lang(mut self, lang: impl Into<String>) -> Self {
+    pub fn with_lang(mut self, lang: impl Into<String>) -> Self {
         self.xml_lang = Some(lang.into());
         self
     }
     /// Set `xml:space`.
-    pub fn with_xml_space(mut self, space: XmlSpace) -> Self {
+    pub fn with_space(mut self, space: XmlSpace) -> Self {
         self.xml_space = Some(space);
         self
     }
     /// Set `xml:base`.
-    pub fn with_xml_base(mut self, base: impl Into<String>) -> Self {
+    pub fn with_base(mut self, base: impl Into<String>) -> Self {
         self.xml_base = Some(base.into());
         self
     }
