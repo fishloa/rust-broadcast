@@ -44,9 +44,8 @@ impl SegmentedPull for SmoothPullKind {
 }
 
 pub(crate) fn session_config(route: &SmoothPullRoute) -> Config {
-    let target = &route.target;
-    let mut config = target.segmented_config(SourceKind::Smooth);
-    config.max_manifest_bytes = target.limits.max_http_body_bytes;
+    let mut config = route.target.segmented_config(SourceKind::Smooth);
+    config.max_inflight_segments = route.target.limits.segment_window();
     config
 }
 

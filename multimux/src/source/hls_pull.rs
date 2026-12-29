@@ -47,7 +47,6 @@ impl SegmentedPull for HlsPullKind {
 pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
     let target = &route.target;
     let mut config = target.segmented_config(SourceKind::Hls);
-    config.max_manifest_bytes = target.limits.max_http_body_bytes;
     config.max_inflight_segments = target.limits.max_inflight_fetches;
     config.ts_http.ts_demux =
         crate::source::ts_demux_limits(target.max_pes_unit_bytes, target.damaged_units);
@@ -102,20 +101,6 @@ mod tests {
         assert_eq!(config.max_manifest_bytes, 1000);
         assert_eq!(config.max_segment_bytes, 1000);
         assert_eq!(config.max_inflight_segments, 6);
-    }
-    #[test]
-    fn a_failed_resource_is_retried_on_the_server_presets_schedule() {
-        let config = session_config(&HlsPullRoute::new("q", "http://127.0.0.1:1/media.m3u8"));
-        let preset = broadcast_client::Config::for_profile(
-            broadcast_core::Profile::Server,
-            broadcast_client::SourceKind::Auto,
-        );
-        let secs = std::time::Duration::from_secs;
-        assert_eq!(config.backoff.steps, [2, 4, 8].map(secs));
-        assert_eq!(config.backoff.cap, secs(10));
-        assert_eq!(config.backoff, preset.backoff);
-        assert_eq!(config.max_segment_failures, preset.max_segment_failures);
-        assert_eq!(config.max_key_bytes, preset.max_key_bytes);
     }
     use crate::testutil::MockAuthScheme;
     use broadcast_auth::Credentials;

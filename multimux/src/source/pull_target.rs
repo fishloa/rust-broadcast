@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use broadcast_auth::Credentials;
 use media_plane::ingress::HandshakePolicy;
@@ -14,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::route::RouteHandle;
 use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
+use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
 
 #[derive(Clone)]
@@ -33,6 +35,20 @@ pub(crate) struct PullTarget {
     /// The memory-bearing bounds of this input.
     pub(crate) limits: crate::source::PullLimits,
 }
+
+/// Waits before the retries of a failed manifest, playlist or segment. The first is short because
+/// most failures are a segment that is announced a moment before it can be fetched.
+const RETRY_STEPS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+/// Wait between retries once the steps are used: how late a pull notices that its origin is back.
+const RETRY_CAP: Duration = Duration::from_secs(10);
+/// Failures of one segment, init or key before it is given up: about a minute of retries.
+const MAX_FAILURES: u32 = 11;
 
 impl PullTarget {
     pub(crate) fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
@@ -69,7 +85,14 @@ impl PullTarget {
         config.kind = kind;
         let mut config = config.with_timeouts(self.timeouts);
         config.max_queued_bytes = self.limits.segmented_event_queue_bytes();
+        config.max_manifest_bytes = self.limits.max_http_body_bytes;
         config.max_segment_bytes = self.limits.max_http_body_bytes;
+        config.backoff = BackoffSteps {
+            steps: RETRY_STEPS.to_vec(),
+            cap: RETRY_CAP,
+        };
+        config.max_segment_failures = MAX_FAILURES;
+        config.max_key_failures = MAX_FAILURES;
         self.reconnect.apply_healthy(&mut config);
         config
     }
@@ -329,5 +352,57 @@ impl<K: SegmentedPull> PullDrive for K {
             Arc::new(crate::clock::SystemHostClock::new()),
         )
         .await
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod tests {
+    use super::*;
+
+    /// The waits before a segment is given up, without jitter.
+    fn hold(config: &broadcast_client::Config) -> Duration {
+        let retries = config.max_segment_failures as usize - 1;
+        (0..retries)
+            .map(|i| {
+                config
+                    .backoff
+                    .steps
+                    .get(i)
+                    .copied()
+                    .unwrap_or(config.backoff.cap)
+            })
+            .sum()
+    }
+
+    #[test]
+    fn every_segmented_pull_retries_soon_and_keeps_its_limits() {
+        let limits = crate::source::PullLimits::default()
+            .with_max_http_body_bytes(1 << 20)
+            .with_max_inflight_fetches(6);
+        let mut hls = crate::source::hls_pull::HlsPullRoute::new("q", "http://127.0.0.1:1/a.m3u8");
+        let mut dash =
+            crate::source::dash_pull::DashPullRoute::new("q", "http://127.0.0.1:1/a.mpd");
+        let mut smooth =
+            crate::source::smooth_pull::SmoothPullRoute::new("q", "http://127.0.0.1:1/Manifest");
+        hls.target.limits = limits;
+        dash.target.limits = limits;
+        smooth.target.limits = limits;
+        let hls = crate::source::hls_pull::session_config(&hls);
+        let dash = crate::source::dash_pull::session_config(&dash);
+        let smooth = crate::source::smooth_pull::session_config(&smooth);
+        for config in [&hls, &dash, &smooth] {
+            assert_eq!(config.backoff.steps[0], Duration::from_millis(500));
+            assert_eq!(config.backoff.cap, Duration::from_secs(10));
+            assert_eq!(config.max_manifest_bytes, 1 << 20);
+            assert_eq!(config.max_segment_bytes, 1 << 20);
+        }
+        assert_eq!(hold(&dash), Duration::from_millis(15_500));
+        assert_eq!(hold(&hls), Duration::from_millis(65_500));
+        assert_eq!(hold(&smooth), hold(&hls));
+        assert_eq!(hls.max_inflight_segments, 6);
+        assert_eq!(
+            (dash.max_inflight_segments, smooth.max_inflight_segments),
+            (3, 3)
+        );
     }
 }

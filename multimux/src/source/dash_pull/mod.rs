@@ -35,15 +35,10 @@ use crate::source::pull_target::{PullKind, PullRoute, SegmentedPull, run_segment
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
-/// How many ways the in-flight budget is shared: the segments' share is one of these.
-const SEGMENT_WINDOW_SHARE: usize = 2;
+/// Failures of one segment, init or index before it is given up. A live presentation skips the
+/// segment then, and until then its picture stands: about 15 s of retries.
+const MAX_FAILURES: u32 = 6;
 
-/// Segment requests kept outstanding by the session, half of
-/// [`crate::source::PullLimits::max_inflight_fetches`], which leaves room for the MPD, the inits
-/// and the `UTCTiming` requests.
-fn segment_window(limits: &crate::source::PullLimits) -> usize {
-    (limits.max_inflight_fetches / SEGMENT_WINDOW_SHARE).max(1)
-}
 const WHAT: &str = "dash-pull";
 
 /// A remote MPEG-DASH presentation to pull: its MPD URL, which may carry
@@ -117,7 +112,9 @@ pub(crate) fn session_config(route: &DashPullRoute) -> Config {
     let mut config = route.target.segmented_config(SourceKind::Dash);
     config.dash.cross_origin_urls = route.allow_cross_origin();
     config.utc_timing_credentials = false;
-    config.max_inflight_segments = segment_window(&route.target.limits);
+    config.max_inflight_segments = route.target.limits.segment_window();
+    config.max_segment_failures = MAX_FAILURES;
+    config.max_key_failures = MAX_FAILURES;
     config
 }
 
