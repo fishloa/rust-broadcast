@@ -138,34 +138,16 @@ impl TsRtpSender {
         }
     }
 
-    /// The stream's SSRC.
-    #[must_use]
-    pub const fn ssrc(&self) -> u32 {
-        self.config.ssrc
-    }
-
-    /// The sequence number the next packet will carry.
-    #[must_use]
-    pub fn next_sequence(&self) -> u16 {
-        self.packetiser.next_seq()
-    }
-
     /// The first packet's RTP timestamp, once one has been sent.
     #[must_use]
     pub const fn first_row(&self) -> Option<u32> {
         self.first_row
     }
 
-    /// The stream's packet and payload-octet counts (RFC 3550 §6.4.1).
-    #[must_use]
-    pub const fn counts(&self) -> (u32, u32) {
-        (self.packet_count, self.octet_count)
-    }
-
     /// The rows of one message: `payload` (whole 188-byte TS packets),
     /// `datagram_packets` whole TS packets per RTP packet (1 to 7), each row
     /// packetised at the transmission time of its first byte (RFC 2250 §2).
-    /// The sequence numbers follow [`Self::next_sequence`] and are committed
+    /// The sequence numbers go on from the last packet sent and are committed
     /// only by [`Self::sent`], so a message retried after a failed send keeps
     /// the sequence gapless.
     ///
@@ -274,8 +256,7 @@ impl TsRtpSender {
     /// The RTP timestamp of a sender report at `now`: the last packet's
     /// timestamp advanced by the time elapsed since it was sent, on the
     /// 90 kHz clock (RFC 3550 §6.4.1).
-    #[must_use]
-    pub fn report_timestamp(&self, now: Instant) -> u32 {
+    fn report_timestamp(&self, now: Instant) -> u32 {
         let (base, elapsed_ticks) = match self.last_packet {
             Some((stamp, at)) => {
                 let elapsed = now.saturating_duration_since(at);
@@ -293,8 +274,7 @@ impl TsRtpSender {
 
     /// Whether a periodic sender report is due at `now`: the first report
     /// after the initial one each [`RTCP_SENDER_REPORT_INTERVAL`].
-    #[must_use]
-    pub fn periodic_due(&self, now: Instant) -> bool {
+    fn periodic_due(&self, now: Instant) -> bool {
         self.last_report.is_some()
             && now.saturating_duration_since(self.last_report.unwrap_or(now))
                 >= RTCP_SENDER_REPORT_INTERVAL
@@ -384,12 +364,16 @@ mod tests {
         assert_eq!(planned[0].sequence, 100);
         assert_eq!(planned[1].sequence, 101);
         assert_eq!(planned[2].sequence, 102);
-        assert_eq!(sender.next_sequence(), 100, "planning commits nothing");
+        assert_eq!(
+            sender.packetiser.next_seq(),
+            100,
+            "planning commits nothing"
+        );
         let retry = sender.plan(&ts, None, 1).expect("retry plan");
         assert_eq!(retry[1].sequence, 101);
         sender.sent(&planned[0], Instant::from_nanos(0));
-        assert_eq!(sender.next_sequence(), 101);
-        assert_eq!(sender.counts(), (1, 188));
+        assert_eq!(sender.packetiser.next_seq(), 101);
+        assert_eq!((sender.packet_count, sender.octet_count), (1, 188));
         assert_eq!(sender.first_row(), Some(5000));
     }
 

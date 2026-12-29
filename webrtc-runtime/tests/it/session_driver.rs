@@ -839,3 +839,77 @@ fn ice_restart_and_fragment_debug_hide_the_passwords() {
     assert!(!text.contains("pwd-secret"), "{text}");
     assert!(text.contains("redacted"), "{text}");
 }
+
+/// A handler whose source has something new the moment it has drained it.
+struct Chained {
+    source: Arc<tokio::sync::Notify>,
+    established: bool,
+    turns: Arc<std::sync::atomic::AtomicU64>,
+}
+
+const CHAIN: u64 = 200;
+
+impl SessionHandler for Chained {
+    fn on_handshake_complete(&mut self) {
+        self.established = true;
+    }
+    fn is_live(&self) -> bool {
+        true
+    }
+    fn wait_event(&mut self) -> Option<std::pin::Pin<Box<dyn Future<Output = ()> + Send>>> {
+        Some(Box::pin(Arc::clone(&self.source).notified_owned()))
+    }
+    fn on_turn(&mut self, _media: &mut MediaTransport) -> Vec<(SocketAddr, Vec<u8>)> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.established && self.turns.fetch_add(1, Relaxed) < CHAIN {
+            self.source.notify_waiters();
+        }
+        Vec::new()
+    }
+}
+
+/// What is published while or just after the handler drains its source wakes the session: the
+/// driver waits on the source from before the turn, not from after it.
+#[tokio::test]
+async fn what_is_published_right_after_a_turn_is_not_missed() {
+    let Pair {
+        driver,
+        mut peer,
+        socket,
+        peer_socket,
+    } = Pair::connect().await;
+    let (tx, control) = control_channel(8);
+    let turns = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut handler = Chained {
+        source: Arc::new(tokio::sync::Notify::new()),
+        established: false,
+        turns: Arc::clone(&turns),
+    };
+    let session = tokio::spawn(async move {
+        run_session(
+            Arc::new(socket),
+            driver,
+            control,
+            &mut handler,
+            &config(GUARD, GUARD),
+            None,
+        )
+        .await
+    });
+    let mut buf = vec![0u8; MAX_DATAGRAM];
+    tokio::time::timeout(GUARD, async {
+        while !peer_step(&mut peer, &peer_socket, &mut buf).await {}
+    })
+    .await
+    .expect("the handshake");
+    let since = Instant::now();
+    while turns.load(std::sync::atomic::Ordering::Relaxed) <= CHAIN
+        && since.elapsed() < Duration::from_millis(500)
+    {
+        peer_step(&mut peer, &peer_socket, &mut buf).await;
+    }
+    let taken = turns.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(taken > CHAIN, "{taken} turns");
+    tx.terminate();
+    assert_eq!(session.await.expect("the session"), EndReason::Deleted);
+}

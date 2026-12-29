@@ -277,7 +277,10 @@ pub trait SessionHandler: Send {
     }
 
     /// A future the driver waits on beside its datagram and timers (WHEP:
-    /// new Trunk samples). Only asked once the handshake completed.
+    /// new Trunk samples), resolved by what comes after this call. Asked once
+    /// the handshake completed, right before each [`Self::on_turn`]: what is
+    /// published while the turn drains the source, or just after, is not
+    /// missed.
     fn wait_event(&mut self) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
         None
     }
@@ -473,9 +476,6 @@ where
             } else {
                 None
             };
-            if established && event.is_none() {
-                event = handler.wait_event();
-            }
             tokio::select! {
                 received = socket.recv_from(&mut buf) => match received {
                     Ok((n, peer)) => {
@@ -543,11 +543,17 @@ where
                     established = true;
                     establish_by = None;
                 }
-                if config.turn_every_step || fed {
+                if config.turn_every_step || fed || handshake_done {
+                    if established {
+                        event = handler.wait_event();
+                    }
                     turn(&socket, &mut media, handler).await;
                 }
             }
             Step::Timer | Step::Control | Step::Wake => {
+                if established {
+                    event = handler.wait_event();
+                }
                 turn(&socket, &mut media, handler).await;
             }
             Step::Idle { establish } => {
