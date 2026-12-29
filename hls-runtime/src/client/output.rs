@@ -289,10 +289,7 @@ impl MasterSelection {
     /// candidates an audio choice picks from.
     #[must_use]
     pub fn audio_candidates(&self) -> Vec<&RenditionInfo> {
-        let Some(group) = self
-            .chosen_variant()
-            .and_then(|v| v.audio_group.as_deref())
-        else {
+        let Some(group) = self.chosen_variant().and_then(|v| v.audio_group.as_deref()) else {
             return Vec::new();
         };
         self.renditions

@@ -76,23 +76,21 @@ impl PurposeKind for HlsPurpose {
     fn is_media(self) -> bool {
         self.id.is_media()
     }
-
     fn oversize_field(self) -> Option<&'static str> {
         self.id.oversize_field()
     }
-
     fn timeout_class(self) -> TimeoutClass {
         self.id.timeout_class()
     }
-
     fn reports_not_found(self, status: StatusCode) -> bool {
         self.role == Role::Main
             && self.id == FetchId::Playlist
-            && (status == StatusCode::NOT_FOUND || status == StatusCode::GONE)
+            && matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE)
     }
 }
 
 type Req = crate::source::fetch::inflight::Req<HlsPurpose, ()>;
+type Flight = Requests<HlsPurpose, ()>;
 
 pub(crate) struct HlsSource {
     session: HlsSession,
@@ -105,13 +103,11 @@ pub(crate) struct HlsSource {
     damaged_reported: bool,
     backoff: Backoff,
     attempt: Attempts,
-    requests: Requests<HlsPurpose, ()>,
+    requests: Flight,
     gate: RetryGate,
     live: bool,
     role: Role,
     read_paused: bool,
-    actions: VecDeque<Action>,
-    events: VecDeque<Event>,
 }
 
 struct Work<'a> {
@@ -129,6 +125,25 @@ struct Work<'a> {
     damaged_reported: &'a mut bool,
 }
 
+macro_rules! work {
+    ($self:ident) => {
+        Work {
+            session: &mut $self.session,
+            backoff: &mut $self.backoff,
+            attempt: &mut $self.attempt,
+            gate: &mut $self.gate,
+            retry_after: &mut $self.retry_after,
+            role: $self.role,
+            live: &mut $self.live,
+            reserved_id_reported: &mut $self.reserved_id_reported,
+            dropped_reported: &mut $self.dropped_reported,
+            skipped_reported: &mut $self.skipped_reported,
+            skipped_kind: &mut $self.skipped_kind,
+            damaged_reported: &mut $self.damaged_reported,
+        }
+    };
+}
+
 impl Work<'_> {
     fn remap(&self, id: TrackId) -> TrackId {
         match self.role {
@@ -141,16 +156,9 @@ impl Work<'_> {
         self.role == Role::Main && id.value() >= AUDIO_TRACK_ID_OFFSET
     }
 
-    fn outcome(
-        &mut self,
-        requests: &mut Requests<HlsPurpose, ()>,
-        outcome: Outcome<HlsPurpose, ()>,
-        now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn outcome(&mut self, rq: &mut Flight, outcome: Outcome<HlsPurpose, ()>, now: Instant) {
         match outcome {
-            Outcome::Body(req) => self.deliver(requests, req, now, actions, events),
+            Outcome::Body(req) => self.deliver(rq, req, now),
             Outcome::Unchanged(_) => {}
             Outcome::Failed {
                 req,
@@ -158,67 +166,39 @@ impl Work<'_> {
                 retry_after,
             } => {
                 *self.retry_after = retry_after;
-                self.fail(requests, req, now, failure, actions, events);
+                self.fail(rq, req, now, failure);
                 *self.retry_after = None;
             }
         }
     }
 
-    fn deliver(
-        &mut self,
-        requests: &mut Requests<HlsPurpose, ()>,
-        req: Req,
-        now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn deliver(&mut self, rq: &mut Flight, req: Req, now: Instant) {
         let id = req.purpose.id;
         let base = (id == FetchId::Playlist).then(|| req.url.clone());
         self.session.on_body(id, base, req.body.into_bytes(), now);
-        self.drain_session(requests, now, actions, events);
+        self.drain_session(rq, now);
     }
 
-    fn fail(
-        &mut self,
-        requests: &mut Requests<HlsPurpose, ()>,
-        req: Req,
-        now: Instant,
-        failure: Failure,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn fail(&mut self, rq: &mut Flight, req: Req, now: Instant, failure: Failure) {
         self.session.on_failure(req.purpose.id, failure);
-        self.drain_session(requests, now, actions, events);
+        self.drain_session(rq, now);
     }
 
-    fn drain_session(
-        &mut self,
-        requests: &mut Requests<HlsPurpose, ()>,
-        now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn drain_session(&mut self, rq: &mut Flight, now: Instant) {
         while let Some(notice) = self.session.next_notice() {
-            self.handle_notice(requests, now, notice, actions, events);
+            self.handle_notice(rq, now, notice);
         }
     }
 
-    fn handle_notice(
-        &mut self,
-        requests: &mut Requests<HlsPurpose, ()>,
-        now: Instant,
-        notice: Notice,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn handle_notice(&mut self, rq: &mut Flight, now: Instant, notice: Notice) {
         match notice {
             Notice::Error { error, fatal } => {
                 let kind = error_kind(error);
-                events.push_back(Event::Error { kind, fatal });
+                rq.events.push_back(Event::Error { kind, fatal });
             }
-            Notice::Retry { attempt } => self.schedule_retry(now, attempt, actions, events),
+            Notice::Retry { attempt } => self.schedule_retry(rq, now, attempt),
             Notice::Cancel(id) => {
-                let conns: Vec<ConnId> = requests
+                let conns: Vec<ConnId> = rq
                     .flight
                     .reqs
                     .iter()
@@ -226,28 +206,22 @@ impl Work<'_> {
                     .map(|(conn, _)| *conn)
                     .collect();
                 for conn in conns {
-                    requests.flight.reqs.remove(&conn);
-                    actions.push_back(Action::Close { conn });
+                    rq.flight.reqs.remove(&conn);
+                    rq.actions.push_back(Action::Close { conn });
                 }
-                requests.remove_parked(|purpose| purpose.id != id);
+                rq.remove_parked(|purpose| purpose.id != id);
                 if let FetchId::Resource(_) = id {
                     let role = self.role;
-                    requests.discard_stash(&HlsPurpose { id, role });
+                    rq.discard_stash(&HlsPurpose { id, role });
                 }
             }
             Notice::Progress => self.attempt.reset(),
-            Notice::Output(output) => self.deliver_output(output, events),
+            Notice::Output(output) => self.deliver_output(output, rq),
             _ => {}
         }
     }
 
-    fn schedule_retry(
-        &mut self,
-        now: Instant,
-        segment_attempt: Option<u32>,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    fn schedule_retry(&mut self, rq: &mut Flight, now: Instant, segment_attempt: Option<u32>) {
         let attempt = match segment_attempt {
             Some(count) => count,
             None => self.attempt.bump(),
@@ -259,12 +233,13 @@ impl Work<'_> {
         let Some(at) = deadline(now, wait) else {
             return;
         };
-        events.push_back(Event::Status(Status::Reconnecting { attempt }));
+        rq.events
+            .push_back(Event::Status(Status::Reconnecting { attempt }));
         self.gate.hold_from(at);
-        actions.push_back(Action::WakeAt(at));
+        rq.actions.push_back(Action::WakeAt(at));
     }
 
-    fn deliver_output(&mut self, output: Output, events: &mut VecDeque<Event>) {
+    fn deliver_output(&mut self, output: Output, rq: &mut Flight) {
         match output {
             Output::Master(mut selection) => {
                 for variant in &mut selection.variants {
@@ -277,7 +252,7 @@ impl Work<'_> {
                 {
                     *url = crate::redirect::request_uri(url).into_owned();
                 }
-                events.push_back(Event::Variants(selection));
+                rq.events.push_back(Event::Variants(selection));
             }
             Output::Tracks(specs) => {
                 let (kept, rejected): (Vec<_>, Vec<_>) = specs
@@ -287,7 +262,7 @@ impl Work<'_> {
                     && !*self.reserved_id_reported
                 {
                     *self.reserved_id_reported = true;
-                    events.push_back(Event::Error {
+                    rq.events.push_back(Event::Error {
                         kind: ErrorKind::TrackIdReserved {
                             track_id: first.track_id,
                         },
@@ -301,21 +276,21 @@ impl Work<'_> {
                 if specs.is_empty()
                     && let Some(kind) = self.skipped_kind.clone()
                 {
-                    events.push_back(Event::Error { kind, fatal: true });
+                    rq.events.push_back(Event::Error { kind, fatal: true });
                     self.session.halt();
                     return;
                 }
-                events.push_back(Event::Tracks(specs));
+                rq.events.push_back(Event::Tracks(specs));
             }
             Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. }
                 if self.is_reserved(track_id) => {}
             Output::Samples { track_id, samples } => {
                 if !*self.live && !samples.is_empty() {
                     *self.live = true;
-                    events.push_back(Event::Status(Status::Live));
+                    rq.events.push_back(Event::Status(Status::Live));
                 }
                 for sample in samples {
-                    events.push_back(Event::Sample {
+                    rq.events.push_back(Event::Sample {
                         track: self.remap(track_id),
                         sample,
                         join: None,
@@ -326,7 +301,7 @@ impl Work<'_> {
                 track_id,
                 pts,
                 display,
-            } => events.push_back(Event::DisplayChanged {
+            } => rq.events.push_back(Event::DisplayChanged {
                 track: self.remap(track_id),
                 pts,
                 display,
@@ -337,7 +312,7 @@ impl Work<'_> {
             } => {
                 let track_id = Work::remap(self, track_id);
                 if self.dropped_reported.first(track_id) {
-                    events.push_back(Event::Error {
+                    rq.events.push_back(Event::Error {
                         kind: ErrorKind::TrackDropped {
                             track_id,
                             stream_type,
@@ -354,23 +329,23 @@ impl Work<'_> {
                 if self.skipped_reported.first((track_id, fourcc.clone())) {
                     let kind = skipped_kind(track_id, fourcc);
                     self.skipped_kind.get_or_insert_with(|| kind.clone());
-                    events.push_back(Event::Error { kind, fatal: false });
+                    rq.events.push_back(Event::Error { kind, fatal: false });
                 }
             }
             Output::Damage(damage) => {
-                events.push_back(Event::Damage(damage));
+                rq.events.push_back(Event::Damage(damage));
             }
             Output::FragmentDamaged { .. } if !*self.damaged_reported => {
                 *self.damaged_reported = true;
-                events.push_back(Event::Error {
+                rq.events.push_back(Event::Error {
                     kind: ErrorKind::UnsupportedContainer {
                         reason: REASON_DAMAGED_FRAGMENT,
                     },
                     fatal: false,
                 });
             }
-            Output::Discontinuity => events.push_back(Event::Discontinuity),
-            Output::EndOfStream => events.push_back(Event::Status(Status::Ended)),
+            Output::Discontinuity => rq.events.push_back(Event::Discontinuity),
+            Output::EndOfStream => rq.events.push_back(Event::Status(Status::Ended)),
             _ => {}
         }
     }
@@ -425,17 +400,15 @@ impl HlsSource {
             live: false,
             role,
             read_paused: false,
-            actions: VecDeque::new(),
-            events: VecDeque::new(),
         })
     }
 
     pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
+        core::mem::take(&mut self.requests.actions)
     }
 
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
+        core::mem::take(&mut self.requests.events)
     }
 
     pub(crate) fn conns(&self) -> Vec<ConnId> {
@@ -465,25 +438,8 @@ impl HlsSource {
     }
 
     fn drain_here(&mut self, now: Instant) {
-        let mut actions = core::mem::take(&mut self.actions);
-        let mut events = core::mem::take(&mut self.events);
-        let mut work = Work {
-            session: &mut self.session,
-            backoff: &mut self.backoff,
-            attempt: &mut self.attempt,
-            gate: &mut self.gate,
-            retry_after: &mut self.retry_after,
-            role: self.role,
-            live: &mut self.live,
-            reserved_id_reported: &mut self.reserved_id_reported,
-            dropped_reported: &mut self.dropped_reported,
-            skipped_reported: &mut self.skipped_reported,
-            skipped_kind: &mut self.skipped_kind,
-            damaged_reported: &mut self.damaged_reported,
-        };
-        work.drain_session(&mut self.requests, now, &mut actions, &mut events);
-        self.actions = actions;
-        self.events = events;
+        let mut work = work!(self);
+        work.drain_session(&mut self.requests, now);
     }
 
     /// Hold or release new segment fetches for the read-ahead gate. A request already in flight
@@ -502,7 +458,7 @@ impl HlsSource {
         if self.session.is_fatal() || auth.is_waiting() {
             return;
         }
-        self.expire(now);
+        self.expire(now, auth);
         self.advance(now, auth);
     }
 
@@ -564,38 +520,13 @@ impl HlsSource {
         if self.session.is_fatal() {
             return;
         }
-        let mut actions = core::mem::take(&mut self.actions);
-        let mut events = core::mem::take(&mut self.events);
-        let mut work = Work {
-            session: &mut self.session,
-            backoff: &mut self.backoff,
-            attempt: &mut self.attempt,
-            gate: &mut self.gate,
-            retry_after: &mut self.retry_after,
-            role: self.role,
-            live: &mut self.live,
-            reserved_id_reported: &mut self.reserved_id_reported,
-            dropped_reported: &mut self.dropped_reported,
-            skipped_reported: &mut self.skipped_reported,
-            skipped_kind: &mut self.skipped_kind,
-            damaged_reported: &mut self.damaged_reported,
-        };
-        self.requests.on_response(
-            conn,
-            status,
-            headers,
-            now,
-            wall,
-            auth,
-            Plain,
-            &mut actions,
-            &mut events,
-            &mut |requests, outcome, now, actions, events| {
-                work.outcome(requests, outcome, now, actions, events);
-            },
-        );
-        self.actions = actions;
-        self.events = events;
+        let mut work = work!(self);
+        if let Some(outcome) = self
+            .requests
+            .on_response(conn, status, headers, now, wall, auth, Plain)
+        {
+            work.outcome(&mut self.requests, outcome, now);
+        }
         if !auth.is_waiting() {
             self.advance(now, auth);
         }
@@ -611,36 +542,9 @@ impl HlsSource {
         if self.session.is_fatal() {
             return;
         }
-        let failed = self
-            .requests
-            .on_data(conn, bytes, now, &mut self.actions, &mut self.events);
-        if let Some(req) = failed {
-            let mut actions = core::mem::take(&mut self.actions);
-            let mut events = core::mem::take(&mut self.events);
-            let mut work = Work {
-                session: &mut self.session,
-                backoff: &mut self.backoff,
-                attempt: &mut self.attempt,
-                gate: &mut self.gate,
-                retry_after: &mut self.retry_after,
-                role: self.role,
-                live: &mut self.live,
-                reserved_id_reported: &mut self.reserved_id_reported,
-                dropped_reported: &mut self.dropped_reported,
-                skipped_reported: &mut self.skipped_reported,
-                skipped_kind: &mut self.skipped_kind,
-                damaged_reported: &mut self.damaged_reported,
-            };
-            work.fail(
-                &mut self.requests,
-                req,
-                now,
-                Failure::TooLarge,
-                &mut actions,
-                &mut events,
-            );
-            self.actions = actions;
-            self.events = events;
+        if let Some(req) = self.requests.on_data(conn, bytes, now) {
+            let mut work = work!(self);
+            work.fail(&mut self.requests, req, now, Failure::TooLarge);
             if !auth.is_waiting() {
                 self.advance(now, auth);
             }
@@ -657,62 +561,21 @@ impl HlsSource {
         if self.session.is_fatal() {
             return;
         }
-        let mut actions = core::mem::take(&mut self.actions);
-        let mut events = core::mem::take(&mut self.events);
-        let outcome = self
-            .requests
-            .on_closed(conn, error, now, &mut actions, &mut events, Plain);
-        if let Some(outcome) = outcome {
-            let mut work = Work {
-                session: &mut self.session,
-                backoff: &mut self.backoff,
-                attempt: &mut self.attempt,
-                gate: &mut self.gate,
-                retry_after: &mut self.retry_after,
-                role: self.role,
-                live: &mut self.live,
-                reserved_id_reported: &mut self.reserved_id_reported,
-                dropped_reported: &mut self.dropped_reported,
-                skipped_reported: &mut self.skipped_reported,
-                skipped_kind: &mut self.skipped_kind,
-                damaged_reported: &mut self.damaged_reported,
-            };
-            work.outcome(&mut self.requests, outcome, now, &mut actions, &mut events);
+        if let Some(outcome) = self.requests.on_closed(conn, error, Plain) {
+            let mut work = work!(self);
+            work.outcome(&mut self.requests, outcome, now);
         }
-        self.actions = actions;
-        self.events = events;
         if !auth.is_waiting() {
             self.advance(now, auth);
         }
     }
 
-    fn expire(&mut self, now: Instant) {
-        let mut actions = core::mem::take(&mut self.actions);
-        let mut events = core::mem::take(&mut self.events);
-        let mut work = Work {
-            session: &mut self.session,
-            backoff: &mut self.backoff,
-            attempt: &mut self.attempt,
-            gate: &mut self.gate,
-            retry_after: &mut self.retry_after,
-            role: self.role,
-            live: &mut self.live,
-            reserved_id_reported: &mut self.reserved_id_reported,
-            dropped_reported: &mut self.dropped_reported,
-            skipped_reported: &mut self.skipped_reported,
-            skipped_kind: &mut self.skipped_kind,
-            damaged_reported: &mut self.damaged_reported,
-        };
-        self.requests.expire(
-            now,
-            &mut actions,
-            &mut events,
-            &mut |requests, outcome, now, actions, events| {
-                work.outcome(requests, outcome, now, actions, events);
-            },
-        );
-        self.actions = actions;
-        self.events = events;
+    fn expire(&mut self, now: Instant, auth: &mut AuthState) {
+        let mut work = work!(self);
+        self.requests
+            .expire(now, auth, &mut |requests, outcome, now, _auth| {
+                work.outcome(requests, outcome, now)
+            });
     }
 
     fn advance(&mut self, now: Instant, auth: &mut AuthState) {
@@ -745,7 +608,7 @@ impl HlsSource {
                         return;
                     };
                     self.gate.hold_from(at);
-                    self.actions.push_back(Action::WakeAt(at));
+                    self.requests.actions.push_back(Action::WakeAt(at));
                 }
                 _ => return,
             }
@@ -753,17 +616,6 @@ impl HlsSource {
     }
 
     fn issue(
-        &mut self,
-        id: FetchId,
-        url: &Url,
-        byte_range: Option<broadcast_core::range::ByteRange>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        self.issue_prepared(id, url, byte_range, now, auth)
-    }
-
-    fn issue_prepared(
         &mut self,
         id: FetchId,
         url: &Url,
@@ -782,17 +634,16 @@ impl HlsSource {
     }
 
     fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
-        self.requests
-            .send(req, Plain, auth, now, &mut self.actions, &mut self.events);
+        self.requests.send(req, Plain, auth, now);
     }
 
     fn reset_in_flight(&mut self) {
-        self.requests.reset(&mut self.actions);
+        self.requests.reset();
         self.gate.clear();
     }
 }
 
-fn body_limit(requests: &Requests<HlsPurpose, ()>, id: FetchId) -> usize {
+fn body_limit(requests: &Flight, id: FetchId) -> usize {
     let limits = requests.body_limits();
     match id {
         FetchId::Playlist => limits.manifest,
@@ -946,11 +797,14 @@ mod tests {
         source.requests.flight.reqs.remove(&completed);
         source.take_actions();
 
-        source.expire(deadline.checked_sub(Duration::from_micros(1)).unwrap());
+        source.expire(
+            deadline.checked_sub(Duration::from_micros(1)).unwrap(),
+            &mut auth,
+        );
         assert!(source.take_actions().is_empty());
         assert!(source.requests.flight.reqs.contains_key(&overdue));
 
-        source.expire(deadline);
+        source.expire(deadline, &mut auth);
         let closes: Vec<ConnId> = source
             .take_actions()
             .into_iter()
@@ -961,7 +815,7 @@ mod tests {
             .collect();
         assert_eq!(closes, vec![overdue]);
 
-        source.expire(deadline.checked_add(timeout).unwrap());
+        source.expire(deadline.checked_add(timeout).unwrap(), &mut auth);
         assert!(
             !source
                 .take_actions()
@@ -986,7 +840,7 @@ mod tests {
         source.requests.flight.reqs.insert(conn, newer);
         source.take_actions();
 
-        source.expire(at(0).checked_add(timeout).unwrap());
+        source.expire(at(0).checked_add(timeout).unwrap(), &mut auth);
         assert!(source.take_actions().is_empty());
         assert!(source.requests.flight.reqs.contains_key(&conn));
     }
@@ -1032,8 +886,6 @@ mod tests {
         for msn in [7, 8] {
             source.requests.put_stash(key(msn), parked_prefix(&url));
         }
-        let mut actions = VecDeque::new();
-        let mut events = VecDeque::new();
         let mut work = Work {
             session: &mut source.session,
             backoff: &mut source.backoff,
@@ -1048,13 +900,7 @@ mod tests {
             skipped_kind: &mut source.skipped_kind,
             damaged_reported: &mut source.damaged_reported,
         };
-        work.handle_notice(
-            &mut source.requests,
-            at(0),
-            Notice::Cancel(part(7)),
-            &mut actions,
-            &mut events,
-        );
+        work.handle_notice(&mut source.requests, at(0), Notice::Cancel(part(7)));
         let mut parked = |id| source.requests.take_stash(&id, url.as_str(), None);
         assert!(parked(key(7)).is_none());
         assert!(

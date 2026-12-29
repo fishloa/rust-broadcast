@@ -300,7 +300,9 @@ impl HlsSession {
             self.events.push_back(Event::AudioRendition {
                 index: now_active.as_ref().map(|(index, _, _)| *index),
                 name: now_active.as_ref().map(|(_, name, _)| name.clone()),
-                language: now_active.as_ref().and_then(|(_, _, language)| language.clone()),
+                language: now_active
+                    .as_ref()
+                    .and_then(|(_, _, language)| language.clone()),
             });
         }
         if let Some(a) = self.audio.as_mut() {

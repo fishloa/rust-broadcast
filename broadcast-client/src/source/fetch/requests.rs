@@ -112,6 +112,8 @@ pub(crate) struct Requests<P: PurposeKind + PartialEq, X> {
     max_refused_reason_bytes: usize,
     body_limits: BodyLimits,
     established: bool,
+    pub(crate) actions: VecDeque<Action>,
+    pub(crate) events: VecDeque<Event>,
 }
 
 impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
@@ -139,6 +141,8 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
             max_refused_reason_bytes: settings.max_refused_reason_bytes,
             body_limits: settings.body_limits,
             established: !settings.announce_establishing,
+            actions: VecDeque::new(),
+            events: VecDeque::new(),
         }
     }
 
@@ -179,9 +183,9 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         self.stash.take(purpose, url, byte_range)
     }
 
-    pub(crate) fn report_oversize(&mut self, field: &'static str, out: Outbox<'_>) {
+    pub(crate) fn report_oversize(&mut self, field: &'static str) {
         if self.oversize_reported.insert(field) {
-            out.events.push_back(Event::Error {
+            self.events.push_back(Event::Error {
                 kind: ErrorKind::BodyTooLarge { field },
                 fatal: false,
             });
@@ -202,25 +206,21 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
 
     /// Empties the in-flight table, the stash and the parked queue, closing every connection in
     /// `out`.
-    pub(crate) fn reset(&mut self, actions: &mut VecDeque<Action>) {
+    pub(crate) fn reset(&mut self) {
         let mut conns: Vec<ConnId> = self.flight.reqs.keys().copied().collect();
         conns.sort_unstable();
         for conn in conns {
-            actions.push_back(Action::Close { conn });
+            self.actions.push_back(Action::Close { conn });
         }
         self.flight.clear();
         self.stash.clear();
         self.parked.clear();
     }
 
-    pub(crate) fn flush_refused(
-        &mut self,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-    ) {
+    pub(crate) fn flush_refused(&mut self) {
         for (conn, cap) in core::mem::take(&mut self.refused_captures) {
-            events.push_back(cap.into_event());
-            actions.push_back(Action::Close { conn });
+            self.events.push_back(cap.into_event());
+            self.actions.push_back(Action::Close { conn });
         }
     }
 
@@ -244,20 +244,19 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         conduct: C,
         auth: &mut AuthState,
         now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
     ) {
-        self.flush_refused(actions, events);
+        self.flush_refused();
         let mut headers = auth.request_headers(&req.url, now);
         conduct.headers(req.purpose, &req, &mut headers);
         req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         let method = conduct.method(req.purpose, &req);
-        self.flight.start(req, headers, method, now, actions);
+        self.flight
+            .start(req, headers, method, now, &mut self.actions);
     }
 
     /// A response head arrived on `conn`: redirects and authentication challenges are answered
     /// here (a redirect or a replay sends the request again, a credential wait parks it), and
-    /// anything else goes on to [`Self::on_head`].
+    /// anything else goes on to [`Self::on_head`], whose outcome is returned.
     pub(crate) fn on_response<C: Conduct<P, X>>(
         &mut self,
         conn: ConnId,
@@ -267,49 +266,37 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
         conduct: C,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-        on_outcome: &mut dyn FnMut(
-            &mut Self,
-            Outcome<P, X>,
-            Instant,
-            &mut VecDeque<Action>,
-            &mut VecDeque<Event>,
-        ),
-    ) {
-        let Some(req) = self.flight.reqs.remove(&conn) else {
-            return;
-        };
+    ) -> Option<Outcome<P, X>> {
+        let req = self.flight.reqs.remove(&conn)?;
         auth.receive_cookies(&req.url, headers, now);
         let head = ResponseHead {
             conn,
             status,
             headers,
         };
+        let outbox = Outbox {
+            actions: &mut self.actions,
+            events: &mut self.events,
+        };
         match crate::source::fetch::inflight::route_head(
             req,
             head,
             self.max_redirects,
             auth,
-            Outbox { actions, events },
+            outbox,
             &mut self.parked,
         ) {
-            HeadRoute::Send(req) => self.send(req, conduct, auth, now, actions, events),
-            HeadRoute::RedirectsExhausted(req) => on_outcome(
-                self,
-                Outcome::Failed {
-                    req,
-                    failure: Failure::Transport,
-                    retry_after: None,
-                },
-                now,
-                actions,
-                events,
-            ),
-            HeadRoute::Parked => {}
-            HeadRoute::Other(req) => self.on_head(
-                req, head, now, wall, auth, conduct, actions, events, on_outcome,
-            ),
+            HeadRoute::Send(req) => {
+                self.send(req, conduct, auth, now);
+                None
+            }
+            HeadRoute::RedirectsExhausted(req) => Some(Outcome::Failed {
+                req,
+                failure: Failure::Transport,
+                retry_after: None,
+            }),
+            HeadRoute::Parked => None,
+            HeadRoute::Other(req) => self.on_head(req, head, now, wall, auth, conduct),
         }
     }
 
@@ -322,116 +309,88 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
         conduct: C,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-        on_outcome: &mut dyn FnMut(
-            &mut Self,
-            Outcome<P, X>,
-            Instant,
-            &mut VecDeque<Action>,
-            &mut VecDeque<Event>,
-        ),
-    ) {
+    ) -> Option<Outcome<P, X>> {
         let ResponseHead {
             conn,
             status,
             headers,
         } = head;
+        let failed = |req, failure, retry_after| {
+            Some(Outcome::Failed {
+                req,
+                failure,
+                retry_after,
+            })
+        };
         if status.is_success() {
-            match accept_head(
+            let outcome = accept_head(
                 &mut req.body,
                 &mut req.basis,
                 &mut req.resume_from,
                 status,
                 headers,
                 req.byte_range,
-            ) {
-                HeadOutcome::Refused => {
-                    actions.push_back(Action::Close { conn });
-                    on_outcome(
-                        self,
-                        Outcome::Failed {
-                            req,
-                            failure: Failure::Status(status.as_u16()),
-                            retry_after: None,
-                        },
-                        now,
-                        actions,
-                        events,
-                    );
-                }
-                HeadOutcome::Fallback => {
-                    actions.push_back(Action::Close { conn });
-                    self.send(req, conduct, auth, now, actions, events);
-                }
-                HeadOutcome::Oversize => {
-                    actions.push_back(Action::Close { conn });
-                    if let Some(field) = req.purpose.oversize_field()
-                        && self.oversize_reported.insert(field)
-                    {
-                        events.push_back(Event::Error {
-                            kind: ErrorKind::BodyTooLarge { field },
-                            fatal: false,
-                        });
-                    }
-                    on_outcome(
-                        self,
-                        Outcome::Failed {
-                            req,
-                            failure: Failure::TooLarge,
-                            retry_after: None,
-                        },
-                        now,
-                        actions,
-                        events,
-                    );
-                }
+            );
+            match outcome {
                 HeadOutcome::Accepted => {
                     req.responded_ok = true;
                     req.last_activity = now;
                     conduct.accepted(&mut req, headers, now);
                     if !self.established {
                         self.established = true;
-                        events.push_back(Event::Status(Status::Establishing));
+                        self.events.push_back(Event::Status(Status::Establishing));
                     }
                     self.flight.reqs.insert(conn, req);
+                    return None;
+                }
+                HeadOutcome::Fallback => {
+                    self.actions.push_back(Action::Close { conn });
+                    self.send(req, conduct, auth, now);
+                    return None;
+                }
+                HeadOutcome::Refused => {
+                    self.actions.push_back(Action::Close { conn });
+                    return failed(req, Failure::Status(status.as_u16()), None);
+                }
+                HeadOutcome::Oversize => {
+                    self.actions.push_back(Action::Close { conn });
+                    if let Some(field) = req.purpose.oversize_field() {
+                        self.report_oversize(field);
+                    }
+                    return failed(req, Failure::TooLarge, None);
                 }
             }
-        } else if status == STATUS_RANGE_NOT_SATISFIABLE && req.resume_from.is_some() {
-            actions.push_back(Action::Close { conn });
-            req.resume_from = None;
-            self.send(req, conduct, auth, now, actions, events);
-        } else if status == STATUS_NOT_MODIFIED && req.purpose.not_modified() {
-            actions.push_back(Action::Close { conn });
-            conduct.unchanged(&mut req, now);
-            on_outcome(self, Outcome::Unchanged(req), now, actions, events);
-        } else {
-            if status == STATUS_FORBIDDEN {
-                events.push_back(Event::Forbidden { status });
-            }
-            if req.purpose.reports_not_found(status) {
-                events.push_back(Event::Status(Status::NotFound));
-            }
-            let ra = retry_after(status, headers, now, wall, self.max_retry_after);
-            crate::source::fetch::inflight::record_refusal(
-                head,
-                ra,
-                &mut self.refused_captures,
-                self.max_refused_reason_bytes,
-                Outbox { actions, events },
-            );
-            on_outcome(
-                self,
-                Outcome::Failed {
-                    req,
-                    failure: Failure::Status(status.as_u16()),
-                    retry_after: ra,
-                },
-                now,
-                actions,
-                events,
-            );
         }
+        if status == STATUS_RANGE_NOT_SATISFIABLE && req.resume_from.is_some() {
+            self.actions.push_back(Action::Close { conn });
+            req.resume_from = None;
+            self.send(req, conduct, auth, now);
+            return None;
+        }
+        if status == STATUS_NOT_MODIFIED && req.purpose.not_modified() {
+            self.actions.push_back(Action::Close { conn });
+            conduct.unchanged(&mut req, now);
+            return Some(Outcome::Unchanged(req));
+        }
+        if status == STATUS_FORBIDDEN {
+            self.events.push_back(Event::Forbidden { status });
+        }
+        if req.purpose.reports_not_found(status) {
+            self.events.push_back(Event::Status(Status::NotFound));
+        }
+        let ra = retry_after(status, headers, now, wall, self.max_retry_after);
+        let outbox = Outbox {
+            actions: &mut self.actions,
+            events: &mut self.events,
+        };
+        crate::source::fetch::inflight::record_refusal(
+            head,
+            ra,
+            &mut self.refused_captures,
+            self.max_refused_reason_bytes,
+            outbox,
+        );
+        failed(req, Failure::Status(status.as_u16()), ra)
     }
 
     /// Body bytes arrived on `conn`: fed to the refused capture being read or to the request's
@@ -441,15 +400,13 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         conn: ConnId,
         bytes: &[u8],
         now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
     ) -> Option<Req<P, X>> {
         if let Some(cap) = self.refused_captures.get_mut(&conn) {
             if cap.push(bytes)
                 && let Some(cap) = self.refused_captures.remove(&conn)
             {
-                events.push_back(cap.into_event());
-                actions.push_back(Action::Close { conn });
+                self.events.push_back(cap.into_event());
+                self.actions.push_back(Action::Close { conn });
             }
             return None;
         }
@@ -462,16 +419,11 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         if req.body.push(bytes).is_ok() {
             return None;
         }
-        if let Some(field) = field
-            && self.oversize_reported.insert(field)
-        {
-            events.push_back(Event::Error {
-                kind: ErrorKind::BodyTooLarge { field },
-                fatal: false,
-            });
+        if let Some(field) = field {
+            self.report_oversize(field);
         }
         let req = self.flight.reqs.remove(&conn)?;
-        actions.push_back(Action::Close { conn });
+        self.actions.push_back(Action::Close { conn });
         Some(req)
     }
 
@@ -481,14 +433,10 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
         &mut self,
         conn: ConnId,
         error: Option<&crate::error::TransportError>,
-        now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
         conduct: C,
     ) -> Option<Outcome<P, X>> {
-        let _ = (now, actions);
         if let Some(cap) = self.refused_captures.remove(&conn) {
-            events.push_back(cap.into_event());
+            self.events.push_back(cap.into_event());
         }
         let mut req = self.flight.reqs.remove(&conn)?;
         let head_request = conduct.is_head(req.purpose, &req);
@@ -515,19 +463,12 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
     pub(crate) fn expire(
         &mut self,
         now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-        on_outcome: &mut dyn FnMut(
-            &mut Self,
-            Outcome<P, X>,
-            Instant,
-            &mut VecDeque<Action>,
-            &mut VecDeque<Event>,
-        ),
+        auth: &mut AuthState,
+        on_outcome: &mut dyn FnMut(&mut Self, Outcome<P, X>, Instant, &mut AuthState),
     ) {
         for conn in self.flight.overdue(now) {
             if let Some(req) = self.flight.reqs.remove(&conn) {
-                actions.push_back(Action::Close { conn });
+                self.actions.push_back(Action::Close { conn });
                 on_outcome(
                     self,
                     Outcome::Failed {
@@ -536,32 +477,29 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
                         retry_after: None,
                     },
                     now,
-                    actions,
-                    events,
+                    auth,
                 );
             }
         }
-        self.expire_inactive(now, actions, events, on_outcome);
+        self.expire_inactive(now, auth, on_outcome);
     }
 
     /// Closes every request stalled past the inactivity limit, like a timeout.
     pub(crate) fn expire_inactive(
         &mut self,
         now: Instant,
-        actions: &mut VecDeque<Action>,
-        events: &mut VecDeque<Event>,
-        on_outcome: &mut dyn FnMut(
-            &mut Self,
-            Outcome<P, X>,
-            Instant,
-            &mut VecDeque<Action>,
-            &mut VecDeque<Event>,
-        ),
+        auth: &mut AuthState,
+        on_outcome: &mut dyn FnMut(&mut Self, Outcome<P, X>, Instant, &mut AuthState),
     ) {
-        for conn in self.flight.stalled_conns(now, actions) {
-            let stalled = self
-                .flight
-                .stall(conn, &mut self.stash, Outbox { actions, events });
+        for conn in self.flight.stalled_conns(now, &mut self.actions) {
+            let stalled = self.flight.stall(
+                conn,
+                &mut self.stash,
+                Outbox {
+                    actions: &mut self.actions,
+                    events: &mut self.events,
+                },
+            );
             if let Some(req) = stalled {
                 on_outcome(
                     self,
@@ -571,8 +509,7 @@ impl<P: PurposeKind + PartialEq, X> Requests<P, X> {
                         retry_after: None,
                     },
                     now,
-                    actions,
-                    events,
+                    auth,
                 );
             }
         }

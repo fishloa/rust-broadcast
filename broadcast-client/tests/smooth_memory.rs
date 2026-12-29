@@ -96,9 +96,12 @@ fn serve_manifest(driver: &mut Driver) {
             .expect("a request");
         if url.as_str() == MANIFEST {
             let manifest = manifest_body();
-            driver
-                .session
-                .on_response(conn, http::StatusCode::OK, &headers(manifest.len()), ts(driver.now));
+            driver.session.on_response(
+                conn,
+                http::StatusCode::OK,
+                &headers(manifest.len()),
+                ts(driver.now),
+            );
             driver.session.on_data(conn, &manifest, ts(driver.now));
             driver.session.on_closed(conn, None, ts(driver.now));
         }
@@ -144,13 +147,24 @@ fn a_fragment_that_announces_more_than_max_fragment_bytes_is_refused_at_its_head
         "an announced Content-Length past max_fragment_bytes must be refused at its head, peak {peak}"
     );
     assert!(
-        driver.actions.iter().any(|a| matches!(a, Action::Close { conn } if *conn == fragment)),
+        driver
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Close { conn } if *conn == fragment)),
         "the refused connection is closed at once"
     );
     let too_large = driver
         .events
         .iter()
-        .filter(|e| matches!(e, Event::Error { kind: ErrorKind::BodyTooLarge { .. }, .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                Event::Error {
+                    kind: ErrorKind::BodyTooLarge { .. },
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(too_large, 1, "BodyTooLarge reported once");
     // The refusal follows the retry rules: the fragment is asked again after the backoff, not
@@ -190,9 +204,12 @@ fn a_fragment_that_never_ends_is_refused_at_the_limit_and_memory_stays_bounded()
             _ => None,
         })
         .expect("a fragment request");
-    driver
-        .session
-        .on_response(fragment, http::StatusCode::OK, &http::HeaderMap::new(), ts(driver.now));
+    driver.session.on_response(
+        fragment,
+        http::StatusCode::OK,
+        &http::HeaderMap::new(),
+        ts(driver.now),
+    );
     let chunk = vec![0u8; INPUT];
     ALLOCATOR.reset();
     let (peak, ()) = ALLOCATOR.peak_during(|| {
@@ -206,13 +223,24 @@ fn a_fragment_that_never_ends_is_refused_at_the_limit_and_memory_stays_bounded()
         "a body past the limit stops at the limit, peak {peak}"
     );
     assert!(
-        driver.actions.iter().any(|a| matches!(a, Action::Close { conn } if *conn == fragment)),
+        driver
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Close { conn } if *conn == fragment)),
         "the connection is closed as soon as the limit is passed"
     );
     let too_large = driver
         .events
         .iter()
-        .filter(|e| matches!(e, Event::Error { kind: ErrorKind::BodyTooLarge { .. }, .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                Event::Error {
+                    kind: ErrorKind::BodyTooLarge { .. },
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(too_large, 1, "BodyTooLarge reported once");
 }

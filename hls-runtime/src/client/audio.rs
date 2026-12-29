@@ -90,7 +90,8 @@ impl AudioChoice {
     /// one of its own. The active rendition is updated to it.
     #[must_use]
     pub fn choose(&mut self, master: &MasterSelection) -> Option<AudioRendition> {
-        let candidates: Vec<RenditionInfo> = master.audio_candidates().into_iter().cloned().collect();
+        let candidates: Vec<RenditionInfo> =
+            master.audio_candidates().into_iter().cloned().collect();
         let target = if let Some(choice) = self.pending.take() {
             choice.filter(|index| *index < candidates.len())
         } else {
