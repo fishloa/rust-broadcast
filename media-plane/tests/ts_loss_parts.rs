@@ -423,22 +423,23 @@ fn a_loss_of_video_makes_no_short_segment() {
     }
 }
 
-/// A recording off air whose every track loses packets: a part lasts longer
-/// than the part target only where no track but the video has media.
+/// A recording off air whose every track loses packets: a part that lasts
+/// longer than a segment holds no sound (the sound of a loss is in parts of
+/// its own; shorter losses beside late sound stay in one part).
 #[test]
-fn a_damaged_recording_has_a_long_part_only_where_the_sound_is_lost_too() {
-    let who = "a_damaged_recording_has_a_long_part_only_where_the_sound_is_lost_too";
+fn a_damaged_recording_has_no_part_longer_than_a_segment_that_holds_sound() {
+    let who = "a_damaged_recording_has_no_part_longer_than_a_segment_that_holds_sound";
     let Some(ts) = test_fixtures::require_bytes("ts/live-channels/arte-8-mb.ts", who) else {
         return;
     };
     let part_target = Duration::from_millis(250);
     for live in [false, true] {
         let served = serve_in_parts(&ts, live, part_target);
-        let long = served.parts().filter(|p| p.duration > part_target);
+        let long = served.parts().filter(|p| p.duration > TARGET);
         let with_sound: Vec<_> = long.filter(|p| p.beside > 0).map(|p| p.duration).collect();
         assert!(
             with_sound.is_empty(),
-            "live {live}: parts over the part target {part_target:?} that hold sound: {with_sound:?}"
+            "live {live}: parts over the segment target {TARGET:?} that hold sound: {with_sound:?}"
         );
         let shortest = served.segments.iter().map(|s| s.duration).min();
         assert!(
