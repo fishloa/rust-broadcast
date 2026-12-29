@@ -78,7 +78,7 @@ let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 let doc = Document::parse_str(xml, limits).unwrap();
 let body = doc.tt.body.as_ref().unwrap();
-assert_eq!(body.divs[0].paragraphs[0].begin.as_deref(), Some("0s"));
+assert_eq!(body.divs[0].paragraphs[0].timing.begin.as_deref(), Some("0s"));
 ```
 
 Runnable examples:

@@ -39,7 +39,7 @@
 //! </tt>"#;
 //! let doc = Document::parse_str(xml, limits).unwrap();
 //! let body = doc.tt.body.as_ref().unwrap();
-//! assert_eq!(body.divs[0].paragraphs[0].begin.as_deref(), Some("0s"));
+//! assert_eq!(body.divs[0].paragraphs[0].timing.begin.as_deref(), Some("0s"));
 //! ```
 //!
 //! # How do I...
@@ -132,10 +132,11 @@ pub mod validation;
 
 #[cfg(feature = "std")]
 pub use document::{
-    AudioElement, BodyElement, BrElement, ChunkElement, DataElement, DivElement, Document,
-    FontElement, HeadElement, ImageElement, InlineContent, LayoutElement, PElement, RegionElement,
-    ResourcesElement, SetElement, SourceElement, SpanElement, StyleAttributes, StyleElement,
-    StylingElement, TtElement, XmlDeclaration,
+    AudioElement, BindingAttributes, BodyElement, BrElement, ChunkElement, CoreAttributes,
+    DataElement, DivElement, Document, FontElement, HeadElement, ImageElement, InlineContent,
+    LayoutElement, PElement, RegionElement, ResourcesElement, SetElement, SourceElement,
+    SpanElement, StyleAttributes, StyleElement, StylingElement, TimingAttributes, TtElement,
+    TtmAttributes, XmlDeclaration,
 };
 pub use error::{Error, Result};
 #[cfg(feature = "std")]

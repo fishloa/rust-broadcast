@@ -513,11 +513,11 @@ fn span_typed(s: &SpanElement) -> SpanInfo<'_> {
     let mut style = Style::default();
     style.set_attributes(&s.style_attributes);
     SpanInfo {
-        id: s.xml_id.as_deref(),
-        refs: s.style.as_deref().unwrap_or_default(),
+        id: s.core.xml_id.as_deref(),
+        refs: s.binding.style.as_deref().unwrap_or_default(),
         style,
-        timed: s.begin.is_some() || s.end.is_some() || s.dur.is_some(),
-        preserve: space_preserve(s.xml_space),
+        timed: s.timing.begin.is_some() || s.timing.end.is_some() || s.timing.dur.is_some(),
+        preserve: space_preserve(s.core.xml_space),
         children: inline_typed(&s.content),
     }
 }
@@ -787,11 +787,11 @@ impl<'a> Walk<'a> {
     }
 
     fn walk_body(&mut self, body: &'a BodyElement) {
-        let seq = body.time_container.as_deref() == Some("seq");
+        let seq = body.timing.time_container.as_deref() == Some("seq");
         let t = Timing {
-            begin: body.begin.as_deref(),
-            dur: body.dur.as_deref(),
-            end: body.end.as_deref(),
+            begin: body.timing.begin.as_deref(),
+            dur: body.timing.dur.as_deref(),
+            end: body.timing.end.as_deref(),
         };
         let root = Frame {
             begin: 0,
@@ -801,11 +801,11 @@ impl<'a> Walk<'a> {
             preserve: false,
             parent_seq: false,
         };
-        let id = body.xml_id.as_deref();
+        let id = body.core.xml_id.as_deref();
         let Some(iv) = self.interval(&t, 0, &root, false, id) else {
             return;
         };
-        let mut style = self.resolve_refs(body.style.as_deref().unwrap_or(""), id, 0);
+        let mut style = self.resolve_refs(body.binding.style.as_deref().unwrap_or(""), id, 0);
         let mut own = Style::default();
         own.set_attributes(&body.style_attributes);
         style.overlay(&own);
@@ -813,15 +813,15 @@ impl<'a> Walk<'a> {
             begin: iv.begin,
             clip_end: iv.end,
             style,
-            region: body.region.as_deref().map(|r| self.region_ref(r)),
-            preserve: body.xml_space == Some(XmlSpace::Preserve),
+            region: body.binding.region.as_deref().map(|r| self.region_ref(r)),
+            preserve: body.core.xml_space == Some(XmlSpace::Preserve),
             parent_seq: false,
         };
         let mut cursor = Some(iv.begin);
         for div in &body.divs {
             let base = if seq { cursor } else { Some(frame.begin) };
             let Some(base) = base else {
-                self.report(FindingKind::NeverActive, div.xml_id.as_deref());
+                self.report(FindingKind::NeverActive, div.core.xml_id.as_deref());
                 continue;
             };
             let end = self.walk_div(div, &frame, base, seq);
@@ -860,12 +860,12 @@ impl<'a> Walk<'a> {
         base: u128,
         parent_seq: bool,
     ) -> Option<u128> {
-        let seq = div.time_container.as_deref() == Some("seq");
-        let id = div.xml_id.as_deref();
+        let seq = div.timing.time_container.as_deref() == Some("seq");
+        let id = div.core.xml_id.as_deref();
         let t = Timing {
-            begin: div.begin.as_deref(),
-            dur: div.dur.as_deref(),
-            end: div.end.as_deref(),
+            begin: div.timing.begin.as_deref(),
+            dur: div.timing.dur.as_deref(),
+            end: div.timing.end.as_deref(),
         };
         let pf = Frame {
             parent_seq,
@@ -884,10 +884,10 @@ impl<'a> Walk<'a> {
         let frame = self.div_frame(
             &iv,
             parent,
-            div.style.as_deref().unwrap_or(""),
+            div.binding.style.as_deref().unwrap_or(""),
             &own,
-            div.region.as_deref(),
-            space_preserve(div.xml_space),
+            div.binding.region.as_deref(),
+            space_preserve(div.core.xml_space),
             id,
         );
         let mut cursor = Some(iv.begin);
@@ -914,7 +914,7 @@ impl<'a> Walk<'a> {
         for p in &div.paragraphs {
             let b = if seq { cursor } else { Some(frame.begin) };
             let Some(b) = b else {
-                self.report(FindingKind::NeverActive, p.xml_id.as_deref());
+                self.report(FindingKind::NeverActive, p.core.xml_id.as_deref());
                 continue;
             };
             let e = self.walk_p_typed(p, &frame, b, seq);
@@ -1022,17 +1022,17 @@ impl<'a> Walk<'a> {
         let mut own = Style::default();
         own.set_attributes(&p.style_attributes);
         let t = Timing {
-            begin: p.begin.as_deref(),
-            dur: p.dur.as_deref(),
-            end: p.end.as_deref(),
+            begin: p.timing.begin.as_deref(),
+            dur: p.timing.dur.as_deref(),
+            end: p.timing.end.as_deref(),
         };
         let arg = PArgs {
-            id: p.xml_id.as_deref(),
+            id: p.core.xml_id.as_deref(),
             timing: t,
             own,
-            style_refs: p.style.as_deref().unwrap_or(""),
-            region_ref: p.region.as_deref(),
-            preserve: space_preserve(p.xml_space),
+            style_refs: p.binding.style.as_deref().unwrap_or(""),
+            region_ref: p.binding.region.as_deref(),
+            preserve: space_preserve(p.core.xml_space),
             content: inline_typed(&p.content),
         };
         self.emit_p(arg, parent, base, parent_seq)
@@ -1124,7 +1124,7 @@ impl<'a> Walk<'a> {
                 begin_ns: iv.begin,
                 end_ns: end,
                 region: region.map(|(element, resolved)| RegionGeometry {
-                    id: element.xml_id.clone(),
+                    id: element.core.xml_id.clone(),
                     origin: resolved.origin,
                     extent: resolved.extent,
                 }),
@@ -1352,14 +1352,14 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
     if let Some(head) = &tt.head {
         if let Some(styling) = &head.styling {
             for style in &styling.styles {
-                if let Some(id) = style.xml_id.as_deref() {
+                if let Some(id) = style.core.xml_id.as_deref() {
                     style_index.entry(id).or_insert(style);
                 }
             }
         }
         if let Some(layout) = &head.layout {
             for element in &layout.regions {
-                if let Some(id) = element.xml_id.as_deref() {
+                if let Some(id) = element.core.xml_id.as_deref() {
                     region_index.entry(id).or_insert(regions.len());
                 }
                 regions.push(Region {

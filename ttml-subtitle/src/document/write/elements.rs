@@ -24,10 +24,7 @@ pub(crate) fn serialize_tt_element(
         push_attr(&mut t, &format!("xmlns:{prefix}"), uri);
     }
 
-    serialize_opt_attr(&mut t, "xml:lang", &tt.xml_lang)?;
-    serialize_opt_attr(&mut t, "xml:id", &tt.xml_id)?;
-    serialize_xml_space(&mut t, &tt.xml_space)?;
-    serialize_xml_base(&mut t, &tt.xml_base)?;
+    serialize_core_attributes(&mut t, &tt.core)?;
 
     serialize_opt_attr(&mut t, "ttp:timeBase", &tt.ttp_time_base)?;
     serialize_opt_attr(&mut t, "ttp:frameRate", &tt.ttp_frame_rate)?;
@@ -217,10 +214,7 @@ pub(crate) fn serialize_head_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("head");
-    serialize_opt_attr(&mut t, "xml:id", &head.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &head.xml_lang)?;
-    serialize_xml_space(&mut t, &head.xml_space)?;
-    serialize_xml_base(&mut t, &head.xml_base)?;
+    serialize_core_attributes(&mut t, &head.core)?;
     serialize_ns_attrs(&mut t, &head.foreign_attributes, ns)?;
     start_line(w, t)?;
 
@@ -252,22 +246,10 @@ pub(crate) fn serialize_body_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("body");
-    serialize_common_timing_attrs(
-        &mut t,
-        body.begin.as_deref(),
-        body.dur.as_deref(),
-        body.end.as_deref(),
-        body.time_container.as_deref(),
-    )?;
-    serialize_opt_attr(&mut t, "region", &body.region)?;
-    serialize_opt_attr(&mut t, "style", &body.style)?;
-    serialize_opt_attr(&mut t, "animate", &body.animate)?;
-    serialize_opt_attr(&mut t, "condition", &body.condition)?;
+    serialize_timing_attributes(&mut t, &body.timing)?;
+    serialize_binding_attributes(&mut t, &body.binding)?;
     serialize_style_attrs(&body.style_attributes, &mut t)?;
-    serialize_opt_attr(&mut t, "xml:id", &body.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &body.xml_lang)?;
-    serialize_xml_space(&mut t, &body.xml_space)?;
-    serialize_xml_base(&mut t, &body.xml_base)?;
+    serialize_core_attributes(&mut t, &body.core)?;
     serialize_ns_attrs(&mut t, &body.foreign_attributes, ns)?;
 
     let has_children = !body.divs.is_empty()
@@ -303,23 +285,11 @@ pub(crate) fn serialize_div_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("div");
-    serialize_common_timing_attrs(
-        &mut t,
-        div.begin.as_deref(),
-        div.dur.as_deref(),
-        div.end.as_deref(),
-        div.time_container.as_deref(),
-    )?;
-    serialize_opt_attr(&mut t, "region", &div.region)?;
-    serialize_opt_attr(&mut t, "style", &div.style)?;
-    serialize_opt_attr(&mut t, "animate", &div.animate)?;
-    serialize_opt_attr(&mut t, "condition", &div.condition)?;
+    serialize_timing_attributes(&mut t, &div.timing)?;
+    serialize_binding_attributes(&mut t, &div.binding)?;
     serialize_style_attrs(&div.style_attributes, &mut t)?;
     serialize_opt_attr(&mut t, "smpte:backgroundImage", &div.smpte_background_image)?;
-    serialize_opt_attr(&mut t, "xml:id", &div.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &div.xml_lang)?;
-    serialize_xml_space(&mut t, &div.xml_space)?;
-    serialize_xml_base(&mut t, &div.xml_base)?;
+    serialize_core_attributes(&mut t, &div.core)?;
     serialize_ns_attrs(&mut t, &div.foreign_attributes, ns)?;
 
     let has_children = !div.paragraphs.is_empty()
@@ -369,22 +339,10 @@ pub(crate) fn serialize_p_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("p");
-    serialize_common_timing_attrs(
-        &mut t,
-        p.begin.as_deref(),
-        p.dur.as_deref(),
-        p.end.as_deref(),
-        p.time_container.as_deref(),
-    )?;
-    serialize_opt_attr(&mut t, "region", &p.region)?;
-    serialize_opt_attr(&mut t, "style", &p.style)?;
-    serialize_opt_attr(&mut t, "animate", &p.animate)?;
-    serialize_opt_attr(&mut t, "condition", &p.condition)?;
+    serialize_timing_attributes(&mut t, &p.timing)?;
+    serialize_binding_attributes(&mut t, &p.binding)?;
     serialize_style_attrs(&p.style_attributes, &mut t)?;
-    serialize_opt_attr(&mut t, "xml:id", &p.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &p.xml_lang)?;
-    serialize_xml_space(&mut t, &p.xml_space)?;
-    serialize_xml_base(&mut t, &p.xml_base)?;
+    serialize_core_attributes(&mut t, &p.core)?;
     serialize_ns_attrs(&mut t, &p.foreign_attributes, ns)?;
 
     let has_children = !p.content.is_empty()
@@ -440,22 +398,10 @@ pub(crate) fn serialize_inline_content(
             }
             Frame::Node(InlineContent::Span(span)) => {
                 let mut t = BytesStart::new("span");
-                serialize_common_timing_attrs(
-                    &mut t,
-                    span.begin.as_deref(),
-                    span.dur.as_deref(),
-                    span.end.as_deref(),
-                    span.time_container.as_deref(),
-                )?;
-                serialize_opt_attr(&mut t, "region", &span.region)?;
-                serialize_opt_attr(&mut t, "style", &span.style)?;
-                serialize_opt_attr(&mut t, "animate", &span.animate)?;
-                serialize_opt_attr(&mut t, "condition", &span.condition)?;
+                serialize_timing_attributes(&mut t, &span.timing)?;
+                serialize_binding_attributes(&mut t, &span.binding)?;
                 serialize_style_attrs(&span.style_attributes, &mut t)?;
-                serialize_opt_attr(&mut t, "xml:id", &span.xml_id)?;
-                serialize_opt_attr(&mut t, "xml:lang", &span.xml_lang)?;
-                serialize_xml_space(&mut t, &span.xml_space)?;
-                serialize_xml_base(&mut t, &span.xml_base)?;
+                serialize_core_attributes(&mut t, &span.core)?;
                 serialize_ns_attrs(&mut t, &span.foreign_attributes, ns)?;
 
                 let has_children = !span.content.is_empty()
@@ -490,12 +436,8 @@ pub(crate) fn serialize_inline_content(
                 let mut t = BytesStart::new("br");
                 serialize_opt_attr(&mut t, "style", &br.style)?;
                 serialize_opt_attr(&mut t, "condition", &br.condition)?;
-                serialize_opt_attr(&mut t, "ttm:role", &br.ttm_role)?;
-                serialize_opt_attr(&mut t, "ttm:roleSource", &br.ttm_role_source)?;
-                serialize_opt_attr(&mut t, "xml:id", &br.xml_id)?;
-                serialize_opt_attr(&mut t, "xml:lang", &br.xml_lang)?;
-                serialize_xml_space(&mut t, &br.xml_space)?;
-                serialize_xml_base(&mut t, &br.xml_base)?;
+                serialize_ttm_attributes(&mut t, &br.ttm)?;
+                serialize_core_attributes(&mut t, &br.core)?;
                 serialize_style_attrs(&br.style_attributes, &mut t)?;
                 serialize_ns_attrs(&mut t, &br.foreign_attributes, ns)?;
                 empty_inline(w, t)?;
@@ -526,34 +468,18 @@ pub(crate) fn serialize_image_attrs(
     t: &mut BytesStart<'_>,
     ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
-    serialize_common_timing_attrs(
-        t,
-        image.begin.as_deref(),
-        image.dur.as_deref(),
-        image.end.as_deref(),
-        image.time_container.as_deref(),
-    )?;
-    serialize_opt_attr(t, "region", &image.region)?;
-    serialize_opt_attr(t, "style", &image.style)?;
-    serialize_opt_attr(t, "animate", &image.animate)?;
-    serialize_opt_attr(t, "condition", &image.condition)?;
-    serialize_opt_attr(t, "ttm:role", &image.ttm_role)?;
-    serialize_opt_attr(t, "ttm:roleSource", &image.ttm_role_source)?;
+    serialize_timing_attributes(t, &image.timing)?;
+    serialize_binding_attributes(t, &image.binding)?;
+    serialize_ttm_attributes(t, &image.ttm)?;
     serialize_opt_attr(t, "src", &image.src)?;
     serialize_opt_attr(t, "type", &image.type_)?;
-    // `tts:extent` lives in its own field on ImageElement; skip the copy in
-    // `style_attributes` so it is never written twice.
-    serialize_opt_attr(t, "tts:extent", &image.tts_extent)?;
-    serialize_style_attrs_skip_extent(&image.style_attributes, t)?;
+    serialize_style_attrs(&image.style_attributes, t)?;
     serialize_opt_attr(t, "xlink:href", &image.xlink_href)?;
     serialize_opt_attr(t, "xlink:role", &image.xlink_role)?;
     serialize_opt_attr(t, "xlink:arcrole", &image.xlink_arcrole)?;
     serialize_opt_attr(t, "xlink:title", &image.xlink_title)?;
     serialize_opt_attr(t, "xlink:show", &image.xlink_show)?;
-    serialize_opt_attr(t, "xml:id", &image.xml_id)?;
-    serialize_opt_attr(t, "xml:lang", &image.xml_lang)?;
-    serialize_xml_space(t, &image.xml_space)?;
-    serialize_xml_base(t, &image.xml_base)?;
+    serialize_core_attributes(t, &image.core)?;
     serialize_ns_attrs(t, &image.foreign_attributes, ns)
 }
 
@@ -563,28 +489,15 @@ pub(crate) fn serialize_audio_attrs(
     t: &mut BytesStart<'_>,
     ns: &mut NamespaceMap<'_>,
 ) -> WriteOutcome {
-    serialize_common_timing_attrs(
-        t,
-        audio.begin.as_deref(),
-        audio.dur.as_deref(),
-        audio.end.as_deref(),
-        audio.time_container.as_deref(),
-    )?;
+    serialize_timing_attributes(t, &audio.timing)?;
     serialize_opt_attr(t, "clipBegin", &audio.clip_begin)?;
     serialize_opt_attr(t, "clipEnd", &audio.clip_end)?;
-    serialize_opt_attr(t, "region", &audio.region)?;
-    serialize_opt_attr(t, "style", &audio.style)?;
-    serialize_opt_attr(t, "animate", &audio.animate)?;
-    serialize_opt_attr(t, "condition", &audio.condition)?;
-    serialize_opt_attr(t, "ttm:role", &audio.ttm_role)?;
-    serialize_opt_attr(t, "ttm:roleSource", &audio.ttm_role_source)?;
+    serialize_binding_attributes(t, &audio.binding)?;
+    serialize_ttm_attributes(t, &audio.ttm)?;
     serialize_opt_attr(t, "src", &audio.src)?;
     serialize_opt_attr(t, "type", &audio.type_)?;
     serialize_style_attrs(&audio.style_attributes, t)?;
-    serialize_opt_attr(t, "xml:id", &audio.xml_id)?;
-    serialize_opt_attr(t, "xml:lang", &audio.xml_lang)?;
-    serialize_xml_space(t, &audio.xml_space)?;
-    serialize_xml_base(t, &audio.xml_base)?;
+    serialize_core_attributes(t, &audio.core)?;
     serialize_ns_attrs(t, &audio.foreign_attributes, ns)
 }
 
@@ -695,10 +608,7 @@ pub(crate) fn serialize_resources_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("resources");
-    serialize_opt_attr(&mut t, "xml:id", &resources.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &resources.xml_lang)?;
-    serialize_xml_space(&mut t, &resources.xml_space)?;
-    serialize_xml_base(&mut t, &resources.xml_base)?;
+    serialize_core_attributes(&mut t, &resources.core)?;
     serialize_ns_attrs(&mut t, &resources.foreign_attributes, ns)?;
     start_line(w, t)?;
     for meta in &resources.metadata {
@@ -731,18 +641,14 @@ pub(crate) fn serialize_data_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("data");
-    serialize_opt_attr(&mut t, "xml:id", &data.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &data.xml_lang)?;
-    serialize_xml_space(&mut t, &data.xml_space)?;
-    serialize_xml_base(&mut t, &data.xml_base)?;
+    serialize_core_attributes(&mut t, &data.core)?;
     serialize_opt_attr(&mut t, "condition", &data.condition)?;
     serialize_opt_attr(&mut t, "encoding", &data.encoding)?;
     serialize_opt_attr(&mut t, "format", &data.format)?;
     serialize_opt_attr(&mut t, "length", &data.length)?;
     serialize_opt_attr(&mut t, "src", &data.src)?;
     serialize_opt_attr(&mut t, "type", &data.type_)?;
-    serialize_opt_attr(&mut t, "ttm:role", &data.ttm_role)?;
-    serialize_opt_attr(&mut t, "ttm:roleSource", &data.ttm_role_source)?;
+    serialize_ttm_attributes(&mut t, &data.ttm)?;
     serialize_ns_attrs(&mut t, &data.foreign_attributes, ns)?;
 
     let has_element_children = !data.metadata.is_empty()
@@ -791,7 +697,7 @@ pub(crate) fn serialize_chunk_element(
     put_indent(w, indent)?;
     let mut t = BytesStart::new("chunk");
     serialize_opt_attr(&mut t, "xml:id", &chunk.xml_id)?;
-    serialize_xml_base(&mut t, &chunk.xml_base)?;
+    serialize_opt_attr(&mut t, "xml:base", &chunk.xml_base)?;
     serialize_opt_attr(&mut t, "condition", &chunk.condition)?;
     serialize_opt_attr(&mut t, "encoding", &chunk.encoding)?;
     serialize_opt_attr(&mut t, "length", &chunk.length)?;
@@ -815,10 +721,7 @@ pub(crate) fn serialize_font_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("font");
-    serialize_opt_attr(&mut t, "xml:id", &font.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &font.xml_lang)?;
-    serialize_xml_space(&mut t, &font.xml_space)?;
-    serialize_xml_base(&mut t, &font.xml_base)?;
+    serialize_core_attributes(&mut t, &font.core)?;
     serialize_opt_attr(&mut t, "condition", &font.condition)?;
     serialize_opt_attr(&mut t, "family", &font.family)?;
     serialize_opt_attr(&mut t, "range", &font.range)?;
@@ -826,8 +729,7 @@ pub(crate) fn serialize_font_element(
     serialize_opt_attr(&mut t, "src", &font.src)?;
     serialize_opt_attr(&mut t, "type", &font.type_)?;
     serialize_opt_attr(&mut t, "weight", &font.weight)?;
-    serialize_opt_attr(&mut t, "ttm:role", &font.ttm_role)?;
-    serialize_opt_attr(&mut t, "ttm:roleSource", &font.ttm_role_source)?;
+    serialize_ttm_attributes(&mut t, &font.ttm)?;
     serialize_ns_attrs(&mut t, &font.foreign_attributes, ns)?;
 
     let has_children = !font.metadata.is_empty()
@@ -863,16 +765,12 @@ pub(crate) fn serialize_source_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("source");
-    serialize_opt_attr(&mut t, "xml:id", &source.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &source.xml_lang)?;
-    serialize_xml_space(&mut t, &source.xml_space)?;
-    serialize_xml_base(&mut t, &source.xml_base)?;
+    serialize_core_attributes(&mut t, &source.core)?;
     serialize_opt_attr(&mut t, "condition", &source.condition)?;
     serialize_opt_attr(&mut t, "format", &source.format)?;
     serialize_opt_attr(&mut t, "src", &source.src)?;
     serialize_opt_attr(&mut t, "type", &source.type_)?;
-    serialize_opt_attr(&mut t, "ttm:role", &source.ttm_role)?;
-    serialize_opt_attr(&mut t, "ttm:roleSource", &source.ttm_role_source)?;
+    serialize_ttm_attributes(&mut t, &source.ttm)?;
     serialize_ns_attrs(&mut t, &source.foreign_attributes, ns)?;
 
     let has_children =
@@ -917,10 +815,7 @@ pub(crate) fn serialize_metadata_child(
             Frame::Node(MetadataChild::Metadata(m), depth) => {
                 put_indent(w, depth)?;
                 let mut t = BytesStart::new("metadata");
-                serialize_opt_attr(&mut t, "xml:id", &m.xml_id)?;
-                serialize_opt_attr(&mut t, "xml:lang", &m.xml_lang)?;
-                serialize_xml_space(&mut t, &m.xml_space)?;
-                serialize_xml_base(&mut t, &m.xml_base)?;
+                serialize_core_attributes(&mut t, &m.core)?;
                 serialize_opt_attr(&mut t, "condition", &m.condition)?;
                 serialize_ns_attrs(&mut t, &m.foreign_attributes, ns)?;
                 let has_children = !m.children.is_empty() || !m.unknown_children.is_empty();
@@ -952,10 +847,7 @@ pub(crate) fn serialize_metadata_child(
                 put_indent(w, depth)?;
                 let mut t = BytesStart::new("ttm:agent");
                 serialize_opt_attr(&mut t, "type", &a.type_)?;
-                serialize_opt_attr(&mut t, "xml:id", &a.xml_id)?;
-                serialize_opt_attr(&mut t, "xml:lang", &a.xml_lang)?;
-                serialize_xml_space(&mut t, &a.xml_space)?;
-                serialize_xml_base(&mut t, &a.xml_base)?;
+                serialize_core_attributes(&mut t, &a.core)?;
                 serialize_opt_attr(&mut t, "condition", &a.condition)?;
                 serialize_ns_attrs(&mut t, &a.foreign_attributes, ns)?;
                 start_line(w, t)?;
@@ -997,10 +889,7 @@ pub(crate) fn serialize_metadata_child(
             Frame::Node(MetadataChild::IttmAltText(alt), depth) => {
                 put_indent(w, depth)?;
                 let mut t = BytesStart::new("ittm:altText");
-                serialize_opt_attr(&mut t, "xml:id", &alt.xml_id)?;
-                serialize_opt_attr(&mut t, "xml:lang", &alt.xml_lang)?;
-                serialize_xml_space(&mut t, &alt.xml_space)?;
-                serialize_xml_base(&mut t, &alt.xml_base)?;
+                serialize_core_attributes(&mut t, &alt.core)?;
                 serialize_ns_attrs(&mut t, &alt.foreign_attributes, ns)?;
                 write_text_body(w, t, &alt.text, &alt.unknown_children, "ittm:altText", ns)?;
             }
@@ -1070,10 +959,7 @@ pub(crate) fn serialize_ttm_text_like(
 ) -> WriteOutcome {
     put_indent(w, depth)?;
     let mut t = BytesStart::new(tag);
-    serialize_opt_attr(&mut t, "xml:id", &elem.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &elem.xml_lang)?;
-    serialize_xml_space(&mut t, &elem.xml_space)?;
-    serialize_xml_base(&mut t, &elem.xml_base)?;
+    serialize_core_attributes(&mut t, &elem.core)?;
     serialize_opt_attr(&mut t, "condition", &elem.condition)?;
     serialize_ns_attrs(&mut t, &elem.foreign_attributes, ns)?;
     write_text_body(w, t, &elem.text, &elem.unknown_children, tag, ns)
@@ -1089,10 +975,7 @@ pub(crate) fn serialize_ttm_name(
     put_indent(w, depth)?;
     let mut t = BytesStart::new("ttm:name");
     serialize_opt_attr(&mut t, "type", &n.type_)?;
-    serialize_opt_attr(&mut t, "xml:id", &n.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &n.xml_lang)?;
-    serialize_xml_space(&mut t, &n.xml_space)?;
-    serialize_xml_base(&mut t, &n.xml_base)?;
+    serialize_core_attributes(&mut t, &n.core)?;
     serialize_opt_attr(&mut t, "condition", &n.condition)?;
     serialize_ns_attrs(&mut t, &n.foreign_attributes, ns)?;
     write_text_body(w, t, &n.text, &n.unknown_children, "ttm:name", ns)
@@ -1108,10 +991,7 @@ pub(crate) fn serialize_ttm_item(
     put_indent(w, depth)?;
     let mut t = BytesStart::new("ttm:item");
     serialize_opt_attr(&mut t, "name", &item.name)?;
-    serialize_opt_attr(&mut t, "xml:id", &item.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &item.xml_lang)?;
-    serialize_xml_space(&mut t, &item.xml_space)?;
-    serialize_xml_base(&mut t, &item.xml_base)?;
+    serialize_core_attributes(&mut t, &item.core)?;
     serialize_opt_attr(&mut t, "condition", &item.condition)?;
     serialize_ns_attrs(&mut t, &item.foreign_attributes, ns)?;
 
@@ -1151,19 +1031,13 @@ pub(crate) fn serialize_styling_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("styling");
-    serialize_opt_attr(&mut t, "xml:id", &styling.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &styling.xml_lang)?;
-    serialize_xml_space(&mut t, &styling.xml_space)?;
-    serialize_xml_base(&mut t, &styling.xml_base)?;
+    serialize_core_attributes(&mut t, &styling.core)?;
     serialize_ns_attrs(&mut t, &styling.foreign_attributes, ns)?;
     start_line(w, t)?;
     for init in &styling.initials {
         put_indent(w, indent + 1)?;
         let mut t = BytesStart::new("initial");
-        serialize_opt_attr(&mut t, "xml:id", &init.xml_id)?;
-        serialize_opt_attr(&mut t, "xml:lang", &init.xml_lang)?;
-        serialize_xml_space(&mut t, &init.xml_space)?;
-        serialize_xml_base(&mut t, &init.xml_base)?;
+        serialize_core_attributes(&mut t, &init.core)?;
         serialize_opt_attr(&mut t, "condition", &init.condition)?;
         serialize_style_attrs(&init.style_attributes, &mut t)?;
         serialize_ns_attrs(&mut t, &init.foreign_attributes, ns)?;
@@ -1172,10 +1046,7 @@ pub(crate) fn serialize_styling_element(
     for style in &styling.styles {
         put_indent(w, indent + 1)?;
         let mut t = BytesStart::new("style");
-        serialize_opt_attr(&mut t, "xml:id", &style.xml_id)?;
-        serialize_opt_attr(&mut t, "xml:lang", &style.xml_lang)?;
-        serialize_xml_space(&mut t, &style.xml_space)?;
-        serialize_xml_base(&mut t, &style.xml_base)?;
+        serialize_core_attributes(&mut t, &style.core)?;
         serialize_opt_attr(&mut t, "condition", &style.condition)?;
         serialize_opt_attr(&mut t, "style", &style.style)?;
         serialize_style_attrs(&style.style_attributes, &mut t)?;
@@ -1197,10 +1068,7 @@ pub(crate) fn serialize_layout_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("layout");
-    serialize_opt_attr(&mut t, "xml:id", &layout.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &layout.xml_lang)?;
-    serialize_xml_space(&mut t, &layout.xml_space)?;
-    serialize_xml_base(&mut t, &layout.xml_base)?;
+    serialize_core_attributes(&mut t, &layout.core)?;
     serialize_ns_attrs(&mut t, &layout.foreign_attributes, ns)?;
     start_line(w, t)?;
     for region in &layout.regions {
@@ -1221,23 +1089,13 @@ pub(crate) fn serialize_region_element(
 ) -> WriteOutcome {
     put_indent(w, indent)?;
     let mut t = BytesStart::new("region");
-    serialize_common_timing_attrs(
-        &mut t,
-        region.begin.as_deref(),
-        region.dur.as_deref(),
-        region.end.as_deref(),
-        region.time_container.as_deref(),
-    )?;
+    serialize_timing_attributes(&mut t, &region.timing)?;
     serialize_opt_attr(&mut t, "style", &region.style)?;
     serialize_opt_attr(&mut t, "animate", &region.animate)?;
     serialize_opt_attr(&mut t, "condition", &region.condition)?;
-    serialize_opt_attr(&mut t, "ttm:role", &region.ttm_role)?;
-    serialize_opt_attr(&mut t, "ttm:roleSource", &region.ttm_role_source)?;
+    serialize_ttm_attributes(&mut t, &region.ttm)?;
     serialize_style_attrs(&region.style_attributes, &mut t)?;
-    serialize_opt_attr(&mut t, "xml:id", &region.xml_id)?;
-    serialize_opt_attr(&mut t, "xml:lang", &region.xml_lang)?;
-    serialize_xml_space(&mut t, &region.xml_space)?;
-    serialize_xml_base(&mut t, &region.xml_base)?;
+    serialize_core_attributes(&mut t, &region.core)?;
     serialize_ns_attrs(&mut t, &region.foreign_attributes, ns)?;
 
     let has_children = !region.metadata.is_empty()
@@ -1258,10 +1116,7 @@ pub(crate) fn serialize_region_element(
     for style in &region.styles {
         put_indent(w, indent + 1)?;
         let mut t = BytesStart::new("style");
-        serialize_opt_attr(&mut t, "xml:id", &style.xml_id)?;
-        serialize_opt_attr(&mut t, "xml:lang", &style.xml_lang)?;
-        serialize_xml_space(&mut t, &style.xml_space)?;
-        serialize_xml_base(&mut t, &style.xml_base)?;
+        serialize_core_attributes(&mut t, &style.core)?;
         serialize_opt_attr(&mut t, "condition", &style.condition)?;
         serialize_opt_attr(&mut t, "style", &style.style)?;
         serialize_style_attrs(&style.style_attributes, &mut t)?;
@@ -1285,23 +1140,15 @@ pub(crate) fn serialize_animation_child(
         AnimationChild::Set(set) => {
             put_indent(w, indent)?;
             let mut t = BytesStart::new("set");
-            serialize_common_timing_attrs(
-                &mut t,
-                set.begin.as_deref(),
-                set.dur.as_deref(),
-                set.end.as_deref(),
-                None,
-            )?;
+            serialize_opt_attr(&mut t, "begin", &set.begin)?;
+            serialize_opt_attr(&mut t, "dur", &set.dur)?;
+            serialize_opt_attr(&mut t, "end", &set.end)?;
             serialize_opt_attr(&mut t, "fill", &set.fill)?;
             serialize_opt_attr(&mut t, "repeatCount", &set.repeat_count)?;
             serialize_opt_attr(&mut t, "condition", &set.condition)?;
-            serialize_opt_attr(&mut t, "ttm:role", &set.ttm_role)?;
-            serialize_opt_attr(&mut t, "ttm:roleSource", &set.ttm_role_source)?;
+            serialize_ttm_attributes(&mut t, &set.ttm)?;
             serialize_style_attrs(&set.style_attributes, &mut t)?;
-            serialize_opt_attr(&mut t, "xml:id", &set.xml_id)?;
-            serialize_opt_attr(&mut t, "xml:lang", &set.xml_lang)?;
-            serialize_xml_space(&mut t, &set.xml_space)?;
-            serialize_xml_base(&mut t, &set.xml_base)?;
+            serialize_core_attributes(&mut t, &set.core)?;
             serialize_ns_attrs(&mut t, &set.foreign_attributes, ns)?;
 
             let has_children = !set.metadata.is_empty() || !set.unknown_children.is_empty();
@@ -1321,27 +1168,46 @@ pub(crate) fn serialize_animation_child(
     }
 }
 
-/// Write the shared timing attributes — TTML2 §11.3.
-pub(crate) fn serialize_common_timing_attrs(
+/// `xml:id`, `xml:lang`, `xml:space`, `xml:base`.
+pub(crate) fn serialize_core_attributes(
     t: &mut BytesStart<'_>,
-    begin: Option<&str>,
-    dur: Option<&str>,
-    end: Option<&str>,
-    time_container: Option<&str>,
+    core: &CoreAttributes,
 ) -> WriteOutcome {
-    if let Some(b) = begin {
-        push_attr(t, "begin", b);
-    }
-    if let Some(d) = dur {
-        push_attr(t, "dur", d);
-    }
-    if let Some(e) = end {
-        push_attr(t, "end", e);
-    }
-    if let Some(tc) = time_container {
-        push_attr(t, "timeContainer", tc);
-    }
-    Ok(())
+    serialize_opt_attr(t, "xml:id", &core.xml_id)?;
+    serialize_opt_attr(t, "xml:lang", &core.xml_lang)?;
+    serialize_xml_space(t, &core.xml_space)?;
+    serialize_opt_attr(t, "xml:base", &core.xml_base)
+}
+
+/// `begin`, `dur`, `end`, `timeContainer` — TTML2 §12.2.
+pub(crate) fn serialize_timing_attributes(
+    t: &mut BytesStart<'_>,
+    timing: &TimingAttributes,
+) -> WriteOutcome {
+    serialize_opt_attr(t, "begin", &timing.begin)?;
+    serialize_opt_attr(t, "dur", &timing.dur)?;
+    serialize_opt_attr(t, "end", &timing.end)?;
+    serialize_opt_attr(t, "timeContainer", &timing.time_container)
+}
+
+/// `region`, `style`, `animate`, `condition`.
+pub(crate) fn serialize_binding_attributes(
+    t: &mut BytesStart<'_>,
+    binding: &BindingAttributes,
+) -> WriteOutcome {
+    serialize_opt_attr(t, "region", &binding.region)?;
+    serialize_opt_attr(t, "style", &binding.style)?;
+    serialize_opt_attr(t, "animate", &binding.animate)?;
+    serialize_opt_attr(t, "condition", &binding.condition)
+}
+
+/// `ttm:role`, `ttm:roleSource`.
+pub(crate) fn serialize_ttm_attributes(
+    t: &mut BytesStart<'_>,
+    ttm: &TtmAttributes,
+) -> WriteOutcome {
+    serialize_opt_attr(t, "ttm:role", &ttm.role)?;
+    serialize_opt_attr(t, "ttm:roleSource", &ttm.role_source)
 }
 
 /// Write an optional attribute, skipping an absent value; an empty one is kept.
@@ -1354,76 +1220,6 @@ pub(crate) fn serialize_opt_attr(
         push_attr(t, name, v);
     }
     Ok(())
-}
-
-/// Like `serialize_style_attrs` but skips the tts:extent attribute
-/// (used when tts:extent is already output via an explicit field like on ImageElement).
-pub(crate) fn serialize_style_attrs_skip_extent(
-    attrs: &StyleAttributes,
-    t: &mut BytesStart<'_>,
-) -> WriteOutcome {
-    serialize_opt_attr(t, "tts:backgroundColor", &attrs.tts_background_color)?;
-    serialize_opt_attr(t, "tts:backgroundClip", &attrs.tts_background_clip)?;
-    serialize_opt_attr(t, "tts:backgroundExtent", &attrs.tts_background_extent)?;
-    serialize_opt_attr(t, "tts:backgroundImage", &attrs.tts_background_image)?;
-    serialize_opt_attr(t, "tts:backgroundOrigin", &attrs.tts_background_origin)?;
-    serialize_opt_attr(t, "tts:backgroundPosition", &attrs.tts_background_position)?;
-    serialize_opt_attr(t, "tts:backgroundRepeat", &attrs.tts_background_repeat)?;
-    serialize_opt_attr(t, "tts:border", &attrs.tts_border)?;
-    serialize_opt_attr(t, "tts:bpd", &attrs.tts_bpd)?;
-    serialize_opt_attr(t, "tts:color", &attrs.tts_color)?;
-    serialize_opt_attr(t, "tts:direction", &attrs.tts_direction)?;
-    serialize_opt_attr(t, "tts:disparity", &attrs.tts_disparity)?;
-    serialize_opt_attr(t, "tts:display", &attrs.tts_display)?;
-    serialize_opt_attr(t, "tts:displayAlign", &attrs.tts_display_align)?;
-    serialize_opt_attr(t, "tts:fontFamily", &attrs.tts_font_family)?;
-    serialize_opt_attr(t, "tts:fontKerning", &attrs.tts_font_kerning)?;
-    serialize_opt_attr(
-        t,
-        "tts:fontSelectionStrategy",
-        &attrs.tts_font_selection_strategy,
-    )?;
-    serialize_opt_attr(t, "tts:fontShear", &attrs.tts_font_shear)?;
-    serialize_opt_attr(t, "tts:fontSize", &attrs.tts_font_size)?;
-    serialize_opt_attr(t, "tts:fontStyle", &attrs.tts_font_style)?;
-    serialize_opt_attr(t, "tts:fontVariant", &attrs.tts_font_variant)?;
-    serialize_opt_attr(t, "tts:fontWeight", &attrs.tts_font_weight)?;
-    serialize_opt_attr(t, "tts:ipd", &attrs.tts_ipd)?;
-    serialize_opt_attr(t, "tts:letterSpacing", &attrs.tts_letter_spacing)?;
-    serialize_opt_attr(t, "tts:lineHeight", &attrs.tts_line_height)?;
-    serialize_opt_attr(t, "tts:lineShear", &attrs.tts_line_shear)?;
-    serialize_opt_attr(t, "tts:luminanceGain", &attrs.tts_luminance_gain)?;
-    serialize_opt_attr(t, "tts:opacity", &attrs.tts_opacity)?;
-    serialize_opt_attr(t, "tts:origin", &attrs.tts_origin)?;
-    serialize_opt_attr(t, "tts:overflow", &attrs.tts_overflow)?;
-    serialize_opt_attr(t, "tts:padding", &attrs.tts_padding)?;
-    serialize_opt_attr(t, "tts:position", &attrs.tts_position)?;
-    serialize_opt_attr(t, "tts:ruby", &attrs.tts_ruby)?;
-    serialize_opt_attr(t, "tts:rubyAlign", &attrs.tts_ruby_align)?;
-    serialize_opt_attr(t, "tts:rubyPosition", &attrs.tts_ruby_position)?;
-    serialize_opt_attr(t, "tts:rubyReserve", &attrs.tts_ruby_reserve)?;
-    serialize_opt_attr(t, "tts:shear", &attrs.tts_shear)?;
-    serialize_opt_attr(t, "tts:showBackground", &attrs.tts_show_background)?;
-    serialize_opt_attr(t, "tts:textAlign", &attrs.tts_text_align)?;
-    serialize_opt_attr(t, "tts:textCombine", &attrs.tts_text_combine)?;
-    serialize_opt_attr(t, "tts:textDecoration", &attrs.tts_text_decoration)?;
-    serialize_opt_attr(t, "tts:textEmphasis", &attrs.tts_text_emphasis)?;
-    serialize_opt_attr(t, "tts:textOrientation", &attrs.tts_text_orientation)?;
-    serialize_opt_attr(t, "tts:textOutline", &attrs.tts_text_outline)?;
-    serialize_opt_attr(t, "tts:textShadow", &attrs.tts_text_shadow)?;
-    serialize_opt_attr(t, "tts:unicodeBidi", &attrs.tts_unicode_bidi)?;
-    serialize_opt_attr(t, "tts:visibility", &attrs.tts_visibility)?;
-    serialize_opt_attr(t, "tts:wrapOption", &attrs.tts_wrap_option)?;
-    serialize_opt_attr(t, "tts:writingMode", &attrs.tts_writing_mode)?;
-    serialize_opt_attr(t, "tts:zIndex", &attrs.tts_z_index)?;
-    serialize_opt_attr(t, "tta:gain", &attrs.tta_gain)?;
-    serialize_opt_attr(t, "tta:pan", &attrs.tta_pan)?;
-    serialize_opt_attr(t, "tta:pitch", &attrs.tta_pitch)?;
-    serialize_opt_attr(t, "tta:speak", &attrs.tta_speak)?;
-    serialize_opt_attr(t, "itts:forcedDisplay", &attrs.itts_forced_display)?;
-    serialize_opt_attr(t, "itts:fillLineGap", &attrs.itts_fill_line_gap)?;
-    serialize_opt_attr(t, "ebutts:linePadding", &attrs.ebutts_line_padding)?;
-    serialize_opt_attr(t, "ebutts:multiRowAlign", &attrs.ebutts_multi_row_align)
 }
 
 pub(crate) fn serialize_style_attrs(
@@ -1493,77 +1289,4 @@ pub(crate) fn serialize_style_attrs(
     serialize_opt_attr(t, "itts:fillLineGap", &attrs.itts_fill_line_gap)?;
     serialize_opt_attr(t, "ebutts:linePadding", &attrs.ebutts_line_padding)?;
     serialize_opt_attr(t, "ebutts:multiRowAlign", &attrs.ebutts_multi_row_align)
-}
-
-pub(crate) fn parse_style_attributes(node: &StartTag) -> StyleAttributes {
-    StyleAttributes {
-        tts_background_color: attribute_value(node, NS_TTS, "backgroundColor")
-            .map(|s| s.to_string()),
-        tts_background_clip: attribute_value(node, NS_TTS, "backgroundClip").map(|s| s.to_string()),
-        tts_background_extent: attribute_value(node, NS_TTS, "backgroundExtent")
-            .map(|s| s.to_string()),
-        tts_background_image: attribute_value(node, NS_TTS, "backgroundImage")
-            .map(|s| s.to_string()),
-        tts_background_origin: attribute_value(node, NS_TTS, "backgroundOrigin")
-            .map(|s| s.to_string()),
-        tts_background_position: attribute_value(node, NS_TTS, "backgroundPosition")
-            .map(|s| s.to_string()),
-        tts_background_repeat: attribute_value(node, NS_TTS, "backgroundRepeat")
-            .map(|s| s.to_string()),
-        tts_border: attribute_value(node, NS_TTS, "border").map(|s| s.to_string()),
-        tts_bpd: attribute_value(node, NS_TTS, "bpd").map(|s| s.to_string()),
-        tts_color: attribute_value(node, NS_TTS, "color").map(|s| s.to_string()),
-        tts_direction: attribute_value(node, NS_TTS, "direction").map(|s| s.to_string()),
-        tts_disparity: attribute_value(node, NS_TTS, "disparity").map(|s| s.to_string()),
-        tts_display: attribute_value(node, NS_TTS, "display").map(|s| s.to_string()),
-        tts_display_align: attribute_value(node, NS_TTS, "displayAlign").map(|s| s.to_string()),
-        tts_extent: attribute_value(node, NS_TTS, "extent").map(|s| s.to_string()),
-        tts_font_family: attribute_value(node, NS_TTS, "fontFamily").map(|s| s.to_string()),
-        tts_font_kerning: attribute_value(node, NS_TTS, "fontKerning").map(|s| s.to_string()),
-        tts_font_selection_strategy: attribute_value(node, NS_TTS, "fontSelectionStrategy")
-            .map(|s| s.to_string()),
-        tts_font_shear: attribute_value(node, NS_TTS, "fontShear").map(|s| s.to_string()),
-        tts_font_size: attribute_value(node, NS_TTS, "fontSize").map(|s| s.to_string()),
-        tts_font_style: attribute_value(node, NS_TTS, "fontStyle").map(|s| s.to_string()),
-        tts_font_variant: attribute_value(node, NS_TTS, "fontVariant").map(|s| s.to_string()),
-        tts_font_weight: attribute_value(node, NS_TTS, "fontWeight").map(|s| s.to_string()),
-        tts_ipd: attribute_value(node, NS_TTS, "ipd").map(|s| s.to_string()),
-        tts_letter_spacing: attribute_value(node, NS_TTS, "letterSpacing").map(|s| s.to_string()),
-        tts_line_height: attribute_value(node, NS_TTS, "lineHeight").map(|s| s.to_string()),
-        tts_line_shear: attribute_value(node, NS_TTS, "lineShear").map(|s| s.to_string()),
-        tts_luminance_gain: attribute_value(node, NS_TTS, "luminanceGain").map(|s| s.to_string()),
-        tts_opacity: attribute_value(node, NS_TTS, "opacity").map(|s| s.to_string()),
-        tts_origin: attribute_value(node, NS_TTS, "origin").map(|s| s.to_string()),
-        tts_overflow: attribute_value(node, NS_TTS, "overflow").map(|s| s.to_string()),
-        tts_padding: attribute_value(node, NS_TTS, "padding").map(|s| s.to_string()),
-        tts_position: attribute_value(node, NS_TTS, "position").map(|s| s.to_string()),
-        tts_ruby: attribute_value(node, NS_TTS, "ruby").map(|s| s.to_string()),
-        tts_ruby_align: attribute_value(node, NS_TTS, "rubyAlign").map(|s| s.to_string()),
-        tts_ruby_position: attribute_value(node, NS_TTS, "rubyPosition").map(|s| s.to_string()),
-        tts_ruby_reserve: attribute_value(node, NS_TTS, "rubyReserve").map(|s| s.to_string()),
-        tts_shear: attribute_value(node, NS_TTS, "shear").map(|s| s.to_string()),
-        tts_show_background: attribute_value(node, NS_TTS, "showBackground").map(|s| s.to_string()),
-        tts_text_align: attribute_value(node, NS_TTS, "textAlign").map(|s| s.to_string()),
-        tts_text_combine: attribute_value(node, NS_TTS, "textCombine").map(|s| s.to_string()),
-        tts_text_decoration: attribute_value(node, NS_TTS, "textDecoration").map(|s| s.to_string()),
-        tts_text_emphasis: attribute_value(node, NS_TTS, "textEmphasis").map(|s| s.to_string()),
-        tts_text_orientation: attribute_value(node, NS_TTS, "textOrientation")
-            .map(|s| s.to_string()),
-        tts_text_outline: attribute_value(node, NS_TTS, "textOutline").map(|s| s.to_string()),
-        tts_text_shadow: attribute_value(node, NS_TTS, "textShadow").map(|s| s.to_string()),
-        tts_unicode_bidi: attribute_value(node, NS_TTS, "unicodeBidi").map(|s| s.to_string()),
-        tts_visibility: attribute_value(node, NS_TTS, "visibility").map(|s| s.to_string()),
-        tts_wrap_option: attribute_value(node, NS_TTS, "wrapOption").map(|s| s.to_string()),
-        tts_writing_mode: attribute_value(node, NS_TTS, "writingMode").map(|s| s.to_string()),
-        tts_z_index: attribute_value(node, NS_TTS, "zIndex").map(|s| s.to_string()),
-        tta_gain: attribute_value(node, NS_TTA, "gain").map(|s| s.to_string()),
-        tta_pan: attribute_value(node, NS_TTA, "pan").map(|s| s.to_string()),
-        tta_pitch: attribute_value(node, NS_TTA, "pitch").map(|s| s.to_string()),
-        tta_speak: attribute_value(node, NS_TTA, "speak").map(|s| s.to_string()),
-        itts_forced_display: attribute_value(node, NS_ITTS, "forcedDisplay").map(|s| s.to_string()),
-        itts_fill_line_gap: attribute_value(node, NS_ITTS, "fillLineGap").map(|s| s.to_string()),
-        ebutts_line_padding: attribute_value(node, NS_EBUTTS, "linePadding").map(|s| s.to_string()),
-        ebutts_multi_row_align: attribute_value(node, NS_EBUTTS, "multiRowAlign")
-            .map(|s| s.to_string()),
-    }
 }
