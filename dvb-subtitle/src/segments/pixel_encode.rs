@@ -128,9 +128,9 @@ const RUN_2BIT_LONG_MIN: u32 = 29;
 /// Maximum length of the 2-bit long run (§7.2.5.2.1 Table 23).
 const RUN_2BIT_LONG_MAX: u32 = 284;
 /// Length of the 2-bit two-pixel zero run (`switch_3` = 01, Table 23).
-const RUN_2BIT_PAIR_LENGTH: u32 = CODE_2_BIT as u32;
+const RUN_2BIT_PAIR_LENGTH: u32 = CODE_2_BIT;
 /// Length of the 4-bit two-pixel zero run (`switch_3` = 01, Table 25).
-const RUN_4BIT_PAIR_LENGTH: u32 = CODE_2_BIT as u32;
+const RUN_4BIT_PAIR_LENGTH: u32 = CODE_2_BIT;
 /// Shortest 4-bit zero run (`run_length_3-9`, Table 24): one more than the
 /// zero pair.
 const RUN_4BIT_GAP_MIN: u32 = RUN_4BIT_PAIR_LENGTH + 1;
@@ -138,7 +138,7 @@ const RUN_4BIT_GAP_MIN: u32 = RUN_4BIT_PAIR_LENGTH + 1;
 /// `length - 2` up to 7.
 const RUN_4BIT_GAP_MAX: u32 = RUN_4BIT_PAIR_LENGTH + RUN_4BIT_NARROW_MAX;
 /// Bias of the 4-bit narrow run: `run_length_4-7` holds `length - 4`.
-const RUN_4BIT_NARROW_BIAS: u32 = CODE_4_BIT as u32;
+const RUN_4BIT_NARROW_BIAS: u32 = CODE_4_BIT;
 /// Length of the shortest 4-bit narrow coloured run (`run_length_4-7`,
 /// Table 24).
 const RUN_4BIT_NARROW_MIN: u32 = RUN_4BIT_NARROW_BIAS;

@@ -92,6 +92,7 @@ pub(crate) fn read_chroma_sample_loc(r: &mut BitReader) -> Result<Option<ChromaS
 impl VuiPicture {
     /// Read the four groups in syntax order into `self`; on an error the groups
     /// read before it stay.
+    #[cfg(feature = "hevc")]
     pub(crate) fn parse_into(&mut self, r: &mut BitReader) -> Result<()> {
         self.aspect_ratio = read_aspect_ratio(r)?;
         self.overscan_appropriate = read_overscan(r)?;
@@ -164,7 +165,7 @@ impl VuiPicture {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hevc"))]
 mod tests {
     use super::*;
     use test_fixtures::bits::BitWriter;
