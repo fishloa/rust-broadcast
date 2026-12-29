@@ -663,8 +663,8 @@ fn a_request_over_the_bound_is_refused_and_leaves_the_session_as_it_was() {
     assert!(
         matches!(
             events.as_slice(),
-            [ClientEvent::Answer { request, .. }, ClientEvent::Response { request: answered, .. }]
-                if *request == second && *answered == second
+            [ClientEvent::Answer(parts), ClientEvent::Response { request: answered, .. }]
+                if parts.id == second && *answered == second
         ),
         "{events:?}"
     );

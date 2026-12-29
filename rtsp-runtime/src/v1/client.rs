@@ -380,14 +380,15 @@ impl Client {
                     let challenge = self.session.last_challenge().map(str::to_owned);
                     let rtp_info = self.session.rtp_info().to_vec();
                     let transport = self.session.negotiated_transport().cloned();
-                    self.outbox.push_event(ClientEvent::Answer {
-                        request: id,
-                        location,
-                        content_base,
-                        challenge,
-                        rtp_info,
-                        transport,
-                    });
+                    self.outbox
+                        .push_event(ClientEvent::Answer(Box::new(crate::v1::AnswerParts {
+                            id,
+                            location,
+                            content_base,
+                            challenge,
+                            rtp_info,
+                            transport,
+                        })));
                     self.outbox.push_event(ClientEvent::Response {
                         request: id,
                         cseq,

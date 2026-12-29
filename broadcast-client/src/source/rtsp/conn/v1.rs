@@ -77,20 +77,13 @@ impl V1 {
     /// One event of the 1.0 engine, as one thing the source acts on.
     pub(super) fn take_event(&mut self, event: ClientEvent, out: &mut Vec<Out>) {
         match event {
-            ClientEvent::Answer {
-                location,
-                content_base,
-                challenge,
-                rtp_info,
-                transport,
-                ..
-            } => {
+            ClientEvent::Answer(parts) => {
                 self.answer = Some(AnswerParts {
-                    location,
-                    content_base,
-                    challenge,
-                    rtp_info,
-                    transport,
+                    location: parts.location.clone(),
+                    content_base: parts.content_base.clone(),
+                    challenge: parts.challenge.clone(),
+                    rtp_info: parts.rtp_info.clone(),
+                    transport: parts.transport.clone(),
                 });
             }
             ClientEvent::Response {

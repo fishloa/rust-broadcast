@@ -292,20 +292,8 @@ pub enum ClientEvent {
     },
     /// What the session read out of the answer of a host request, told once just before its
     /// [`ClientEvent::Response`]: the parts a host would otherwise re-read from the session.
-    Answer {
-        /// The request the answer belongs to.
-        request: RequestId,
-        /// The `Location` of a 3xx answer (RFC 2326 §12.30), if it gave one.
-        location: Option<String>,
-        /// The `Content-Base` of a 200 to DESCRIBE (RFC 2326 §12.5), if the answer gave one.
-        content_base: Option<String>,
-        /// The `WWW-Authenticate` challenge of a 401 (RFC 2326 §12.44), if the answer gave one.
-        challenge: Option<String>,
-        /// The `RTP-Info` entries of a 200 to PLAY (RFC 2326 §12.33).
-        rtp_info: Vec<crate::RtpInfoEntry>,
-        /// The transport a 200 to SETUP negotiated (RFC 2326 §12.39).
-        transport: Option<crate::Transport>,
-    },
+    /// Boxed, so the events of a media frame stay small.
+    Answer(Box<AnswerParts>),
     /// The engine sent a request again by itself, with credentials, after a `401` (RFC 2326
     /// §14): the bytes are queued for the next [`Connection::poll`](broadcast_net::connection::Connection::poll). The answer comes under the
     /// same [`RequestId`], with a new `CSeq`.
@@ -350,7 +338,7 @@ impl ClientEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Response { .. } => "response",
-            Self::Answer { .. } => "answer",
+            Self::Answer(_) => "answer",
             Self::AuthRetry { .. } => "auth retry",
             Self::KeepAliveRefused { .. } => "keep-alive refused",
             Self::ServerRequest { .. } => "server request",
@@ -359,6 +347,26 @@ impl ClientEvent {
             Self::Disconnected(_) => "disconnected",
         }
     }
+}
+
+/// What the session read out of the answer of a host request: the parts of an answer a host
+/// would otherwise re-read from the session (RFC 2326 §12.30 `Location`, §12.5 `Content-Base`,
+/// §12.44 `WWW-Authenticate`, §12.33 `RTP-Info`, §12.39 `Transport`).
+#[non_exhaustive]
+#[derive(Debug, Clone)]
+pub struct AnswerParts {
+    /// The request the answer belongs to.
+    pub id: RequestId,
+    /// The `Location` of a 3xx answer, if it gave one.
+    pub location: Option<String>,
+    /// The `Content-Base` of a 200 to DESCRIBE, if the answer gave one.
+    pub content_base: Option<String>,
+    /// The `WWW-Authenticate` challenge of a 401, if the answer gave one.
+    pub challenge: Option<String>,
+    /// The `RTP-Info` entries of a 200 to PLAY.
+    pub rtp_info: Vec<crate::RtpInfoEntry>,
+    /// The transport a 200 to SETUP negotiated.
+    pub transport: Option<crate::Transport>,
 }
 
 /// Something that happened on a server connection, in order.
