@@ -219,7 +219,10 @@ fn read_exactly<R: Read>(
     len: usize,
 ) -> std::io::Result<()> {
     if read_up_to(reader, out, len)? < len {
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "failed to fill whole buffer",
+        ));
     }
     Ok(())
 }
