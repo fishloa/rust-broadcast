@@ -586,46 +586,42 @@ fn rejects_bad_version() {
     ));
 }
 
-/// Release audit: a packet with `P=1` and trailing padding octets must
-/// round-trip byte-identical (the parse used to drop the P bit, so the
-/// re-serialization wrote `P=0` and differed). The bytes are a padded PLI now
-/// that PLI is typed; the padded `Unknown` path keeps its own test below.
+/// RFC 4585 §6.3.1.2: a Picture Loss Indication has a length field of 2 and no
+/// feedback control information, so a padded PLI (P=1, length 3) is refused;
+/// inside a lenient compound it stays verbatim with a `Damage`.
 #[test]
-fn padded_psfb_pli_round_trips_byte_identical_to_its_padded_input() {
-    // V=2, P=1, FMT=1, PT=206 (PSFB), length=2 words: 4 hdr + 8 body.
+fn a_padded_psfb_pli_is_refused_and_stays_opaque_in_a_lenient_compound() {
+    // V=2, P=1, FMT=1, PT=206 (PSFB), length=3 words: 4 hdr + 8 body + 4 pad.
     let bytes = [
         0xA1, 0xCE, 0x00, 0x03, // header, P=1
         0x00, 0x00, 0x00, 0x01, // sender SSRC
         0x00, 0x00, 0x00, 0x04, // media SSRC
         0x00, 0x00, 0x00, 0x04, // 3 pad zeros + count=4
     ];
-    let p = RtcpPacket::parse(&bytes).unwrap();
-    // P=1, FMT=1, PT=206 and three words is a padded PLI now that PLI is
-    // typed: the padding is carried separately and the packet is written back
-    // as the three-word PLI (RFC 4585 §6.3.1.2).
-    match &p {
-        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli)) => {
-            assert_eq!(pli.padding, Some(RtcpPadding::new(4).unwrap()));
+    assert!(matches!(
+        RtcpPacket::parse(&bytes),
+        Err(Error::InvalidValue(e)) if e.field == "pli_padding"
+    ));
+    assert!(matches!(
+        PictureLossIndication::parse(&bytes),
+        Err(Error::InvalidValue(e)) if e.field == "pli_padding"
+    ));
+    let rr = ReceiverReport::new(Ssrc::new(1), Vec::new())
+        .try_to_bytes()
+        .unwrap();
+    let wire = [rr.as_slice(), bytes.as_slice()].concat();
+    let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
+    assert!(matches!(
+        parsed.compound.packets[1],
+        RtcpPacket::Unknown {
+            packet_type: PT_PSFB,
+            count: 1,
+            ..
         }
-        other => panic!("expected a padded PLI, got {other:?}"),
-    }
-    assert_eq!(
-        p,
-        RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(
-            PictureLossIndication {
-                sender_ssrc: Ssrc::new(0x0000_0001),
-                media_ssrc: Ssrc::new(0x0000_0004),
-                padding: Some(RtcpPadding::new(4).unwrap()),
-            }
-        ))
-    );
-    let written = p.try_to_bytes().unwrap();
-    assert_eq!(&written[..8], &[0x81, PT_PSFB, 0, 2, 0, 0, 0, 1]);
-    assert_eq!(&written[8..], &[0, 0, 0, 4]);
-    assert_eq!(
-        PictureLossIndication::parse(&written).unwrap(),
-        PictureLossIndication::new(Ssrc::new(1), Ssrc::new(4))
-    );
+    ));
+    assert_eq!(parsed.damage.len(), 1);
+    assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
+    assert!(CompoundPacket::parse_strict(&wire).is_err());
 }
 
 /// A padded packet of an unmodelled payload type keeps its padding verbatim.
@@ -936,7 +932,6 @@ fn a_picture_loss_indication_parses_and_serialises_byte_identically() {
         pli,
         PictureLossIndication::new(Ssrc::new(0x1122_3344), Ssrc::new(0x5566_7788))
     );
-    assert_eq!(pli.padding, None);
     assert_eq!(pli.serialized_len(), wire.len());
     assert_eq!(pli.try_to_bytes().unwrap(), wire);
     assert_eq!(
@@ -990,17 +985,8 @@ fn a_picture_loss_indication_refuses_other_types_fmts_lengths_and_short_input() 
 }
 
 #[test]
-fn a_padded_picture_loss_indication_keeps_its_padding_and_writes_three_words() {
-    // Header plus two SSRCs plus a four-octet padding region, length field 3.
-    #[rustfmt::skip]
-    let wire: [u8; 16] = [
-        0xA1, PT_PSFB, 0x00, 0x03,
-        0x11, 0x22, 0x33, 0x44,
-        0x55, 0x66, 0x77, 0x88,
-        0x00, 0x00, 0x00, 0x04,
-    ];
-    let pli = PictureLossIndication::parse(&wire).unwrap();
-    assert_eq!(pli.padding, Some(RtcpPadding::new(4).unwrap()));
+fn a_picture_loss_indication_serializes_to_three_words_and_no_padding() {
+    let pli = PictureLossIndication::new(Ssrc::new(0x1122_3344), Ssrc::new(0x5566_7788));
     assert_eq!(pli.serialized_len(), 12);
     assert_eq!(pli.try_to_bytes().unwrap(), pli_wire());
 }

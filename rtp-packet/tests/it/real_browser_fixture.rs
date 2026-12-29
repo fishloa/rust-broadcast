@@ -51,7 +51,6 @@ fn real_chrome_compound_parses_all_three_packets() {
         RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli)) => {
             assert_eq!(pli.sender_ssrc.get(), 1);
             assert_eq!(pli.media_ssrc.get(), 0x407E_522F);
-            assert_eq!(pli.padding, None);
         }
         other => panic!("expected the typed PLI, got {other:?}"),
     }

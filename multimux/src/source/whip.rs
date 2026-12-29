@@ -393,9 +393,9 @@ impl WhipRoute {
         self
     }
 
-    /// Overrides the route's target segment duration (by default
-    /// [`crate::defaults::DEFAULT_TARGET_DURATION`]): the longest the publisher
-    /// may go without a keyframe before a Picture Loss Indication asks for one.
+    /// Overrides the route's target segment duration (by default the config's
+    /// `target_duration_secs`, 4 s): the longest the publisher may go without a
+    /// keyframe before a Picture Loss Indication asks for one.
     #[must_use]
     pub fn with_segment_target(mut self, segment_target: Duration) -> Self {
         self.segment_target = segment_target;

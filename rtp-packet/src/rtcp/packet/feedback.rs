@@ -398,19 +398,14 @@ pub struct PictureLossIndication {
     pub sender_ssrc: Ssrc,
     /// SSRC of the media source the encoder is asked to send a key picture for.
     pub media_ssrc: Ssrc,
-    /// The trailing `P` (padding) octets, `None` when the packet carries none.
-    /// RFC 4585 §6.3.1.2 allows none: the length field is 2, so a padded PLI
-    /// parses but is never written back with a `P` bit.
-    pub padding: Option<RtcpPadding>,
 }
 
 impl PictureLossIndication {
-    /// A Picture Loss Indication for `media_ssrc` from `sender_ssrc`, unpadded.
+    /// A Picture Loss Indication for `media_ssrc` from `sender_ssrc`.
     pub fn new(sender_ssrc: Ssrc, media_ssrc: Ssrc) -> Self {
         Self {
             sender_ssrc,
             media_ssrc,
-            padding: None,
         }
     }
 }
@@ -434,14 +429,20 @@ impl<'a> Parse<'a> for PictureLossIndication {
         }
         let total = hdr.total_len();
         need_in(bytes, total, "Picture Loss Indication")?;
-        let padding =
-            RtcpPadding::from_wire(&bytes[RTCP_HEADER_LEN..total], hdr.padding, "PLI padding")?;
-        let end = total - padding.as_ref().map_or(0, |p| p.octets().len());
-        if end != PLI_LEN {
+        if hdr.padding {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "pli_padding",
+                    u64::from(hdr.padding),
+                    "a Picture Loss Indication has a length field of 2 and no feedback control information, so it cannot carry padding (RFC 4585 §6.3.1.2)",
+                ),
+            ));
+        }
+        if total != PLI_LEN {
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(
                     "pli_len",
-                    end as u64,
+                    total as u64,
                     "a Picture Loss Indication has a length field of 2 and no feedback control information",
                 ),
             ));
@@ -455,7 +456,6 @@ impl<'a> Parse<'a> for PictureLossIndication {
                 broadcast_core::wire::Reader::at(bytes, NACK_MEDIA_SSRC_OFFSET)
                     .u32("PLI media SSRC")?,
             ),
-            padding,
         })
     }
 }

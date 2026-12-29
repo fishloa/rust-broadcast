@@ -30,4 +30,12 @@ fuzz_target!(|data: &[u8]| {
         let bytes = nack.try_to_bytes().unwrap();
         assert_eq!(rtp_packet::rtcp::GenericNack::parse(&bytes).unwrap(), nack);
     }
+    if let Ok(pli) = rtp_packet::rtcp::PictureLossIndication::parse(data) {
+        let bytes = pli.try_to_bytes().unwrap();
+        assert_eq!(
+            rtp_packet::rtcp::PictureLossIndication::parse(&bytes).unwrap(),
+            pli
+        );
+    }
+    let _ = rtp_packet::rtcp::PayloadFeedback::parse(data);
 });
