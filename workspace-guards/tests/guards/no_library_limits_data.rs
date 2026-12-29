@@ -50,6 +50,8 @@ pub const EXEMPT: &[Exemption] = &[
     ),
 ];
 
+const RTSP_SETTINGS_NEW: &str = "Rtsp2Settings::new takes every field of the caller-built settings value (limits, timings, probe timeout), as docs/API-CONVENTIONS.md requires: no value is filled in by the library";
+const RTSP_PROBE_PRESET: &str = "the rtsp2 probe bound's profile preset value, used only inside Rtsp2Settings::preset and Rtsp2Settings::new; the caller sets it with with_probe_timeout, and a probe answered later than 2 s only means the pull goes on in 1.0";
 const ADAPTER_ENGINE_PRESET: &str = "the tokio adapter's driver and engine preset: every bound the caller sees (Timeouts: connect, handshake, read_idle, write) is the caller's, and the preset's own defaults (the driver's 64 KiB read buffer, the engine's queue bound) are constants the same on every profile; the choice stays inside the crate and reaches no public signature";
 const WIRE_FIELD: &str =
     "wire-format field maximum or counted range fixed by the format's syntax, not a policy limit";
@@ -541,7 +543,7 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/io.rs",
-                "const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;",
+                "pub(crate) const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;",
                 ADAPTER_ENGINE_PRESET,
             ),
             (
@@ -558,6 +560,16 @@ pub const TABLE: &[Crate] = &[
                 "src/server_config.rs",
                 "pub session_timeout: Option<core::time::Duration>,",
                 PROTOCOL_VALUE,
+            ),
+            (
+                "src/auto/version.rs",
+                "const PROBE_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);",
+                RTSP_PROBE_PRESET,
+            ),
+            (
+                "src/auto/version.rs",
+                "pub const fn new(",
+                RTSP_SETTINGS_NEW,
             ),
         ],
     },

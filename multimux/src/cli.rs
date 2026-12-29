@@ -203,6 +203,7 @@ fn build_config(cli: Cli) -> Result<Config> {
             input: InputSpec::Rtsp {
                 url: rtsp_url,
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs,

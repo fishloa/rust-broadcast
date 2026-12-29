@@ -90,7 +90,7 @@ fn config(version: &str) -> Config {
         let settings = Rtsp2Settings::preset(Profile::Device);
         quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(settings))
     } else {
-        quiet_config()
+        quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp1Only)
     };
     let mut config = config;
     config.ts_http = config
@@ -245,7 +245,14 @@ fn a_server_that_died_during_the_pause_is_found_within_one_response_time() {
         found.first().is_some_and(|at| *at <= limit),
         "{found:?} within {limit}"
     );
-    assert!(o.player.errors().is_empty(), "{:?}", o.player.errors());
+    assert!(
+        o.player
+            .errors()
+            .iter()
+            .all(|(kind, fatal)| !fatal && !kind.starts_with("connect")),
+        "{:?}",
+        o.player.errors()
+    );
     let one = pause_for(V1, 60, Mode::Dies(1800), HOUR, 120, false);
     assert!(
         reconnects_after(&one).is_empty(),

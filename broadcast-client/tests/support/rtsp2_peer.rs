@@ -39,6 +39,7 @@ pub struct Peer {
     pub challenge: Option<String>,
     pub reject_auth: bool,
     pub fixed_channels: Option<(u8, u8)>,
+    pub redirect: Option<String>,
     pub replies: Vec<String>,
 }
 
@@ -48,6 +49,7 @@ fn reason(status: u16) -> &'static str {
         401 => "Unauthorized",
         404 => "Not Found",
         454 => "Session Not Found",
+        302 => "Moved Temporarily",
         505 => "RTSP Version Not Supported",
         _ => "Status",
     }
@@ -64,6 +66,7 @@ impl Peer {
             challenge: None,
             reject_auth: false,
             fixed_channels: None,
+            redirect: None,
             replies: Vec::new(),
         }
     }
@@ -115,6 +118,9 @@ impl Peer {
                 "",
             ),
             "DESCRIBE" => {
+                if let Some(location) = &self.redirect {
+                    return self.message(302, cseq, &[format!("Location: {location}")], "");
+                }
                 if let Some(challenge) = &self.challenge
                     && (self.reject_auth || !request.head.contains("Authorization:"))
                 {

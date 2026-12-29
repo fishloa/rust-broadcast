@@ -111,37 +111,45 @@ and cookies do not apply. Credentials in the URL's userinfo (`rtsp://user:pw@hos
 `http(s)://`) are percent-decoded into the initial credentials and stripped from request URIs; a
 later `set_credentials` replaces them.
 
-### RTSP 2.0 (under `Config::rtsp_version`, RTSP 1.0 by default)
+### RTSP 2.0 (RTSP 2.0 preferred by default; `Config::rtsp_version`)
 
-An RTSP source can play in RTSP 2.0 (RFC 7826) under a version policy the caller sets in
-`Config::rtsp_version` (`Config::with_rtsp_version`). By default (`Rtsp1Only`) the bytes sent are
-those of RTSP 1.0.
+`Config::for_profile` chooses the RTSP version by itself: `Config::rtsp_version` is
+`Rtsp2Preferred(Rtsp2Settings::preset(profile))`. An RTSP pull then plays RTSP 2.0 (RFC 7826) when the
+server answers the version probe in 2.0, and RTSP 1.0 otherwise. `Config::new` still sets `Rtsp1Only`, and
+the caller replaces the policy with `Config::with_rtsp_version`.
 
 | `RtspVersionPolicy` | Behaviour |
 |---|---|
-| `Rtsp1Only` (what a `Config` that says nothing has) | RTSP 1.0, no probe, no new byte |
-| `Rtsp2Preferred(Rtsp2Settings)` | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on one new connection when the server closes, is silent or cannot be read |
+| `Rtsp1Only` (what `Config::new` sets) | RTSP 1.0, no probe, no new byte |
+| `Rtsp2Preferred(Rtsp2Settings)` (what `Config::for_profile` sets) | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on one new connection when the server closes, is silent or cannot be read |
 | `Rtsp2Only(Rtsp2Settings)` | the same probe; a 1.x answer or 505 ends the pull with a fatal `ErrorKind::RtspVersionUnavailable`, no answer ends it with the same error, not fatal, so the reconnect rules retry |
+
+The probe waits for its answer `Rtsp2Settings::probe_timeout` (2 s in every profile, never longer than
+`TsHttpConfig::start_timeout`; zero is `Error::InvalidConfig(ConfigField::RtspProbeTimeout)`). An answer
+later than that only means the pull plays in 1.0, so a server that ignores the probe costs at most that
+bound, once.
 
 `Event::RtspVersion(RtspVersionChosen)` names the version, why (`RtspVersionReason`) and whether it is a
 downgrade; a session with 1.0 only never emits it. A downgrade is something an attacker on the path can
-cause (answering first in 1.0, or dropping the probe), after which Basic credentials cross a plain
-connection in the clear; use `rtsps://` where credentials matter and `Rtsp2Only` where 1.0 must not be
-played. Credentials are not sent before the version is known, and in 2.0 Basic is sent over TLS only
-(`ErrorKind::RtspCredentialsWithheld` otherwise). What a server
-answered is remembered for that server (scheme, host and port) for the lifetime of the `Session`, until a
-connection to it fails before its first sample. No answer is not remembered: the next reconnect probes
-again, which costs one more connection each time with a server that closes on a 2.0 request, as mediamtx
-does. The rule is written in `rtsp_version`.
+cause (answering first in 1.0, or closing or dropping the probe), after which Basic credentials cross a
+plain connection in the clear; use `rtsps://` where credentials matter and `Rtsp2Only` where 1.0 must not
+be played. The same party can do it once to make the server count as a 1.0 server for the session (below).
+Credentials are not sent before the version is known, and in 2.0 Basic is sent over TLS only
+(`ErrorKind::RtspCredentialsWithheld` otherwise). What a server **answered** is remembered for that server
+(scheme, host and port) for the lifetime of the `Session`, until a connection to it fails before its first
+sample; a probe answered in 1.x or 505 is remembered at once. A 1.0 connection that followed a probe nobody
+answered makes its server a 1.0 server too, once it has produced a sample: every reconnect then sends 1.0
+and reports `RtspVersionReason::Remembered`, so a server that closes on a probe (mediamtx) costs one probe
+and one more connection once, and a silent one one probe bound once, not at every reconnect. The rule is
+written in `rtsp_version`.
 
 ```rust,ignore
 use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
 use broadcast_client::{Config, SourceKind};
 use broadcast_core::Profile;
 
-let settings = Rtsp2Settings::preset(Profile::Device);
 let config = Config::for_profile(Profile::Device, SourceKind::Rtsp)
-    .with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings));
+    .with_rtsp_version(RtspVersionPolicy::Rtsp2Only(Rtsp2Settings::preset(Profile::Device)));
 ```
 
 2.0 plays through the same `Action`s and the same sample path as 1.0 (track selection, depacketisation,

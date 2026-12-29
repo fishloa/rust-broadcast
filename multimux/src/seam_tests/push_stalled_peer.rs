@@ -40,8 +40,9 @@ const GUARD: Duration = Duration::from_secs(120);
 /// has not given up yet.
 const SHORT_STALL: Duration = Duration::from_secs(5);
 /// How long the reconnected stall tests watch the live bytes while the peer
-/// stays silent.
-const WATCH: Duration = Duration::from_secs(20);
+/// stays silent: long enough that media kept for it would outweigh the few
+/// hundred KB by which the windows and buffers still fill in the first minute.
+const WATCH: Duration = Duration::from_secs(40);
 /// How often they sample them.
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
 /// `ts/h264-aac.ts`: 80.6 KiB in 3.02 s.
@@ -54,6 +55,8 @@ const STALL_TO_RECONNECT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(20);
 /// While a peer does not read, how often its protocol side checks that the
 /// peer still should: it does nothing with the socket in between.
+/// It also lets go of a connection the push has replaced: a peer that never
+/// reads does not see the close, and would keep its buffers in the measured memory.
 const PAUSE_POLL: Duration = Duration::from_millis(50);
 /// The stalled peer's fixed receive buffer (set on the listener before
 /// `listen`, so the kernel does not autotune the window up to megabytes).
@@ -166,6 +169,7 @@ async fn write_peer_output(
 /// ends the connection); the session keeps its chunk-stream state, so the
 /// bytes read after the resume continue where the pause left off.
 async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+    let own = seen.connections.load(Ordering::SeqCst);
     let (mut reader, writer) = tokio::io::split(sock);
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(write_peer_output(writer, out_rx));
@@ -176,6 +180,9 @@ async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>)
     let mut published = false;
     loop {
         if published && !seen.reading.load(Ordering::SeqCst) {
+            if seen.connections.load(Ordering::SeqCst) > own {
+                return;
+            }
             tokio::time::sleep(PAUSE_POLL).await;
             continue;
         }
@@ -203,6 +210,7 @@ async fn serve_rtmp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>)
 /// `ANNOUNCE`, `SETUP` and `RECORD`; the replies and the interleaved frames
 /// go to [`write_peer_output`], which is the socket's only writer.
 async fn serve_rtsp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>) {
+    let own = seen.connections.load(Ordering::SeqCst);
     let (mut reader, writer) = tokio::io::split(sock);
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(write_peer_output(writer, out_rx));
@@ -233,6 +241,9 @@ async fn serve_rtsp_connection(sock: tokio::net::TcpStream, seen: Arc<PeerSeen>)
     let mut recording = false;
     loop {
         if recording && !seen.reading.load(Ordering::SeqCst) {
+            if seen.connections.load(Ordering::SeqCst) > own {
+                return;
+            }
             tokio::time::sleep(PAUSE_POLL).await;
             continue;
         }

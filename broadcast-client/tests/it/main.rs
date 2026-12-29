@@ -100,6 +100,7 @@ mod rtsp2_gstreamer;
 mod rtsp2_mediamtx;
 mod rtsp2_pause;
 mod rtsp2_session;
+mod rtsp_auto_measure;
 mod rtsp_avsync;
 mod rtsp_chunking;
 mod rtsp_clock_offset;
