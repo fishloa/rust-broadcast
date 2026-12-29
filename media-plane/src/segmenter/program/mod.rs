@@ -681,6 +681,15 @@ impl AnySegmenter {
         }
     }
 
+    /// Push a sample that may last longer than a part; the ticks it is held
+    /// beyond what the parts count for it.
+    fn push_held(&mut self, track_id: TrackId, sample: Sample) -> transmux::Result<u64> {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.push_held(track_id, sample),
+            AnySegmenter::Ts(_) => self.push(track_id, sample).map(|()| 0),
+        }
+    }
+
     /// The programme has media up to `until` on the clock of the samples of
     /// the track that the segments are cut by, and that track has none there.
     fn lead_without_anchor(&mut self, until: i64) -> transmux::Result<()> {
@@ -1103,6 +1112,10 @@ pub struct ProgramSegmenter {
     /// Samples of the track that times the segments from the one that came
     /// back after a gap, while the other tracks have not come that far.
     returning: Vec<Waiting>,
+    /// The last sample segmented of this track lasts longer than a part: the
+    /// ticks, of the timescale it is segmented in, that the parts do not
+    /// count for it, until the track's next sample.
+    held_over: Option<(TrackId, u64)>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1806,6 +1819,7 @@ impl ProgramSegmenter {
             off_grid: BTreeSet::new(),
             anchor_seen: None,
             returning: Vec::new(),
+            held_over: None,
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -2312,7 +2326,8 @@ impl ProgramSegmenter {
     /// A sample of the track that times the segments that comes back after a
     /// gap waits until the other tracks have come as far: the parts for the
     /// time of the gap hold what those have for it (#5267).
-    fn segment_started(&mut self, waiting: Waiting) {
+    fn segment_started(&mut self, mut waiting: Waiting) {
+        self.after_held(&mut waiting);
         let timed = self.timed_by().map(|t| t.track_id) == Some(waiting.track_id);
         let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
         if timed && waits {
@@ -2325,7 +2340,33 @@ impl ProgramSegmenter {
         }
     }
 
-    fn segment_now(&mut self, waiting: Waiting) {
+    /// The sample before `waiting` in its track was held beyond a part
+    /// ([`Self::held_over`]): the time it went on lasting is time without the
+    /// track's media before this one, as after a loss.
+    fn after_held(&mut self, waiting: &mut Waiting) {
+        let Some((_, held)) = self
+            .held_over
+            .take_if(|(track_id, _)| *track_id == waiting.track_id)
+        else {
+            return;
+        };
+        let held = i64::try_from(held).unwrap_or(i64::MAX);
+        let ticks = match self.timescale_moves.get(&waiting.track_id) {
+            Some(&(from, to)) => rescale_i64(held, to, from, Rounding::Nearest),
+            None => held,
+        };
+        let before = waiting.gap.unwrap_or(clock::Gap {
+            ticks: 0,
+            past_anchor: 0,
+        });
+        waiting.gap = Some(clock::Gap {
+            ticks: before.ticks.saturating_add(ticks),
+            ..before
+        });
+    }
+
+    fn segment_now(&mut self, mut waiting: Waiting) {
+        self.after_held(&mut waiting);
         let Waiting {
             track_id,
             sample,
@@ -2593,7 +2634,13 @@ impl ProgramSegmenter {
         let sample = on_programme_time(sample);
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        if let Err(e) = self.seg.push(track_id, sample) {
+        let pushed = self.seg.push_held(track_id, sample);
+        if let Ok(held) = pushed
+            && held > 0
+        {
+            self.held_over = Some((track_id, held));
+        }
+        if let Err(e) = pushed {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
             if matches!(e, transmux::Error::LimitExceeded(_))
                 && let Err(e) = self.pass_time(track_id, u64::from(lasts))

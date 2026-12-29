@@ -63,6 +63,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, MediaTimeRange, Severity};
 use broadcast_core::ids::TrackId;
+use core::num::NonZeroU32;
 use core::time::Duration;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -533,6 +534,10 @@ pub struct LlHlsSegmenter {
     ready_part_cuts: VecDeque<PartCutReady>,
     /// Segments that hold a part cut without the anchor, not yet taken.
     led_cut_segments: Vec<u32>,
+    /// Ticks that the anchor's last sample, not yet in a part, lasts beyond
+    /// the time it was pushed with ([`LlHlsSegmenter::push_held`]): it is
+    /// written lasting that much longer.
+    held: u64,
     /// Plan for the segment currently being built (its start time and parts).
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
@@ -680,6 +685,7 @@ impl LlHlsSegmenter {
             record_part_cuts: false,
             ready_part_cuts: VecDeque::new(),
             led_cut_segments: Vec::new(),
+            held: 0,
             current_plan: None,
             incremental: false,
             inc_next_part: 0,
@@ -816,6 +822,7 @@ impl LlHlsSegmenter {
         }
 
         if idx == self.anchor {
+            self.held = 0;
             self.end_led_segment()?;
         }
 
@@ -900,6 +907,48 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
+    /// [`Self::push`] for a sample that may last longer than a part: a picture
+    /// that is held while the other tracks go on. Returns the ticks for which
+    /// the sample lasts beyond what the parts count for it, zero for a sample
+    /// that is pushed as it is: one of another track than the anchor, one that
+    /// fits the part target in force, any sample before that target is
+    /// settled, any sample of a segmenter that follows another's cuts.
+    ///
+    /// The sample is written with its whole duration. The time returned is
+    /// time without the anchor's media to the parts: say so before the
+    /// track's next sample with [`Self::lead_until_anchor`] and
+    /// [`Self::leave_gap`], as for media that is lost, so that no part states
+    /// more than the Part Target Duration (RFC 8216bis section 4.4.4.9;
+    /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
+    ///
+    /// # Errors
+    /// As [`Self::push`].
+    pub fn push_held(&mut self, track_id: TrackId, mut sample: Sample) -> Result<u64> {
+        let settled =
+            !self.frame_probe.is_measuring() && self.reorder_probe == ReorderProbe::Applied;
+        let anchors = self
+            .tracks
+            .get(self.anchor)
+            .is_some_and(|t| t.spec.track_id == track_id);
+        let lasts = sample.timing.and_then(|t| t.duration()).map_or(0, u64::from);
+        if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
+            self.push(track_id, sample)?;
+            return Ok(0);
+        }
+        if let Some(timing) = &mut sample.timing {
+            *timing = timing.with_duration(NonZeroU32::MIN);
+        }
+        let held = lasts - u64::from(NonZeroU32::MIN.get());
+        let usual = self.anchor_last_frame;
+        self.push(track_id, sample)?;
+        self.anchor_last_frame = usual;
+        let t = &self.tracks[self.anchor];
+        if t.part_start < t.pending.len() {
+            self.held = held;
+        }
+        Ok(held)
+    }
+
     /// Say that the track has no media for `ticks` of its timescale after the
     /// last sample pushed: its next sample decodes that much later, so a track
     /// that lost media stays in step with the others.
@@ -929,6 +978,9 @@ impl LlHlsSegmenter {
         }
         let published = self.tracks[idx].part_start == self.tracks[idx].pending.len();
         let last = self.tracks[idx].pending.len().checked_sub(1);
+        if idx == self.anchor {
+            self.held = 0;
+        }
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
                 self.flush()?;
@@ -2776,6 +2828,13 @@ impl LlHlsSegmenter {
     ) -> Result<()> {
         let anchor = self.anchor;
         let seq = self.next_seq;
+        let held = {
+            let t = &mut self.tracks[anchor];
+            let last = t.pending.len().checked_sub(1);
+            let taken = take_ends.get(anchor) == Some(&t.pending.len());
+            last.filter(|&last| taken && last >= t.part_start && self.held > 0)
+                .filter(|&last| t.pending.lengthen(last, self.held))
+        };
         let part_bytes = {
             let frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
@@ -2790,11 +2849,16 @@ impl LlHlsSegmenter {
                 .collect();
             // A part carries its segment's one `styp` only when it is first.
             if frags.is_empty() {
-                Vec::new()
+                Ok(Vec::new())
             } else {
-                build_chunk(seq, &frags, self.segment_part_bytes.is_empty(), &[])?
+                build_chunk(seq, &frags, self.segment_part_bytes.is_empty(), &[])
             }
         };
+        if let Some(last) = held {
+            self.tracks[anchor].pending.shorten(last, self.held);
+            self.held = 0;
+        }
+        let part_bytes = part_bytes?;
         let without_media = part_bytes.is_empty();
         if !without_media {
             self.next_seq += 1;

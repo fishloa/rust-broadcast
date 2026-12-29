@@ -370,6 +370,18 @@ impl PendingBuf {
         true
     }
 
+    /// Take back `ticks` that [`Self::lengthen`] gave the sample at `index`.
+    #[cfg(feature = "hls")]
+    pub(crate) fn shorten(&mut self, index: usize, ticks: u64) {
+        let Some(timing) = self.samples.get_mut(index).and_then(|s| s.timing.as_mut()) else {
+            return;
+        };
+        let lasts = u64::from(timing.duration().unwrap_or(0)).saturating_sub(ticks);
+        if let Some(lasts) = u32::try_from(lasts).ok().and_then(NonZeroU32::new) {
+            *timing = timing.with_duration(lasts);
+        }
+    }
+
     pub(crate) fn drain(&mut self, range: core::ops::RangeTo<usize>) {
         let dropped: usize = self.samples[range].iter().map(|s| s.data.len()).sum();
         self.bytes = self.bytes.saturating_sub(dropped);
