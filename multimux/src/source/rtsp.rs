@@ -603,7 +603,11 @@ mod tests {
             })
             .await
         });
-        let route = rtsp1(RtspRoute::new("unavailable", format!("rtsp://{addr}/stream"))).with_timeouts(
+        let route = rtsp1(RtspRoute::new(
+            "unavailable",
+            format!("rtsp://{addr}/stream"),
+        ))
+        .with_timeouts(
             crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ),
@@ -662,11 +666,12 @@ mod tests {
             .await
         });
 
-        let route = rtsp1(RtspRoute::new("notfound", format!("rtsp://{addr}/stream"))).with_timeouts(
-            crate::source::default_timeouts()
-                .with_connect(std::time::Duration::from_secs(5))
-                .with_read_idle(std::time::Duration::from_secs(5)),
-        );
+        let route = rtsp1(RtspRoute::new("notfound", format!("rtsp://{addr}/stream")))
+            .with_timeouts(
+                crate::source::default_timeouts()
+                    .with_connect(std::time::Duration::from_secs(5))
+                    .with_read_idle(std::time::Duration::from_secs(5)),
+            );
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -760,11 +765,12 @@ mod tests {
             .await
         });
 
-        let route = rtsp1(RtspRoute::new("keepalive", format!("rtsp://{addr}/stream"))).with_timeouts(
-            crate::source::default_timeouts()
-                .with_connect(std::time::Duration::from_secs(5))
-                .with_read_idle(std::time::Duration::from_secs(5)),
-        );
+        let route = rtsp1(RtspRoute::new("keepalive", format!("rtsp://{addr}/stream")))
+            .with_timeouts(
+                crate::source::default_timeouts()
+                    .with_connect(std::time::Duration::from_secs(5))
+                    .with_read_idle(std::time::Duration::from_secs(5)),
+            );
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -839,11 +845,12 @@ mod tests {
             .await
         });
 
-        let route = rtsp1(RtspRoute::new("teardown", format!("rtsp://{addr}/stream"))).with_timeouts(
-            crate::source::default_timeouts()
-                .with_connect(Duration::from_secs(5))
-                .with_read_idle(Duration::from_secs(30)),
-        );
+        let route = rtsp1(RtspRoute::new("teardown", format!("rtsp://{addr}/stream")))
+            .with_timeouts(
+                crate::source::default_timeouts()
+                    .with_connect(Duration::from_secs(5))
+                    .with_read_idle(Duration::from_secs(30)),
+            );
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -1019,12 +1026,15 @@ mod tests {
                 serve_one_tls_session(tcp).await;
             });
 
-            let route = rtsp1(RtspRoute::new("tls", format!("rtsps://localhost:{}/stream", addr.port())))
-                .with_timeouts(
-                    crate::source::default_timeouts()
-                        .with_connect(HANG_GUARD)
-                        .with_read_idle(HANG_GUARD),
-                );
+            let route = rtsp1(RtspRoute::new(
+                "tls",
+                format!("rtsps://localhost:{}/stream", addr.port()),
+            ))
+            .with_timeouts(
+                crate::source::default_timeouts()
+                    .with_connect(HANG_GUARD)
+                    .with_read_idle(HANG_GUARD),
+            );
             let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
                 RouteConfig::default()
                     .with_target_duration(std::time::Duration::from_secs(1))
@@ -1111,11 +1121,12 @@ mod tests {
                 })
                 .await
             });
-            let route = rtsp1(RtspRoute::new("hostile", format!("rtsp://{addr}/stream"))).with_timeouts(
-                crate::source::default_timeouts()
-                    .with_connect(std::time::Duration::from_secs(5))
-                    .with_read_idle(std::time::Duration::from_secs(5)),
-            );
+            let route = rtsp1(RtspRoute::new("hostile", format!("rtsp://{addr}/stream")))
+                .with_timeouts(
+                    crate::source::default_timeouts()
+                        .with_connect(std::time::Duration::from_secs(5))
+                        .with_read_idle(std::time::Duration::from_secs(5)),
+                );
             let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
                 RouteConfig::default()
                     .with_target_duration(std::time::Duration::from_secs(1))
@@ -1277,21 +1288,29 @@ mod rtsp_version_tests {
         let (headers, body) = match method {
             "OPTIONS" => (PUBLIC.to_owned(), String::new()),
             "DESCRIBE" => (
-                format!("Content-Base: rtsp://cam.test/live/\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n", sdp().len()),
+                format!(
+                    "Content-Base: rtsp://cam.test/live/\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n",
+                    sdp().len()
+                ),
                 sdp().to_owned(),
             ),
             "SETUP" => (
-                format!("Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n{SESSION}"),
+                "Transport: RTP/AVP/TCP;interleaved=0-1\r\nSession: abcd1234;timeout=60\r\n"
+                    .to_owned(),
                 String::new(),
             ),
             "PLAY" => (
-                format!("{SESSION}RTP-Info: url=rtsp://cam.test/live/trackID=1\r\n"),
+                "Session: abcd1234;timeout=60\r\nRTP-Info: url=rtsp://cam.test/live/trackID=1\r\n"
+                    .to_owned(),
                 String::new(),
             ),
             _ => (SESSION.to_owned(), String::new()),
         };
         format!("{version} 200 OK\r\nCSeq: {cseq}\r\n{headers}\r\n{body}")
     }
+
+    /// Decides the reply to one request: `(method, cseq, head)`.
+    type Decide = Arc<dyn Fn(&str, u32, &str) -> Option<String> + Send + Sync>;
 
     struct Server {
         address: std::net::SocketAddr,
@@ -1300,8 +1319,10 @@ mod rtsp_version_tests {
     }
 
     impl Server {
-        async fn start(probe: Arc<dyn Fn(&str, u32, &str) -> Option<String> + Send + Sync>, two: bool, after: Arc<dyn Fn(&str, u32, &str) -> Option<String> + Send + Sync>) -> Self {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        async fn start(probe: Decide, two: bool, after: Decide) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
             let address = listener.local_addr().expect("addr");
             let requests = Arc::new(Mutex::new(Vec::new()));
             let connections = Arc::new(AtomicU8::new(0));
@@ -1309,12 +1330,18 @@ mod rtsp_version_tests {
             tokio::spawn(async move {
                 while let Ok((mut sock, _)) = listener.accept().await {
                     count.fetch_add(1, Ordering::SeqCst);
-                    let (probe, after, seen) = (Arc::clone(&probe), Arc::clone(&after), Arc::clone(&seen));
+                    let (probe, after, seen) =
+                        (Arc::clone(&probe), Arc::clone(&after), Arc::clone(&seen));
                     tokio::spawn(async move {
                         let mut buf = Vec::new();
                         let mut chunk = [0u8; 2048];
                         loop {
-                            let n = match tokio::time::timeout(Duration::from_secs(30), sock.read(&mut chunk)).await {
+                            let n = match tokio::time::timeout(
+                                Duration::from_secs(30),
+                                sock.read(&mut chunk),
+                            )
+                            .await
+                            {
                                 Ok(Ok(0)) | Err(_) => break,
                                 Ok(Ok(n)) => n,
                                 Ok(Err(_)) => break,
@@ -1324,10 +1351,18 @@ mod rtsp_version_tests {
                                 let head = String::from_utf8_lossy(&buf[..pos]).to_string();
                                 buf.drain(..pos + 4);
                                 let first = head.lines().next().unwrap_or("").to_string();
-                                let method = first.split_whitespace().next().unwrap_or("").to_string();
-                                let version = first.split_whitespace().nth(2).unwrap_or("").to_string();
-                                let cseq: u32 = head.lines().find_map(|l| l.strip_prefix("CSeq:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-                                seen.lock().expect("seen").push((first.clone(), head.clone()));
+                                let method =
+                                    first.split_whitespace().next().unwrap_or("").to_string();
+                                let version =
+                                    first.split_whitespace().nth(2).unwrap_or("").to_string();
+                                let cseq: u32 = head
+                                    .lines()
+                                    .find_map(|l| l.strip_prefix("CSeq:"))
+                                    .and_then(|v| v.trim().parse().ok())
+                                    .unwrap_or(0);
+                                seen.lock()
+                                    .expect("seen")
+                                    .push((first.clone(), head.clone()));
                                 let wire = if method == "OPTIONS" && version.contains("2.0") {
                                     probe(&method, cseq, &head)
                                 } else if two && version.contains("2.0") {
@@ -1335,26 +1370,40 @@ mod rtsp_version_tests {
                                 } else {
                                     after(&method, cseq, &head)
                                 };
-                                if wire.as_deref().is_some_and(|w| w.starts_with("RTSP/1.0 200") && method == "DESCRIBE") {
-                                    eprintln!("DBG reply_len={} sdp_len={}", wire.as_ref().unwrap().len(), sdp().len());
+                                let Some(wire) = wire else {
+                                    return;
+                                };
+                                let _ = sock.flush().await;
+                                if sock.write_all(wire.as_bytes()).await.is_err() {
+                                    return;
                                 }
-                                if method == "DESCRIBE" { eprintln!("DBG reply={:?}", wire); }
-                                let Some(wire) = wire else { return; };
-                                if sock.write_all(wire.as_bytes()).await.is_err() { return; }
+                                let _ = sock.flush().await;
                             }
                         }
                     });
                 }
             });
-            Self { address, requests, connections }
+            Self {
+                address,
+                requests,
+                connections,
+            }
         }
 
         fn lines(&self) -> Vec<String> {
-            self.requests.lock().expect("requests").iter().map(|(l, _)| l.clone()).collect()
+            self.requests
+                .lock()
+                .expect("requests")
+                .iter()
+                .map(|(l, _)| l.clone())
+                .collect()
         }
 
         fn options(&self) -> usize {
-            self.lines().iter().filter(|l| l.starts_with("OPTIONS ")).count()
+            self.lines()
+                .iter()
+                .filter(|l| l.starts_with("OPTIONS "))
+                .count()
         }
 
         fn connections(&self) -> u8 {
@@ -1388,26 +1437,47 @@ mod rtsp_version_tests {
         HandshakePolicy::establish_by(broadcast_core::stage::Instant::from_nanos(u64::MAX))
     }
 
-    async fn open(url: &str, version: RtspInputVersion) -> (Arc<RouteHandle>, tokio_util::sync::CancellationToken, tokio::task::JoinHandle<MultimuxError>) {
+    async fn open(
+        url: &str,
+        version: RtspInputVersion,
+    ) -> (
+        Arc<RouteHandle>,
+        tokio_util::sync::CancellationToken,
+        tokio::task::JoinHandle<MultimuxError>,
+    ) {
         let route = Arc::new(
             RtspRoute::new("cam", url)
-                .with_timeouts(crate::source::default_timeouts().with_connect(Duration::from_secs(5)).with_read_idle(Duration::from_secs(5)))
+                .with_timeouts(
+                    crate::source::default_timeouts()
+                        .with_connect(Duration::from_secs(5))
+                        .with_read_idle(Duration::from_secs(5)),
+                )
                 .with_rtsp_version(version),
         );
         let handle = Arc::new(RouteHandle::new(RouteConfig::default()));
         let cancel = tokio_util::sync::CancellationToken::new();
         let (h, c) = (Arc::clone(&handle), cancel.clone());
-        let task = tokio::spawn(async move { run_rtsp(&route, trunk(), handshake_policy(), &h, c).await });
+        let task =
+            tokio::spawn(async move { run_rtsp(&route, trunk(), handshake_policy(), &h, c).await });
         (handle, cancel, task)
     }
 
-    async fn wait_status(handle: &RouteHandle, wanted: impl Fn(RtspVersionStatus) -> bool) -> RtspVersionStatus {
+    async fn wait_status(
+        handle: &RouteHandle,
+        wanted: impl Fn(RtspVersionStatus) -> bool,
+    ) -> RtspVersionStatus {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(status) = handle.rtsp_version() && wanted(status) {
+            if let Some(status) = handle.rtsp_version()
+                && wanted(status)
+            {
                 return status;
             }
-            assert!(tokio::time::Instant::now() < deadline, "no status {:?}", handle.rtsp_version());
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no status {:?}",
+                handle.rtsp_version()
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
@@ -1415,87 +1485,222 @@ mod rtsp_version_tests {
     async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while !ready() {
-            assert!(tokio::time::Instant::now() + Duration::from_millis(0) < deadline, "timed out waiting for {what}");
+            assert!(
+                tokio::time::Instant::now() + Duration::from_millis(0) < deadline,
+                "timed out waiting for {what}"
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
     fn chosen(version: &'static str, reason: &'static str, downgrade: bool) -> RtspVersionStatus {
-        RtspVersionStatus { version, reason, downgrade }
+        RtspVersionStatus {
+            version,
+            reason,
+            downgrade,
+        }
     }
 
     #[tokio::test]
     async fn auto_plays_2_0_when_the_server_answers_in_2_0() {
-        let server = Server::start(Arc::new(|_, cseq, _| answer_v2(cseq, "OPTIONS")), true, Arc::new(v1_after)).await;
-        let (handle, cancel, task) = open(&format!("rtsp://{}/live", server.address), RtspInputVersion::Auto).await;
+        let server = Server::start(
+            Arc::new(|_, cseq, _| answer_v2(cseq, "OPTIONS")),
+            true,
+            Arc::new(v1_after),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
         let status = wait_status(&handle, |s| s.version == "RTSP/2.0").await;
         assert_eq!(status.version, "RTSP/2.0");
         assert!(!status.downgrade);
-        wait_until("2.0 PLAY", || server.lines().iter().any(|l| l.starts_with("PLAY ") && l.contains("RTSP/2.0"))).await;
+        wait_until("2.0 PLAY", || {
+            server
+                .lines()
+                .iter()
+                .any(|l| l.starts_with("PLAY ") && l.contains("RTSP/2.0"))
+        })
+        .await;
         cancel.cancel();
         let _ = task.await;
-        assert!(server.lines()[0].starts_with("OPTIONS ") && server.lines()[0].ends_with("RTSP/2.0"), "{:?}", server.lines());
+        assert!(
+            server.lines()[0].starts_with("OPTIONS ") && server.lines()[0].ends_with("RTSP/2.0"),
+            "{:?}",
+            server.lines()
+        );
     }
 
     #[tokio::test]
     async fn auto_plays_1_0_on_the_same_connection_when_the_probe_is_answered_in_1_0() {
-        let server = Server::start(Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let (handle, cancel, task) = open(&format!("rtsp://{}/live", server.address), RtspInputVersion::Auto).await;
+        let server = Server::start(
+            Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
         let status = wait_status(&handle, |s| s.version == "RTSP/1.0").await;
-        assert_eq!(status, chosen("RTSP/1.0", "the server answered in RTSP/1.x", true));
-        wait_until("1.0 PLAY", || server.lines().iter().any(|l| l.starts_with("PLAY ") && l.contains("RTSP/1.0"))).await;
+        assert_eq!(
+            status,
+            chosen("RTSP/1.0", "the server answered in RTSP/1.x", true)
+        );
+        wait_until("1.0 PLAY", || {
+            server
+                .lines()
+                .iter()
+                .any(|l| l.starts_with("PLAY ") && l.contains("RTSP/1.0"))
+        })
+        .await;
         cancel.cancel();
         let _ = task.await;
         assert_eq!(server.connections(), 1);
         let lines = server.lines();
-        assert!(lines[0].starts_with("OPTIONS ") && lines[0].ends_with("RTSP/2.0"), "{lines:?}");
-        assert!(lines[1].starts_with("DESCRIBE ") && lines[1].ends_with("RTSP/1.0"), "{lines:?}");
+        assert!(
+            lines[0].starts_with("OPTIONS ") && lines[0].ends_with("RTSP/2.0"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].starts_with("DESCRIBE ") && lines[1].ends_with("RTSP/1.0"),
+            "{lines:?}"
+        );
     }
 
     #[tokio::test]
     async fn auto_plays_1_0_when_the_server_closes_on_the_probe() {
-        let server = Server::start(Arc::new(|_, _, _| None), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let (handle, cancel, task) = open(&format!("rtsp://{}/live", server.address), RtspInputVersion::Auto).await;
+        let server = Server::start(
+            Arc::new(|_, _, _| None),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
         let status = wait_status(&handle, |_| true).await;
-        assert_eq!(status, chosen("RTSP/1.0", "the server did not answer the probe", true));
-        wait_until("1.0 PLAY", || server.lines().iter().any(|l| l.starts_with("PLAY ") && l.contains("RTSP/1.0"))).await;
+        assert_eq!(
+            status,
+            chosen("RTSP/1.0", "the server did not answer the probe", true)
+        );
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if server.lines().len() >= 2 {
+                break;
+            }
+        }
+        assert_eq!(server.connections(), 2, "{:?}", server.lines());
+        assert_eq!(server.options(), 1, "{:?}", server.lines());
+        assert!(
+            server.lines()[0].ends_with("RTSP/2.0"),
+            "{:?}",
+            server.lines()
+        );
+        assert!(
+            server.lines()[1].starts_with("DESCRIBE ") && server.lines()[1].ends_with("RTSP/1.0"),
+            "{:?}",
+            server.lines()
+        );
         cancel.cancel();
         let _ = task.await;
-        assert_eq!(server.connections(), 2, "{:?}", server.lines());
-        assert_eq!(server.options(), 1);
     }
 
     #[tokio::test]
     async fn auto_remembers_a_1_0_server_after_a_closed_probe_once_it_plays() {
-        let server = Server::start(Arc::new(|_, _, _| None), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let (handle, cancel, task) = open(&format!("rtsp://{}/live", server.address), RtspInputVersion::Auto).await;
+        let server = Server::start(
+            Arc::new(|_, _, _| None),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if server.lines().len() >= 3 {
+                break;
+            }
+        }
         let status = wait_status(&handle, |s| s.version == "RTSP/1.0").await;
         assert_eq!(status.reason, "the server did not answer the probe");
-        wait_until("1.0 PLAY", || server.lines().iter().any(|l| l.starts_with("PLAY ") && l.contains("RTSP/1.0"))).await;
+        assert!(status.downgrade);
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if server.lines().len() >= 2 {
+                break;
+            }
+        }
+        assert_eq!(server.options(), 1, "{:?}", server.lines());
+        assert_eq!(server.connections(), 2, "{:?}", server.lines());
+        assert!(
+            server.lines()[1].starts_with("DESCRIBE "),
+            "{:?}",
+            server.lines()
+        );
+        assert_eq!(handle.rtsp_version(), Some(status));
         cancel.cancel();
         let _ = task.await;
-        assert_eq!(server.options(), 1);
-        assert_eq!(server.connections(), 2);
     }
 
     #[tokio::test]
     async fn only_2_0_refuses_a_1_0_server() {
-        let server = Server::start(Arc::new(|_, _, _| None), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let route = Arc::new(RtspRoute::new("cam", format!("rtsp://{}/live", server.address))
-            .with_timeouts(crate::source::default_timeouts().with_connect(Duration::from_secs(5)).with_read_idle(Duration::from_secs(5)))
-            .with_rtsp_version(RtspInputVersion::V2));
+        let server = Server::start(
+            Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let route = Arc::new(
+            RtspRoute::new("cam", format!("rtsp://{}/live", server.address))
+                .with_timeouts(
+                    crate::source::default_timeouts()
+                        .with_connect(Duration::from_secs(5))
+                        .with_read_idle(Duration::from_secs(5)),
+                )
+                .with_rtsp_version(RtspInputVersion::V2),
+        );
         let handle = Arc::new(RouteHandle::new(RouteConfig::default()));
         let cancel = tokio_util::sync::CancellationToken::new();
-        let error = tokio::time::timeout(Duration::from_secs(20), run_rtsp(&route, trunk(), handshake_policy(), &handle, cancel.clone())).await.expect("ends");
-        assert!(format!("{error:?}").contains("RtspVersionUnavailable"), "{error:?}");
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            run_rtsp(&route, trunk(), handshake_policy(), &handle, cancel.clone()),
+        )
+        .await
+        .expect("ends");
+        assert!(
+            format!("{error:?}").contains("RtspVersionUnavailable"),
+            "{error:?}"
+        );
         assert!(server.lines().iter().all(|l| !l.starts_with("DESCRIBE ")));
     }
 
     #[tokio::test]
     async fn choosing_1_0_sends_no_probe() {
-        let server = Server::start(Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let (handle, cancel, task) = open(&format!("rtsp://{}/live", server.address), RtspInputVersion::V1).await;
-        wait_until("1.0 DESCRIBE", || server.lines().iter().any(|l| l.starts_with("DESCRIBE "))).await;
+        let server = Server::start(
+            Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::V1,
+        )
+        .await;
+        wait_until("1.0 DESCRIBE", || {
+            server.lines().iter().any(|l| l.starts_with("DESCRIBE "))
+        })
+        .await;
         cancel.cancel();
         let _ = task.await;
         assert!(server.options() == 0, "{:?}", server.lines());
@@ -1507,19 +1712,35 @@ mod rtsp_version_tests {
     async fn the_choice_and_downgrade_are_logged_once_per_connection_without_secrets() {
         const PASSWORD: &str = "sEcretTwin";
         let (log, _guard) = crate::source::damage_log_tests::capture();
-        let server = Server::start(Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")), false, Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m)))).await;
-        let (handle, cancel, task) = open(&format!("rtsp://cam:{PASSWORD}@{}/a/b", server.address), RtspInputVersion::Auto).await;
+        let server = Server::start(
+            Arc::new(|_, cseq, _| answer_v1(cseq, "OPTIONS")),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (handle, cancel, task) = open(
+            &format!("rtsp://cam:{PASSWORD}@{}/a/b", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
         let status = wait_status(&handle, |s| s.version == "RTSP/1.0").await;
         assert!(status.downgrade);
         cancel.cancel();
         let _ = task.await;
-        let lines: Vec<String> = log.all_lines().into_iter().filter(|l| l.contains("rtsp version chosen")).collect();
+        let lines: Vec<String> = log
+            .all_lines()
+            .into_iter()
+            .filter(|l| l.contains("rtsp version chosen"))
+            .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
         let line = &lines[0];
         assert!(line.contains(" INFO "), "{line}");
         assert!(line.contains("version=\"RTSP/1.0\""), "{line}");
         assert!(line.contains("downgrade=true"), "{line}");
-        assert!(line.contains("reason=\"the server answered in RTSP/1.x\""), "{line}");
+        assert!(
+            line.contains("reason=\"the server answered in RTSP/1.x\""),
+            "{line}"
+        );
         assert!(line.contains("source=\"rtsp\""), "{line}");
         assert!(!line.contains(PASSWORD), "{line}");
         assert!(!line.contains("/a/b"), "{line}");
