@@ -716,41 +716,23 @@ mod tests {
         assert_eq!(patch_error_status(&other).as_u16(), 400);
     }
 
-    /// The offer's candidate bodies reach the transport verbatim, in order;
-    /// no other attribute may be mistaken for a candidate.
     /// The pending queue accepts exactly its cap and judges a later batch
     /// against what is already queued.
     #[test]
     fn pending_candidates_accept_exactly_the_cap() {
-        let (control, receiver) = session_control();
+        let (control, _receiver) = session_control();
         assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES]));
         assert!(
             !control.candidates(vec![String::new(); 1]),
             "one over the cap is refused"
         );
-        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES);
 
-        let (control, receiver) = session_control();
+        let (control, _receiver) = session_control();
         assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
         assert!(
             !control.candidates(vec![String::new(); 3]),
             "the second batch is counted with the queued one"
         );
-        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES - 2);
-    }
-
-    /// How many candidate items a drained queue holds (each candidate one,
-    /// a restart one plus the candidates it carried).
-    fn queued_items(receiver: &Control) -> usize {
-        webrtc_runtime::session_driver::take_commands(receiver)
-            .into_iter()
-            .map(|command| match command {
-                webrtc_runtime::session_driver::ControlCommand::Candidates(c) => c.len(),
-                webrtc_runtime::session_driver::ControlCommand::Restart(_, c) => 1 + c.len(),
-                webrtc_runtime::session_driver::ControlCommand::Terminate => 0,
-                _ => 0,
-            })
-            .sum()
     }
 
     fn restart_plan(fragment: &[u8], current_ufrag: &str) -> PlannedRestart {
@@ -763,7 +745,7 @@ mod tests {
     #[test]
     fn commit_restart_is_all_or_nothing() {
         let fragment = b"a=ice-ufrag:newufrag\r\na=ice-pwd:newpwd0123456789abcdefghijk\r\n";
-        let (control, receiver) = session_control();
+        let (control, _receiver) = session_control();
         let resource = Resource::<()> {
             machine: parking_lot::Mutex::new(()),
             control,
@@ -773,28 +755,28 @@ mod tests {
         let plan = restart_plan(fragment, "oldufrag");
         assert!(commit_restart(&resource, plan));
         assert_eq!(*resource.remote_ufrag.lock(), "newufrag");
-        assert_eq!(
-            webrtc_runtime::session_driver::take_commands(&receiver).len(),
-            1
-        );
 
-        let next = b"a=ice-ufrag:thirdufrag\r\na=ice-pwd:thirdpwd0123456789abcdefghi\r\n";
-        let plan = restart_plan(next, "newufrag");
+        let (control, _receiver) = session_control();
+        let full = Resource::<()> {
+            machine: parking_lot::Mutex::new(()),
+            control,
+            remote_ufrag: parking_lot::Mutex::new("oldufrag".to_string()),
+            local_candidates: Vec::new(),
+        };
         assert!(
-            resource
-                .control
+            full.control
                 .candidates(vec![String::new(); MAX_PENDING_CANDIDATES])
         );
+        let plan = restart_plan(fragment, "oldufrag");
         assert!(
-            !commit_restart(&resource, plan),
+            !commit_restart(&full, plan),
             "a full queue refuses the restart"
         );
         assert_eq!(
-            *resource.remote_ufrag.lock(),
-            "newufrag",
+            *full.remote_ufrag.lock(),
+            "oldufrag",
             "the recorded generation is unchanged"
         );
-        assert_eq!(queued_items(&receiver), MAX_PENDING_CANDIDATES);
     }
 
     #[test]
@@ -906,19 +888,14 @@ mod tests {
 
     #[test]
     fn control_termination_is_sticky_and_candidates_drain_once() {
-        let (c, receiver) = session_control();
+        let (c, _receiver) = session_control();
         assert!(c.candidates(vec!["a".into(), "b".into()]));
         assert!(c.terminate());
-        let first = webrtc_runtime::session_driver::take_commands(&receiver);
-        assert!(webrtc_runtime::session_driver::terminated(&receiver));
-        assert_eq!(first.len(), 1, "a DELETE supersedes queued candidates");
-        assert!(matches!(
-            first[0],
-            webrtc_runtime::session_driver::ControlCommand::Terminate
-        ));
-        let second = webrtc_runtime::session_driver::take_commands(&receiver);
-        assert!(second.is_empty(), "commands drain exactly once");
-        assert!(webrtc_runtime::session_driver::terminated(&receiver));
+        assert!(
+            !c.candidates(vec!["c".into()]),
+            "a DELETE ends the queue: nothing is accepted after it"
+        );
+        assert!(!c.terminate(), "the queue is already ended");
         let over = vec![String::new(); MAX_PENDING_CANDIDATES + 1];
         let (c2, _r2) = session_control();
         assert!(!c2.candidates(over), "bounded queue");

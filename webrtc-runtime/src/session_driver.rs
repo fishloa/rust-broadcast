@@ -2,75 +2,52 @@
 //!
 //! Every WHIP publisher and WHEP viewer session runs the same loop over
 //! [`MediaTransport`]: resource control (`PATCH` trickle and ICE restart,
-//! `DELETE`), the transport's own next deadline and its floor, inbound
-//! datagrams, outbound datagrams, the establish timeout, the inbound silence
-//! (or read-idle) timeout, and the session ends: a DTLS `close_notify` from
-//! the peer, a refused certificate curve, a fatal transport timer, a refused
-//! SSRC report, a refused datagram after the handshake, and a refused
-//! datagram before it.
+//! `DELETE`), the transport's own next deadline and its floor, inbound and
+//! outbound datagrams, the establish timeout, the read-idle (or silence)
+//! bound, and the session ends: DTLS `close_notify`, a refused certificate
+//! curve, a fatal transport timer, a socket failure, deletion, cancellation.
+//! A stray datagram that fails before or after the handshake is logged and
+//! skipped; the establish bound reaps a session that never handshakes.
 //!
 //! A protocol's session is a [`SessionHandler`]: WHIP feeds decrypted RTP to
-//! its ingest and asks for keyframes; WHEP sends RTP samples out. The driver
-//! moves the transport out to the handler for a short synchronous turn (its
-//! `&mut Option<MediaTransport>`) and takes it back before touching it again,
-//! so the driver holds the only copy and nothing is shared behind a lock.
-//!
-//! The driver reads a [`SessionClock`]: the process clock ([`SystemClock`]),
-//! or a test's own.
+//! its ingest and asks for keyframes; WHEP sends RTP samples out.
 
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use tokio::net::UdpSocket;
+use tokio::sync::Notify;
 
 use broadcast_core::stage;
 
-use crate::error::MediaError;
 use crate::ice_fragment::{self, RestartPlan};
 use crate::media::{Datagram, MediaEvent, MediaTransport};
 
 /// One ICE restart as a `PATCH` planned it: the driver applies `plan` to its
-/// transport and answers the `200` with `etag`.
+/// transport; the `etag` is the `200`'s `ETag` (RFC 9725 §4.3.2).
 #[derive(Debug, Clone)]
 pub struct Restart {
     /// Credentials, candidates and the answer fragment.
     pub plan: RestartPlan,
-    /// The `ETag` the `200` carries (RFC 9725 §4.3.2).
+    /// The `ETag` the `200` carries.
     pub etag: String,
 }
 
-/// One ICE change a `PATCH` asks the session to make, kept in arrival order:
-/// a restart's own candidates and any trickle sent after it must apply after
-/// the new credentials, never before.
+/// One ICE change a `PATCH` asks the session to make, in arrival order: a
+/// restart's own candidates and any trickle sent after it apply after the
+/// new credentials, never before.
 #[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum IceOp {
-    /// Add a remote candidate (Trickle ICE).
+enum IceOp {
     Candidate(String),
-    /// Restart ICE under new credentials (RFC 9725 §4.3.2).
     Restart(Restart),
 }
 
-/// One message from the signalling handlers to the session's task, queued
-/// in arrival order behind a bounds check.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum ControlCommand {
-    /// Trickled remote candidates.
-    Candidates(Vec<String>),
-    /// An ICE restart followed by the candidates its `PATCH` carried.
-    Restart(Restart, Vec<String>),
-    /// The session resource was deleted: end the session.
-    Terminate,
-}
-
-/// The handlers' end of one session's control queue: a bounded queue (by
-/// items, where an ICE restart and its candidates count one item) that the
-/// session task drains, and a wake for it.
+/// The handlers' end of one session's control queue: a bounded queue (each
+/// candidate one item, an ICE restart one plus the candidates it carried)
+/// and a wake for the session task.
 #[derive(Clone)]
 pub struct ControlSender {
     inner: Arc<ControlQueue>,
@@ -78,32 +55,27 @@ pub struct ControlSender {
 
 struct ControlQueue {
     state: std::sync::Mutex<ControlState>,
-    wake: tokio::sync::Notify,
+    wake: Notify,
     capacity: usize,
 }
 
 #[derive(Default)]
 struct ControlState {
-    commands: std::collections::VecDeque<ControlCommand>,
+    ops: Vec<IceOp>,
     terminated: bool,
-    /// Items queued: each candidate counts one; a restart and its own
-    /// candidates count one plus their candidates.
-    queued: usize,
 }
 
-/// What a session task takes before a step: the receiving end of its
-/// [`ControlSender`].
+/// The session task's end of its control queue.
 pub struct Control {
     inner: Arc<ControlQueue>,
 }
 
-/// A control channel for one session, holding at most `capacity` queued
-/// commands.
+/// A control channel for one session, holding at most `capacity` items.
 #[must_use]
 pub fn control_channel(capacity: usize) -> (ControlSender, Control) {
     let inner = Arc::new(ControlQueue {
         state: std::sync::Mutex::new(ControlState::default()),
-        wake: tokio::sync::Notify::new(),
+        wake: Notify::new(),
         capacity,
     });
     (
@@ -116,162 +88,82 @@ pub fn control_channel(capacity: usize) -> (ControlSender, Control) {
 
 impl ControlSender {
     /// Queues a trickle `PATCH`'s candidates. `false` when the queue is full
-    /// (or the session has ended).
+    /// or the session has ended.
     pub fn candidates(&self, candidates: Vec<String>) -> bool {
-        if candidates.is_empty() {
-            return true;
-        }
-        self.push(ControlCommand::Candidates(candidates))
+        self.push(
+            candidates.into_iter().map(IceOp::Candidate).collect(),
+            false,
+        )
     }
 
     /// Queues an ICE restart and the candidates its `PATCH` carried.
     pub fn restart(&self, restart: Restart, candidates: Vec<String>) -> bool {
-        self.push(ControlCommand::Restart(restart, candidates))
+        let mut ops = vec![IceOp::Restart(restart)];
+        ops.extend(candidates.into_iter().map(IceOp::Candidate));
+        self.push(ops, false)
     }
 
     /// Ends the session (a resource `DELETE`). Sticky: a `DELETE` is never
-    /// lost; `false` only when the queue is full.
+    /// lost.
     pub fn terminate(&self) -> bool {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !self
-            .inner
-            .push_locked(&mut state, ControlCommand::Terminate)
-        {
-            return false;
-        }
-        drop(state);
-        self.inner.wake.notify_waiters();
-        true
+        self.push(Vec::new(), true)
     }
 
-    fn push(&self, command: ControlCommand) -> bool {
+    fn push(&self, ops: Vec<IceOp>, terminate: bool) -> bool {
         {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !self.inner.push_locked(&mut state, command) {
+            let mut state = lock(&self.inner.state);
+            if state.terminated {
                 return false;
             }
+            if !terminate && state.ops.len() + ops.len() > self.inner.capacity {
+                return false;
+            }
+            state.terminated = terminate;
+            state.ops.extend(ops);
         }
-        self.inner.wake.notify_waiters();
+        self.inner.wake.notify_one();
         true
     }
 }
 
-impl ControlQueue {
-    fn push_locked(&self, state: &mut ControlState, command: ControlCommand) -> bool {
-        if state.terminated {
-            return false;
-        }
-        let items = match &command {
-            ControlCommand::Candidates(candidates) => candidates.len(),
-            ControlCommand::Restart(_, candidates) => 1 + candidates.len(),
-            ControlCommand::Terminate => 0,
-        };
-        if state.queued + items > self.capacity {
-            return false;
-        }
-        if matches!(command, ControlCommand::Terminate) {
-            state.terminated = true;
-            state.commands.clear();
-            state.queued = 0;
-        } else {
-            state.queued += items;
-        }
-        state.commands.push_back(command);
-        true
-    }
-}
-
-/// What [`apply_ice_ops`] did.
-#[derive(Default, Clone, PartialEq, Eq)]
-pub struct AppliedOps {
-    /// Candidates the transport accepted.
-    pub candidates: u64,
-    /// ICE restarts the transport accepted.
-    pub restarts: u64,
-    /// The new local `(ice-ufrag, ice-pwd)` of every restart that was applied.
-    pub restart_credentials: Vec<(String, String)>,
-}
-
-/// Manual `Debug`: the ICE passwords never render.
-impl core::fmt::Debug for AppliedOps {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("AppliedOps")
-            .field("candidates", &self.candidates)
-            .field("restarts", &self.restarts)
-            .field(
-                "restart_ufrags",
-                &self
-                    .restart_credentials
-                    .iter()
-                    .map(|(ufrag, _)| ufrag)
-                    .collect::<Vec<_>>(),
-            )
-            .finish()
-    }
-}
-
-/// Whether the session resource was deleted.
-#[must_use]
-pub fn terminated(control: &Control) -> bool {
-    control
-        .inner
-        .state
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .terminated
 }
 
-/// Takes every queued command, in arrival order.
-pub fn take_commands(control: &Control) -> Vec<ControlCommand> {
-    let mut state = control
-        .inner
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.queued = 0;
-    state.commands.drain(..).collect()
-}
+impl Control {
+    /// Whether a `DELETE` ended the session resource.
+    #[must_use]
+    fn terminated(&self) -> bool {
+        lock(&self.inner.state).terminated
+    }
 
-/// Resolves when a command arrives (or at once if the `DELETE` is already
-/// known).
-pub async fn notified(control: &Control) {
-    loop {
-        {
-            let state = control
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !state.commands.is_empty() {
-                return;
-            }
-        }
-        control.inner.wake.notified().await;
+    /// Takes every queued ICE change, in arrival order.
+    fn take_ops(&self) -> Vec<IceOp> {
+        std::mem::take(&mut lock(&self.inner.state).ops)
+    }
+
+    /// Resolves when a command arrives: each push leaves a permit, so one
+    /// that arrives before the waiter is built still wakes it.
+    async fn notified(&self) {
+        self.inner.wake.notified().await;
     }
 }
 
-/// Applies the queued ICE changes to the transport the session owns, in
-/// order. A change the transport refuses (an unparsable or over-cap
-/// candidate, bad restart credentials) is logged and skipped, like the
-/// offer's own candidates.
-pub fn apply_ice_ops(
+/// Applies queued ICE changes to the transport in order; a change the
+/// transport refuses (an unparsable or over-cap candidate, bad restart
+/// credentials) is logged and skipped.
+fn apply_ice_ops(
     media: &mut MediaTransport,
     ops: Vec<IceOp>,
     now: stage::Instant,
-) -> AppliedOps {
-    let mut done = AppliedOps::default();
+    handler: &mut dyn SessionHandler,
+) {
     for op in ops {
         match op {
             IceOp::Candidate(c) => match media.add_remote_candidate(&c) {
-                Ok(()) => done.candidates += 1,
+                Ok(()) => handler.candidates_applied(1),
                 Err(e) => tracing::debug!(error = %e, "webrtc: trickled candidate rejected"),
             },
             IceOp::Restart(r) => match media.restart_ice(
@@ -282,22 +174,16 @@ pub fn apply_ice_ops(
                 now,
             ) {
                 Ok(()) => {
-                    done.restarts += 1;
-                    done.restart_credentials.push((
-                        r.plan.restart.local_ufrag.clone(),
-                        r.plan.restart.local_pwd().to_string(),
-                    ));
+                    handler.restart_applied(&r.plan.restart.local_ufrag, r.plan.restart.local_pwd())
                 }
                 Err(e) => tracing::warn!(error = %e, "webrtc: ICE restart refused"),
             },
         }
     }
-    done
 }
 
-/// Plans an ICE restart from a `PATCH` fragment with the runtime's own
-/// [`ice_fragment::plan_restart`]; `token` is the caller's random-token
-/// source of the given length.
+/// Plans an ICE restart from a `PATCH` fragment; `token` is the caller's
+/// random-token source of the given length.
 ///
 /// # Errors
 ///
@@ -311,17 +197,10 @@ pub fn plan_restart(
 ) -> Result<Restart, crate::Error> {
     let plan =
         ice_fragment::plan_restart(fragment, current_remote_ufrag, local_candidates, &token)?;
-    let etag = token(crate::offer::ETAG_BYTES);
-    Ok(Restart { plan, etag })
-}
-
-fn cancelled_future_or_pending(
-    cancelled: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
-) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    match cancelled {
-        Some(future) => future,
-        None => Box::pin(std::future::pending()),
-    }
+    Ok(Restart {
+        plan,
+        etag: token(crate::offer::ETAG_BYTES),
+    })
 }
 
 /// How a session task ends.
@@ -336,48 +215,25 @@ pub enum EndReason {
     PeerClosed,
     /// No DTLS handshake completed before the establish timeout.
     EstablishTimeout,
-    /// No inbound datagram for the read-idle bound (WHIP), or no liveness
-    /// event for the silence bound (WHEP).
+    /// No datagram (WHIP: with media; WHEP: a liveness event) within the
+    /// read-idle or silence bound.
     Idle,
-    /// A socket failure, or a peer certificate curve this build cannot use.
+    /// A socket failure.
     TransportError(String),
+    /// A datagram refused the peer's DTLS certificate key curve.
+    UnsupportedCertificateCurve {
+        /// The curve's name.
+        curve: String,
+    },
     /// The transport's timer reported a fatal error.
     TimerError(String),
-}
-
-/// Why the driver is calling the handler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Trigger {
-    /// The transport's own timer fired (`on_deadline` ran).
-    Timer,
-    /// Resource control (`PATCH`) landed.
-    Control,
-    /// The handler's own wake instant (`SessionHandler::wake`) came.
-    Wake,
-    /// An inbound datagram was handled.
-    Datagram,
-    /// The session is ending: the handler flushes what it still owes.
-    Ending,
-}
-
-/// What resets a session's idle clock on an inbound datagram.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum LivenessRule {
-    /// Decrypted RTP arrived (WHIP: a datagram with media resets the
-    /// read-idle bound; a stray or a transport timer does not).
-    Rtp,
-    /// The handler's own liveness check passed (WHEP:
-    /// [`crate::whep::viewer::is_liveness_event`]).
-    Handler,
 }
 
 /// Identifiers and bounds one session driver runs with.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SessionConfig {
-    /// Log and metric label of the protocol (`"whip"`, `"whep"`).
+    /// Log label of the protocol (`"whip"`, `"whep"`).
     pub protocol: &'static str,
     /// Maximum inbound datagram read from the socket.
     pub max_datagram: usize,
@@ -385,38 +241,32 @@ pub struct SessionConfig {
     pub establish_timeout: Duration,
     /// How long a session may be silent before it ends.
     pub idle_timeout: Duration,
-    /// What resets the idle clock.
-    pub liveness: LivenessRule,
-    /// Whether the handler's turn runs after a step that fed nothing new
-    /// (WHEP sends samples every step; WHIP's keyframe requests run at
-    /// `Settle` in its run loop).
+    /// Whether the handler's turn runs after a datagram that carried nothing
+    /// for it (WHEP sends samples every step; WHIP's keyframe requests run
+    /// only after media or a timer).
     pub turn_every_step: bool,
 }
 
 impl SessionConfig {
     /// A configuration for the protocol labelled `protocol`, with the
-    /// caller's datagram bound, establish bound, silence bound and liveness
-    /// rule; the handler's turn runs after every step.
+    /// caller's datagram bound, establish bound and silence bound.
     #[must_use]
     pub fn for_protocol(
         protocol: &'static str,
         max_datagram: usize,
         establish_timeout: Duration,
         idle_timeout: Duration,
-        liveness: LivenessRule,
     ) -> Self {
         Self {
             protocol,
             max_datagram,
             establish_timeout,
             idle_timeout,
-            liveness,
             turn_every_step: true,
         }
     }
 
-    /// Run the handler's turn only after a step that fed it something new
-    /// (WHIP: inbound RTP or unserialisable packets).
+    /// Run the handler's turn only after a step that fed it something new.
     #[must_use]
     pub const fn with_turn_on_feed_only(mut self) -> Self {
         self.turn_every_step = false;
@@ -425,113 +275,57 @@ impl SessionConfig {
 }
 
 /// The protocol's side of a session: what the driver calls when something
-/// happens, and what it may do at each turn.
+/// happens and what it may do at each turn. Every method has a default.
 pub trait SessionHandler: Send {
-    /// Whether the DTLS handshake has completed (the handler's own flag).
-    fn is_established(&self) -> bool;
+    /// A DTLS handshake completed during this datagram.
+    fn on_handshake_complete(&mut self) {}
 
-    /// A DTLS handshake completed during this datagram: the handler records it.
-    fn on_handshake_complete(&mut self);
+    /// The transport's events for one inbound datagram that was handled.
+    fn on_events(&mut self, events: &[MediaEvent]) {
+        let _ = events;
+    }
 
-    /// Decrypted RTP packets (wire form) and RTCP compounds from one inbound
-    /// datagram; `unserialisable` counts decrypted packets that could not be
-    /// written back to wire form.
-    fn on_events(
-        &mut self,
-        rtp: &[Vec<u8>],
-        unserialisable: u64,
-        rtcp: &[rtp_packet::rtcp::CompoundPacket],
-    );
+    /// Whether this datagram proved the peer alive: resets the idle clock.
+    fn is_live(&self) -> bool {
+        false
+    }
 
-    /// Whether this datagram proved the peer is alive (WHEP's
-    /// [`crate::whep::viewer::is_liveness_event`]; called only with
-    /// [`LivenessRule::Handler`]).
-    fn is_live(&self) -> bool;
+    /// Run the handler's timers at `now`; return the next instant it wants
+    /// to wake at, if any.
+    fn wake(&mut self, now: Instant) -> Option<Instant> {
+        let _ = now;
+        None
+    }
 
-    /// The next instant the handler itself wants to be woken at, on the
-    /// driver's clock, if any.
-    fn wake(&mut self) -> Option<Instant>;
-
-    /// The clock changed (`now` is the current monotonic time): the handler
-    /// may run its own timers (WHIP's keyframe requester).
-    fn on_time(&mut self, now: Instant);
-
-    /// A future the driver waits on alongside its datagram and timers: the
-    /// handler's own event source (WHEP: new Trunk samples). `None` when the
-    /// handler has nothing to wait on. Only polled once established.
+    /// A future the driver waits on beside its datagram and timers (WHEP:
+    /// new Trunk samples). Only asked once the handshake completed.
     fn wait_event(&mut self) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
         None
     }
 
-    /// The driver is about to wait again, or is ending: the handler does its
-    /// turn's work (WHIP: run its keyframe timers; WHEP: drain new samples).
-    fn on_turn(&mut self, media: &mut Option<MediaTransport>, trigger: Trigger);
-
-    /// Datagrams the handler has queued for sending since its last turn,
-    /// drained right after `on_turn` and sent on the session's socket.
-    fn drain_outbox(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
+    /// The handler's turn: it may queue RTCP and encrypt RTP on `media`
+    /// (sent by the driver's flush) and returns datagrams to send.
+    fn on_turn(&mut self, media: &mut MediaTransport) -> Vec<(SocketAddr, Vec<u8>)> {
+        let _ = media;
         Vec::new()
     }
 
-    /// The transport's timer reported `error`: the session ends.
-    fn on_timer_error(&mut self, error: &str);
-}
+    /// The transport's timer ran (`on_deadline`).
+    fn timer_fired(&mut self) {}
 
-/// The clock the driver reads: monotonic, as the transport's epoch is.
-pub trait SessionClock: Send + Sync + 'static {
-    /// The monotonic clock read now.
-    fn now(&self) -> Instant;
-    /// Sleep until `at`, or fire at once if it has passed.
-    fn sleep(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send>>;
-}
-
-/// The process clock: tokio's timer, so a paused test runtime moves it.
-#[non_exhaustive]
-pub struct SystemClock;
-
-impl SystemClock {
-    /// The process clock.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self
+    /// `count` trickled candidates the transport accepted.
+    fn candidates_applied(&mut self, count: u64) {
+        let _ = count;
     }
-}
 
-impl Default for SystemClock {
-    fn default() -> Self {
-        Self
-    }
-}
-
-impl SessionClock for SystemClock {
-    fn now(&self) -> Instant {
-        tokio::time::Instant::now().into_std()
-    }
-    fn sleep(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        let now = self.now();
-        if at <= now {
-            return Box::pin(std::future::ready(()));
-        }
-        let delay = at.saturating_duration_since(now);
-        Box::pin(async move {
-            tokio::time::sleep(delay).await;
-        })
-    }
-}
-
-fn sleep_until(
-    clock: &dyn SessionClock,
-    at: Option<Instant>,
-) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    match at {
-        None => Box::pin(std::future::pending()),
-        Some(at) => clock.sleep(at),
+    /// An ICE restart the transport applied, with its new local credentials.
+    fn restart_applied(&mut self, ufrag: &str, pwd: &str) {
+        let _ = (ufrag, pwd);
     }
 }
 
 /// The socket operations the driver performs, as a seam: production is a
-/// real [`UdpSocket`]; a test substitutes a socket whose reads are always
-/// ready (a datagram flood).
+/// real [`UdpSocket`]; a test substitutes one whose reads are always ready.
 pub trait DatagramIo: Send + Sync + 'static {
     /// Read one datagram.
     fn recv_from<'a>(
@@ -547,170 +341,56 @@ pub trait DatagramIo: Send + Sync + 'static {
 }
 
 impl DatagramIo for UdpSocket {
-    fn recv_from<'a>(
-        &'a self,
-        buf: &'a mut [u8],
-    ) -> impl Future<Output = std::io::Result<(usize, SocketAddr)>> + Send + 'a {
-        UdpSocket::recv_from(self, buf)
+    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+        UdpSocket::recv_from(self, buf).await
     }
-    fn send_to<'a>(
-        &'a self,
-        buf: &'a [u8],
-        target: SocketAddr,
-    ) -> impl Future<Output = std::io::Result<usize>> + Send + 'a {
-        UdpSocket::send_to(self, buf, target)
+    async fn send_to(&self, buf: &[u8], target: SocketAddr) -> std::io::Result<usize> {
+        UdpSocket::send_to(self, buf, target).await
     }
 }
 
-/// Counters an in-flight session reports.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SessionStats {
-    /// Transport timer fires (`on_deadline`).
-    pub timer_fires: u64,
-    /// Decrypted RTP packets read from inbound datagrams.
-    pub rtp_packets: u64,
-    /// Trickled candidates the transport accepted.
-    pub trickled_candidates: u64,
-    /// ICE restarts the transport applied.
-    pub ice_restarts: u64,
+/// The monotonic clock the driver's instants come from (tokio's, so a paused
+/// test runtime moves it).
+fn now() -> Instant {
+    tokio::time::Instant::now().into_std()
 }
 
-/// The counters shared between a driver and its observer.
-#[derive(Debug, Default)]
-pub struct Counters {
-    timer_fires: AtomicU64,
-    rtp_packets: AtomicU64,
-    trickled_candidates: AtomicU64,
-    ice_restarts: AtomicU64,
-}
-
-impl Counters {
-    /// The counters read now.
-    #[must_use]
-    pub fn stats(&self) -> SessionStats {
-        SessionStats {
-            timer_fires: self.timer_fires.load(Relaxed),
-            rtp_packets: self.rtp_packets.load(Relaxed),
-            trickled_candidates: self.trickled_candidates.load(Relaxed),
-            ice_restarts: self.ice_restarts.load(Relaxed),
+fn sleep_until(at: Option<Instant>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    match at {
+        None => Box::pin(std::future::pending()),
+        Some(at) => {
+            let now = now();
+            if at <= now {
+                Box::pin(std::future::ready(()))
+            } else {
+                Box::pin(tokio::time::sleep(at - now))
+            }
         }
     }
 }
 
-impl SessionObserver for Counters {
-    fn timer_fired(&self) {
-        self.timer_fires.fetch_add(1, Relaxed);
-    }
-    fn trickled(&self, count: u64) {
-        self.trickled_candidates.fetch_add(count, Relaxed);
-    }
-    fn restarted(&self, count: u64) {
-        self.ice_restarts.fetch_add(count, Relaxed);
-    }
-    fn rtp_read(&self, count: u64) {
-        self.rtp_packets.fetch_add(count, Relaxed);
-    }
-}
-
-/// A shared observer the driver reports its counters to as they change: the
-/// counters themselves, a wake for timer observers, and whether a
-/// cancellation was requested.
-pub trait SessionObserver: Send + Sync {
-    /// A transport timer fired (`on_deadline` ran).
-    fn timer_fired(&self);
-    /// Candidates the transport accepted.
-    fn trickled(&self, count: u64);
-    /// ICE restarts the transport applied, with the new local
-    /// `(ice-ufrag, ice-pwd)` of each.
-    fn restarted(&self, count: u64);
-    /// One ICE restart applied: its new local credentials.
-    fn restart_credentials(&self, _ufrag: &str, _pwd: &str) {}
-    /// Decrypted RTP packets read from an inbound datagram.
-    fn rtp_read(&self, count: u64);
-    /// The peer used an SSRC without a place in its session (its first such
-    /// packet).
-    fn refused_ssrc(&self, _protocol: &'static str, _ssrc: u32) {}
-    /// A datagram refused the peer's DTLS certificate key curve.
-    fn unsupported_curve(&self, _protocol: &'static str, _curve: &str) {}
-    /// The maximum SSRCs one session holds (the refused-SSRC report names it).
-    fn max_ssrcs(&self) -> usize {
-        0
-    }
-    /// Whether the session should end now (a caller's own cancellation).
-    fn cancelled(&self) -> bool {
-        false
-    }
-    /// Resolves when [`Self::cancelled`] becomes true.
-    fn cancelled_future(&self) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
-        let _ = self;
-        None
-    }
-}
-
-/// An observer that does nothing.
-#[non_exhaustive]
-pub struct NoObserver;
-
-impl SessionObserver for NoObserver {
-    fn timer_fired(&self) {}
-    fn trickled(&self, _count: u64) {}
-    fn restarted(&self, _count: u64) {}
-    fn rtp_read(&self, _count: u64) {}
-}
-
 /// What one woke arm of the driver did.
 enum Step {
-    /// A datagram was handled: whether the handshake completed, whether the
-    /// peer closed, whether it carried decrypted RTP, and how many decrypted
-    /// packets could not be written back to wire form.
-    Datagram {
-        handshake_done: bool,
-        rtp: bool,
-        unserialisable: u64,
-    },
-    /// The transport's own timer fired (or was overdue before the read).
+    /// A datagram was handled: whether the handshake completed and whether
+    /// it carried media for the handler.
+    Datagram { handshake_done: bool, fed: bool },
+    /// The transport's timer fired (or was overdue before the read).
     Timer,
     /// Resource control arrived.
     Control,
-    /// The handler's wake instant came.
+    /// The handler's wake instant or its own event came.
     Wake,
-    /// The idle or establish deadline passed.
-    Idle,
+    /// The establish or idle bound passed.
+    Idle { establish: bool },
     /// The session ends now.
     Ended(EndReason),
 }
 
-/// Moves the transport into the handler for one turn and takes it back.
-fn turn<H: SessionHandler>(media: &mut Option<MediaTransport>, handler: &mut H, trigger: Trigger) {
-    let transport = media.take().expect("driver holds the transport");
-    let mut slot = Some(transport);
-    handler.on_turn(&mut slot, trigger);
-    *media = slot;
-}
-
-/// Moves the transport into the handler for one turn, takes it back, and
-/// sends every datagram the handler queued during the turn.
-async fn turn_and_send<S: DatagramIo + ?Sized, H: SessionHandler>(
-    socket: &Arc<S>,
-    media: &mut Option<MediaTransport>,
-    handler: &mut H,
-    trigger: Trigger,
-) {
-    turn(media, handler, trigger);
-    for (peer, bytes) in handler.drain_outbox() {
-        let _ = socket.send_to(&bytes, peer).await;
-    }
-}
-
 /// Sends every datagram the transport wants out, drained first so no
 /// transport borrow is held across a send.
-async fn flush<S: DatagramIo + ?Sized>(socket: &Arc<S>, media: &mut Option<MediaTransport>) {
-    let Some(transport) = media.as_mut() else {
-        return;
-    };
+async fn flush<S: DatagramIo + ?Sized>(socket: &Arc<S>, media: &mut MediaTransport) {
     let mut out = Vec::new();
-    while let Some(Datagram { peer, bytes }) = transport.poll_transmit() {
+    while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
         out.push((peer, bytes));
     }
     for (peer, bytes) in out {
@@ -718,266 +398,31 @@ async fn flush<S: DatagramIo + ?Sized>(socket: &Arc<S>, media: &mut Option<Media
     }
 }
 
-/// Runs one session to its end: drives `media` over `socket` and calls
-/// `handler`. Returns the reason the session ended.
-///
-/// The handler starts with no transport in its `media` slot: the driver puts
-/// `media` there for each of the handler's turns and takes it back
-/// afterwards.
-pub async fn run_session<S, H>(
-    socket: Arc<S>,
-    media: MediaTransport,
-    control: Control,
+/// The handler's turn and the sends that follow it.
+async fn turn<S: DatagramIo + ?Sized, H: SessionHandler>(
+    socket: &Arc<S>,
+    media: &mut MediaTransport,
     handler: &mut H,
-    config: &SessionConfig,
-    clock: Arc<dyn SessionClock>,
-    observer: &dyn SessionObserver,
-) -> EndReason
-where
-    S: DatagramIo + ?Sized + Send + Sync,
-    H: SessionHandler,
-{
-    let mut media = Some(media);
-    let mut buf = vec![0u8; config.max_datagram];
-    let admitted_at = clock.now();
-    let mut last_input = admitted_at;
-    let mut establish_by = Some(admitted_at + config.establish_timeout);
-    let mut last_fire: Option<stage::Instant> = None;
-    loop {
-        // Resource control first: a `DELETE` ends the session before any
-        // further datagram is read; trickled candidates reach the transport
-        // before its next deadline is computed.
-        let mut ops = Vec::new();
-        for command in take_commands(&control) {
-            match command {
-                ControlCommand::Terminate => {
-                    tracing::info!(
-                        protocol = config.protocol,
-                        "webrtc: session ended by DELETE"
-                    );
-                    turn_and_send(&socket, &mut media, handler, Trigger::Ending).await;
-                    flush(&socket, &mut media).await;
-                    return EndReason::Deleted;
-                }
-                ControlCommand::Candidates(candidates) => {
-                    ops.extend(candidates.into_iter().map(IceOp::Candidate));
-                }
-                ControlCommand::Restart(restart, candidates) => {
-                    ops.push(IceOp::Restart(restart));
-                    ops.extend(candidates.into_iter().map(IceOp::Candidate));
-                }
-            }
-        }
-        let ops_now = media
-            .as_ref()
-            .map_or(stage::Instant::ZERO, |m| m.stamp_of(clock.now()));
-        let applied = apply_ice_ops(
-            media.as_mut().expect("driver holds the transport"),
-            ops,
-            ops_now,
-        );
-        observer.trickled(applied.candidates);
-        observer.restarted(applied.restarts);
-        for (ufrag, pwd) in &applied.restart_credentials {
-            observer.restart_credentials(ufrag, pwd);
-        }
-
-        let idle_deadline = match establish_by {
-            Some(by) => by.min(last_input + config.idle_timeout),
-            None => last_input + config.idle_timeout,
-        };
-        let transport = media.as_mut().expect("driver holds the transport");
-        let deadline = transport.next_deadline();
-        let now_stamp = transport.stamp_of(clock.now());
-        let step = if transport.timer_due(deadline, last_fire, now_stamp) {
-            // An already-overdue deadline is serviced BEFORE reading another
-            // datagram: a flood cannot postpone the timer (#1150).
-            last_fire = Some(now_stamp);
-            fire_timer(
-                &socket,
-                &mut media,
-                handler,
-                config.protocol,
-                &clock,
-                observer,
-            )
-            .await
-        } else {
-            let idle_at = clock.now() + idle_deadline.saturating_duration_since(clock.now());
-            let timer_at = {
-                let transport = media.as_ref().expect("driver holds the transport");
-                transport
-                    .timer_fire_at(deadline, last_fire)
-                    .map(|at| clock.now() + at.saturating_duration_since(clock.now()))
-            };
-            let wake_at = if establish_by.is_none() {
-                handler.wake()
-            } else {
-                None
-            };
-            let liveness = config.liveness;
-            let cancelled = observer.cancelled_future();
-            let wait_event = if establish_by.is_none() {
-                handler.wait_event()
-            } else {
-                None
-            };
-            tokio::select! {
-                received = socket.recv_from(&mut buf) => match received {
-                    Ok((n, peer)) => {
-                        let now = media.as_ref().expect("driver holds the transport").stamp_of(clock.now());
-                        let transport = media.as_mut().expect("driver holds the transport");
-                        match transport.handle_datagram(peer, &buf[..n], now) {
-                            Ok(events) => {
-                                let handshake_done = events.iter().any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));
-                                let closed = events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed));
-                                note_refused_ssrc(observer, config.protocol, &events);
-                                let mut wire = Vec::new();
-                                let mut unserialisable = 0u64;
-                                let mut rtcp = Vec::new();
-                                for event in events {
-                                    match event {
-                                        MediaEvent::Rtp(pkt) => match pkt.to_wire() {
-                                            Ok(bytes) => wire.push(bytes),
-                                            Err(_) => unserialisable = unserialisable.saturating_add(1),
-                                        },
-                                        MediaEvent::Rtcp(pkt) => rtcp.push(pkt),
-                                        _ => {}
-                                    }
-                                }
-                                observer.rtp_read(wire.len() as u64);
-                                if handshake_done {
-                                    handler.on_handshake_complete();
-                                }
-                                handler.on_events(&wire, unserialisable, &rtcp);
-                                let rtp = !wire.is_empty();
-                                let live = match liveness {
-                                    LivenessRule::Rtp => rtp,
-                                    LivenessRule::Handler => handler.is_live(),
-                                };
-                                if live {
-                                    last_input = clock.now();
-                                }
-                                if closed {
-                                    turn_and_send(&socket, &mut media, handler, Trigger::Ending)
-                                        .await;
-                                    flush(&socket, &mut media).await;
-                                    return EndReason::PeerClosed;
-                                }
-                                Step::Datagram { handshake_done, rtp, unserialisable }
-                            }
-                            Err(e) if note_unsupported_certificate_curve(observer, config.protocol, &e) => {
-                                Step::Ended(EndReason::TransportError(e.to_string()))
-                            }
-                            Err(e) => {
-                                // A per-datagram failure is not session-fatal: an
-                                // unauthenticated datagram is logged and skipped.
-                                tracing::debug!(protocol = config.protocol, error = %e, %peer, "webrtc: datagram rejected, skipping");
-                                Step::Datagram { handshake_done: false, rtp: false, unserialisable: 0 }
-                            }
-                        }
-                    }
-                    // A socket-level read error is fatal.
-                    Err(e) => Step::Ended(EndReason::TransportError(e.to_string())),
-                },
-                () = sleep_until(clock.as_ref(), Some(idle_at)) => {
-                    let now = media.as_ref().expect("driver holds the transport").stamp_of(clock.now());
-                    if let Some(transport) = media.as_mut() {
-                        let _ = transport.on_deadline(now);
-                    }
-                    Step::Idle
-                }
-                () = sleep_until(clock.as_ref(), timer_at) => {
-                    last_fire = Some(media.as_ref().expect("driver holds the transport").stamp_of(clock.now()));
-                    fire_timer(&socket, &mut media, handler, config.protocol, &clock, observer).await
-                }
-                () = notified(&control) => Step::Control,
-                () = sleep_until(clock.as_ref(), wake_at) => Step::Wake,
-                () = cancelled_future_or_pending(cancelled) => Step::Ended(EndReason::Cancelled),
-                () = cancelled_future_or_pending(wait_event) => Step::Wake,
-            }
-        };
-        match step {
-            Step::Datagram {
-                handshake_done,
-                rtp,
-                unserialisable,
-            } => {
-                if handshake_done {
-                    establish_by = None;
-                }
-                if establish_by.is_none() {
-                    handler.on_time(clock.now());
-                }
-                let quiet = !rtp && unserialisable == 0;
-                if config.turn_every_step || !quiet {
-                    turn_and_send(&socket, &mut media, handler, Trigger::Datagram).await;
-                }
-                flush(&socket, &mut media).await;
-            }
-            Step::Timer | Step::Control | Step::Wake => {
-                if establish_by.is_none() {
-                    handler.on_time(clock.now());
-                }
-                let trigger = match step {
-                    Step::Timer => Trigger::Timer,
-                    Step::Control => Trigger::Control,
-                    _ => Trigger::Wake,
-                };
-                turn_and_send(&socket, &mut media, handler, trigger).await;
-                flush(&socket, &mut media).await;
-            }
-            Step::Idle => {
-                let by_establish = establish_by == Some(last_input + config.establish_timeout);
-                let reason = if by_establish {
-                    tracing::info!(
-                        protocol = config.protocol,
-                        "webrtc: session ended: no DTLS handshake within the establish timeout"
-                    );
-                    EndReason::EstablishTimeout
-                } else {
-                    tracing::info!(
-                        protocol = config.protocol,
-                        "webrtc: session ending after inbound silence timeout"
-                    );
-                    EndReason::Idle
-                };
-                turn_and_send(&socket, &mut media, handler, Trigger::Ending).await;
-                flush(&socket, &mut media).await;
-                return reason;
-            }
-            Step::Ended(reason) => {
-                turn_and_send(&socket, &mut media, handler, Trigger::Ending).await;
-                flush(&socket, &mut media).await;
-                return reason;
-            }
-        }
+) {
+    for (peer, bytes) in handler.on_turn(media) {
+        let _ = socket.send_to(&bytes, peer).await;
     }
+    flush(socket, media).await;
 }
 
+/// Runs the transport's `on_deadline`, flushes, and classifies the result.
 async fn fire_timer<S: DatagramIo + ?Sized, H: SessionHandler>(
     socket: &Arc<S>,
-    media: &mut Option<MediaTransport>,
+    media: &mut MediaTransport,
     handler: &mut H,
     protocol: &'static str,
-    clock: &Arc<dyn SessionClock>,
-    observer: &dyn SessionObserver,
 ) -> Step {
-    let now = media
-        .as_ref()
-        .expect("driver holds the transport")
-        .stamp_of(clock.now());
-    let events = media
-        .as_mut()
-        .expect("driver holds the transport")
-        .on_deadline(now);
-    observer.timer_fired();
-    turn_and_send(socket, media, handler, Trigger::Timer).await;
+    let events = media.on_deadline(media.stamp_of(now()));
+    handler.timer_fired();
     flush(socket, media).await;
     match first_timer_error(&events) {
         Some(err) => {
             tracing::warn!(protocol, error = %err, "webrtc: transport timer failed; ending session");
-            handler.on_timer_error(&err);
             Step::Ended(EndReason::TimerError(err))
         }
         None => Step::Timer,
@@ -991,11 +436,189 @@ fn first_timer_error(events: &[MediaEvent]) -> Option<String> {
     })
 }
 
-fn note_refused_ssrc(
-    observer: &dyn SessionObserver,
-    protocol: &'static str,
-    events: &[MediaEvent],
-) {
+/// Runs one session to its end: drives `media` over `socket` and calls
+/// `handler`. `cancel` resolves when the caller (route shutdown) wants the
+/// session ended. Returns the reason the session ended.
+pub async fn run_session<S, H>(
+    socket: Arc<S>,
+    mut media: MediaTransport,
+    control: Control,
+    handler: &mut H,
+    config: &SessionConfig,
+    mut cancel: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+) -> EndReason
+where
+    S: DatagramIo + ?Sized + Send + Sync,
+    H: SessionHandler,
+{
+    let mut buf = vec![0u8; config.max_datagram];
+    let mut last_input = now();
+    let mut establish_by = Some(last_input + config.establish_timeout);
+    let mut established = false;
+    let mut last_fire: Option<stage::Instant> = None;
+    let mut event: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = None;
+    loop {
+        // Resource control first: a `DELETE` ends the session before any
+        // further datagram is read; trickled candidates reach the transport
+        // before its next deadline is computed.
+        if control.terminated() {
+            tracing::info!(
+                protocol = config.protocol,
+                "webrtc: session ended by DELETE"
+            );
+            return EndReason::Deleted;
+        }
+        let ops = control.take_ops();
+        let ops_now = media.stamp_of(now());
+        apply_ice_ops(&mut media, ops, ops_now, handler);
+
+        let idle_deadline = match establish_by {
+            Some(by) => by.min(last_input + config.idle_timeout),
+            None => last_input + config.idle_timeout,
+        };
+        let by_establish = establish_by.is_some_and(|by| by <= last_input + config.idle_timeout);
+        let deadline = media.next_deadline();
+        let now_stamp = media.stamp_of(now());
+        let step = if media.timer_due(deadline, last_fire, now_stamp) {
+            // An already-overdue deadline is serviced BEFORE reading another
+            // datagram: a flood cannot postpone the timer (#1150).
+            last_fire = Some(now_stamp);
+            fire_timer(&socket, &mut media, handler, config.protocol).await
+        } else {
+            let idle_at = now() + idle_deadline.saturating_duration_since(now());
+            let timer_at = media
+                .timer_fire_at(deadline, last_fire)
+                .map(|at| now() + at.saturating_duration_since(now()));
+            let wake_at = if established {
+                handler.wake(now())
+            } else {
+                None
+            };
+            if established && event.is_none() {
+                event = handler.wait_event();
+            }
+            tokio::select! {
+                received = socket.recv_from(&mut buf) => match received {
+                    Ok((n, peer)) => {
+                        let at = media.stamp_of(now());
+                        match media.handle_datagram(peer, &buf[..n], at) {
+                            Ok(events) => {
+                                let handshake_done = events.iter().any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));
+                                let closed = events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed));
+                                note_refused_ssrc(config.protocol, &events);
+                                if handshake_done {
+                                    handler.on_handshake_complete();
+                                }
+                                handler.on_events(&events);
+                                flush(&socket, &mut media).await;
+                                if handler.is_live() {
+                                    last_input = now();
+                                }
+                                if closed {
+                                    tracing::info!(protocol = config.protocol, "webrtc: session ended by the peer (DTLS close_notify)");
+                                    return EndReason::PeerClosed;
+                                }
+                                let fed = events.iter().any(|e| matches!(e, MediaEvent::Rtp(_)));
+                                Step::Datagram { handshake_done, fed }
+                            }
+                            Err(e) => match unsupported_curve(&e) {
+                                Some(curve) => {
+                                    tracing::warn!(protocol = config.protocol, curve = %curve, "webrtc: peer DTLS certificate key curve is not supported; ending session");
+                                    Step::Ended(EndReason::UnsupportedCertificateCurve { curve })
+                                }
+                                // A per-datagram failure is not session-fatal: an
+                                // unauthenticated stray is logged and skipped; the
+                                // establish bound reaps a session that never handshakes.
+                                None => {
+                                    tracing::debug!(protocol = config.protocol, error = %e, %peer, "webrtc: datagram rejected, skipping");
+                                    flush(&socket, &mut media).await;
+                                    Step::Datagram { handshake_done: false, fed: false }
+                                }
+                            },
+                        }
+                    }
+                    // A socket-level read error is fatal.
+                    Err(e) => Step::Ended(EndReason::TransportError(e.to_string())),
+                },
+                () = sleep_until(Some(idle_at)) => {
+                    let _ = media.on_deadline(media.stamp_of(now()));
+                    flush(&socket, &mut media).await;
+                    Step::Idle { establish: by_establish }
+                }
+                () = sleep_until(timer_at) => {
+                    last_fire = Some(media.stamp_of(now()));
+                    fire_timer(&socket, &mut media, handler, config.protocol).await
+                }
+                () = control.notified() => Step::Control,
+                () = sleep_until(wake_at) => Step::Wake,
+                () = poll_event(&mut event), if event.is_some() => Step::Wake,
+                () = poll_cancel(&mut cancel), if cancel.is_some() => Step::Ended(EndReason::Cancelled),
+            }
+        };
+        match step {
+            Step::Datagram {
+                handshake_done,
+                fed,
+            } => {
+                if handshake_done {
+                    established = true;
+                    establish_by = None;
+                }
+                if config.turn_every_step || fed {
+                    turn(&socket, &mut media, handler).await;
+                }
+            }
+            Step::Timer | Step::Control | Step::Wake => {
+                turn(&socket, &mut media, handler).await;
+            }
+            Step::Idle { establish } => {
+                return end_idle(establish, config.protocol);
+            }
+            Step::Ended(reason) => return reason,
+        }
+    }
+}
+
+fn end_idle(establish: bool, protocol: &'static str) -> EndReason {
+    if establish {
+        tracing::info!(
+            protocol,
+            "webrtc: session ended: no DTLS handshake within the establish timeout"
+        );
+        EndReason::EstablishTimeout
+    } else {
+        tracing::info!(
+            protocol,
+            "webrtc: session ending after inbound silence timeout"
+        );
+        EndReason::Idle
+    }
+}
+
+async fn poll_event(event: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
+    if let Some(future) = event.as_mut() {
+        future.await;
+    }
+    *event = None;
+}
+
+async fn poll_cancel(cancel: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
+    if let Some(future) = cancel.as_mut() {
+        future.await;
+    }
+    *cancel = None;
+}
+
+fn unsupported_curve(err: &crate::Error) -> Option<String> {
+    match err {
+        crate::Error::Media(crate::error::MediaError::UnsupportedCertificateCurve { curve }) => {
+            Some(curve.clone())
+        }
+        _ => None,
+    }
+}
+
+fn note_refused_ssrc(protocol: &'static str, events: &[MediaEvent]) {
     for event in events {
         if let MediaEvent::SsrcRefused { ssrc } = event {
             tracing::warn!(
@@ -1003,24 +626,164 @@ fn note_refused_ssrc(
                 ssrc,
                 "webrtc: the peer uses more SSRCs than a session holds; packets of one without a place are dropped"
             );
-            observer.refused_ssrc(protocol, *ssrc);
         }
     }
 }
 
-fn note_unsupported_certificate_curve(
-    observer: &dyn SessionObserver,
-    protocol: &'static str,
-    err: &crate::Error,
-) -> bool {
-    let crate::Error::Media(MediaError::UnsupportedCertificateCurve { curve, .. }) = err else {
-        return false;
-    };
-    tracing::warn!(
-        protocol,
-        curve = %curve,
-        "webrtc: peer DTLS certificate key curve is not supported; ending session"
-    );
-    observer.unsupported_curve(protocol, curve);
-    true
+#[cfg(all(test, feature = "tokio"))]
+mod tests {
+    use super::*;
+
+    const PROMPT: Duration = Duration::from_secs(1);
+
+    /// A command queued before the session task waits is never lost: the
+    /// wake is a stored permit (`notify_one`), not a broadcast to waiters
+    /// that are not registered yet.
+    #[tokio::test]
+    async fn a_command_queued_before_the_waiter_wakes_it() {
+        let (tx, control) = control_channel(8);
+        assert!(tx.terminate());
+        tokio::time::timeout(PROMPT, control.notified())
+            .await
+            .expect("a DELETE queued before the waiter wakes it");
+        assert!(control.terminated());
+
+        let (tx, control) = control_channel(8);
+        assert!(tx.candidates(vec!["a".into()]));
+        tokio::time::timeout(PROMPT, control.notified())
+            .await
+            .expect("candidates queued before the waiter wake it");
+    }
+
+    /// An already-overdue deadline is READY at once (it is sampled before
+    /// the `select!`, so it may already be past); `pending()` would delay a
+    /// transport timer until the read timeout.
+    #[tokio::test]
+    async fn an_overdue_deadline_is_ready_immediately() {
+        let past = now() - Duration::from_secs(1);
+        tokio::time::timeout(PROMPT, sleep_until(Some(past)))
+            .await
+            .expect("an overdue deadline must resolve immediately, not hang");
+    }
+
+    /// K1: the sleep is absolute. A deadline 500 ms out with the previous fire
+    /// 10 s ago fires at +500 ms, not +10.5 s.
+    #[tokio::test(start_paused = true)]
+    async fn a_real_deadline_fires_on_time_regardless_of_the_last_fire() {
+        let media = idle_transport();
+        let start = tokio::time::Instant::now();
+        let last_fire = Some(media.stamp_of(now() - Duration::from_secs(10)));
+        let at = media
+            .timer_fire_at(Some(now() + Duration::from_millis(500)), last_fire)
+            .expect("a deadline");
+        sleep_until(Some(at)).await;
+        assert_eq!(start.elapsed(), Duration::from_millis(500));
+    }
+
+    /// K1: the sleep is rebuilt every loop iteration (once per inbound
+    /// datagram); a datagram every 10 ms must not delay a timer due at +500 ms.
+    #[tokio::test(start_paused = true)]
+    async fn steady_inbound_datagrams_do_not_starve_the_transport_timer() {
+        let media = idle_transport();
+        let start = tokio::time::Instant::now();
+        let last_fire = Some(media.stamp_of(now() - Duration::from_secs(10)));
+        let at = media.timer_fire_at(Some(now() + Duration::from_millis(500)), last_fire);
+        let mut datagrams = tokio::time::interval(Duration::from_millis(10));
+        datagrams.tick().await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    _ = datagrams.tick() => {}
+                    () = sleep_until(at) => break,
+                }
+                assert!(start.elapsed() < Duration::from_secs(2), "timer starved");
+            }
+        })
+        .await
+        .expect("the timer must not be starved");
+        assert_eq!(start.elapsed(), Duration::from_millis(500));
+    }
+
+    /// An overdue deadline is floored to `last_fire + the transport's floor`.
+    #[tokio::test(start_paused = true)]
+    async fn an_overdue_deadline_is_floored_from_the_last_fire() {
+        let media = idle_transport();
+        let at = now();
+        let fired_at = stage::Instant::from_instant(at, at - Duration::from_secs(1));
+        let fire_at = media
+            .timer_fire_at(Some(at), Some(fired_at))
+            .expect("a deadline");
+        assert_eq!(fire_at, media.now_at(fired_at) + media.timer_floor());
+        let start = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), sleep_until(Some(fire_at)))
+            .await
+            .expect("the floored timer must fire");
+        assert!(start.elapsed() >= media.timer_floor());
+    }
+
+    /// Finding N3: a stuck deadline (one that keeps returning an instant at or
+    /// before now) can never drive `on_deadline` faster than the transport's
+    /// `timer_floor`: each wait advances the clock by at least the floor.
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_deadline_can_not_spin_faster_than_the_timer_floor() {
+        let media = idle_transport();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            for _ in 0..128 {
+                let before = tokio::time::Instant::now();
+                let at = media.timer_fire_at(Some(now()), Some(media.stamp_of(now())));
+                sleep_until(at).await;
+                assert!(
+                    before.elapsed() >= media.timer_floor(),
+                    "an overdue deadline must still be floored to the timer floor"
+                );
+            }
+        })
+        .await
+        .expect("the timer floor must advance every wait");
+    }
+
+    fn idle_transport() -> MediaTransport {
+        MediaTransport::new(
+            crate::media::MediaTransportConfig::new(
+                "127.0.0.1:0".parse().unwrap(),
+                "driveruf".into(),
+                "driver-ice-password-0000".into(),
+                "peerufra".into(),
+                "peer-ice-password-00000".into(),
+                crate::media::SetupRole::Passive,
+                "sha-256 00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:\
+                 00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff"
+                    .into(),
+            ),
+            stage::Instant::ZERO,
+            crate::media::MediaTransportBounds::for_profile(
+                broadcast_core::Profile::Headend,
+                now(),
+            )
+            .with_timer_floor(Duration::from_millis(1)),
+        )
+        .expect("a transport")
+    }
+
+    /// Finding N3: a `MediaEvent::TimerError` is surfaced (not silently
+    /// dropped) and maps to an end-of-session reason.
+    #[test]
+    fn a_timer_error_event_is_surfaced() {
+        assert_eq!(
+            first_timer_error(&[MediaEvent::TimerError(crate::error::MediaError::Other(
+                "boom".into()
+            ))])
+            .as_deref(),
+            Some("boom"),
+            "the error is surfaced"
+        );
+        assert_eq!(
+            first_timer_error(&[
+                MediaEvent::DtlsHandshakeComplete,
+                MediaEvent::IceStateChanged(crate::media::IceConnectionState::Connected),
+            ]),
+            None,
+            "a non-error event must not be mistaken for a timer failure"
+        );
+    }
 }

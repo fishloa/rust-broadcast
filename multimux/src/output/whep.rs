@@ -89,7 +89,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_auth::Verifier;
 use broadcast_core::Parse;
@@ -1179,14 +1179,14 @@ impl webrtc_runtime::session_driver::DatagramIo for InboundQueue {
 
 /// The WHEP protocol's side of one viewer session, as the shared driver
 /// calls it: the viewer's samples from the route's `Trunk` go out as this
-/// viewer's own stamped SRTP stream.
+/// viewer's own stamped SRTP stream; the route's counters and the shared
+/// socket's ufrag registration follow what the transport accepted.
 struct WhepHandler {
     viewer: WhepSession,
     spec: TrackSpec,
     packets: Arc<PacketCache>,
     trunk: Arc<Trunk>,
     cursor: media_plane::trunk::SampleCursor,
-    sample_wake: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>,
     /// A viewer that joins mid-stream starts on a keyframe: pictures before
     /// the first keyframe it receives are not sent to it.
     started: bool,
@@ -1194,27 +1194,28 @@ struct WhepHandler {
     /// The last datagram proved the viewer alive: decrypted RTP or RTCP, or
     /// the handshake completion (WHEP's liveness rule).
     live: bool,
-    outbox: Vec<(SocketAddr, Vec<u8>)>,
+    ice: Arc<IceCounters>,
+    attachment: Arc<Attachment>,
 }
 
 impl WhepHandler {
-    /// Packetises, stamps, encrypts and queues `sample` for `peer`; returns
-    /// whether the sample was a keyframe.
+    /// Packetises, stamps, encrypts and returns `sample`'s SRTP packets for
+    /// `peer`; returns whether the sample was a keyframe.
     fn send_sample(
         &mut self,
         media: &mut MediaTransport,
         peer: SocketAddr,
         sample: &Sample,
-    ) -> bool {
+    ) -> (Vec<(SocketAddr, Vec<u8>)>, bool) {
         let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
-            return false;
+            return (Vec::new(), false);
         };
         let timestamp = WhepSession::timestamp_at(dts.max(0) as u64, self.spec.timescale);
         let packets = match self.packets.packets(&self.spec, sample, dts) {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(error = %e, "whep: packetise_video failed; dropping sample");
-                return false;
+                return (Vec::new(), false);
             }
         };
         let mut out = Vec::new();
@@ -1237,91 +1238,79 @@ impl WhepHandler {
                 }
             };
             match media.encrypt_rtp(&wire) {
-                Ok(protected) => out.push(protected),
+                Ok(protected) => out.push((peer, protected)),
                 Err(e) => tracing::warn!(error = %e, "whep: encrypt_rtp failed"),
             }
         }
-        for protected in out {
-            self.outbox.push((peer, protected));
-        }
-        sample.flags.is_sync
+        let keyframe = sample.flags.is_sync;
+        (out, keyframe)
     }
 }
 
 impl webrtc_runtime::session_driver::SessionHandler for WhepHandler {
-    fn is_established(&self) -> bool {
-        self.handshake_done
-    }
-
     fn on_handshake_complete(&mut self) {
         self.handshake_done = true;
         self.live = true;
     }
 
-    fn on_events(
-        &mut self,
-        rtp: &[Vec<u8>],
-        _unserialisable: u64,
-        rtcp: &[rtp_packet::rtcp::CompoundPacket],
-    ) {
+    fn on_events(&mut self, events: &[webrtc_runtime::media::MediaEvent]) {
         // A viewer's media is never fed back to the route: its RTP is the
         // viewer's audio/video uplink, unused here. A decrypted RTP or RTCP
         // packet proves the viewer is still there.
-        self.live = !rtp.is_empty() || !rtcp.is_empty();
+        self.live = events
+            .iter()
+            .any(webrtc_runtime::whep::viewer::is_liveness_event);
     }
 
     fn is_live(&self) -> bool {
         self.live
     }
 
-    fn wake(&mut self) -> Option<Instant> {
-        None
-    }
-
-    fn on_time(&mut self, _now: Instant) {}
-
     fn wait_event(
         &mut self,
     ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> {
-        let wake = self.trunk.data_listener();
-        self.sample_wake = Some(Box::pin(wake));
-        self.sample_wake.take()
+        if self.handshake_done {
+            Some(Box::pin(self.trunk.data_listener()))
+        } else {
+            None
+        }
     }
 
-    fn on_turn(
-        &mut self,
-        media: &mut Option<MediaTransport>,
-        trigger: webrtc_runtime::session_driver::Trigger,
-    ) {
-        if let Some(transport) = media.as_mut()
-            && let Some(peer) = transport.selected_remote_addr()
-        {
-            while let Some(item) = self.cursor.poll() {
-                match item {
-                    SampleCursorItem::Timed { track_id, sample }
-                    | SampleCursorItem::Sparse { track_id, sample }
-                        if track_id == self.spec.track_id =>
-                    {
-                        if !self.started && !sample.flags.is_sync {
-                            continue;
-                        }
-                        self.started |= self.send_sample(transport, peer, &sample);
+    fn on_turn(&mut self, media: &mut MediaTransport) -> Vec<(SocketAddr, Vec<u8>)> {
+        let mut out = Vec::new();
+        let Some(peer) = media.selected_remote_addr() else {
+            return out;
+        };
+        while let Some(item) = self.cursor.poll() {
+            match item {
+                SampleCursorItem::Timed { track_id, sample }
+                | SampleCursorItem::Sparse { track_id, sample }
+                    if track_id == self.spec.track_id =>
+                {
+                    if !self.started && !sample.flags.is_sync {
+                        continue;
                     }
-                    SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
-                        self.started = false;
-                    }
-                    _ => {}
+                    let (packets, keyframe) = self.send_sample(media, peer, &sample);
+                    out.extend(packets);
+                    self.started |= keyframe;
                 }
+                SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
+                    self.started = false;
+                }
+                _ => {}
             }
         }
-        let _ = trigger;
+        out
     }
 
-    fn drain_outbox(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
-        std::mem::take(&mut self.outbox)
+    fn candidates_applied(&mut self, count: u64) {
+        self.ice.candidates.fetch_add(count, Ordering::Relaxed);
     }
 
-    fn on_timer_error(&mut self, _error: &str) {}
+    fn restart_applied(&mut self, ufrag: &str, pwd: &str) {
+        self.ice.restarts.fetch_add(1, Ordering::Relaxed);
+        self.attachment.register_ufrag(ufrag, pwd);
+    }
 }
 
 async fn run_whep_session(
@@ -1376,74 +1365,41 @@ async fn run_whep_session_with_silence_timeout(
         packets,
         trunk: Arc::clone(&trunk),
         cursor: trunk.subscribe(),
-        sample_wake: None,
         started: false,
         handshake_done: false,
         live: false,
-        outbox: Vec::new(),
+        ice: Arc::clone(&ice),
+        attachment: Arc::new(attachment),
     };
-    let attachment = Arc::new(attachment);
-    let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
-        Arc::new(webrtc_runtime::session_driver::SystemClock::new());
     let config = webrtc_runtime::session_driver::SessionConfig::for_protocol(
         "whep",
         crate::source::MAX_UDP_DATAGRAM,
         establish_timeout,
         silence_timeout,
-        webrtc_runtime::session_driver::LivenessRule::Handler,
     );
     let queue = Arc::new(InboundQueue {
         rx: tokio::sync::Mutex::new(inbound),
         socket: Arc::clone(&socket),
     });
-    let counters = RouteObserver {
-        ice: Arc::clone(&ice),
-        cancel: cancel.clone(),
-        attachment: Arc::clone(&attachment),
+    let cancel_future = {
+        let cancel = cancel.clone();
+        Some(Box::pin(async move { cancel.cancelled().await })
+            as std::pin::Pin<
+                Box<dyn std::future::Future<Output = ()> + Send>,
+            >)
     };
-    struct RouteObserver {
-        ice: Arc<IceCounters>,
-        cancel: CancellationToken,
-        attachment: Arc<Attachment>,
-    }
-    impl webrtc_runtime::session_driver::SessionObserver for RouteObserver {
-        fn timer_fired(&self) {}
-        fn trickled(&self, count: u64) {
-            self.ice.candidates.fetch_add(count, Ordering::Relaxed);
-        }
-        fn restarted(&self, count: u64) {
-            self.ice.restarts.fetch_add(count, Ordering::Relaxed);
-        }
-        fn restart_credentials(&self, ufrag: &str, pwd: &str) {
-            self.attachment.register_ufrag(ufrag, pwd);
-        }
-        fn rtp_read(&self, _count: u64) {}
-        fn unsupported_curve(&self, protocol: &'static str, curve: &str) {
-            crate::webrtc_session::count_unsupported_certificate_curve(protocol, curve);
-        }
-        fn max_ssrcs(&self) -> usize {
-            crate::webrtc_session::MAX_SSRCS
-        }
-        fn cancelled(&self) -> bool {
-            self.cancel.is_cancelled()
-        }
-        fn cancelled_future(
-            &self,
-        ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> {
-            let cancel = self.cancel.clone();
-            Some(Box::pin(async move { cancel.cancelled().await }))
-        }
-    }
-    let _ = webrtc_runtime::session_driver::run_session(
+    let end = webrtc_runtime::session_driver::run_session(
         queue,
         media,
         control,
         &mut handler,
         &config,
-        clock,
-        &counters,
+        cancel_future,
     )
     .await;
+    if let webrtc_runtime::session_driver::EndReason::UnsupportedCertificateCurve { curve } = &end {
+        crate::webrtc_session::count_unsupported_certificate_curve("whep", curve);
+    }
     active_sessions.fetch_sub(1, Ordering::Relaxed);
 }
 

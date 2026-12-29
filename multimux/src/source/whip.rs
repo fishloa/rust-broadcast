@@ -1691,9 +1691,19 @@ enum SessionReport {
     Ended(webrtc_runtime::session_driver::EndReason),
 }
 
-/// The route's counters, observed by every session driver it runs: the
-/// route's own atomics, so the test handles read the same numbers as before.
-struct RouteCounters {
+/// The WHIP protocol's side of one session, as the shared driver calls it:
+/// decrypted RTP goes to the session's ingest, keyframe requests go out as
+/// Picture Loss Indications, the route's counters are kept, and the session
+/// task reports what the route's publisher must act on over `tx`.
+struct WhipHandler {
+    keyframes: Arc<KeyframeRequests>,
+    admitted_at: Instant,
+    tx: mpsc::Sender<(SessionId, SessionReport)>,
+    id: SessionId,
+    /// Whether the last datagram carried decrypted RTP: the read-idle clock
+    /// resets then, never on a stray or a timer wake.
+    live: bool,
+    /// The route's own atomics, so the test handles read the same numbers.
     timer_fires: Arc<AtomicU64>,
     timer_notify: Arc<Notify>,
     trickled_candidates: Arc<AtomicU64>,
@@ -1701,92 +1711,26 @@ struct RouteCounters {
     rtp_packets: Arc<AtomicU64>,
 }
 
-impl RouteCounters {
-    fn of(infra: &WhipInfra) -> Self {
-        Self {
-            timer_fires: Arc::clone(&infra.timer_fires),
-            timer_notify: Arc::clone(&infra.timer_notify),
-            trickled_candidates: Arc::clone(&infra.trickled_candidates),
-            ice_restarts: Arc::clone(&infra.ice_restarts),
-            rtp_packets: Arc::clone(&infra.rtp_packets),
-        }
-    }
-}
-
-impl webrtc_runtime::session_driver::SessionObserver for RouteCounters {
-    fn timer_fired(&self) {
-        self.timer_fires.fetch_add(1, Ordering::Relaxed);
-        self.timer_notify.notify_waiters();
-    }
-    fn trickled(&self, count: u64) {
-        self.trickled_candidates.fetch_add(count, Ordering::Relaxed);
-    }
-    fn restarted(&self, count: u64) {
-        self.ice_restarts.fetch_add(count, Ordering::Relaxed);
-    }
-    fn rtp_read(&self, count: u64) {
-        self.rtp_packets.fetch_add(count, Ordering::Relaxed);
-    }
-    fn unsupported_curve(&self, protocol: &'static str, curve: &str) {
-        crate::webrtc_session::count_unsupported_certificate_curve(protocol, curve);
-    }
-    fn max_ssrcs(&self) -> usize {
-        crate::webrtc_session::MAX_SSRCS
-    }
-}
-
-/// The WHIP protocol's side of one session, as the shared driver calls it:
-/// decrypted RTP goes to the session's ingest, keyframe requests go out as
-/// Picture Loss Indications, and the session task reports what the route's
-/// publisher must act on over `tx`.
-struct WhipHandler {
-    keyframes: Arc<KeyframeRequests>,
-    admitted_at: Instant,
-    tx: mpsc::Sender<(SessionId, SessionReport)>,
-    id: SessionId,
-    outbox: Vec<(SocketAddr, Vec<u8>)>,
-}
-
-impl WhipHandler {
-    /// Queues a PLI for each due media SSRC on the transport and puts what
-    /// the transport then wants to send on the handler's outbox.
-    fn send_keyframe_requests(
-        &self,
-        media: &mut Option<MediaTransport>,
-        outbox: &mut Vec<(SocketAddr, Vec<u8>)>,
-    ) {
-        let Some(transport) = media.as_mut() else {
-            return;
-        };
-        for media_ssrc in self.keyframes.take_due() {
-            if let Err(e) = transport.queue_rtcp(&pli_compound(media_ssrc)) {
-                tracing::debug!(error = %e, "whip: could not queue a keyframe request");
+impl webrtc_runtime::session_driver::SessionHandler for WhipHandler {
+    fn on_events(&mut self, events: &[webrtc_runtime::media::MediaEvent]) {
+        let mut wire = Vec::new();
+        let mut unserialisable = 0u64;
+        for event in events {
+            if let webrtc_runtime::media::MediaEvent::Rtp(packet) = event {
+                match packet.to_wire() {
+                    Ok(bytes) => wire.push(bytes),
+                    Err(_) => unserialisable = unserialisable.saturating_add(1),
+                }
             }
         }
-        while let Some(datagram) = transport.poll_transmit() {
-            outbox.push((datagram.peer, datagram.bytes));
-        }
-    }
-}
-
-impl webrtc_runtime::session_driver::SessionHandler for WhipHandler {
-    fn is_established(&self) -> bool {
-        true
-    }
-
-    fn on_handshake_complete(&mut self) {}
-
-    fn on_events(
-        &mut self,
-        rtp: &[Vec<u8>],
-        unserialisable: u64,
-        _rtcp: &[rtp_packet::rtcp::CompoundPacket],
-    ) {
-        if !rtp.is_empty() || unserialisable > 0 {
+        self.live = !wire.is_empty();
+        self.rtp_packets
+            .fetch_add(wire.len() as u64, Ordering::Relaxed);
+        if !wire.is_empty() || unserialisable > 0 {
             let _ = self.tx.try_send((
                 self.id,
                 SessionReport::Events {
-                    wire: rtp.to_vec(),
+                    wire,
                     unserialisable,
                 },
             ));
@@ -1794,37 +1738,40 @@ impl webrtc_runtime::session_driver::SessionHandler for WhipHandler {
     }
 
     fn is_live(&self) -> bool {
-        true
+        self.live
     }
 
-    fn wake(&mut self) -> Option<Instant> {
+    fn wake(&mut self, now: Instant) -> Option<Instant> {
+        let elapsed = now.saturating_duration_since(self.admitted_at);
+        self.keyframes.on_timer(stage::Instant::from_nanos(
+            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+        ));
         self.keyframes
             .next_deadline()
             .map(|driver| self.admitted_at + driver.since_epoch())
     }
 
-    fn on_time(&mut self, now: Instant) {
-        let elapsed = now.saturating_duration_since(self.admitted_at);
-        self.keyframes.on_timer(stage::Instant::from_nanos(
-            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
-        ));
+    fn on_turn(&mut self, media: &mut MediaTransport) -> Vec<(SocketAddr, Vec<u8>)> {
+        for media_ssrc in self.keyframes.take_due() {
+            if let Err(e) = media.queue_rtcp(&pli_compound(media_ssrc)) {
+                tracing::debug!(error = %e, "whip: could not queue a keyframe request");
+            }
+        }
+        Vec::new()
     }
 
-    fn on_turn(
-        &mut self,
-        media: &mut Option<MediaTransport>,
-        _trigger: webrtc_runtime::session_driver::Trigger,
-    ) {
-        let mut out = Vec::new();
-        self.send_keyframe_requests(media, &mut out);
-        self.outbox.extend(out);
+    fn timer_fired(&mut self) {
+        self.timer_fires.fetch_add(1, Ordering::Relaxed);
+        self.timer_notify.notify_waiters();
     }
 
-    fn drain_outbox(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
-        std::mem::take(&mut self.outbox)
+    fn candidates_applied(&mut self, count: u64) {
+        self.trickled_candidates.fetch_add(count, Ordering::Relaxed);
     }
 
-    fn on_timer_error(&mut self, _error: &str) {}
+    fn restart_applied(&mut self, _ufrag: &str, _pwd: &str) {
+        self.ice_restarts.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Reports one session may have queued for the route's publisher before its
@@ -1837,7 +1784,11 @@ const OUTCOMES_PER_SESSION: usize = 4;
 struct WhipSessionSetup {
     keyframes: Arc<KeyframeRequests>,
     admitted_at: Instant,
-    counters: RouteCounters,
+    timer_fires: Arc<AtomicU64>,
+    timer_notify: Arc<Notify>,
+    trickled_candidates: Arc<AtomicU64>,
+    ice_restarts: Arc<AtomicU64>,
+    rtp_packets: Arc<AtomicU64>,
     establish_timeout: Duration,
     read_timeout: Duration,
     tx: mpsc::Sender<(SessionId, SessionReport)>,
@@ -1855,21 +1806,23 @@ async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
     control: webrtc_runtime::session_driver::Control,
     setup: WhipSessionSetup,
 ) {
-    let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
-        Arc::new(webrtc_runtime::session_driver::SystemClock::new());
     let mut handler = WhipHandler {
         keyframes: setup.keyframes,
         admitted_at: setup.admitted_at,
         tx: setup.tx.clone(),
         id,
-        outbox: Vec::new(),
+        live: false,
+        timer_fires: setup.timer_fires,
+        timer_notify: setup.timer_notify,
+        trickled_candidates: setup.trickled_candidates,
+        ice_restarts: setup.ice_restarts,
+        rtp_packets: setup.rtp_packets,
     };
     let config = webrtc_runtime::session_driver::SessionConfig::for_protocol(
         "whip",
         crate::source::MAX_UDP_DATAGRAM,
         setup.establish_timeout,
         setup.read_timeout,
-        webrtc_runtime::session_driver::LivenessRule::Rtp,
     )
     .with_turn_on_feed_only();
     let end = webrtc_runtime::session_driver::run_session(
@@ -1878,8 +1831,7 @@ async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
         control,
         &mut handler,
         &config,
-        clock,
-        &setup.counters,
+        None,
     )
     .await;
     let _ = setup.tx.send((id, SessionReport::Ended(end))).await;
@@ -2006,6 +1958,13 @@ pub(crate) async fn run_whip_with_clock(
                                     "whip: transport timer error; ending session"
                                 );
                             }
+                            webrtc_runtime::session_driver::EndReason::UnsupportedCertificateCurve {
+                                curve,
+                            } => {
+                                crate::webrtc_session::count_unsupported_certificate_curve(
+                                    "whip", curve,
+                                );
+                            }
                             _ => {}
                         }
                         admitted.finish(id);
@@ -2075,7 +2034,11 @@ pub(crate) async fn run_whip_with_clock(
                     WhipSessionSetup {
                         keyframes,
                         admitted_at,
-                        counters: RouteCounters::of(&infra),
+                        timer_fires: Arc::clone(&infra.timer_fires),
+                        timer_notify: Arc::clone(&infra.timer_notify),
+                        trickled_candidates: Arc::clone(&infra.trickled_candidates),
+                        ice_restarts: Arc::clone(&infra.ice_restarts),
+                        rtp_packets: Arc::clone(&infra.rtp_packets),
                         establish_timeout: route.signalling.establish_timeout,
                         read_timeout,
                         tx: outcomes_tx.clone(),

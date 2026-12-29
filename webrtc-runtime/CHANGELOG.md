@@ -5,7 +5,8 @@ All notable changes to this crate will be documented in this file.
 ## [Unreleased]
 ### Added
 
-- `session_driver` (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket — resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle/silence bounds, and the session ends (DTLS close from the peer, refused certificate curve, fatal timer, refused datagram before or after the handshake, cancellation), reported to a caller's `SessionHandler` and `SessionObserver`. WHIP ingest and WHEP egress both run it; `DatagramIo` is the socket seam (a datagram flood in tests).
+- `session_driver` (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket — resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle/silence bounds, and the session ends (DTLS close from the peer, refused certificate curve, fatal timer, a stray datagram skipped before and after the handshake, cancellation by one future). The protocol is a `SessionHandler` (one trait, default no-op methods); `DatagramIo` is the socket seam (a datagram flood in tests). WHIP ingest and WHEP egress both run it.
+- `session_driver::EndReason::UnsupportedCertificateCurve` (the curve's name) and `plan_restart`.
 - `offer::ParsedOffer` now carries `ssrcs`, `clock_rate` and `pli_negotiated` (read from `a=ssrc`, `a=rtpmap` and `a=rtcp-fb`, reusing `sdp::offer_allows_pli`).
 - `whip::content_type_is` (and `whep::`): the runtime's `Content-Type` essence check, public for the hosts that gate `PATCH`.
 
