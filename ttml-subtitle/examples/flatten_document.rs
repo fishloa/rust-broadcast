@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .and_then(|body| body.divs.first())
         .and_then(|div| div.paragraphs.first())
-        .and_then(|p| p.begin.as_deref())
+        .and_then(|p| p.timing.begin.as_deref())
         .ok_or("no timed paragraph")?;
     let begin: TimeExpression = parse_time_expression(first_begin, &ctx)?;
     println!(

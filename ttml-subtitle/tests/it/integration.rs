@@ -126,9 +126,9 @@ fn biting_round_trip(fixture_name: &str) {
     if let Some(ref mut body) = doc.tt.body {
         for div in &mut body.divs {
             for p in &mut div.paragraphs {
-                if p.begin.is_some() {
+                if p.timing.begin.is_some() {
                     // Change begin time
-                    p.begin = Some("99s".to_string());
+                    p.timing.begin = Some("99s".to_string());
                     mutated = true;
                     break;
                 }
@@ -422,10 +422,10 @@ fn time_expression_exhaustive_fixture_form() {
     if let Some(ref body) = doc.tt.body {
         for div in &body.divs {
             for p in &div.paragraphs {
-                if let Some(ref b) = p.begin {
+                if let Some(ref b) = p.timing.begin {
                     expressions.push(b.clone());
                 }
-                if let Some(ref e) = p.end {
+                if let Some(ref e) = p.timing.end {
                     expressions.push(e.clone());
                 }
             }
@@ -1040,7 +1040,10 @@ fn round_trip_image_elements_imsc() {
         .find(|i| i.src.as_deref() == Some("image001-img.png"))
         .expect("image src");
     assert_eq!(img.type_.as_deref(), Some("image/png"));
-    assert!(img.tts_extent.is_some(), "tts:extent preserved");
+    assert!(
+        img.style_attributes.tts_extent.is_some(),
+        "tts:extent preserved"
+    );
     // Round-trip keeps the image intact.
     let out = doc.to_xml().expect("render");
     assert_eq!(canonical_dump(&xml), canonical_dump(&out));

@@ -6,9 +6,48 @@ use broadcast_common::xml_reader::{PrefixBinding, ScopedAttribute};
 
 // Removed: resolve_ns unused, has_itts unused
 
-/// Get the prefixed name for an attribute value lookup in the document context.
-pub(super) fn attribute_value<'a>(node: &'a StartTag, ns: &str, local: &str) -> Option<&'a str> {
-    node.attribute_in(Some(ns), local)
+/// The value of the attribute `ns:local` on `node`, owned.
+fn ns_attr(node: &StartTag, ns: &str, local: &str) -> Option<String> {
+    node.attribute_in(Some(ns), local).map(String::from)
+}
+
+/// The value of the unprefixed attribute `name` on `node`, owned.
+fn attr(node: &StartTag, name: &str) -> Option<String> {
+    node.attribute(name).map(String::from)
+}
+
+fn parse_core(node: &StartTag) -> CoreAttributes {
+    CoreAttributes {
+        xml_id: ns_attr(node, NS_XML, "id"),
+        xml_lang: ns_attr(node, NS_XML, "lang"),
+        xml_space: parse_xml_space(node.attribute_in(Some(NS_XML), "space")),
+        xml_base: ns_attr(node, NS_XML, "base"),
+    }
+}
+
+fn parse_timing(node: &StartTag) -> TimingAttributes {
+    TimingAttributes {
+        begin: attr(node, "begin"),
+        dur: attr(node, "dur"),
+        end: attr(node, "end"),
+        time_container: attr(node, "timeContainer"),
+    }
+}
+
+fn parse_binding(node: &StartTag) -> BindingAttributes {
+    BindingAttributes {
+        region: attr(node, "region"),
+        style: attr(node, "style"),
+        animate: attr(node, "animate"),
+        condition: attr(node, "condition"),
+    }
+}
+
+fn parse_ttm(node: &StartTag) -> TtmAttributes {
+    TtmAttributes {
+        role: ns_attr(node, NS_TTM, "role"),
+        role_source: ns_attr(node, NS_TTM, "roleSource"),
+    }
 }
 
 /// Namespaces whose attributes the crate models explicitly: an attribute in
@@ -313,61 +352,33 @@ fn parse_tt_element(p: &mut Pull<'_>, node: &StartTag) -> Result<TtElement> {
     }
 
     Ok(TtElement {
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        ttp_time_base: attribute_value(node, NS_TTP, "timeBase").map(|s| s.to_string()),
-        ttp_frame_rate: attribute_value(node, NS_TTP, "frameRate").map(|s| s.to_string()),
-        ttp_frame_rate_multiplier: attribute_value(node, NS_TTP, "frameRateMultiplier")
-            .map(|s| s.to_string()),
-        ttp_tick_rate: attribute_value(node, NS_TTP, "tickRate").map(|s| s.to_string()),
-        ttp_sub_frame_rate: attribute_value(node, NS_TTP, "subFrameRate").map(|s| s.to_string()),
-        ttp_drop_mode: attribute_value(node, NS_TTP, "dropMode").map(|s| s.to_string()),
-        ttp_marker_mode: attribute_value(node, NS_TTP, "markerMode").map(|s| s.to_string()),
-        ttp_clock_mode: attribute_value(node, NS_TTP, "clockMode").map(|s| s.to_string()),
-        ttp_cell_resolution: attribute_value(node, NS_TTP, "cellResolution").map(|s| s.to_string()),
-        ttp_pixel_aspect_ratio: attribute_value(node, NS_TTP, "pixelAspectRatio")
-            .map(|s| s.to_string()),
-        ttp_display_aspect_ratio: attribute_value(node, NS_TTP, "displayAspectRatio")
-            .map(|s| s.to_string()),
-        ttp_profile: attribute_value(node, NS_TTP, "profile").map(|s| s.to_string()),
-        ttp_content_profiles: attribute_value(node, NS_TTP, "contentProfiles")
-            .map(|s| s.to_string()),
-        ttp_content_profile_combination: attribute_value(node, NS_TTP, "contentProfileCombination")
-            .map(|s| s.to_string()),
-        ttp_processor_profiles: attribute_value(node, NS_TTP, "processorProfiles")
-            .map(|s| s.to_string()),
-        ttp_processor_profile_combination: attribute_value(
-            node,
-            NS_TTP,
-            "processorProfileCombination",
-        )
-        .map(|s| s.to_string()),
-        ttp_infer_processor_profile_method: attribute_value(
-            node,
-            NS_TTP,
-            "inferProcessorProfileMethod",
-        )
-        .map(|s| s.to_string()),
-        ttp_infer_processor_profile_source: attribute_value(
-            node,
-            NS_TTP,
-            "inferProcessorProfileSource",
-        )
-        .map(|s| s.to_string()),
-        ttp_permit_feature_narrowing: attribute_value(node, NS_TTP, "permitFeatureNarrowing")
-            .map(|s| s.to_string()),
-        ttp_permit_feature_widening: attribute_value(node, NS_TTP, "permitFeatureWidening")
-            .map(|s| s.to_string()),
-        ttp_validation: attribute_value(node, NS_TTP, "validation").map(|s| s.to_string()),
-        ttp_validation_action: attribute_value(node, NS_TTP, "validationAction")
-            .map(|s| s.to_string()),
-        tts_extent: attribute_value(node, NS_TTS, "extent").map(|s| s.to_string()),
-        ittp_active_area: attribute_value(node, NS_ITTP, "activeArea").map(|s| s.to_string()),
-        ittp_aspect_ratio: attribute_value(node, NS_ITTP, "aspectRatio").map(|s| s.to_string()),
-        ittp_progressively_decodable: attribute_value(node, NS_ITTP, "progressivelyDecodable")
-            .map(|s| s.to_string()),
+        core: parse_core(node),
+        ttp_time_base: ns_attr(node, NS_TTP, "timeBase"),
+        ttp_frame_rate: ns_attr(node, NS_TTP, "frameRate"),
+        ttp_frame_rate_multiplier: ns_attr(node, NS_TTP, "frameRateMultiplier"),
+        ttp_tick_rate: ns_attr(node, NS_TTP, "tickRate"),
+        ttp_sub_frame_rate: ns_attr(node, NS_TTP, "subFrameRate"),
+        ttp_drop_mode: ns_attr(node, NS_TTP, "dropMode"),
+        ttp_marker_mode: ns_attr(node, NS_TTP, "markerMode"),
+        ttp_clock_mode: ns_attr(node, NS_TTP, "clockMode"),
+        ttp_cell_resolution: ns_attr(node, NS_TTP, "cellResolution"),
+        ttp_pixel_aspect_ratio: ns_attr(node, NS_TTP, "pixelAspectRatio"),
+        ttp_display_aspect_ratio: ns_attr(node, NS_TTP, "displayAspectRatio"),
+        ttp_profile: ns_attr(node, NS_TTP, "profile"),
+        ttp_content_profiles: ns_attr(node, NS_TTP, "contentProfiles"),
+        ttp_content_profile_combination: ns_attr(node, NS_TTP, "contentProfileCombination"),
+        ttp_processor_profiles: ns_attr(node, NS_TTP, "processorProfiles"),
+        ttp_processor_profile_combination: ns_attr(node, NS_TTP, "processorProfileCombination"),
+        ttp_infer_processor_profile_method: ns_attr(node, NS_TTP, "inferProcessorProfileMethod"),
+        ttp_infer_processor_profile_source: ns_attr(node, NS_TTP, "inferProcessorProfileSource"),
+        ttp_permit_feature_narrowing: ns_attr(node, NS_TTP, "permitFeatureNarrowing"),
+        ttp_permit_feature_widening: ns_attr(node, NS_TTP, "permitFeatureWidening"),
+        ttp_validation: ns_attr(node, NS_TTP, "validation"),
+        ttp_validation_action: ns_attr(node, NS_TTP, "validationAction"),
+        tts_extent: ns_attr(node, NS_TTS, "extent"),
+        ittp_active_area: ns_attr(node, NS_ITTP, "activeArea"),
+        ittp_aspect_ratio: ns_attr(node, NS_ITTP, "aspectRatio"),
+        ittp_progressively_decodable: ns_attr(node, NS_ITTP, "progressivelyDecodable"),
         foreign_attributes: foreign_attributes(node),
         head,
         body,
@@ -439,10 +450,7 @@ fn parse_head_element(p: &mut Pull<'_>, node: &StartTag) -> Result<HeadElement> 
     }
 
     Ok(HeadElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        core: parse_core(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         styling,
@@ -500,22 +508,11 @@ fn parse_body_element(p: &mut Pull<'_>, node: &StartTag) -> Result<BodyElement> 
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(BodyElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        region: node.attribute("region").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        timing: parse_timing(node),
+        binding: parse_binding(node),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         divs,
         metadata,
@@ -561,24 +558,12 @@ fn parse_div_element(p: &mut Pull<'_>, node: &StartTag) -> Result<DivElement> {
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(DivElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        region: node.attribute("region").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        style_attributes: style_attrs,
-        smpte_background_image: attribute_value(node, NS_SMPTE, "backgroundImage")
-            .map(|s| s.to_string()),
+        core: parse_core(node),
+        timing: parse_timing(node),
+        binding: parse_binding(node),
+        style_attributes: parse_style_attributes(node),
+        smpte_background_image: ns_attr(node, NS_SMPTE, "backgroundImage"),
         foreign_attributes: foreign_attributes(node),
         paragraphs,
         images,
@@ -632,22 +617,11 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
         }
     }
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(PElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        region: node.attribute("region").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        timing: parse_timing(node),
+        binding: parse_binding(node),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         content,
         metadata,
@@ -757,21 +731,11 @@ fn parse_span_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanEleme
                     return Err(span_walk_invariant("close without a matching open span"));
                 };
                 let n = frame.tag.as_ref().unwrap_or(node);
-                let style_attrs = parse_style_attributes(n);
                 let span = SpanElement {
-                    xml_id: attribute_value(n, NS_XML, "id").map(|s| s.to_string()),
-                    xml_lang: attribute_value(n, NS_XML, "lang").map(|s| s.to_string()),
-                    xml_space: parse_xml_space(attribute_value(n, NS_XML, "space")),
-                    xml_base: attribute_value(n, NS_XML, "base").map(|s| s.to_string()),
-                    begin: n.attribute("begin").map(|s| s.to_string()),
-                    dur: n.attribute("dur").map(|s| s.to_string()),
-                    end: n.attribute("end").map(|s| s.to_string()),
-                    time_container: n.attribute("timeContainer").map(|s| s.to_string()),
-                    region: n.attribute("region").map(|s| s.to_string()),
-                    style: n.attribute("style").map(|s| s.to_string()),
-                    animate: n.attribute("animate").map(|s| s.to_string()),
-                    condition: n.attribute("condition").map(|s| s.to_string()),
-                    style_attributes: style_attrs,
+                    core: parse_core(n),
+                    timing: parse_timing(n),
+                    binding: parse_binding(n),
+                    style_attributes: parse_style_attributes(n),
                     foreign_attributes: foreign_attributes(n),
                     content: frame.content,
                     metadata: frame.metadata,
@@ -799,17 +763,12 @@ fn span_walk_invariant(what: &'static str) -> Error {
 fn parse_br_element(p: &mut Pull<'_>, node: &StartTag) -> Result<BrElement> {
     // `<br>` has no modeled content: consume whatever it holds.
     p.skip(node)?;
-    let style_attrs = parse_style_attributes(node);
     Ok(BrElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        style: attr(node, "style"),
+        condition: attr(node, "condition"),
+        ttm: parse_ttm(node),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
     })
 }
@@ -818,7 +777,6 @@ fn parse_set_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SetElement
     // Boxed return: `SetElement` embeds a full `StyleAttributes` (~1.8 KB),
     // and `<set>` recurses inside `<metadata>` up to `MAX_NESTING_DEPTH`
     // (#1110).
-    let style_attrs = parse_style_attributes(node);
     let mut metadata = Vec::new();
     let mut unknown_children = Vec::new();
     while let Some(child) = p.next_element(node)? {
@@ -829,19 +787,15 @@ fn parse_set_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SetElement
         }
     }
     Ok(Box::new(SetElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        fill: node.attribute("fill").map(|s| s.to_string()),
-        repeat_count: node.attribute("repeatCount").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        begin: attr(node, "begin"),
+        dur: attr(node, "dur"),
+        end: attr(node, "end"),
+        fill: attr(node, "fill"),
+        repeat_count: attr(node, "repeatCount"),
+        condition: attr(node, "condition"),
+        ttm: parse_ttm(node),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         unknown_children,
@@ -866,32 +820,19 @@ fn parse_image_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<ImageEle
         &mut unknown_children,
     )?;
 
-    let style_attrs = parse_style_attributes(node);
-
     Ok(Box::new(ImageElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        region: node.attribute("region").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
-        src: node.attribute("src").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
-        tts_extent: attribute_value(node, NS_TTS, "extent").map(|s| s.to_string()),
-        xlink_href: attribute_value(node, NS_XLINK, "href").map(|s| s.to_string()),
-        xlink_role: attribute_value(node, NS_XLINK, "role").map(|s| s.to_string()),
-        xlink_arcrole: attribute_value(node, NS_XLINK, "arcrole").map(|s| s.to_string()),
-        xlink_title: attribute_value(node, NS_XLINK, "title").map(|s| s.to_string()),
-        xlink_show: attribute_value(node, NS_XLINK, "show").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        timing: parse_timing(node),
+        binding: parse_binding(node),
+        ttm: parse_ttm(node),
+        src: attr(node, "src"),
+        type_: attr(node, "type"),
+        xlink_href: ns_attr(node, NS_XLINK, "href"),
+        xlink_role: ns_attr(node, NS_XLINK, "role"),
+        xlink_arcrole: ns_attr(node, NS_XLINK, "arcrole"),
+        xlink_title: ns_attr(node, NS_XLINK, "title"),
+        xlink_show: ns_attr(node, NS_XLINK, "show"),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1024,11 +965,8 @@ fn parse_metadata_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<Metad
     }
 
     Ok(Box::new(MetadataElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
         foreign_attributes: foreign_attributes(node),
         children,
         unknown_children,
@@ -1047,11 +985,8 @@ fn build_ttm_text(
     unknown_children: Vec<UnknownElement>,
 ) -> TtmTextElement {
     TtmTextElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
         text,
         foreign_attributes: foreign_attributes(node),
         unknown_children,
@@ -1070,12 +1005,9 @@ fn parse_ttm_agent(p: &mut Pull<'_>, node: &StartTag) -> Result<TtmAgentElement>
         }
     }
     Ok(TtmAgentElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        type_: attr(node, "type"),
         names,
         foreign_attributes: foreign_attributes(node),
         unknown_children,
@@ -1086,12 +1018,9 @@ fn parse_ttm_agent(p: &mut Pull<'_>, node: &StartTag) -> Result<TtmAgentElement>
 fn parse_ttm_name(p: &mut Pull<'_>, node: &StartTag) -> Result<TtmNameElement> {
     let (text, unknown_children) = read_text_and_unknowns(p, node, 0)?;
     Ok(TtmNameElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        type_: attr(node, "type"),
         text,
         foreign_attributes: foreign_attributes(node),
         unknown_children,
@@ -1120,12 +1049,9 @@ fn parse_ttm_item(p: &mut Pull<'_>, node: &StartTag) -> Result<TtmItemElement> {
     }
 
     Ok(TtmItemElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        name: node.attribute("name").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        name: attr(node, "name"),
         text: if text_parts.is_empty() {
             None
         } else {
@@ -1149,10 +1075,7 @@ fn build_ittm_alt_text(
     unknown_children: Vec<UnknownElement>,
 ) -> IttmAltTextElement {
     IttmAltTextElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        core: parse_core(node),
         foreign_attributes: foreign_attributes(node),
         unknown_children,
         text,
@@ -1219,10 +1142,7 @@ fn parse_styling_element(p: &mut Pull<'_>, node: &StartTag) -> Result<StylingEle
     }
 
     Ok(StylingElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        core: parse_core(node),
         initials,
         styles,
         foreign_attributes: foreign_attributes(node),
@@ -1233,11 +1153,8 @@ fn parse_styling_element(p: &mut Pull<'_>, node: &StartTag) -> Result<StylingEle
 fn parse_initial_element(p: &mut Pull<'_>, node: &StartTag) -> Result<InitialElement> {
     let unknown_children = read_unknown_elements(p, node)?;
     Ok(InitialElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
         style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         unknown_children,
@@ -1247,12 +1164,9 @@ fn parse_initial_element(p: &mut Pull<'_>, node: &StartTag) -> Result<InitialEle
 fn parse_style_element(p: &mut Pull<'_>, node: &StartTag) -> Result<StyleElement> {
     let unknown_children = read_unknown_elements(p, node)?;
     Ok(StyleElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        style: attr(node, "style"),
         style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         unknown_children,
@@ -1271,10 +1185,7 @@ fn parse_layout_element(p: &mut Pull<'_>, node: &StartTag) -> Result<LayoutEleme
     }
 
     Ok(LayoutElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        core: parse_core(node),
         foreign_attributes: foreign_attributes(node),
         unknown_children,
         regions,
@@ -1282,7 +1193,6 @@ fn parse_layout_element(p: &mut Pull<'_>, node: &StartTag) -> Result<LayoutEleme
 }
 
 fn parse_region_element(p: &mut Pull<'_>, node: &StartTag) -> Result<RegionElement> {
-    let style_attrs = parse_style_attributes(node);
     // §11.1.2 content: Metadata.class*, Animation.class*, style*
     let mut metadata = Vec::new();
     let mut animations = Vec::new();
@@ -1308,20 +1218,13 @@ fn parse_region_element(p: &mut Pull<'_>, node: &StartTag) -> Result<RegionEleme
     }
 
     Ok(RegionElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        timing: parse_timing(node),
+        style: attr(node, "style"),
+        animate: attr(node, "animate"),
+        condition: attr(node, "condition"),
+        ttm: parse_ttm(node),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1383,27 +1286,16 @@ fn parse_audio_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<AudioEle
         &mut sources,
         &mut unknown_children,
     )?;
-    let style_attrs = parse_style_attributes(node);
     Ok(Box::new(AudioElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        begin: node.attribute("begin").map(|s| s.to_string()),
-        dur: node.attribute("dur").map(|s| s.to_string()),
-        end: node.attribute("end").map(|s| s.to_string()),
-        clip_begin: node.attribute("clipBegin").map(|s| s.to_string()),
-        clip_end: node.attribute("clipEnd").map(|s| s.to_string()),
-        time_container: node.attribute("timeContainer").map(|s| s.to_string()),
-        region: node.attribute("region").map(|s| s.to_string()),
-        style: node.attribute("style").map(|s| s.to_string()),
-        animate: node.attribute("animate").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        src: node.attribute("src").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
-        style_attributes: style_attrs,
+        core: parse_core(node),
+        timing: parse_timing(node),
+        clip_begin: attr(node, "clipBegin"),
+        clip_end: attr(node, "clipEnd"),
+        binding: parse_binding(node),
+        src: attr(node, "src"),
+        ttm: parse_ttm(node),
+        type_: attr(node, "type"),
+        style_attributes: parse_style_attributes(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1420,11 +1312,11 @@ fn parse_audio_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<AudioEle
 fn parse_chunk_element(p: &mut Pull<'_>, node: &StartTag) -> Result<ChunkElement> {
     let text = read_first_text(p, node)?;
     Ok(ChunkElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        encoding: node.attribute("encoding").map(|s| s.to_string()),
-        length: node.attribute("length").map(|s| s.to_string()),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        xml_id: ns_attr(node, NS_XML, "id"),
+        condition: attr(node, "condition"),
+        encoding: attr(node, "encoding"),
+        length: attr(node, "length"),
+        xml_base: ns_attr(node, NS_XML, "base"),
         text: if text.is_empty() { None } else { Some(text) },
         foreign_attributes: foreign_attributes(node),
     })
@@ -1523,18 +1415,14 @@ fn parse_data_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<DataEleme
         }
     }
     Ok(Box::new(DataElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        encoding: node.attribute("encoding").map(|s| s.to_string()),
-        format: node.attribute("format").map(|s| s.to_string()),
-        length: node.attribute("length").map(|s| s.to_string()),
-        src: node.attribute("src").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        encoding: attr(node, "encoding"),
+        format: attr(node, "format"),
+        length: attr(node, "length"),
+        src: attr(node, "src"),
+        type_: attr(node, "type"),
+        ttm: parse_ttm(node),
         text: if text_parts.trim().is_empty() {
             None
         } else {
@@ -1572,19 +1460,15 @@ fn parse_font_element(p: &mut Pull<'_>, node: &StartTag) -> Result<FontElement> 
         }
     }
     Ok(FontElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        family: node.attribute("family").map(|s| s.to_string()),
-        range: node.attribute("range").map(|s| s.to_string()),
-        style_: node.attribute("style").map(|s| s.to_string()),
-        src: node.attribute("src").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
-        weight: node.attribute("weight").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        family: attr(node, "family"),
+        range: attr(node, "range"),
+        style_: attr(node, "style"),
+        src: attr(node, "src"),
+        type_: attr(node, "type"),
+        weight: attr(node, "weight"),
+        ttm: parse_ttm(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         animations,
@@ -1625,10 +1509,7 @@ fn parse_resources_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Resource
         }
     }
     Ok(ResourcesElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
+        core: parse_core(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         data,
@@ -1659,16 +1540,12 @@ fn parse_source_element(p: &mut Pull<'_>, node: &StartTag) -> Result<SourceEleme
         }
     }
     Ok(SourceElement {
-        xml_id: attribute_value(node, NS_XML, "id").map(|s| s.to_string()),
-        xml_lang: attribute_value(node, NS_XML, "lang").map(|s| s.to_string()),
-        xml_space: parse_xml_space(attribute_value(node, NS_XML, "space")),
-        xml_base: attribute_value(node, NS_XML, "base").map(|s| s.to_string()),
-        condition: node.attribute("condition").map(|s| s.to_string()),
-        format: node.attribute("format").map(|s| s.to_string()),
-        src: node.attribute("src").map(|s| s.to_string()),
-        type_: node.attribute("type").map(|s| s.to_string()),
-        ttm_role: attribute_value(node, NS_TTM, "role").map(|s| s.to_string()),
-        ttm_role_source: attribute_value(node, NS_TTM, "roleSource").map(|s| s.to_string()),
+        core: parse_core(node),
+        condition: attr(node, "condition"),
+        format: attr(node, "format"),
+        src: attr(node, "src"),
+        type_: attr(node, "type"),
+        ttm: parse_ttm(node),
         foreign_attributes: foreign_attributes(node),
         metadata,
         data,
@@ -1681,5 +1558,69 @@ fn parse_xml_space(value: Option<&str>) -> Option<XmlSpace> {
         Some("preserve") => Some(XmlSpace::Preserve),
         Some("default") => Some(XmlSpace::Default),
         _ => None,
+    }
+}
+
+fn parse_style_attributes(node: &StartTag) -> StyleAttributes {
+    StyleAttributes {
+        tts_background_color: ns_attr(node, NS_TTS, "backgroundColor"),
+        tts_background_clip: ns_attr(node, NS_TTS, "backgroundClip"),
+        tts_background_extent: ns_attr(node, NS_TTS, "backgroundExtent"),
+        tts_background_image: ns_attr(node, NS_TTS, "backgroundImage"),
+        tts_background_origin: ns_attr(node, NS_TTS, "backgroundOrigin"),
+        tts_background_position: ns_attr(node, NS_TTS, "backgroundPosition"),
+        tts_background_repeat: ns_attr(node, NS_TTS, "backgroundRepeat"),
+        tts_border: ns_attr(node, NS_TTS, "border"),
+        tts_bpd: ns_attr(node, NS_TTS, "bpd"),
+        tts_color: ns_attr(node, NS_TTS, "color"),
+        tts_direction: ns_attr(node, NS_TTS, "direction"),
+        tts_disparity: ns_attr(node, NS_TTS, "disparity"),
+        tts_display: ns_attr(node, NS_TTS, "display"),
+        tts_display_align: ns_attr(node, NS_TTS, "displayAlign"),
+        tts_extent: ns_attr(node, NS_TTS, "extent"),
+        tts_font_family: ns_attr(node, NS_TTS, "fontFamily"),
+        tts_font_kerning: ns_attr(node, NS_TTS, "fontKerning"),
+        tts_font_selection_strategy: ns_attr(node, NS_TTS, "fontSelectionStrategy"),
+        tts_font_shear: ns_attr(node, NS_TTS, "fontShear"),
+        tts_font_size: ns_attr(node, NS_TTS, "fontSize"),
+        tts_font_style: ns_attr(node, NS_TTS, "fontStyle"),
+        tts_font_variant: ns_attr(node, NS_TTS, "fontVariant"),
+        tts_font_weight: ns_attr(node, NS_TTS, "fontWeight"),
+        tts_ipd: ns_attr(node, NS_TTS, "ipd"),
+        tts_letter_spacing: ns_attr(node, NS_TTS, "letterSpacing"),
+        tts_line_height: ns_attr(node, NS_TTS, "lineHeight"),
+        tts_line_shear: ns_attr(node, NS_TTS, "lineShear"),
+        tts_luminance_gain: ns_attr(node, NS_TTS, "luminanceGain"),
+        tts_opacity: ns_attr(node, NS_TTS, "opacity"),
+        tts_origin: ns_attr(node, NS_TTS, "origin"),
+        tts_overflow: ns_attr(node, NS_TTS, "overflow"),
+        tts_padding: ns_attr(node, NS_TTS, "padding"),
+        tts_position: ns_attr(node, NS_TTS, "position"),
+        tts_ruby: ns_attr(node, NS_TTS, "ruby"),
+        tts_ruby_align: ns_attr(node, NS_TTS, "rubyAlign"),
+        tts_ruby_position: ns_attr(node, NS_TTS, "rubyPosition"),
+        tts_ruby_reserve: ns_attr(node, NS_TTS, "rubyReserve"),
+        tts_shear: ns_attr(node, NS_TTS, "shear"),
+        tts_show_background: ns_attr(node, NS_TTS, "showBackground"),
+        tts_text_align: ns_attr(node, NS_TTS, "textAlign"),
+        tts_text_combine: ns_attr(node, NS_TTS, "textCombine"),
+        tts_text_decoration: ns_attr(node, NS_TTS, "textDecoration"),
+        tts_text_emphasis: ns_attr(node, NS_TTS, "textEmphasis"),
+        tts_text_orientation: ns_attr(node, NS_TTS, "textOrientation"),
+        tts_text_outline: ns_attr(node, NS_TTS, "textOutline"),
+        tts_text_shadow: ns_attr(node, NS_TTS, "textShadow"),
+        tts_unicode_bidi: ns_attr(node, NS_TTS, "unicodeBidi"),
+        tts_visibility: ns_attr(node, NS_TTS, "visibility"),
+        tts_wrap_option: ns_attr(node, NS_TTS, "wrapOption"),
+        tts_writing_mode: ns_attr(node, NS_TTS, "writingMode"),
+        tts_z_index: ns_attr(node, NS_TTS, "zIndex"),
+        tta_gain: ns_attr(node, NS_TTA, "gain"),
+        tta_pan: ns_attr(node, NS_TTA, "pan"),
+        tta_pitch: ns_attr(node, NS_TTA, "pitch"),
+        tta_speak: ns_attr(node, NS_TTA, "speak"),
+        itts_forced_display: ns_attr(node, NS_ITTS, "forcedDisplay"),
+        itts_fill_line_gap: ns_attr(node, NS_ITTS, "fillLineGap"),
+        ebutts_line_padding: ns_attr(node, NS_EBUTTS, "linePadding"),
+        ebutts_multi_row_align: ns_attr(node, NS_EBUTTS, "multiRowAlign"),
     }
 }

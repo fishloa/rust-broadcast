@@ -57,7 +57,7 @@ fn region(p: Placement) -> RegionElement {
         i64::from(p.first_column),
     );
     let mut r = RegionElement::default();
-    r.xml_id = Some(region_id(p));
+    r.core.xml_id = Some(region_id(p));
     r.style_attributes.tts_origin = Some(format!(
         "{} {}",
         share(col, GRID_COLUMNS),
@@ -75,10 +75,10 @@ fn region(p: Placement) -> RegionElement {
 
 fn paragraph(c: &PlacedCue) -> PElement {
     let mut p = PElement::default();
-    p.begin = Some(ticks(c.cue.start));
-    p.end = Some(ticks(c.cue.end));
-    p.xml_space = Some(XmlSpace::Preserve);
-    p.region = c.placement.map(region_id);
+    p.timing.begin = Some(ticks(c.cue.start));
+    p.timing.end = Some(ticks(c.cue.end));
+    p.core.xml_space = Some(XmlSpace::Preserve);
+    p.binding.region = c.placement.map(region_id);
     let normalized = crate::text::normalize_line_endings(&c.cue.text);
     for (i, line) in crate::text::payload_lines(&normalized).enumerate() {
         if i > 0 {
@@ -110,7 +110,7 @@ pub fn write_imsc_text(cues: &[PlacedCue], language: &str) -> Result<Converted, 
         }
     }
     let mut doc = Document::new();
-    doc.tt.xml_lang = Some(language.to_string());
+    doc.tt.core.xml_lang = Some(language.to_string());
     doc.tt.ttp_content_profiles = Some(IMSC11_TEXT_PROFILE.to_string());
     doc.tt.ttp_tick_rate = Some(broadcast_common::clock33::PTS_HZ.to_string());
     if !placements.is_empty() {

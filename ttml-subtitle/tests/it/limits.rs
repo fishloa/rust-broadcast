@@ -16,7 +16,7 @@ fn attribute_size_ceiling_is_64_kib() {
     let doc = Document::parse_str(&xml, crate::test_limits())
         .expect("a 4 KiB attribute value is inside the ceiling");
     let p = &doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
-    assert_eq!(p.region.as_deref(), Some(long.as_str()));
+    assert_eq!(p.binding.region.as_deref(), Some(long.as_str()));
 }
 
 fn nested_unknown(levels: usize) -> String {
