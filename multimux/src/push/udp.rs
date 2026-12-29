@@ -181,6 +181,18 @@ struct PendingWrite {
     next: usize,
 }
 
+/// The next pending datagram to write: its index in the pending list, the
+/// payload bytes, the RTP timestamp, the sequence number it carries, its
+/// payload octets and the release instant.
+struct PendingStep {
+    index: usize,
+    payload: Vec<u8>,
+    stamp: u32,
+    sequence: Option<u16>,
+    octets: usize,
+    release: Option<StageInstant>,
+}
+
 /// Why a bounded message write stopped.
 enum WriteStop {
     TimedOut,
@@ -312,6 +324,15 @@ impl UdpTransport {
             .unwrap_or_else(|| RtpClockOrigin::new(crate::secure_random::ssrc(), Instant::now()));
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let wire = RtpClockOrigin::new(crate::secure_random::ssrc(), Instant::now());
+        let initial_offset = crate::secure_random::ssrc();
+        let sender = buffering_runtime::pacer::TsRtpSender::new(
+            buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                wire.ssrc,
+                crate::push::rtp_initial_seq(),
+                initial_offset,
+                pacer.pcr_step_max(),
+            ),
+        );
         Ok(Self {
             socket: Some(socket),
             peer: addr,
@@ -320,14 +341,8 @@ impl UdpTransport {
             pacer,
             config: config.clone(),
             ts_mux: TsPushMux::new(),
-            initial_offset: crate::secure_random::ssrc(),
-            sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(
-                    wire.ssrc,
-                    crate::push::rtp_initial_seq(),
-                    crate::secure_random::ssrc(),
-                ),
-            ),
+            initial_offset,
+            sender,
             pending: None,
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_sender: None,
@@ -419,27 +434,19 @@ impl UdpTransport {
     /// The next datagram of the message being written: its index in the
     /// pending list, payload bytes, RTP timestamp, sequence number it
     /// carries, payload octets and release instant.
-    fn next_pending(
-        &self,
-    ) -> Option<(
-        usize,
-        Vec<u8>,
-        u32,
-        Option<u16>,
-        usize,
-        Option<StageInstant>,
-    )> {
+    fn next_pending(&self) -> Option<PendingStep> {
         self.pending.as_ref().and_then(|pending| {
-            pending.datagrams.get(pending.next).map(|datagram| {
-                (
-                    pending.next,
-                    datagram.payload.clone(),
-                    datagram.stamp,
-                    datagram.sequence,
-                    datagram.octets,
-                    datagram.release,
-                )
-            })
+            pending
+                .datagrams
+                .get(pending.next)
+                .map(|datagram| PendingStep {
+                    index: pending.next,
+                    payload: datagram.payload.clone(),
+                    stamp: datagram.stamp,
+                    sequence: datagram.sequence,
+                    octets: datagram.octets,
+                    release: datagram.release,
+                })
         })
     }
 
@@ -460,7 +467,15 @@ impl UdpTransport {
             let datagrams = self.datagrams(data, &releases).map_err(WriteStop::Error)?;
             self.pending = Some(PendingWrite { datagrams, next: 0 });
         }
-        while let Some((index, payload, stamp, sequence, octets, release)) = self.next_pending() {
+        while let Some(PendingStep {
+            index,
+            payload,
+            stamp,
+            sequence,
+            octets,
+            release,
+        }) = self.next_pending()
+        {
             if let Some(at) = release {
                 self.pacer.wait_until(at).await;
             }
@@ -476,16 +491,8 @@ impl UdpTransport {
                 pending.next = index + 1;
             }
             if self.carriage == Carriage::Rtp {
-                self.sender.sent(
-                    &buffering_runtime::pacer::TsRtpPacket {
-                        bytes: Vec::new(),
-                        timestamp: stamp,
-                        sequence: sequence.unwrap_or(0),
-                        octets,
-                        release,
-                    },
-                    self.pacer.now(),
-                );
+                self.sender
+                    .sent_fields(stamp, sequence.unwrap_or(0), octets, self.pacer.now());
             }
         }
         // Every data datagram has left: the pending message, with none left
@@ -502,8 +509,9 @@ impl UdpTransport {
     /// Build and send the RTCP sender reports (RFC 3550 §6.4.1): the first
     /// report once a datagram has gone out, then the periodic one once the
     /// interval elapsed. A report goes to the RTCP port, the destination port
-    /// + 1 (RFC 3550 §11), and its send is bounded by the same per-write
-    /// `limit` as a datagram.
+    /// plus one (RFC 3550 §11), and its send is bounded by the same per-write
+    /// `limit` as a datagram. The report flags commit only after the send
+    /// succeeded.
     async fn maybe_send_report(&mut self, limit: Option<Duration>) -> Result<(), WriteStop> {
         if self.carriage != Carriage::Rtp {
             return Ok(());

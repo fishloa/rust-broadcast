@@ -206,7 +206,11 @@ pub const NEEDLE_CRATES: &[Needles] = &[
     Needles {
         name: "webrtc-runtime",
         extra: &[],
-        allow: &[],
+        allow: &[(
+            "src/session_driver.rs",
+            "tokio::time::sleep(",
+            "the session driver's own clock (SystemClock::sleep): one timed sleep until the transport's next deadline, the timer seam; it is the driver's timer, not a wait on a condition",
+        )],
     },
     Needles {
         name: "broadcast-client",

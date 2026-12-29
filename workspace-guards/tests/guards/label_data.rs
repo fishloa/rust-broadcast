@@ -2500,6 +2500,13 @@ pub const TABLE: &[Crate] = &[
             "Whip",
             "Whep",
             "MediaError",
+            // The token-free session driver's dispatch types (src/session_driver.rs):
+            // what the driver reports and asks of its handler, not spec tokens.
+            "EndReason",
+            "Trigger",
+            "LivenessRule",
+            "IceOp",
+            "ControlCommand",
         ],
         expected: Some(&[
             "SetupRole",

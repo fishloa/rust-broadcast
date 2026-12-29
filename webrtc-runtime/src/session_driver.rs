@@ -47,6 +47,7 @@ pub struct Restart {
 /// a restart's own candidates and any trickle sent after it must apply after
 /// the new credentials, never before.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum IceOp {
     /// Add a remote candidate (Trickle ICE).
     Candidate(String),
@@ -57,6 +58,7 @@ pub enum IceOp {
 /// One message from the signalling handlers to the session's task, queued
 /// in arrival order behind a bounds check.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ControlCommand {
     /// Trickled remote candidates.
     Candidates(Vec<String>),
@@ -188,7 +190,7 @@ impl ControlQueue {
 }
 
 /// What [`apply_ice_ops`] did.
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct AppliedOps {
     /// Candidates the transport accepted.
     pub candidates: u64,
@@ -196,6 +198,24 @@ pub struct AppliedOps {
     pub restarts: u64,
     /// The new local `(ice-ufrag, ice-pwd)` of every restart that was applied.
     pub restart_credentials: Vec<(String, String)>,
+}
+
+/// Manual `Debug`: the ICE passwords never render.
+impl core::fmt::Debug for AppliedOps {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AppliedOps")
+            .field("candidates", &self.candidates)
+            .field("restarts", &self.restarts)
+            .field(
+                "restart_ufrags",
+                &self
+                    .restart_credentials
+                    .iter()
+                    .map(|(ufrag, _)| ufrag)
+                    .collect::<Vec<_>>(),
+            )
+            .finish()
+    }
 }
 
 /// Whether the session resource was deleted.
@@ -374,9 +394,11 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
-    /// A configuration with the given numbers.
+    /// A configuration for the protocol labelled `protocol`, with the
+    /// caller's datagram bound, establish bound, silence bound and liveness
+    /// rule; the handler's turn runs after every step.
     #[must_use]
-    pub fn new(
+    pub fn for_protocol(
         protocol: &'static str,
         max_datagram: usize,
         establish_timeout: Duration,
@@ -391,6 +413,14 @@ impl SessionConfig {
             liveness,
             turn_every_step: true,
         }
+    }
+
+    /// Run the handler's turn only after a step that fed it something new
+    /// (WHIP: inbound RTP or unserialisable packets).
+    #[must_use]
+    pub const fn with_turn_on_feed_only(mut self) -> Self {
+        self.turn_every_step = false;
+        self
     }
 }
 
@@ -694,7 +724,6 @@ async fn flush<S: DatagramIo + ?Sized>(socket: &Arc<S>, media: &mut Option<Media
 /// The handler starts with no transport in its `media` slot: the driver puts
 /// `media` there for each of the handler's turns and takes it back
 /// afterwards.
-#[allow(clippy::too_many_arguments)]
 pub async fn run_session<S, H>(
     socket: Arc<S>,
     media: MediaTransport,

@@ -748,6 +748,7 @@ mod tests {
                 webrtc_runtime::session_driver::ControlCommand::Candidates(c) => c.len(),
                 webrtc_runtime::session_driver::ControlCommand::Restart(_, c) => 1 + c.len(),
                 webrtc_runtime::session_driver::ControlCommand::Terminate => 0,
+                _ => 0,
             })
             .sum()
     }

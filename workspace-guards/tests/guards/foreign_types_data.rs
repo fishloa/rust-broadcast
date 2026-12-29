@@ -119,7 +119,10 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
         type_allow: &[],
-        facade: &[],
+        facade: &[(
+            "buffering-runtime",
+            "`push::rtsp::RTCP_SENDER_REPORT_INTERVAL` re-exports the shared RTP-over-TS sender's report interval (its owner is `buffering_runtime::pacer::ts_rtp`), as the public path it was before the sender moved there",
+        )],
     },
     plain!("scte35-splice"),
     Crate {

@@ -180,7 +180,7 @@ impl SessionHandler for TestHandler {
 }
 
 fn config(liveness: LivenessRule) -> SessionConfig {
-    SessionConfig::new("test", MAX_DATAGRAM, ESTABLISH, IDLE, liveness)
+    SessionConfig::for_protocol("test", MAX_DATAGRAM, ESTABLISH, IDLE, liveness)
 }
 
 #[tokio::test]

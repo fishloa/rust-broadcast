@@ -19,11 +19,10 @@ use broadcast_common::modular::Modulus;
 use broadcast_core::Serialize as _;
 use broadcast_core::stage::Instant;
 use core::time::Duration;
-use rtp_packet::payload::mp2t::{
-    MAX_PAYLOAD, Mp2tRtpRow, Mp2tTransmissionClock, Packetiser, TS_PACKETS_PER_PACKET,
-};
+use rtp_packet::payload::mp2t::{MAX_PAYLOAD, Packetiser, TS_PACKETS_PER_PACKET};
 use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{Ssrc, payload};
+use transmux::rtp::{Mp2tRtpRow, Mp2tTransmissionClock};
 
 /// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
 const RTP_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
@@ -44,9 +43,6 @@ const NTP_FRACTION_BITS: u32 = 32;
 /// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
 pub const RTCP_SENDER_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
-/// The largest unflagged PCR step the transmission clock accepts.
-const PCR_MAX_STEP: Duration = Duration::from_millis(100);
-
 /// The numbers one RTP-over-TS sender is built with: the caller's.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -57,16 +53,27 @@ pub struct TsRtpSenderConfig {
     pub initial_seq: u16,
     /// The stream's initial RTP timestamp offset (RFC 3550 §5.1).
     pub initial_offset: u32,
+    /// The largest unflagged PCR step the transmission clock follows as one
+    /// time base before re-anchoring (ISO/IEC 13818-1 §2.7.2 bounds the PCR
+    /// interval; the caller's pacer limit is the same value).
+    pub pcr_max_step: Duration,
 }
 
 impl TsRtpSenderConfig {
-    /// A configuration with the given origins.
+    /// A configuration with the given origins and the caller's largest
+    /// unflagged PCR step.
     #[must_use]
-    pub const fn new(ssrc: u32, initial_seq: u16, initial_offset: u32) -> Self {
+    pub const fn for_stream(
+        ssrc: u32,
+        initial_seq: u16,
+        initial_offset: u32,
+        pcr_max_step: Duration,
+    ) -> Self {
         Self {
             ssrc,
             initial_seq,
             initial_offset,
+            pcr_max_step,
         }
     }
 }
@@ -74,6 +81,7 @@ impl TsRtpSenderConfig {
 /// One RTP packet of a message: the wire bytes, the row's timestamp, the
 /// payload's TS octets and the instant the pacer releases it.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TsRtpPacket {
     /// The serialised RTP packet.
     pub bytes: Vec<u8>,
@@ -180,18 +188,18 @@ impl TsRtpSender {
     /// [`NotTsAligned`] when `ts` is not a whole number of TS packets.
     pub fn plan(
         &mut self,
-        ts: &[u8],
+        payload: &[u8],
         pcr_pid: Option<mpeg_ts::pid::Pid>,
         releases: &[Instant],
         datagram_packets: usize,
     ) -> Result<Vec<TsRtpPacket>, NotTsAligned> {
-        if !ts.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
+        if !payload.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
             return Err(NotTsAligned);
         }
         let max_row = (datagram_packets.clamp(1, TS_PACKETS_PER_PACKET)
             * mpeg_ts::ts::TS_PACKET_SIZE)
             .clamp(mpeg_ts::ts::TS_PACKET_SIZE, MAX_PAYLOAD);
-        let rows = self.rows(ts, pcr_pid, max_row);
+        let rows = self.rows(payload, pcr_pid, max_row);
         let mut packetiser = self.packetiser.clone();
         let mut packets = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
@@ -230,7 +238,7 @@ impl TsRtpSender {
                     self.clock = Some(Mp2tTransmissionClock::new(
                         self.config.initial_offset,
                         pcr_pid,
-                        PCR_MAX_STEP,
+                        self.config.pcr_max_step,
                     ));
                 }
             }
@@ -265,18 +273,24 @@ impl TsRtpSender {
     /// number, counts it and its payload octets, and notes the first row's
     /// timestamp.
     pub fn sent(&mut self, packet: &TsRtpPacket, now: Instant) {
-        if self.packetiser.next_seq() == packet.sequence {
+        self.sent_fields(packet.timestamp, packet.sequence, packet.octets, now);
+    }
+
+    /// [`Self::sent`] for a packet planned by this sender and then written:
+    /// the sequence number, RTP timestamp, payload octets and send instant.
+    pub fn sent_fields(&mut self, timestamp: u32, sequence: u16, octets: usize, now: Instant) {
+        if self.packetiser.next_seq() == sequence {
             self.packetiser.advance(1);
         }
         self.packet_count = self.packet_count.wrapping_add(1);
         self.octet_count = self
             .octet_count
-            .wrapping_add(u32::try_from(packet.octets).unwrap_or(u32::MAX));
+            .wrapping_add(u32::try_from(octets).unwrap_or(u32::MAX));
         if self.first_row.is_none() {
-            self.first_row = Some(packet.timestamp);
+            self.first_row = Some(timestamp);
             self.report_owed = true;
         }
-        self.last_packet = Some((packet.timestamp, now));
+        self.last_packet = Some((timestamp, now));
     }
 
     /// The RTP timestamp of a sender report at `now`: the last packet's
@@ -399,8 +413,13 @@ mod tests {
 
     #[test]
     fn a_planned_message_keeps_the_sequence_gapless_until_sent() {
-        let mut sender = TsRtpSender::new(TsRtpSenderConfig::new(7, 100, 5000));
-        let ts: Vec<u8> = (0..3).flat_map(|i| ts_packet(i)).collect();
+        let mut sender = TsRtpSender::new(TsRtpSenderConfig::for_stream(
+            7,
+            100,
+            5000,
+            Duration::from_millis(100),
+        ));
+        let ts: Vec<u8> = (0..3).flat_map(ts_packet).collect();
         let planned = sender.plan(&ts, None, &[], 1).expect("plan");
         assert_eq!(planned.len(), 3, "one TS packet per datagram at max_row 1");
         assert_eq!(planned[0].sequence, 100);
@@ -419,7 +438,12 @@ mod tests {
 
     #[test]
     fn the_first_report_is_owed_once_the_first_packet_went_out() {
-        let mut sender = TsRtpSender::new(TsRtpSenderConfig::new(7, 0, 5000));
+        let mut sender = TsRtpSender::new(TsRtpSenderConfig::for_stream(
+            7,
+            0,
+            5000,
+            Duration::from_millis(100),
+        ));
         assert!(!sender.owes_first_report());
         let ts: Vec<u8> = ts_packet(0).to_vec();
         let planned = sender.plan(&ts, None, &[], 7).expect("plan");
@@ -438,7 +462,12 @@ mod tests {
 
     #[test]
     fn a_payload_not_whole_ts_packets_is_refused() {
-        let mut sender = TsRtpSender::new(TsRtpSenderConfig::new(1, 0, 0));
+        let mut sender = TsRtpSender::new(TsRtpSenderConfig::for_stream(
+            1,
+            0,
+            0,
+            Duration::from_millis(100),
+        ));
         assert!(matches!(
             sender.plan(&[0u8; 100], None, &[], 7),
             Err(NotTsAligned)
@@ -447,7 +476,12 @@ mod tests {
 
     #[test]
     fn the_counts_wrap_at_the_32_bit_boundary() {
-        let mut sender = TsRtpSender::new(TsRtpSenderConfig::new(1, 0, 1234));
+        let mut sender = TsRtpSender::new(TsRtpSenderConfig::for_stream(
+            1,
+            0,
+            1234,
+            Duration::from_millis(100),
+        ));
         sender.packet_count = u32::MAX;
         sender.octet_count = u32::MAX - 1;
         let packet = TsRtpPacket {
@@ -465,7 +499,12 @@ mod tests {
     #[test]
     fn the_report_timestamp_extrapolates_from_the_last_packet() {
         let base = Instant::from_nanos(1_000_000_000);
-        let mut sender = TsRtpSender::new(TsRtpSenderConfig::new(1, 0, 1234));
+        let mut sender = TsRtpSender::new(TsRtpSenderConfig::for_stream(
+            1,
+            0,
+            1234,
+            Duration::from_millis(100),
+        ));
         assert_eq!(sender.report_timestamp(base), 1234);
         sender.last_packet = Some((1000, base));
         let stamp = sender.report_timestamp(base.saturating_add(Duration::from_millis(100)));

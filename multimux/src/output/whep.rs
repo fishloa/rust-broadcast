@@ -1385,14 +1385,13 @@ async fn run_whep_session_with_silence_timeout(
     let attachment = Arc::new(attachment);
     let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
         Arc::new(webrtc_runtime::session_driver::SystemClock::new());
-    let mut config = webrtc_runtime::session_driver::SessionConfig::new(
+    let config = webrtc_runtime::session_driver::SessionConfig::for_protocol(
         "whep",
         crate::source::MAX_UDP_DATAGRAM,
         establish_timeout,
         silence_timeout,
         webrtc_runtime::session_driver::LivenessRule::Handler,
     );
-    config.turn_every_step = true;
     let queue = Arc::new(InboundQueue {
         rx: tokio::sync::Mutex::new(inbound),
         socket: Arc::clone(&socket),

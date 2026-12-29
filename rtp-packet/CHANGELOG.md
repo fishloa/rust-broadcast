@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- `payload::mp2t::Mp2tTransmissionClock` and `payload::mp2t::Mp2tRtpRow` (feature `std`): the MP2T transmission-time RTP clock, moved here from `transmux::rtp` (which re-exports it). `payload::mp2t::Packetiser::advance`: advance the sequence number without building bytes, for a caller that commits a delivered packet after packetising ahead.
+- `payload::mp2t::Packetiser::advance`: advance the sequence number without building bytes, for a caller that commits a delivered packet after packetising ahead. The MP2T transmission-time clock stays in `transmux::rtp` (the shared RTP sender in `buffering-runtime` runs it).
 - `payload::h264::fmtp_compact` (the same `fmtp` parameters without the spaces after `;`, the WHEP answer's form), `payload::h264::profile_level_id` and `payload::h264::sprop_parameter_sets`: the one builder of an H.264 `a=fmtp` value and its two parts, shared by transmux's SDP and multimux's WHEP answer.
 
 - `keyframe_request` (`KeyframeRequester`, `KeyframeEvent`, `KeyframeRequest`, `RequestPolicy`, `RequestReason`): the sans-IO decision of when to send a Picture Loss Indication to an RTP video sender — at once on video without a keyframe yet, at once on a lost picture, when no keyframe arrived for the caller's segment target, with a minimum spacing and repeats while unanswered, per video SSRC; every number is the caller's.

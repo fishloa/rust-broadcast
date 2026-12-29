@@ -472,31 +472,35 @@ impl PushTransport for RtspTransport {
         };
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let (wire, initial_seq) = (per_connection_wire(), crate::push::rtp_initial_seq());
+        let pacer = match TsPacer::new(
+            config
+                .pacer
+                .resolve()
+                .map_err(|key| RtspPushError::Connect(RtspConnectError::Pacer(key.to_string())))?,
+        ) {
+            Ok(pacer) => pacer,
+            Err(error) => {
+                return Err(RtspPushError::Connect(RtspConnectError::Pacer(
+                    error.to_string(),
+                )));
+            }
+        };
+        let sender = buffering_runtime::pacer::TsRtpSender::new(
+            buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                wire.ssrc,
+                initial_seq,
+                initial_rtp_timestamp(),
+                pacer.pcr_step_max(),
+            ),
+        );
         Ok(Self {
             client: Some(client),
             channel: 0,
             url: clean_url,
             publish_url: parsed,
-            sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(
-                    wire.ssrc,
-                    initial_seq,
-                    initial_rtp_timestamp(),
-                ),
-            ),
+            sender,
             ts_mux: crate::push::TsPushMux::new(),
-            pacer: match TsPacer::new(
-                config.pacer.resolve().map_err(|key| {
-                    RtspPushError::Connect(RtspConnectError::Pacer(key.to_string()))
-                })?,
-            ) {
-                Ok(pacer) => pacer,
-                Err(error) => {
-                    return Err(RtspPushError::Connect(RtspConnectError::Pacer(
-                        error.to_string(),
-                    )));
-                }
-            },
+            pacer,
             pending: None,
             teardown: None,
         })
@@ -720,16 +724,8 @@ impl RtspTransport {
                 pending.next = index + 1;
             }
             let first_packet = self.sender.first_row().is_none();
-            self.sender.sent(
-                &buffering_runtime::pacer::TsRtpPacket {
-                    bytes: Vec::new(),
-                    timestamp,
-                    sequence,
-                    octets,
-                    release,
-                },
-                self.pacer.now(),
-            );
+            self.sender
+                .sent_fields(timestamp, sequence, octets, self.pacer.now());
             if first_packet && self.sender.owes_first_report() {
                 let wall = crate::push::unix_now();
                 if let Some(report) = self.sender.first_report(wall) {
@@ -1014,7 +1010,12 @@ mod tests {
             publish_url: url::Url::parse("rtsp://cam.example:554/live/STREAMKEY123?token=abc")
                 .expect("test URL"),
             sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(1, INITIAL_SEQ, 0),
+                buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                    1,
+                    INITIAL_SEQ,
+                    0,
+                    crate::push::pacer::pacer_defaults().pcr_step_max,
+                ),
             ),
             ts_mux: crate::push::TsPushMux::new(),
             pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
@@ -1080,7 +1081,12 @@ mod tests {
     #[test]
     fn a_send_payload_becomes_mp2t_rows_of_at_most_seven_ts_packets() {
         let mut sender = buffering_runtime::pacer::TsRtpSender::new(
-            buffering_runtime::pacer::TsRtpSenderConfig::new(0xdead_beef, 0x1234, 7_500),
+            buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                0xdead_beef,
+                0x1234,
+                7_500,
+                crate::push::pacer::pacer_defaults().pcr_step_max,
+            ),
         );
         let mut payload = vec![0u8; MP2T_MAX_PAYLOAD + mpeg_ts::ts::TS_PACKET_SIZE];
         for (i, ts_packet) in payload.chunks_mut(mpeg_ts::ts::TS_PACKET_SIZE).enumerate() {
@@ -1119,7 +1125,12 @@ mod tests {
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
             sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(1, INITIAL_SEQ, 0),
+                buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                    1,
+                    INITIAL_SEQ,
+                    0,
+                    crate::push::pacer::pacer_defaults().pcr_step_max,
+                ),
             ),
             ts_mux: crate::push::TsPushMux::new(),
             pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
@@ -1146,7 +1157,12 @@ mod tests {
             publish_url: url::Url::parse("rtsp://cam.example:554/live/STREAMKEY123?token=abc")
                 .expect("test URL"),
             sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(1, INITIAL_SEQ, 0),
+                buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                    1,
+                    INITIAL_SEQ,
+                    0,
+                    crate::push::pacer::pacer_defaults().pcr_step_max,
+                ),
             ),
             ts_mux: crate::push::TsPushMux::new(),
             pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
@@ -1200,7 +1216,12 @@ mod tests {
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
             sender: buffering_runtime::pacer::TsRtpSender::new(
-                buffering_runtime::pacer::TsRtpSenderConfig::new(1, INITIAL_SEQ, 0),
+                buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
+                    1,
+                    INITIAL_SEQ,
+                    0,
+                    crate::push::pacer::pacer_defaults().pcr_step_max,
+                ),
             ),
             ts_mux: crate::push::TsPushMux::new(),
             pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),

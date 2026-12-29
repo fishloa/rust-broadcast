@@ -1831,41 +1831,47 @@ impl webrtc_runtime::session_driver::SessionHandler for WhipHandler {
 /// session task waits.
 const OUTCOMES_PER_SESSION: usize = 4;
 
-/// Session `id`'s own task: runs the shared session driver over the
-/// session's socket and transport, so one session's reads, ICE/DTLS timers
-/// and idle deadline never wait on another's or on the route's publisher.
-/// Only outcomes the publisher must act on (RTP to feed, or the end of the
-/// session) are sent over `tx`.
-#[allow(clippy::too_many_arguments)]
-async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
-    id: SessionId,
-    socket: Arc<S>,
-    media: MediaTransport,
-    control: webrtc_runtime::session_driver::Control,
+/// What one WHIP session task runs with besides its socket, transport and
+/// control: the route's keyframe requester and counters, the timeouts, the
+/// admission instant and where the task reports.
+struct WhipSessionSetup {
     keyframes: Arc<KeyframeRequests>,
     admitted_at: Instant,
     counters: RouteCounters,
     establish_timeout: Duration,
     read_timeout: Duration,
     tx: mpsc::Sender<(SessionId, SessionReport)>,
+}
+
+/// Session `id`'s own task: runs the shared session driver over the
+/// session's socket and transport, so one session's reads, ICE/DTLS timers
+/// and idle deadline never wait on another's or on the route's publisher.
+/// Only outcomes the publisher must act on (RTP to feed, or the end of the
+/// session) are sent over `tx`.
+async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
+    id: SessionId,
+    socket: Arc<S>,
+    media: MediaTransport,
+    control: webrtc_runtime::session_driver::Control,
+    setup: WhipSessionSetup,
 ) {
     let clock: Arc<dyn webrtc_runtime::session_driver::SessionClock> =
         Arc::new(webrtc_runtime::session_driver::SystemClock::new());
     let mut handler = WhipHandler {
-        keyframes,
-        admitted_at,
-        tx: tx.clone(),
+        keyframes: setup.keyframes,
+        admitted_at: setup.admitted_at,
+        tx: setup.tx.clone(),
         id,
         outbox: Vec::new(),
     };
-    let mut config = webrtc_runtime::session_driver::SessionConfig::new(
+    let config = webrtc_runtime::session_driver::SessionConfig::for_protocol(
         "whip",
         crate::source::MAX_UDP_DATAGRAM,
-        establish_timeout,
-        read_timeout,
+        setup.establish_timeout,
+        setup.read_timeout,
         webrtc_runtime::session_driver::LivenessRule::Rtp,
-    );
-    config.turn_every_step = false;
+    )
+    .with_turn_on_feed_only();
     let end = webrtc_runtime::session_driver::run_session(
         socket,
         media,
@@ -1873,10 +1879,10 @@ async fn run_session<S: webrtc_runtime::session_driver::DatagramIo>(
         &mut handler,
         &config,
         clock,
-        &counters,
+        &setup.counters,
     )
     .await;
-    let _ = tx.send((id, SessionReport::Ended(end))).await;
+    let _ = setup.tx.send((id, SessionReport::Ended(end))).await;
 }
 
 /// Publish and segment session `id`'s programs once its read made progress,
@@ -2066,12 +2072,14 @@ pub(crate) async fn run_whip_with_clock(
                     socket,
                     media,
                     control,
-                    keyframes,
-                    admitted_at,
-                    RouteCounters::of(&infra),
-                    route.signalling.establish_timeout,
-                    read_timeout,
-                    outcomes_tx.clone(),
+                    WhipSessionSetup {
+                        keyframes,
+                        admitted_at,
+                        counters: RouteCounters::of(&infra),
+                        establish_timeout: route.signalling.establish_timeout,
+                        read_timeout,
+                        tx: outcomes_tx.clone(),
+                    },
                 )),
             );
         }

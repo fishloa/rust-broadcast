@@ -224,6 +224,8 @@ pub(crate) struct TsPacer {
     pacer: PcrPacer,
     epoch: tokio::time::Instant,
     pcr_pid: Option<u16>,
+    /// The resolved pacer's largest unflagged PCR step (the caller's limits).
+    pcr_step_max: Duration,
 }
 
 impl TsPacer {
@@ -233,13 +235,20 @@ impl TsPacer {
     ///
     /// [`PacerError::Invalid`] naming the key the pacer refused.
     pub(crate) fn new(config: PacerConfig) -> Result<Self, PacerError> {
+        let pcr_step_max = config.pcr_step_max;
         let pacer =
             PcrPacer::new(config).map_err(|error| PacerError::Invalid(error.to_string()))?;
         Ok(Self {
             pacer,
             epoch: tokio::time::Instant::now(),
             pcr_pid: None,
+            pcr_step_max,
         })
+    }
+
+    /// The largest unflagged PCR step the pacer follows (its own limit).
+    pub(crate) fn pcr_step_max(&self) -> Duration {
+        self.pcr_step_max
     }
 
     /// The live-edge pacer on a connection opened at `epoch`.
@@ -249,6 +258,7 @@ impl TsPacer {
             pacer: PcrPacer::new(pacer_defaults()).expect("live-edge preset is valid"),
             epoch,
             pcr_pid: None,
+            pcr_step_max: pacer_defaults().pcr_step_max,
         }
     }
 
