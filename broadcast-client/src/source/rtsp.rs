@@ -149,6 +149,7 @@ pub(crate) struct RtspSource {
     align_held_samples: usize,
     limits: rtsp_runtime::RtspLimits,
     max_tracks: usize,
+    profile: broadcast_core::Profile,
     original_url: Url,
     max_redirects: u32,
     redirects: u32,
@@ -220,6 +221,7 @@ impl RtspSource {
         max_loss_events: core::num::NonZeroUsize,
         limits: rtsp_runtime::RtspLimits,
         max_tracks: usize,
+        profile: broadcast_core::Profile,
         #[cfg(feature = "rtsp2")] policy: crate::rtsp_version::RtspVersionPolicy,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
@@ -254,6 +256,7 @@ impl RtspSource {
             connections: 0,
             limits,
             max_tracks,
+            profile,
             challenge: None,
             stale_replayed: false,
             reported_drops: BTreeSet::new(),
@@ -651,10 +654,10 @@ impl RtspSource {
     }
 
     /// The limits and (with `rtsp2`) version policy the engines of a new connection are built from.
-    #[cfg_attr(not(feature = "rtsp2"), allow(clippy::unused_self))]
     fn build(&self) -> Build {
         Build {
             limits: self.limits,
+            profile: self.profile,
             #[cfg(feature = "rtsp2")]
             policy: self.version.policy(),
         }
@@ -1752,6 +1755,7 @@ mod tests {
             core::num::NonZeroUsize::MAX,
             crate::test_support::DEFAULT_RTSP_LIMITS,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+            broadcast_core::Profile::Headend,
             #[cfg(feature = "rtsp2")]
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )
@@ -1960,6 +1964,7 @@ mod tests {
             core::num::NonZeroUsize::MAX,
             limits,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+            broadcast_core::Profile::Headend,
             #[cfg(feature = "rtsp2")]
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )

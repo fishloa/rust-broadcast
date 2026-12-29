@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use broadcast_auth::Credentials;
+#[cfg(feature = "rtsp2")]
 use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
 use broadcast_client::{Action, Config, ConnId, Event, Session, TransportError};
 use broadcast_core::stage::Instant;
@@ -41,6 +42,7 @@ fn frames() -> Vec<Vec<u8>> {
     fixture().frames().into_iter().take(SOME_FRAMES).collect()
 }
 
+#[cfg(feature = "rtsp2")]
 fn settings() -> Rtsp2Settings {
     Rtsp2Settings::preset(broadcast_core::Profile::Device)
 }
@@ -49,10 +51,12 @@ fn v1() -> Config {
     quiet_config()
 }
 
+#[cfg(feature = "rtsp2")]
 fn preferred() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings()))
 }
 
+#[cfg(feature = "rtsp2")]
 fn only() -> Config {
     quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(settings()))
 }
@@ -187,19 +191,6 @@ impl From<Vec<u8>> for Reply {
 }
 
 impl Reply {
-    #[expect(
-        dead_code,
-        reason = "a script closes after an answer where one writes it"
-    )]
-    fn closing(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes,
-            close: true,
-            close_before_answer: false,
-            one_byte: false,
-        }
-    }
-
     fn closing_unanswered() -> Self {
         Self {
             bytes: Vec::new(),
@@ -544,11 +535,15 @@ fn healthy_script(timeout: u32) -> impl FnMut(usize, &str, u32) -> Reply + 'stat
 }
 
 fn rtsp_play_to_end(out: &mut String) {
-    for (label, config) in [
+    #[cfg(feature = "rtsp2")]
+    let versions = [
         ("rtsp 1.0", v1()),
         ("rtsp 2.0 preferred", preferred()),
         ("rtsp 2.0 only", only()),
-    ] {
+    ];
+    #[cfg(not(feature = "rtsp2"))]
+    let versions = [("rtsp 1.0", v1())];
+    for (label, config) in versions {
         scenario(
             &format!(
                 "{label}: play to the end; server hangs up in mid-media; reconnect and play again"
@@ -863,12 +858,6 @@ fn rtsp_1_0_one_byte(out: &mut String) {
     );
 }
 
-#[expect(dead_code, reason = "kept for a scripted RTMP server")]
-fn rtmp_script(connects: usize, head: &str, _cseq: u32) -> Reply {
-    let _ = (connects, head);
-    Reply::silent()
-}
-
 struct RtmpRunner {
     session: Session,
     now: u64,
@@ -1102,6 +1091,7 @@ fn rtmp_media_stops(out: &mut String) {
     let _ = writeln!(out, "## end\n");
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_probe_hangup(out: &mut String) {
     let script = |connects: usize, head: &str, cseq: u32| -> Reply {
         if connects == 1 {
@@ -1125,6 +1115,7 @@ fn rtsp2_probe_hangup(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_auth_then_success(out: &mut String) {
     let script = |_connects: usize, head: &str, cseq: u32| -> Reply {
         if head.contains("Authorization:") {
@@ -1181,6 +1172,7 @@ fn rtsp2_auth_then_success(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_redirect(out: &mut String) {
     let script = |_connects: usize, head: &str, cseq: u32| -> Reply {
         let method = head.split_whitespace().next().unwrap_or_default();
@@ -1210,6 +1202,7 @@ fn rtsp2_redirect(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_no_answer(out: &mut String) {
     let silent = |_connects: usize, _head: &str, _cseq: u32| Reply::silent();
     scenario_with(
@@ -1247,6 +1240,7 @@ fn rtsp2_no_answer(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_media_stops(out: &mut String) {
     let config = {
         let mut c = quiet_config();
@@ -1275,6 +1269,7 @@ fn rtsp2_media_stops(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_garbage(out: &mut String) {
     let garbage = |_connects: usize, _head: &str, _cseq: u32| -> Reply { Reply::garbage() };
     scenario_with(
@@ -1291,6 +1286,7 @@ fn rtsp2_garbage(out: &mut String) {
     );
 }
 
+#[cfg(feature = "rtsp2")]
 fn rtsp2_one_byte(out: &mut String) {
     scenario_with(
         "rtsp 2.0 only: the server sends every answer one byte at a time",
@@ -1320,12 +1316,19 @@ fn transcript() -> String {
     rtsp_1_0_media_stops(&mut out);
     rtsp_1_0_garbage(&mut out);
     rtsp_1_0_one_byte(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_probe_hangup(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_auth_then_success(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_redirect(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_no_answer(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_media_stops(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_garbage(&mut out);
+    #[cfg(feature = "rtsp2")]
     rtsp2_one_byte(&mut out);
     rtmp_play_to_end(&mut out);
     rtmp_ping(&mut out);
@@ -1337,6 +1340,9 @@ fn transcript() -> String {
 
 #[test]
 fn recorded() {
+    if !cfg!(feature = "rtsp2") {
+        return;
+    }
     let rendered = transcript();
     let path = test_fixtures::path(GOLDEN);
     if std::env::var(REGENERATE_ENV).ok().as_deref() == Some("1") {

@@ -73,6 +73,8 @@ pub(super) enum Out {
 #[derive(Clone, Copy)]
 pub(super) struct Build {
     pub(super) limits: rtsp_runtime::RtspLimits,
+    /// The caller's [`broadcast_core::Profile`], for the engine's own presets.
+    pub(super) profile: broadcast_core::Profile,
     #[cfg(feature = "rtsp2")]
     pub(super) policy: crate::rtsp_version::RtspVersionPolicy,
 }
@@ -95,6 +97,15 @@ enum Engine {
     V2(V2),
 }
 
+#[cfg(feature = "rtsp2")]
+impl V2 {
+    /// The command asked `id`: the source waits for its answer.
+    fn awaited(&mut self, id: Option<rtsp_runtime::v2::RequestId>) -> bool {
+        self.awaited = id;
+        id.is_some()
+    }
+}
+
 /// The RTSP 2.0 engine of a connection and what the source keeps of it.
 #[cfg(feature = "rtsp2")]
 pub(super) struct V2 {
@@ -109,7 +120,25 @@ pub(super) struct V2 {
 }
 
 #[cfg(feature = "rtsp2")]
+#[cfg(feature = "rtsp2")]
 const SDP_TYPE: &str = "application/sdp";
+
+/// Gives a 2.0 client the credentials, answering `challenge` first when one was shown before. A
+/// challenge they cannot answer leaves them set for the next one.
+#[cfg(feature = "rtsp2")]
+fn apply_v2_credentials(
+    client: &mut rtsp_runtime::v2::Client,
+    creds: broadcast_auth::Credentials,
+    challenge: Option<&str>,
+) {
+    let _ = match challenge {
+        Some(challenge) => client.set_credentials_for(creds, challenge),
+        None => {
+            client.set_credentials(creds);
+            Ok(())
+        }
+    };
+}
 
 impl Build {
     /// A 1.0 engine on a connection not yet started, whose first request is `CSeq: initial_cseq`.
@@ -119,9 +148,8 @@ impl Build {
         let session = rtsp_runtime::ClientSession::new(config).map_err(|_| ())?;
         let mut client = rtsp_runtime::v1::Client::from_session(
             session,
-            rtsp_runtime::v1::Timings::for_profile(broadcast_core::Profile::Headend)
-                .with_idle(Duration::ZERO),
-            rtsp_runtime::v1::Bounds::for_profile(broadcast_core::Profile::Headend),
+            rtsp_runtime::v1::Timings::for_profile(self.profile).with_idle(Duration::ZERO),
+            rtsp_runtime::v1::Bounds::for_profile(self.profile),
         );
         client.on_connected(now).map_err(|_| ())?;
         Ok(client)
@@ -137,8 +165,7 @@ impl Build {
         now: Instant,
     ) -> Result<rtsp_runtime::v2::Probe, ()> {
         let settings = self.policy.settings().ok_or(())?;
-        let config = rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings)
-            .map_err(|_| ())?;
+        let config = self.v2_config(server).ok_or(())?;
         let security = if tls {
             rtsp_runtime::v2::Security::Tls
         } else {
@@ -153,47 +180,14 @@ impl Build {
         rtsp_runtime::v2::Probe::new(probe, patience, now).map_err(|_| ())
     }
 
-    /// A 2.0 engine connected at `now` without a probe: for a server that answered 2.0 before.
+    /// The 2.0 client config for `server`.
     #[cfg(feature = "rtsp2")]
-    fn v2_direct(
-        &self,
-        server: &Url,
-        tls: bool,
-        now: Instant,
-        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> Option<V2> {
+    fn v2_config(&self, server: &Url) -> Option<rtsp_runtime::v2::ClientConfig> {
         let settings = self.policy.settings()?;
-        let config =
-            rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings).ok()?;
-        let security = if tls {
-            rtsp_runtime::v2::Security::Tls
-        } else {
-            rtsp_runtime::v2::Security::Plain
-        };
-        let mut client = rtsp_runtime::v2::Client::new(config);
-        if client.on_connected(security, now).is_err() {
-            return None;
-        }
-        let session = client.open(rtsp_runtime::v2::Startup::Sequential).ok()?;
-        if let Some((creds, challenge)) = creds {
-            let _ = match challenge {
-                Some(challenge) => client.set_credentials_for(creds.clone(), challenge),
-                None => {
-                    client.set_credentials(creds.clone());
-                    Ok(())
-                }
-            };
-        }
-        Some(V2 {
-            client,
-            session,
-            awaited: None,
-            location: None,
-            withheld: None,
-        })
+        rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings).ok()
     }
 
-    /// A 2.0 engine from a probe's client: a session opened, the credentials applied.
+    /// A 2.0 engine for a client that is connected: a session opened, the credentials applied.
     #[cfg(feature = "rtsp2")]
     fn v2(
         &self,
@@ -203,14 +197,7 @@ impl Build {
         let mut client = *client;
         let session = client.open(rtsp_runtime::v2::Startup::Sequential).ok()?;
         if let Some((creds, challenge)) = creds {
-            // A challenge they cannot answer leaves them set for the next one.
-            let _ = match challenge {
-                Some(challenge) => client.set_credentials_for(creds.clone(), challenge),
-                None => {
-                    client.set_credentials(creds.clone());
-                    Ok(())
-                }
-            };
+            apply_v2_credentials(&mut client, creds.clone(), challenge);
         }
         Some(V2 {
             client,
@@ -265,13 +252,7 @@ impl Conn {
     ) {
         #[cfg(feature = "rtsp2")]
         if let Engine::V2(v2) = &mut self.engine {
-            let _ = match challenge {
-                Some(challenge) => v2.client.set_credentials_for(creds, challenge),
-                None => {
-                    v2.client.set_credentials(creds);
-                    Ok(())
-                }
-            };
+            apply_v2_credentials(&mut v2.client, creds, challenge);
             return;
         }
         #[cfg(not(feature = "rtsp2"))]
@@ -308,7 +289,19 @@ impl Conn {
         now: Instant,
         creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
     ) -> bool {
-        let Some(v2) = build.v2_direct(server, tls, now, creds) else {
+        let Some(config) = build.v2_config(server) else {
+            return false;
+        };
+        let security = if tls {
+            rtsp_runtime::v2::Security::Tls
+        } else {
+            rtsp_runtime::v2::Security::Plain
+        };
+        let mut client = rtsp_runtime::v2::Client::new(config);
+        if client.on_connected(security, now).is_err() {
+            return false;
+        }
+        let Some(v2) = build.v2(Box::new(client), creds) else {
             return false;
         };
         self.engine = Engine::V2(v2);
@@ -456,12 +449,7 @@ impl Conn {
                     .with_accept(SDP_TYPE)
                     .ok()
                     .and_then(|request| v2.client.describe(&uri, request, now).ok());
-                if let Some(id) = sent {
-                    v2.awaited = Some(id);
-                    true
-                } else {
-                    false
-                }
+                v2.awaited(sent)
             }
         }
     }
@@ -511,12 +499,7 @@ impl Conn {
                         .ok(),
                     _ => None,
                 };
-                if let Some(id) = sent {
-                    v2.awaited = Some(id);
-                    true
-                } else {
-                    false
-                }
+                v2.awaited(sent)
             }
         }
     }
@@ -537,12 +520,7 @@ impl Conn {
                     .client
                     .play(v2.session, &uri, rtsp_runtime::v2::PlayRequest::new(), now)
                     .ok();
-                if let Some(id) = sent {
-                    v2.awaited = Some(id);
-                    true
-                } else {
-                    false
-                }
+                v2.awaited(sent)
             }
         }
     }

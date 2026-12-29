@@ -87,11 +87,6 @@ fn sanitize_code(code: &str, max_bytes: usize) -> String {
     out
 }
 
-/// The engine's own queue bound: the source's queue is the session's, no bound of its own here.
-fn engine_bounds() -> EngineBounds {
-    EngineBounds::for_profile(broadcast_core::Profile::Headend)
-}
-
 pub(crate) struct RtmpSource {
     target: Target,
     policy: TsHttpPolicy,
@@ -210,7 +205,7 @@ impl RtmpSource {
             Timings::for_profile(self.profile)
                 .with_handshake(self.policy_timings().0)
                 .with_read_idle(self.policy_timings().1),
-            engine_bounds(),
+            EngineBounds::for_profile(self.profile),
         )
         .with_mode(ClientMode::Play);
         if client.on_connected(now).is_err() {

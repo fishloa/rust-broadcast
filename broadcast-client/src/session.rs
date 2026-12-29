@@ -237,6 +237,7 @@ fn build_source(
                 config.loss_event_bound()?,
                 config.rtsp_limits,
                 config.max_sdp_tracks,
+                config.profile,
                 #[cfg(feature = "rtsp2")]
                 config.rtsp_version,
             )?);
