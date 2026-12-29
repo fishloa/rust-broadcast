@@ -79,3 +79,37 @@ fn a_tracks_header_that_lies_about_its_size_costs_only_the_bytes_present() {
         "peak {peak} bytes: the declared {DECLARED_BYTES} were reserved before they were read"
     );
 }
+
+struct InterruptedNow {
+    inner: Cursor<Vec<u8>>,
+    interrupt: bool,
+}
+
+impl std::io::Read for InterruptedNow {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.interrupt = !self.interrupt;
+        if self.interrupt {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.inner.read(buf)
+    }
+}
+
+#[test]
+fn a_read_the_system_interrupts_is_tried_again() {
+    let mut reader = ForwardReader::new(
+        InterruptedNow {
+            inner: Cursor::new(start_of_a_file()),
+            interrupt: false,
+        },
+        Mode::Strict,
+        Limits::for_profile(broadcast_core::Profile::Headend),
+    );
+    loop {
+        match reader.step() {
+            Ok(DriverStep::Done) => break,
+            Ok(_) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
