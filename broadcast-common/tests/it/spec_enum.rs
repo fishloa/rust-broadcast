@@ -1,10 +1,12 @@
 //! `spec_enum!`: one table row per code drives the enum, both conversions, the
 //! label and `Display`.
 
+const RATE_MASK: u8 = 0x0F;
+
 broadcast_common::spec_enum! {
     /// Masked 4-bit code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Rate: u8 = from_u8 & 0x0F / to_u8 {
+    pub enum Rate: u8 & RATE_MASK {
         0 => Forbidden "forbidden",
         /// Carries its own doc.
         1 => Fps24 "24 Hz",
@@ -15,7 +17,7 @@ broadcast_common::spec_enum! {
 
 broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Wide: u16 = pub(crate) from_u16 / pub(crate) to_u16 {
+    pub enum Wide: u16 {
         0x0100 => Low "low",
         0xFFFF => Top "top",
         _ => Reserved,
@@ -24,7 +26,7 @@ broadcast_common::spec_enum! {
 
 broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum ByValue: u8 = from_u8 / to_u8 / name(self) {
+    pub enum ByValue: u8, name(self) {
         7 => Seven "seven",
         _ => Reserved,
     }
@@ -32,7 +34,7 @@ broadcast_common::spec_enum! {
 
 broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    pub enum Catch: u8 = from_u8 / to_u8 {
+    pub enum Catch: u8 = from_code / pub(crate) to_code {
         #[default]
         0 => Zero "zero",
         _ => Other "other values",
@@ -41,8 +43,8 @@ broadcast_common::spec_enum! {
 
 #[test]
 fn the_catch_all_row_names_its_variant_and_label() {
-    assert_eq!(Catch::from_u8(4), Catch::Other(4));
-    assert_eq!(Catch::Other(4).to_u8(), 4);
+    assert_eq!(Catch::from_code(4), Catch::Other(4));
+    assert_eq!(Catch::Other(4).to_code(), 4);
     assert_eq!(Catch::Other(4).name(), "other values");
     assert_eq!(Catch::Other(4).to_string(), "other values(0x04)");
     assert_eq!(Catch::default(), Catch::Zero);
@@ -88,4 +90,35 @@ const FROM_IS_CONST: Rate = Rate::from_u8(1);
 #[test]
 fn conversions_are_const() {
     assert_eq!(FROM_IS_CONST, Rate::Fps24);
+}
+
+broadcast_common::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Everything: u8 & EVERYTHING_MASK = from_bits / to_bits, name(self) {
+        3 => Three "three",
+        _ => Reserved "reserved value",
+    }
+}
+const EVERYTHING_MASK: u8 = 0x07;
+
+#[test]
+fn every_header_option_combines() {
+    assert_eq!(Everything::from_bits(0x0B), Everything::Three);
+    assert_eq!(Everything::from_bits(0x0C), Everything::Reserved(4));
+    assert_eq!(Everything::Reserved(4).to_bits(), 4);
+    assert_eq!(Everything::Reserved(4).name(), "reserved value");
+}
+
+broadcast_common::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Long: u32 {
+        0x0001_0000 => Big "big",
+        _ => Reserved,
+    }
+}
+
+#[test]
+fn a_u32_table_gets_u32_names() {
+    assert_eq!(Long::from_u32(0x0001_0000), Long::Big);
+    assert_eq!(Long::Reserved(7).to_u32(), 7);
 }

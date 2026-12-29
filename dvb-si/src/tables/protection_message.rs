@@ -46,7 +46,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ReferenceType: u8 = pub from_u8 & REFERENCE_TYPE_MASK / pub to_u8 / name(self) {
+    pub enum ReferenceType: u8 & REFERENCE_TYPE_MASK, name(self) {
         /// reserved for future use.
         0x0 => Reserved "Reserved",
         /// same ES (table_id of the payload section).

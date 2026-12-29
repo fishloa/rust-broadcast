@@ -124,7 +124,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum FecInner: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum FecInner: u8, name(self) {
         0x00 => NotDefined "not defined",
         /// Code rate 1/2.
         0x01 => Rate1_2 "1/2",

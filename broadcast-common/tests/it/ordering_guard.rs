@@ -309,13 +309,13 @@ fn lit_at_start(t: &str) -> Option<u64> {
 }
 
 /// The `code => Variant "label"` rows of `pub enum <name>` when it is declared
-/// by `spec_enum!` (`pub enum Name: u8 = from_u8 / to_u8 { .. }`): the one table
+/// by `spec_enum!` (`pub enum Name: u8 { .. }`): the one table
 /// every conversion is generated from. `None` for any other declaration.
 fn spec_enum_rows(src: &str, name: &str) -> Option<Vec<(usize, u64)>> {
     let marker = format!("pub enum {name}:");
     let at = src.find(&marker)?;
     let header = src[at + marker.len()..].lines().next()?;
-    if !header.contains(" = ") {
+    if header.contains("error(") {
         return None;
     }
     let body = braced_at(src, at, &marker);

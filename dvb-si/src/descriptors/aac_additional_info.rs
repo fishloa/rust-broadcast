@@ -7,7 +7,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AacAdditionalInfo: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum AacAdditionalInfo: u8, name(self) {
         /// AAC data according to ISO/IEC 13818-7:2006.
         0x00 => AacData "AAC data",
         /// AAC data with Bandwidth Extension data present.

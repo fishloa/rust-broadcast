@@ -53,7 +53,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum StorageProperties: u8 = pub from_u8 / pub to_u8 {
+    pub enum StorageProperties: u8 {
         0 => ShouldNotBeStored "should not be stored",
         1 => CriticalToStore "critical to store",
         2 => OptionalToStore "optional to store",

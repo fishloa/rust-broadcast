@@ -24,7 +24,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum LinkPosition: u8 = pub from_u8 / pub to_u8 {
+    pub enum LinkPosition: u8 {
         /// first of the list.
         0x00 => First "first",
         /// an intermediate entry.

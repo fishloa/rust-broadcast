@@ -13,7 +13,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CloseMmiCmdId: u8 = pub from_u8 / pub to_u8 {
+    pub enum CloseMmiCmdId: u8 {
         /// return to the previous display immediately.
         0b00 => Immediate "immediate",
         /// delay the return; the `delay` byte gives the delay in seconds.

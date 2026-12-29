@@ -76,7 +76,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ReplyCode: u8 = pub from_u8 / pub to_u8 {
+    pub enum ReplyCode: u8 {
         0 => Ok "OK to change state",
         1 => Busy "Module busy, don't change state",
         _ => Reserved,

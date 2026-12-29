@@ -21,7 +21,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CommsCommandId: u8 = pub from_u8 / pub to_u8 {
+    pub enum CommsCommandId: u8 {
         /// establish communication on the comms resource.
         0b01 => ConnectOnChannel "Connect_on_Channel",
         /// terminate the connection.
@@ -41,7 +41,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ConnectionDescriptorType: u8 = pub from_u8 / pub to_u8 {
+    pub enum ConnectionDescriptorType: u8 {
         /// an SI telephone_descriptor() follows.
         0b01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
         /// a cable-return-channel `channel_id` follows.
@@ -375,7 +375,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CommsReplyId: u8 = pub from_u8 / pub to_u8 {
+    pub enum CommsReplyId: u8 {
         /// Connect acknowledgement.
         0b01 => ConnectAck "Connect_Ack",
         /// Disconnect acknowledgement.

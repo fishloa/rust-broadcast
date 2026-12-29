@@ -428,7 +428,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     #[non_exhaustive]
-    pub enum ReleaseType: u16 = pub from_u16 / pub to_u16 {
+    pub enum ReleaseType: u16 {
         0 => Unknown "unknown version",
         1 => Released "released version",
         2 => Development "development version",

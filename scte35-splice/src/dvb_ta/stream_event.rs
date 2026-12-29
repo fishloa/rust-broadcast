@@ -54,7 +54,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TimelineType: u8 = pub from_bits & NIBBLE_MASK / pub bits {
+    pub enum TimelineType: u8 & NIBBLE_MASK = pub from_bits / pub bits {
         0x0 => None "no timeline used",
         /// PTS in the SCTE 35 message references video PTS.
         0x1 => VideoPts "PTS references video PTS",

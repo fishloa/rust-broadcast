@@ -65,7 +65,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum StatusItem: u32 = pub from_u32 / pub to_u32 {
+    pub enum StatusItem: u32 {
         /// Selection Information (Audience Metering; Table 43).
         1 => SelectionInformation "Selection Information",
         /// Port Profile (Audience Metering; Table 48).

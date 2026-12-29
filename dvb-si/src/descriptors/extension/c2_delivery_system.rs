@@ -30,7 +30,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum C2TuningFrequencyType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum C2TuningFrequencyType: u8, name(self) {
         0b00 => DataSliceTuningFrequency "Data Slice tuning frequency",
         0b01 => C2SystemCentreFrequency "C2 system centre frequency",
         /// Initial tuning position for a (dependent) Static Data Slice.
@@ -44,7 +44,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ActiveOfdmSymbolDuration: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ActiveOfdmSymbolDuration: u8, name(self) {
         /// 448 µs (4k FFT mode for 8 MHz CATV systems).
         0 => Us448 "448 µs (4k FFT, 8 MHz)",
         /// 597.33 µs (4k FFT mode for 6 MHz CATV systems).
@@ -58,7 +58,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum C2GuardInterval: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum C2GuardInterval: u8, name(self) {
         0 => G1_128 "1/128",
         1 => G1_64 "1/64",
         _ => Reserved,

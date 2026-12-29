@@ -478,7 +478,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TransmissionStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum TransmissionStatus: u8 {
         /// Ready to receive.
         0x00 => ReadyToReceive "ready_to_receive",
         /// Error: CICAM busy.
@@ -494,7 +494,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DrmStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum DrmStatus: u8 {
         /// Decryption possible.
         0x00 => DecryptionPossible "decryption_possible",
         /// Status currently undetermined.

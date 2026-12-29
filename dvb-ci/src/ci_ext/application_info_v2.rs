@@ -30,7 +30,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ApplicationTypeV2: u8 = pub from_u8 / pub to_u8 {
+    pub enum ApplicationTypeV2: u8 {
         /// Conditional Access (inherited from EN 50221 §8.4).
         0b01 => ConditionalAccess "Conditional_Access",
         /// Electronic Programme Guide (inherited from EN 50221 §8.4).

@@ -55,7 +55,7 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     #[rustfmt::skip] // deliberate column-aligned labels
-    pub enum Mpeg2ExtensionTag: u8 = pub from_u8 / pub to_u8 {
+    pub enum Mpeg2ExtensionTag: u8 {
         0x00 => Reserved0 "reserved",
         /// forbidden (PS only, Table 2-110).
         0x01 => Forbidden "forbidden",

@@ -46,7 +46,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum EquivalentSegmentationType: u8 = pub from_bits & NIBBLE_MASK / pub bits {
+    pub enum EquivalentSegmentationType: u8 & NIBBLE_MASK = pub from_bits / pub bits {
         0x0 => NoEquivalent "no equivalent",
         0x1 => DistributorPlacementOpportunity "Distributor Placement Opportunity (DPO)",
         0x2 => ProviderPlacementOpportunity "Provider Placement Opportunity (PPO)",

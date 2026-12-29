@@ -20,7 +20,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ScramblingMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ScramblingMode: u8, name(self) {
         0x01 => DvbCsa1 "DVB-CSA1",
         0x02 => DvbCsa2 "DVB-CSA2",
         /// DVB-CSA3 standard.

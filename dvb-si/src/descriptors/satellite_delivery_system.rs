@@ -165,7 +165,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum RollOff: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum RollOff: u8, name(self) {
         /// 0.35 (DVB-S default).
         0 => Alpha035 "α=0.35",
         /// 0.25 (DVB-S2 common).

@@ -45,7 +45,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ScanTableType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ScanTableType: u8, name(self) {
         0x00 => NotDefined "not defined",
         0x01 => Nit "NIT",
         0x02 => Bat "BAT",

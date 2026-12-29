@@ -11,7 +11,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum RangeType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum RangeType: u8, name(self) {
         /// production disparity hint (`production_disparity_hint_info()`).
         0x00 => ProductionDisparityHint "production disparity hint",
         /// multi-region disparity Supplemental Enhancement Information (SEI) present.

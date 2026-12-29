@@ -108,7 +108,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ModuleIdCommandKind: u8 = pub from_u8 / pub to_u8 {
+    pub enum ModuleIdCommandKind: u8 {
         /// host accepts the Module ID; module continues to Profile.
         0x01 => Acknowledgement "Acknowledgement",
         /// `module_id` carries a new ID to set.

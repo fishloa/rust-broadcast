@@ -112,7 +112,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum IpProtocolVersion: u8 = pub from_u8 / pub to_u8 {
+    pub enum IpProtocolVersion: u8 {
         0x01 => Ipv4 "ipv4",
         0x02 => Ipv6 "ipv6",
         _ => Reserved,
@@ -561,7 +561,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum IpConnectionType: u8 = pub from_u8 / pub to_u8 {
+    pub enum IpConnectionType: u8 {
         0x03 => IpDescriptor "ip_descriptor",
         0x04 => HostnameDescriptor "hostname_descriptor",
         0x06 => MulticastDescriptor "multicast_descriptor",

@@ -36,7 +36,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ModulationSystemType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ModulationSystemType: u8, name(self) {
         /// DVB-S2 (EN 302 307-1).
         0x00 => Dvbs2 "DVB-S2",
         /// DVB-T2 (EN 302 755).

@@ -112,7 +112,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum MaxPayloadCode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum MaxPayloadCode: u8, name(self) {
         0 => Byte2048 "2 048 byte",
         1 => Byte4096 "4 096 byte",
         2 => Byte8192 "8 192 byte",

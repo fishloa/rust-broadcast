@@ -21,7 +21,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum SsuModuleType: u8 = pub from_u8 / pub to_u8 {
+    pub enum SsuModuleType: u8 {
         0x00 => Executable "executable module type",
         0x01 => MemoryMappedCode "memory mapped code module type",
         0x02 => Data "data module type",

@@ -42,7 +42,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ControlRemoteAccess: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ControlRemoteAccess: u8, name(self) {
         /// redistribution over the Internet is enabled.
         0b00 => Enabled "redistribution enabled",
         /// redistribution over the Internet is enabled but only within a

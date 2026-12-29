@@ -78,7 +78,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ChinaCaptionCharSet: u8 = pub from_u8 & CHINA_CAPTION_CHAR_SET_MASK / pub to_u8 {
+    pub enum ChinaCaptionCharSet: u8 & CHINA_CAPTION_CHAR_SET_MASK {
         0 => Gb2312 "GB 2312-1980",
         1 => Gb13000_1 "GB 13000.1-2010",
         2 => Gb18030 "GB 18030-2005",

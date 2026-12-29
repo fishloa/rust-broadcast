@@ -61,7 +61,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum T2SisoMiso: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum T2SisoMiso: u8, name(self) {
         /// Single Input, Single Output (SISO).
         0 => Siso "SISO",
         /// Multiple Input, Single Output (MISO).
@@ -75,7 +75,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum T2Bandwidth: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum T2Bandwidth: u8, name(self) {
         0 => Mhz8 "8 MHz",
         1 => Mhz7 "7 MHz",
         2 => Mhz6 "6 MHz",
@@ -91,7 +91,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum T2GuardInterval: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum T2GuardInterval: u8, name(self) {
         0 => G1_32 "1/32",
         1 => G1_16 "1/16",
         2 => G1_8 "1/8",
@@ -108,7 +108,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum T2TransmissionMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum T2TransmissionMode: u8, name(self) {
         /// 2k mode.
         0 => Mode2k "2k",
         /// 8k mode.

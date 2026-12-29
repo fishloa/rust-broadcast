@@ -89,7 +89,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AudioRenderingIndication: u8 = pub from_u8 & AUDIO_RENDERING_MASK / pub to_u8 {
+    pub enum AudioRenderingIndication: u8 & AUDIO_RENDERING_MASK {
         /// no preference given for the reproduction channel layout.
         #[default]
         0 => NoPreference "no preference",

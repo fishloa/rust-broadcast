@@ -68,7 +68,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum EventReply: u8 = pub from_u8 / pub to_u8 {
+    pub enum EventReply: u8 {
         0 => BookedOk "Event booked OK",
         1 => TypeNotSupported "Event type not supported",
         2 => ResourcesConsumed "Event resources consumed",

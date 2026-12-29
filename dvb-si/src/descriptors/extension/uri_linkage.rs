@@ -20,7 +20,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum UriLinkageType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum UriLinkageType: u8, name(self) {
         0x00 => OnlineSdt "online SDT (Service Discovery & Selection)",
         0x01 => DvbIptvSds "DVB-IPTV SD&S",
         0x02 => MaterialResolutionServer "material resolution server",

@@ -33,7 +33,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ServiceType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ServiceType: u8, name(self) {
         0x01 => DigitalTelevision "digital television service",
         0x02 => DigitalRadioSound "digital radio sound service",
         0x03 => Teletext "teletext service",

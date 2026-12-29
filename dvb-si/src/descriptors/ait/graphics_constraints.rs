@@ -37,7 +37,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum GraphicsConfiguration: u8 = pub from_u8 / pub to_u8 {
+    pub enum GraphicsConfiguration: u8 {
         1 => FullScreenStandardDefinition "Full screen standard definition",
         2 => FullScreen960x540 "Full screen 960x540",
         3 => FullScreen1280x720 "Full screen 1280x720",

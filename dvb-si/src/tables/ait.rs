@@ -55,7 +55,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ControlCode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ControlCode: u8, name(self) {
         /// reserved for future use.
         0x00 => Reserved "Reserved",
         /// AUTOSTART: started on service selection unless already running.
@@ -86,7 +86,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ApplicationType: u16 = pub from_u16 / pub to_u16 / name(self) {
+    pub enum ApplicationType: u16, name(self) {
         0x0001 => DvbJ "DVB-J",
         0x0002 => DvbHtml "DVB-HTML",
         0x0010 => HbbTv "HbbTV",

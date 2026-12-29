@@ -50,7 +50,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum StorageProperty: u8 = pub from_u8 / pub to_u8 {
+    pub enum StorageProperty: u8 {
         0 => BroadcastRelated "broadcast related",
         1 => StandAlone "stand alone",
         _ => Reserved,

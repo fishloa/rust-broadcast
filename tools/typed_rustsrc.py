@@ -242,7 +242,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                 kind, name = m.groups()
                 start = offsets[n] + line.index("pub ")
                 it = Item(name, kind, clean_doc(docs), f, mod, line=n + 1, deprecated=dep_item)
-                spec_enum = kind == "enum" and re.match(r"pub enum \w+: \w+ =", s) is not None
+                spec_enum = kind == "enum" and re.match(r"pub enum \w+: \w+(?: &| =|, name\(| \{)", s) is not None
                 brace = text.find("{", start)
                 paren = text.find("(", start)
                 semi = text.find(";", start)

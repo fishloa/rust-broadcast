@@ -89,7 +89,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PlayerVerifyStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum PlayerVerifyStatus: u8 {
         /// OK, service playback is possible.
         0x00 => Ok "ok",
         /// Error, service playback is not possible.
@@ -105,7 +105,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum InputStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum InputStatus: u8 {
         /// OK, a Local TS has switched to Input Mode.
         0x00 => Ok "ok",
         /// Request refused.
@@ -125,7 +125,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PlayStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum PlayStatus: u8 {
         /// Error, content play is not possible (unsupported format/protocol).
         0x01 => PlayNotPossible "play_not_possible",
         /// Error, unrecoverable error.
@@ -143,7 +143,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum SeekMode: u8 = pub from_u8 / pub to_u8 {
+    pub enum SeekMode: u8 {
         0x00 => Absolute "absolute",
         /// Relative to current position.
         0x01 => Relative "relative",
@@ -158,7 +158,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum UpdateStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum UpdateStatus: u8 {
         /// OK, Host processed the updated PMT and is ready to receive the Local TS.
         0x00 => Ok "ok",
         /// Request refused.

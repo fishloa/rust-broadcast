@@ -35,7 +35,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     #[non_exhaustive]
-    pub enum MessageTypeId: u8 = pub from_u8 / pub to_u8 {
+    pub enum MessageTypeId: u8 {
         /// Set Chunk Size (§5.4.1).
         1 => SetChunkSize "set chunk size",
         /// Abort Message (§5.4.2).

@@ -30,7 +30,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum SubtitlingType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum SubtitlingType: u8, name(self) {
         0x01 => EbuTeletextSubtitles "EBU teletext subtitles",
         0x02 => AssociatedEbuTeletext "associated EBU teletext",
         0x03 => VbiData "VBI data",

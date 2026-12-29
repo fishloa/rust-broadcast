@@ -68,7 +68,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum IconTransportMode: u8 = pub from_u8 & TRANSPORT_MODE_VALUE_MASK / pub to_u8 / name(self) {
+    pub enum IconTransportMode: u8 & TRANSPORT_MODE_VALUE_MASK, name(self) {
         /// the icon is delivered in the `icon_data_byte` sequence of bytes.
         0 => InlineData "inline data",
         /// the location of the icon file is identified by the URL conveyed in

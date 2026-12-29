@@ -277,7 +277,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DatatypeId: u8 = pub from_u8 / pub to_u8 {
+    pub enum DatatypeId: u8 {
         /// `uri_message` (25).
         25 => UriMessage "uri_message",
         /// `program_number` (26).
@@ -312,7 +312,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum OperatingMode: u8 = pub from_u8 / pub to_u8 {
+    pub enum OperatingMode: u8 {
         0x01 => Timeshift "Timeshift",
         /// Unattended Recording.
         0x02 => UnattendedRecording "Unattended_Recording",

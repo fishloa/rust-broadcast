@@ -371,7 +371,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AssociationType: u8 = pub from_u8 & ASSOCIATION_TYPE_MASK / pub to_u8 / name(self) {
+    pub enum AssociationType: u8 & ASSOCIATION_TYPE_MASK, name(self) {
         /// UTC without leap second signalling.
         0 => UtcWithoutLeap "UTC without leap second",
         /// UTC with leap second signalling.
@@ -430,7 +430,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TimePlanMode: u8 = pub from_u8 & TIME_PLAN_MODE_MASK / pub to_u8 / name(self) {
+    pub enum TimePlanMode: u8 & TIME_PLAN_MODE_MASK, name(self) {
         /// simple dwell/on-time plan (mode 0).
         0b00 => DwellOnTime "dwell/on-time",
         /// bitmap plan (mode 1).
@@ -634,7 +634,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum InterpolationType: u8 = pub from_u8 & INTERPOLATION_TYPE_MASK / pub to_u8 / name(self) {
+    pub enum InterpolationType: u8 & INTERPOLATION_TYPE_MASK, name(self) {
         0 => Reserved0 "Reserved",
         1 => Linear "Linear",
         2 => Lagrange "Lagrange",

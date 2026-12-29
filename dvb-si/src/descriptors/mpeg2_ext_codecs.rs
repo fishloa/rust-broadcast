@@ -214,7 +214,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum MediaTypeIdc: u8 = pub from_u8 / pub to_u8 {
+    pub enum MediaTypeIdc: u8 {
         0 => Unknown "unknown",
         1 => Video "video",
         2 => Audio "audio",
@@ -228,7 +228,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ConfigurationType: u8 = pub from_u8 / pub to_u8 {
+    pub enum ConfigurationType: u8 {
         /// complete: a single playable experience.
         0 => Complete "complete",
         /// partial: not playable alone.

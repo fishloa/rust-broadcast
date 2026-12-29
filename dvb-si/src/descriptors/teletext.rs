@@ -27,7 +27,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TeletextType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum TeletextType: u8, name(self) {
         0x01 => InitialPage "initial teletext page",
         0x02 => SubtitlePage "teletext subtitle page",
         0x03 => AdditionalInformationPage "additional information page",

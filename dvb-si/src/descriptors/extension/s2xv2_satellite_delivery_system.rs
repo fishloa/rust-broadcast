@@ -170,7 +170,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum S2Xv2Mode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum S2Xv2Mode: u8, name(self) {
         /// Reserved for future use (0).
         0 => Reserved0 "reserved for future use",
         /// S2X (1).

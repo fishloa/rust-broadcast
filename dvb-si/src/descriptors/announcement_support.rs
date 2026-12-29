@@ -69,7 +69,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AnnouncementType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum AnnouncementType: u8, name(self) {
         0x00 => EmergencyAlarm "Emergency alarm",
         0x01 => RoadTrafficFlash "Road Traffic flash",
         0x02 => PublicTransportFlash "Public Transport flash",
@@ -87,7 +87,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ReferenceType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ReferenceType: u8, name(self) {
         0x00 => UsualAudioStream "broadcast in the usual audio stream of the service",
         0x01 => SeparateAudioStream "broadcast in a separate audio stream that is part of the service",
         0x02 => DifferentServiceSameTs "broadcast by a different service within the same DVB transport stream",

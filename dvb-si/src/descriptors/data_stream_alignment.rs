@@ -18,7 +18,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AlignmentType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum AlignmentType: u8, name(self) {
         /// Slice, or video access unit aligned at PES packet start.
         0x01 => SliceOrVideoAccessUnit "Slice, or video access unit",
         /// Video access unit aligned at PES packet start.

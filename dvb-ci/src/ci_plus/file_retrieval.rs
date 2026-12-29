@@ -45,7 +45,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AckCode: u8 = pub from_u8 / pub to_u8 {
+    pub enum AckCode: u8 {
         /// OK, the application environment is supported by the Host.
         0x01 => Ok "ok",
         /// Unknown DomainIdentifier, not supported by the Host.

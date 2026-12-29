@@ -147,9 +147,10 @@ fn pub_enums(src: &str) -> BTreeSet<String> {
     enums
 }
 
-/// `pub enum Name: u8 = from_u8 / to_u8 {`: the `broadcast_common::spec_enum!`
-/// header, which generates `name()` and `Display` for every row. A plain enum
-/// has no `:` after its name.
+/// `pub enum Name: u8 {`, `... & MASK {`, `... = from_x / to_x {` or
+/// `..., name(self) {`: the `broadcast_common::spec_enum!` header, which
+/// generates `name()` and `Display` for every row. A plain enum has no `:` after
+/// its name, and `wire_enum!` continues with `, error(`.
 fn declared_by_spec_enum(src: &str, name: &str) -> bool {
     let header = format!("pub enum {name}:");
     src.lines().any(|l| {
@@ -157,7 +158,10 @@ fn declared_by_spec_enum(src: &str, name: &str) -> bool {
             let after_repr = rest
                 .trim_start()
                 .trim_start_matches(|c: char| c.is_alphanumeric());
-            after_repr.trim_start().starts_with('=')
+            let next = after_repr.trim_start();
+            ["{", "&", "=", ", name("]
+                .iter()
+                .any(|t| next.starts_with(t))
         })
     })
 }

@@ -49,7 +49,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum SystemIdentifier: u8 = pub from_u8 / pub to_u8 {
+    pub enum SystemIdentifier: u8 {
         /// "Abstract" (tuning info is module-specific).
         0 => Abstract "Abstract",
         /// DVB-C (tuning info as the DVB SI cable delivery system descriptor).

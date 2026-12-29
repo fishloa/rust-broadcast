@@ -32,7 +32,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CpStatus: u8 = pub from_u8 / pub to_u8 {
+    pub enum CpStatus: u8 {
         0b01 => Inactive "Copy Protection Inactive",
         0x02 => Active "Copy Protection Active",
         /// `FF` — ID mismatch.

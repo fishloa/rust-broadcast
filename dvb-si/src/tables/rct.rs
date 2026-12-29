@@ -183,7 +183,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum LinkType: u8 = pub from_u8 & LINK_TYPE_VALUE_MASK / pub to_u8 / name(self) {
+    pub enum LinkType: u8 & LINK_TYPE_VALUE_MASK, name(self) {
         /// URI string only.
         0x0 => UriString "URI String",
         /// Binary locator only.

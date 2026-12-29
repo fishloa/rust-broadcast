@@ -27,7 +27,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DisplayControlCmd: u8 = pub from_u8 / pub to_u8 {
+    pub enum DisplayControlCmd: u8 {
         /// enter the MMI mode indicated by the MMI_mode byte.
         0b01 => SetMmiMode "set_mmi_mode",
         /// request the display character-table list.
@@ -47,7 +47,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum MmiMode: u8 = pub from_u8 / pub to_u8 {
+    pub enum MmiMode: u8 {
         /// open a high-level MMI session.
         0b01 => HighLevel "high_level",
         /// open a low-level overlay-graphics session.
@@ -134,7 +134,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DisplayReplyId: u8 = pub from_u8 / pub to_u8 {
+    pub enum DisplayReplyId: u8 {
         /// acknowledge of the selected MMI mode.
         0b01 => MmiModeAck "mmi_mode_ack",
         /// list of display character tables.
@@ -495,7 +495,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum KeypadControlCmd: u8 = pub from_u8 / pub to_u8 {
+    pub enum KeypadControlCmd: u8 {
         /// intercept all keypresses.
         0b01 => InterceptAllKeypresses "intercept_all_keypresses",
         /// ignore all keypresses.
@@ -717,7 +717,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DisplayMessageId: u8 = pub from_u8 / pub to_u8 {
+    pub enum DisplayMessageId: u8 {
         0b00 => DisplayOk "Display OK",
         0b01 => DisplayError "Display Error",
         0x02 => DisplayOutOfMemory "Display out of memory",
@@ -1102,7 +1102,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum DownloadReplyId: u8 = pub from_u8 / pub to_u8 {
+    pub enum DownloadReplyId: u8 {
         0b00 => DownloadOk "Download OK",
         /// Not an object data segment (`object_id` should be `0xFFFF`).
         0b01 => NotAnObjectDataSegment "Not an object data segment",

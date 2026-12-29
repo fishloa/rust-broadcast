@@ -17,7 +17,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShDiversityMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShDiversityMode: u8, name(self) {
         0x00 => NoDiversity "no diversity",
         /// paTS only (0b1000).
         0x08 => PaTsOnly "paTS only",
@@ -36,7 +36,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShPolarization: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShPolarization: u8, name(self) {
         0 => LinearHorizontal "linear horizontal",
         1 => LinearVertical "linear vertical",
         2 => CircularLeft "circular left",
@@ -50,7 +50,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShRollOff: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShRollOff: u8, name(self) {
         0 => Alpha035 "α = 0.35",
         1 => Alpha025 "α = 0.25",
         2 => Alpha015 "α = 0.15",
@@ -63,7 +63,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShModulationModeType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShModulationModeType: u8, name(self) {
         0 => Qpsk "QPSK",
         1 => Psk8 "8PSK",
         2 => Apsk16 "16APSK",
@@ -76,7 +76,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShCodeRate: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShCodeRate: u8, name(self) {
         0x00 => Rate1_5Standard "1/5 standard",
         0x01 => Rate2_9Standard "2/9 standard",
         0x02 => Rate1_4Standard "1/4 standard",
@@ -98,7 +98,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShBandwidth: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShBandwidth: u8, name(self) {
         0 => Mhz8 "8 MHz",
         1 => Mhz7 "7 MHz",
         2 => Mhz6 "6 MHz",
@@ -113,7 +113,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShConstellationAndHierarchy: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShConstellationAndHierarchy: u8, name(self) {
         0 => Qpsk "QPSK",
         1 => Qam16NonHierarchical "16QAM, non-hierarchical",
         /// 16QAM, hierarchical, α = 1.
@@ -131,7 +131,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShGuardInterval: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShGuardInterval: u8, name(self) {
         0 => G1_32 "1/32",
         1 => G1_16 "1/16",
         2 => G1_8 "1/8",
@@ -145,7 +145,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum ShTransmissionMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum ShTransmissionMode: u8, name(self) {
         0 => Mode1k "1k mode",
         1 => Mode2k "2k mode",
         2 => Mode4k "4k mode",

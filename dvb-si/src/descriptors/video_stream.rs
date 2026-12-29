@@ -65,7 +65,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum FrameRateCode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum FrameRateCode: u8, name(self) {
         0x0 => Forbidden "forbidden",
         /// 23.976 Hz.
         0x1 => Frame23_976 "23.976",

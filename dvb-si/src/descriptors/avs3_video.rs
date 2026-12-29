@@ -77,7 +77,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum Avs3FrameRateCode: u8 = pub from_u8 & FRAME_RATE_CODE_MASK / pub to_u8 {
+    pub enum Avs3FrameRateCode: u8 & FRAME_RATE_CODE_MASK {
         0b0000 => Forbidden "forbidden",
         0b0001 => Fps23_976 "23.976 Hz",
         /// 24 Hz (also allows 23.976 when `multiple_frame_rate_flag`).

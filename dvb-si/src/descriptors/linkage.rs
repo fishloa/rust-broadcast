@@ -241,7 +241,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum HandOverType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum HandOverType: u8, name(self) {
         0x1 => DvbIdenticalNeighbouringCountry "DVB hand-over to an identical service in a neighbouring country",
         0x2 => DvbLocalVariation "DVB hand-over to a local variation of the same service",
         0x3 => DvbAssociatedService "DVB hand-over to an associated service",
@@ -254,7 +254,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum LinkType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum LinkType: u8, name(self) {
         /// SD (linkage_type 0x0E) or UHD (linkage_type 0x0F).
         0 => SdOrUhd "SD (0x0E) / UHD (0x0F)",
         /// HD (linkage_type 0x0E) or service frame compatible
@@ -273,7 +273,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TargetIdType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum TargetIdType: u8, name(self) {
         0 => UseTransportStreamId "use transport_stream_id",
         1 => UseTargetTransportStreamId "use target_transport_stream_id",
         2 => MatchAnyTransportStreamId "match any transport_stream_id (wildcard)",

@@ -39,7 +39,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum Ac3ServiceType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum Ac3ServiceType: u8, name(self) {
         /// Complete Main (CM) — valid when `full_service` is set.
         0 => CompleteMain "Complete Main (CM)",
         /// Music and Effects (ME) — valid when `full_service` is not set.
@@ -62,7 +62,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum Ac3ChannelMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum Ac3ChannelMode: u8, name(self) {
         0 => Mono "Mono",
         /// 1+1 Mode (dual mono).
         1 => OnePlusOne "1+1 Mode",

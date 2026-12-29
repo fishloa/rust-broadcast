@@ -22,7 +22,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum S2XMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum S2XMode: u8, name(self) {
         0 => Reserved0 "reserved for future use",
         1 => S2X "S2X",
         2 => S2XTimeSlicing "S2X + time slicing",
@@ -36,7 +36,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TsGsS2XMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum TsGsS2XMode: u8, name(self) {
         0 => GenericPacketized "generic packetized",
         1 => Gse "GSE",
         2 => GseHighEfficiency "GSE high efficiency mode",

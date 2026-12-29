@@ -21,7 +21,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum IspAccessMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum IspAccessMode: u8, name(self) {
         0x00 => NotUsed "not used",
         0x01 => Dialup "dialup",
         _ => Reserved,

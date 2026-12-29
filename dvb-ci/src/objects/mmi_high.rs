@@ -215,7 +215,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum AnswId: u8 = pub from_u8 / pub to_u8 {
+    pub enum AnswId: u8 {
         /// the user wishes to abort the dialogue.
         0b00 => Cancel "cancel",
         /// the object contains the user input.

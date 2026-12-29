@@ -23,7 +23,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CaPmtListManagement: u8 = pub from_u8 / pub to_u8 {
+    pub enum CaPmtListManagement: u8 {
         /// neither first nor last of the list.
         0b00 => More "more",
         /// first of a new list (replaces previous selections).
@@ -45,7 +45,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CaPmtCmdId: u8 = pub from_u8 / pub to_u8 {
+    pub enum CaPmtCmdId: u8 {
         /// application may start descrambling / MMI immediately.
         0b01 => OkDescrambling "ok_descrambling",
         /// application may start MMI but not descrambling yet.

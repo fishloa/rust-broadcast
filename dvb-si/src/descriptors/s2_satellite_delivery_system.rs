@@ -91,7 +91,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum TsGsMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum TsGsMode: u8, name(self) {
         0 => GenericPacketized "Generic Packetized",
         1 => Gse "Generic Stream Encapsulation (GSE)",
         2 => DvbTransportStream "DVB transport stream",

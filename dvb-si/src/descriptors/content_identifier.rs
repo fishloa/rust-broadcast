@@ -40,7 +40,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum CridType: u8 = pub from_u8 / pub to_u8 / name(self) {
+    pub enum CridType: u8, name(self) {
         0x00 => NoTypeDefined "no type defined",
         /// CRID references the item of content that this event is an
         /// instance of.
