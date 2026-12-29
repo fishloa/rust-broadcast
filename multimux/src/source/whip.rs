@@ -1355,6 +1355,13 @@ impl KeyframeRequests {
         }
     }
 
+    fn change_ssrc(&self, from: rtp_packet::Ssrc, to: rtp_packet::Ssrc) {
+        if let Some(requester) = self.requester.lock().as_mut() {
+            requester.change_ssrc(from, to);
+        }
+        self.due.lock().retain(|ssrc| *ssrc != from);
+    }
+
     fn on_timer(&self, now: stage::Instant) {
         if let Some(requester) = self.requester.lock().as_mut() {
             for request in requester.on_timer(now) {
@@ -1626,16 +1633,13 @@ impl WhipIngestSession {
     }
 
     fn note_loss(&mut self, event: &transmux::RtpLossEvent) {
-        let (track_id, ssrc) = match event {
-            transmux::RtpLossEvent::SequenceGap { track_id, ssrc, .. } => (*track_id, Some(*ssrc)),
-            transmux::RtpLossEvent::DamagedAccessUnit { track_id }
-            | transmux::RtpLossEvent::DroppedAccessUnit { track_id, .. } => (*track_id, None),
+        let track_id = match event {
+            transmux::RtpLossEvent::SequenceGap { track_id, .. }
+            | transmux::RtpLossEvent::DamagedAccessUnit { track_id }
+            | transmux::RtpLossEvent::DroppedAccessUnit { track_id, .. } => track_id,
             _ => return,
         };
-        let media_ssrc = ssrc
-            .map(rtp_packet::Ssrc::new)
-            .or_else(|| self.track_media_ssrc.get(&track_id).copied());
-        if let Some(media_ssrc) = media_ssrc
+        if let Some(media_ssrc) = self.track_media_ssrc.get(track_id).copied()
             && self.pli_negotiated
         {
             self.keyframes.record(
@@ -1676,9 +1680,13 @@ impl Stage for WhipIngestSession {
         let media_ssrc = rtp_packet::RtpPacket::parse(input)
             .ok()
             .map(|pkt| rtp_packet::Ssrc::new(pkt.ssrc.get()));
-        if let Some(ssrc) = media_ssrc {
-            self.track_media_ssrc
-                .insert(TrackId::new(track_id.value()), ssrc);
+        if let Some(ssrc) = media_ssrc
+            && let Some(before) = self
+                .track_media_ssrc
+                .insert(TrackId::new(track_id.value()), ssrc)
+            && before != ssrc
+        {
+            self.keyframes.change_ssrc(before, ssrc);
         }
         self.last_feed_now = now;
         let samples = self

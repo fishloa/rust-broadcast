@@ -160,3 +160,32 @@ async fn a_pli_is_never_sent_when_the_offer_did_not_offer_it() {
     );
     token.cancel();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_publisher_that_changed_its_ssrc_is_asked_for_the_new_one_only() {
+    let (addr, _shared, token) = whip_route().await;
+    let mut peer = Peer::connect_with_rtcp_fb(addr, "/whip", RTCP_FB_PLI).await;
+    let started = tokio::time::Instant::now();
+    for i in 0..60u16 {
+        peer.send_packet(
+            i,
+            u32::from(i) * 3600,
+            SSRC + u32::from(i % 6),
+            &NON_IDR_SLICE,
+        )
+        .await;
+        pump(&mut peer, Duration::from_millis(5)).await;
+    }
+    pump(&mut peer, Duration::from_secs(3)).await;
+    let plis = peer.pli_media_ssrcs();
+    let waited = started.elapsed();
+    let bound = waited.as_secs() as usize + 2;
+    assert!(!plis.is_empty(), "at least one PLI");
+    assert!(
+        plis.len() <= bound,
+        "{} PLIs in {waited:?}: {plis:?}",
+        plis.len()
+    );
+    assert_eq!(plis.last(), Some(&Ssrc::new(SSRC + 5)), "{plis:?}");
+    token.cancel();
+}

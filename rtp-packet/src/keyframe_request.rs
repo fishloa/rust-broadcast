@@ -203,6 +203,15 @@ impl KeyframeRequester {
         self.tracks.keys().map(|&ssrc| Ssrc::new(ssrc))
     }
 
+    /// A track goes on under another media SSRC (its sender restarted, RFC 3550 §8.2): its state,
+    /// the spacing of its requests included, moves from `from` to `to`, and nothing is asked of
+    /// `from` any more. Without it the state of every SSRC ever seen stays.
+    pub fn change_ssrc(&mut self, from: Ssrc, to: Ssrc) {
+        if let Some(track) = self.tracks.remove(&from.get()) {
+            self.tracks.insert(to.get(), track);
+        }
+    }
+
     /// Report `event` observed at `now`; the request to send now, if one is
     /// due for that track.
     pub fn on_event(&mut self, event: KeyframeEvent, now: Instant) -> Option<KeyframeRequest> {
@@ -599,5 +608,27 @@ mod tests {
             RequestReason::NoKeyframeYet
         );
         let _ = MS;
+    }
+
+    #[test]
+    fn a_track_that_changes_its_ssrc_keeps_one_state_and_its_spacing() {
+        let mut requester = KeyframeRequester::new(
+            RequestPolicy::with_minimum_spacing(SEC).with_repeat_while_unanswered(true),
+        );
+        let picture = |ssrc: u32| KeyframeEvent::Picture {
+            media_ssrc: Ssrc::new(ssrc),
+            is_keyframe: false,
+        };
+        assert!(requester.on_event(picture(0), at(0)).is_some());
+        for ssrc in 1..500u32 {
+            requester.change_ssrc(Ssrc::new(ssrc - 1), Ssrc::new(ssrc));
+            assert_eq!(requester.on_event(picture(ssrc), at(u64::from(ssrc))), None);
+        }
+        assert_eq!(requester.media_ssrcs().count(), 1);
+        let asked: Vec<u32> = requester
+            .on_timer(at(1000))
+            .map(|request| request.media_ssrc.get())
+            .collect();
+        assert_eq!(asked, [499], "only the SSRC in use is asked");
     }
 }
