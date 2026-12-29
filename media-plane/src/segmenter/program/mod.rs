@@ -1104,9 +1104,6 @@ pub struct ProgramSegmenter {
     /// [`Self::anchor`] says, 90 kHz: the anchor was taken after a gap that has
     /// been left out since.
     anchor_moves: BTreeMap<u32, i64>,
-    /// Segments cut where the track that times them had no media, which may
-    /// end short of the target.
-    off_grid: BTreeSet<u32>,
     /// When a sample of the track that times the segments last arrived.
     anchor_seen: Option<stage::Instant>,
     /// Samples of the track that times the segments from the one that came
@@ -1818,7 +1815,6 @@ impl ProgramSegmenter {
             timeline: transmux::JumpDetector::new(config.timeline_jump),
             without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
-            off_grid: BTreeSet::new(),
             anchor_seen: None,
             returning: Vec::new(),
             held_over: None,
@@ -2049,13 +2045,8 @@ impl ProgramSegmenter {
             Some(&(from, to)) => rescale_i64(until, from, to, Rounding::Nearest),
             None => until,
         };
-        let before = self.seg.open_segment();
         if let Err(e) = self.seg.lead_without_anchor(until) {
             tracing::warn!(error = %e, %track_id, "segmenter refused parts without a track");
-        }
-        let open = self.seg.open_segment();
-        if open > before {
-            self.off_grid.extend(before..=open);
         }
     }
 
@@ -2533,16 +2524,14 @@ impl ProgramSegmenter {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
-            let before = self.seg.open_segment();
             if let Some(resumes) = resumes.map(declared) {
                 self.seg
                     .lead_until_anchor(resumes, u64::try_from(ticks).unwrap_or(0))?;
             }
-            let open = self.seg.open_segment();
-            if open > before {
-                self.off_grid.extend(before..=open);
-            }
-            *self.anchor_moves.entry(open).or_default() += moved;
+            *self
+                .anchor_moves
+                .entry(self.seg.open_segment())
+                .or_default() += moved;
         }
         self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0))
     }
@@ -3284,21 +3273,10 @@ impl ProgramSegmenter {
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
-        let off_grid = self.off_grid.remove(&segment.segment_seq.value());
-        let short_by = if off_grid {
-            self.config.target_duration.saturating_sub(duration)
-        } else {
-            Duration::ZERO
-        };
         let without_media = self
             .without_media
             .remove(&segment.segment_seq.value())
             .unwrap_or_default();
-        let without_media = if off_grid {
-            duration.saturating_sub(self.config.target_duration)
-        } else {
-            without_media
-        };
         let entry = SegmentEntry::new(
             segment.bytes,
             segment.segment_seq,
@@ -3306,8 +3284,7 @@ impl ProgramSegmenter {
             broadcast_core::stage::Instant::from_nanos(start_ns),
             discontinuous,
         )
-        .with_time_without_media(without_media)
-        .with_time_short(short_by);
+        .with_time_without_media(without_media);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 

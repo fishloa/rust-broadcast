@@ -1986,7 +1986,9 @@ impl LlHlsSegmenter {
                 self.led_segment = true;
             }
             let first = self.led == 0 && !self.led_segment;
-            let parted = self.anchor_seg_dur.saturating_sub(if first { unparted } else { 0 });
+            let parted = self
+                .anchor_seg_dur
+                .saturating_sub(if first { unparted } else { 0 });
             let room = self.target_ticks.saturating_sub(parted);
             let step = match room {
                 0 => self.part_target_ticks,
