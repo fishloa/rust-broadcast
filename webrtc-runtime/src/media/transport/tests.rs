@@ -3445,14 +3445,14 @@ fn queue_rtcp_writes_a_pli_for_the_selected_peer_after_the_handshake() {
 
     let mut bare =
         MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).unwrap();
-    assert_eq!(bare.queue_rtcp(&compound).unwrap(), false);
+    assert!(!bare.queue_rtcp(&compound).unwrap());
     assert!(
         bare.poll_transmit().is_none(),
         "nothing queued, nothing sent"
     );
 
     let (mut mt, peer) = transport_with_completed_handshake(SetupRole::Passive);
-    assert_eq!(mt.queue_rtcp(&compound).unwrap(), true);
+    assert!(mt.queue_rtcp(&compound).unwrap());
     let datagram = mt.poll_transmit().expect("the queued PLI");
     assert_eq!(datagram.peer, peer);
     let mut reader = b3_srtp_reader();

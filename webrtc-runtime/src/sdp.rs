@@ -227,7 +227,7 @@ pub fn offer_allows_pli(media: &SdpMedia, payload_type: u8) -> bool {
             return false;
         }
         let tokens: Vec<&str> = words.collect();
-        tokens.first() == Some(&"nack") && tokens.iter().any(|token| *token == "pli")
+        tokens.first() == Some(&"nack") && tokens.contains(&"pli")
     })
 }
 
