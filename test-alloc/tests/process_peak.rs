@@ -48,10 +48,15 @@ fn size_classes_count_live_bytes_and_blocks_per_power_of_two() {
 #[test]
 fn a_free_of_a_block_allocated_before_arming_cannot_wrap_the_size_counters() {
     A.disarm_sizes();
-    let held = std::hint::black_box(vec![0u8; 100]);
+    let held = std::hint::black_box(vec![0u8; 100_000]);
     A.arm_sizes();
     drop(held);
-    let sum: usize = A.size_classes().iter().map(|(_, b, _)| b).sum();
-    assert!(sum < (1 << 20), "size counters wrapped: {sum}");
+    let class: usize = A
+        .size_classes()
+        .iter()
+        .filter(|(bound, _, _)| *bound == 131_072)
+        .map(|(_, b, _)| *b)
+        .sum();
+    assert!(class < 1_000_000, "size counters wrapped: {class}");
     A.disarm_sizes();
 }
