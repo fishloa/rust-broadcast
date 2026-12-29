@@ -123,7 +123,7 @@ What each crate is, its standards and versions: [`docs/CRATES.md`](docs/CRATES.m
 - `broadcast-common`: independent versioning (`broadcast-common-v*`); carries the workspace default reserved-bit policy.
 - `broadcast-net`: only runtimes, clients and `multimux` depend on it.
 - `broadcast-codec`: holds no codec; no link-time registration; API 0.x.
-- `broadcast-bitstream`: reads facts only, so no serializer (its module doc says so); features gate codecs.
+- `broadcast-bitstream`: most readers only take facts out and have no serializer; features gate codecs.
 - `dvb-ci-runtime`: Linux-gated code; cross-clippy before pushing.
 - `dvb-stream`, `srt-runtime`: bind UDP via `broadcast_net::udp_bind`.
 - `rtp-packet`: the one owner of RFC 3550/RTCP; `fmtp` renderers live here.
