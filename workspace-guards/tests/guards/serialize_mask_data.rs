@@ -162,12 +162,17 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "objects/mmi_display.rs",
-                "((g.composition_buffer_bytes & NIBBLE_MASK) << NIBBLE_SHIFT)",
+                "(((g.display_bytes & 0x0F) as u8) << 4)",
+                "low nibble of display_bytes, which is range-checked to 12 bits before the write",
+            ),
+            (
+                "objects/mmi_display.rs",
+                "((g.composition_buffer_bytes & 0x0F) << 4)",
                 "low nibble of a whole u8 split across two bytes; nothing is dropped",
             ),
             (
                 "objects/mmi_display.rs",
-                "((g.object_cache_bytes & NIBBLE_MASK) << NIBBLE_SHIFT) | n;",
+                "((g.object_cache_bytes & 0x0F) << 4) | n;",
                 "low nibble of a whole u8 split across two bytes; nothing is dropped",
             ),
         ],
@@ -289,7 +294,7 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "payload/aux_iq.rs",
-                "(self.aux_id & NIBBLE_MASK) << AUX_ID_SHIFT;",
+                "(self.aux_id & 0x0F) << AUX_ID_SHIFT;",
                 "aux_id is rejected outside 1..=15 earlier in serialize_into",
             ),
             (
@@ -441,12 +446,12 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "norm.rs",
-                "(self.version << VERSION_SHIFT) | (ty & NIBBLE_MASK);",
+                "(self.version << VERSION_SHIFT) | (ty & 0x0F);",
                 "version and type are fit_bits-checked on the lines above",
             ),
             (
                 "norm.rs",
-                "(self.backoff << BACKOFF_SHIFT) | (self.gsize & NIBBLE_MASK);",
+                "(self.backoff << BACKOFF_SHIFT) | (self.gsize & 0x0F);",
                 "backoff and gsize are fit_bits-checked on the lines above",
             ),
         ],
