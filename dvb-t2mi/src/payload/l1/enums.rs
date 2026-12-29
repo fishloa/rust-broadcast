@@ -56,6 +56,8 @@ broadcast_common::spec_enum! {
     }
 }
 
+const L1_CODE_RATE_MASK: u8 = 0x03;
+
 /// L1-post code rate — EN 302 755 §7.2.2 Table 25 (2-bit field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -71,7 +73,7 @@ impl L1CodeRate {
     /// Decode from the 2-bit wire value.
     #[must_use]
     pub fn from_u8(v: u8) -> Self {
-        match v & 0x03 {
+        match v & L1_CODE_RATE_MASK {
             0 => Self::R1_2,
             other => Self::Reserved(other),
         }
@@ -86,6 +88,8 @@ impl L1CodeRate {
         }
     }
 }
+
+const L1_FEC_TYPE_MASK: u8 = 0x03;
 
 /// L1-post FEC type — EN 302 755 §7.2.2 Table 26 (2-bit field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +106,7 @@ impl L1FecType {
     /// Decode from the 2-bit wire value.
     #[must_use]
     pub fn from_u8(v: u8) -> Self {
-        match v & 0x03 {
+        match v & L1_FEC_TYPE_MASK {
             0 => Self::Ldpc16K,
             other => Self::Reserved(other),
         }
@@ -190,12 +194,14 @@ broadcast_common::spec_enum! {
     }
 }
 
+const PLP_MODULATION_MASK: u8 = 0x07;
+
 broadcast_common::spec_enum! {
     /// PLP modulation — EN 302 755 §7.2.3.1 Table 33 (3-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PlpModulation: u8 = pub from_u8 & PLP_TYPE_MASK / pub to_u8 {
+    pub enum PlpModulation: u8 = pub from_u8 & PLP_MODULATION_MASK / pub to_u8 {
         0b000 => Qpsk "QPSK",
         0b001 => Qam16 "16-QAM",
         0b010 => Qam64 "64-QAM",
@@ -218,12 +224,14 @@ broadcast_common::spec_enum! {
     }
 }
 
+const PLP_MODE_MASK: u8 = 0x03;
+
 broadcast_common::spec_enum! {
     /// PLP mode — EN 302 755 §7.2.3.1 Table 35 (2-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PlpMode: u8 = pub from_u8 & PLP_FEC_TYPE_MASK / pub to_u8 {
+    pub enum PlpMode: u8 = pub from_u8 & PLP_MODE_MASK / pub to_u8 {
         /// Not specified (valid only if T2_VERSION='0000').
         0b00 => NotSpecified "Not specified",
         /// Normal Mode.
@@ -233,6 +241,8 @@ broadcast_common::spec_enum! {
         _ => Reserved,
     }
 }
+
+const AUX_STREAM_TYPE_MASK: u8 = 0x0F;
 
 /// Auxiliary stream type — EN 302 755 §7.2.3.1 Table 36 (4-bit field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,7 +259,7 @@ impl AuxStreamType {
     /// Decode from the 4-bit wire value.
     #[must_use]
     pub fn from_u8(v: u8) -> Self {
-        match v & 0x0F {
+        match v & AUX_STREAM_TYPE_MASK {
             0 => Self::TxSig,
             other => Self::Reserved(other),
         }
@@ -285,12 +295,14 @@ broadcast_common::spec_enum! {
     }
 }
 
+const PAPR_REDUCTION_VN_MASK: u8 = 0x0F;
+
 broadcast_common::spec_enum! {
     /// PAPR reduction for T2_VERSION > '0000' — EN 302 755 §7.2.2 Table 23b (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PaprReductionVn: u8 = pub from_u8 & PAPR_REDUCTION_V0_MASK / pub to_u8 {
+    pub enum PaprReductionVn: u8 = pub from_u8 & PAPR_REDUCTION_VN_MASK / pub to_u8 {
         /// L1-ACE is used and TR is used on P2 symbols only.
         0b0000 => L1AceTrOnP2 "L1-ACE, TR on P2 only",
         /// L1-ACE and ACE only are used.
@@ -314,6 +326,8 @@ pub enum PaprReduction {
     Vn(PaprReductionVn),
 }
 
+const PLP_CODE_RATE_MASK: u8 = 0x07;
+
 broadcast_common::spec_enum! {
     /// PLP code rate (T2-base profile column) — EN 302 755 §7.2.3.1 Table 32 (3-bit field).
     ///
@@ -321,7 +335,7 @@ broadcast_common::spec_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
-    pub enum PlpCodeRate: u8 = pub from_u8 & PLP_TYPE_MASK / pub to_u8 {
+    pub enum PlpCodeRate: u8 = pub from_u8 & PLP_CODE_RATE_MASK / pub to_u8 {
         0b000 => R1_2 "1/2",
         0b001 => R3_5 "3/5",
         0b010 => R2_3 "2/3",
