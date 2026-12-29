@@ -122,3 +122,89 @@ fn a_u32_table_gets_u32_names() {
     assert_eq!(Long::from_u32(0x0001_0000), Long::Big);
     assert_eq!(Long::Reserved(7).to_u32(), 7);
 }
+
+broadcast_core::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Segment: u8 {
+        0x80        => EndOfDisplaySet "end of display set",
+        0x81..=0xEF => PrivateData "private data",
+        0xFF        => Stuffing "stuffing",
+        _           => Reserved,
+    }
+}
+
+broadcast_core::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Halves: u8 {
+        0x00..=0x7F => DvbReserved "DVB reserved",
+        0x80..=0xFF => UserDefined "user defined",
+    }
+}
+
+broadcast_core::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MaskedRange: u8 & MASKED_RANGE_MASK {
+        0 => Zero "zero",
+        2..=5 => Span "span",
+        _ => Reserved,
+    }
+}
+const MASKED_RANGE_MASK: u8 = 0x0F;
+
+broadcast_core::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum WideRange: u16 = from_wide / to_wide {
+        0x0100..=0x01FF => Block "block",
+        _ => Reserved,
+    }
+}
+
+#[test]
+fn a_range_row_carries_the_code() {
+    assert_eq!(Segment::from_u8(0x80), Segment::EndOfDisplaySet);
+    assert_eq!(Segment::from_u8(0x81), Segment::PrivateData(0x81));
+    assert_eq!(Segment::from_u8(0xEF), Segment::PrivateData(0xEF));
+    assert_eq!(Segment::from_u8(0xF0), Segment::Reserved(0xF0));
+    assert_eq!(Segment::from_u8(0xFF), Segment::Stuffing);
+    assert_eq!(Segment::PrivateData(0x90).to_u8(), 0x90);
+    assert_eq!(Segment::PrivateData(0x90).name(), "private data");
+    assert_eq!(Segment::PrivateData(0x90).to_string(), "private data(0x90)");
+    assert_eq!(Segment::EndOfDisplaySet.to_string(), "end of display set");
+}
+
+#[test]
+fn every_code_round_trips_through_a_range_table() {
+    for code in 0..=u8::MAX {
+        assert_eq!(Segment::from_u8(code).to_u8(), code);
+        assert_eq!(Halves::from_u8(code).to_u8(), code);
+    }
+}
+
+#[test]
+fn a_table_that_covers_every_code_needs_no_reserved_row() {
+    assert_eq!(Halves::from_u8(0x7F), Halves::DvbReserved(0x7F));
+    assert_eq!(Halves::from_u8(0x80), Halves::UserDefined(0x80));
+    assert_eq!(Halves::UserDefined(0x80).name(), "user defined");
+    assert_eq!(Halves::DvbReserved(3).to_string(), "DVB reserved(0x03)");
+}
+
+#[test]
+fn a_range_is_read_after_the_mask() {
+    assert_eq!(MaskedRange::from_u8(0x33), MaskedRange::Span(3));
+    assert_eq!(MaskedRange::from_u8(0x16), MaskedRange::Reserved(6));
+    assert_eq!(MaskedRange::Span(5).to_u8(), 5);
+}
+
+#[test]
+fn a_wide_range_has_its_own_function_names() {
+    assert_eq!(WideRange::from_wide(0x0180), WideRange::Block(0x0180));
+    assert_eq!(WideRange::from_wide(0x0200), WideRange::Reserved(0x0200));
+    assert_eq!(WideRange::Block(0x0101).to_wide(), 0x0101);
+}
+
+#[test]
+fn a_hand_built_variant_out_of_range_reads_back_as_the_owner() {
+    let odd = Segment::PrivateData(0x05);
+    assert_eq!(odd.to_u8(), 0x05);
+    assert_eq!(Segment::from_u8(odd.to_u8()), Segment::Reserved(0x05));
+}

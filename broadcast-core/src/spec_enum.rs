@@ -44,7 +44,31 @@
 /// The last row may name another catch-all variant and its label:
 /// `_ => Other "other"`.
 ///
-/// A code listed twice does not compile:
+/// A row may cover a range of codes, `0x81..=0xEF => PrivateData "private data"`:
+/// its variant carries the code (`PrivateData(u8)`), `from_*` puts the code in,
+/// `to_*` gives it back, `Display` shows it like `Reserved(0x05)`. A variant
+/// built by hand with a code outside its range reads back as the variant that
+/// owns that code. The last row `_ => Reserved` may be left out when the rows
+/// cover every code: the compiler then names a missing one.
+///
+/// ```
+/// broadcast_core::spec_enum! {
+///     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///     pub enum Segment: u8 {
+///         0x80        => EndOfDisplaySet "end of display set",
+///         0x81..=0xEF => PrivateData "private data",
+///         0xFF        => Stuffing "stuffing",
+///         _           => Reserved,
+///     }
+/// }
+///
+/// assert_eq!(Segment::from_u8(0x90), Segment::PrivateData(0x90));
+/// assert_eq!(Segment::PrivateData(0x90).to_u8(), 0x90);
+/// assert_eq!(Segment::PrivateData(0x90).to_string(), "private data(0x90)");
+/// assert_eq!(Segment::from_u8(0xF0), Segment::Reserved(0xF0));
+/// ```
+///
+/// A code listed twice, or listed in two overlapping ranges, does not compile:
 ///
 /// ```compile_fail
 /// broadcast_core::spec_enum! {
@@ -53,6 +77,38 @@
 ///         1 => A "a",
 ///         1 => B "b",
 ///         _ => Reserved,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// broadcast_core::spec_enum! {
+///     #[derive(Debug)]
+///     pub enum Overlap: u8 {
+///         0x10..=0x20 => A "a",
+///         0x20 => B "b",
+///         _ => Reserved,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// broadcast_core::spec_enum! {
+///     #[derive(Debug)]
+///     pub enum Backwards: u8 {
+///         0x20..=0x10 => A "a",
+///         _ => Reserved,
+///     }
+/// }
+/// ```
+///
+/// A table that leaves a code out without a `_` row does not compile:
+///
+/// ```compile_fail
+/// broadcast_core::spec_enum! {
+///     #[derive(Debug)]
+///     pub enum Gap: u8 {
+///         0..=0x7F => Low "low",
 ///     }
 /// }
 /// ```
@@ -99,28 +155,36 @@ macro_rules! spec_enum {
         @table [$(#[$meta:meta])*] [$vis:vis] $name:ident $repr:ident
         mask[$($mask:tt)?] names[$fvis:vis $from:ident $tvis:vis $to:ident] recv[$recv:ident]
         {
-            $( $(#[$vmeta:meta])* $code:literal => $variant:ident $label:literal, )+
-            _ => $catch:ident $($clabel:literal)? $(,)?
+            $(
+                $(#[$vmeta:meta])*
+                $lo:literal $(..= $hi:literal)? => $variant:ident $label:literal,
+            )+
+            $( _ => $catch:ident $($clabel:literal)? $(,)? )?
         }
     ) => {
         $(#[$meta])*
         $vis enum $name {
             $(
-                #[doc = ::core::concat!("`", ::core::stringify!($code), "` — ", $label, ".")]
+                #[doc = ::core::concat!(
+                    "`", ::core::stringify!($lo), $( "..=", ::core::stringify!($hi), )? "` — ", $label, "."
+                )]
                 $(#[$vmeta])*
-                $variant,
+                $variant $( ( $crate::spec_enum!(@ty $hi $repr) ) )?,
             )+
-            /// A code the table leaves unassigned; carries the value.
-            $catch($repr),
+            $(
+                /// A code the table leaves unassigned; carries the value.
+                $catch($repr),
+            )?
         }
 
         impl $name {
             #[doc = ::core::concat!("The enum for a `", ::core::stringify!($repr), "` code; lossless.")]
             #[must_use]
             $fvis const fn $from(code: $repr) -> Self {
-                match code $(& $mask)? {
-                    $( $code => Self::$variant, )+
-                    other => Self::$catch(other),
+                $( let code = code & $mask; )?
+                match code {
+                    $( $lo $(..= $hi)? => Self::$variant $( ( $crate::spec_enum!(@bind $hi code) ) )?, )+
+                    $( other => Self::$catch(other), )?
                 }
             }
 
@@ -128,23 +192,32 @@ macro_rules! spec_enum {
             #[must_use]
             $tvis const fn $to(self) -> $repr {
                 match self {
-                    $( Self::$variant => $code, )+
-                    Self::$catch(code) => code,
+                    $(
+                        Self::$variant $( ( $crate::spec_enum!(@bind $hi code) ) )?
+                            => $crate::spec_enum!(@code $lo $($hi)? code),
+                    )+
+                    $( Self::$catch(code) => code, )?
                 }
             }
 
-            $crate::spec_enum!(@name $recv $catch [$($clabel)?] $( $variant $label ),+);
+            $crate::spec_enum!(
+                @name $recv catch[$($catch [$($clabel)?])?] $( $variant $([$hi])? $label ),+
+            );
         }
 
-        $crate::impl_spec_display!($name, $catch);
+        $crate::spec_enum!(@display $name [] [$( ($variant $($hi)?) )+] [$($catch)?]);
 
         const _: () = {
-            let codes = [$( $code as u128 ),+];
+            let ranges = [$( ($lo as u128, $crate::spec_enum!(@last $lo $($hi)?) as u128) ),+];
             let mut i = 0;
-            while i < codes.len() {
+            while i < ranges.len() {
+                assert!(ranges[i].0 <= ranges[i].1, "spec_enum!: a range ends before it starts");
                 let mut j = i + 1;
-                while j < codes.len() {
-                    assert!(codes[i] != codes[j], "spec_enum!: a code is listed twice");
+                while j < ranges.len() {
+                    assert!(
+                        ranges[i].1 < ranges[j].0 || ranges[j].1 < ranges[i].0,
+                        "spec_enum!: a code is listed twice"
+                    );
                     j += 1;
                 }
                 i += 1;
@@ -152,26 +225,44 @@ macro_rules! spec_enum {
         };
     };
 
-    (@name by_ref $catch:ident [$($clabel:literal)?] $( $variant:ident $label:literal ),+) => {
+    (@name by_ref catch[$($catch:ident [$($clabel:literal)?])?] $( $variant:ident $([$hi:literal])? $label:literal ),+) => {
         /// The label of the standard (`"reserved"` for an unassigned code).
         #[must_use]
         pub const fn name(&self) -> &'static str {
             match self {
-                $( Self::$variant => $label, )+
-                Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?),
+                $( Self::$variant $( ( $crate::spec_enum!(@wild $hi) ) )? => $label, )+
+                $( Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?), )?
             }
         }
     };
-    (@name by_value $catch:ident [$($clabel:literal)?] $( $variant:ident $label:literal ),+) => {
+    (@name by_value catch[$($catch:ident [$($clabel:literal)?])?] $( $variant:ident $([$hi:literal])? $label:literal ),+) => {
         /// The label of the standard (`"reserved"` for an unassigned code).
         #[must_use]
         pub const fn name(self) -> &'static str {
             match self {
-                $( Self::$variant => $label, )+
-                Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?),
+                $( Self::$variant $( ( $crate::spec_enum!(@wild $hi) ) )? => $label, )+
+                $( Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?), )?
             }
         }
     };
+
+    (@display $name:ident [$($carry:ident)*] [($v:ident $hi:literal) $($rest:tt)*] [$($catch:ident)?]) => {
+        $crate::spec_enum!(@display $name [$($carry)* $v] [$($rest)*] [$($catch)?]);
+    };
+    (@display $name:ident [$($carry:ident)*] [($v:ident) $($rest:tt)*] [$($catch:ident)?]) => {
+        $crate::spec_enum!(@display $name [$($carry)*] [$($rest)*] [$($catch)?]);
+    };
+    (@display $name:ident [$($carry:ident)*] [] [$($catch:ident)?]) => {
+        $crate::impl_spec_display!($name $(, $carry)* $(, $catch)?);
+    };
+
+    (@ty $hi:literal $repr:ident) => { $repr };
+    (@bind $hi:literal $code:ident) => { $code };
+    (@wild $hi:literal) => { _ };
+    (@code $lo:literal $code:ident) => { $lo };
+    (@code $lo:literal $hi:literal $code:ident) => { $code };
+    (@last $lo:literal) => { $lo };
+    (@last $lo:literal $hi:literal) => { $hi };
     (@label) => { "reserved" };
     (@label $label:literal) => { $label };
 }
