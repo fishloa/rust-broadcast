@@ -553,6 +553,11 @@ impl RtmpClientConfig {
 /// A publishing RTMP client over a stream (a [`TcpStream`] by default): the
 /// adapter for the RTMP [`engine::Client`], mirroring
 /// [`RtmpConnection`]. Every awaited IO is bounded by the config's [`Timeouts`].
+///
+/// End the publish with [`close_publish`](Self::close_publish): it writes the closing
+/// commands and ends the connection gracefully, reading what the server still sends (its
+/// acknowledgements) until it closes. Dropping the client without it may lose media still in
+/// flight: the kernel resets a socket dropped with unread answers.
 #[derive(Debug)]
 pub struct AsyncRtmpClient<S = TcpStream> {
     driver: Driver<S, engine::Client>,
@@ -871,12 +876,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
 
     /// Ends the publish: writes the closing command sequence (`FCUnpublish`,
     /// then `deleteStream`) the session engine builds, bounded by
-    /// [`Timeouts::write`], so the server learns the stream ended before the
-    /// socket closes.
+    /// [`Timeouts::write`], shuts the write side, and reads what the server
+    /// still sends (its acknowledgements) and throws it away until the server
+    /// closes, all within [`Timeouts::write`]. The server learns the stream
+    /// ended and no answer is thrown away with a reset.
     pub async fn close_publish(&mut self) -> io::Result<()> {
         let bytes = self.encode_close_publish()?;
         self.write_encoded(bytes)?;
-        self.queue_plain().await
+        self.queue_plain().await?;
+        self.closed = true;
+        let bound = self.driver.config().write;
+        broadcast_net::driver::close_gracefully(self.driver.stream_mut(), bound).await
     }
 
     /// Writes one already-framed message verbatim (the async half of the

@@ -1055,3 +1055,66 @@ async fn a_peer_that_hangs_up_with_an_answer_in_flight_loses_no_byte_it_sent() {
     assert!(driver.is_over());
     drop(peer);
 }
+
+/// The peer keeps answering in a socket nobody reads, until it has sent its answers, then
+/// shuts its write side and reads until the end: a host that shuts its write side and reads on
+/// (graceful end) lets every answer through and the peer reads to EOF cleanly; a host that
+/// merely drops the socket with those answers unread makes the kernel reset it, and the
+/// peer's write fails with a reset.
+#[tokio::test]
+async fn a_graceful_end_reads_the_peers_answers_and_the_peer_reads_to_eof() {
+    const ANSWERS: usize = 4 << 20;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let peer = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let chunk = vec![b'a'; 64 * 1024];
+        let mut sent = 0;
+        while sent < ANSWERS {
+            if let Err(error) = sock.write_all(&chunk).await {
+                return Err(error);
+            }
+            sent += chunk.len();
+        }
+        sock.shutdown().await.unwrap();
+        let mut buf = [0u8; 64];
+        loop {
+            match sock.read(&mut buf).await {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    });
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut peeked = [0u8; 1];
+    while stream.peek(&mut peeked).await.unwrap() == 0 {}
+    broadcast_net::driver::close_gracefully(&mut stream, Duration::from_secs(5))
+        .await
+        .unwrap();
+    drop(stream);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), peer)
+        .await
+        .expect("the peer ends")
+        .unwrap();
+    outcome.expect("the peer wrote every answer and read to EOF without a reset");
+}
+
+/// The same peer but one that never closes its write side: the bound ends the graceful end.
+#[tokio::test(start_paused = true)]
+async fn a_graceful_end_ends_at_the_bound_when_the_peer_never_closes() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let peer = tokio::spawn(async move {
+        let (sock, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        drop(sock);
+    });
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let started = tokio::time::Instant::now();
+    broadcast_net::driver::close_gracefully(&mut stream, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    peer.abort();
+}

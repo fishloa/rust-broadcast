@@ -170,6 +170,10 @@ fn engine_error(
 ///
 /// Interleaved media (`$`-framed RTP/RTCP, §10.12) is pulled with
 /// [`recv_interleaved`](Self::recv_interleaved).
+///
+/// End the session with [`teardown`](Self::teardown): after the answer it ends the connection
+/// gracefully, reading what the server still sends until it closes. Dropping the client without
+/// it may lose the last media: the kernel resets a socket dropped with unread bytes.
 #[derive(Debug)]
 pub struct AsyncRtspClient<S> {
     driver: broadcast_net::driver::Driver<S, crate::v1::Client>,
@@ -496,10 +500,17 @@ where
         self.exchange(id).await
     }
 
-    /// Sends `TEARDOWN` and awaits the response.
+    /// Sends `TEARDOWN` and awaits the response, then ends the connection gracefully: the
+    /// write side is shut, and what the server still sends is read and thrown away until it
+    /// closes, all within [`Timeouts::write`]. Dropping the client without this may lose the
+    /// last media: the kernel resets a socket dropped with unread bytes.
     pub async fn teardown(&mut self, uri: &str) -> Result<ClientEvent> {
         let id = self.issue(Method::Teardown, |engine, now| engine.teardown(uri, now))?;
-        self.exchange(id).await
+        let event = self.exchange(id).await?;
+        broadcast_net::driver::close_gracefully(self.driver.stream_mut(), self.timeouts.write)
+            .await
+            .map_err(|error| io_err(IoContext::Socket, error))?;
+        Ok(event)
     }
 
     /// Sends `GET_PARAMETER` (empty body = liveness ping) and awaits the response.

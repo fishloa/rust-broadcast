@@ -77,7 +77,8 @@ write that made no progress for `DriverConfig::write` is failed the peer is give
 now; every chunk the stream takes starts the bound again. A read of zero bytes, a read error or a write error calls
 `on_closed` and the step returns the error; after a write error what the peer sent is still read until its end.
 Engines arm their timers in `on_connected`, `on_data` and `poll`, never by the driver. After `Close` what came before
-it is written, then the stream is shut down, within the bound. A dropped `step` loses no byte: the write resumes at
+it is written, then the stream is ended gracefully (`close_gracefully`: the write side is shut and what the peer
+sends is read and thrown away until it closes), within the bound. A dropped `step` loses no byte: the write resumes at
 the offset the stream took. `Step` is `Progress` or `Over`. A host awaits a request by looping `step()` and
 `next_event()` until its id comes; "read what is ready" is `step()` polled once; a paced sender is a `select!` over
 `step()` and the pacer's own time. `Driver::poll_now` polls the engine once at the driver's clock without reading or

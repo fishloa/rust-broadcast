@@ -21,9 +21,10 @@
 //!   [`Connection::on_closed`]: the engine tells the end as its last event, then gives
 //!   [`Action::Close`]. After a write error the stream is still read until its end or a read
 //!   error, so what the peer sent last is not lost; the error is returned to the host;
-//! - [`Action::Close`] takes what the engine queued before it, writes it, then shuts the stream
-//!   down, all within [`DriverConfig::write`] from the first byte the stream refuses; what is
-//!   not written in that time is dropped;
+//! - [`Action::Close`] takes what the engine queued before it, writes it, then ends the stream
+//!   gracefully ([`close_gracefully`]: the write side is shut and what the peer sends is read
+//!   and thrown away until it closes), all within [`DriverConfig::write`] from the first byte
+//!   the stream refuses; what is not written in that time is dropped;
 //! - the clock the engine is given is monotonic (tokio's, so a paused clock in a test moves it)
 //!   and never a wall clock.
 //!
@@ -50,6 +51,9 @@ const WRITE_BOUND: Duration = Duration::from_secs(10);
 
 /// Every profile: the read buffer the runtimes' present adapters use.
 const READ_BUFFER: usize = 64 << 10;
+
+/// Every profile: the scratch buffer of [`close_gracefully`], which only throws the bytes away.
+const GRACEFUL_READ_BUFFER: usize = 4096;
 
 /// Reads a pending write lets pass before it takes a turn without waiting: a source that never
 /// pauses cannot starve a write or a timer.
@@ -233,6 +237,12 @@ where
         &mut self.stream
     }
 
+    /// The host's bounds the driver was built with.
+    #[must_use]
+    pub fn config(&self) -> DriverConfig {
+        self.config
+    }
+
     /// The clock the engine is given, on a monotonic epoch (tokio's, so a paused clock moves it).
     #[must_use]
     pub fn now(&self) -> Instant {
@@ -301,7 +311,8 @@ where
 
     /// One write step of [`Driver::step`] without reading the stream: writes what the engine
     /// queued and takes [`Action::Close`] (what came before it is written, then the stream is
-    /// shut down). `Ok(true)` once the connection is over; `Ok(false)` while it goes on. A host
+    /// ended gracefully by [`close_gracefully`]). `Ok(true)` once the connection is over;
+    /// `Ok(false)` while it goes on. A host
     /// loops until [`Driver::queued`] and the engine's queue are empty or this returns `true`.
     ///
     /// # Errors
@@ -644,13 +655,13 @@ where
         self.failed.take().unwrap_or(DriverError::WriteTimeout)
     }
 
-    /// Shuts the stream's write side down within the write bound, and marks the driver over.
+    /// Ends the stream gracefully within the write bound, and marks the driver over.
     async fn close_now(&mut self) {
         self.closing = true;
         self.writing = None;
         self.waiting.clear();
         self.stalled = None;
-        let _ = tokio::time::timeout(self.config.write, self.stream.shutdown()).await;
+        let _ = close_gracefully(&mut self.stream, self.config.write).await;
     }
 
     /// Drains `engine.poll` until none: an action to write goes into the writing queue; `Close`
@@ -694,6 +705,35 @@ where
         self.stalled = None;
         let now = self.clock();
         self.engine.on_closed(now);
+    }
+}
+
+/// Ends a stream without throwing away what the peer sent last.
+///
+/// The peer's answers may still lie unread in the socket's receive buffer when the host is
+/// done sending: dropping the socket then makes the kernel send a reset, and a reset destroys
+/// every datagram still in flight and may make the peer hear nothing at all. A graceful end
+/// shuts the stream's write side down (what was written before it is delivered), reads what
+/// the peer sends and throws it away until the peer closes its side, all within `bound`.
+///
+/// `Err` is a failure of the shutdown; a read error or the end of `bound` is a normal end.
+pub async fn close_gracefully<S>(stream: &mut S, bound: Duration) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let end = async {
+        stream.shutdown().await?;
+        let mut scratch = [0u8; GRACEFUL_READ_BUFFER];
+        loop {
+            match stream.read(&mut scratch).await {
+                Ok(0) | Err(_) => return Ok::<(), io::Error>(()),
+                Ok(_) => {}
+            }
+        }
+    };
+    match tokio::time::timeout(bound, end).await {
+        Ok(result) => result,
+        Err(_) => Ok(()),
     }
 }
 
